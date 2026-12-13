@@ -12,10 +12,23 @@
 // still said, never shown as clear. The kernel's own strings are shown only when they are plain English — a sentence that
 // carries a stored key or a code name falls back to this file's English for its category (scripts/wave159-k1-guard.ts
 // renders the panel and fails on any snake_case key, manager key or code token in the output).
+//
+// WAVE 159 · ROUND Z · LANE ZC (DIRECTIVE §2A: one premium design language, a unified Command Center, the decision rail; Z01,
+// Z02). The same panel, recomposed in the platform design contract (app/globals.css --vip-*, `font-display`): an editorial
+// serif title, the next best action as the one dark focus panel (midnight, a champagne rule and rings — the only gold on the
+// page, never small text on a light surface), the four numbers on a hairline grid, the tenant's WORKSPACES as one strip of
+// real links (navigation-config commandCenterWorkspaces — each tile is a page already in this seat's own menu, with a live
+// count only where the loader measured one), and a slot for the decision rail (command-center-client.tsx DecisionRail),
+// which sits beside the work on a wide screen and directly under the numbers on a phone. The rail's authority and its
+// platform redaction are decided HERE, server-side (decisionRailFor), so a seat that may not act is never handed a button
+// and platform staff are never handed a tenant's message.
 
+import type { ReactNode } from "react"
 import { MANAGERS } from "@/lib/kernel/manager-registry"
 import { EXCEPTION_CATEGORIES, type ExceptionCategoryKey, type ExceptionSeverity, type ExceptionsFirstView, type RankedException } from "@/lib/kernel/exceptions-first"
 import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import type { CommandCenterAction } from "@/lib/kernel/command-center"
+import { AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import type { ScopeOption } from "./scope-switcher"
 import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
@@ -81,11 +94,13 @@ export function commandCenterScopeOptions(options: readonly ScopeOption[], listS
 
 // ─── English for every value the kernel stores ───────────────────────────────────────────────────────────────────────────
 
-const SEVERITY: Readonly<Record<ExceptionSeverity, { label: string; pill: string; edge: string }>> = {
+/** `pill` sits on a white or porcelain surface; `solid` sits on the dark focus panel (white on red 4.83, on caution 4.62,
+ *  on the contract blue 4.77 — scripts/ui-palette-contrast-guard.ts T6). */
+const SEVERITY: Readonly<Record<ExceptionSeverity, { label: string; pill: string; solid: string; edge: string }>> = {
   // Dark mode's brighter red carries near-black text (5.2:1); white on it would be 3.6:1 (scripts/wave159-k1-guard.ts §H).
-  critical: { label: "Needs you now", pill: "bg-destructive text-destructive-foreground dark:text-background", edge: "border-l-destructive" },
-  high: { label: "Act today", pill: "bg-warning/10 text-warning", edge: "border-l-warning" },
-  medium: { label: "This week", pill: "bg-info/10 text-info", edge: "border-l-info" },
+  critical: { label: "Needs you now", pill: "bg-destructive text-destructive-foreground dark:text-background", solid: "bg-destructive text-destructive-foreground dark:text-background", edge: "border-l-destructive" },
+  high: { label: "Act today", pill: "bg-warning/10 text-warning", solid: "bg-vip-caution text-white", edge: "border-l-warning" },
+  medium: { label: "This week", pill: "bg-info/10 text-info", solid: "bg-vip-blue text-white", edge: "border-l-info" },
 }
 
 /** Per category: what it means for the client or the business (the fallback "why"), where the signal came from (the
@@ -136,6 +151,110 @@ function runStatus(s: string): string {
   return plainLabel(STATUS_LABEL, s, "not recorded").toLowerCase()
 }
 
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`
+
+// ─── The decision rail's authority (wave 159 round Z, lane ZC — Z02) ─────────────────────────────────────────────────────
+
+/** What the rail may offer this viewer. Decided server-side from the SESSION's seat, by the SAME roster the decision door
+ *  enforces (app/actions/command-center.ts requireApprover → AGENT_ACTION_APPROVER_USER_TYPES), so the rail can never offer a
+ *  button the door refuses. The rail holds ONLY decisions this viewer may act on: `decide` shows the cards with Approve / Edit /
+ *  Reject; `review` (a seat that sees the queue but may not decide it) and `platform` show COUNTS — how many wait, how many
+ *  are late, which managers drafted them — never a draft, recipient or body. Platform staff act on a tenant through audited
+ *  act-as, never from this queue. */
+export interface DecisionRailAuthority {
+  mode: "decide" | "review" | "platform"
+  canDecide: boolean
+  /** One plain sentence: what this viewer may do here, and who decides when it is not them. */
+  line: string
+  /** Review and platform modes — counts, never content. */
+  totals: { waiting: number; overdue: number; byManager: Array<{ label: string; count: number }> } | null
+  /** Platform mode only — the audited act-as entrance (Brokerages → Enter tenant). */
+  actAsHref: string | null
+}
+
+/** The audited act-as entrance (Brokerages → Enter tenant): ONE value for the rail's platform totals and the workspaces strip.
+ *  Drawn for platform staff only — a tenant seat's markup never carries it. */
+const ACT_AS_HREF = "/dashboard/superadmin/brokerages"
+
+const REVIEW_LINE: Readonly<Record<string, string>> = {
+  compliance_officer: "You see what is waiting and how late it is, and you correct the work behind it on its own page. Approval and payment stay with a broker or the brokerage owner.",
+  team_lead: "You see what your teams have waiting. A broker or the brokerage owner approves what is released.",
+  broker_admin: "You see everything waiting. A broker or the brokerage owner approves what is released.",
+  agent: "You see what is waiting on your work. Releasing it is a broker's or the brokerage owner's decision.",
+}
+
+/** Counts, never content: how many wait, how many are past the response target, and which managers drafted them. */
+function railTotals(actions: readonly CommandCenterAction[]): NonNullable<DecisionRailAuthority["totals"]> {
+  const byManager = new Map<string, number>()
+  for (const a of actions) byManager.set(a.managerLabel, (byManager.get(a.managerLabel) ?? 0) + 1)
+  return { waiting: actions.length, overdue: actions.filter((a) => a.slaLevel === "breached").length, byManager: [...byManager].map(([label, count]) => ({ label, count })).sort((x, y) => y.count - x.count) }
+}
+
+/** PURE — the rail for this viewer: its authority, and the actions it may be HANDED (already cut to the viewer's scope by
+ *  loadCommandCenter). Only a seat that may DECIDE is handed actions. FAIL CLOSED: an unknown seat reviews, never decides;
+ *  review seats and platform staff get counts and an empty list, so no draft, recipient or body they may not act on reaches
+ *  their browser. A rationale that carries a stored key is replaced with plain words before it leaves the server. */
+export function decisionRailFor(input: { actions: readonly CommandCenterAction[]; userType: string | null; isPlatform: boolean }): { authority: DecisionRailAuthority; actions: CommandCenterAction[] } {
+  if (input.isPlatform) {
+    return {
+      authority: {
+        mode: "platform", canDecide: false,
+        line: "Platform staff see totals only. A tenant's decisions are opened through audited act-as, never from this queue.",
+        totals: railTotals(input.actions), actAsHref: ACT_AS_HREF,
+      },
+      actions: [],
+    }
+  }
+  const seat = (input.userType ?? "").trim()
+  if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat)) {
+    return {
+      authority: { mode: "review", canDecide: false, line: REVIEW_LINE[seat] ?? "You see what is waiting. A broker or the brokerage owner decides it.", totals: railTotals(input.actions), actAsHref: null },
+      actions: [],
+    }
+  }
+  const actions = input.actions.map((a) => ({ ...a, rationale: a.rationale === null ? null : plainOr(a.rationale, `${a.managerLabel} proposed this. Its stated reason is not in plain words; open the item to read the draft.`) }))
+  return {
+    authority: { mode: "decide", canDecide: true, line: "You decide these. Approve sends or releases the item, Reject stops it, and every decision is recorded.", totals: null, actAsHref: null },
+    actions,
+  }
+}
+
+/** PURE — what ran without a person, and over which window, in the words the panel and the rail both print (one sentence, so
+ *  the two can never disagree). Null when the loader could not count it. */
+export function handledAutomaticallyFor(view: ExceptionsFirstView | null): { count: number; when: string } | null {
+  const total = view?.handledAutomatically.total ?? null
+  if (total === null || !view) return null
+  return { count: total, when: view.activity.windowSource === "default_24h" ? "in the last 24 hours" : "since your last visit" }
+}
+
+// ─── The workspaces strip (wave 159 round Z, lane ZC — DIRECTIVE §2A "a unified Command Center") ─────────────────────────
+
+/** One workspace tile: a page already in this seat's own menu (navigation-config commandCenterWorkspaces) and, where the
+ *  loader measured it, a live count. */
+export interface WorkspaceTile { key: string; label: string; href: string; destination: string; blurb: string; signal: string | null }
+export interface WorkspaceStrip { tiles: WorkspaceTile[]; absent: string[]; platform: boolean }
+
+const CONTENT_QUEUES = new Set(["marketing", "asset", "ads", "social", "newsletter", "direct_mail", "ad_creative", "blog", "podcast"])
+
+/** PURE — the live count each workspace can honestly show, from what the loader already read (the rail's scoped actions and
+ *  the ranked exceptions). A workspace with nothing measured shows its description, never an invented number. */
+export function workspaceSignals(input: { actions: readonly CommandCenterAction[]; exceptions: readonly RankedException[]; setupPct: number | null }): Record<string, string> {
+  const out: Record<string, string> = {}
+  const count = (cat: ExceptionCategoryKey) => input.exceptions.filter((x) => x.category === cat).reduce((s, x) => s + Math.max(1, x.count), 0)
+  const deals = count("transaction_at_risk") + input.actions.filter((a) => a.queue === "transaction_task" || a.queue === "transaction_smart_task").length
+  if (deals) out.deals = `${plural(deals, "deal item")} need a person`
+  const content = input.actions.filter((a) => CONTENT_QUEUES.has(a.queue)).length
+  if (content) out.marketing = `${plural(content, "piece")} waiting for approval`
+  const messages = input.actions.filter((a) => a.queue === "client_message" || a.queue === "held_send").length
+  if (messages) out.contacts = `${plural(messages, "client message")} to review`
+  const sellers = input.actions.filter((a) => a.queue === "predictive_listing" || a.actionType === "approve_prelisting_delivery").length
+  if (sellers) out.listings = `${plural(sellers, "seller item")} waiting`
+  const money = count("billing_anomaly")
+  if (money) out.financials = `${plural(money, "figure")} to review`
+  if (input.setupPct !== null && input.setupPct < 100) out.settings = `Setup ${Math.max(0, Math.round(input.setupPct))}% complete`
+  return out
+}
+
 // ─── The panel ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export interface ExceptionsFirstPanelProps {
@@ -147,9 +266,25 @@ export interface ExceptionsFirstPanelProps {
   /** The 159A0 list scope refused — the drill-down is held and this says why. */
   scopeHeld?: string | null
   now?: Date
+  /** The tenant's workspaces this seat may open (absent: the strip is not drawn). */
+  workspaces?: WorkspaceStrip | null
+  /** The decision rail (command-center-client.tsx DecisionRail), placed beside the work. */
+  rail?: ReactNode
 }
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date() }: ExceptionsFirstPanelProps) {
+/** The focus panel's rings — decoration only (aria-hidden), drawn in champagne at low opacity on midnight. */
+function FocusRings() {
+  return (
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 400 400" className="pointer-events-none absolute -right-28 -top-32 -z-10 h-[26rem] w-[26rem] text-vip-champagne opacity-40">
+      {[190, 150, 112, 76, 42].map((r) => <circle key={r} cx="200" cy="200" r={r} fill="none" stroke="currentColor" strokeWidth={r === 112 ? 1.25 : 0.75} />)}
+    </svg>
+  )
+}
+
+const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   const top = exceptions[0] ?? null
@@ -174,166 +309,238 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   ]
 
   return (
-    <section aria-labelledby="command-center-heading" className="space-y-5" data-role-shape={shape}>
-      {/* Heading — whose view this is, and the one sentence. */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wider text-brand-cyan">Your priorities, in context</p>
-          <h1 id="command-center-heading" className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">What needs you right now</h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted-foreground" role="status">{headline}</p>
+    <section aria-labelledby="command-center-heading" className="space-y-6 sm:space-y-8" data-role-shape={shape}>
+      {/* The masthead — whose view this is, and the one sentence. */}
+      <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0 max-w-3xl">
+          <p className="flex items-center gap-3 text-caption font-semibold uppercase tracking-[0.18em] text-brand-cyan">
+            <span aria-hidden="true" className="h-px w-8 bg-vip-champagne" />
+            Command Center
+          </p>
+          <h1 id="command-center-heading" className="mt-3 font-display text-hero font-normal tracking-[-0.015em] text-vip-ink">
+            What needs you <em className="font-normal italic text-vip-marine">right now</em>
+          </h1>
+          <p className="mt-4 max-w-2xl text-body leading-relaxed text-muted-foreground" role="status">{headline}</p>
         </div>
-        <p className="inline-flex min-h-touch items-center gap-2 rounded-full border border-border bg-card px-3 text-sm text-foreground shadow-panel">
-          <span className="font-semibold">{role.label}</span>
-          <span aria-hidden="true" className="text-muted-foreground">·</span>
-          <span className="text-muted-foreground">{scopeLabel}</span>
-        </p>
-      </div>
-      <p className="text-sm text-muted-foreground">{role.lens}</p>
+        <div className="flex min-w-0 flex-col items-start gap-1 sm:ml-auto sm:items-end">
+          <p className="inline-flex min-h-touch max-w-full items-center gap-2 rounded-full border border-border bg-card px-4 text-sm text-foreground shadow-panel">
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-vip-champagne" />
+            <span className="font-semibold">{role.label}</span>
+            <span aria-hidden="true" className="text-muted-foreground">·</span>
+            <span className="truncate text-muted-foreground">{scopeLabel}</span>
+          </p>
+          <p className="max-w-sm text-caption text-muted-foreground sm:text-right">{role.lens}</p>
+        </div>
+      </header>
       {scopeHeld && (
         <p role="status" className="rounded-panel border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
           {scopeHeld} The office, team and agent filter is held until your access can be confirmed.
         </p>
       )}
 
-      {/* Four stat cards. */}
-      <ul className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="At a glance">
-        {stats.map((s) => (
-          <li key={s.label} className="rounded-panel border border-border bg-card p-4 shadow-panel">
-            <p className="text-xs font-medium text-muted-foreground">{s.label}</p>
-            <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">{s.value}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{s.hint}</p>
-          </li>
-        ))}
-      </ul>
-
-      {/* Next best action — the one thing to do first. */}
-      {top ? (
-        <article aria-labelledby="next-best-action" className={`rounded-panel border border-border border-l-4 ${SEVERITY[top.severity].edge} bg-card p-5 shadow-panel`}>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">Next best action · {EXCEPTION_CATEGORIES[top.category].label}</span>
-            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${SEVERITY[top.severity].pill}`}>{SEVERITY[top.severity].label}</span>
-          </div>
-          <h2 id="next-best-action" className="mt-3 text-lg font-semibold text-foreground">{plainOr(top.title, EXCEPTION_CATEGORIES[top.category].label)}</h2>
-          <p className="mt-1 text-sm text-foreground">{plainOr(top.why, CATEGORY_WORDS[top.category].why)}</p>
-          <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div><dt className="text-xs text-muted-foreground">Assigned manager</dt><dd className="font-medium text-foreground">{managerOf(top.category)}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Source</dt><dd className="font-medium text-foreground">{CATEGORY_WORDS[top.category].source}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Waiting</dt><dd className="font-medium text-foreground">{waitingFor(top.oldestAt, now) ?? "Not recorded"}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Money at risk</dt><dd className="font-medium text-foreground">{top.exposureCents !== null ? usd(top.exposureCents) : "Not measured"}</dd></div>
-          </dl>
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <a href={top.door.href} className="inline-flex min-h-touch items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-              {plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
-            </a>
-            <span className="text-sm text-muted-foreground">Your part: {CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on {top.evidence.count.toLocaleString("en-US")} record{top.evidence.count === 1 ? "" : "s"}</span>
-          </div>
-        </article>
-      ) : (
-        <article className="rounded-panel border border-border bg-card p-5 shadow-panel">
-          <h2 className="text-lg font-semibold text-foreground">{view ? "Nothing needs you right now" : "Your priorities could not be loaded"}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {view
-              ? `All ${published.length} area${published.length === 1 ? "" : "s"} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`
-              : "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."}
-          </p>
-          <a href="#approval-queue" className="mt-3 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">Open the approval queue</a>
-        </article>
-      )}
-
-      {/* Decisions — every ranked item, with its manager, what you are asked for and its state. */}
-      {exceptions.length > 0 && (
-        <section aria-labelledby="decisions-heading" className="rounded-panel border border-border bg-card shadow-panel">
-          <h2 id="decisions-heading" className="border-b border-border px-5 py-4 text-base font-semibold text-foreground">Decisions waiting on you</h2>
-          <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th scope="col" className="px-5 py-2 font-medium">Subject</th>
-                <th scope="col" className="px-3 py-2 font-medium">Manager</th>
-                <th scope="col" className="px-3 py-2 font-medium">Your part</th>
-                <th scope="col" className="px-3 py-2 font-medium">State</th>
-                <th scope="col" className="px-5 py-2 font-medium"><span className="sr-only">Open</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {exceptions.map((x) => (
-                <tr key={x.key} className="border-t border-border align-top">
-                  <td className="px-5 py-3">
-                    <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
-                  </td>
-                  <td className="px-3 py-3"><span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground">{managerOf(x.category)}</span></td>
-                  <td className="px-3 py-3 text-foreground">{CATEGORY_WORDS[x.category].ask}</td>
-                  <td className="px-3 py-3"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span></td>
-                  <td className="px-5 py-3 text-right">
-                    <a href={x.door.href} className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">{plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-          <ol className="divide-y divide-border md:hidden">
-            {exceptions.map((x) => (
-              <li key={x.key} className="space-y-2 px-5 py-4">
+      {/* The work, with the decision rail beside it on a wide screen. On a phone the rail comes straight after the numbers:
+          the left column dissolves (`contents`) so its pieces and the rail share one ordered column. */}
+      <div className={rail ? "grid gap-6 xl:grid-cols-[minmax(0,1fr)_25rem] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_27rem]" : "grid gap-6"}>
+        <div className={rail ? "contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6" : "flex min-w-0 flex-col gap-6"}>
+          {/* Next best action — the one thing to do first, on the page's one dark surface. */}
+          {top ? (
+            <article aria-labelledby="next-best-action" className="@container relative isolate order-1 overflow-hidden rounded-panel bg-vip-midnight text-vip-porcelain shadow-lift">
+              <div aria-hidden="true" className="absolute inset-0 -z-20 bg-[radial-gradient(130%_120%_at_100%_0%,var(--vip-marine)_0%,var(--vip-midnight)_58%)]" />
+              <FocusRings />
+              <div className="p-6 sm:p-8">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span>
-                  <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground">{managerOf(x.category)}</span>
+                  <span className="rounded-full border border-vip-champagne/60 px-3 py-1 text-caption font-semibold uppercase tracking-[0.14em] text-vip-champagne">Next best action</span>
+                  <span className="text-sm text-vip-porcelain/85">{EXCEPTION_CATEGORIES[top.category].label}</span>
+                  <span className={`rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[top.severity].solid}`}>{SEVERITY[top.severity].label}</span>
                 </div>
-                <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
-                <p className="text-xs text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
-                <a href={x.door.href} className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">{CATEGORY_WORDS[x.category].ask}</a>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-
-      {/* Areas that were not checked — never shown as clear. */}
-      {(unread.length > 0 || withheld.length > 0) && (
-        <ul className="space-y-1 text-sm" aria-label="Areas not checked">
-          {unread.map((c) => (
-            <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
-          ))}
-          {withheld.map((c) => (
-            <li key={c.key} className="text-muted-foreground"><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}.</li>
-          ))}
-        </ul>
-      )}
-
-      {/* Evidence — what the AI team and your people handled, and what was checked. */}
-      {view && (
-        <details className="rounded-panel border border-border bg-card p-5 shadow-panel">
-          <summary className="cursor-pointer text-sm font-semibold text-foreground">
-            Handled automatically — {handled === null ? "count unavailable" : `${handled.toLocaleString("en-US")} activit${handled === 1 ? "y" : "ies"}`}
-          </summary>
-          {view.handledAutomatically.buckets.length > 0 && (
-            <ol className="mt-3 space-y-2 text-sm">
-              {view.handledAutomatically.buckets.map((b) => (
-                <li key={b.key} className="flex flex-wrap items-baseline justify-between gap-2 border-l-2 border-brand-cyan pl-3">
-                  <span className="font-medium text-foreground">{plainOr(b.label, "Other activity")}</span>
-                  <span className="text-muted-foreground">
-                    {b.count.toLocaleString("en-US")} · {Object.entries(b.byStatus).map(([s, n]) => `${n} ${runStatus(s)}`).join(", ")}
-                  </span>
-                </li>
-              ))}
-              {view.handledAutomatically.unbucketed > 0 && (
-                <li className="flex justify-between gap-2 border-l-2 border-border pl-3"><span>Counted but not broken down (beyond the read limit)</span><span className="text-muted-foreground">{view.handledAutomatically.unbucketed.toLocaleString("en-US")}</span></li>
-              )}
-            </ol>
+                <h2 id="next-best-action" className="mt-5 max-w-2xl font-display text-feature font-normal tracking-[-0.01em]">{plainOr(top.title, EXCEPTION_CATEGORIES[top.category].label)}</h2>
+                <p className="mt-3 max-w-2xl text-body leading-relaxed text-vip-porcelain/85">{plainOr(top.why, CATEGORY_WORDS[top.category].why)}</p>
+                <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-5 border-t border-vip-porcelain/15 pt-6 @2xl:grid-cols-4">
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Assigned manager</dt><dd className="mt-1 font-medium">{managerOf(top.category)}</dd></div>
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Source</dt><dd className="mt-1 font-medium">{CATEGORY_WORDS[top.category].source}</dd></div>
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Waiting</dt><dd className="mt-1 font-medium">{waitingFor(top.oldestAt, now) ?? "Not recorded"}</dd></div>
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Money at risk</dt><dd className="mt-1 font-display text-title tabular-nums">{top.exposureCents !== null ? usd(top.exposureCents) : "Not measured"}</dd></div>
+                </dl>
+                <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
+                  <a href={top.door.href} className={`inline-flex min-h-touch items-center gap-2 rounded-full bg-vip-champagne px-6 text-sm font-semibold text-vip-ink transition-transform duration-200 ease-premium hover:-translate-y-px ${FOCUS_RING_DARK}`}>
+                    {plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
+                    <span aria-hidden="true">→</span>
+                  </a>
+                  <span className="text-sm text-vip-porcelain/85">Your part: {CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on {top.evidence.count.toLocaleString("en-US")} record{top.evidence.count === 1 ? "" : "s"}</span>
+                </div>
+              </div>
+            </article>
+          ) : (
+            <article className="relative isolate order-1 overflow-hidden rounded-panel border border-border bg-card p-6 shadow-panel sm:p-8">
+              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{view ? "All clear where it was checked" : "Not ranked"}</p>
+              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{view ? "Nothing needs you right now" : "Your priorities could not be loaded"}</h2>
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+                {view
+                  ? `All ${published.length} area${published.length === 1 ? "" : "s"} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`
+                  : "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."}
+              </p>
+              <a href="#approval-queue" className={`mt-4 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue</a>
+            </article>
           )}
-          <ul className="mt-3 space-y-0.5 text-xs text-muted-foreground">
-            {published.map((c) => (
-              <li key={c.key}>{c.label}: {c.count === 0 ? "nothing needs you" : `${c.count} above`} · checked by {MANAGERS[EXCEPTION_CATEGORIES[c.key].owner].label}</li>
-            ))}
+
+          {/* The four numbers, on a hairline grid. The label comes first in the reading order, the figure under it. */}
+          {/* The numbers size to the column they sit in (a container query), not the window: beside the rail on a 1280 screen the
+              column is narrower than a phone in landscape, and four figures there would clip. */}
+          <div className="@container order-2">
+          <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel @2xl:grid-cols-4" aria-label="At a glance">
+            {stats.map((s) => {
+              const figure = /^[$\d]/.test(s.value)
+              return (
+                <li key={s.label} className="flex min-w-0 flex-col bg-card p-4 sm:p-5">
+                  <p className="min-h-[2.5em] text-caption font-semibold uppercase leading-tight tracking-[0.12em] text-muted-foreground">{s.label}</p>
+                  <p className={figure ? "mt-1 font-display text-figure tabular-nums text-vip-ink" : "mt-1 font-display text-title leading-tight text-vip-ink sm:text-heading"}>{s.value}</p>
+                  <p className="mt-auto pt-2 text-caption text-muted-foreground">{s.hint}</p>
+                </li>
+              )
+            })}
           </ul>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : "brokerage"}, {when}.
-            {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${a.blindSpots.length} known gap${a.blindSpots.length === 1 ? "" : "s"} (see the standup below).` : ""}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">The managers&apos; standup is below, collapsed.</p>
-        </details>
-      )}
+          </div>
+
+          {/* Workspaces — the tenant's own pages, one strip. */}
+          {workspaces && (
+            <nav aria-labelledby="workspaces-heading" className="@container order-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h2 id="workspaces-heading" className="font-display text-heading font-normal text-vip-ink">Your workspaces</h2>
+                {!workspaces.platform && <p className="text-caption text-muted-foreground">{workspaces.tiles.length} of {workspaces.tiles.length + workspaces.absent.length} open to your role</p>}
+              </div>
+              {workspaces.platform ? (
+                <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
+                  A tenant&apos;s workspaces are not opened from here. Platform staff enter one brokerage at a time through audited act-as — every step is recorded and the session ends on its own.{" "}
+                  <a href={ACT_AS_HREF} className={`font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open Brokerages</a>
+                </p>
+              ) : (
+                <>
+                  <ol className="mt-4 grid grid-cols-2 gap-3 @lg:grid-cols-3 @4xl:grid-cols-5">
+                    {workspaces.tiles.map((t, i) => (
+                      <li key={t.key} className="min-w-0">
+                        <a href={t.href} className={`group flex h-full min-h-[7.5rem] flex-col rounded-2xl border border-border bg-card p-4 transition duration-200 ease-premium hover:-translate-y-0.5 hover:border-vip-champagne hover:shadow-panel ${FOCUS_RING}`}>
+                          <span className="flex items-start justify-between gap-2">
+                            <span aria-hidden="true" className="font-display text-sm italic tabular-nums text-brand-cyan">{String(i + 1).padStart(2, "0")}</span>
+                            <span aria-hidden="true" className="text-muted-foreground transition-transform duration-200 ease-premium group-hover:translate-x-0.5">→</span>
+                          </span>
+                          <span className="mt-2 font-semibold leading-snug text-vip-ink">{t.label}</span>
+                          <span className={t.signal ? "mt-auto pt-2 text-caption font-medium text-vip-ink" : "mt-auto pt-2 text-caption text-muted-foreground"}>{t.signal ?? t.blurb}</span>
+                          <span className="sr-only"> — opens {t.destination}</span>
+                        </a>
+                      </li>
+                    ))}
+                  </ol>
+                  {workspaces.absent.length > 0 && (
+                    <p className="mt-3 text-caption text-muted-foreground">
+                      Not in your role&apos;s menu, so not linked here: {workspaces.absent.join(", ")}.
+                    </p>
+                  )}
+                </>
+              )}
+            </nav>
+          )}
+
+          {/* Decisions — every ranked item, with its manager, what you are asked for and its state. */}
+          {exceptions.length > 0 && (
+            <section aria-labelledby="decisions-heading" className="@container order-5 overflow-hidden rounded-panel border border-border bg-card shadow-panel">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-4">
+                <h2 id="decisions-heading" className="font-display text-title font-normal text-vip-ink">Everything that needs a person</h2>
+                <p className="text-caption text-muted-foreground">Ranked by urgency, every area</p>
+              </div>
+              <div className="hidden overflow-x-auto @2xl:block">
+              <table className="w-full text-left text-sm">
+                <thead className="text-caption uppercase tracking-[0.1em] text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="px-5 py-2.5 font-semibold">Subject</th>
+                    <th scope="col" className="px-3 py-2.5 font-semibold">Manager</th>
+                    <th scope="col" className="px-3 py-2.5 font-semibold">Your part</th>
+                    <th scope="col" className="px-3 py-2.5 font-semibold">State</th>
+                    <th scope="col" className="px-5 py-2.5 font-semibold"><span className="sr-only">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {exceptions.map((x) => (
+                    <tr key={x.key} className={`border-t border-border border-l-[3px] align-top ${SEVERITY[x.severity].edge}`}>
+                      <td className="px-5 py-3.5">
+                        <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
+                        <p className="mt-0.5 text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
+                      </td>
+                      <td className="px-3 py-3.5"><span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x.category)}</span></td>
+                      <td className="px-3 py-3.5 text-foreground">{CATEGORY_WORDS[x.category].ask}</td>
+                      <td className="px-3 py-3.5"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span></td>
+                      <td className="px-5 py-3.5 text-right">
+                        <a href={x.door.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+              <ol className="divide-y divide-border @2xl:hidden">
+                {exceptions.map((x) => (
+                  <li key={x.key} className={`space-y-2 border-l-[3px] px-5 py-4 ${SEVERITY[x.severity].edge}`}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span>
+                      <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x.category)}</span>
+                    </div>
+                    <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
+                    <p className="text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
+                    <a href={x.door.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{CATEGORY_WORDS[x.category].ask}</a>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {/* Areas that were not checked — never shown as clear. */}
+          {(unread.length > 0 || withheld.length > 0) && (
+            <ul className="order-6 space-y-1 text-sm" aria-label="Areas not checked">
+              {unread.map((c) => (
+                <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
+              ))}
+              {withheld.map((c) => (
+                <li key={c.key} className="text-muted-foreground"><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}.</li>
+              ))}
+            </ul>
+          )}
+
+          {/* Evidence — what the AI team and your people handled, and what was checked. */}
+          {view && (
+            <details className="order-7 rounded-panel border border-border bg-card p-5 shadow-panel">
+              <summary className={`cursor-pointer rounded-md font-display text-title font-normal text-vip-ink ${FOCUS_RING}`}>
+                Handled automatically — {handled === null ? "count unavailable" : `${handled.toLocaleString("en-US")} activit${handled === 1 ? "y" : "ies"}`}
+              </summary>
+              {view.handledAutomatically.buckets.length > 0 && (
+                <ol className="mt-3 space-y-2 text-sm">
+                  {view.handledAutomatically.buckets.map((b) => (
+                    <li key={b.key} className="flex flex-wrap items-baseline justify-between gap-2 border-l-2 border-vip-champagne pl-3">
+                      <span className="font-medium text-foreground">{plainOr(b.label, "Other activity")}</span>
+                      <span className="text-muted-foreground">
+                        {b.count.toLocaleString("en-US")} · {Object.entries(b.byStatus).map(([s, n]) => `${n} ${runStatus(s)}`).join(", ")}
+                      </span>
+                    </li>
+                  ))}
+                  {view.handledAutomatically.unbucketed > 0 && (
+                    <li className="flex justify-between gap-2 border-l-2 border-border pl-3"><span>Counted but not broken down (beyond the read limit)</span><span className="text-muted-foreground">{view.handledAutomatically.unbucketed.toLocaleString("en-US")}</span></li>
+                  )}
+                </ol>
+              )}
+              <ul className="mt-3 space-y-0.5 text-caption text-muted-foreground">
+                {published.map((c) => (
+                  <li key={c.key}>{c.label}: {c.count === 0 ? "nothing needs you" : `${c.count} above`} · checked by {MANAGERS[EXCEPTION_CATEGORIES[c.key].owner].label}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-caption text-muted-foreground">
+                Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : "brokerage"}, {when}.
+                {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${a.blindSpots.length} known gap${a.blindSpots.length === 1 ? "" : "s"} (see the standup below).` : ""}
+              </p>
+              <p className="mt-1 text-caption text-muted-foreground">The managers&apos; standup is below, collapsed.</p>
+            </details>
+          )}
+        </div>
+
+        {rail ? <div className="order-3 min-w-0 xl:order-none">{rail}</div> : null}
+      </div>
     </section>
   )
 }

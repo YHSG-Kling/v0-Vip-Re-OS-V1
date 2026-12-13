@@ -1,7 +1,8 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { createContext, useContext, useMemo, useRef, useState, useTransition, type Dispatch, type ReactNode, type SetStateAction } from "react"
 import { ScopeSwitcher } from "./scope-switcher"
+import type { DecisionRailAuthority } from "./exceptions-first-panel"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -23,22 +24,8 @@ const SESSION_BADGE: Record<string, string> = {
   terminated: "bg-slate-100 text-slate-700",
   error:      "bg-red-100 text-red-800",
 }
-const QUEUE_BADGE: Record<string, string> = {
-  marketing:   "bg-purple-100 text-purple-800",
-  asset:       "bg-orange-100 text-orange-800",
-  social:      "bg-sky-100 text-sky-800",
-  newsletter:  "bg-emerald-100 text-emerald-800",
-  direct_mail: "bg-amber-100 text-amber-900",
-  ads:           "bg-rose-100 text-rose-800",
-  ad_creative:   "bg-pink-100 text-pink-800",
-  client_message:"bg-indigo-100 text-indigo-800",
-  predictive_listing:"bg-teal-100 text-teal-800",
-  transaction_task:  "bg-red-100 text-red-800",
-  transaction_smart_task: "bg-red-50 text-red-700",
-  agent_followup:    "bg-cyan-100 text-cyan-800",
-  blog:              "bg-lime-100 text-lime-800",
-  podcast:           "bg-fuchsia-100 text-fuchsia-800", held_send: "bg-yellow-100 text-yellow-900",
-}
+// WAVE 159 (round Z, lane ZC): QUEUE_BADGE (a colour chip per queue) retired with the old approval row — the decision card names
+// the queue in words (QUEUE_LABEL below) and carries colour only for urgency (DecisionCard `status`).
 const QUEUE_LABEL: Record<string, string> = {
   marketing:     "Marketing Agent",
   asset:         "Asset Manager",
@@ -102,10 +89,12 @@ export function CommandCenterClient({
   scopeOptions?: import("./scope-switcher").ScopeOption[]
   currentView?: string
 }) {
-  const [actions, setActions] = useState<CommandCenterAction[]>(data.pendingActions)
-  const [summary, setSummary] = useState(data.summary)
+  // WAVE 159 (round Z, lane ZC): the decisions live in the decision rail (DecisionRail below); this board reads the SAME queue
+  // through DecisionQueueContext, so its "Pending approvals" count falls the moment the rail resolves an item.
+  const queue = useContext(DecisionQueueContext)
+  const summary = queue?.live ? { ...data.summary, pendingApprovals: queue.actions.length } : data.summary
 
-  // Standup card → jump to that manager's first item in the approval queue below.
+  // Standup card → jump to that manager's first item in the decision rail (DecisionRail, data-manager on each card).
   function scrollToManagerQueue(managerKey: string) {
     const el = document.querySelector(`[data-manager="${managerKey}"]`)
     if (el) {
@@ -113,14 +102,6 @@ export function CommandCenterClient({
       el.classList.add("ring-2", "ring-blue-400", "rounded-lg")
       setTimeout(() => el.classList.remove("ring-2", "ring-blue-400", "rounded-lg"), 1800)
     }
-  }
-
-  function onResolved(actionId: string) {
-    setActions((prev) => {
-      const next = prev.filter((a) => a.id !== actionId)
-      setSummary((s) => ({ ...s, pendingApprovals: next.length }))
-      return next
-    })
   }
 
   return (
@@ -779,23 +760,10 @@ export function CommandCenterClient({
         </section>
       )}
 
-      {/* Approval queue */}
-      <section id="approval-queue" className="space-y-3">
-        <h2 className="text-lg font-semibold">Approval queue</h2>
-        {/* WAVE 157 (157R.2 round 2, D08): the held-message queue is state-defined — every held message is listed until it is
-            resolved, however old. The totals are the whole queue; this page shows the first page and loads the rest on request. */}
-        <HeldSendTotalsLine totals={data.heldSendTotals ?? null} shown={actions.filter((a) => a.queue === "held_send").length}
-          onMore={(more) => setActions((cur) => [...cur, ...more.filter((m) => !cur.some((c) => c.id === m.id))])} />
-        {actions.length === 0 ? (
-          <Card className="p-6 text-sm text-muted-foreground">No actions awaiting approval.</Card>
-        ) : (
-          actions.map((a) => (
-            <div key={a.id} data-manager={a.managerKey}>
-              <ActionRow action={a} onResolved={onResolved} />
-            </div>
-          ))
-        )}
-      </section>
+      {/* WAVE 159 (round Z, lane ZC) — TOMBSTONE: the approval queue that stood here MOVED, whole, to the decision rail —
+          DecisionRail in this file (section id="approval-queue"), which page.tsx mounts in the exceptions-first panel's rail
+          slot so the decisions sit beside the work. Same door (approveAgentAction / rejectAgentAction), same held-message
+          totals and paging, same per-queue previews; the card now also says why, how fresh, who owns it and by when. */}
 
       {/* Sessions — with the status filter + per-session drill-down merged from
           the retired /api/admin/agents/sessions route (§1.1): last-message
@@ -1249,16 +1217,312 @@ function PodcastPreview({ input }: { input: Record<string, unknown> }) {
   )
 }
 
-function ActionRow({ action, onResolved }: { action: CommandCenterAction; onResolved: (id: string) => void }) {
+// ─── The decision rail (wave 159 round Z, lane ZC — DIRECTIVE §2A / §12.1; gates Z01, Z02, Z22) ─────────────────────────────
+// The arbiter's pending decisions as cards that say WHY (the manager's stated reason, labelled as its reasoning and never as a
+// checked fact), how fresh the proposal is, the manager's own confidence when it gave one, the next step, who owns it and by
+// when — and, only for a seat the decision door admits, Approve / Edit / Reject. The buttons call the ONE existing door
+// (app/actions/command-center.ts approveAgentAction / rejectAgentAction); this file adds no door. Who may decide is computed
+// server-side (exceptions-first-panel.tsx decisionRailFor, the door's own roster), so a seat the door refuses is never handed a
+// button: review seats read the cards, platform staff read totals and act through audited act-as.
+
+type DecisionVerdict = "approved" | "edited" | "rejected"
+interface DecisionQueue {
+  actions: CommandCenterAction[]
+  setActions: Dispatch<SetStateAction<CommandCenterAction[]>>
+  /** The rail's count drives the board's "Pending approvals" stat — false for platform staff, whose rail holds no items. */
+  live: boolean
+  decided: Array<{ id: string; title: string; verdict: DecisionVerdict }>
+  record: (entry: { id: string; title: string; verdict: DecisionVerdict }) => void
+}
+const DecisionQueueContext = createContext<DecisionQueue | null>(null)
+
+/** The ONE queue state the rail and the board share (the board's stat reads it; the rail resolves into it). */
+export function DecisionQueueProvider({ initial, live = true, children }: { initial: CommandCenterAction[]; live?: boolean; children: ReactNode }) {
+  const [actions, setActions] = useState<CommandCenterAction[]>(initial)
+  const [decided, setDecided] = useState<DecisionQueue["decided"]>([])
+  const value = useMemo<DecisionQueue>(() => ({
+    actions, setActions, live, decided,
+    record: (entry) => setDecided((cur) => [entry, ...cur.filter((d) => d.id !== entry.id)].slice(0, 5)),
+  }), [actions, live, decided])
+  return <DecisionQueueContext.Provider value={value}>{children}</DecisionQueueContext.Provider>
+}
+
+const RAIL_FIRST = 3
+const RAIL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+const CONTENT_QUEUE_KEYS = new Set(["marketing", "asset", "ads", "social", "newsletter", "direct_mail", "ad_creative"])
+const VERDICT_WORDS: Record<DecisionVerdict, string> = { approved: "Approved", edited: "Edited and approved", rejected: "Rejected" }
+
+const textOf = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
+
+function hoursWords(h: number): string {
+  const x = Math.max(0, h)
+  if (x < 1) return "under an hour"
+  if (x < 48) { const r = Math.round(x); return `${r} hour${r === 1 ? "" : "s"}` }
+  return `${Math.round(x / 24)} days`
+}
+
+const capFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+
+/** The loader's clock for this item (proposedAt + the age it measured) — deterministic, so a server render and the browser
+ *  agree, and nothing here reads the wall clock. */
+function loaderNowMs(a: CommandCenterAction): number | null {
+  const p = a.proposedAt ? Date.parse(a.proposedAt) : NaN
+  return Number.isFinite(p) ? p + a.ageHours * 3_600_000 : null
+}
+
+/** By when, in words: a held message's review window, a release's first-touch deadline, else the approval target (24 hours,
+ *  lib/kernel/approval-sla.ts). */
+function deadlineOf(a: CommandCenterAction, expiredHold: boolean): { text: string; late: boolean } {
+  if (expiredHold) return { text: "Window closed; not sent", late: true }
+  const iso = a.queue === "held_send" ? textOf(a.actionInput.expires_at)
+    : a.actionType === "approve_prelisting_delivery" ? (textOf(a.actionInput.release_deadline_at) ?? textOf(a.actionInput.appointment_at)) : null
+  const now = loaderNowMs(a)
+  if (iso && now !== null && Number.isFinite(Date.parse(iso))) {
+    const left = (Date.parse(iso) - now) / 3_600_000
+    return left <= 0 ? { text: capFirst(`${hoursWords(-left)} overdue`), late: true } : { text: `Due in ${hoursWords(left)}`, late: left <= 24 }
+  }
+  const left = 24 - a.ageHours
+  return left <= 0 ? { text: capFirst(`${hoursWords(-left)} overdue`), late: true } : { text: `Due in ${hoursWords(left)}`, late: a.slaLevel !== "ok" }
+}
+
+function freshnessOf(a: CommandCenterAction): string {
+  if (!a.proposedAt) return "Proposal time not recorded"
+  return a.ageHours > 72 ? `Proposed ${hoursWords(a.ageHours)} ago; recheck the facts` : `Proposed ${hoursWords(a.ageHours)} ago`
+}
+
+/** The manager's OWN confidence, only when it stated one — never a number this screen made up. */
+function confidenceOf(input: Record<string, unknown>): string {
+  const raw = input.confidence
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN
+  if (!Number.isFinite(n) || n < 0) return "Not scored"
+  const pct = n <= 1 ? Math.round(n * 100) : Math.round(n)
+  return pct <= 100 ? `${pct}%, the manager's own estimate` : "Not scored"
+}
+
+function nextStepOf(a: CommandCenterAction, expiredHold: boolean): string {
+  if (expiredHold) return "It was not sent. Re-drafting puts it back for approval against the conversation as it stands; dismissing closes it."
+  if (a.actionType === "approve_prelisting_delivery") return a.actionInput.audience === "buyer" ? "Release sends the consultation deck to the buyer. Rejection keeps it back." : "Release sends the presentation to the seller. Rejection keeps it back."
+  switch (a.queue) {
+    case "client_message": return `Approval sends it to the ${labelOf(AUDIENCE_LABEL, textOf(a.actionInput.audience), "client").toLowerCase()} by ${labelOf(CHANNEL_LABEL, textOf(a.actionInput.channel), "Client portal").toLowerCase()}. Rejection stops it.`
+    case "held_send": return "Approval sends it exactly as written. Rejection stops it."
+    case "transaction_task": return "Resolving records the risk as handled. Dismissing closes it without action."
+    case "transaction_smart_task": return "Done marks the deal to-do complete. Cancel withdraws it."
+    case "agent_followup": return "Done records the follow-up. Skip drops it."
+    case "predictive_listing": return "Approval queues the outreach to this likely seller. Rejection drops it."
+    case "blog": return "Approval publishes it to your website. Rejection keeps it unpublished."
+    case "podcast": return "Approval distributes the episode. Rejection holds it back."
+    default: return CONTENT_QUEUE_KEYS.has(a.queue) ? "Approval lets it go out. Rejection stops it." : "Approval lets it go ahead. Rejection stops it."
+  }
+}
+
+function rejectVerbOf(a: CommandCenterAction, expiredHold: boolean): string {
+  if (expiredHold || a.queue === "transaction_task") return "Dismiss"
+  if (a.queue === "transaction_smart_task") return "Cancel"
+  if (a.queue === "agent_followup") return "Skip"
+  return "Reject"
+}
+
+function approveVerbOf(a: CommandCenterAction, expiredHold: boolean, edited: boolean): string {
+  if (a.compliance?.status === "blocked") return "Blocked"
+  if (expiredHold) return "Re-draft"
+  if (a.actionType === "approve_prelisting_delivery") return "Release"
+  if (a.queue === "client_message") return edited ? "Send my edit" : "Approve & send"
+  if (a.queue === "transaction_task") return "Resolve"
+  if (a.queue === "transaction_smart_task" || a.queue === "agent_followup") return "Done"
+  if (a.queue === "predictive_listing") return "Approve & queue"
+  if (a.queue === "blog") return "Approve & publish"
+  if (a.queue === "podcast") return "Approve & distribute"
+  return "Approve"
+}
+
+function titleOf(a: CommandCenterAction): string {
+  // approve_prelisting_delivery is ONE action type serving two audiences — the proposer's `audience` key decides the words; a row
+  // without the key (proposed before it existed) reads as the seller wording, the pre-existing behaviour.
+  if (a.actionType === "approve_prelisting_delivery") return a.actionInput.audience === "buyer" ? "Release buyer-consultation deck" : "Release pre-listing presentation"
+  const channel = labelOf(CHANNEL_LABEL, textOf(a.actionInput.channel), "message").toLowerCase()
+  switch (a.queue) {
+    case "client_message": return `Send the ${labelOf(AUDIENCE_LABEL, textOf(a.actionInput.audience), "client").toLowerCase()} an update`
+    case "held_send": return a.status === "expired" || a.status === "due_to_expire" ? `Re-draft an expired ${channel}` : `Release a held ${channel}`
+    case "transaction_task": return textOf(a.actionInput.headline) ?? "Resolve an at-risk deal"
+    case "transaction_smart_task": return textOf(a.actionInput.title) ?? "Finish a deal to-do"
+    case "agent_followup": return textOf(a.actionInput.title) ?? "Make a scheduled follow-up"
+    case "predictive_listing": return "Reach out to a likely seller"
+    case "social": return "Publish a social post"
+    case "blog": return textOf(a.actionInput.title) ?? "Publish a blog post"
+    case "podcast": return textOf(a.actionInput.title) ?? "Distribute a podcast episode"
+    default: return labelOf({}, a.actionType)
+  }
+}
+
+export function DecisionRail({ authority, heldSendTotals = null, autoHandled = null, initial = [] }: {
+  authority: DecisionRailAuthority
+  heldSendTotals?: CommandCenterData["heldSendTotals"] | null
+  /** What ran WITHOUT a person under the tenant's rules, and over which window (exceptions-first-panel.tsx
+   *  handledAutomaticallyFor) — the auto-approved status. Null when the count could not be read: said, never shown as zero. */
+  autoHandled?: { count: number; when: string } | null
+  /** Used only when no DecisionQueueProvider is above (a standalone render). */
+  initial?: CommandCenterAction[]
+}) {
+  const shared = useContext(DecisionQueueContext)
+  const [ownActions, setOwnActions] = useState<CommandCenterAction[]>(initial)
+  const [ownDecided, setOwnDecided] = useState<DecisionQueue["decided"]>([])
+  const actions = shared ? shared.actions : ownActions
+  const setActions = shared ? shared.setActions : setOwnActions
+  const decided = shared ? shared.decided : ownDecided
+  const [announce, setAnnounce] = useState("")
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const canDecide = authority.mode === "decide" && authority.canDecide
+  // Review seats and platform staff are handed COUNTS (decisionRailFor), never a card: the rail holds only what this viewer
+  // may act on.
+  const totals = canDecide ? null : authority.totals
+  const platform = authority.mode === "platform"
+  const waiting = totals ? totals.waiting : actions.length
+  const overdue = totals ? totals.overdue : actions.filter((a) => a.slaLevel === "breached").length
+  // The rail opens on the most urgent few (the loader already orders by urgency) so the page stays scannable on a phone; the
+  // rest are one press away — never hidden from the count above.
+  const [showAll, setShowAll] = useState(false)
+  const visible = showAll ? actions : actions.slice(0, RAIL_FIRST)
+
+  function onResolved(a: CommandCenterAction, verdict: DecisionVerdict) {
+    const title = titleOf(a)
+    const left = actions.filter((x) => x.id !== a.id).length
+    setActions((cur) => cur.filter((x) => x.id !== a.id))
+    if (shared) shared.record({ id: a.id, title, verdict })
+    else setOwnDecided((cur) => [{ id: a.id, title, verdict }, ...cur].slice(0, 5))
+    setAnnounce(`${VERDICT_WORDS[verdict]}: ${title}. ${left === 0 ? "Nothing else is waiting." : `${left} still waiting.`}`)
+    // The card that held focus is gone — focus returns to the rail's heading so a keyboard user is not dropped onto the page.
+    headingRef.current?.focus()
+  }
+
+  return (
+    <section id="approval-queue" aria-labelledby="decision-rail-heading" className="overflow-hidden rounded-3xl border border-border bg-card shadow-panel">
+      <header className="border-b border-border px-5 pb-4 pt-5">
+        <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-brand-cyan">
+          <span aria-hidden="true" className="h-px w-6 bg-vip-champagne" />
+          {platform ? "Across every tenant" : canDecide ? "Your decisions" : "In your scope"}
+        </p>
+        <div className="mt-1 flex items-end justify-between gap-3">
+          <h2 id="decision-rail-heading" ref={headingRef} tabIndex={-1} className="rounded-md font-display text-feature font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {platform ? "Decisions waiting" : canDecide ? "Decisions for you" : "Waiting on a broker"}
+          </h2>
+          <p aria-hidden="true" className="font-display text-figure tabular-nums text-vip-ink">{waiting}</p>
+        </div>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{authority.line}</p>
+        {!platform ? (
+          <ul aria-label="Decision status" className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
+            <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">{canDecide ? "Waiting on you" : "Waiting on a broker"}: {waiting}</li>
+            <li className={overdue > 0 ? "rounded-full bg-destructive px-3 py-1 text-destructive-foreground" : "rounded-full bg-vip-sand px-3 py-1 text-vip-ink"}>Overdue: {overdue}</li>
+            <li className="rounded-full border border-vip-success px-3 py-1 text-success">{autoHandled ? `Handled automatically ${autoHandled.when}: ${autoHandled.count.toLocaleString("en-US")}` : "Handled automatically: count unavailable"}</li>
+          </ul>
+        ) : null}
+      </header>
+      <p role="status" aria-live="polite" className="sr-only">{announce}</p>
+
+      {!canDecide ? (
+        <div className="px-5 py-5">
+          {platform ? (
+            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border">
+              <div className="bg-card p-4"><dt className="min-h-[2.5em] text-xs leading-tight text-muted-foreground">Waiting in tenants</dt><dd className="mt-1 font-display text-figure text-vip-ink">{waiting}</dd></div>
+              <div className="bg-card p-4"><dt className="min-h-[2.5em] text-xs leading-tight text-muted-foreground">Past the response target</dt><dd className="mt-1 font-display text-figure text-vip-ink">{overdue}</dd></div>
+            </dl>
+          ) : null}
+          {totals && totals.byManager.length > 0 ? (
+            <>
+              <h3 className={`${platform ? "mt-5" : ""} text-sm font-semibold text-foreground`}>Waiting, by manager</h3>
+              <ul className="mt-2 divide-y divide-border text-sm">
+                {totals.byManager.map((m) => (
+                  <li key={m.label} className="flex items-center justify-between gap-3 py-2"><span className="text-foreground">{m.label}</span><span className="tabular-nums text-foreground">{m.count}</span></li>
+                ))}
+              </ul>
+              {!platform ? <p className="mt-4 text-sm leading-relaxed text-muted-foreground">The drafts stay with the people who decide them, so none is sent to your screen. Each one opens from its own page, with its reason, for a broker or the brokerage owner.</p> : null}
+            </>
+          ) : platform ? <p className="mt-4 text-sm text-muted-foreground">No tenant has a decision waiting.</p> : (
+            <div className="rounded-2xl border border-dashed border-border bg-background px-5 py-6">
+              <p className="font-display text-title text-vip-ink">Nothing in your scope is waiting on a broker</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                When a manager drafts something for your part of the brokerage that needs a broker's decision, it is counted here.
+                {autoHandled && autoHandled.count > 0 ? ` ${autoHandled.count.toLocaleString("en-US")} ${autoHandled.count === 1 ? "item was" : "items were"} handled automatically under your rules ${autoHandled.when}.` : ""}
+              </p>
+            </div>
+          )}
+          {authority.actAsHref ? (
+            <a href={authority.actAsHref} className={`mt-5 inline-flex min-h-touch items-center rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground transition-transform duration-200 ease-premium hover:-translate-y-px ${RAIL_FOCUS}`}>
+              Open Brokerages to act as a tenant
+            </a>
+          ) : null}
+        </div>
+      ) : (
+        <div className="space-y-3 px-3 py-4 sm:px-4">
+          {/* WAVE 157 (157R.2 round 2, D08): the held-message queue is state-defined — every held message is listed until it is
+              resolved, however old. The totals are the whole queue; the rail shows the first page and loads the rest on request. */}
+          <HeldSendTotalsLine totals={heldSendTotals} shown={actions.filter((a) => a.queue === "held_send").length}
+            onMore={(more) => setActions((cur) => [...cur, ...more.filter((m) => !cur.some((c) => c.id === m.id))])} />
+          {actions.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-border bg-background px-5 py-6">
+              <p className="font-display text-title text-vip-ink">Nothing is waiting for your decision</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                When a manager drafts something that needs a person (a client message, a release, a deal task) it lands here first, with its reason.
+                {autoHandled && autoHandled.count > 0 ? ` ${autoHandled.count.toLocaleString("en-US")} ${autoHandled.count === 1 ? "item was" : "items were"} handled automatically under your rules ${autoHandled.when}.` : ""}
+              </p>
+            </div>
+          ) : (
+            <>
+              <ol className="space-y-3">
+                {visible.map((a) => (
+                  <li key={a.id} data-manager={a.managerKey}>
+                    <DecisionCard action={a} canDecide={canDecide} onResolved={onResolved} />
+                  </li>
+                ))}
+              </ol>
+              {actions.length > RAIL_FIRST ? (
+                <button type="button" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}
+                  className={`flex min-h-touch w-full items-center justify-center rounded-full border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors duration-200 ease-premium hover:border-vip-champagne ${RAIL_FOCUS}`}>
+                  {showAll ? `Show the first ${RAIL_FIRST} only` : `Show all ${actions.length} decisions (${actions.length - RAIL_FIRST} more)`}
+                </button>
+              ) : null}
+            </>
+          )}
+          {decided.length > 0 ? (
+            <div className="rounded-2xl bg-background px-4 py-3">
+              <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Decided just now</h3>
+              <ul className="mt-2 space-y-1.5 text-sm">
+                {decided.map((d) => (
+                  <li key={d.id} className="flex items-center justify-between gap-3">
+                    <span className="min-w-0 truncate text-foreground">{d.title}</span>
+                    <span className={d.verdict === "rejected" ? "shrink-0 rounded-full bg-vip-sand px-2.5 py-0.5 text-xs font-medium text-vip-ink" : "shrink-0 rounded-full bg-vip-success px-2.5 py-0.5 text-xs font-medium text-white"}>{VERDICT_WORDS[d.verdict]}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** One decision — the approval-queue row (formerly ActionRow), rebuilt as a decision card. Same door, same previews. */
+function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenterAction; canDecide: boolean; onResolved: (a: CommandCenterAction, verdict: DecisionVerdict) => void }) {
   const [pending, startTransition] = useTransition()
+  const [running, setRunning] = useState<"approve" | "reject" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const isClientMsg = action.queue === "client_message"
   // WAVE 157 (157R.2, D08): an EXPIRED held message is never sent — its two buttons re-draft (optionally edited) or dismiss it.
   const isExpiredHold = action.queue === "held_send" && (action.status === "expired" || action.status === "due_to_expire")
-  const [editedBody, setEditedBody] = useState<string>(isClientMsg || isExpiredHold ? String(action.actionInput.body ?? "") : "")
+  const editable = isClientMsg || isExpiredHold // the door takes an edited body for these two, and only these
+  const original = editable ? String(action.actionInput.body ?? "") : ""
+  const [editedBody, setEditedBody] = useState<string>(original)
+  const [editing, setEditing] = useState(false)
+  const [wholeMessage, setWholeMessage] = useState(false)
+  const longMessage = isClientMsg && (original.length > 240 || original.split("\n").length > 5)
+  const edited = editable && editedBody !== original
+  const blocked = action.compliance?.status === "blocked"
+  const deadline = deadlineOf(action, isExpiredHold)
+  const title = titleOf(action)
+  const cardId = `decision-${action.id}`
 
-  // The session that PROPOSED this action — an approver can open the reasoning
-  // transcript behind the proposal instead of approving a rationale blind.
+  // The session that PROPOSED this action — an approver can open the reasoning transcript behind the proposal instead of
+  // approving a rationale blind.
   const [sessionOpen, setSessionOpen] = useState(false)
   const [sessionLoading, setSessionLoading] = useState(false)
   const [sessionDetail, setSessionDetail] = useState<ManagerSessionDetail | null>(null)
@@ -1282,128 +1546,149 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
     }
   }
 
-  // Display label for the action type (AdActionPreview precedent: a per-type label
-  // map). approve_prelisting_delivery is ONE action type serving two audiences —
-  // the label reads the proposer's `audience` key from action_input, never
-  // action.queue. A row without the key (proposed before the key existed) falls
-  // through to the seller wording, the pre-existing behaviour — no migration.
-  const actionTypeLabel =
-    action.actionType === "approve_prelisting_delivery"
-      ? (action.actionInput.audience === "buyer" ? "Release buyer-consultation deck" : "Release pre-listing presentation")
-      : labelOf({}, action.actionType)
-
   function run(kind: "approve" | "reject") {
     setError(null)
+    setRunning(kind)
     startTransition(async () => {
       const res = kind === "approve"
         ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg || isExpiredHold ? { editedBody } : {}) })
         : await rejectAgentAction({ queue: action.queue, actionId: action.id })
-      if (res.ok) onResolved(action.id)
-      else setError(res.error ?? "Action failed")
+      setRunning(null)
+      if (res.ok) onResolved(action, kind === "reject" ? "rejected" : edited ? "edited" : "approved")
+      else setError(res.error ?? "The decision was not recorded. Nothing was sent; try again.")
     })
   }
 
+  const status = isExpiredHold ? { text: "Not sent", cls: "bg-vip-caution text-white", edge: "bg-vip-caution" }
+    : action.slaLevel === "breached" ? { text: "Overdue", cls: "bg-destructive text-destructive-foreground", edge: "bg-destructive" }
+    : action.slaLevel === "due" ? { text: "Due soon", cls: "bg-vip-caution text-white", edge: "bg-vip-caution" }
+    : { text: canDecide ? "Waiting on you" : "Waiting on a broker", cls: "bg-vip-sand text-vip-ink", edge: "bg-vip-blue" }
+
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-4">
+    <article aria-labelledby={`${cardId}-title`} aria-busy={pending} className="relative overflow-hidden rounded-2xl border border-border bg-card p-4 pl-5 shadow-sm transition-shadow duration-200 ease-premium hover:shadow-panel sm:p-5 sm:pl-6">
+      <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${status.edge}`} />
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge className="bg-slate-900 text-white" title="The Claude manager accountable for this activity">
-              {action.managerLabel}
-            </Badge>
-            <Badge className={QUEUE_BADGE[action.queue] ?? "bg-slate-100 text-slate-700"}>
-              {QUEUE_LABEL[action.queue] ?? action.queue}
-            </Badge>
-            <span className="font-medium">{actionTypeLabel}</span>
-            {action.slaLevel === "breached" && (
-              <Badge className="bg-red-100 text-red-800">SLA breached · {Math.round(action.ageHours)}h</Badge>
-            )}
-            {action.slaLevel === "due" && (
-              <Badge className="bg-amber-100 text-amber-800">SLA due · {Math.round(action.ageHours)}h</Badge>
-            )}
-            {action.compliance && (
-              <Badge
-                className={
-                  action.compliance.status === "blocked" ? "bg-red-100 text-red-800"
-                  : action.compliance.status === "advisory" ? "bg-amber-100 text-amber-800"
-                  : "bg-green-100 text-green-800"
-                }
-                title={action.compliance.findings.join(" • ") || "Consent verified, no Fair Housing language"}
-              >
-                ⚖️ Compliance Officer: {action.compliance.status === "blocked" ? "Blocked" : action.compliance.status === "advisory" ? "Advisory" : "Cleared"}
-              </Badge>
-            )}
-          </div>
-          {action.rationale && <p className="text-sm text-muted-foreground mt-1">{action.rationale}</p>}
-          {action.compliance && action.compliance.findings.length > 0 && (
-            <ul className="mt-1 space-y-0.5">
-              {action.compliance.findings.map((f, i) => (
-                <li key={i} className={`text-xs ${action.compliance!.status === "blocked" ? "text-red-700" : "text-amber-700"}`}>⚖️ {f}</li>
-              ))}
-            </ul>
-          )}
-          {action.managedAgentSessionId && (
-            <div className="mt-1">
-              <button
-                type="button"
-                onClick={toggleSession}
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                {sessionOpen ? "Hide session ▲" : "View proposing session ▼"}
-              </button>
-              {sessionOpen && (
-                <div className="mt-1 rounded-md border bg-muted/30 p-2 text-xs">
-                  {sessionLoading && <p className="text-muted-foreground">Loading session detail…</p>}
-                  {sessionError && <p className="text-red-600">Could not load this session: {sessionError}</p>}
-                  {sessionDetail && (
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-                        {sessionDetail.model && <span>model: <span className="font-medium text-foreground">{sessionDetail.model}</span></span>}
-                        {sessionDetail.agentKind && <span>manager: {managerLabelForKind(sessionDetail.agentKind)}</span>}
-                        {sessionDetail.stopReason && <span>stop reason: {sessionDetail.stopReason}</span>}
-                      </div>
-                      {sessionDetail.lastAgentMessage && (
-                        <p className="whitespace-pre-wrap max-h-32 overflow-auto">{sessionDetail.lastAgentMessage}</p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {action.actionType === "approve_prelisting_delivery" && <DeliveryPreview input={action.actionInput} />}
-          {action.queue === "social" && <SocialPreview input={action.actionInput} />}
-          {action.queue === "newsletter" && <NewsletterPreview input={action.actionInput} />}
-          {action.queue === "direct_mail" && <DirectMailPreview input={action.actionInput} />}
-          {action.queue === "ads" && <AdActionPreview input={action.actionInput} actionType={action.actionType} />}
-          {action.queue === "ad_creative" && <AdCreativePreview input={action.actionInput} />}
-          {action.queue === "predictive_listing" && <PredictiveTouchPreview input={action.actionInput} />}
-          {action.queue === "transaction_task" && <TransactionTaskPreview input={action.actionInput} />}
-          {action.queue === "transaction_smart_task" && <SmartTaskPreview input={action.actionInput} />}
-          {action.queue === "agent_followup" && <FollowupPreview input={action.actionInput} />}
-          {action.queue === "blog" && <BlogPreview input={action.actionInput} />}
-          {action.queue === "podcast" && <PodcastPreview input={action.actionInput} />}{action.queue === "held_send" && <HeldSendPreview input={action.actionInput} expired={isExpiredHold} editedBody={editedBody} onEdit={setEditedBody} />}
-          {isClientMsg && (
-            <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                <span>Review/edit before it reaches the {String(action.actionInput.audience ?? "client")}</span>
-                <Badge className="bg-indigo-100 text-indigo-800">{String(action.actionInput.audience ?? "client")}</Badge>
-                <Badge className="bg-slate-100 text-slate-700">via {labelOf(CHANNEL_LABEL, String(action.actionInput.channel ?? "portal")).toLowerCase()}</Badge>
-              </div>
-              {!!action.actionInput.subject && <div className="text-sm font-medium">{String(action.actionInput.subject)}</div>}
-              <textarea className="w-full text-sm rounded border p-2 min-h-[120px] bg-white" value={editedBody} onChange={(e) => setEditedBody(e.target.value)} />
-              {!!action.actionInput.briefing && <div className="text-[11px] text-muted-foreground">Agent note: {String(action.actionInput.briefing)}</div>}
-            </div>
-          )}
-          <div className="text-xs text-muted-foreground mt-1">proposed {timeAgo(action.proposedAt)}</div>
-          {error && <p className="text-xs text-red-600 mt-1">{error}</p>}
+          <p className="text-xs text-muted-foreground"><span className="font-semibold uppercase tracking-[0.14em] text-brand-cyan">{action.managerLabel}</span><span aria-hidden="true"> · </span><span className="sr-only">, </span>{labelOf(QUEUE_LABEL, action.queue)}</p>
+          <h3 id={`${cardId}-title`} className="mt-1.5 font-display text-title font-normal leading-snug text-vip-ink">{title}</h3>
         </div>
-        <div className="flex gap-2 shrink-0">
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => run("reject")}>{isExpiredHold ? "Dismiss" : action.queue === "transaction_task" ? "Dismiss" : action.queue === "transaction_smart_task" ? "Cancel" : action.queue === "agent_followup" ? "Skip" : "Reject"}</Button>
-          <Button size="sm" disabled={pending || action.compliance?.status === "blocked"} title={action.compliance?.status === "blocked" ? "Compliance Officer blocked this — the recipient withdrew or revoked this channel" : undefined} onClick={() => run("approve")}>{pending ? "…" : action.compliance?.status === "blocked" ? "Blocked" : isExpiredHold ? "Re-draft & re-queue" : action.actionType === "approve_prelisting_delivery" ? "Release" : isClientMsg ? "Approve & Send" : action.queue === "transaction_task" ? "Resolve" : action.queue === "transaction_smart_task" ? "Done" : action.queue === "agent_followup" ? "Done" : action.queue === "predictive_listing" ? "Approve & Queue" : action.queue === "blog" ? "Approve & Publish" : action.queue === "podcast" ? "Approve & Distribute" : "Approve"}</Button>
-        </div>
+        <span className={`mt-0.5 shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${status.cls}`}>{status.text}</span>
       </div>
-    </Card>
+
+      <figure className="mt-3 rounded-xl bg-vip-sand/70 px-3.5 py-3">
+        <figcaption className="text-xs font-semibold uppercase tracking-[0.12em] text-vip-ink">Why, in the manager&apos;s words</figcaption>
+        <blockquote className="mt-1 text-sm leading-relaxed text-vip-ink">{action.rationale ?? "The manager gave no reason in words. Read the draft before you decide."}</blockquote>
+        <p className="mt-1.5 text-xs text-vip-ink">Its reasoning, not a checked fact.</p>
+      </figure>
+
+      <p className="mt-3 text-sm text-foreground"><span className="font-semibold">Next step: </span>{nextStepOf(action, isExpiredHold)}</p>
+
+      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
+        <div><dt className="text-xs text-muted-foreground">Deadline</dt><dd className={deadline.late ? "font-medium text-destructive" : "text-foreground"}>{deadline.text}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Source freshness</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidenceOf(action.actionInput)}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.managerLabel} drafted it; {canDecide ? "you decide" : "a broker decides"}</dd></div>
+      </dl>
+
+      {action.compliance ? (
+        <div className="mt-3 text-sm">
+          <p className={action.compliance.status === "blocked" ? "font-medium text-destructive" : action.compliance.status === "advisory" ? "font-medium text-warning" : "font-medium text-success"}>
+            Compliance check: {action.compliance.status === "blocked" ? "blocked" : action.compliance.status === "advisory" ? "advisory" : "cleared, consent verified"}
+          </p>
+          {action.compliance.findings.length > 0 ? (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-foreground">
+              {action.compliance.findings.map((f, i) => <li key={i}>{f}</li>)}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
+      {action.managedAgentSessionId ? (
+        <div className="mt-2">
+          <button type="button" onClick={toggleSession} aria-expanded={sessionOpen} className={`inline-flex min-h-touch items-center rounded-md text-xs font-medium text-primary underline-offset-4 hover:underline ${RAIL_FOCUS}`}>
+            {sessionOpen ? "Hide the manager's working notes" : "Read the manager's working notes"}
+          </button>
+          {sessionOpen ? (
+            <div className="mt-1 rounded-xl border border-border bg-background p-3 text-xs">
+              {sessionLoading ? <p className="text-muted-foreground">Loading the working notes…</p> : null}
+              {sessionError ? <p className="text-destructive">Could not load the working notes: {sessionError}</p> : null}
+              {sessionDetail ? (
+                <div className="space-y-1">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+                    {sessionDetail.agentKind ? <span>Manager: {managerLabelForKind(sessionDetail.agentKind)}</span> : null}
+                    {sessionDetail.stopReason ? <span>Ended: {labelOf({}, sessionDetail.stopReason).toLowerCase()}</span> : null}
+                  </div>
+                  {sessionDetail.lastAgentMessage ? <p className="max-h-32 overflow-auto whitespace-pre-wrap text-foreground">{sessionDetail.lastAgentMessage}</p> : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {action.actionType === "approve_prelisting_delivery" && <DeliveryPreview input={action.actionInput} />}
+      {action.queue === "social" && <SocialPreview input={action.actionInput} />}
+      {action.queue === "newsletter" && <NewsletterPreview input={action.actionInput} />}
+      {action.queue === "direct_mail" && <DirectMailPreview input={action.actionInput} />}
+      {action.queue === "ads" && <AdActionPreview input={action.actionInput} actionType={action.actionType} />}
+      {action.queue === "ad_creative" && <AdCreativePreview input={action.actionInput} />}
+      {action.queue === "predictive_listing" && <PredictiveTouchPreview input={action.actionInput} />}
+      {action.queue === "transaction_task" && <TransactionTaskPreview input={action.actionInput} />}
+      {action.queue === "transaction_smart_task" && <SmartTaskPreview input={action.actionInput} />}
+      {action.queue === "agent_followup" && <FollowupPreview input={action.actionInput} />}
+      {action.queue === "blog" && <BlogPreview input={action.actionInput} />}
+      {action.queue === "podcast" && <PodcastPreview input={action.actionInput} />}
+      {action.queue === "held_send" && <HeldSendPreview input={action.actionInput} expired={isExpiredHold} editing={canDecide && editing} editedBody={editedBody} onEdit={setEditedBody} textareaId={`${cardId}-body`} />}
+      {isClientMsg ? (
+        <div className="mt-3 space-y-2 rounded-xl border border-border bg-background p-3">
+          <p className="text-xs font-medium text-muted-foreground">
+            The message to the {labelOf(AUDIENCE_LABEL, textOf(action.actionInput.audience), "client").toLowerCase()}, by {labelOf(CHANNEL_LABEL, textOf(action.actionInput.channel), "Client portal").toLowerCase()}
+          </p>
+          {textOf(action.actionInput.subject) ? <p className="text-sm font-medium text-foreground">{String(action.actionInput.subject)}</p> : null}
+          {canDecide && editing ? (
+            <>
+              <label htmlFor={`${cardId}-body`} className="block text-xs font-medium text-foreground">Edit the message before it is sent</label>
+              <textarea id={`${cardId}-body`} className="min-h-[8rem] w-full rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={editedBody} onChange={(e) => setEditedBody(e.target.value)} />
+            </>
+          ) : (
+            <>
+              <p id={`${cardId}-message`} className={`whitespace-pre-wrap text-sm text-foreground ${longMessage && !wholeMessage ? "line-clamp-4" : ""}`}>{editedBody}</p>
+              {longMessage ? (
+                <button type="button" onClick={() => setWholeMessage((v) => !v)} aria-expanded={wholeMessage} aria-controls={`${cardId}-message`} className={`inline-flex min-h-touch items-center rounded-md text-xs font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>
+                  {wholeMessage ? "Show less" : "Read the whole message"}
+                </button>
+              ) : null}
+            </>
+          )}
+          {textOf(action.actionInput.briefing) ? <p className="text-xs text-muted-foreground">Note for the agent: {String(action.actionInput.briefing)}</p> : null}
+        </div>
+      ) : null}
+      {edited ? <p className="mt-2 text-xs font-medium text-foreground">Edited — your version is what will be sent.</p> : null}
+
+      <div className="mt-4 border-t border-border pt-3">
+        {canDecide ? (
+          <>
+            {blocked ? <p className="mb-2 text-xs text-destructive">Approval is blocked by the compliance check: the recipient withdrew consent or revoked this channel. You can still reject it.</p> : null}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <Button className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending || blocked} onClick={() => run("approve")}>
+                {running === "approve" ? "Recording…" : approveVerbOf(action, isExpiredHold, edited)}
+              </Button>
+              {editable ? (
+                <Button variant="outline" className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending} aria-expanded={editing} aria-controls={editing ? `${cardId}-body` : undefined} onClick={() => setEditing((v) => !v)}>
+                  {editing ? "Done editing" : "Edit"}
+                </Button>
+              ) : null}
+              <Button variant="ghost" className={`min-h-touch rounded-full px-3 text-foreground sm:px-4 ${RAIL_FOCUS}`} disabled={pending} onClick={() => run("reject")}>
+                {running === "reject" ? "Recording…" : rejectVerbOf(action, isExpiredHold)}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground">Review only. Your seat can read this item; a broker or the brokerage owner approves or rejects it.</p>
+        )}
+        {error ? <p role="alert" className="mt-2 text-sm text-destructive">{error}</p> : null}
+      </div>
+    </article>
   )
 }
 
@@ -1455,7 +1740,9 @@ function StandupAudioButton() {
 // releases it carrying this approval; if the conversation moved on or the approval lapsed, the door's refusal sentence shows in the row.
 // WAVE 157 (157R.2, D08 / W157-32): every held message shows its review window; an EXPIRED one says it was not sent and offers the
 // repair path — re-draft (edit below) and re-queue it for approval against the conversation as it stands now, or dismiss it.
-function HeldSendPreview({ input, expired, editedBody, onEdit }: { input: Record<string, unknown>; expired: boolean; editedBody: string; onEdit: (v: string) => void }) {
+// WAVE 159 (round Z, lane ZC): the re-draft box opens from the card's Edit button (a seat the door admits), so a reviewer reads
+// the expired message and only a decider edits it.
+function HeldSendPreview({ input, expired, editing, editedBody, onEdit, textareaId }: { input: Record<string, unknown>; expired: boolean; editing: boolean; editedBody: string; onEdit: (v: string) => void; textareaId: string }) {
   const expiresAt = typeof input.expires_at === "string" ? input.expires_at : null
   const windowDays = typeof input.review_window_days === "number" ? input.review_window_days : null
   return (
@@ -1467,9 +1754,9 @@ function HeldSendPreview({ input, expired, editedBody, onEdit }: { input: Record
         {expiresAt && <Badge className={expired ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}>{expired ? "expired" : "expires"} {expiresAt.slice(0, 10)}{windowDays ? ` · ${windowDays}-day window` : ""}</Badge>}
       </div>
       {!!input.subject && <div className="text-sm font-medium">{String(input.subject)}</div>}
-      {expired
-        ? <textarea className="w-full text-sm rounded border p-2 min-h-[100px] bg-white" value={editedBody} onChange={(e) => onEdit(e.target.value)} aria-label="Re-draft the message before re-queuing it" />
-        : <p className="text-sm whitespace-pre-wrap">{String(input.body ?? "")}</p>}
+      {expired && editing
+        ? <textarea id={textareaId} className="w-full text-sm rounded border p-2 min-h-[100px] bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={editedBody} onChange={(e) => onEdit(e.target.value)} aria-label="Re-draft the message before re-queuing it" />
+        : <p className="text-sm whitespace-pre-wrap">{expired ? editedBody : String(input.body ?? "")}</p>}
       <div className="text-[11px] text-muted-foreground">Proposed by: {labelOf(PROPOSED_BY_LABEL, typeof input.proposed_by === "string" ? input.proposed_by : null, "an unknown source")}{input.repairs ? " · re-drafted from an expired message" : ""}</div>
     </div>
   )

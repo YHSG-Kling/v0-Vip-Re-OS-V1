@@ -23,21 +23,31 @@
  * MEASURED, light and dark, by scripts/ui-palette-contrast-guard.ts (the primitive pairs, sidebar included) and
  * scripts/wave159-k1-guard.ts (the shell pairs this lane added: muted sidebar text, the soft state pills, the canvas).
  */
+/*
+ * WAVE 159 · ROUND Z · LANE ZC — THE PLATFORM DESIGN CONTRACT (Z-BRIEF §2, DIRECTIVE §2A). The 159K1 theme above is EXTENDED,
+ * not replaced: nine brand primitives are written ONCE, as hex, at the end of :root (--vip-midnight … --vip-caution), and
+ * the semantic tokens the primitives and screens already read now POINT AT them — the same colour, written as the shadcn
+ * triplet: --sidebar and --brand-navy are midnight, --primary and --sidebar-primary are marine, --canvas is porcelain, the
+ * --foreground family is ink, --success is the contract's success green, and --brand-cyan is the contract blue's TEXT
+ * step (same hue and saturation, darkened until small text reads 4.5:1 on porcelain). One palette, one vocabulary:
+ * scripts/ui-palette-contrast-guard.ts T5–T7 holds every alias equal to its primitive and measures every pair the
+ * Command Center paints with them. The chrome stays brand-neutral; a tenant's own brand still governs its documents.
+ */
 :root {
   --background: 0 0% 100%;
-  --foreground: 216 52.6% 14.9%;
+  --foreground: 205.2 38.3% 15.9%;
   --card: 0 0% 100%;
-  --card-foreground: 216 52.6% 14.9%;
+  --card-foreground: 205.2 38.3% 15.9%;
   --popover: 0 0% 100%;
-  --popover-foreground: 216 52.6% 14.9%;
-  --primary: 212 58.4% 30.2%;
+  --popover-foreground: 205.2 38.3% 15.9%;
+  --primary: 201.7 56.9% 20%;
   --primary-foreground: 210 40% 98%;
   --secondary: 210 40% 96.1%;
-  --secondary-foreground: 216 52.6% 14.9%;
+  --secondary-foreground: 205.2 38.3% 15.9%;
   --muted: 210 40% 96.1%;
   --muted-foreground: 215.4 16.3% 44%;
   --accent: 210 40% 96.1%;
-  --accent-foreground: 216 52.6% 14.9%;
+  --accent-foreground: 205.2 38.3% 15.9%;
   --destructive: 0 72.2% 50.6%;
   --destructive-foreground: 210 40% 98%;
   --border: 210 25% 89%;
@@ -51,26 +61,26 @@
   --chart-5: 27 87% 67%;
   /* The workspace sidebar is navy (the reference): light text on it, the current page a lighter navy, the focus ring a
      pale cyan that stays visible on navy (9.4:1). --sidebar-muted-foreground is the journey heading colour. */
-  --sidebar: 212.2 62.8% 16.9%;
+  --sidebar: 208.6 56.8% 14.5%;
   --sidebar-foreground: 206.5 34.7% 80.8%;
-  --sidebar-primary: 211.9 53.3% 23.5%;
+  --sidebar-primary: 201.7 56.9% 20%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 212 55% 21%;
+  --sidebar-accent: 204.8 56.8% 17.5%;
   --sidebar-accent-foreground: 0 0% 100%;
   --sidebar-border: 206.3 36.8% 30.4%;
   --sidebar-ring: 191.8 58.7% 76.3%;
   --sidebar-muted-foreground: 208.2 29.5% 66.1%;
   /* The page canvas the white panels sit on, and the brand accents (charts, the brand mark, progress). */
-  --canvas: 204 26.3% 96.3%;
-  --brand-navy: 212.2 62.8% 16.9%;
-  --brand-cyan: 193.4 72.3% 33.9%;
+  --canvas: 50 30% 96.1%;
+  --brand-navy: 208.6 56.8% 14.5%;
+  --brand-cyan: 193.9 59.6% 33.5%;
   --brand-blue: 225.8 71.3% 53.5%;
   /* ── WAVE 158 · LANE 158K — the five shared states, touch target, 8-pt rhythm, type scale, density ─────────────────
      Semantic STATE colours (empty / loading use the neutral muted pair; error is --destructive). Each pair is measured by
      scripts/wave158-k-guard.ts §D: the state colour as TEXT on --background, and --*-foreground on the state colour as a
      solid chip, both >= 4.5:1, in light AND dark. "Held" is deliberately NOT red: a hold (an owner has not recorded a
      License, an approval is pending) is not an error and must not read as one; "unknown" is never green. */
-  --success: 142 72% 24%;
+  --success: 166.2 55.4% 30.8%;
   --success-foreground: 0 0% 100%;
   --warning: 30 92% 28%;
   --warning-foreground: 0 0% 100%;
@@ -85,6 +95,21 @@
   /* 8-pt rhythm: row height per density. Comfortable is the default; compact applies only to a fine pointer (mouse) so a
      touch screen never drops below --touch-target. */
   --row-height: 48px;
+  /* ── WAVE 159 · ROUND Z · LANE ZC — the nine contract primitives (Tailwind: bg-vip-midnight, text-vip-ink, border-vip-champagne …).
+     USE RULES, each MEASURED by the palette guard: champagne is never small text on a light surface (2.15:1 on porcelain) —
+     it is a rule, a ring, a fill under an ink label (6.30) or text on midnight (6.69) and marine (5.12); vip-blue and caution
+     are fills, large text or small text on white only (4.43 and 4.31 on porcelain — the text step of the blue is
+     --brand-cyan); muted text never sits on sand (4.31) where ink does (11.90). --warning stays the darker amber because
+     caution reads 4.2 on the muted fill. */
+  --vip-midnight: #10263a;
+  --vip-marine: #163b50;
+  --vip-blue: #267c96;
+  --vip-porcelain: #f8f7f2;
+  --vip-sand: #ede8dd;
+  --vip-champagne: #c7a66b;
+  --vip-ink: #192b38;
+  --vip-success: #237a66;
+  --vip-caution: #a5662d;
 }
 
 [data-density="compact"] {
@@ -131,7 +156,7 @@
   --sidebar-ring: 212.7 26.8% 83.9%;
   --sidebar-muted-foreground: 215 20.2% 65.1%;
   --canvas: 222.2 84% 4.9%;
-  --brand-navy: 212.2 62.8% 16.9%;
+  --brand-navy: 208.6 56.8% 14.5%;
   --brand-cyan: 191.8 58.7% 76.3%;
   --brand-blue: 225.8 90% 75%;
   --success: 142 69% 58%;
@@ -147,8 +172,32 @@
 }
 
 @theme inline {
-  --font-sans: "Geist", "Geist Fallback";
-  --font-mono: "Geist Mono", "Geist Mono Fallback";
+  /* WAVE 159 · ROUND Z · LANE ZC — the faces app/layout.tsx loads through next/font (self-hosted, subset, OFL): Geist for every
+     workflow, Newsreader (an editorial serif with an optical-size axis) for titles only — `font-display`. The bare family
+     names stay as the fallbacks they always were. */
+  --font-sans: var(--font-geist-sans), "Geist", "Geist Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), "Geist Mono", "Geist Mono Fallback", ui-monospace, monospace;
+  --font-display: var(--font-newsreader), "Newsreader", Georgia, "Times New Roman", serif;
+  --color-vip-midnight: var(--vip-midnight);
+  --color-vip-marine: var(--vip-marine);
+  --color-vip-blue: var(--vip-blue);
+  --color-vip-porcelain: var(--vip-porcelain);
+  --color-vip-sand: var(--vip-sand);
+  --color-vip-champagne: var(--vip-champagne);
+  --color-vip-ink: var(--vip-ink);
+  --color-vip-success: var(--vip-success);
+  --color-vip-caution: var(--vip-caution);
+  /* Three fluid display steps above the scale, for `font-display` only: text-hero (a page's editorial title, 32 px on a phone →
+     52 px at 1440), text-feature (the focus panel's title, 28 → 36 px), text-figure (a headline number, 32 → 40 px). */
+  --text-hero: clamp(2rem, 1.35rem + 2.4vw, 3.25rem);
+  --text-hero--line-height: 1.04;
+  --text-feature: clamp(1.75rem, 1.45rem + 1.1vw, 2.25rem);
+  --text-feature--line-height: 1.12;
+  --text-figure: clamp(2rem, 1.75rem + 0.9vw, 2.5rem);
+  --text-figure--line-height: 1;
+  /* shadow-lift — the raised surface (the dark focus panel, a decision card on hover); ease-premium — the one easing curve. */
+  --shadow-lift: 0 22px 48px -22px rgb(16 38 58 / 0.45);
+  --ease-premium: cubic-bezier(0.22, 1, 0.36, 1);
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
   --color-card: hsl(var(--card));
