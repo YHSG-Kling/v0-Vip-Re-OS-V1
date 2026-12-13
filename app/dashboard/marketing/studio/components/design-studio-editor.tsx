@@ -16,7 +16,7 @@ import {
 } from "@/app/actions/marketing-studio"
 import {
   DESIGN_SIZES, DESIGN_TEMPLATES, DESIGN_FIELDS, DESIGN_ICONS, DESIGN_ARTIFACT_TYPES, BRAND_COLOR_TOKENS, COLOR_TOKEN_LABEL, DESIGN_LIMITS,
-  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds,
+  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds, printQaPanelHtml,
   type DesignDocument, type DesignLayer, type DesignBrand, type DesignListingFacts, type DesignColor, type DesignFieldKey, type DesignIcon,
 } from "@/lib/design-studio/design-document"
 import { Button } from "@/components/ui/button"
@@ -532,6 +532,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
               <ul className="mt-1 list-disc space-y-0.5 pl-4">{[...check.errors, ...check.warnings].slice(0, 8).map((e, i) => <li key={i}>{e.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul>
             </div>
           ) : null}
+          {doc && brand ? <div className="mt-3" onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-qa-page]"); if (b) { setPageIndex(Number(b.getAttribute("data-qa-page")) || 0); setSelectedId(b.getAttribute("data-qa-layer") || null) } }} dangerouslySetInnerHTML={{ __html: printQaPanelHtml(doc, brand, { pageIndex, listing }) }} /> : null}
         </div>
 
         {/* right: properties, data, brand, versions, approval */}
