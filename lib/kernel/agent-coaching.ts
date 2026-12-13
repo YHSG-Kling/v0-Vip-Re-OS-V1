@@ -800,7 +800,9 @@ async function learningFor(supabase: Svc, brokerageId: string, agentId: string, 
     if (agErr) console.error(`[agent-coaching] agent ${agentId} could not be read (${agErr.message}) — no course offered`)
     else if (userId) {
       const c = await matchCourseByTerms(supabase, brokerageId, userId, agentId, `leak:${leak}`, terms)
-      if (c && !(await moduleCompletion(supabase, userId, c.id)).completed) courseTitle = c.title // a course already passed is not new help
+      const done = c ? await moduleCompletion(supabase, userId, c.id) : null
+      if (done?.error) console.error(`[agent-coaching] course completion for agent ${agentId} could not be read (${done.error}) — no course offered`)
+      else if (c && done && !done.completed) courseTitle = c.title // a course already passed is not new help
     }
   }
   return { trials, historyRead, mentorName: mentor?.name ?? null, courseTitle }
@@ -1434,14 +1436,18 @@ async function matchTemplate(svc: Svc, brokerageId: string, userId: string, kind
   return best
 }
 
-async function moduleCompletion(svc: Svc, userId: string, moduleId: string): Promise<{ enrolled: boolean; completed: boolean; passing: boolean }> {
-  const { data } = await svc.from("learning_assignments").select("status, completed_at, quiz_score, module_id").eq("module_id", moduleId).eq("agent_user_id", userId).maybeSingle()
+/** WAVE 159 round Z (ZRB, the ZD3 carry): the read's error is READ — it was dropped, so a refused read answered "not enrolled,
+ *  not completed" and the callers acted on it (offered a course already passed, enrolled again, settled nothing without saying
+ *  why). A refusal is `error` with every flag false; each caller says what it could not do. */
+async function moduleCompletion(svc: Svc, userId: string, moduleId: string): Promise<{ enrolled: boolean; completed: boolean; passing: boolean; error?: string }> {
+  const { data, error } = await svc.from("learning_assignments").select("status, completed_at, quiz_score, module_id").eq("module_id", moduleId).eq("agent_user_id", userId).maybeSingle()
+  if (error) return { enrolled: false, completed: false, passing: false, error: error.message ?? "refused" }
   const a = data as { status?: string | null; completed_at?: string | null; quiz_score?: number | null } | null
   if (!a) return { enrolled: false, completed: false, passing: false }
   return { enrolled: a.status !== "dismissed" && a.status !== "superseded", completed: a.status === "completed" && !!a.completed_at, passing: a.status === "completed" && !!a.completed_at && typeof a.quiz_score === "number" }
 }
 
-function planFromState(row: MomentRow, s: MomentState, extra: { mentorName: string | null; courseTitle: string | null; coursePassing: number; courseQuestions: number; enrolled: boolean; completed: boolean; templateName: string | null; templateRating: number; templateUses: number }): MomentPlan {
+function planFromState(row: MomentRow, s: MomentState, extra: { mentorName: string | null; courseTitle: string | null; coursePassing: number; courseQuestions: number; enrolled: boolean; completed: boolean; completionUnread?: boolean; templateName: string | null; templateRating: number; templateUses: number }): MomentPlan {
   const spec = MOMENT_SPECS[s.kind]
   const why = [spec.why]
   if (extra.courseTitle) why.push(`"${extra.courseTitle}" is in your Academy and ends with a ${extra.courseQuestions}-question quiz (pass mark ${extra.coursePassing}).`)
@@ -1454,6 +1460,7 @@ function planFromState(row: MomentRow, s: MomentState, extra: { mentorName: stri
     if (om) evidence.push(`${om.label} was ${om.format(s.baseline.value)} when this was raised.`)
   }
   evidence.push(`Raised from ${MOMENT_SOURCE_LABEL[s.kind]}. It stays on your own record and is not shared with anyone.`)
+  if (extra.completionUnread) evidence.push("Whether you are already enrolled in this course, or have finished it, could not be checked just now.")
   const now = Date.now()
   const sharedClients = s.grants.filter((g) => !g.revokedAt && Date.parse(g.expiresAt) > now).map((g) => ({ contactId: g.contactId, expiresAt: g.expiresAt }))
   const outcome = s.outcome ? describeMomentOutcome(s.outcome) : null
@@ -1494,13 +1501,13 @@ async function saveMoment(svc: Svc, brokerageId: string, momentId: string, s: Mo
 }
 
 async function planOf(svc: Svc, row: MomentRow, s: MomentState): Promise<MomentPlan> {
-  let courseTitle: string | null = null, coursePassing = 0, courseQuestions = 0, enrolled = false, completed = false
+  let courseTitle: string | null = null, coursePassing = 0, courseQuestions = 0, enrolled = false, completed = false, completionUnread = false
   if (s.courseId) {
     const { data } = await svc.from("learning_modules").select("title, quiz_questions").eq("id", s.courseId).maybeSingle()
     const { parseQuizQuestions, resolveCoursePassingScore } = await import("@/lib/academy/quiz")
     const m = data as { title?: string | null; quiz_questions?: unknown } | null
     courseTitle = m?.title ?? null; courseQuestions = parseQuizQuestions(m?.quiz_questions).length; coursePassing = resolveCoursePassingScore(m as never)
-    const c = await moduleCompletion(svc, s.agentUserId, s.courseId); enrolled = c.enrolled; completed = c.completed
+    const c = await moduleCompletion(svc, s.agentUserId, s.courseId); enrolled = c.enrolled; completed = c.completed; completionUnread = !!c.error
   }
   let templateName: string | null = null, templateRating = 0, templateUses = 0
   if (s.templateId) {
@@ -1509,7 +1516,7 @@ async function planOf(svc: Svc, row: MomentRow, s: MomentState): Promise<MomentP
     templateName = t?.template_name ?? null; templateRating = Number(t?.rating ?? 0); templateUses = Number(t?.usage_count ?? 0)
   }
   const mentorName = s.mentorUserId ? await userName(svc, s.mentorUserId) : null
-  return planFromState(row, s, { mentorName, courseTitle, coursePassing, courseQuestions, enrolled, completed, templateName, templateRating, templateUses })
+  return planFromState(row, s, { mentorName, courseTitle, coursePassing, courseQuestions, enrolled, completed, completionUnread, templateName, templateRating, templateUses })
 }
 
 /**
@@ -1656,8 +1663,16 @@ export async function recordMomentFeedback(svc: Svc, input: { brokerageId: strin
     current = sealMoment(row.id, s) ?? ""
     if (s.courseId) {
       const c = await moduleCompletion(svc, s.agentUserId, s.courseId)
+      if (c.error) {
+        await saveMoment(svc, input.brokerageId, row.id, before, undefined, current) // put the claim back: the agent may retry
+        return { ok: false, error: "Your Academy enrolment could not be checked, so you were not enrolled. Try again shortly." }
+      }
       if (!c.enrolled && !c.completed) {
-        const { data: had } = await svc.from("learning_assignments").select("id").eq("module_id", s.courseId).eq("agent_user_id", s.agentUserId).maybeSingle()
+        const { data: had, error: hadErr } = await svc.from("learning_assignments").select("id").eq("module_id", s.courseId).eq("agent_user_id", s.agentUserId).maybeSingle()
+        if (hadErr) {
+          await saveMoment(svc, input.brokerageId, row.id, before, undefined, current) // put the claim back: the agent may retry
+          return { ok: false, error: "Your Academy enrolment could not be checked, so you were not enrolled. Try again shortly." }
+        }
         const res = had
           ? await svc.from("learning_assignments").update({ status: "open", dismissed_at: null }).eq("id", (had as { id: string }).id).eq("brokerage_id", input.brokerageId).select("id")
           : await svc.from("learning_assignments").insert({ brokerage_id: input.brokerageId, module_id: s.courseId, agent_user_id: s.agentUserId, signal_source: MOMENT_SOURCE, status: "open", signal_metadata: { coaching_moment_id: row.id, kind: s.kind } }).select("id")
@@ -1706,7 +1721,8 @@ async function settleMomentProgress(svc: Svc, input: { brokerageId: string; mome
   const { row, s } = m
   if (!s.completedAt && s.courseId) {
     const c = await moduleCompletion(svc, s.agentUserId, s.courseId)
-    if (c.passing) {
+    if (c.error) console.error(`[agent-coaching] moment ${row.id} not settled: the course completion could not be read (${c.error})`)
+    else if (c.passing) {
       s.completedAt = (input.now ?? new Date()).toISOString()
       await saveMoment(svc, input.brokerageId, row.id, s, "completed")
     }

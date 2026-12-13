@@ -530,6 +530,9 @@ function fakeClient(script: TableScript, authUser: { id: string } | null = { id:
       is: (...a: any[]) => { calls.push({ table, op: "is", args: a }); return builder },
       not: (...a: any[]) => builder,
       order: (..._a: any[]) => builder,
+      // Wave 159 round Z (ZRB A8): the roster reads are paged (lib/kernel/resolve-user-team.ts readRosterPages, `.range`).
+      // This scripted client ignores filters, so a page is the table's script — fewer than a page's rows ends the read.
+      range: (..._a: any[]) => builder,
       limit: (..._a: any[]) => builder,
       update: (..._a: any[]) => builder,
       maybeSingle: async () => ({ data: (res.data ?? [])[0] ?? null, error: res.error ?? null }),
@@ -589,7 +592,7 @@ console.log("\n[…and on a MULTI-TEAM tenant it is NOT the whole brokerage]")
         : []
       const b: any = {
         select: () => b, eq: () => b, in: () => b, is: () => b, not: () => b,
-        order: () => b, limit: () => b, update: () => b,
+        order: () => b, range: () => b, limit: () => b, update: () => b,
         maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
         then: (r: any, j: any) => Promise.resolve({ data: rows, error: null }).then(r, j),
       }

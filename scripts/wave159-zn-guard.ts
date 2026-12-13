@@ -878,14 +878,16 @@ async function main() {
     const AUD_A1 = { ok: true, edition: "agent", agentId: AGA1, agentLocationId: LA1, agentTeamId: null, actorUserId: U_AGA1, actorRole: "agent" }
     const HELD = [{ module: "market_education", label: "Market pulse", sentence: "The latest market reading on file is 72 days old, too old to describe this month, so no figures are shown." }]
     const BLOCK = { blocked: true, critical: [{ category: "source_fidelity", reason: "figure_not_in_reading:$699,000" }], holdReason: "editorial_review:source_fidelity:figure_not_in_reading:$699,000" }
-    const dec = (o: Record<string, unknown>) => decide ? decide({ session: { userId: U_AGA1, agentId: AGA1, tenantStaff: false, staffScope: null }, audience: AUD_A1, review: null, held: [], ...o }) : null
+    const dec = (o: Record<string, unknown>) => decide ? decide({ session: { userId: U_AGA1, agentId: AGA1, reach: null }, audience: AUD_A1, review: null, held: [], ...o }) : null
     const blocked = dec({ review: BLOCK })
     check("PURE — a BLOCKED review refuses and HOLDS (hold: true), in plain words with what to do — never sends", !!blocked && blocked.send === false && blocked.hold === true && /\$699,000, which is not in this month's market reading/.test(blocked.words) && LEAKS(blocked.words).snake.length === 0, blocked ?? absent("decideNewsletterSendNow"))
-    const broker = dec({ session: { userId: U_BRKA1, agentId: null, tenantStaff: true, staffScope: { kind: "office", locationIds: [LA1], teamIds: [] } }, held: HELD })
-    check("PURE — an office broker whose offices include the agent's sends AS THE AGENT (actor = the agent's users id) and the held modules are reported", !!broker && broker.send === true && broker.actorUserId === U_AGA1 && broker.held.length === 1 && broker.held[0].label === "Market pulse", broker)
-    const otherOffice = dec({ session: { userId: U_BRKA1, agentId: null, tenantStaff: true, staffScope: { kind: "office", locationIds: [LA2], teamIds: [] } } })
-    const agentSeatTenantScope = dec({ session: { userId: U_AGA2, agentId: AGA2, tenantStaff: false, staffScope: { kind: "tenant", locationIds: [], teamIds: [] } } })
-    check("PURE — a broker of ANOTHER office, and an agent seat (even one whose record scope reads 'tenant' in a one-office brokerage), may not send another agent's edition", !!otherOffice && otherOffice.send === false && otherOffice.reason === "send_now:not_your_edition" && !!agentSeatTenantScope && agentSeatTenantScope.send === false && !otherOffice.hold, { otherOffice, agentSeatTenantScope })
+    // WAVE 159 round Z (ZRB A2): the session carries the ONE oversight rule's REACH answer (assertOverseesAgentWork), not a
+    // record scope the pure rule re-judged — that scope read tenant-wide for every seat of a one-office brokerage.
+    const broker = dec({ session: { userId: U_BRKA1, agentId: null, reach: { ok: true } }, held: HELD })
+    check("PURE — an office broker whose reach (the oversight rule) includes the agent sends AS THE AGENT (actor = the agent's users id) and the held modules are reported", !!broker && broker.send === true && broker.actorUserId === U_AGA1 && broker.held.length === 1 && broker.held[0].label === "Market pulse", broker)
+    const otherOffice = dec({ session: { userId: U_BRKA1, agentId: null, reach: { ok: false } } })
+    const agentSeatTenantScope = dec({ session: { userId: U_AGA2, agentId: AGA2, reach: { ok: false } } })
+    check("PURE — a broker of ANOTHER office, and an agent seat (the oversight rule refuses both any reach over this agent), may not send another agent's edition", !!otherOffice && otherOffice.send === false && otherOffice.reason === "send_now:not_your_edition" && !!agentSeatTenantScope && agentSeatTenantScope.send === false && !otherOffice.hold, { otherOffice, agentSeatTenantScope })
     const unresolved = dec({ audience: { ok: false, reason: "sender_identity_unresolved:agent_not_in_tenant" } })
     check("PURE — an unresolved edition (a wrong-class id) refuses with its reason in words, never a code", !!unresolved && unresolved.send === false && /not on this brokerage's roster/.test(unresolved.words) && !/_/.test(unresolved.words), unresolved)
 

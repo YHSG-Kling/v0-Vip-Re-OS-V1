@@ -1326,6 +1326,7 @@
     "test:wave159-zn": "tsx scripts/wave159-zn-guard.ts",
     "test:wave159-zd1": "tsx scripts/wave159-zd1-guard.ts",
     "test:wave159-zv": "tsx scripts/wave159-zv-guard.ts",
+    "test:wave159-zrb": "tsx scripts/wave159-zrb-guard.ts",
     "test:wave159-b2": "tsx scripts/wave159-b2-guard.ts",
     "test:wave159-f1": "tsx scripts/wave159-f1-guard.ts",
     "test:wave159-f2": "tsx scripts/wave159-f2-guard.ts",

@@ -161,7 +161,7 @@ export async function searchScopedRecords(client: Client, viewer: RecordSearchVi
     : contactsTenantWide ? [] : inClauses([["location_id", scope.locationIds], ["team_id", scope.teamIds], ["agent_id", ownAgentIds]])
   let contacts: RecordHit[] = []
   let contactsReach = assignedSeat ? "contacts assigned to you" : teamScope
-    ? (teamTenantWide ? "your whole workspace (you lead this team's workspace)" : teamScope.kind === "none" ? "no team is anchored to your account" : "your team(s)' contacts and your own")
+    ? (teamTenantWide ? "your whole workspace (you lead this team's workspace)" : teamScope.kind === "none" ? "your own contacts (no team is anchored to your account)" : "your team(s)' contacts and your own")
     : contactsTenantWide ? "your whole workspace" : scope.kind === "offices" ? "your office(s)" : scope.kind === "teams" ? "your team(s) and your own" : "contacts assigned to you"
   if (contactsTenantWide || contactScope.filter(Boolean).length > 0) {
     let cq = client.from("contacts").select("id, first_name, last_name, email, city").eq("brokerage_id", viewer.brokerageId).is("deleted_at", null)

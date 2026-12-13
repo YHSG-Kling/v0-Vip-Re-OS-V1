@@ -283,6 +283,33 @@ export function rowInTeamScope(rowTeamId: string | null | undefined, actorTeamId
   return !!actorTeamId && rowTeamId === actorTeamId
 }
 
+/**
+ * WAVE 159 round Z (ZRB A8): ONE tenant-wide roster read, paged to the end. PostgREST answers at most its max-rows per request
+ * (1000 on a default Supabase project) and says nothing when it cuts a result short, so a roster read with no paging silently
+ * dropped every agent, membership or team past the cap — a reach rule built on it took those agents' work away from their lead,
+ * and a truncated team list could even make a lead look like the lead of EVERY team (lead-visibility's collapse rule). Pages are
+ * ROSTER_PAGE_ROWS — below that default — and the caller orders them by a unique column so a boundary is stable; a page shorter
+ * than asked is the end. FAIL CLOSED: a refused page refuses the whole read, and a read still going after ROSTER_PAGE_CEILING
+ * pages refuses in words rather than return a partial roster.
+ * BLIND SPOT: a project whose max-rows is set BELOW ROSTER_PAGE_ROWS would end every read after its first page.
+ */
+const ROSTER_PAGE_ROWS = 500
+const ROSTER_PAGE_CEILING = 200
+export async function readRosterPages<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>,
+): Promise<{ ok: true; rows: T[] } | { ok: false; error: string }> {
+  const rows: T[] = []
+  for (let i = 0; i < ROSTER_PAGE_CEILING; i++) {
+    const from = i * ROSTER_PAGE_ROWS
+    const { data, error } = await page(from, from + ROSTER_PAGE_ROWS - 1)
+    if (error) return { ok: false, error: error.message ?? "refused" }
+    const got = (Array.isArray(data) ? data : []) as T[]
+    rows.push(...got)
+    if (got.length < ROSTER_PAGE_ROWS) return { ok: true, rows }
+  }
+  return { ok: false, error: `more than ${ROSTER_PAGE_ROWS * ROSTER_PAGE_CEILING} rows — refused rather than read in part` }
+}
+
 /** One agent of a tenant and the ONE team the precedence rule puts them on (null = on no team). */
 export interface TenantAgentTeam {
   agentId: string
@@ -312,33 +339,39 @@ export async function resolveTenantAgentTeams(
   brokerageId: string,
 ): Promise<{ ok: true; agents: TenantAgentTeam[] } | { ok: false; error: string; degraded: string[] }> {
   if (!brokerageId) return { ok: false, error: "No tenant to read", degraded: ["brokerage"] }
+  // Each read is paged to the end (readRosterPages, above), ordered by its primary key so a page boundary is stable.
   const [teamsRes, agentsRes, membersRes, usersRes] = await Promise.all([
-    client.from("teams").select("id, team_lead_id, created_at").eq("brokerage_id", brokerageId).is("deleted_at", null)
-      .order("created_at", { ascending: true }),
-    client.from("agents").select("id, user_id, team_id").eq("brokerage_id", brokerageId),
-    client.from("team_members").select("agent_id, team_id, is_active, effective_from, effective_to")
-      .eq("brokerage_id", brokerageId).eq("is_active", true),
-    client.from("users").select("id, team_id").eq("brokerage_id", brokerageId).not("team_id", "is", null),
+    readRosterPages<{ id: string; team_lead_id: string | null; created_at: string | null }>((from, to) => client.from("teams").select("id, team_lead_id, created_at").eq("brokerage_id", brokerageId).is("deleted_at", null)
+      .order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ id: string; user_id: string | null; team_id: string | null }>((from, to) => client.from("agents").select("id, user_id, team_id").eq("brokerage_id", brokerageId)
+      .order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ agent_id: string | null; team_id: string | null; is_active: boolean; effective_from: string | null; effective_to: string | null }>((from, to) => client.from("team_members").select("id, agent_id, team_id, is_active, effective_from, effective_to")
+      .eq("brokerage_id", brokerageId).eq("is_active", true).order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ id: string; team_id: string | null }>((from, to) => client.from("users").select("id, team_id").eq("brokerage_id", brokerageId).not("team_id", "is", null)
+      .order("id", { ascending: true }).range(from, to)),
   ])
   const degraded = ([["teams", teamsRes], ["agents", agentsRes], ["team_members", membersRes], ["users", usersRes]] as const)
-    .filter(([, r]) => !!r.error).map(([name]) => name as string)
-  if (degraded.length > 0) {
+    .filter(([, r]) => !r.ok).map(([name]) => name as string)
+  if (!teamsRes.ok || !agentsRes.ok || !membersRes.ok || !usersRes.ok) {
     console.error(`[resolve-tenant-agent-teams] ${degraded.join(", ")} read REFUSED for tenant ${brokerageId}`)
     return { ok: false, error: `Could not read the team roster (${degraded.join(", ")})`, degraded }
   }
 
+  // The earliest-created live team a person leads (resolveLedTeamId's rule), decided here rather than by the read's order —
+  // the pages are ordered by id for a stable boundary. A team with no created_at sorts last, as `order("created_at")` put it.
   const ledByUser = new Map<string, string>()
-  for (const t of (teamsRes.data ?? []) as Array<{ id: string; team_lead_id: string | null }>) {
+  const teamsByAge = [...teamsRes.rows].sort((a, b) => (a.created_at ?? "\uffff").localeCompare(b.created_at ?? "\uffff") || a.id.localeCompare(b.id))
+  for (const t of teamsByAge) {
     if (t.team_lead_id && !ledByUser.has(t.team_lead_id)) ledByUser.set(t.team_lead_id, t.id)
   }
-  const userTeam = new Map(((usersRes.data ?? []) as Array<{ id: string; team_id: string | null }>).map((u) => [u.id, u.team_id]))
+  const userTeam = new Map(usersRes.rows.map((u) => [u.id, u.team_id]))
   const memberTeam = new Map<string, string>()
-  const memberships = ((membersRes.data ?? []) as Array<{ agent_id: string | null; team_id: string | null; is_active: boolean; effective_from: string | null; effective_to: string | null }>)
+  const memberships = membersRes.rows
     .filter(isCurrentMembership)
     .sort((a, b) => (b.effective_from ?? "").localeCompare(a.effective_from ?? ""))
   for (const m of memberships) if (m.agent_id && m.team_id && !memberTeam.has(m.agent_id)) memberTeam.set(m.agent_id, m.team_id)
 
-  const agents = ((agentsRes.data ?? []) as Array<{ id: string; user_id: string | null; team_id: string | null }>).map((a) => {
+  const agents = agentsRes.rows.map((a) => {
     const picked = pickUserTeam(a.user_id ? ledByUser.get(a.user_id) : null, a.user_id ? userTeam.get(a.user_id) : null, memberTeam.get(a.id), a.team_id)
     return { agentId: a.id, userId: a.user_id ?? null, teamId: picked.teamId, source: picked.source }
   })

@@ -286,9 +286,14 @@ export async function stampWhisperAgentHeard(params: { callSid: string; brokerag
       .eq("vendor_call_id", params.callSid).eq("brokerage_id", brokerageId).maybeSingle()
     if (callErr) return { ok: false, written: false, error: callErr.message }
     if (!call) return { ok: false, written: false, error: `no voice_calls row carries vendor_call_id ${params.callSid} yet` }
-    const { error } = await svc.from("call_whisper_logs").update({ agent_heard: heard }).eq("voice_call_id", (call as { id: string }).id)
+    // WAVE 159 round Z (ZRB A9): the update reads its rows back (CLAUDE.md §3 — an update that matches NOTHING resolves exactly
+    // like one that worked). The whisper row is inserted BEFORE the bridge is placed (lib/voice/twilio-outbound.ts), so zero rows
+    // here is a real miss, not "nothing to do": ok:false, and the caller parks the callback for the replay.
+    const { data: stamped, error } = await svc.from("call_whisper_logs").update({ agent_heard: heard }).eq("voice_call_id", (call as { id: string }).id).select("id")
     if (error) return { ok: false, written: false, error: error.message }
-    return { ok: true, written: true }
+    const rows = Array.isArray(stamped) ? stamped.length : 0
+    if (rows === 0) return { ok: false, written: false, error: `no call_whisper_logs row hangs off voice call ${(call as { id: string }).id} — nothing was written` }
+    return { ok: true, written: rows > 0 }
   } catch (e) {
     return { ok: false, written: false, error: e instanceof Error ? e.message : String(e) }
   }
