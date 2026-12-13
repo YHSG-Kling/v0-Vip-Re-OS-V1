@@ -222,7 +222,15 @@ async function main() {
   const realDb = memSupabase({ content_topic_bank: [], content_topic_sources: [], content_topic_uses: [], contacts: [{ id: C1, brokerage_id: B1 }], leads: [] }, { uuidIds: true, stampCreatedAt: true })
   const real = await considerWebsiteQuestion(realDb, { brokerageId: B1, text: "What does the builder's warranty not cover?", now: NOW }, { readQuestions: reader2(allQs) as never })
   const realTables = [...new Set(realDb.writes.map((w) => w.table))]
-  check("SIMULATED (2, real intake): the only tables written are the topic pool's — no contact, lead or persona write", real.status === "submitted" && realTables.length > 0 && realTables.every((t) => t.startsWith("content_topic_")) && (realDb.tables.content_topic_bank ?? []).length === 1, JSON.stringify({ real, realTables }))
+  // WAVE 159 round Z (lane ZD3, P15): a recurring topic now also opens ONE knowledge-article DRAFT on the knowledge rail
+  // (lib/customer-intelligence/website-question-topics.ts draftFaqArticle) — status draft, a blank answer, no person in it. The
+  // rule held here is unchanged — no contact, lead or persona write — so the allowed set is the topic pool plus that one
+  // personless draft, and the draft itself is read for any visitor wording, session id or contact id.
+  const feederTable = (t: string) => t.startsWith("content_topic_") || t === "learning_modules"
+  const faqDrafts = realDb.tables.learning_modules ?? []
+  const draftPersonless = faqDrafts.every((r) => r.status === "draft" && !/pat@example\.com|roof on a new build|s-[123]\b/.test(JSON.stringify(r)) && !JSON.stringify(r).includes(C1))
+  check("(2) positive control: the allowed set refuses a contact, lead or persona table", !feederTable("contacts") && !feederTable("leads") && !feederTable("contact_personas") && !feederTable("property_preferences"))
+  check("SIMULATED (2, real intake): the only tables written are the topic pool's and one personless FAQ draft — no contact, lead or persona write", real.status === "submitted" && realTables.length > 0 && realTables.every(feederTable) && (realDb.tables.content_topic_bank ?? []).length === 1 && faqDrafts.length <= 1 && draftPersonless, JSON.stringify({ real, realTables }))
   const bankRow = (realDb.tables.content_topic_bank ?? [])[0] ?? {}
   check("(2) the stored topic row carries no visitor wording or contact point", !/pat@example\.com|roof on a new build|s-1\b/.test(JSON.stringify(bankRow)))
   const widget = code("app/api/widget/message/route.ts")
@@ -288,7 +296,7 @@ async function main() {
   const chips = stored ? criteriaChips(stored) : []
   check("CANARY: the buyer portal's criteria view shows the change as SAID (provenance chip), read from the one store", chips.some((c) => c.field === "maxPrice" && c.provenance === "said" && /550/.test(c.label)), JSON.stringify(chips))
   check("CANARY: the Contact persona widget's journey tool follows the STORED persona only (military → PCS plan; none for an unknown)", personaJourneyTools("military").length === 1 && personaJourneyTools(null).length === 0 && personaJourneyTools("website_question").length === 0)
-  check("CANARY: a third-party anonymous topic never becomes a persona field (feeder writes only content_topic_*; §1 scan clean)", realTables.every((t) => t.startsWith("content_topic_")) && topicHits.length === 0)
+  check("CANARY: a third-party anonymous topic never becomes a persona field (feeder writes only content_topic_* and one personless FAQ draft; §1 scan clean)", realTables.every(feederTable) && draftPersonless && topicHits.length === 0)
   const b2Prefs = (cdb.tables.property_preferences ?? []).find((r) => r.contact_id === C1B)
   const crossRead = await loadBuyerCriteria(cdb as never, C1B, { brokerageId: B1 })
   check("CANARY: the same person in two tenants keeps a boundary — B1's turn never touched B2's store, and B1 cannot read B2's", b2Prefs?.preferred_price_max === 350000 && JSON.stringify(b2Prefs?.inferred_cities) === JSON.stringify(["Boise"]) && crossRead === null)

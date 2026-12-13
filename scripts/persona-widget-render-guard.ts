@@ -189,10 +189,29 @@ function main() {
       viaCriteria.investmentStrategy === viaWidgets["investment_strategy"])
     check("  getInvestorCriteria(portfolio_size) === the widget-resolved value",
       viaCriteria.portfolioSize === viaWidgets["portfolio_size"])
-    // Defaults survive an empty bag — the arithmetic must never divide by undefined.
+    // WAVE 159 round Z (lane ZD3, P11) — THE RULE, NOT THE DEFAULT. This assertion used to require that an empty bag
+    // yield 7% / "Buy and Hold" / 0 — it pinned the defect itself: an investor who stated nothing was shown an invented
+    // goal as their own. The rule now: nothing stated → every criterion is null and NAMED in `missing` (the portal asks
+    // it), and the type forces the arithmetic to branch on null instead of dividing by a guess.
     const empty = getInvestorCriteria(undefined)
-    check("  an empty metadata bag still yields numeric criteria (7% / 0 properties)",
-      empty.targetCapRate === 7 && empty.portfolioSize === 0 && empty.investmentStrategy.length > 0)
+    check("  an empty metadata bag yields NO invented criteria: all three null, all three named as missing (asked)",
+      empty.targetCapRate === null && empty.portfolioSize === null && empty.investmentStrategy === null
+      && empty.missing.join(",") === "targetCapRate,investmentStrategy,portfolioSize", empty)
+    const stated = getInvestorCriteria({ target_cap_rate: 5.5 })
+    check("  a stated 5.5 is honoured and is no longer missing",
+      stated.targetCapRate === 5.5 && !stated.missing.includes("targetCapRate"), stated)
+    // POSITIVE CONTROL for the null reading: a garbled value is NOT stated (it is asked, never coerced to a number).
+    check("  control · a garbled cap rate ('abc', 0, 95) reads as not stated",
+      [ "abc", 0, 95 ].every((v) => getInvestorCriteria({ target_cap_rate: v }).targetCapRate === null))
+    // A stated 0 properties is an answer, not a gap.
+    check("  a stated portfolio of 0 is an answer (not missing)",
+      getInvestorCriteria({ portfolio_size: 0 }).portfolioSize === 0 && !getInvestorCriteria({ portfolio_size: 0 }).missing.includes("portfolioSize"))
+    // The dashboard's arithmetic no longer reaches a literal default (stripped, strings blanked so only code counts).
+    const dashCode = blankStrings(stripComments(read(RENDER_SITE)))
+    check("  the render site carries no hardcoded 7% target (no `targetCapRate || 7`, no `Number(targetCapRate)` on a maybe-null)",
+      !/targetCapRate\s*\|\|\s*\d/.test(dashCode) && !/Number\(\s*targetCapRate\s*\)/.test(dashCode))
+    check("  control · the hardcoded-default finder recognises the retired shape",
+      /targetCapRate\s*\|\|\s*\d/.test("const x = targetCapRate || 7") && /Number\(\s*targetCapRate\s*\)/.test("a >= Number(targetCapRate)"))
 
     // The dashboard no longer hand-picks the keys: in STRIPPED source the only
     // access spelling is the accessor. blankStrings is NOT used here because the

@@ -1,0 +1,683 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave159-zd3-guard.ts — WAVE 159 ROUND Z · LANE ZD3: knowledge and coaching that learn, persona portals, one inbox,
+ * journeys per tenant shape. DRIVEN through the real doors over the in-memory database. Evidence class: SIMULATED.
+ *
+ * Gates (each named in the check text; every gate has positives and negatives; a NEGATIVE whose gate's doors do not exist at the
+ * tree under test is held RED — an absence there is not evidence):
+ *   Z21   a coaching recommendation is THIS agent's: two agents with different numbers get different, evidence-linked advice
+ *         (lib/kernel/agent-coaching.ts getAgentWeeklyReport — the dashboard's door); last cycle's focus is re-measured and a
+ *         focus that did not move CHANGES APPROACH; the help leads by the safe-failure ladder (assigned mentor → a course with a
+ *         quiz → a proven template → ASK), never an invented resource (routeTeachableMoment + listMyCoachingMoments); the outcome
+ *         is measured beyond tour-to-offer (a delayed-showing moment raised by the weekly run, accepted, passed by quiz, and
+ *         re-measured 15 days later — runAgentCoaching); a mentor share has a REVOKE door (revokeClientShareAction).
+ *   RA11  a recurring portal question becomes a knowledge-article DRAFT (lib/customer-intelligence/website-question-topics.ts
+ *         considerCustomerQuestion → draftFaqArticle), an allowed publisher reviews it (app/actions/learning-modules.ts
+ *         updateLearningModuleAction), it is in the Academy, a graded quiz completes it (lib/academy/course-completion.ts
+ *         recordCourseAttempt) and the award lands once (lib/gamification/award-points.ts awardAgentPointsOnce).
+ *   RA14  the same journeys per tenant shape: solo agent, team, single-office brokerage, multi-office brokerage, platform funnel
+ *         (a fresh tenant's first week and its first value; a platform-scope question publishes nothing).
+ *   P7    one inbox: every thread carries its verified outcome and the owning manager's explanation
+ *         (app/actions/ai-communication-hub.ts getConversations), read from the obligation the inbound path opens.
+ *   P11   an investor with no stated cap rate is ASKED, never shown 7% / "Buy and Hold"; an investor and a first-time buyer in one
+ *         ZIP get different results and next steps (app/actions/ai-client-portal.ts getRecommendedProperties); a stated
+ *         criterion is saved by the journey task (app/actions/journey-tasks.ts completeTask).
+ *   S6    CLAUDE.md §6: the two getBuyerCoaching exports are one function in two layers — under app/ only the session door
+ *         (app/actions/buyer-coaching.ts) reaches the engine, and the coaching page goes through the door.
+ *
+ * Stubbed (counted, never a product edit): server-only; next/cache; next/headers; lib/supabase/server + service (the in-memory
+ * client, the session user is the fixture's seat); lib/ai/models + lib/ai/generate (counted — every proof expects ZERO model
+ * calls); lib/providers/dispatch (counted — zero sends); lib/education/skill-freshness-radar loadAgentCompetency (no gaps: the
+ * competency model is another lane's proof, and an empty evidence set would otherwise rank a gap for everyone);
+ * lib/portal/journey-milestone-events emitJourneyCompletionEvents (recorded, not run). The database function
+ * award_agent_points_once is a fixture shim on the in-memory client (one row per agent / reason / reference). fetch throws.
+ * Fixed clock T0 = 2026-12-02T12:00Z for every door that takes one; the doors that read the wall clock (the inbox reader, the
+ * mentor-share actions) are given fixtures that do not depend on it (due times in 2001 and 2099). No write inside the repo tree.
+ *
+ * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-zd3-guard.ts
+ * Red at base:  cd <a checkout of the base commit> && W159ZD3_ROOT=. NODE_OPTIONS=--max-old-space-size=3072 npx tsx <abs path to this file>
+ *               (from INSIDE that tree: an "@/" import resolves through the working directory's tsconfig, and the last check
+ *               fails if any product module loaded from outside the tree under test)
+ */
+import { registerHooks } from "node:module"
+import { readFileSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { join, resolve, relative } from "node:path"
+import { stripComments } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+const ROOT = process.env.W159ZD3_ROOT ? resolve(process.env.W159ZD3_ROOT) : process.cwd()
+let passed = 0, failed = 0
+const fails: string[] = []
+/** A NEGATIVE proves nothing where the door it judges does not exist (it would pass by absence): held red until the doors exist. */
+const DOORS: Record<string, boolean> = { Z21: false, RA11: false, RA14: false, P7: false, P11: false }
+function check(name: string, ok: boolean, detail?: unknown) {
+  const gate = /^(Z21|RA11|RA14|P7|P11) NEGATIVE/.exec(name)?.[1]
+  if (gate && !DOORS[gate]) { detail = `HELD: the ${gate} doors do not exist at this tree, so this absence is not evidence (${ok ? "it would have passed by absence" : "it also fails on its own reading"})`; ok = false }
+  if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 420)}`}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const quiet = async <T,>(fn: () => Promise<T>): Promise<T> => {
+  const w = console.warn, e = console.error, l = console.log, i = console.info
+  console.warn = () => {}; console.error = () => {}; console.log = () => {}; console.info = () => {}
+  try { return await fn() } finally { console.warn = w; console.error = e; console.log = l; console.info = i }
+}
+async function drive<T>(fn: () => Promise<T>): Promise<{ r: T | undefined; threw: string | null }> {
+  try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
+}
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+/** What the doors returned, kept for the component renders (W159ZD3_RENDER_PROPS=<a file OUTSIDE the tree>): the screens are
+ *  rendered from these real outputs, never from hand-written props. Unset → nothing is written. */
+const DUMP: Record<string, unknown> = {}
+
+// ── fixed clock ─────────────────────────────────────────────────────────────────────────────────────────────────────
+const DAY = 86_400_000
+const T0 = new Date("2026-12-02T12:00:00.000Z")
+const at = (days: number) => new Date(T0.getTime() + days * DAY)
+
+// ── the people (every id fixed; hex prefixes only) ─────────────────────────────────────────────────────────────────
+const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000159d30`.slice(0, 36)
+const B1 = u("b", 1), B2 = u("b", 2), B3 = u("b", 3), B4 = u("b", 4)
+const T1 = u("7", 1), T2 = u("7", 2)
+const L1 = u("6", 1), L2 = u("6", 2)
+const U = { ann: u("a", 1), bea: u("a", 2), cal: u("a", 3), dee: u("a", 4), eve: u("a", 5), fay: u("a", 6), mina: u("a", 7), bo: u("a", 8), tess: u("a", 9), ivy: u("a", 10), finn: u("a", 11), xan: u("a", 12), yui: u("a", 13), sol: u("a", 14), nia: u("a", 15) }
+const AG = { ann: u("e", 1), bea: u("e", 2), cal: u("e", 3), dee: u("e", 4), eve: u("e", 5), fay: u("e", 6), mina: u("e", 7), bo: u("e", 8), yui: u("e", 13), sol: u("e", 14), nia: u("e", 15) }
+const C = { sam: u("c", 1), pat: u("c", 2), ivy: u("c", 3), finn: u("c", 4), otherInv: u("c", 5) }
+const COURSE = u("d", 1), COURSE_T2 = u("d", 2), COURSE_OTHER_TENANT = u("d", 3), COURSE_SHOWING = u("d", 4)
+const TPL = u("f", 1), TPL_OTHER_TENANT = u("f", 2)
+const QUIZ = [{ q: "What do you do first when a client raises a concern?", choices: ["Argue", "Ask what is behind it", "Hang up"], correct_idx: 1, explainer: "Questions first." }]
+const CLEAN_BODY = "# Opening the conversation\n\n## Ask before you tell\nStart by asking what the client already knows.\n\n## Close with one next step\nAgree one dated next step."
+
+/** The B2 fixture (and the shapes'): tours / offers / appointments / no-shows / cold contacts in the 90-day window. */
+type Book = { tours: number; offers: number; appts: number; noShows: number; stale: number }
+const BOOKS: Record<string, Book> = {
+  ann: { tours: 20, offers: 1, appts: 10, noShows: 4, stale: 12 },
+  bea: { tours: 10, offers: 0, appts: 5, noShows: 2, stale: 9 },
+  cal: { tours: 10, offers: 3, appts: 6, noShows: 0, stale: 2 },
+  dee: { tours: 8, offers: 2, appts: 6, noShows: 1, stale: 3 },
+  eve: { tours: 12, offers: 1, appts: 8, noShows: 3, stale: 6 },
+  fay: { tours: 6, offers: 2, appts: 4, noShows: 0, stale: 1 },
+  yui: { tours: 30, offers: 0, appts: 20, noShows: 15, stale: 40 },
+  sol: { tours: 9, offers: 0, appts: 6, noShows: 3, stale: 7 },
+}
+
+interface WorldOpts { shape?: "multi_office" | "single_office"; ownerOfRecord?: boolean; mentor?: boolean; courses?: boolean; templates?: boolean; refuse?: Record<string, string>; showingsOpen?: boolean }
+function world(opts: WorldOpts = {}): MemClient {
+  const multi = (opts.shape ?? "multi_office") === "multi_office"
+  const office = (l: string | null) => (multi ? l : null)
+  const usr = (id: string, brokerage: string, type: string, team: string | null, loc: string | null, first: string) => ({ id, brokerage_id: brokerage, user_type: type, platform_role: null, team_id: team, location_id: loc, first_name: first, last_name: "Fixture", email: `${first.toLowerCase()}@example.test`, created_at: "2026-01-01T00:00:00.000Z" })
+  const ag = (id: string, user: string, brokerage: string, team: string | null, loc: string | null, first: string) => ({ id, user_id: user, brokerage_id: brokerage, team_id: team, location_id: loc, is_active: true, first_name: first, last_name: "Fixture", email: `${first.toLowerCase()}.agent@example.test` })
+  const roster: Array<[keyof typeof AG, string, string | null, string | null]> = [
+    ["ann", B1, T1, office(L1)], ["bea", B1, T2, office(L1)], ["cal", B1, T1, office(L1)], ["dee", B1, null, office(L1)],
+    ["eve", B1, null, office(L2)], ["fay", B1, null, office(L2)], ["mina", B1, null, office(L1)], ["bo", B1, null, null],
+    ["yui", B2, null, null], ["sol", B3, null, null], ["nia", B4, null, null],
+  ]
+  const tours: Row[] = [], offers: Row[] = [], cal: Row[] = [], contacts: Row[] = []
+  let k = 0
+  for (const [name, book] of Object.entries(BOOKS)) {
+    const agentId = (AG as Record<string, string>)[name], userId = (U as Record<string, string>)[name]
+    const brokerage = roster.find((r) => r[0] === name)?.[1] as string
+    for (let i = 0; i < book.tours; i++) tours.push({ id: u("1", ++k), agent_id: agentId, brokerage_id: brokerage, created_at: `2026-11-${String(1 + (i % 27)).padStart(2, "0")}T15:00:00.000Z` })
+    for (let i = 0; i < book.offers; i++) offers.push({ id: u("2", ++k), agent_id: agentId, brokerage_id: brokerage, created_at: `2026-11-${String(2 + (i % 26)).padStart(2, "0")}T15:00:00.000Z` })
+    for (let i = 0; i < book.appts; i++) cal.push({ id: u("3", ++k), agent_user_id: userId, brokerage_id: brokerage, status: i < book.noShows ? "no_show" : "completed", start_at: `2026-11-${String(3 + (i % 25)).padStart(2, "0")}T16:00:00.000Z` })
+    for (let i = 0; i < book.stale; i++) contacts.push({ id: u("4", ++k), contact_id: u("5", k), brokerage_id: brokerage, agent_id: agentId, first_name: "Cold", last_name: `Contact ${i}`, nurture_status: "active", last_contacted_at: "2026-05-01T00:00:00.000Z", deleted_at: null, tags: [`stale_of:${name}`] })
+  }
+  const showings = opts.showingsOpen ? [1, 2].map((n) => ({ id: u("8", n), brokerage_id: B1, agent_id: AG.ann, status: "scheduled", scheduled_at: "2026-11-01T15:00:00.000Z", completed_at: null, feedback: null, rating: null, buyer_interest_level: null })) : []
+  const listing = (n: number, price: number, sqft: number, hoa: number, built: number, golive: string, brokerage = B1) => ({ id: u("9", n), brokerage_id: brokerage, status: "active", address: `${n} Fixture Way`, city: "Fixture Bay", state: "FL", zip_code: "32583", list_price: price, sqft, hoa_dues: hoa, year_built: built, bedrooms: 3, go_live_date: golive, created_at: `2026-11-${String(10 + n).padStart(2, "0")}T00:00:00.000Z` })
+  return memSupabase({
+    brokerages: [{ id: B1, name: "Fixture Realty", plan_tier: "brokerage", billing_metadata: opts.ownerOfRecord === false ? {} : { provisioning: { owner_user_id: U.bo } } }, { id: B2, name: "Other Realty", plan_tier: "brokerage" }, { id: B3, name: "Solo Fixture", plan_tier: "solo_agent" }, { id: B4, name: "New Fixture", plan_tier: "brokerage" }],
+    users: [
+      usr(U.ann, B1, "agent", T1, office(L1), "Ann"), usr(U.bea, B1, "agent", T2, office(L1), "Bea"), usr(U.cal, B1, "agent", T1, office(L1), "Cal"), usr(U.dee, B1, "agent", null, office(L1), "Dee"),
+      usr(U.eve, B1, "agent", null, office(L2), "Eve"), usr(U.fay, B1, "agent", null, office(L2), "Fay"), usr(U.mina, B1, "agent", null, office(L1), "Mina"),
+      usr(U.bo, B1, "broker", null, null, "Bo"), usr(U.tess, B1, "team_lead", T1, office(L1), "Tess"),
+      usr(U.ivy, B1, "contact", null, null, "Ivy"), usr(U.finn, B1, "contact", null, null, "Finn"),
+      usr(U.xan, B2, "broker", null, null, "Xan"), usr(U.yui, B2, "agent", null, null, "Yui"), usr(U.sol, B3, "broker", null, null, "Sol"), usr(U.nia, B4, "agent", null, null, "Nia"),
+    ],
+    agents: roster.map(([name, b, team, loc]) => ag(AG[name], (U as Record<string, string>)[name], b, team, loc, name)),
+    teams: [{ id: T1, brokerage_id: B1, name: "Team One", team_lead_id: U.tess, location_id: office(L1), deleted_at: null }, { id: T2, brokerage_id: B1, name: "Team Two", team_lead_id: null, location_id: office(L1), deleted_at: null }],
+    locations: multi ? [{ id: L1, brokerage_id: B1, name: "North Office" }, { id: L2, brokerage_id: B1, name: "South Office" }] : [],
+    team_members: [], role_assignments: [],
+    agent_mentor_relationships: opts.mentor === false ? [] : [{ id: u("9", 900), brokerage_id: B1, mentor_agent_id: AG.mina, mentee_agent_id: AG.ann, status: "active", end_date: null }],
+    contacts: [
+      { id: C.sam, contact_id: u("c", 11), brokerage_id: B1, agent_id: AG.ann, first_name: "Sam", last_name: "Buyerson", email: "sam@example.test", buyer_stage: "touring", contact_persona: "first_time_buyer", nurture_status: "active", last_contacted_at: null, deleted_at: null },
+      { id: C.pat, contact_id: u("c", 12), brokerage_id: B1, agent_id: AG.bea, first_name: "Pat", last_name: "Sellers", email: "pat@example.test", buyer_stage: "browsing", nurture_status: "active", last_contacted_at: null, deleted_at: null },
+      { id: C.ivy, contact_id: u("c", 13), brokerage_id: B1, agent_id: AG.ann, contact_user_id: U.ivy, first_name: "Ivy", last_name: "Investor", email: "ivy@example.test", contact_persona: "investor", budget_min: null, budget_max: null, metadata: {}, nurture_status: "active", last_contacted_at: null, deleted_at: null },
+      { id: C.finn, contact_id: u("c", 14), brokerage_id: B1, agent_id: AG.ann, contact_user_id: U.finn, first_name: "Finn", last_name: "Firsttime", email: "finn@example.test", contact_persona: "first_time_buyer", budget_min: null, budget_max: 400000, metadata: {}, nurture_status: "active", last_contacted_at: null, deleted_at: null },
+      { id: C.otherInv, contact_id: u("c", 15), brokerage_id: B2, agent_id: AG.yui, first_name: "Oz", last_name: "Other", email: "oz@example.test", contact_persona: "investor", metadata: {}, nurture_status: "active", last_contacted_at: null, deleted_at: null },
+      ...contacts,
+    ],
+    listings: [
+      listing(1, 300000, 2000, 0, 1975, "2026-10-03"), listing(2, 350000, 1400, 250, 2019, "2026-11-22"), listing(3, 280000, 1600, 50, 1990, "2026-11-12"), listing(4, 450000, 3000, 0, 2005, "2026-11-27"),
+      listing(5, 100000, 2000, 0, 1960, "2026-10-01", B2),
+    ],
+    tours, offers, calendar_events: cal, transactions: [], buyer_fatigue_scores: [], agent_retention_scores: [],
+    learning_modules: opts.courses === false ? [] : [
+      { id: COURSE, brokerage_id: B1, team_id: null, title: "Answering a price objection", summary: "How to keep a price conversation open.", body: CLEAN_BODY, status: "published", gap_tags: ["moment:pricing_objection"], stage_tags: [], audience_roles: ["agent"], quiz_questions: QUIZ, authored_by: U.bo, required: false, display_priority: 5, view_count: 0 },
+      { id: COURSE_T2, brokerage_id: B1, team_id: T2, title: "Team Two price objection playbook", summary: "price objection", body: CLEAN_BODY, status: "published", gap_tags: ["moment:pricing_objection"], stage_tags: [], audience_roles: ["agent"], quiz_questions: QUIZ, authored_by: U.bea, required: false, display_priority: 9, view_count: 0 },
+      { id: COURSE_OTHER_TENANT, brokerage_id: B2, team_id: null, title: "Price objection masterclass", summary: "price objection", body: CLEAN_BODY, status: "published", gap_tags: ["moment:pricing_objection", "moment:delayed_showing"], stage_tags: [], audience_roles: ["agent"], quiz_questions: QUIZ, authored_by: U.xan, required: false, display_priority: 9, view_count: 0 },
+      { id: COURSE_SHOWING, brokerage_id: B1, team_id: null, title: "Following up after every showing", summary: "Showing feedback the same day.", body: CLEAN_BODY, status: "published", gap_tags: ["moment:delayed_showing"], stage_tags: [], audience_roles: ["agent"], quiz_questions: QUIZ, authored_by: U.bo, required: false, display_priority: 5, view_count: 0 },
+    ],
+    learning_assignments: [], learning_module_channel_publications: [], knowledge_articles: [],
+    template_marketplace: opts.templates === false ? [] : [
+      { id: TPL, template_name: "Price objection reply script", template_type: "script", template_body: "Ask what they are comparing to.", brokerage_id: B1, author_user_id: U.bo, visibility: "brokerage_only", rating: 4.6, usage_count: 12, metadata: {} },
+      { id: TPL_OTHER_TENANT, template_name: "Price objection killer", template_type: "script", template_body: "x", brokerage_id: B2, author_user_id: U.xan, visibility: "brokerage_only", rating: 5, usage_count: 99, metadata: {} },
+    ],
+    showings, showing_feedback: [], transaction_deadlines: [], transaction_documents: [], contact_consent_events: [],
+    agent_client_messages: [], mentor_sessions: [], tasks: [], notifications: [], agent_action_ledger: [], agent_points_log: [],
+    call_coaching_insights: [], agent_certifications: [], ai_tool_usage: [], client_portal_activity: [], journey_stage_progress: [],
+    conversations: [], manager_completions: [], buyer_stage_coaching: [], property_preferences: [], content_topic_bank: [],
+  }, { uuidIds: true, stampCreatedAt: true, refuse: opts.refuse ?? {} })
+}
+
+// ── the seams (installed BEFORE any app module loads) ───────────────────────────────────────────────────────────────
+const G = globalThis as any
+G.__ZD3 = {
+  mem: null as MemClient | null, seat: null as string | null, model: 0, mail: 0, net: 0, journeyEvents: 0, foreign: new Set<string>(),
+  sess: () => Object.assign(G.__ZD3.mem, {
+    auth: { getUser: async () => ({ data: { user: G.__ZD3.seat ? { id: G.__ZD3.seat, email: `${G.__ZD3.seat.slice(0, 8)}@example.test`, user_metadata: {} } : null }, error: null }) },
+    rpc: async (name: string, args: Row) => {
+      // FIXTURE SHIM for public.award_agent_points_once (m968): one row per agent / reason / reference, the new total returned.
+      const m = G.__ZD3.mem as MemClient
+      if (name !== "award_agent_points_once") return { data: null, error: { message: `could not find the function public.${name}`, code: "PGRST202" } }
+      const log = (m.tables.agent_points_log ??= [])
+      if (log.some((r) => r.agent_id === args.p_agent_id && r.reason === args.p_reason && (r.reference_id ?? null) === (args.p_reference_id ?? null))) return { data: { already_awarded: true }, error: null }
+      const brokerage = (m.tables.agents ?? []).find((a) => a.id === args.p_agent_id)?.brokerage_id ?? null
+      if (!brokerage) return { data: null, error: { message: "agent not found", code: "P0001" } }
+      const id = `log-${log.length + 1}`
+      log.push({ id, agent_id: args.p_agent_id, brokerage_id: brokerage, points: args.p_points, reason: args.p_reason, reference_type: args.p_reference_type, reference_id: args.p_reference_id })
+      const total = log.filter((r) => r.agent_id === args.p_agent_id).reduce((s, r) => s + Number(r.points), 0)
+      return { data: { already_awarded: false, brokerage_id: brokerage, points_added: args.p_points, new_total: total, log_id: id }, error: null }
+    },
+  }),
+}
+const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
+const ROOT_URL = pathToFileURL(ROOT.endsWith("/") ? ROOT : `${ROOT}/`).href
+const MODEL = "globalThis.__ZD3.model++"
+const BY_URL: Record<string, string> = {
+  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__ZD3.sess() }; export async function createServerClient(){ return globalThis.__ZD3.sess() }",
+  "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__ZD3.sess() }",
+  "lib/ai/models.ts": `export async function generateTextRouted(){ ${MODEL}; return { text: "{}" } }; export async function generateObjectRouted(){ ${MODEL}; return { object: {} } }; export async function streamTextRouted(){ ${MODEL}; return { textStream: (async function*(){ yield 'x' })() } }`,
+  "lib/ai/generate.ts": `export async function generateAIJSON(){ ${MODEL}; return { data: null } }; export async function generateAIText(){ ${MODEL}; return { text: 'stub' } }; export async function generateChatResponse(){ ${MODEL}; return { text: 'stub' } }; export async function generateAIObject(){ ${MODEL}; return { success: true, object: {} } }; export function bookedGenerateObject(){ return async () => { ${MODEL}; return { object: {} } } }`,
+  "lib/providers/dispatch.ts": "export async function dispatchEmail(){ globalThis.__ZD3.mail++; return { ok: true, sent: true, success: true } }; export async function dispatchSms(){ globalThis.__ZD3.mail++; return { ok: true, sent: true, success: true } }",
+  "lib/education/skill-freshness-radar.ts": "export async function loadAgentCompetency(){ return { gaps: [] } }",
+  "lib/portal/journey-milestone-events.ts": "export async function emitJourneyCompletionEvents(){ globalThis.__ZD3.journeyEvents++; return { emitted: [], errors: [] } }",
+}
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }; export async function draftMode(){ return { isEnabled: false } }",
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (BY_SPEC[spec] !== undefined) return { url: `data:text/javascript,${encodeURIComponent(BY_SPEC[spec])}`, shortCircuit: true }
+    const r = next(spec, ctx)
+    if ((ctx?.parentURL ?? "").startsWith("data:")) return r
+    const path = String(r.url ?? "").split("?")[0]
+    // The tree under test must be the tree that LOADS: an "@/" import resolves through the tsconfig of the working directory,
+    // so a run pointed at another tree from this one would test this tree's modules under that tree's name. Counted, and judged.
+    if (path.startsWith("file:") && !path.includes("/node_modules/") && /\/(app|lib|components|hooks)\//.test(path) && !path.startsWith(ROOT_URL)) G.__ZD3.foreign.add(path)
+    const key = Object.keys(BY_URL).find((k) => path === realUrl(k))
+    if (!key) return r
+    return { url: `data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(realUrl(key))}; ${BY_URL[key]}`)}`, shortCircuit: true }
+  },
+})
+for (const k of Object.keys(process.env)) if (/API_KEY|_TOKEN|_SECRET|SUPABASE/.test(k)) delete process.env[k]
+// A coaching moment's state is sealed under a subkey of this key (lib/kernel/agent-coaching.ts sealMoment); a fixture value, not a secret.
+process.env.SECRETS_ENCRYPTION_KEY = "zd3-guard-test-key-not-a-secret-0123456789abcdef"
+;(globalThis as any).fetch = async () => { G.__ZD3.net++; throw new Error("network disabled in the 159ZD3 proof") }
+
+const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { console.log(`    (could not load ${p}: ${(e as Error).message.slice(0, 160)})`); return {} } }
+function fresh(seat: string | null, opts: WorldOpts = {}): MemClient {
+  G.__ZD3.mem = world(opts); G.__ZD3.seat = seat; G.__ZD3.model = 0; G.__ZD3.mail = 0; G.__ZD3.net = 0; G.__ZD3.journeyEvents = 0
+  return G.__ZD3.sess() as MemClient
+}
+const sit = (seat: string | null) => { G.__ZD3.seat = seat }
+const rows = (t: string): Row[] => (G.__ZD3.mem.tables[t] ?? []) as Row[]
+const svc = () => G.__ZD3.sess() as MemClient
+const fn = (mod: any, name: string): ((...a: any[]) => Promise<any>) => (typeof mod?.[name] === "function" ? mod[name] : async () => { throw new Error(`${name} does not exist at this tree`) })
+const hasFn = (mod: any, name: string) => typeof mod?.[name] === "function"
+/** A person never reads a stored key: snake_case words or a uuid in rendered text is a leak. */
+const ENUM_OR_UUID = /\b[a-z]+_[a-z_]+\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+async function main() {
+  console.log(`wave159-zd3 guard — tree under test: ${ROOT}`)
+  const AC = await load("lib/kernel/agent-coaching.ts")
+  const MS = await load("app/actions/onboarding/mentor-session.ts")
+  const PC = await load("lib/portal/persona-config.ts")
+  const WQ = await load("lib/customer-intelligence/website-question-topics.ts")
+  DOORS.Z21 = hasFn(AC, "coachingHelpLadder") && hasFn(AC, "revokeMentorClientContext") && hasFn(MS, "revokeClientShareAction") && hasFn(AC, "peerContextFor")
+  DOORS.RA11 = hasFn(WQ, "draftFaqArticle")
+  DOORS.RA14 = hasFn(AC, "peerContextFor") && hasFn(WQ, "draftFaqArticle") && hasFn(AC, "coachingHelpLadder")
+  DOORS.P7 = /function inboxThreadOutcome\(/.test(stripComments(raw("app/actions/ai-communication-hub.ts")))
+  DOORS.P11 = hasFn(PC, "planPersonaRecommendations") && hasFn(PC, "statedInvestorCriteriaFromForm")
+  console.log(`  doors present: ${Object.entries(DOORS).map(([g, v]) => `${g}=${v ? "yes" : "no"}`).join(" ")}`)
+
+  await z21Weekly(AC)
+  await z21Ladder(AC)
+  await z21Revoke(AC, MS)
+  await z21Outcome(AC)
+  await ra11(WQ)
+  await ra14(AC, WQ)
+  await p7()
+  await p11(PC)
+  await s6()
+
+  section("STUBS AND SIDE EFFECTS")
+  check("no model call was made by any door in this proof (every number came from a row)", G.__ZD3.model === 0, G.__ZD3.model)
+  check("nothing was sent and no network was touched", G.__ZD3.mail === 0 && G.__ZD3.net === 0, { mail: G.__ZD3.mail, net: G.__ZD3.net })
+  check("every product module that loaded came from the tree under test (run from inside it: cd <tree> && W159ZD3_ROOT=. …)", G.__ZD3.foreign.size === 0, [...G.__ZD3.foreign].slice(0, 5))
+
+  const dumpTo = process.env.W159ZD3_RENDER_PROPS
+  if (dumpTo) {
+    const target = resolve(dumpTo)
+    if (target.startsWith(resolve(process.cwd())) || target.startsWith(ROOT)) console.log(`  (render props NOT written: ${target} is inside the tree)`)
+    else { writeFileSync(target, JSON.stringify(DUMP, null, 2)); console.log(`  (render props written outside the tree: ${Object.keys(DUMP).join(", ")})`) }
+  }
+  if (failed > 0) { console.log(`\nFAILED`); for (const f of fails) console.log(`  ✗ ${f}`) }
+  console.log(`\n${passed} passed, ${failed} failed`)
+  console.log(failed === 0 ? "WAVE159_ZD3_PASS" : "WAVE159_ZD3_FAIL")
+  console.log(`BLIND SPOTS`)
+  for (const b of [
+    "Evidence class SIMULATED: an in-memory database with the live column names; no live row was read or written, no SQL applied.",
+    "The award_agent_points_once database function is a fixture shim here — its real once-only lock is m968's, proven by its own guard.",
+    "The competency model (skill-freshness-radar) is stubbed to no gaps, so a competency gap never competes in these briefs.",
+    "Some NEGATIVES state invariants that were already true before this lane (tenant isolation, the asker floor): at a tree without this lane's doors they are HELD red — the detail line says which would have passed by absence.",
+    "The mentor-share actions and the inbox reader take no clock: the share is granted and read on the wall clock alike, and the obligations' due times are 2001 and 2099, so neither outcome depends on the day this runs.",
+    "The platform funnel's signup → seats → billing → first login is lane ZL's (subscriber_journeys); RA14 here drives only this lane's journeys per shape.",
+    "Lead threads (leads are not contacts) carry no inbox outcome: their obligation is the AI ISA's outreach log, not manager_completions.",
+    "The inbox outcome reads up to 500 obligations for the threads on screen; a thread with more history shows its worst open one among those.",
+    "A FAQ draft is drafted, never answered: whether a person writes a good answer is not measurable here.",
+    "Renders are read from source (the chip, the explanation, the moment card); no browser drove these screens in this guard.",
+  ]) console.log(`  · ${b}`)
+  if (failed > 0) process.exit(1)
+}
+
+// ── Z21 · the weekly brief is THIS agent's, and it learns from last cycle ─────────────────────────────────────────────
+async function z21Weekly(AC: any) {
+  const report = fn(AC, "getAgentWeeklyReport"), runOne = fn(AC, "runAgentCoachingForAgent")
+  section("Z21 POSITIVE · two agents, two different evidence-linked briefs (the B2 baseline, through getAgentWeeklyReport)")
+  fresh(null)
+  const a = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  const b = (await drive(() => report(AG.bea, { now: T0 }, svc()))).r as any
+  DUMP.weeklyAnn = a; DUMP.weeklyBea = b
+  // The arithmetic (lib/kernel/agent-coaching.ts composeCoachingBrief): Ann cold book 12/5 = 2.40 > tour-to-offer 1+(0.20-0.05)/0.20 = 1.75 >
+  // no-shows 0.40/0.25 = 1.60; Bea tour-to-offer 1+(0.20-0)/0.20 = 2.00 > cold book 9/5 = 1.80 > no-shows 1.60 × 5/9. Neither is at or
+  // under her office's median, so no peer discount applies.
+  check("Z21 POSITIVE the two agents get DIFFERENT top recommendations (the old brief gave both the same focus line)", !!a && !!b && a.top_recommendation !== b.top_recommendation, { a: a?.top_recommendation, b: b?.top_recommendation })
+  check("Z21 POSITIVE Ann's focus is her cold book and the brief says why it beat the runner-up", /^Cold book first/.test(a?.why_this_focus ?? ""), a?.why_this_focus)
+  check("Z21 POSITIVE Bea's focus is tour to offer, with her own reason", /^Tour to offer first/.test(b?.why_this_focus ?? ""), b?.why_this_focus)
+  check("Z21 POSITIVE each focus carries its evidence, naming where it came from and her office's median", (a?.focus_evidence ?? []).some((e: string) => /office's median/.test(e)) && (b?.focus_evidence ?? []).some((e: string) => /office's median/.test(e)), { a: a?.focus_evidence, b: b?.focus_evidence })
+  check("Z21 POSITIVE Bea's small no-show sample is said, not hidden (5 appointments rank lower until there is more)", (await drive(async () => AC.composeCoachingBrief({ agentId: "x", name: "x", ytdGci: 0, closings: 0, activeDeals: 0, avgHealthScore: null, tours: 0, offers: 0, appointments: 5, noShows: 2, staleContacts: 0, lessonsAssigned: 0, lessonsCompleted: 0, educationCompletionPct: null }))).r?.ranked?.[0]?.evidence?.some((e: string) => /Small sample \(5\)/.test(e)) === true)
+
+  section("Z21 POSITIVE · last cycle's focus is re-measured: unchanged → a different approach; moved → it gives way")
+  fresh(null)
+  const w1 = await drive(() => runOne(AG.ann, B1, { now: T0 }, svc()))
+  const stored = rows("agent_client_messages").find((m) => m.entity_id === AG.ann)
+  check("Z21 POSITIVE week one's brief is proposed (gated) and RECORDS its focus beside the week tag", !!stored && /focus:cold_book=12\b/.test(String(stored?.rationale ?? "")), stored?.rationale ?? w1)
+  const stuck = (await drive(() => report(AG.ann, { now: at(7) }, svc()))).r as any
+  DUMP.weeklyAnnStuck = stuck
+  check("Z21 POSITIVE week two, the same cold book: the focus stays and CHANGES APPROACH (never the same sentence twice)", /did not move/.test(stuck?.top_recommendation ?? "") && /change the approach/.test(stuck?.top_recommendation ?? ""), stuck?.top_recommendation)
+  check("Z21 POSITIVE the stuck focus's evidence names last week's figure and its verdict", (stuck?.focus_evidence ?? []).some((e: string) => /Last focus \(week .*\): 12 then, 12 now \(unchanged\)/.test(e)), stuck?.focus_evidence)
+  for (const c of rows("contacts").filter((x) => (x.tags ?? []).includes("stale_of:ann")).slice(0, 8)) c.last_contacted_at = at(6).toISOString()
+  const moved = (await drive(() => report(AG.ann, { now: at(7) }, svc()))).r as any
+  check("Z21 POSITIVE week two after eight cold contacts were worked: a strength says the last focus moved, and the focus moves on", (moved?.wins ?? []).some((w: string) => /Last focus is moving: cold book went from 12 to 4/.test(w)) && !/^Cold book/.test(moved?.why_this_focus ?? "x"), { wins: moved?.wins, why: moved?.why_this_focus })
+  fresh(null, { refuse: { agent_client_messages: "permission denied (fixture)" } })
+  const blind = (await drive(() => report(AG.ann, { now: at(7) }, svc()))).r as any
+  check("Z21 NEGATIVE a refused read of last week's brief is 'no prior on record' — never 'did not move' and never 'is moving'", !!blind && !/did not move/.test(blind.top_recommendation ?? "") && !(blind.wins ?? []).some((w: string) => /Last focus/.test(w)), blind)
+}
+
+// ── Z21 · the safe-failure ladder (mentor → course → template → ask), through routeTeachableMoment ───────────────────
+async function z21Ladder(AC: any) {
+  const route = fn(AC, "routeTeachableMoment"), list = fn(AC, "listMyCoachingMoments")
+  const planFor = async (userId: string, opts: WorldOpts, kind = "pricing_objection") => {
+    fresh(null, opts)
+    const r = await drive(() => route(svc(), { brokerageId: userId === U.sol ? B3 : userId === U.nia ? B4 : B1, agentUserId: userId, kind, now: T0 }))
+    const plans = (await drive(() => list(svc(), { brokerageId: userId === U.sol ? B3 : userId === U.nia ? B4 : B1, userId }))).r as any[] | undefined
+    return { routed: r, plan: plans?.[0] }
+  }
+  section("Z21 POSITIVE · the help leads with the most personal help that EXISTS, with the facts behind it")
+  const full = await planFor(U.ann, {})
+  check("Z21 POSITIVE Ann (assigned mentor, a course with a quiz, a proven template): the mentor leads and the course backs it", full.plan?.lead === "mentor" && /Mina/.test(full.plan?.leadReason ?? "") && /Answering a price objection/.test(full.plan?.leadReason ?? ""), full.plan && { lead: full.plan.lead, reason: full.plan.leadReason })
+  check("Z21 POSITIVE the recommendation links the authorised mentor, the course (quiz, pass mark) and the proven template", full.plan?.mentor?.name?.startsWith("Mina") && full.plan?.course?.moduleId === COURSE && full.plan?.course?.questions >= 1 && full.plan?.template?.id === TPL, full.plan && { m: full.plan.mentor, c: full.plan.course?.moduleId, t: full.plan.template?.id })
+  check("Z21 POSITIVE the source evidence is said in words, from the agent's own record (no id, no client detail)", Array.isArray(full.plan?.evidence) && full.plan.evidence.some((e: string) => /Raised from a call you had/.test(e)) && !full.plan.evidence.some((e: string) => ENUM_OR_UUID.test(e)), full.plan?.evidence)
+  const noMentor = await planFor(U.ann, { mentor: false })
+  check("Z21 POSITIVE no mentor assigned → the course leads, and the reason names what was missing", noMentor.plan?.lead === "course" && /No mentor is assigned/.test(noMentor.plan?.leadReason ?? ""), noMentor.plan && { lead: noMentor.plan.lead, reason: noMentor.plan.leadReason })
+  const noCourse = await planFor(U.ann, { mentor: false, courses: false })
+  check("Z21 POSITIVE no mentor and no course with a quiz → the proven template leads", noCourse.plan?.lead === "template" && /Price objection reply script/.test(noCourse.plan?.leadReason ?? ""), noCourse.plan && { lead: noCourse.plan.lead, reason: noCourse.plan.leadReason })
+  const nothing = await planFor(U.ann, { mentor: false, courses: false, templates: false })
+  DUMP.plans = { mentor: full.plan, course: noMentor.plan, template: noCourse.plan, ask: nothing.plan }
+  check("Z21 POSITIVE nothing fits → it ASKS what would help (one question), and names no resource", nothing.plan?.lead === "ask" && typeof nothing.plan?.ask === "string" && /What would help most/.test(nothing.plan.ask) && !nothing.plan.mentor && !nothing.plan.course && !nothing.plan.template, nothing.plan && { lead: nothing.plan.lead, ask: nothing.plan.ask })
+  check("Z21 NEGATIVE with nothing in the library the plan invents no course, no template and no mentor", nothing.plan?.lead === "ask" && nothing.plan.course === null && nothing.plan.template === null && nothing.plan.mentor === null, nothing.plan)
+  const bea = await planFor(U.bea, {})
+  check("Z21 NEGATIVE Bea has no mentor relationship: the mentor never leads her plan (no mentor is borrowed from Ann)", !!bea.plan && bea.plan.lead !== "mentor" && bea.plan.mentor === null, bea.plan && { lead: bea.plan.lead, mentor: bea.plan.mentor })
+  check("Z21 NEGATIVE another tenant's course and template (rated higher) are never offered", full.plan?.course?.moduleId !== COURSE_OTHER_TENANT && full.plan?.template?.id !== TPL_OTHER_TENANT && noMentor.plan?.course?.moduleId !== COURSE_OTHER_TENANT)
+  const ladder = (h: any) => { try { return AC.coachingHelpLadder(h) } catch { return null } }
+  const passed = ladder({ kindLabel: "Price objection", mentorName: null, course: { title: "Answering a price objection", alreadyCompleted: true }, templateName: null })
+  check("Z21 NEGATIVE a course the agent already passed is never the lead (the same course twice is not new help)", passed?.lead === "ask" && /already passed/.test(passed?.leadReason ?? ""), passed)
+}
+
+// ── Z21 · the revoke door on a mentor share ─────────────────────────────────────────────────────────────────────────
+async function z21Revoke(AC: any, MS: any) {
+  const route = fn(AC, "routeTeachableMoment"), list = fn(AC, "listMyCoachingMoments"), sharedWithMe = fn(AC, "listClientsSharedWithMe")
+  const respond = fn(MS, "respondToCoachingMomentAction"), share = fn(MS, "shareClientWithMentorAction"), readCard = fn(MS, "readSharedClientCardAction"), revoke = fn(MS, "revokeClientShareAction")
+  section("Z21 · a mentor share can be ENDED early by the agent who gave it, and only by her")
+  fresh(U.ann)
+  await drive(() => route(svc(), { brokerageId: B1, agentUserId: U.ann, kind: "pricing_objection", now: T0 }))
+  const momentId = rows("tasks").find((t) => t.source === "coaching_moment")?.id as string
+  await drive(() => respond(momentId, "accepted"))
+  const granted = (await drive(() => share(momentId, C.sam))).r as any
+  sit(U.mina)
+  const before = (await drive(() => readCard(momentId, C.sam))).r as any
+  sit(U.ann)
+  DUMP.sharePlans = (await drive(() => list(svc(), { brokerageId: B1, userId: U.ann }))).r
+  sit(U.mina)
+  check("Z21 POSITIVE (setup) the share exists and the mentor reads the redacted card", granted?.ok === true && before?.ok === true && before.card?.firstName === "Sam", { granted, before })
+  sit(U.bea)
+  const byOther = (await drive(() => revoke(momentId, C.sam))).r as any
+  sit(U.mina)
+  const byMentor = (await drive(() => revoke(momentId, C.sam))).r as any
+  const stillThere = (await drive(() => readCard(momentId, C.sam))).r as any
+  check("Z21 NEGATIVE another agent cannot end it, and neither can the mentor (the share stands)", byOther?.ok === false && byMentor?.ok === false && stillThere?.ok === true, { byOther, byMentor, stillThere })
+  sit(U.ann)
+  const ended = (await drive(() => revoke(momentId, C.sam))).r as any
+  check("Z21 POSITIVE the agent ends her own share at once (revokedAt stamped)", ended?.ok === true && ended.alreadyEnded === false && typeof ended.revokedAt === "string", ended)
+  check("Z21 POSITIVE ending it leaves a receipt naming the moment and the contact", rows("agent_action_ledger").some((r) => r.action === "coaching.mentor_client_context.revoke" && (r.subject_id === C.sam || JSON.stringify(r).includes(C.sam))), rows("agent_action_ledger").map((r) => r.action))
+  sit(U.mina)
+  const after = (await drive(() => readCard(momentId, C.sam))).r as any
+  const listed = (await drive(() => sharedWithMe(svc(), { brokerageId: B1, mentorUserId: U.mina }))).r as any[]
+  check("Z21 NEGATIVE after revoke the mentor reads nothing and her list is empty", after?.ok === false && Array.isArray(listed) && listed.length === 0, { after, listed })
+  sit(U.ann)
+  const plans = (await drive(() => list(svc(), { brokerageId: B1, userId: U.ann }))).r as any[]
+  check("Z21 POSITIVE the agent's own moment no longer lists the client as shared", Array.isArray(plans) && (plans[0]?.sharedClients ?? ["x"]).length === 0, plans?.[0]?.sharedClients)
+  const again = (await drive(() => revoke(momentId, C.sam))).r as any
+  check("Z21 POSITIVE ending it twice says 'already ended' and writes nothing new", again?.ok === true && again.alreadyEnded === true && again.revokedAt === null, again)
+  const never = (await drive(() => revoke(momentId, C.pat))).r as any
+  check("Z21 NEGATIVE a client never shared on this moment cannot be 'ended' into a record", never?.ok === false, never)
+}
+
+// ── Z21 · the outcome is measured beyond tour-to-offer (a delayed-showing moment, end to end) ─────────────────────────
+async function z21Outcome(AC: any) {
+  const run = fn(AC, "runAgentCoaching"), list = fn(AC, "listMyCoachingMoments"), feedback = fn(AC, "recordMomentFeedback")
+  const CC = await load("lib/academy/course-completion.ts")
+  const attempt = fn(CC, "recordCourseAttempt")
+  const journey = async (refuseAtMeasure: boolean) => {
+    fresh(null, { showingsOpen: true })
+    await drive(() => run(B1, { now: T0 }, svc()))
+    const plans1 = ((await drive(() => list(svc(), { brokerageId: B1, userId: U.ann }))).r ?? []) as any[]
+    const m = plans1.find((p) => p.kind === "delayed_showing")
+    if (!m) return { m: null as any, final: null as any }
+    await drive(() => feedback(svc(), { brokerageId: B1, userId: U.ann, momentId: m.momentId, event: "accepted", now: T0 }))
+    const course = rows("learning_modules").find((x) => x.id === m.course?.moduleId)
+    await drive(() => attempt(svc(), { brokerageId: B1, userId: U.ann, module: course ?? { id: "none" }, answers: { 0: 1 }, now: T0 }))
+    await drive(() => run(B1, { now: at(1) }, svc()))
+    for (const s of rows("showings")) { s.completed_at = at(2).toISOString(); s.status = "completed" }
+    const measureDb = refuseAtMeasure ? refusing(svc(), "showings") : svc()
+    await drive(() => run(B1, { now: at(17) }, measureDb))
+    const final = (((await drive(() => list(svc(), { brokerageId: B1, userId: U.ann }))).r ?? []) as any[]).find((p) => p.momentId === m.momentId)
+    return { m, final }
+  }
+  section("Z21 POSITIVE · a delayed-showing moment is raised with its baseline, completed by quiz, and its outcome measured")
+  const ok = await journey(false)
+  check("Z21 POSITIVE the weekly run raised a delayed-showing moment with its baseline (two showings past their time)", !!ok.m && (ok.m.evidence ?? []).some((e: string) => /Showings past their time with no feedback was 2 when this was raised/.test(e)), ok.m && ok.m.evidence)
+  check("Z21 POSITIVE 15 days after the passing quiz, the same detector re-counts: 2 before, 0 after (improved)", /Showings past their time with no feedback: 2 before, 0 after \(improved\)/.test(ok.final?.outcome ?? ""), ok.final?.outcome)
+  const blind = await journey(true)
+  check("Z21 NEGATIVE a refused showings read at measurement time is 'not enough data' — never 'improved'", !!blind.final && /not enough data to compare yet/.test(blind.final.outcome ?? "") && !/improved/.test(blind.final.outcome ?? ""), blind.final?.outcome)
+  check("Z21 POSITIVE the metrics a moment can be measured on reach beyond tour-to-offer (no-shows, cold book, the three detectors)", Array.isArray(AC.MOMENT_OUTCOME_METRICS) && ["noshow_rate", "stale_contacts", "open_delayed_showing", "open_missed_document", "open_expired_consent"].every((k) => AC.MOMENT_OUTCOME_METRICS.includes(k)), AC.MOMENT_OUTCOME_METRICS)
+}
+/** The same client with one table refused (RLS-shaped), for a read-time refusal mid-journey. */
+function refusing(m: MemClient, table: string): MemClient {
+  const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
+  const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(refusal) : k === "maybeSingle" || k === "single" ? async () => refusal : () => chain), apply: () => chain })
+  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? chain : t.from(tb)) : t[k]) })
+}
+
+// ── RA11 · a recurring portal question → a knowledge-article draft → review → Academy → quiz → award ──────────────────
+async function ra11(WQ: any) {
+  const consider = fn(WQ, "considerCustomerQuestion")
+  const floor = Number(WQ?.QUESTION_TOPIC_FLOOR?.minDistinctAskers ?? 3)
+  const Q = "What does the builder warranty cover on a new home?"
+  const askers = (n: number) => async () => ({ rows: Array.from({ length: n }, (_, i) => ({ askerKey: `c:${u("4", 9000 + i)}`, content: Q, createdAt: `2026-11-${String(10 + i).padStart(2, "0")}T12:00:00.000Z`, channel: "portal" })) })
+  const intake = async () => ({ ok: true, inserted: 1, merged: 0, excluded: [] })
+  const deps = (n: number) => ({ readQuestions: askers(n), intake, openRepair: async () => null })
+  const drafts = (b: string) => rows("learning_modules").filter((m) => m.brokerage_id === b && (m.gap_tags ?? []).includes("faq:new_construction_warranty"))
+
+  section(`RA11 POSITIVE · ${floor} distinct askers → one FAQ draft on the knowledge rail, answer NOT written`)
+  fresh(null)
+  const r1 = (await drive(() => consider(svc(), { brokerageId: B1, text: Q, now: T0 }, deps(floor)))).r as any
+  const d = drafts(B1)
+  check("RA11 POSITIVE the topic is submitted AND the knowledge draft is created (its id returned)", r1?.status === "submitted" && r1?.faqDraft?.status === "created" && d.length === 1 && r1.faqDraft.id === d[0].id, r1)
+  check("RA11 positive control: the write log records that draft's insert (so 'no insert' below is a reading, not a blind log)", G.__ZD3.mem.writes.filter((w: any) => w.table === "learning_modules" && w.op === "insert").length === 1, G.__ZD3.mem.writes.map((w: any) => w.table))
+  check("RA11 POSITIVE the draft is a draft for customers, authored by nobody, not model-written", d[0]?.status === "draft" && (d[0]?.audience_roles ?? []).includes("customer") && d[0]?.authored_by === null && d[0]?.is_ai_generated === false, d[0])
+  check("RA11 POSITIVE the draft carries the authored question and a BLANK answer — nothing invented, no asker's words or ids", /the answer is not written yet/.test(d[0]?.body ?? "") && !/c:/.test(d[0]?.body ?? "") && !(d[0]?.body ?? "").includes(u("4", 9000)), d[0]?.body)
+  const r2 = (await drive(() => consider(svc(), { brokerageId: B1, text: Q, now: at(1) }, deps(floor + 1)))).r as any
+  check("RA11 POSITIVE a re-ask is the SAME draft (idempotent per tenant and question)", r2?.faqDraft?.status === "existing" && r2.faqDraft.id === d[0]?.id && drafts(B1).length === 1, r2?.faqDraft)
+
+  section("RA11 NEGATIVE · below the floor, a private question, a refused read and no tenant each draft nothing")
+  fresh(null)
+  const low = (await drive(() => consider(svc(), { brokerageId: B1, text: Q, now: T0 }, deps(floor - 1)))).r as any
+  check("RA11 NEGATIVE one fewer asker than the floor drafts nothing", low?.status === "below_floor" && drafts(B1).length === 0, low)
+  const mine = (await drive(() => consider(svc(), { brokerageId: B1, text: "Can I afford my payment on 123 Palm Street with my salary?", now: T0 }, deps(floor)))).r as any
+  check("RA11 NEGATIVE a question about one person's own money is never a topic and never a draft", mine?.status !== "submitted" && rows("learning_modules").filter((m) => m.status === "draft").length === 0, mine)
+  fresh(null, { refuse: { learning_modules: "permission denied (fixture)" } })
+  const refused = (await drive(() => consider(svc(), { brokerageId: B1, text: Q, now: T0 }, deps(floor)))).r as any
+  check("RA11 NEGATIVE a refused knowledge read drafts nothing and SAYS so (the topic itself still stands)", refused?.status === "submitted" && refused?.faqDraft?.status === "refused" && G.__ZD3.mem.writes.filter((w: any) => w.table === "learning_modules").length === 0, refused)
+  fresh(null)
+  const platform = (await drive(() => consider(svc(), { brokerageId: null, text: Q, now: T0 }, deps(floor)))).r as any
+  check("RA11 NEGATIVE with no tenant on the session nothing is published or drafted", platform?.status === "refused" && rows("learning_modules").length === 4, platform)
+
+  section("RA11 POSITIVE · an allowed publisher writes the answer and publishes; it is in the Academy; a passed quiz awards once")
+  fresh(null)
+  await drive(() => consider(svc(), { brokerageId: B1, text: Q, now: T0 }, deps(floor)))
+  const draftId = drafts(B1)[0]?.id as string
+  const LM = await load("app/actions/learning-modules.ts")
+  const update = fn(LM, "updateLearningModuleAction")
+  const answer = "# What a builder warranty covers\n\nMost builder warranties cover workmanship for one year, systems for two and structure for ten. Ask for the written warranty before closing and book your own inspection."
+  sit(U.ann)
+  const byAgent = (await drive(() => update(draftId, { body: answer, quizQuestions: QUIZ, status: "published" }))).r as any
+  sit(U.tess)
+  const byTeamLead = (await drive(() => update(draftId, { body: answer, quizQuestions: QUIZ, status: "published" }))).r as any
+  check("RA11 NEGATIVE an agent, and a team lead (team reach only), cannot publish the brokerage-wide answer", byAgent?.ok === false && byTeamLead?.ok === false && drafts(B1)[0]?.status === "draft", { byAgent, byTeamLead })
+  sit(U.bo)
+  const byBroker = (await drive(() => update(draftId, { body: answer, quizQuestions: QUIZ, status: "published" }))).r as any
+  check("RA11 POSITIVE the tenant's owner of record (an allowed publisher) publishes it with a quiz, and a receipt is left", byBroker?.ok === true && drafts(B1)[0]?.status === "published" && rows("agent_action_ledger").some((r) => r.action === "academy.learning_module.update"), byBroker)
+  const AA = await load("app/actions/academy.ts")
+  sit(U.ann)
+  const academy = ((await drive(() => fn(AA, "getAcademyContent")())).r ?? []) as any[]
+  check("RA11 POSITIVE the published answer is in the Academy", academy.some((c) => c.id === draftId), academy.map((c) => c.title))
+  const CC = await load("lib/academy/course-completion.ts")
+  const attempt = fn(CC, "recordCourseAttempt")
+  const mod = drafts(B1)[0]
+  const wrong = (await drive(() => attempt(svc(), { brokerageId: B1, userId: U.ann, module: mod, answers: { 0: 0 }, now: T0 }))).r as any
+  const right = (await drive(() => attempt(svc(), { brokerageId: B1, userId: U.ann, module: mod, answers: { 0: 1 }, now: T0 }))).r as any
+  const twice = (await drive(() => attempt(svc(), { brokerageId: B1, userId: U.ann, module: mod, answers: { 0: 1 }, now: T0 }))).r as any
+  check("RA11 NEGATIVE a wrong answer completes nothing", wrong?.ok === true && wrong.completedNow === false, wrong)
+  check("RA11 POSITIVE a passing graded attempt completes it once; a second is refused (already passed)", right?.ok === true && right.completedNow === true && twice?.ok === false && twice.code === "already_passed", { right, twice })
+  const AP = await load("lib/gamification/award-points.ts")
+  const award = fn(AP, "awardAgentPointsOnce")
+  const a1 = (await drive(() => award(svc(), { agentId: AG.ann, points: 25, reason: "training_completed", referenceType: "learning_module", once: { referenceId: draftId } }))).r as any
+  const a2 = (await drive(() => award(svc(), { agentId: AG.ann, points: 25, reason: "training_completed", referenceType: "learning_module", once: { referenceId: draftId } }))).r as any
+  check("RA11 POSITIVE the award lands once and the replay is declined (one ledger row)", a1?.ok === true && !a1.alreadyAwarded && a2?.ok === true && a2.alreadyAwarded === true && rows("agent_points_log").length === 1, { a1, a2 })
+}
+
+// ── RA14 · the same journeys per tenant shape ───────────────────────────────────────────────────────────────────────
+async function ra14(AC: any, WQ: any) {
+  const report = fn(AC, "getAgentWeeklyReport"), route = fn(AC, "routeTeachableMoment"), list = fn(AC, "listMyCoachingMoments"), consider = fn(WQ, "considerCustomerQuestion")
+  const others = (agent: keyof typeof AG, pred: (n: string) => boolean) => Object.keys(AG).filter((n) => n !== agent && pred(n)).length
+  section("RA14 · SOLO AGENT (one seat, its own brokerage)")
+  fresh(null)
+  const solo = (await drive(() => report(AG.sol, { now: T0 }, svc()))).r as any
+  check("RA14 POSITIVE solo: the brief ranks her own leaks and gives a focus with evidence", !!solo && !!solo.why_this_focus && (solo.focus_evidence ?? []).length > 0, solo)
+  check("RA14 NEGATIVE solo: no peer median is quoted — there is no cohort, and other tenants' agents are never one", !!solo && !(solo.focus_evidence ?? []).some((e: string) => /median/.test(e)), solo?.focus_evidence)
+  await drive(() => route(svc(), { brokerageId: B3, agentUserId: U.sol, kind: "pricing_objection", now: T0 }))
+  const soloPlan = (((await drive(() => list(svc(), { brokerageId: B3, userId: U.sol }))).r ?? []) as any[])[0]
+  check("RA14 POSITIVE solo: with no mentor, course or template in her tenant the plan ASKS (another tenant's are not offered)", soloPlan?.lead === "ask" && soloPlan.course === null && soloPlan.template === null, soloPlan && { lead: soloPlan.lead, c: soloPlan.course, t: soloPlan.template })
+
+  section("RA14 · TEAM (a team is a mini brokerage: its course is its own)")
+  fresh(null, { mentor: false })
+  await drive(() => route(svc(), { brokerageId: B1, agentUserId: U.bea, kind: "pricing_objection", now: T0 }))
+  await drive(() => route(svc(), { brokerageId: B1, agentUserId: U.ann, kind: "pricing_objection", now: T0 }))
+  const beaPlan = (((await drive(() => list(svc(), { brokerageId: B1, userId: U.bea }))).r ?? []) as any[])[0]
+  const annPlan = (((await drive(() => list(svc(), { brokerageId: B1, userId: U.ann }))).r ?? []) as any[])[0]
+  check("RA14 POSITIVE team: Bea (Team Two) is offered a course in her scope and it leads (no mentor)", beaPlan?.lead === "course" && [COURSE, COURSE_T2].includes(beaPlan?.course?.moduleId), beaPlan && { lead: beaPlan.lead, c: beaPlan.course?.moduleId })
+  check("RA14 NEGATIVE team: Ann (Team One) is never offered Team Two's course", !!annPlan && annPlan.course?.moduleId !== COURSE_T2, annPlan?.course)
+
+  section("RA14 · SINGLE-OFFICE BROKERAGE (no offices on file: the brokerage is the cohort)")
+  fresh(null, { shape: "single_office" })
+  const single = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  const singleCohort = others("ann", (n) => !["yui", "sol", "nia"].includes(n))
+  check("RA14 POSITIVE single office: Ann's evidence quotes her BROKERAGE's median across the tenant's other agents", (single?.focus_evidence ?? []).some((e: string) => new RegExp(`brokerage's median is .* across ${singleCohort} other agents`).test(e)), { want: singleCohort, got: single?.focus_evidence })
+  check("RA14 NEGATIVE single office: no office median is invented when no office is on file", !(single?.focus_evidence ?? []).some((e: string) => /office's median/.test(e)), single?.focus_evidence)
+
+  section("RA14 · MULTI-OFFICE BROKERAGE (the office first, the brokerage when the office is too small)")
+  fresh(null)
+  const ann = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  const eve = (await drive(() => report(AG.eve, { now: T0 }, svc()))).r as any
+  const annOffice = others("ann", (n) => ["bea", "cal", "dee", "mina"].includes(n))
+  check("RA14 POSITIVE multi office: Ann's cold book is compared with HER office only", (ann?.focus_evidence ?? []).some((e: string) => new RegExp(`office's median is .* across ${annOffice} other agents`).test(e)), { want: annOffice, got: ann?.focus_evidence })
+  check("RA14 POSITIVE multi office: Eve's office has one other agent, so her cohort falls back to the brokerage", (eve?.focus_evidence ?? []).some((e: string) => /brokerage's median/.test(e)) && !(eve?.focus_evidence ?? []).some((e: string) => /office's median/.test(e)), eve?.focus_evidence)
+  const eveTop = (eve?.focus_evidence ?? []).find((e: string) => /brokerage's median/.test(e)) ?? ""
+  const n = Number(/across (\d+) other agents/.exec(eveTop)?.[1] ?? -1)
+  fresh(null, { ownerOfRecord: false })
+  const deps3 = { readQuestions: async () => ({ rows: Array.from({ length: Number(WQ?.QUESTION_TOPIC_FLOOR?.minDistinctAskers ?? 3) }, (_, i) => ({ askerKey: `c:${u("4", 9100 + i)}`, content: "What does the builder warranty cover on a new home?", createdAt: "2026-11-20T12:00:00.000Z", channel: "portal" })) }), intake: async () => ({ ok: true, inserted: 1, merged: 0, excluded: [] }), openRepair: async () => null }
+  await drive(() => consider(svc(), { brokerageId: B1, text: "What does the builder warranty cover on a new home?", now: T0 }, deps3))
+  const officeDraft = rows("learning_modules").find((m) => m.status === "draft")
+  const LM = await load("app/actions/learning-modules.ts")
+  sit(U.bo)
+  const officeBroker = (await drive(() => fn(LM, "updateLearningModuleAction")(officeDraft?.id ?? "none", { body: "# Answer\n\nA written answer.", quizQuestions: QUIZ, status: "published" }))).r as any
+  check("RA14 NEGATIVE multi office: a broker who is not the tenant's owner of record cannot publish the brokerage-wide answer (brokers are per office)", !!officeDraft && officeBroker?.ok === false && officeDraft.status === "draft", officeBroker)
+  check("RA14 NEGATIVE multi office: the other tenant's agent is never in a cohort (Eve's brokerage cohort counts only her own tenant)", n > 0 && n <= others("eve", (x) => !["yui", "sol", "nia"].includes(x)), { n, eveTop })
+
+  section("RA14 · PLATFORM FUNNEL (a fresh tenant's first week, then its first value)")
+  fresh(null)
+  const nia = (await drive(() => report(AG.nia, { now: T0 }, svc()))).r as any
+  check("RA14 POSITIVE funnel: a brand-new agent is told honestly there is not enough data yet (no invented figure)", !!nia && /getting started/.test(nia.headline ?? "") && (nia.gaps ?? ["x"]).length === 0, nia)
+  const floor = Number(WQ?.QUESTION_TOPIC_FLOOR?.minDistinctAskers ?? 3)
+  const Q = "Which contingencies protect a buyer, and how long do they last?"
+  const deps = { readQuestions: async () => ({ rows: Array.from({ length: floor }, (_, i) => ({ askerKey: `s:session-${i}`, content: Q, createdAt: "2026-11-20T12:00:00.000Z", channel: "website" })) }), intake: async () => ({ ok: true, inserted: 1, merged: 0, excluded: [] }), openRepair: async () => null }
+  const first = (await drive(() => consider(svc(), { brokerageId: B4, text: Q, now: T0 }, deps))).r as any
+  check("RA14 POSITIVE funnel: the new tenant's first recurring question becomes ITS first knowledge draft", first?.faqDraft?.status === "created" && rows("learning_modules").some((m) => m.brokerage_id === B4 && m.status === "draft"), first)
+  check("RA14 NEGATIVE funnel: no other tenant gets that draft, and a platform-scope question drafts nothing", rows("learning_modules").filter((m) => m.status === "draft").every((m) => m.brokerage_id === B4) && ((await drive(() => consider(svc(), { brokerageId: null, text: Q, now: T0 }, deps))).r as any)?.status === "refused")
+}
+
+// ── P7 · one inbox, every thread's verified outcome and why ─────────────────────────────────────────────────────────
+async function p7() {
+  const HUB = await load("app/actions/ai-communication-hub.ts")
+  const get = fn(HUB, "getConversations")
+  const V = (n: number) => u("0", n)
+  const contact = (id: string, first: string) => ({ id, first_name: first, last_name: "Thread", email: null, phone: null, lifecycle_state: "active_client", lead_score: null, tcpa_consent: true, preferred_channel: "sms", call_stop_flag: false })
+  const conv = (n: number, b: string, inbound: boolean) => ({ id: V(n), brokerage_id: b, contact_id: C.sam, type: "sms", unread_count: 0, last_message_at: `2026-11-${String(10 + n).padStart(2, "0")}T12:00:00.000Z`, contacts: contact(C.sam, `T${n}`), agents: null, messages: inbound ? [{ body: "Is it still available?", created_at: "2026-11-20T10:00:00.000Z", direction: "inbound" }, { body: "Yes it is.", created_at: "2026-11-20T10:05:00.000Z", direction: "outbound" }] : [{ body: "Checking in.", created_at: "2026-11-20T10:00:00.000Z", direction: "outbound" }] })
+  const mc = (id: number, b: string, n: number, status: string, extra: Row = {}) => ({ id: u("0", 100 + id), brokerage_id: b, kind: "inbound_response", owner_manager: "ai_isa", subject_type: "contact", subject_id: C.sam, what: "Answer the sms that arrived 2026-11-20 10:00 UTC", stage: status === "closed" ? "done" : "awaiting_decision", status, due_at: "2026-11-20T10:15:00.000Z", attempts: 0, detection: null, evidence: [], context: { conversation_id: V(n) }, closed_at: null, created_at: "2026-11-20T10:00:00.000Z", ...extra })
+  const seed = (m: MemClient) => {
+    m.tables.conversations = [conv(1, B1, true), conv(2, B1, true), conv(3, B1, true), conv(4, B1, true), conv(5, B1, true), conv(6, B1, false), conv(7, B1, true), conv(8, B1, true), conv(9, B2, true)]
+    m.tables.manager_completions = [
+      mc(1, B1, 1, "closed", { closed_at: "2026-11-20T10:06:00.000Z", closed_by: "delivery_outcome", evidence: [{ kind: "decision", at: "2026-11-20T10:05:00.000Z", source: "agent_action_ledger:inbound.message.respond", ref: "inbound.message.respond:x", outcome: "reply_sent", detail: { reason: "Answered the availability question from the live listing status." } }, { kind: "delivery_outcome", at: "2026-11-20T10:06:00.000Z", source: "outcome_reconciliations", outcome: "delivered" }] }),
+      mc(2, B1, 2, "open", { due_at: "2099-01-01T00:00:00.000Z" }),
+      mc(3, B1, 3, "stalled", { due_at: "2001-01-01T00:00:00.000Z", detection: "stalled_decision", attempts: 2 }),
+      mc(4, B1, 4, "closed", { closed_at: "2026-11-21T10:00:00.000Z", created_at: "2026-11-21T09:00:00.000Z", evidence: [{ kind: "decision", at: "2026-11-21T09:30:00.000Z", source: "agent_action_ledger:inbound.message.respond", outcome: "reply_sent" }] }),
+      mc(5, B1, 4, "open", { due_at: "2001-01-01T00:00:00.000Z", created_at: "2026-11-19T09:00:00.000Z" }),
+      mc(6, B2, 5, "closed", { closed_at: "2026-11-20T10:06:00.000Z", evidence: [{ kind: "decision", at: "2026-11-20T10:05:00.000Z", source: "agent_action_ledger:inbound.message.respond", outcome: "reply_sent" }] }),
+      mc(7, B1, 7, "cancelled"),
+      mc(8, B1, 8, "open", { stage: "awaiting_human", due_at: "2099-01-01T00:00:00.000Z" }),
+    ]
+  }
+  section("P7 POSITIVE · every thread in the one inbox carries its outcome and the owning manager's explanation")
+  seed(fresh(U.ann))
+  const res = (await drive(() => get({ limit: 50 }))).r as any
+  DUMP.inbox = res?.conversations
+  const by = (n: number) => (res?.conversations ?? []).find((c: any) => c.id === V(n))?.outcome
+  check("P7 POSITIVE an answered thread is 'Answered — verified', owned by the AI ISA, with the decision's reason and evidence", by(1)?.status === "verified" && by(1)?.label === "Answered — verified" && by(1)?.owner === "AI ISA" && /availability question/.test(by(1)?.explanation ?? "") && (by(1)?.evidence ?? []).length === 2, by(1))
+  check("P7 POSITIVE an obligation not yet due reads 'Awaiting an answer' and says who owes it by when", by(2)?.status === "open" && /AI ISA owes/.test(by(2)?.explanation ?? ""), by(2))
+  check("P7 POSITIVE a stalled one reads 'Overdue', names the stall and how often the manager already tried", by(3)?.status === "overdue" && /Stalled decision/i.test(by(3)?.explanation ?? "") && /tried 2 times/.test(by(3)?.explanation ?? ""), by(3))
+  check("P7 POSITIVE a thread handed to a person says so", by(8)?.status === "open" && by(8)?.label === "Handed to a person", by(8))
+  check("P7 POSITIVE a thread with no inbound owes nothing; a withdrawn obligation says no answer is owed", by(6)?.status === "no_inbound" && by(7)?.status === "withdrawn", { six: by(6), seven: by(7) })
+  check("P7 NEGATIVE a newer answered message does not hide an older overdue one on the same thread", by(4)?.status === "overdue", by(4))
+  check("P7 NEGATIVE another tenant's closed obligation never marks this tenant's thread answered (it stays 'Not tracked')", by(5)?.status === "untracked" && by(5)?.label === "Not tracked", by(5))
+  check("P7 NEGATIVE the other tenant's thread is not in the inbox at all", !(res?.conversations ?? []).some((c: any) => c.id === V(9)))
+  const texts = (res?.conversations ?? []).flatMap((c: any) => c.outcome ? [c.outcome.label, c.outcome.explanation, ...(c.outcome.evidence ?? [])] : [])
+  check("P7 NEGATIVE no rendered outcome text carries a stored key or an id", texts.length > 0 && !texts.some((t: string) => ENUM_OR_UUID.test(t)), texts.filter((t: string) => ENUM_OR_UUID.test(t)))
+  check("P7 positive control: the leak finder sees a stored key and an id when they are there", ENUM_OR_UUID.test("decision — reply_sent") && ENUM_OR_UUID.test(`see ${u("0", 1)}`))
+  seed(fresh(U.ann, { refuse: { manager_completions: "permission denied (fixture)" } }))
+  const blind = (await drive(() => get({ limit: 50 }))).r as any
+  check("P7 NEGATIVE a refused obligation read marks every thread 'Not checked' — none is shown answered", (blind?.conversations ?? []).length > 0 && (blind?.conversations ?? []).every((c: any) => c.outcome?.status === "unknown" && c.outcome?.label === "Not checked"), (blind?.conversations ?? []).map((c: any) => c.outcome?.status))
+  const list = stripComments(raw("app/dashboard/communications/inbox/components/ConversationList.tsx")), inbox = stripComments(raw("app/dashboard/communications/inbox/InboxClient.tsx"))
+  check("P7 POSITIVE the list renders the outcome chip (label, explanation on hover) and the thread header renders the explanation and evidence", /convo\.outcome\.label/.test(list) && /title=\{convo\.outcome\.explanation\}/.test(list) && /selectedConvo\.outcome\.explanation/.test(inbox) && /selectedConvo\.outcome\.evidence/.test(inbox))
+}
+
+// ── P11 · persona results and the investor's stated criteria ────────────────────────────────────────────────────────
+async function p11(PC: any) {
+  const ACP = await load("app/actions/ai-client-portal.ts")
+  const JT = await load("app/actions/journey-tasks.ts")
+  const recommend = fn(ACP, "getRecommendedProperties"), complete = fn(JT, "completeTask")
+  section("P11 · an investor with nothing stated is ASKED; an investor and a first-time buyer in one ZIP get different results")
+  const empty = (() => { try { return PC.getInvestorCriteria({}) } catch { return null } })()
+  check("P11 NEGATIVE an investor who stated nothing is never given a 7% target, a strategy or a portfolio size", !!empty && empty.targetCapRate === null && empty.investmentStrategy === null && empty.portfolioSize === null, empty)
+  check("P11 POSITIVE what is missing is listed, so each one is asked", Array.isArray(empty?.missing) && empty.missing.join(",") === "targetCapRate,investmentStrategy,portfolioSize", empty?.missing)
+  fresh(U.ivy)
+  const inv = (await drive(() => recommend({ contactId: C.ivy, limit: 6 }))).r as any
+  sit(U.finn)
+  const ftb = (await drive(() => recommend({ contactId: C.finn, limit: 6 }))).r as any
+  const ids = (r: any) => (r?.properties ?? []).map((p: any) => p.id).join(",")
+  DUMP.investor = inv; DUMP.firstTimeBuyer = ftb
+  check("P11 POSITIVE the investor's homes are ordered by price per square foot, the first-time buyer's by budget and HOA (different order)", inv?.plan?.lens === "investor_value" && ftb?.plan?.lens === "first_home_fit" && ids(inv) !== ids(ftb) && ids(inv).length > 0 && ids(ftb).length > 0, { inv: ids(inv), ftb: ids(ftb) })
+  check("P11 POSITIVE their next steps differ: the investor is asked her target cap rate, the first-time buyer is sent to tour the top home", /target cap rate/i.test(inv?.plan?.nextStep?.label ?? "") && /tour/i.test(ftb?.plan?.nextStep?.label ?? ""), { inv: inv?.plan?.nextStep, ftb: ftb?.plan?.nextStep })
+  const invText = JSON.stringify({ p: (inv?.properties ?? []).map((p: any) => p.match_reason), s: inv?.plan?.nextStep, o: inv?.plan?.orderedBy })
+  check("P11 NEGATIVE nothing shown to the unstated investor asserts a cap rate figure or a strategy she never gave", !/\d+(\.\d+)?%/.test(invText) && !/Buy and Hold/.test(invText) && (inv?.plan?.asks ?? []).includes(PC.INVESTOR_CRITERIA_ASKS?.targetCapRate), invText)
+  check("P11 NEGATIVE another tenant's listing never reaches either client", !(inv?.properties ?? []).concat(ftb?.properties ?? []).some((p: any) => p.id === u("9", 5)))
+  sit(U.ivy)
+  const other = (await drive(() => recommend({ contactId: C.otherInv, limit: 6 }))).r as any
+  check("P11 NEGATIVE a client cannot read another tenant's client's recommendations (the contact gate refuses first)", other?.success === false && (other?.properties ?? []).length === 0, other)
+
+  section("P11 · a stated criterion is SAVED by the journey task and changes what she is shown")
+  const done = (await drive(() => complete({ contactId: C.ivy, taskId: "criteria", taskName: "Investment criteria", taskType: "investment_criteria", formData: { target_cap_rate: "6.5", investment_strategy: "BRRRR", portfolio_size: "2" } }))).r as any
+  const meta = rows("contacts").find((c) => c.id === C.ivy)?.metadata ?? {}
+  check("P11 POSITIVE the stated cap rate, strategy and portfolio size are merged onto her record (tenant-pinned, counted)", done?.success === true && meta.target_cap_rate === 6.5 && meta.investment_strategy === "BRRRR" && meta.portfolio_size === 2, { done, meta })
+  const after = (await drive(() => recommend({ contactId: C.ivy, limit: 6 }))).r as any
+  DUMP.investorStated = after
+  check("P11 POSITIVE with a stated target the next step runs the numbers against HER 6.5% and asks nothing more", /6\.5% target/.test(after?.plan?.nextStep?.label ?? "") && (after?.plan?.asks ?? ["x"]).length === 0, after?.plan)
+  fresh(U.ivy)
+  const garbled = (await drive(() => complete({ contactId: C.ivy, taskId: "criteria", taskName: "Investment criteria", taskType: "investment_criteria", formData: { target_cap_rate: "abc", investment_strategy: "Timeshare", portfolio_size: "-1" } }))).r as any
+  check("P11 NEGATIVE a garbled form states nothing: no criterion is written", garbled?.success === true && Object.keys(rows("contacts").find((c) => c.id === C.ivy)?.metadata ?? {}).length === 0, rows("contacts").find((c) => c.id === C.ivy)?.metadata)
+  fresh(U.finn)
+  const notHers = (await drive(() => complete({ contactId: C.ivy, taskId: "criteria", taskName: "Investment criteria", taskType: "investment_criteria", formData: { target_cap_rate: "9" } }))).r as any
+  check("P11 NEGATIVE another client cannot write her criteria (the contact gate refuses)", notHers?.success === false && Object.keys(rows("contacts").find((c) => c.id === C.ivy)?.metadata ?? {}).length === 0, notHers)
+}
+
+// ── S6 · the getBuyerCoaching pair: one function, two layers, one path ──────────────────────────────────────────────
+function appFiles(dir: string, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out
+  for (const e of readdirSync(dir)) {
+    const p = join(dir, e)
+    const s = statSync(p)
+    if (s.isDirectory()) { if (e !== "node_modules" && !e.startsWith(".")) appFiles(p, out) }
+    else if (/\.(ts|tsx)$/.test(e)) out.push(p)
+  }
+  return out
+}
+/** Does this (comment-stripped) source reach the ENGINE's getBuyerCoaching? A static named import, or a dynamic import destructuring it. */
+function reachesEngine(stripped: string): boolean {
+  const statik = /import\s*\{[^}]*\bgetBuyerCoaching\b[^}]*\}\s*from\s*["']@\/lib\/intelligence\/coaching-engine["']/.test(stripped)
+  const dynamic = /\{[^}]*\bgetBuyerCoaching\b[^}]*\}\s*=\s*await\s+import\(\s*["']@\/lib\/intelligence\/coaching-engine["']\s*\)/.test(stripped)
+  return statik || dynamic
+}
+async function s6() {
+  section("S6 · CLAUDE.md §6 — under app/ only the session door reaches the buyer-coaching engine")
+  check("S6 positive control: a static import of the engine's getBuyerCoaching is recognised", reachesEngine(`import { getBuyerCoaching } from "@/lib/intelligence/coaching-engine"`))
+  check("S6 positive control: the door's own dynamic import is recognised", reachesEngine(`const { getBuyerCoaching: coachingSurvivor } = await import("@/lib/intelligence/coaching-engine")`))
+  check("S6 positive control: a TOMBSTONE that names the engine is not a call site once comments are stripped", !reachesEngine(stripComments(`// import { getBuyerCoaching } from "@/lib/intelligence/coaching-engine" — removed\nexport const x = 1`)))
+  const reach = appFiles(join(ROOT, "app")).filter((f) => reachesEngine(stripComments(readFileSync(f, "utf8")))).map((f) => relative(ROOT, f)).sort()
+  check("S6 the ONLY app/ file that reaches the engine is the session door app/actions/buyer-coaching.ts", reach.length === 1 && reach[0] === "app/actions/buyer-coaching.ts", reach)
+  const page = stripComments(raw("app/dashboard/coaching/page.tsx"))
+  check("S6 the coaching page imports the door and calls it with a contact id (the gate, the receipt, then the survivor)", /import\s*\{\s*getBuyerCoaching\s*\}\s*from\s*["']@\/app\/actions\/buyer-coaching["']/.test(page) && /getBuyerCoaching\(\{\s*contactId:\s*contact\.id\s*\}\)/.test(page))
+  check("S6 the tombstone at the old import names the survivor at file:line", /lib\/intelligence\/coaching-engine\.ts:53/.test(raw("app/dashboard/coaching/page.tsx")) && /app\/actions\/buyer-coaching\.ts:36/.test(raw("app/dashboard/coaching/page.tsx")))
+  const BC = await load("app/actions/buyer-coaching.ts")
+  fresh(U.ann, { refuse: { buyer_stage_coaching: "permission denied (fixture)" } })
+  const doorRun = await drive(() => fn(BC, "getBuyerCoaching")({ contactId: C.sam }))
+  const door = doorRun.r as any
+  check("S6 through the door the page now takes: staff seat → a card, a receipt, and no model call on a refused cache", door?.success === true && !!door.coaching?.coaching_headline && rows("agent_action_ledger").some((r) => r.action === "coaching.buyer_stage_card.load") && G.__ZD3.model === 0, door ?? doorRun.threw)
+  sit(U.ivy)
+  const asContact = (await drive(() => fn(BC, "getBuyerCoaching")({ contactId: C.sam }))).r as any
+  check("S6 the door refuses a contact seat (the agent's playbook is not the buyer's)", asContact?.success === false, asContact)
+}
+
+main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_ZD3_FAIL\nBLIND SPOTS\n  · the guard itself threw before it finished; nothing after the throw was judged`); process.exit(1) })

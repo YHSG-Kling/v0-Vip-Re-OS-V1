@@ -12,19 +12,21 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { readSharedClientCardAction, shareClientWithMentorAction } from "@/app/actions/onboarding/mentor-session"
+import { readSharedClientCardAction, revokeClientShareAction, shareClientWithMentorAction } from "@/app/actions/onboarding/mentor-session"
 import { createKnowledgeDraftAction, submitKnowledgeForReviewAction, updateOwnKnowledgeDraftAction } from "@/app/actions/learning-modules"
 
 export interface ShareableMoment { momentId: string; label: string; mentorName: string }
 export interface ShareableContact { id: string; name: string }
+export interface LiveShare { momentId: string; contactId: string; contactName: string; mentorName: string; expiresAt: string }
 export interface SharedWithMe { momentId: string; contactId: string; agentName: string; topic: string; expiresAt: string }
 export interface MyArticle { id: string; title: string; summary: string | null; body: string | null; status: string; teamScoped: boolean }
 
-export function MentorSharePanel({ moments, contacts }: { moments: ShareableMoment[]; contacts: ShareableContact[] }) {
+export function MentorSharePanel({ moments, contacts, liveShares = [] }: { moments: ShareableMoment[]; contacts: ShareableContact[]; liveShares?: LiveShare[] }) {
   const [pending, start] = useTransition()
   const [pick, setPick] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<string | null>(null)
-  if (moments.length === 0 || contacts.length === 0) return null
+  const [ended, setEnded] = useState<Record<string, boolean>>({})
+  if ((moments.length === 0 || contacts.length === 0) && liveShares.length === 0) return null
   return (
     <Card>
       <CardHeader>
@@ -32,7 +34,7 @@ export function MentorSharePanel({ moments, contacts }: { moments: ShareableMome
         <CardDescription>Your mentor sees nothing about a client unless you choose to share it. A share shows a first name and a stage, for 14 days.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {moments.map((m) => (
+        {contacts.length > 0 && moments.map((m) => (
           <div key={m.momentId} className="flex flex-wrap items-center gap-2 text-sm">
             <span className="text-muted-foreground">{m.label} — with {m.mentorName}</span>
             <select className="rounded-md border bg-background px-2 py-1" value={pick[m.momentId] ?? ""} onChange={(e) => setPick((p) => ({ ...p, [m.momentId]: e.target.value }))}>
@@ -43,6 +45,18 @@ export function MentorSharePanel({ moments, contacts }: { moments: ShareableMome
               const r = await shareClientWithMentorAction(m.momentId, pick[m.momentId])
               setMsg(r.ok ? `Shared until ${new Date(r.expiresAt).toLocaleDateString()}.` : r.error)
             })}>Share</Button>
+          </div>
+        ))}
+        {/* WAVE 159 round Z (ZD3, P14): the revoke door — a share can end before its 14 days are up. */}
+        {liveShares.filter((l) => !ended[`${l.momentId}:${l.contactId}`]).map((l) => (
+          <div key={`${l.momentId}:${l.contactId}`} className="flex flex-wrap items-center gap-2 text-sm">
+            <span>{l.contactName} — shared with {l.mentorName}</span>
+            <Badge variant="outline">until {new Date(l.expiresAt).toLocaleDateString()}</Badge>
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => start(async () => {
+              const r = await revokeClientShareAction(l.momentId, l.contactId)
+              if (r.ok) setEnded((e) => ({ ...e, [`${l.momentId}:${l.contactId}`]: true }))
+              setMsg(r.ok ? (r.alreadyEnded ? "That share had already ended." : `Share ended. ${l.mentorName} can no longer see ${l.contactName}.`) : r.error)
+            })}>End share</Button>
           </div>
         ))}
         {msg && <p className="text-sm text-muted-foreground">{msg}</p>}

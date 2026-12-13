@@ -267,7 +267,7 @@ const CAPS: Cap[] = [
     src: SRC_146, keys: ["md:two_way_channels", "md:sms_unified_inbox", "md:inbox_social_email_status"], covers: ["r146_bidirectional", "r_one_inbox"],
     chain: "provider webhook (SMS / WhatsApp / Meta DM / voice) → processInboundCommunication / recordInboundMessage → conversation thread → getMessageThread (folds call transcripts) → /dashboard/communications/inbox",
     status: "PARTIAL", before: "M2", intended: "M4", target: "M3", verify: "driven test", lane: "ZC", owner: "Meta app review + field subscriptions (146R-RP-09)", priority: 7,
-    ev: [["lib/communications/inbound-record.ts", 434, "processInboundCommunication", "d"], ["app/api/webhooks/whatsapp/route.ts", 259, "processInboundCommunication", "c"], ["lib/voice/sms-inbound.ts", 53, "recordInboundMessage", "d"], ["app/api/providers/inbound/route.ts", 310, "recordInboundMessage", "c"], ["app/dashboard/communications/inbox/InboxClient.tsx", 213, "getMessageThread", "c"]],
+    ev: [["lib/communications/inbound-record.ts", 434, "processInboundCommunication", "d"], ["app/api/webhooks/whatsapp/route.ts", 259, "processInboundCommunication", "c"], ["lib/voice/sms-inbound.ts", 53, "recordInboundMessage", "d"], ["app/api/providers/inbound/route.ts", 310, "recordInboundMessage", "c"], ["app/dashboard/communications/inbox/InboxClient.tsx", 223, "getMessageThread", "c"]],
     note: "The channels converge on one thread store and one screen; the arbiter answers inbound SMS. §11.2 M4 asks for the one inbox to show the verified outcome and the manager's explanation per thread — the Command Center rail (ZC) is where that lands." },
   { id: "first_party_intent_watcher", wave: 146, band: "146–149", req: "A first-party intent watcher turns the tenant's own visitor and contact behaviour into intent signals.",
     src: SRC_146, keys: ["md:first_party_intent_watcher", "md:customer_360"], covers: ["r146_intent_watcher"],
@@ -477,7 +477,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(155) + " + DIRECTIVE §14 RA11", keys: ["md:portal_answer_decision", "md:education_delivery_loop", "acc:G159-N14"], covers: ["r155_portal_questions", "r_public_entry", "r159_finance_coaching_knowledge"],
     chain: "portal assistant / widget → classifyPortalQuestion → decidePortalAnswer (screened against sources) → fileQuestionDing (agent task) → considerCustomerQuestion (topic floor)",
     status: "OPEN ENGINEERING", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD3", owner: "none", priority: 11,
-    ev: [["lib/portal/question-answer-decision.ts", 505, "decidePortalAnswer", "d"], ["app/api/portal/ai-assistant/route.ts", 205, "decidePortalAnswer", "c"], ["lib/portal/question-answer-decision.ts", 601, "fileQuestionDing", "d"], ["app/api/portal/ai-assistant/route.ts", 231, "fileQuestionDing", "c"], ["lib/customer-intelligence/website-question-topics.ts", 250, "considerCustomerQuestion", "d"], ["app/api/widget/message/route.ts", 190, "considerCustomerQuestion", "c"]],
+    ev: [["lib/portal/question-answer-decision.ts", 505, "decidePortalAnswer", "d"], ["app/api/portal/ai-assistant/route.ts", 205, "decidePortalAnswer", "c"], ["lib/portal/question-answer-decision.ts", 601, "fileQuestionDing", "d"], ["app/api/portal/ai-assistant/route.ts", 231, "fileQuestionDing", "c"], ["lib/customer-intelligence/website-question-topics.ts", 299, "considerCustomerQuestion", "d"], ["app/api/widget/message/route.ts", 190, "considerCustomerQuestion", "c"]],
     note: "Answers and dings work; the loop from a recurring question to a course / FAQ / article and a followed-up outcome (RA11) is not closed (R6 Y4: the topic pool is not wired to articles)." },
   { id: "datafiniti", wave: 155, band: "154–155", req: "Datafiniti territory data through the governed door, paid pulls under approval.",
     src: SRC_148_155(155), keys: ["md:datafiniti_connector"], covers: ["r155_datafiniti"],
@@ -577,7 +577,7 @@ const CAPS: Cap[] = [
     src: SRC_159 + " (K3) + acceptance OC-C15 / W159-72", keys: ["md:contact_portal_by_kernel_persona_and_seller_plan_door", "md:client_portal_capabilities", "md:persona_widget_render", "acc:OC-C15", "acc:W159-72"], covers: ["z_meetingkit_voice_trend_portals_recovery", "r_public_entry"],
     chain: "portal route → resolvePortalExperience → getPersonaConfig (static PERSONA_CONFIGS) → widgets (getInvestorCriteria …)",
     status: "OPEN ENGINEERING", before: "M1", intended: "M3", target: "M2", verify: "source inspection", lane: "ZD3", owner: "none", priority: 10,
-    ev: [["lib/portal/persona-config.ts", 2636, "resolvePortalExperience", "d"], ["app/portal/listing-plan/[id]/page.tsx", 283, "resolvePortalExperience", "c"], ["lib/portal/persona-config.ts", 2275, "getPersonaConfig", "d"], ["app/portal/[contactId]/properties/page.tsx", 25, "getPersonaConfig", "c"], ["lib/portal/persona-config.ts", 123, "getInvestorCriteria", "d"]],
+    ev: [["lib/portal/persona-config.ts", 2824, "resolvePortalExperience", "d"], ["app/portal/listing-plan/[id]/page.tsx", 283, "resolvePortalExperience", "c"], ["lib/portal/persona-config.ts", 2336, "getPersonaConfig", "d"], ["app/portal/[contactId]/properties/page.tsx", 25, "getPersonaConfig", "c"], ["lib/portal/persona-config.ts", 162, "getInvestorCriteria", "d"]],
     note: "Static configuration per persona: the investor dashboard assumes a 7% target cap rate when the client never stated one (baseline B6) — an invented number shown as the client's goal. M1 for the business function." },
   { id: "recovery_bindings", wave: 159, band: "158–159", req: "Recovery: the five remaining recovery bindings connected; failed reactions replayed without stale or duplicate side effects (RA13).",
     src: SRC_159 + " (R6 OI-Y11-2: unbound autonomous rows 203 → 5) + DIRECTIVE §11.1 row 159 + §14 RA13", keys: ["md:kernel_reaction_replay", "md:reaper_net", "md:coverage_ledger_counts_owned_live_capabilities", "acc:OC-C60", "acc:G159-20"], covers: ["r159_recovery_bindings", "z_meetingkit_voice_trend_portals_recovery", "r146_self_healing"],
@@ -601,7 +601,7 @@ const CAPS: Cap[] = [
     src: SRC_159 + " (Y4) + acceptance G159-N10", keys: ["md:coaching_moments_by_the_agents_grant", "md:agent_coaching_loop", "md:round_y_review_coaching_and_knowledge", "acc:G159-N10"], covers: ["j_coaching", "r159_finance_coaching_knowledge"],
     chain: "weekly cron → runAgentCoaching → composeCoachingBrief (fixed threshold sentences) → coaching moments → listMyCoachingMoments (/dashboard/coaching); call → routeTeachableMoment",
     status: "OPEN ENGINEERING", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD3", owner: "none", priority: 11,
-    ev: [["lib/kernel/agent-coaching.ts", 153, "composeCoachingBrief", "d"], ["lib/kernel/agent-coaching.ts", 609, "composeCoachingBrief", "c"], ["lib/kernel/agent-coaching.ts", 580, "runAgentCoaching", "d"], ["app/api/cron/agent-coaching/route.ts", 48, "runAgentCoaching", "c"], ["lib/kernel/agent-coaching.ts", 1240, "listMyCoachingMoments", "d"], ["app/dashboard/coaching/page.tsx", 119, "listMyCoachingMoments", "c"], ["lib/kernel/agent-coaching.ts", 1049, "routeTeachableMoment", "d"], ["lib/voice/call-coaching.ts", 283, "routeTeachableMoment", "c"]],
+    ev: [["lib/kernel/agent-coaching.ts", 282, "composeCoachingBrief", "d"], ["lib/kernel/agent-coaching.ts", 621, "composeCoachingBrief", "c"], ["lib/kernel/agent-coaching.ts", 811, "runAgentCoaching", "d"], ["app/api/cron/agent-coaching/route.ts", 48, "runAgentCoaching", "c"], ["lib/kernel/agent-coaching.ts", 1558, "listMyCoachingMoments", "d"], ["app/dashboard/coaching/page.tsx", 138, "listMyCoachingMoments", "c"], ["lib/kernel/agent-coaching.ts", 1329, "routeTeachableMoment", "d"], ["lib/voice/call-coaching.ts", 283, "routeTeachableMoment", "c"]],
     note: "Two halves. The WEEKLY BRIEF (composeCoachingBrief) is fixed threshold sentences: two very different agents (20 tours / 1 offer vs 10 tours / 0 offers) get the same three sentences and the same focus line (baseline B2); a week-one agent is correctly told there is not enough data. The TEACHABLE MOMENT (routeTeachableMoment, test:wave159-y4 N10) does name an authorized mentor, an entitled course with a pass mark and a proven template, with reasons, and enrols nobody until the agent accepts — chosen by fixed rules (rating ≥ 4, used ≥ 3). R6 Y4: outcome measured for tour-to-offer only; mentor client-grant has no revoke door. Same-name pair to check under §6: getBuyerCoaching (lib/intelligence/coaching-engine.ts:53 and app/actions/buyer-coaching.ts:36)." },
   { id: "knowledge_academy", wave: 159, band: "158–159", req: "Knowledge: an agent or team drafts an article, authorized reviewers publish, the Academy records it.",
     src: SRC_159 + " (Y4) + acceptance G159-N14", keys: ["md:round_y_review_coaching_and_knowledge", "md:academy_education_split", "acc:G159-N14"], covers: ["r159_finance_coaching_knowledge", "r155_courses_points"],
@@ -657,6 +657,35 @@ const CAPS: Cap[] = [
     status: "PARTIAL", before: "M3", intended: "M3", target: "M3", verify: "source inspection", lane: "—", owner: "none",
     ev: [["lib/platform/platform-sentinel.ts", 561, "applySentinelLearning", "d"], ["app/api/cron/platform-sentinel/route.ts", 87, "applySentinelLearning", "c"]],
     note: "Learns from staff verdicts (an adaptive element). Not driven by this lane; graded from source." },
+]
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// LANE RESULTS (Batch 2) — what a repairing lane moved, keyed by an EXISTING capability id. `before` must equal the CAPS row's
+// `before` (the baseline is not re-graded here); `after` is the lane's reading, never above the row's `intended`, proved by a
+// package-script guard and sampled call sites this guard re-reads every run. One row per capability per lane; lanes append.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+interface LaneResult { cap: string; lane: Lane; before: Grade; after: Grade; status: Status; proof: string; ev: Ev[]; moved: string; open: string }
+const LANE_RESULTS: LaneResult[] = [
+  { cap: "coaching", lane: "ZD3", before: "M2", after: "M3", status: "PARTIAL", proof: "test:wave159-zd3",
+    ev: [["lib/kernel/agent-coaching.ts", 282, "composeCoachingBrief", "d"], ["lib/kernel/agent-coaching.ts", 250, "peerContextFor", "d"], ["lib/kernel/agent-coaching.ts", 595, "peerContextFor", "c"], ["lib/kernel/agent-coaching.ts", 621, "composeCoachingBrief", "c"], ["app/dashboard/coaching/page.tsx", 56, "getAgentWeeklyReport", "c"], ["lib/kernel/agent-coaching.ts", 1116, "coachingHelpLadder", "d"], ["lib/kernel/agent-coaching.ts", 1226, "coachingHelpLadder", "c"], ["lib/kernel/agent-coaching.ts", 1604, "revokeMentorClientContext", "d"], ["app/actions/onboarding/mentor-session.ts", 389, "revokeMentorClientContext", "c"], ["app/dashboard/coaching/coaching-extras.tsx", 56, "revokeClientShareAction", "c"], ["app/dashboard/coaching/page.tsx", 103, "getBuyerCoaching", "c"]],
+    moved: "The weekly brief ranks THIS agent's leaks by severity against her office's (else brokerage's) median — two agents with the B2 numbers now get different focuses ('Cold book first' vs 'Tour to offer first'), each with the evidence and the runner-up it beat; last week's focus is re-measured from the stored brief, a focus that did not move changes approach, one that moved gives way. A teachable moment leads by the safe-failure ladder (assigned mentor → course with a quiz → proven template → one question), never an invented resource, and its outcome is measured beyond tour-to-offer (no-shows, cold book, the three evidence detectors: a delayed-showing moment 2 → 0 after its quiz). The agent can end a mentor share early (revokeClientShareAction, receipted). The getBuyerCoaching pair is one function in two layers: the page now calls the gated door, tombstone at the old import.",
+    open: "The approach after a stuck focus is a fixed alternative per leak, not a generated plan; the competency model was stubbed in the proof; the coaching explanation shows on /dashboard/coaching, not on the Command Center; each page view writes up to ten buyer-card receipts." },
+  { cap: "persona_portals", lane: "ZD3", before: "M1", after: "M2", status: "PARTIAL", proof: "test:wave159-zd3",
+    ev: [["lib/portal/persona-config.ts", 162, "getInvestorCriteria", "d"], ["lib/portal/persona-config.ts", 2434, "planPersonaRecommendations", "d"], ["app/actions/ai-client-portal.ts", 97, "planPersonaRecommendations", "c"], ["lib/portal/persona-config.ts", 178, "statedInvestorCriteriaFromForm", "d"], ["app/actions/journey-tasks.ts", 161, "statedInvestorCriteriaFromForm", "c"]],
+    moved: "An investor who stated nothing is ASKED (target cap rate, strategy, portfolio size) — no 7%, no 'Buy and Hold'; an investor and a first-time buyer in one ZIP get a different order (price per square foot vs budget fit and HOA) and a different next step; a stated criterion is saved by the journey task (tenant-pinned, counted) and the next step then runs the numbers against her own target. The recommendations door now gates the contact first and reads listings in the contact's tenant only.",
+    open: "The order is a fixed rule per persona, not a plan; no cap rate is computed (no rent figure on file); seller, relocation and other personas are unchanged." },
+  { cap: "unified_inbox", lane: "ZD3", before: "M2", after: "M3", status: "PARTIAL", proof: "test:wave159-zd3",
+    ev: [["app/actions/ai-communication-hub.ts", 412, "inboxThreadOutcome", "d"], ["app/actions/ai-communication-hub.ts", 356, "inboxThreadOutcome", "c"], ["app/dashboard/communications/inbox/components/ConversationList.tsx", 260, "convo.outcome.explanation", "l"], ["app/dashboard/communications/inbox/InboxClient.tsx", 564, "selectedConvo.outcome.explanation", "l"]],
+    moved: "Inside the one inbox (no second inbox), every conversation thread carries its outcome read from the obligation the inbound path opens (manager_completions inbound_response): answered and verified with the owning manager's decision reason and evidence, awaiting an answer, handed to a person, overdue (worst wins; stall named, attempts counted), withdrawn, not tracked, or — on a refused read — not checked. Plain words only; another tenant's obligation never marks a thread answered.",
+    open: "Lead threads (leads are not contacts) carry no outcome; only the inbound-response obligation is read; the inbox shows the loop but adjusts nothing itself." },
+  { cap: "portal_questions_learning", lane: "ZD3", before: "M2", after: "M2", status: "PARTIAL", proof: "test:wave159-zd3",
+    ev: [["lib/customer-intelligence/website-question-topics.ts", 206, "draftFaqArticle", "d"], ["lib/customer-intelligence/website-question-topics.ts", 322, "draftFaqArticle", "c"], ["app/api/widget/message/route.ts", 190, "considerCustomerQuestion", "c"], ["lib/education/client-tutor.ts", 239, "considerCustomerQuestion", "c"]],
+    moved: "The loop is closed to the knowledge rail: when a customer question crosses the distinct-asker floor, the same crossing opens ONE FAQ draft per tenant and topic (status draft, customer audience, authored by nobody, the answer left blank for a person to write) — idempotent, refused reads said, no tenant → nothing.",
+    open: "Whether the published answer reduces repeat questions is not measured, so the loop is rule-driven (M2), not adaptive; nothing drafts the answer (by design — no model-authored answer)." },
+  { cap: "knowledge_academy", lane: "ZD3", before: "M2", after: "M2", status: "COMPLETE WITH PROOF", proof: "test:wave159-zd3",
+    ev: [["app/actions/learning-modules.ts", 193, "updateLearningModuleAction", "d"], ["app/dashboard/admin/learning-modules/learning-modules-client.tsx", 189, "updateLearningModuleAction", "c"], ["lib/academy/course-completion.ts", 47, "recordCourseAttempt", "d"], ["lib/academy/course-completion.ts", 70, "gradeQuiz", "c"]],
+    moved: "Driven end to end over the FAQ draft: the tenant's owner of record publishes it with a quiz (receipted); an agent, a team lead and a per-office broker are refused; it is in the Academy; a wrong answer completes nothing, a passing graded attempt completes it once, the award lands once.",
+    open: "The once-only award lock is the database function's (m968), shimmed in this proof." },
 ]
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -815,6 +844,31 @@ function annotationDefects(caps: readonly Cap[]): string[] {
     if (!c.keys.some((k) => k.startsWith("md:") || k.startsWith("cron:") || k.startsWith("table:"))) out.push(`${c.id}: no registry key that names an accountable manager`)
     if (!c.ev.some((e) => e[3] === "c" || e[3] === "l")) out.push(`${c.id}: no sampled live call site`)
     for (const e of c.ev) if (!/^(app|lib|workflows)\//.test(e[0])) out.push(`${c.id}: evidence ${e[0]} is not product code`)
+  }
+  return out
+}
+
+/** A lane result must answer an existing row, agree with its baseline, stay within its intended grade and name a real proof. */
+function laneResultDefects(results: readonly LaneResult[], caps: readonly Cap[], scripts: ReadonlySet<string>): string[] {
+  const out: string[] = []
+  const byId = new Map(caps.map((c) => [c.id, c]))
+  const seen = new Set<string>()
+  for (const r of results) {
+    const key = `${r.cap}/${r.lane}`
+    if (seen.has(key)) out.push(`${key}: duplicate lane result`); seen.add(key)
+    const c = byId.get(r.cap)
+    if (!c) { out.push(`${key}: no capability row with that id`); continue }
+    if (![r.before, r.after].every((x) => (GRADES as readonly string[]).includes(x))) out.push(`${key}: grade outside M0–M4`)
+    if (r.before !== c.before) out.push(`${key}: before ${r.before} disagrees with the row's baseline ${c.before}`)
+    if (g(r.after) < g(r.before)) out.push(`${key}: after below before`)
+    if (g(r.after) > g(c.intended)) out.push(`${key}: after above the intended grade ${c.intended}`)
+    if (!(STATUSES as readonly string[]).includes(r.status)) out.push(`${key}: status ${r.status}`)
+    if (r.status === "COMPLETE WITH PROOF" && g(r.after) < g(c.intended)) out.push(`${key}: COMPLETE WITH PROOF below the intended grade`)
+    if (!(LANES as readonly string[]).includes(r.lane) || r.lane === "—" || r.lane === "OWNER") out.push(`${key}: not a repairing lane`)
+    if (!scripts.has(r.proof)) out.push(`${key}: proof ${r.proof} is not a package script`)
+    if (!r.ev.some((e) => e[3] === "c" || e[3] === "l")) out.push(`${key}: no sampled live call site`)
+    for (const e of r.ev) if (!/^(app|lib|workflows)\//.test(e[0])) out.push(`${key}: evidence ${e[0]} is not product code`)
+    if (!r.moved.trim() || !r.open.trim()) out.push(`${key}: what moved and what is still open must both be said`)
   }
   return out
 }
@@ -1021,7 +1075,23 @@ function renderDoc(reg: Registries, ctx: { codePlanes: { planes: string[]; verbs
   P("|---|---|---|---|")
   for (const r of REQUIRED) P(`| \`${r.id}\` | ${r.wave} | "${esc(r.phrase)}" (${r.src}) | ${CAPS.filter((c) => c.covers.includes(r.id)).map((c) => `\`${c.id}\``).join(", ")} |`)
   P()
-  P("## 10. Blind spots")
+  P("## 10. Lane results — before → after, keyed by an existing capability (Batch 2 lanes append)")
+  P()
+  P("`before` is the row's baseline above (never re-graded here); `after` is the repairing lane's reading — never above `intended`, proved by the named guard, every cited call site re-read on every run. The integrator records the reached grade.")
+  P()
+  P("| Capability | Lane | Before → after (intended) | Status after | Proof | Evidence (re-read) |")
+  P("|---|---|---|---|---|---|")
+  for (const r of LANE_RESULTS) {
+    const c = CAPS.find((x) => x.id === r.cap)
+    P(`| \`${r.cap}\` | ${r.lane} | ${r.before} → ${r.after} (${c?.intended ?? "?"}) | ${r.status} | \`${r.proof}\` | ${r.ev.map((e) => `\`${e[0]}:${e[1]}\` ${e[3] === "l" ? "carries" : e[3] === "d" ? "defines" : "calls"} \`${e[2]}\``).join("; ")} |`)
+  }
+  P()
+  for (const r of LANE_RESULTS) {
+    P(`**\`${r.cap}\` (${r.lane}, ${r.before} → ${r.after})** — ${r.moved}`)
+    P(`- Still open: ${r.open}`)
+    P()
+  }
+  P("## 11. Blind spots")
   P()
   for (const b of BLIND_SPOTS) P(`- ${b}`)
   P()
@@ -1158,11 +1228,16 @@ async function main(): Promise<void> {
   check("every annotation is in the §11.2 vocabulary, the punch-list rule holds (≤ M2 where M3–M4 is intended ⇒ a lane or OWNER and a priority), and every row cites a live call site in product code", ann.length === 0, ann.join("; "))
   const plantedAnn = annotationDefects([{ ...CAPS[0], id: "za_control_unrepaired", before: "M1", intended: "M4", target: "M1", lane: "—", priority: undefined, ev: [["scripts/x.ts", 1, "x", "d"]] }])
   check("…POSITIVE CONTROL · an M1 row where M4 is intended with no lane, no priority and only script evidence is caught (3 defects)", plantedAnn.length >= 3, plantedAnn.join("; "))
+  const lr = laneResultDefects(LANE_RESULTS, CAPS, reg.pkg)
+  check(`every one of the ${LANE_RESULTS.length} lane results answers an existing row, agrees with its baseline, stays within its intended grade and names a package-script proof`, lr.length === 0, lr.join("; "))
+  const lrPlanted = laneResultDefects([{ ...LANE_RESULTS[0], cap: "za_control_no_such_row" }, { ...LANE_RESULTS[0], before: "M0", after: "M4", proof: "test:za-no-such-proof", lane: "—" }], CAPS, reg.pkg)
+  check("…POSITIVE CONTROL · an unknown capability, a re-graded baseline, an after above intended, a missing proof and a non-repairing lane are each caught", lrPlanted.length >= 5, lrPlanted.join("; "))
 
   const drift: string[] = []
   let evCount = 0
   for (const c of CAPS) for (const e of c.ev) { evCount++; const d = evidenceDefect(ROOT, e); if (d) drift.push(`${c.id}: ${d}`) }
   for (const p of PLANES) { evCount++; const d = evidenceDefect(ROOT, p.ev); if (d) drift.push(`plane ${p.plane}: ${d}`) }
+  for (const r of LANE_RESULTS) for (const e of r.ev) { evCount++; const d = evidenceDefect(ROOT, e); if (d) drift.push(`lane result ${r.cap}/${r.lane}: ${d}`) }
   check(`RA01 POSITIVE · all ${evCount} sampled call sites still exist and carry their symbol IN CODE (comments stripped, strings blanked)`, drift.length === 0, drift.join("\n      "))
   // RA15 baseline rows name real capabilities, and every RA15 journey the lanes list has a baseline row
   const capIds = new Set(CAPS.map((c) => c.id))

@@ -27,20 +27,30 @@ export async function getRecommendedProperties(params: {
   contactId: string
   limit?: number
 }) {
+  // WAVE 159 round Z (lane ZD3, P11) — THE CONTACT GATE FIRST (CLAUDE.md §4: a "use server" export is a public endpoint). This
+  // reader leaned on the session client's row security alone; it now opens with the same gate the portal's other readers use
+  // (lib/portal/require-contact-access.ts requireContactAccess, read intent) and anchors the listing pool to the GATE's tenant.
+  const { requireContactAccess } = await import("@/lib/portal/require-contact-access")
+  const access = await requireContactAccess(params.contactId, { intent: "read" })
+  if (!access.ok) return { success: false, error: access.error, properties: [], plan: null }
   const supabase = await createClient()
   
   try {
     // Budget lives on contacts; beds/cities criteria live in property_preferences. The old
     // code selected desired_neighborhoods/bedrooms_min/etc. off contacts (phantom columns) →
     // the query errored and the portal returned no matches.
-    const { data: contact } = await supabase
+    // WAVE 159 round Z (lane ZD3, P11): the persona and the client's own stated criteria (contacts.metadata) decide the
+    // ORDER and the next step (lib/portal/persona-config.ts planPersonaRecommendations) — an investor and a first-time buyer
+    // in one ZIP no longer get the same homes in the same order. The read's error is read: a refused read is not "no homes".
+    const { data: contact, error: contactError } = await supabase
       .from("contacts")
-      .select("budget_min, budget_max, brokerage_id")
+      .select("budget_min, budget_max, brokerage_id, contact_persona, metadata")
       .eq("id", params.contactId)
-      .single()
+      .maybeSingle()
 
+    if (contactError) throw contactError
     if (!contact) {
-      return { success: true, properties: [] }
+      return { success: true, properties: [], plan: null }
     }
 
     const { loadBuyerCriteria } = await import("@/lib/buyer-search/buyer-criteria")
@@ -51,10 +61,11 @@ export async function getRecommendedProperties(params: {
       .from("listings")
       .select("*")
       // tenant anchor (scope burn-down): recommendations come from the contact's own brokerage
-      .eq("brokerage_id", contact.brokerage_id)
+      .eq("brokerage_id", access.brokerageId)
       .eq("status", "active")
       .order("created_at", { ascending: false })
-      .limit(params.limit || 10)
+      // The pool the persona ranks: wider than what is shown, so the order is a choice, not the newest few re-sorted.
+      .limit(Math.min(40, (params.limit || 10) * 4))
 
     const minPrice = contact.budget_min ?? criteria?.minPrice ?? null
     const maxPrice = contact.budget_max ?? criteria?.maxPrice ?? null
@@ -75,14 +86,21 @@ export async function getRecommendedProperties(params: {
     // DOM is computed from go_live_date — the column does not exist on
     // listings. Materialize it before returning so client UIs can read
     // `days_on_market` directly.
-    const properties = (listings || []).map((l: any) => ({
+    const pool = (listings || []).map((l: any) => ({
       ...l,
       days_on_market: computeDaysOnMarket(l.go_live_date),
     }))
-    return { success: true, properties }
+    const metadata = typeof contact.metadata === "string"
+      ? (() => { try { return JSON.parse(contact.metadata || "{}") } catch { return {} } })()
+      : (contact.metadata ?? {})
+    const { planPersonaRecommendations } = await import("@/lib/portal/persona-config")
+    const plan = planPersonaRecommendations({ persona: contact.contact_persona, listings: pool, customFields: metadata, budgetMax: maxPrice, contactId: params.contactId })
+    const byId = new Map(pool.map((l: any) => [l.id, l]))
+    const properties = plan.ranked.slice(0, params.limit || 10).map((r) => ({ ...byId.get(r.id), match_reason: r.reasons.join(" · ") || null }))
+    return { success: true, properties, plan: { lens: plan.lens, orderedBy: plan.orderedBy, nextStep: plan.nextStep, asks: plan.asks } }
   } catch (error) {
     console.error("[getRecommendedProperties] Error:", error)
-    return { success: false, error: "Failed to fetch recommended properties", properties: [] }
+    return { success: false, error: "Failed to fetch recommended properties", properties: [], plan: null }
   }
 }
 
