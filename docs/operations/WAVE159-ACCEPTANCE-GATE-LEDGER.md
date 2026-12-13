@@ -4,6 +4,8 @@
 
 Lane 159N. One section per gate G159-00..22 and G159-R1..R5, then the 75 original cases and the 60 owner canaries, all read from one machine-readable map (`scripts/wave159-acceptance-map.ts`). Every guard key and assertion id named here is checked against the guard's stripped source by `test:wave159-canaries`.
 
+Round Y added one section per child gate G159-N01..N30; round Z (lane ZM) added one per acceptance gate G159-Z01..Z25 (directive 2026-12-12 §8) and one per retrospective gate G159-RA01..RA15 (§14). Additive: no row above them was replaced.
+
 ## How to read a word
 
 - **PASS—CODE** — the real function or route ran over the in-memory database, state was read back, a negative control exists. Providers are SIMULATED and counted. It proves the code, not production.
@@ -12,28 +14,28 @@ Lane 159N. One section per gate G159-00..22 and G159-R1..R5, then the 75 origina
 
 ## Totals
 
-Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states + 30 round-Y child gates (addendum 2026-12-09 §6).
+Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states + 30 round-Y child gates (addendum 2026-12-09 §6) + 25 round-Z acceptance gates (directive 2026-12-12 §8) + 15 round-Z retrospective gates (§14).
 
 | Evidence word | Rows |
 |---|---|
-| PASS—CODE | 133 |
-| PASS—RENDERED | 0 |
+| PASS—CODE | 147 |
+| PASS—RENDERED | 1 |
 | PASS—LIVE READ | 0 |
-| PARTIAL | 16 |
-| OWNER-HELD | 31 |
+| PARTIAL | 36 |
+| OWNER-HELD | 33 |
 | NOT RUN | 4 |
 | NOT PROVEN | 2 |
-| FAIL | 5 |
+| FAIL | 8 |
 | PENDING | 2 |
 
 | Proof kind (a row counts once under each kind it names) | Rows |
 |---|---|
-| driven-door | 161 |
-| rendered | 16 |
+| driven-door | 197 |
+| rendered | 27 |
 | live-read | 1 |
-| source-scan | 10 |
-| simulated-provider | 52 |
-| (none — no proof claimed) | 7 |
+| source-scan | 13 |
+| simulated-provider | 61 |
+| (none — no proof claimed) | 8 |
 
 ## Blind spots (published beside the numbers)
 
@@ -581,6 +583,342 @@ Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Exercised:** nothing — no proof is claimed.
 - **Note:** PENDING — the integrator fills this after the exact-commit chain, build, CI and review.
 
+## Round Z — the 25 acceptance gates (directive 2026-12-12 §8; additive, nothing above is replaced)
+
+### G159-Z01 — PARTIAL
+
+- **Pass condition (short):** Real tenant Command Center desktop and mobile screenshots show a polished hierarchy, actionable arbiter decisions and no decorative dead controls.
+- **Lane:** ZC.
+- **Named evidence:** `test:wave159-zc` POS `Z01 POSITIVE the decision rail renders decision cards with why / freshness / confidence / next step / owner / deadline`, `Z01 POSITIVE Approve and Reject, DRIVEN through the door the card calls` · NEG `Z01 NEGATIVE no rendered control is dead and no stored key reaches the page`, `Z01 NEGATIVE no dead control — every <button>/<Button> the rail and its cards draw carries a handler`
+- **Exercised:** driven-door, rendered.
+- **Note:** running-app screenshots: lane ZP (pending integration). Proven here: the decision rail RENDERED from its server markup on fixture data (static-markup screenshots, not the running app), and Approve / Reject DRIVEN through the door the card calls over the in-memory database (SIMULATED). Every card carries why, freshness, confidence, next step, owner and deadline; every button has a handler, every link resolves to a page that exists, and no stored key reaches the page. Not proven: a real tenant's running Command Center at desktop and mobile width.
+
+### G159-Z02 — FAIL
+
+- **Pass condition (short):** Owner, office broker, team lead, agent, TC, compliance and platform staff views are role-appropriate and reveal no cross-tenant or cross-office confidential data.
+- **Lane:** ZC.
+- **Named evidence:** `test:wave159-zc` POS `Z02 POSITIVE the rail's authority agrees with the door for every seat`, `Z02 POSITIVE every workspace tile is a page already in that seat's own menu (8 seats)` · NEG `Z02 NEGATIVE the door the rail calls refuses another tenant's decision and another office's — 0 sends reached`, `Z02 NEGATIVE the office-1 broker's queue holds office 1's message only`, `Z02 NEGATIVE platform staff receive COUNTS, never a tenant's draft`
+- **Exercised:** driven-door.
+- **Review findings on this gate:**
+  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
+  - R2A-06 (P1) — OPEN — the compliance officer may open a deal through submitOfferToCompliance; left on the review basis pending an owner ruling.
+- **Note:** OPEN P1 R2E-04: an agent reads every listing of the tenant, another office's private terms included, and a TC reads tenant-wide, through row security (live read 2026-12-07). The same finding holds G159-02 at FAIL, and a gate with an OPEN P0/P1 is FAIL. ZC proves the code side, SIMULATED over the in-memory database: the Command Center rail offers a decision to exactly the seats the door admits (the door was called for 8 seats); the office-1 broker's queue holds neither office 2's nor tenant B's work; review seats and platform staff get counts, never a draft; each workspace tile is a page already in that seat's menu. Not proven: row security (not exercised in memory). A team lead's reach after an agent changes teams has its database half in m1465 (lane ZA2), written, NOT APPLIED. R2A-06 (may the compliance officer open a deal through submitOfferToCompliance) is also still OPEN.
+
+### G159-Z03 — PARTIAL
+
+- **Pass condition (short):** First-party Design Studio drag, edit, crop, layer, snap, undo, brand, version and approval workflow in a running preview, including a race-conflict save.
+- **Lane:** ZS.
+- **Named evidence:** `test:wave159-zs` POS `Z03 POSITIVE · the first tab's save lands (the next revision, R+1)`, `Z03 POSITIVE · snap: a box 3 pt from the page edge lands ON it` · NEG `Z03 NEGATIVE · RACE: the second tab's save from the same revision is REFUSED as a conflict`, `Z03 NEGATIVE · a new edit after undo clears redo`
+- **Exercised:** driven-door, rendered.
+- **Note:** Missing: the running preview. The editor's handles, snap, layers, groups, styled runs and undo are driven as editor functions, and the editor was RENDERED by a headless-Chromium harness that runs the real editor bundle over fixture actions, not the running Next.js app. The race-conflict save (the second tab is refused and handed the winning revision for merge or reload), versions, restore and approval run through the real doors over the in-memory database (SIMULATED). The market chart is HELD: no dated-series data contract exists.
+
+### G159-Z04 — PARTIAL
+
+- **Pass condition (short):** A real two-sided tri-fold printed from a tenant brand, folded and measured: panel order, safe zones, fine print, bleed and QR verified; no word or mark on a crease.
+- **Lane:** ZT.
+- **Named evidence:** `test:wave159-zt` POS `Z04 POSITIVE · the tuck (fold-in) panel is 3.625 in`, `Z04 POSITIVE · READ BACK (pdf-lib): two sheets` · NEG `Z04 NEGATIVE · a word across a REAL crease is refused at the door`, `Z04 NEGATIVE · a stored design with a word on a crease is REFUSED at EXPORT and at APPROVAL`
+- **Exercised:** driven-door, rendered.
+- **Note:** The physical fold-and-measure is the owner's: print one real tenant brand at the roll-fold spec, fold it, measure the panels (3.625 / 3.6875 / 3.6875 in), and confirm that no word sits on a crease, the QR scans and the imprint is legible. Proven, RENDERED on SIMULATED data: the per-side panel geometry and mirrored order, the 0.125 in bleed and 0.1875 in safe zone, the exported PDF read back (TrimBox, BleedBox, the fair-housing line and License #) and 150 dpi PNGs of both sides. A word on a real crease is refused at save, export and approval with nothing written.
+
+### G159-Z05 — PASS—RENDERED
+
+- **Pass condition (short):** A compelling tri-fold structure compared against the owner's reference: brand story, useful preparation, local market education and a differentiated CTA, not a blank grid or placeholder headings.
+- **Lane:** ZT.
+- **Named evidence:** `test:wave159-zt` POS `Z05 POSITIVE · the prep tri-fold tells the seller's story panel by panel`, `Z05 POSITIVE · each tri-fold asks for its OWN next step` · NEG `Z05 NEGATIVE · a tri-fold whose INSIDE MIDDLE panel is left blank`, `Z05 NEGATIVE · the imprint`<br>`test:wave159-zt2` POS `Z05 POSITIVE · the tri-fold's story panel prints the LISTING'S OWN DESCRIPTION` · NEG `Z05 NEGATIVE · the held description INVENTS NOTHING`
+- **Exercised:** driven-door, rendered.
+- **Note:** RENDERED (before and after PNGs, and the exported PDF read back) on SIMULATED data; ZT2 is named beside ZT. Every panel has a job (cover promise, five-step flap, room-by-room preparation, how a price is set with no figure printed, launch plan, a person to call); the two calls to action differ; a blank panel or a cover imprint is named by the print check. ZT2 sets the headlines in the licensed editorial serif and prints the listing's own description, with a held line that invents nothing. The two tri-folds score 24 and 23 of 25 on the lanes' own §8 scoring, a self-critique: the §8 editorial and functional reviewer sign-off against the owner's reference is owner-held. The owner's artwork was a quality target only; none of its prose or identity is used.
+
+### G159-Z06 — PARTIAL
+
+- **Pass condition (short):** At least six professionally crafted template families beyond the tri-fold, truly editable, rendering to SVG, PNG and PDF with licensed fonts and images and no clipping.
+- **Lane:** ZT.
+- **Named evidence:** `test:wave159-zt` POS `Z06 POSITIVE · LICENSED FONTS`, `Z06 POSITIVE · every page of every ZT template RENDERS to PNG at its size` · NEG `Z06 NEGATIVE · a word box squeezed below its lines is CAUGHT`, `Z06 NEGATIVE · words pushed half off a square social canvas are REFUSED at save`<br>`test:wave159-zt2` POS `Z06 POSITIVE · EACH FAMILY CARRIES ITS OWN DEVICE` · NEG `Z06 NEGATIVE · NO SHARED MOTIF`
+- **Exercised:** driven-door, rendered.
+- **Note:** Editable, licensed and unclipped is RENDERED on SIMULATED data (ZT2 named beside ZT): 6 families and 16 family templates beyond the two tri-folds, every layer editable, every word set in Inter or Newsreader (SIL OFL), no photo, URL or logo of their own, every page rendered at size, and 0 print findings across the catalogue's template × brand renders. PARTIAL on 'professionally crafted': on ZT2's round-2 critique (a harsher self-critique, not an independent reviewer) three templates stay under 22 of 25 (fp-newsletter-market-letter, fp-agent-team-brochure and fp-email-header, 21 each), and ZT2's own verdict is PARTIAL. An outside re-score and the §8 editorial and functional sign-offs are owner-held. Fixture art only.
+
+### G159-Z07 — PARTIAL
+
+- **Pass condition (short):** A coherent newsletter issue: lead story, sourced and dated local market facts, a relevant event, original expert insight, an optional real listing, a fitting CTA, a valid unsubscribe, print and mobile preview; no maintenance filler.
+- **Lane:** ZN.
+- **Named evidence:** `test:wave159-zn` POS `with verified facts the issue has a REAL thesis (never the educational fallback)`, `CARRIED — the email footer (assembleEmail) appends a working unsubscribe link` · NEG `a maintenance dump is a critical thematic failure (never the issue)`, `a module that does not serve the thesis → blocked (off_thesis_module)`
+- **Exercised:** driven-door, rendered.
+- **Note:** RENDERED (desktop, mobile and print, on fixture data) and SIMULATED: the issue has a thesis drawn from audience, place, goal and the prior issue; off-thesis modules are omitted; the rubric blocks a maintenance dump or a module off the thesis; the footer carries a working unsubscribe link, the postal address and the advertisement label. Missing: 'original expert insight' (the writer is a stand-in model in the proof and the deterministic rubric cannot judge prose); market readings and events are fixtures; no stored monthly goal exists (the typed topic stands in); a live send and a real inbox render are owner-held.
+
+### G159-Z08 — PARTIAL
+
+- **Pass condition (short):** When a market number, event, image or listing cannot be verified, the editorial arbiter replaces or holds the module; no invented statistic or stale event is shown.
+- **Lane:** ZN.
+- **Named evidence:** `test:wave159-zn` POS `the source is named, the as-of and updated timestamps are kept`, `THE MISSING READING HOLDS THE MODULE: a visible held band, no market figure, no chart` · NEG `a STALE reading (older than 45 days) is HELD with its age`, `the unsourced event is held in words (no event card, no tip in its slot)`, `NEGATIVE — a market figure written in words that the READING does not hold is blocked`
+- **Exercised:** driven-door, rendered.
+- **Note:** SIMULATED and RENDERED: each figure carries its window, source, as-of and updated times and its uncertainty; a missing, stale, thin or unreadable reading becomes a visible HELD module with no figure and no chart; an unsourced event is held in words; a figure changed after approval is held at send. Missing: a count, and an amount written in words under one thousand, are not figures to the rubric, so an invented count in model prose is not caught; a personal name is caught only beside a cue.
+
+### G159-Z09 — PASS—CODE
+
+- **Pass condition (short):** Cross-tenant newsletter and Studio rights: branding, recipients, provider send, asset permissions, QR and approver boundaries; the wrong office is refused.
+- **Lane:** ZS.
+- **Named evidence:** `test:wave159-zs` POS `Z09 POSITIVE · office 1's broker opens AND saves an office-1 agent's design`, `Z09 POSITIVE · APPROVER: office 1's broker may approve the office-1 design` · NEG `Z09 NEGATIVE · WRONG OFFICE`, `Z09 NEGATIVE · ASSET PERMISSION`<br>`test:wave159-zn` POS `POSITIVE — the office broker (no agents row) sends the agent's edition now` · NEG `NEGATIVE — a broker whose offices do NOT include the signing agent's is refused in words, 0 mailed`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED (studio lane ZS; newsletter lane ZN named). Office 1's broker opens, saves and approves an office-1 agent's design, and the tenant owner reaches office 2's; the wrong office is refused at read, save, version and restore with nothing written; a version naming a photo whose right was withdrawn cannot be restored. The newsletter's brand frame comes from the campaign's tenant, an office edition reaches only that office's agents' subscribers, and a broker outside the signing agent's offices is refused in words, nothing mailed. Owner-held: row security on the live tables and a real provider send. Send-now does not re-run the cron's final-shape compliance gate.
+
+### G159-Z10 — PASS—CODE
+
+- **Pass condition (short):** A lead stays with its brokerage or the authorised platform plane; it cannot be promoted or re-used across tenants without a lawful explicit transfer; contacts go to an active agent per Users settings.
+- **Lane:** ZL.
+- **Named evidence:** `test:wave159-zl` POS `Z10 POSITIVE — a qualified lead of tenant A is assigned to an ACTIVE agent of tenant A` · NEG `Z10 NEGATIVE — createContactFromLead refuses tenant A's lead for tenant B`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. Tenant A's qualified lead is assigned to an active tenant-A agent, with one assignment log carrying the reason and one contact stamped with the agent's current office. Tenant A's lead is refused for tenant B and for B's agent with nothing written; a parked platform lead crosses into a tenant only through distribution (one audit row); a lead a brokerage already holds is never re-homed (red at base, 9 of 9). No lead-to-lead transfer door exists between tenants: whether one is wanted is an unresolved owner decision, and meanwhile the converter refuses and says why. Gap: a refusal is returned in words, not written to a ledger row.
+
+### G159-Z11 — PASS—CODE
+
+- **Pass condition (short):** Territory collision, office transfer, inactive agent, two TCs, opt-out and manual override produce correct assignment history and fail closed.
+- **Lane:** ZL.
+- **Named evidence:** `test:wave159-zl` POS `Z11 POSITIVE — collision: the tie is broken` · NEG `Z11 NEGATIVE — inactive agent: the handoff to a deactivated agent is REFUSED at the one writer, nothing written`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. A territory tie goes only to one of the tied agents, with the reason; an unreadable setting or workload holds the lead for the brokerage; after an office move the new office's broker reaches the agent's existing contacts, history intact; a deactivated agent is never picked and the handoff to one is refused at the one writer; two coordinators leave exactly one primary, the other's row ended, not deleted; a full stop keeps the lead with the brokerage while a single-channel stop does not; a manual override is audited with who, from, to and reason. Caveat: re-queueing the departed agent's existing book with an exception is proved structurally (stripped source), not driven; live concurrency is owner-held.
+
+### G159-Z12 — PASS—CODE
+
+- **Pass condition (short):** The marketing manager's own trend source → topic → Refurbish / Omnipresence route, with original content, trigger, performance readback and deleted-source / TTL negatives.
+- **Lane:** ZD1.
+- **Named evidence:** `test:wave159-zd1` POS `Z12 POSITIVE · the actionable trend STARTS the existing Refurbish → omnipresence route` · NEG `Z12 NEGATIVE · DELETED SOURCE — a retired trend row starts nothing`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED. An actionable trend starts the existing Refurbish → omnipresence route, with the campaign on the ledger decision and one master post pending approval, original wording, a trigger and a 28-day performance readback. A retired row, removed sources and an expired topic start nothing; another tenant's row and a near copy are refused. The draft is written by a counted stand-in model; approvals and the publishing accounts (platform app review) are owner-held.
+
+### G159-Z13 — PASS—CODE
+
+- **Pass condition (short):** Without Reddit source authorization there are zero new Reddit requests; stored lawful topics may still be analysed within retention and rights; no personal lead from a mere trend.
+- **Lane:** ZD1.
+- **Named evidence:** `test:wave159-zd1` POS `Z13 POSITIVE · the pass analyses the STORED, licensed threads with ZERO Reddit requests` · NEG `Z13 NEGATIVE · NO RECORDED AGREEMENT → the cron holds with ZERO Reddit requests`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED. With no recorded Reddit commercial agreement the cron holds with zero Reddit requests; stored, licensed threads inside retention are still analysed, unlicensed or past-retention threads are dropped, and nothing writes a lead, contact or person record from a trend. Recording the agreement is the owner's (G159-N20).
+
+### G159-Z14 — PARTIAL
+
+- **Pass condition (short):** The seller's full presentation explains the market and CMA before the clips; cloned-voice narration in Remotion with a consistent brand, no clipping, correct voice rights and a playable link.
+- **Lane:** ZD2.
+- **Named evidence:** `test:wave159-zd2` POS `Z14 POSITIVE · the market chapter fits 9:16 with all three points` · NEG `Z14 NEGATIVE · an over-long card scales its type down`<br>`test:wave159-y1b` POS `N04 POSITIVE — every chapter is derived from the approved deck and carries its version, its hash and its idempotency key` · NEG `N04 NEGATIVE (red at base) — no presentation named means no approved deck: held`
+- **Exercised:** driven-door, rendered.
+- **Note:** SIMULATED and RENDERED (stills): the Remotion market chapter lays out at 16:9 and 9:16 with all three points, and an over-long card scales its type instead of clipping. That every narrated chapter derives from the approved deck, its market and CMA explanation included, is round Y's G159-N04 evidence, reused. Missing: a motion-and-audio render, a registered 9:16 ListingSectionReel, the cloned voice's rights re-proven in this render path, and the thumbnails and the playable link (a real D-ID or Lambda render is owner-held).
+
+### G159-Z15 — PARTIAL
+
+- **Pass condition (short):** D-ID personal video, slide-narrated video and the Simli live avatar use distinct receipts and the right voice providers; no duplicate ElevenLabs charge.
+- **Lane:** ZD2.
+- **Named evidence:** `test:wave159-zd2` POS `Z15 POSITIVE · personal video, slide-narrated chapter, live agent and the backup face leave four DISTINCT receipt sets` · NEG `Z15 NEGATIVE · a clone spoken through our key is ONE charge`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED. The personal video (D-ID), a slide-narrated chapter, the live agent (Simli) and the backup face leave four distinct receipt sets, and a clone spoken through the platform's ElevenLabs key is charged once. Missing: the receipt plan is a statement read by Settings, and the booking doors (the render, the custom-llm turn, the Simli session) are not driven against it. No live provider call was made.
+
+### G159-Z16 — PARTIAL
+
+- **Pass condition (short):** A revoked face or voice grant stops new renders and sends, and an ongoing live session at its next output boundary; no continuing unauthorized portrayal.
+- **Lane:** ZB.
+- **Named evidence:** `test:wave159-zb` POS `Z16 POSITIVE an INTACT face grant (stock voice) — the portal turn proceeds` · NEG `Z16 NEGATIVE (RED AT BASE) the twin's owner WITHDREW the FACE grant mid-session`, `Z16 NEGATIVE (RED AT BASE) the SIMLI turn after a face withdrawal is TERMINAL`<br>`test:wave159-y8` POS `CHAT · the same stock voice in the app's chat` · NEG `AFTER · render → neutral, labelled, 0 clone syntheses`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED: a withdrawn, expired or out-of-scope face or voice grant ends the portal, website and Simli session at the next turn (403, zero model calls, nothing spoken, the session row ended); the end is sticky; another tenant's grant never revives it; an unreadable grant ledger fails closed. That a render after withdrawal is neutral and labelled is round Y's G159-N15 evidence, reused. Missing: proof that the browser D-ID or Simli client stops showing the face. Until the client disconnects the face idles on screen (nothing more is spoken); a rendered or live browser check must clear it (owner-held).
+
+### G159-Z17 — PARTIAL
+
+- **Pass condition (short):** Email, SMS, web / portal, social and direct-mail variants of an artifact keep layout, recipient permission and required legal lines; real thumbnails and links work.
+- **Lane:** ZD2.
+- **Named evidence:** `test:wave159-zd2` POS `Z17 · LAYOUT KEPT: every variant carries the SAME approved bytes` · NEG `Z17 NEGATIVE · PERMISSION: no text-message consent`, `Z17 NEGATIVE · LEGAL LINES: no license on file`<br>`test:wave159-zv` POS `Z17 POSITIVE one testimonial master plans exactly four placement renders` · NEG `Z17 NEGATIVE a master with the Equal Housing Opportunity line switched off is REFUSED`<br>`test:wave159-zt` POS `Z17 POSITIVE · the marks move nothing on the sheet` · NEG `Z17 NEGATIVE · marks asked for WITHOUT the bleed are NOT drawn`<br>`test:wave159-zn` POS `the email is the EDITORIAL layout (the issue's thesis on its root), never the stacked list` · NEG `with ONLY an identifiable question, the Q&A is HELD`
+- **Exercised:** driven-door, rendered.
+- **Note:** Primary lane ZD2; ZV, ZT and ZN named. SIMULATED: one approved file's email, text, portal and mail variants carry the same bytes, the recipient's permission and each channel's legal lines, and a variant that cannot is refused with its reason (ZD2); one video master plans four placements with the identity and disclosure chrome (ZV). RENDERED: print keeps its layout across PDF and PNG with the printer's marks outside the art (ZT); the newsletter's editorial layout (ZN). Missing: actual thumbnails (no producer writes one for the non-video variants; video placement media and thumbnails come only from a production render, owner-held); working short links (none is built; the door links resolve in the simulation only); a social variant of a non-video artifact; any render of the ZD2 variants. The on-camera release behind video variants is m1470, written, NOT APPLIED; the release doors fail closed (no table means held).
+
+### G159-Z18 — PASS—CODE
+
+- **Pass condition (short):** Failed kernel reactions are retried or reconciled within a bounded policy; the five outstanding orchestration / webhook paths are resolved or named owner-held, never silently dropped from the ledger.
+- **Lane:** ZB.
+- **Named evidence:** `test:wave159-zb` POS `RA13 POSITIVE whisper bridge: the daily reconciler replays the letter`, `RA13 POSITIVE vendor webhook PAYOUT lane: the reconciler replays the parked event` · NEG `RA13 NEGATIVE OUT-OF-ORDER: a failed receipt whose lifecycle row no longer matches its event type is refused`, `RA13 NEGATIVE whisper bridge BOUNDED`, `RA13 NEGATIVE a reaction that fails EVERY time is bounded: it runs at most `
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. The five residual unbound rows (journey.all_tasks_done, journey.stage_completed, video.script_approved, the whisper-bridge webhook and the Stripe vendor webhook) are each bound to a recovery survivor and none was deleted; lane ZB's regenerated coverage ledger moved autonomous consequential rows without recovery from 5 to 0. A failed reaction leaves a receipt that the health-lane sweep re-drives with its original event, at most the ledger's loop cap, then escalates to a person; a refused webhook write is parked and replayed by the daily reconciler. Caveats: the video render reaction is fault-injected through its stub (only the journey reaction ran for real), and a reaction whose process dies mid-run stays 'proposed' and is not re-claimed (visible in os-health); see G159-RA13.
+
+### G159-Z19 — PASS—CODE
+
+- **Pass condition (short):** Unknown-outcome provider calls cannot double-send, double-post, double-pay, double-sign or double-file; receipts reconcile before any retry.
+- **Lane:** ZB.
+- **Named evidence:** `test:wave159-zb` POS `Z19 POSITIVE a dial whose answer is lost after the provider accepted settles UNKNOWN` · NEG `Z19 NEGATIVE (RED AT BASE) THE DOUBLE SEND`, `Z19 NEGATIVE an immediate retry under the same key is refused — reconcile first`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. An accepted call whose answer is lost settles UNKNOWN, never failed and never executed; an immediate retry under the same key is refused; past the 72h abandon window the unknown is not relabelled failed, so a retry never reaches the provider a second time (red at base); a lost signature request is escalated to a person once. No provider status lookup is wired for voice, e-sign, title, gift, box kit or render, so those unknowns become a person's exception rather than reconciling automatically (whether to wire lookups is an owner decision).
+
+### G159-Z20 — PASS—CODE
+
+- **Pass condition (short):** A closed deal missing its commission raises an exception and finance review; no fabricated amount and no improper zero-commission close.
+- **Lane:** ZA2.
+- **Named evidence:** `test:wave159-za2` POS `P6 POSITIVE the close result SAYS it in words: CLOSED — PAYOUT REVIEW`, `Z20 POSITIVE CONTROL the figure finder sees a figure in prose` · NEG `P6 NEGATIVE a person marks the payout-review task done WITHOUT resolving the exception`<br>`test:wave159-y3` POS `N09 POSITIVE the finance admin who is NOT on the deal attests against the signed waiver on the deal` · NEG `N08 NEGATIVE NO FABRICATED AMOUNT: no payable, no waterfall line`, `N09 NEGATIVE the deal's own AGENT cannot approve its zero commission`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED (in-memory database; the close path's outer gates are stubbed, as test:wave159-y3 does). A close with no commission says CLOSED — PAYOUT REVIEW in words, writes no amount, freezes payout and is listed in the finance admin's payout review on the same request, and stays listed when its task is closed by hand or its task write is refused. A zero-commission close needs the round-Y attestation against a signed waiver (G159-N08 and G159-N09 evidence, reused). Residual: the reconciler does not read commission_settlement_payments (absent from the schema snapshot).
+
+### G159-Z21 — PASS—CODE
+
+- **Pass condition (short):** An agent coaching recommendation connects an authorized mentor, a course and / or a proven editable template, with full safe-failure behaviour.
+- **Lane:** ZD3.
+- **Named evidence:** `test:wave159-zd3` POS `Z21 POSITIVE the recommendation links the authorised mentor, the course (quiz, pass mark) and the proven template`, `Z21 POSITIVE nothing fits → it ASKS what would help (one question), and names no resource` · NEG `Z21 NEGATIVE with nothing in the library the plan invents no course, no template and no mentor`, `Z21 NEGATIVE another tenant's course and template (rated higher) are never offered`<br>`test:wave159-y4` POS `N10 POSITIVE it names an authorized mentor` · NEG `N10 NEGATIVE the assigned mentor, with NO grant, is refused the client`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. The help ladder leads with the most personal help that exists (the authorised mentor, then an Academy course with a quiz and pass mark, then a proven template, then one question) and never invents, borrows or crosses tenants. A refused read is said as 'no prior on record' or 'not enough data', never as an improvement, and the agent can end a mentor share. Round Y's G159-N10 evidence is reused for the mentor grant. Caveats: the competency model is stubbed in the proof, and after a stuck focus the changed approach comes from a fixed catalogue per leak, not a plan generated for the agent.
+
+### G159-Z22 — PARTIAL
+
+- **Pass condition (short):** Full-platform design review: at least 14 real pages at several viewport sizes, no clipped text, no unusable form, keyboard access and fitting loading / empty states.
+- **Lane:** ZC.
+- **Named evidence:** `test:wave159-zc` POS `Z22 POSITIVE every control shows focus and the rail has real empty / pending / error states` · NEG `Z22 NEGATIVE no positive tabindex and no window-sized grid beside the rail`
+- **Exercised:** rendered, source-scan.
+- **Note:** running-app screenshots: lane ZP (pending integration). Proven here, from RENDERED markup and stripped source on SIMULATED data, for the Command Center panel and decision rail only: visible focus on every control, no positive tabindex, real empty, pending and error states, no scroll trap. Not proven: at least 14 real pages at several viewport sizes in the running app, form usability across the platform, and a screen-reader pass (owner- or integrator-held).
+
+### G159-Z23 — FAIL
+
+- **Pass condition (short):** Live two-tenant and two-office negative row security for storage, marketing, contacts, assignments, deals, payout queue, media and identity; not mock-only.
+- **Lane:** ZB.
+- **Named evidence:** `test:wave159-zb` POS `Z16 POSITIVE an INTACT face grant naming the site the session was minted for` · NEG `Z16 NEGATIVE (Z23) a website session whose record names ANOTHER tenant's twin is refused`, `RA13 NEGATIVE (Z23) a callback signed for ANOTHER tenant moves nothing here`, `RA13 NEGATIVE another tenant's failed receipt is never read by this tenant's sweep`
+- **Exercised:** driven-door.
+- **Review findings on this gate:**
+  - R-01 (P0) — OWNER-HELD (m1373) — users: any signed-in user can rewrite their own platform role, tenant or office (live read 2026-12-07).
+  - R-02 (P0) — OWNER-HELD (m1374) — agents: an agent can rewrite their own split and fees (live read 2026-12-07).
+  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
+- **Note:** NOT MET. The gate is live and says 'not mock-only': no live two-tenant, two-office negative probe has been run (the owner's N28 probe, G159-N28). The live catalog read of 2026-12-07 and 2026-12-08 still shows the own-row update holes on users (R-01, m1373) and agents (R-02, m1374), and OPEN P1 R2E-04 (another office's listing terms readable through row security) stands. The in-memory checks cited support only the code side (SIMULATED): every new round-Z read and write is pinned to the session's tenant, and another tenant's grant, twin, receipt or callback moves nothing. No storage, marketing, contacts, assignments, deals, payout-queue, media or identity policy was read back live.
+- **OWNER-HELD — exact owner action:** Owner applies m1373, m1374 and the staged packets in docs/operations/WAVE159-OWNER-SQL-PACKETS.md, then runs the N28 two-tenant live probe from docs/operations/WAVE159-OWNER-ACTION-SHEET.md; only N28=PASS clears this gate.
+
+### G159-Z24 — OWNER-HELD
+
+- **Pass condition (short):** Counsel-approved versioned legal and consent documents, provider use rights, deployment and live end-to-end tests are present; if not, the gate stays NOT MET.
+- **Lane:** L.
+- **Named evidence:** —
+- **Exercised:** nothing — no proof is claimed.
+- **Note:** NOT MET. Nothing is counsel-approved, no provider use or resale right is confirmed, nothing is deployed and no live end-to-end test has run (G159-R3, G159-R4). No round-Z lane proves this gate, and none could: it is counsel's and the owner's. The lane field names L, as on G159-R3.
+- **OWNER-HELD — exact owner action:** Qualified counsel reviews docs/legal/drafts/v2026-12-04 and the owner approves the versioned legal and consent documents (G159-R3); provider use and resale rights are confirmed; the owner authorises an exact-commit deployment and a safe live end-to-end run (G159-R4).
+- **Safe blocked behaviour meanwhile:** Platform documents carry a NOT IN FORCE banner and bind no one; sign-up stays held in production; consent wording reads COUNSEL REVIEW REQUIRED; no preview or production deployment was made.
+
+### G159-Z25 — OWNER-HELD
+
+- **Pass condition (short):** A five release-state evidence matrix and an owner-signed final decision; CODE GREEN cannot override a SECURITY, LEGAL or PREVIEW NO-GO.
+- **Lane:** ZM.
+- **Named evidence:** `test:wave159-canaries` POS `Z25 POSITIVE — the five release states G159-R1..R5 and the final decision G159-Z25 are each in the map with their own word` · NEG `Z25 NEGATIVE — CODE GREEN cannot override a SECURITY, LEGAL or PREVIEW NO-GO`
+- **Exercised:** source-scan.
+- **Note:** NOT MET. The matrix is the five release states G159-R1..R5 in this ledger, each with its own word; they are not all met and no owner-signed decision exists. The no-override rule is enforced in code by test:wave159-canaries (lane ZM): G159-R5 and G159-Z25 cannot read a PASS word while R2, R3 or R4 is not met, whatever R1 (CODE GREEN) reads, with a planted-matrix positive control. A rule over the map, so a source scan is the right proof.
+- **OWNER-HELD — exact owner action:** Once R1 is CODE GREEN on the exact commit and R2, R3 and R4 are met, the owner signs the final release decision against the five-state matrix (G159-R5).
+- **Safe blocked behaviour meanwhile:** Nothing is merged to main or released; the guard keeps G159-R5 and G159-Z25 off every PASS word while a security, legal or preview gate is not met.
+
+## Round Z — the 15 retrospective gates (directive 2026-12-12 §14; additive, nothing above is replaced)
+
+### G159-RA01 — FAIL
+
+- **Pass condition (short):** A historical requirement inventory (Waves 146–159 and earlier dependencies) with source precedence and maturity; every downgraded or missing function repaired or assigned a documented dependency; sampled call sites prove it real.
+- **Lane:** ZA.
+- **Named evidence:** `test:wave159-za` POS `RA01 POSITIVE · every one of the ` · NEG `RA01 NEGATIVE · a FABRICATED id (an invented domain, acceptance row and open-loop item) is caught as an orphan — all three`, `RA01 NEGATIVE · removing the only row for one requirement (design → print) is caught as uncovered`
+- **Exercised:** source-scan.
+- **Note:** test:wave159-za is RED on this tree (49 passed, 2 failed, run 2026-12-13 on 1d625e4fb plus this lane's change; the same two checks are red on 1d625e4fb alone): RA01's own positive, that every sampled call site still carries its symbol in code, fails, and so does the lane-upgrade citation check. Six sampled sites and several upgrade citations now sit a line or more from their symbol after the round-Z merges (lib/intent/movement-signals.ts, lib/documents/presentation-deck.ts, lib/listing-presentation/section-drip.ts, lib/content-intel/topic-themes.ts, lib/kernel/tour-optimizer.ts). The finder is right to refuse a moved citation, and a red guard is FAIL. What the guard otherwise shows (static by nature: an inventory derived from the registries and the tree, SIMULATED, no live data): every annotation id resolves, every requirement has a row, every capability graded below its target carries a lane and a priority or a named owner dependency, and the finder controls catch a fabricated id, a dropped requirement and a moved, commented, tombstoned or string-only call site. To clear: re-anchor the citations in scripts/wave159-retrospective-maturity.ts and run it with --write; the row can then read PASS—CODE. Caveats that stay: the call sites are a sample; final reports for Waves 146–155 do not exist in the tree or its history; grades are judgement.
+
+### G159-RA02 — PASS—CODE
+
+- **Pass condition (short):** The nine governance planes driven through a real entrypoint, scoped decision, sink, receipt, reader and recovery, with a positive and a denied case each; provenance and typed trust checked before a model or tool acts.
+- **Lane:** ZA2.
+- **Named evidence:** `test:wave159-za2` POS `RA02 POSITIVE the compliance officer approves a submitted, agent-signed CDA`, `P19 POSITIVE CONTROL the model door's HOLD (public web text at ledgerToolCall) stays on plane tool_boundary` · NEG `RA02 NEGATIVE the deal's own agent (on the deal desk) cannot approve their CDA`, `P19 NEGATIVE the generic door (withActionLedger) refusing another tenant's carried decision records its DENY on plane action_sink`<br>`test:wave158-l` POS `T54 POSITIVE CONTROL a fresh decision on unchanged facts executes once` · NEG `T54 NEGATIVE a stale late AI result (decision expired) never executes`<br>`test:os-planes-canaries` POS `P6 POSITIVE CONTROL · the same item for a DIFFERENT contact is a different action and is sent` · NEG `P6 ADVERSE · at the egress chokepoint, campaign_orchestrator and ai_isa sending the same item (same cycle key, different actors) → the provider is reached ONCE`<br>`test:arbiter-decision-contract` POS `the speaker's confirm of the persisted hold (an authorized human under a named authority) EXECUTES once` · NEG `SCOPE-001 · a model-proposed SMS with no named deterministic gate is HELD at the sink`<br>`test:manager-delegation` POS `A5 requestDelegation → REQUESTED` · NEG `B1 a capability the assignee does NOT own`<br>`test:intent-driven-followup` POS `a valid model choice becomes the plan's chosen experience` · NEG `PROTECTED-CLASS-ADJACENT memory never reaches the model`<br>`test:commission-term-change` POS `the broker approves → the deal's rate moves 3% → 2.5%` · NEG `ADVERSE: an agent of the same workspace who is NOT on the deal is refused`<br>`test:spend-backpressure` POS `positive control: $5 of $10 → proceed` · NEG `a spent approval → defer, zero records, escalate`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. Each of the nine planes is driven at a product or function door by a guard cited here: tool_boundary (test:arbiter-decision-contract), delegation (test:manager-delegation), contact_engagement (test:intent-driven-followup), ledger_decision (test:wave158-l: a fresh carried decision executes once, an expired one never does), dispatch (test:os-planes-canaries: two actors sending one item reach the provider once), action_sink (test:wave159-za2 P19: another tenant's carried decision is refused on action_sink and nothing runs), approval (test:commission-term-change), resource (test:spend-backpressure) and closing (test:wave159-za2). Lane ZA's plane map names test:wave156-m for ledger_decision, dispatch and action_sink; that guard cannot be cited here because its package command runs scripts/os-coverage-ledger.ts first and the id finder reads only the first script of a command, so the three planes cite the guards above instead. ZA2 drove the closing plane's real door, approveCdaAction: the compliance officer approves a signed CDA with one executed receipt; the deal's own agent, an unsigned CDA and another tenant are refused and nothing is sent. A carried-decision refusal now records on action_sink. The CDA checks are green at base by design (the gap was missing evidence, not behaviour). The plane index itself and ZA's own tool_boundary / action_sink drive live in test:wave159-za, which is red on this tree on unrelated citation drift (see G159-RA01), so that guard is not cited here. Every cited guard was run green by this lane on this tree. Residuals stay on their plane rows: the voice route behind tool_boundary and the approval-queue screen.
+
+### G159-RA03 — PARTIAL
+
+- **Pass condition (short):** The same event with a different goal, urgency, consent or lifecycle selects a materially different helpful action; contradictory evidence and opt-out give wait, refusal or handoff; no invented intent.
+- **Lane:** ZD2.
+- **Named evidence:** `test:wave159-zd2` POS `RA03 POSITIVE · the downsizing seller (1-3) and the first-time buyer (6-12) get materially different help` · NEG `RA03 NEGATIVE · an opt-out leads to doing nothing`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED, driven at the door: the same door gives a downsizing seller (1-3) and a first-time buyer (6-12) materially different plays (artifact, brief, cadence and a them-first why); an opt-out stays quiet, the contact's own contradicting words make it watch, and empty evidence sends nothing. The addendum adds measured play history, labelled measured or inferred and never above consent. Missing: the arbiter's full turn is not driven end to end (its leg is judged from stripped source), and the rule is a per-contact threshold, not learned across people.
+
+### G159-RA04 — PASS—CODE
+
+- **Pass condition (short):** A dedup-first field waterfall under concurrent requests: the cheaper adequate provider wins, an expensive fallback only when needed and within cap, failed or unauthorized data never silently promoted.
+- **Lane:** ZL.
+- **Named evidence:** `test:wave159-zl` POS `RA04 POSITIVE — the cheaper adequate source wins` · NEG `RA04 NEGATIVE — two enrichment runs on one contact at once: the provider is paid ONCE`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED: two runs interleaved at await points over one in-memory database. Each claim is a single-statement compare-and-set, so one writer wins and the loser reports the winner (one contact, one assignment log, one distribution row, one override landed; red at base). The arbiter buys the cheapest adequate source within the cap, holds on an unreadable budget and never buys a refused source. Live concurrency on the real database is owner-held (a drill); providers are counted stubs.
+
+### G159-RA05 — PASS—CODE
+
+- **Pass condition (short):** A source-permitted general topic makes an original useful brief without a needless paid licence; restricted collection makes zero calls; a permitted alternate still feeds the pool; no laundering and no person-level lead.
+- **Lane:** ZD1.
+- **Named evidence:** `test:wave159-zd1` POS `RA05 POSITIVE · a public, reworded trend may feed IDEATION` · NEG `RA05 NEGATIVE · the same row may NOT be REPRODUCED`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED. A permitted public topic, reworded, feeds an original brief with no paid licence (rights public_read_reworded is ideation only; spend none); an unlicensed Reddit source makes zero calls and an alternate source chosen by yield still feeds the pool; an unlicensed thread is never handed to a writer and no person-level lead is made. The Reddit commercial agreement itself is owner-held (G159-N20).
+
+### G159-RA06 — PASS—CODE
+
+- **Pass condition (short):** A trend with enough evidence routes into an original local campaign; a weak or stale trend stays exploratory or held; a competitor brand announcement is excluded; no copied text or artwork, no fake engagement.
+- **Lane:** ZD1.
+- **Named evidence:** `test:wave159-zd1` POS `RA06 POSITIVE · the insurance trend is ACTIONABLE on its own evidence` · NEG `RA06 NEGATIVE · WEAK EVIDENCE`<br>`test:wave159-zv` POS `RA06 POSITIVE an original draft is staged as a DRAFT creative` · NEG `RA06 NEGATIVE an invented statistic`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED. A trend with enough corroborated evidence becomes actionable and routes to an original local campaign; a weak sample, a stale trend and a competitor's brand announcement stay exploratory or held; engagement is never invented and no source words reach the draft (ZD1). ZV named: a competitor's winning ad informs only the angle, a five-word repeat is refused, and an invented statistic or an unsourced figure holds the beat sheet. A testimonial needs a recorded on-camera release whose table is m1470, written, NOT APPLIED: until it is applied the release doors fail closed and a testimonial is held.
+
+### G159-RA07 — PARTIAL
+
+- **Pass condition (short):** A real measured winner triggers an eligible refresh or variant with attribution, sample and opt-in sharing; no private cross-tenant data, no assumed returns; absent evidence makes no winner claim.
+- **Lane:** ZD1.
+- **Named evidence:** `test:wave159-zd1` POS `RA07 POSITIVE · a REAL measured refresh winner` · NEG `RA07 NEGATIVE · ABSENT EVIDENCE, NO WINNER CLAIM`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** SIMULATED. A real measured refresh winner starts an attributed variant with its sample (idempotent, capped, tenant-pinned, fail closed); a loser retires; an inconclusive result or absent evidence makes no winner claim, and no return is assumed. Missing: opt-in sharing of a winner across offices is not built (an owner decision); results stay in the tenant, recorded 'not shared'.
+
+### G159-RA08 — PARTIAL
+
+- **Pass condition (short):** An event-driven channel and artifact choice, with an alternate follow-on after a response or delivery failure, across email, social, portal, allowed SMS and direct mail; one catalog; consent, fatigue and approval respected.
+- **Lane:** ZD2.
+- **Named evidence:** `test:wave159-zd2` POS `RA08 POSITIVE · a failure with no other channel falls back to the author's order` · NEG `RA08 NEGATIVE · after a provider FAILURE the next touch goes on another channel`<br>`test:wave159-zv` POS `RA08 POSITIVE hook rate` · NEG `RA08 NEGATIVE absent counts are never zero`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. After a provider failure the next touch moves to another channel, with no other channel it falls back to the author's order, and the choice reads the contact's measured outcomes (labelled measured or inferred, never above consent): email, text and mail are driven (ZD2). ZV named: a tired paid video creative is refreshed from the tenant's measured hook, hold and link CTR, and an absent count never reads as zero. Missing: the portal is not among the follow-on alternates and a stated channel preference is not weighed; the video-ad hook and hold columns are m1471, written, NOT APPLIED, so production reads NOT MEASURED or INFERRED meanwhile.
+
+### G159-RA09 — PARTIAL
+
+- **Pass condition (short):** A seller with no questionnaire, different property facts or short notice still gets a full, substantively different presentation, narrated Remotion chapters, a seller-only kit and a private net sheet; rendered samples and privacy negatives; the buyer case distinct.
+- **Lane:** ZD2.
+- **Named evidence:** `test:wave159-zd2` POS `RA09 POSITIVE · the buyer case is DISTINCT` · NEG `RA09 NEGATIVE · the contrast: the SAME door gives the two sellers different orders`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. A seller with no questionnaire, a short-notice seller and an older home get different chapter orders and prep items from the same door (red at base); the buyer case stays distinct; private figures are withheld from seller-facing narration and email even when written in words or as ranges. Missing: real rendered samples of the contrasting presentations (the meeting-kit pair is driven, not rendered as two booklets) and narrated Remotion chapters rendered with motion and audio.
+
+### G159-RA10 — PARTIAL
+
+- **Pass condition (short):** Buyer preferences and external brokerage properties give fitting matches and a tour plan; seller / listing and closing stages hand off correctly; no lead-desk leakage, no fair-housing violation, location-scoped access.
+- **Lane:** ZD2.
+- **Named evidence:** `test:wave159-zd2` POS `RA10 POSITIVE · under contract → the DEAL DESK takes it to closing` · NEG `RA10 NEGATIVE · no lead-desk leakage`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. A buyer's tour recap plans the next step (shopping agent, showing, offer, deal desk) with consent at each step; office scope and inactive agents are refused; an unassigned buyer goes to the brokerage desk, never an agent's lead desk; the buyer-facing words pass the fair-housing scan. Missing: matches and a tour plan from external brokerage properties are not re-proven in round Z; the seller / listing-stage handoff is not shown; the deal desk receives a signal but its intake is not driven; the fair-housing scanner misses 'for the kids'.
+
+### G159-RA11 — PARTIAL
+
+- **Pass condition (short):** Recurring unanswered portal questions produce a scoped learning topic and a real agent task, a relevant mentor / course / template suggestion, a recorded passing quiz and a replay-safe award; the outcome is followed up.
+- **Lane:** ZD3.
+- **Named evidence:** `test:wave159-zd3` POS `RA11 POSITIVE the published answer is in the Academy`, `RA11 POSITIVE the award lands once and the replay is declined (one ledger row)`, `FQ POSITIVE a revise verdict opens ONE knowledge-repair task` · NEG `RA11 NEGATIVE one fewer asker than the floor drafts nothing`, `RA11 NEGATIVE an agent, and a team lead (team reach only), cannot publish the brokerage-wide answer`, `FQ NEGATIVE a refused question read gives NO verdict and opens nothing`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. A portal question that crosses the distinct-asker floor opens one FAQ draft for the tenant and topic (a blank answer, authored by nobody, no asker's words); the owner of record publishes it with a quiz; it appears in the Academy; a passing graded attempt completes it once and the award lands once. The phase-2 loop measures repeat questions after publication (keep, revise or retire), and a revise or retire opens one repair task for the approver. Missing: a real agent task when the draft opens (it waits on the knowledge rail); a mentor, course or template suggestion tied to the portal-question case (the help ladder is proven for coaching moments, G159-Z21); the award's once-only lock is m968's database function, shimmed in the proof.
+
+### G159-RA12 — PASS—CODE
+
+- **Pass condition (short):** A closed deal with a missing commission is an immediately visible, actionable exception that reconciles only from authorized documents or the ledger, handles a documented zero exception and rejects fabricated figures or unauthorized approval.
+- **Lane:** ZA2.
+- **Named evidence:** `test:wave159-za2` POS `P6 POSITIVE the brokerage's finance admin's payout review lists D_MISS` · NEG `P6 NEGATIVE the close's task write is REFUSED`<br>`test:wave159-y3` POS `N08 POSITIVE ONE reconciliation receipt on the action ledger` · NEG `N08 NEGATIVE NO FABRICATED AMOUNT: no payable, no waterfall line`, `N09 NEGATIVE SELF-APPROVAL: a broker (finance seat) who is the AGENT on the deal cannot attest`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. The missing-commission close is listed in the finance admin's payout review on the same request (no reaper tick) and stays listed when its task is closed by hand or its task write is refused; an unreadable exception record refuses the queue in words. Reach: the deal's agent is refused the queue and another office's broker is not shown the deal. Reconciliation from the engine with one ledger receipt, no fabricated amount and the attested zero-fee exception are round Y's G159-N08 and G159-N09 evidence, reused. Residual: the reconciler does not read commission_settlement_payments; the close path's outer gates are stubbed; reach is judged for a tenant leader and an office broker, not a team lead.
+
+### G159-RA13 — PARTIAL
+
+- **Pass condition (short):** The remaining recovery gaps closed under fault injection (duplicate and delayed events, crash mid-send, unknown receipt, outage, changed permission, expired grant); no duplicate charge, stale send or silent loss.
+- **Lane:** ZB.
+- **Named evidence:** `test:wave159-zb` POS `RA13 POSITIVE vendor webhook PAYOUT lane`, `RA13 POSITIVE control: the same refused post with NO pause` · NEG `RA13 NEGATIVE whisper bridge: a DUPLICATE delivery of the same failed callback parks nothing new`, `RA13 NEGATIVE a PAUSE set inside the replay window`, `Z16 NEGATIVE (RED AT BASE) a face grant that EXPIRED mid-session stops the next turn`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED with fault injection: a throw mid-reaction, duplicate and out-of-order deliveries, a refused write (an outage) parked and replayed, an unknown provider outcome (G159-Z19), a pause set inside the replay window (re-decided at replay, nothing stale sent) and an expired or withdrawn grant (G159-Z16); no duplicate charge and no silent loss in what was driven. Missing: a crash mid-send, since a reaction whose process dies mid-run stays 'proposed' and is never re-claimed (only os-health shows it); only the journey reaction ran for real (the video render reaction is fault-injected through its stub); a vendor-seat Stripe subscription event with no tenant is applied unledgered, so out-of-order delivery is unproven there.
+
+### G159-RA14 — PARTIAL
+
+- **Pass condition (short):** One end-to-end journey each for solo, team, brokerage and multi-office, plus the platform subscriber funnel, role-scoped Command Center, persona portals, office assignment, tenant conversion and authorised transfer; live reach verification when approved.
+- **Lane:** ZD3.
+- **Named evidence:** `test:wave159-zd3` POS `RA14 POSITIVE solo: the brief ranks her own leaks and gives a focus with evidence`, `RA14 POSITIVE multi office: Ann's cold book is compared with HER office only` · NEG `RA14 NEGATIVE team: Ann (Team One) is never offered Team Two's course`, `RA14 NEGATIVE multi office: the other tenant's agent is never in a cohort`
+- **Exercised:** driven-door.
+- **Note:** SIMULATED. Each tenant shape (solo agent, team, single office, multi-office brokerage, platform funnel) gets its own brief, focus and publishing authority, and reach stops at the shape's boundary: another team's course, another office's cohort, another tenant's agent. Missing: one end-to-end journey per shape across the role-scoped Command Center, persona portals, office assignment, tenant conversion and transfer (the pieces are proven in separate lanes, ZC, ZL, ZA2 and ZD3, not as one journey); signup, seats and billing are outside this proof; live positive and negative reach verification has not been approved or run.
+
+### G159-RA15 — PARTIAL
+
+- **Pass condition (short):** Actual contextual improvement and exceptional visual and creative usefulness on representative journeys: baseline compared with corrected output, running UI and exports inspected, latency and cost measured, no regressions; simulated, rendered and live kept apart and the five release states preserved.
+- **Lane:** ZV.
+- **Named evidence:** `test:wave159-zv` POS `RA15 POSITIVE CONTROL the cover-label reader rejects` · NEG `RA15 NEGATIVE the testimonial cover no longer claims`<br>`test:wave159-zn` POS `a different AUDIENCE chooses a different thesis over the same facts` · NEG `a maintenance dump is a critical thematic failure (never the issue)`
+- **Exercised:** driven-door, rendered.
+- **Note:** Primary lane ZV; ZA, ZN and ZT2 named. ZA's baseline names a before-state for every representative journey and the round-Z lanes recorded before → after against it, but ZA's guard (test:wave159-za) is red on this tree on unrelated citation drift (see G159-RA01) and is not cited. ZV's reels export 7 of 7 formats to all four ratios against 0 of 7 at base, with before and after stills RENDERED and every NEGATIVE red at base; ZN's issue thesis changes with the audience over the same facts (SIMULATED); ZT2 compares its catalogue renders with the base tree. Every proof is labelled SIMULATED or RENDERED, none live, and the five release states are preserved (G159-R1..R5; G159-Z25 holds the no-override rule). Missing: the running UI and its exports were not inspected in the app (running-app screenshots: lane ZP, pending integration), and latency and cost were not measured.
+
 ## Open and owner-held findings of the independent review
 
 | Finding | Severity | Gates | Disposition | Packet | Proof or note |
@@ -594,7 +932,7 @@ Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 | R-12 | P1 | G159-18 | FIXED-IN-CODE | — | `test:wave159-a0b` NEG `A0B-21k NEG (REPLACED — R-12)` — weekly audio link re-run reused the same object. |
 | R2A-01 | P0 | G159-05, G159-19 | FIXED-IN-CODE | — | `test:wave159-a2` NEG `§R · R2A-01 / R2A-13 / R2A-15` — approved-CDA send to title: caller-chosen recipient, raw HTML, caller subject. |
 | R2A-02 | P1 | G159-19 | OWNER-HELD | m1378 | agent cap counter written by the agent. |
-| R2A-06 | P1 | G159-05, G159-02 | OPEN | — | the compliance officer may open a deal through submitOfferToCompliance; left on the review basis pending an owner ruling. |
+| R2A-06 | P1 | G159-05, G159-02, G159-Z02 | OPEN | — | the compliance officer may open a deal through submitOfferToCompliance; left on the review basis pending an owner ruling. |
 | R2B-01 | P1 | G159-02 | FIXED-IN-CODE | — | `test:wave159-a0` NEG `§8 U7 DENIED (R2B-01, DRIVEN)` — reach applicator over contact fields. |
 | R2B-02 | P1 | G159-02, G159-14 | FIXED-IN-CODE | — | `test:wave159-a0` NEG `§9 · R2B-02` — a compliance officer could write outside the one compliance write, including clearing a stop flag. |
 | R2B-06 | P1 | G159-20 | FIXED-IN-CODE | — | `test:wave159-t` NEG `R2B-06` — lane T rounds. |
@@ -602,7 +940,7 @@ Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 | R2D-06 | P1 | G159-14 | FIXED-IN-CODE | — | `test:wave159-f5` NEG `a LEGACY CTV draft still carrying ZIPs is refused at the broadcast gate` — housing ads: new rows refuse ZIPs; a legacy CTV draft still carrying ZIPs is now refused at the broadcast gate every TV launch door runs (Meta and Google re-validate at launch). |
 | R2E-01 | P0 | G159-01 | OWNER-HELD | m1376 | vendors: tenant update has no role check and the access columns are grantable. |
 | R2E-02 | P1 | G159-01 | OWNER-HELD | m1377 | showings and open-house family: a row can be set to no tenant. |
-| R2E-04 | P1 | G159-02, G159-03, G159-22 | OPEN | — | every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built. |
+| R2E-04 | P1 | G159-02, G159-03, G159-22, G159-Z02, G159-Z23 | OPEN | — | every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built. |
 | R2E-13 | P2 | G159-13 | FIXED-IN-CODE | — | `test:wave159-x2` NEG `X2-06c NEGATIVE` — aiSendShowingConfirmation records sent with no dispatch — fixed by 159X2 (X2-06): the ONE dispatcher is called and 'sent' is written only on a provider message id; otherwise 'failed' with the reason and the showing is not confirmed. |
 
 ## What lights up when the owner applies a packet

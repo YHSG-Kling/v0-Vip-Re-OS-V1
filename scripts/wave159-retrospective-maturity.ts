@@ -8,7 +8,7 @@
  *   DERIVED (read live from the tree every run):
  *     · lib/kernel/manager-registry.ts — MANAGERS (the 13 keys), MAINTENANCE_DOMAINS (manager, co-owners, proof per domain;
  *       the wave each domain's prose cites), CRON_MANAGER, TABLE_MANAGER;
- *     · scripts/wave159-acceptance-map.ts — ALL_ROWS (the 193 accepted entries);
+ *     · scripts/wave159-acceptance-map.ts — ALL_ROWS (every accepted entry; counted live, held equal to the map's FROZEN sum);
  *     · docs/operations/open-loop-ledger-inventory.json — the open-loop items (waves 143–147, incl. the only surviving
  *       excerpts of the WAVE146 / WAVE147 final reports);
  *     · docs/architecture/OS-ARBITRATION-COVERAGE.md — the OS coverage ledger's totals;

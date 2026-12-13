@@ -9,8 +9,8 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 ## 1. Denominators
 
 - Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
-- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1562**; CRON_MANAGER: 212; TABLE_MANAGER: 796.
-- Acceptance map: **193** rows (W159 75 · OC 60 · G159 58). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
+- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1575**; CRON_MANAGER: 212; TABLE_MANAGER: 796.
+- Acceptance map: **233** rows (W159 75 · OC 60 · G159 98). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
 - OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3176 — working 3054 · partial 0 · missing 59 · owner-held 63. Consequential rows: 2812.
 - Proof ownership baseline: 0 unowned proofs.
 - Before grades: M0 0 · M1 1 · M2 67 · M3 3 · M4 0. Status: COMPLETE WITH PROOF 25 · PARTIAL 26 · OPEN ENGINEERING 13 · OWNER HELD 7. On the punch list (before ≤ M2 where M3–M4 is intended): **26**.
@@ -56,7 +56,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 | 156 | 21 | 4 | 0 |
 | 157 | 22 | 6 | 0 |
 | 158 | 12 | 1 | 0 |
-| 159 | 52 | 17 | 0 |
+| 159 | 65 | 17 | 0 |
 | < 137 (dependencies) | 251 | 1 | 0 |
 
 ## 4. Capabilities by wave band
