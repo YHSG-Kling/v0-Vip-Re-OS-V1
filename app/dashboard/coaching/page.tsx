@@ -98,7 +98,7 @@ export default async function CoachingPage() {
 
   // Fetch coaching content for each buyer and seller
   // Through the session door (see the tombstone at the import): the tenant, the staff gate and the receipt are the door's. A card the
-  // door refuses is left off and counted, never filled with a stand-in.
+  // door refuses is left off and COUNTED (buyerCoachingUnread below — a number, no name or id), never filled with a stand-in.
   const buyerCoachingPromises = buyerContacts.map(async (contact) => {
     const r = await getBuyerCoaching({ contactId: contact.id })
     if (!r.success || !r.coaching) {
@@ -162,10 +162,16 @@ export default async function CoachingPage() {
   const liveShares = moments.flatMap((m) => (m.sharedClients ?? []).map((g) => ({ momentId: m.momentId, contactId: g.contactId, contactName: contactName.get(g.contactId) ?? "A client", mentorName: m.mentor?.name ?? "your mentor", expiresAt: g.expiresAt })))
   const myArticles = myArticleRows.map((a) => ({ id: a.id, title: a.title, summary: a.summary, body: a.body, status: a.status, teamScoped: !!a.team_id }))
 
-  const [buyerCoachingResults, sellerCoachingResults] = await Promise.all([
-    Promise.all(buyerCoachingPromises).then((rows) => rows.filter((r): r is NonNullable<typeof r> => r !== null)),
+  const [buyerCoachingRows, sellerCoachingResults] = await Promise.all([
+    Promise.all(buyerCoachingPromises),
     Promise.all(sellerCoachingPromises),
   ])
+  const buyerCoachingResults = buyerCoachingRows.filter((r): r is NonNullable<typeof r> => r !== null)
+  // round Z review (C6): the comment above promised a count and nothing counted — the cards the door refused, as a number only
+  const buyerCoachingUnread = buyerCoachingRows.length - buyerCoachingResults.length
+  // supabase-js RESOLVES a refused read (CLAUDE.md §3): a refused buyer list is said on the page, never shown as an empty pipeline
+  if (buyerContactsResult.error) console.error("[coaching] buyer list not read:", buyerContactsResult.error.message)
+  const buyerListUnread = !!buyerContactsResult.error
 
   return (
     <>
@@ -175,6 +181,8 @@ export default async function CoachingPage() {
       userId={user.id}
       weeklyReport={weeklyReportResult}
       buyerCoaching={buyerCoachingResults}
+      buyerCoachingUnread={buyerCoachingUnread}
+      buyerListUnread={buyerListUnread}
       sellerCoaching={sellerCoachingResults}
       interventions={interventions}
       suggestions={suggestions}

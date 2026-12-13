@@ -349,8 +349,8 @@ export function CoachingDashboardClient({
   interventions,
   suggestions,
   callCoachingTips,
-  moments,
-}: CoachingDashboardClientProps) {
+  moments, buyerCoachingUnread = 0, buyerListUnread = false,
+}: CoachingDashboardClientProps & BuyerReadState) {
   const router = useRouter()
   const [localMoments, setLocalMoments] = useState<MomentCard[]>(moments)
   const [momentBusy, setMomentBusy] = useState<string | null>(null)
@@ -692,11 +692,21 @@ export function CoachingDashboardClient({
                 </TabsList>
 
                 <TabsContent value="buyers" className="max-h-[600px] overflow-y-auto">
+                  {buyerListUnread || buyerCoachingUnread > 0 ? (
+                    <p role="status" className="mb-3 flex items-start gap-2 rounded-lg border border-vip-caution/40 bg-vip-caution/10 px-3 py-2 text-sm text-foreground">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-vip-caution" aria-hidden="true" />
+                      <span>{buyerListUnread
+                        ? "Your buyers could not be read just now, so no buyer coaching is shown. Refresh in a moment."
+                        : `${buyerCoachingUnread} buyer${buyerCoachingUnread === 1 ? "" : "s"} could not be read just now — their coaching card${buyerCoachingUnread === 1 ? " is" : "s are"} not shown.`}</span>
+                    </p>
+                  ) : null}
                   {buyerCoaching.length === 0 ? (
-                    <div className="py-12 text-center">
-                      <Users className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
-                      <p className="text-muted-foreground">No active buyers in pipeline</p>
-                    </div>
+                    buyerListUnread || buyerCoachingUnread > 0 ? null : (
+                      <div className="py-12 text-center">
+                        <Users className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
+                        <p className="text-muted-foreground">No active buyers in pipeline</p>
+                      </div>
+                    )
                   ) : (
                     buyerCoaching.map((item) => (
                       <StageCoachingCard
@@ -1065,3 +1075,9 @@ export function CoachingDashboardClient({
     </div>
   )
 }
+
+/** What the coaching page could NOT read about this agent's buyers (round Z review, C6) — declared here, after the component, so
+ *  the props above keep their lines: `buyerCoachingUnread` is how many buyer cards the coaching door refused, a COUNT only (no name,
+ *  no id), so the tab says some buyers could not be read instead of leaving them off silently or calling the pipeline empty;
+ *  `buyerListUnread` is true when the buyer list itself was refused, and the tab then says so — never "No active buyers". */
+type BuyerReadState = { buyerCoachingUnread?: number; buyerListUnread?: boolean }
