@@ -259,11 +259,14 @@ export const REAPER_NET: ReaperEntry[] = [
     manager: "cron_manager",
     lane: "health",
     protects: "kernel events whose reaction failed — staff alerts, sequence enrollment, portal cards and every reactor handler they owe",
+    // Wave 159 round Z (ZB, Z18/RA13): failed orchestrator reactions are re-driven here too (replayFailedOrchestratorReactions).
     run: async (b, svc) => {
-      const { replayFailedKernelReactions } = await import("@/lib/kernel/kernel-reaction-replay")
+      const { replayFailedKernelReactions, replayFailedOrchestratorReactions } = await import("@/lib/kernel/kernel-reaction-replay")
       const r = await replayFailedKernelReactions(b, svc)
-      if (r.errors.length > 0) console.error(`[reaper-net] kernel_reaction_replay ${b}:`, r.errors.slice(0, 5).join("; "))
-      return { scanned: r.scanned, reaped: r.reaped, escalated: r.escalated }
+      const o = await replayFailedOrchestratorReactions(b, svc)
+      const errors = [...r.errors, ...o.errors]
+      if (errors.length > 0) console.error(`[reaper-net] kernel_reaction_replay ${b}:`, errors.slice(0, 5).join("; "))
+      return { scanned: r.scanned + o.scanned, reaped: r.reaped + o.reaped, escalated: r.escalated + o.escalated }
     },
   },
   {

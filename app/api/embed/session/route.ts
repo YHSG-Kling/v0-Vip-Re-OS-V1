@@ -322,7 +322,9 @@ export async function POST(request: NextRequest) {
     { error: "This chat window has already started its live conversation. Reload the page to start a new one.", code: "ticket_used", fallback },
     { status: 403 },
   )
-  const claimMetadata = { page_url: body.pageUrl ?? null, ...ticketEvidence }
+  // Z16 (wave 159 round Z): the twin this session shows is recorded on its row, so app/api/did/custom-llm re-asks THAT twin's
+  // face and voice on every turn (a later change of the widget's pinned twin never re-labels an open session).
+  const claimMetadata = { page_url: body.pageUrl ?? null, ...ticketEvidence, twin_id: twinId }
   const { data: claimRow, error: claimErr } = await supabase
     .from("embed_sessions")
     .insert({
@@ -393,7 +395,7 @@ export async function POST(request: NextRequest) {
     // `[[CTX:embedSessionId=...]]` context handle app/api/live-agent/simli-turn reads, and the lead-capture link target). REQUIRED
     // on this leg (wave 159): a face handed out without a bound row could never answer — the row is closed (0 seconds) and the
     // visitor gets the text chat instead.
-    if (!(await bindClaim(simliResult.faceId, { face_render_provider: "simli" }))) {
+    if (!(await bindClaim(simliResult.faceId, { face_render_provider: "simli", live_session_id: simliResult.liveSessionId }))) {
       await failClaim("simli session row not bound")
       await endLiveAgentSession(simliResult.liveSessionId, 0, supabase).catch(() => null)
       return null
@@ -468,8 +470,8 @@ export async function POST(request: NextRequest) {
 
   // ── Bind the claimed session row to the minted provider session ─────────
   // The row was inserted when the ticket was claimed above; there is no second insert (a second row carrying the jti would be
-  // refused by the unique index).
-  await bindClaim(ensured.didAgentId)
+  // refused by the unique index). Z16 (wave 159 round Z): bound AFTER the metering row below opens, so the session row names
+  // the metering row a withdrawn grant closes (live_session_id).
 
   // ── Log usage ───────────────────────────────────────────────────────────
   logMediaUsage({
@@ -493,6 +495,7 @@ export async function POST(request: NextRequest) {
     surface,
     didAgentId: ensured.didAgentId,
   }, supabase).catch((e) => { console.warn("[embed/session] live_agent_sessions insert threw", e); return { ok: false as const, error: String(e) } })
+  await bindClaim(ensured.didAgentId, liveSession.ok ? { live_session_id: liveSession.id } : {})
 
   return NextResponse.json({
     didAgentId: ensured.didAgentId,

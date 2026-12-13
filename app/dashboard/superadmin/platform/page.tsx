@@ -495,7 +495,7 @@ export default async function SuperadminPlatformPage() {
                   <th className="text-left px-4 py-2 font-medium text-muted-foreground">Tier</th>
                   <th className="text-right px-4 py-2 font-medium text-muted-foreground">MRR</th>
                   <th className="text-right px-4 py-2 font-medium text-muted-foreground">AI Cost</th>
-                  <th className="text-right px-4 py-2 font-medium text-muted-foreground" title="MTD telephone spend from vendor_usage_tracking (Twilio family) — informational; not part of the margin column">Telephony</th>
+                  <th className="text-right px-4 py-2 font-medium text-muted-foreground" title="MTD telephone spend from vendor_usage_tracking (Twilio family) — informational; not part of the margin column">Telephone</th>
                   <th className="text-right px-4 py-2 font-medium text-muted-foreground">Tokens</th>
                   <th className="text-right px-4 py-2 font-medium text-muted-foreground">Margin</th>
                   <th className="text-center px-4 py-2 font-medium text-muted-foreground">%</th>

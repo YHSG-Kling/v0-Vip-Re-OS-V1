@@ -159,7 +159,9 @@ async function closeLiveAgentSession(
   row: { id: string; brokerage_id: string; agent_id: string | null; contact_id: string | null; surface: string; provider?: string | null },
   seconds: number,
   status: "ended" | "swept",
-  source: "client_report" | "sweep",
+  source: "client_report" | "sweep" | "grant_withdrawn",
+  /** Z16 (wave 159 round Z): columns stamped by the SAME close (the terminated session's metadata) — never a second update. */
+  patch: Record<string, unknown> = {},
 ): Promise<CloseResult> {
   const billedSeconds = roundUpToNearest15Seconds(seconds)
   const minutes = billedSeconds / 60
@@ -172,6 +174,7 @@ async function closeLiveAgentSession(
   const { error: updateError } = await svc
     .from("live_agent_sessions")
     .update({
+      ...patch,
       status,
       ended_at: new Date().toISOString(),
       minutes_billed: minutes,
@@ -219,6 +222,39 @@ export async function endLiveAgentSession(
   if (error || !row) return { ok: false, error: error?.message ?? "session not found" }
   if (row.status !== "active") return { ok: true, minutesBilled: 0 } // already closed — idempotent no-op
   return closeLiveAgentSession(svc, row, Math.max(0, seconds), "ended", "client_report")
+}
+
+/**
+ * WAVE 159 round Z (lane ZB, Z16) — THE SESSION A WITHDRAWN GRANT ENDS. app/api/did/custom-llm re-asks the face AND the voice
+ * on every turn (lib/did/speech-route.ts decideLiveAgentSpeech); when the person's grant was withdrawn, has ended or no longer
+ * reaches this use, the turn speaks nothing and the session is closed HERE, through the one close path (billing, vendor
+ * ledger), with the reason stamped on the row. The close is STICKY: the portal brain admits only an `active` row
+ * (portalLiveSessionForContact) and the Simli relay and voice leg admit only an active Simli row (resolveOpenSimliSession), so
+ * no later turn can reopen it. Billed to now, capped one stale window past the last heartbeat (never more than the sweeper
+ * would have allowed). An already-closed row is a no-op (`terminated: false`). Tenant read OFF THE ROW, never from a caller.
+ */
+export async function terminateLiveAgentSession(
+  sessionId: string,
+  reason: { code: string; detail: string },
+  svc: Svc = createServiceClient(),
+): Promise<CloseResult & { terminated: boolean }> {
+  if (!sessionId) return { ok: false, terminated: false, error: "sessionId required" }
+  const { data: row, error } = await svc
+    .from("live_agent_sessions")
+    .select("id, brokerage_id, agent_id, contact_id, surface, provider, status, started_at, last_seen_at, metadata")
+    .eq("id", sessionId)
+    .maybeSingle()
+  if (error || !row) return { ok: false, terminated: false, error: error?.message ?? "session not found" }
+  if (row.status !== "active") return { ok: true, terminated: false, minutesBilled: 0 }
+  const startedMs = new Date(String(row.started_at ?? "")).getTime()
+  const seenMs = new Date(String(row.last_seen_at ?? row.started_at ?? "")).getTime()
+  const untilMs = Number.isFinite(seenMs) ? Math.min(Date.now(), seenMs + STALE_AFTER_MS) : Date.now()
+  const seconds = Number.isFinite(startedMs) ? Math.max(0, (untilMs - startedMs) / 1000) : 0
+  const prior = row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata) ? (row.metadata as Record<string, unknown>) : {}
+  const res = await closeLiveAgentSession(svc, row, seconds, "ended", "grant_withdrawn", {
+    metadata: { ...prior, terminated_reason: reason.code, terminated_detail: reason.detail.slice(0, 300), terminated_at: new Date().toISOString() },
+  })
+  return { ...res, terminated: res.ok }
 }
 
 /** CRON-SAFE SWEEPER (registered app/api/cron/live-agent-session-sweep,

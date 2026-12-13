@@ -565,28 +565,48 @@ export async function decideLiveAgentSpeech(
      * (2026-12-12): the session doors asked only the voice, so a twin speaking in a STOCK voice still put a face whose grant was
      * withdrawn on a public website in a paid session. Named here, the face is judged by its own survivor
      * (resolveLikenessOwnership: this tenant's, ready, the speaker's own, and its grant's reach for `live_avatar_agent` in this
-     * context) after the voice, whichever voice it is. Omitted (the per-turn check, which shows no new face) = voice only.
+     * context) after the voice, whichever voice it is. Omitted (and no `faceOfSessionTwin`) = voice only.
      */
     likenessId?: string | null
+    /**
+     * WAVE 159 round Z (lane ZB, Z16 — "a revoked face or voice grant stops an ongoing live session at its next output
+     * boundary"). The PER-TURN check used to name no face, so a withdrawn FACE grant kept a session it was shown in talking
+     * (the voice was re-asked every turn, the face only once, at the door). With this set and no `likenessId`, the face judged
+     * is the one the portal door puts on screen for this agent — the default twin's D-ID avatar, else the voice profile's
+     * (app/api/did/agents/session) — read by the voice half's OWN twin read below, never a second resolver. No face found
+     * there refuses: a session whose face can no longer be named cannot be proven allowed (fail closed).
+     */
+    faceOfSessionTwin?: boolean
   },
 ): Promise<LiveAgentSpeechDecision> {
   const voice = await decideLiveAgentVoice(svc, a)
   if (!voice.ok) return voice
-  const { speakerUserId, ...decision } = voice
-  if (!(a.likenessId ?? "").trim()) return decision
+  const { speakerUserId, sessionLikenessId, ...decision } = voice
+  const named = (a.likenessId ?? "").trim()
+  const likenessId = named || (a.faceOfSessionTwin ? (sessionLikenessId ?? "").trim() : "")
+  if (!likenessId) {
+    if (a.faceOfSessionTwin && !named) return { ok: false, code: "likeness_not_allowed", tenantMessage: LIVE_FACE_UNNAMED_REFUSAL }
+    return decision
+  }
   const face = await resolveLikenessOwnership(svc, {
-    actorId: String(a.likenessId), tenantId: a.tenantId, speakerUserId: speakerUserId ?? null,
+    actorId: likenessId, tenantId: a.tenantId, speakerUserId: speakerUserId ?? null,
     use: "live_avatar_agent", context: { scriptClass: "model_generated", phase: "call", ...(a.context ?? {}) },
   })
   if (!face.ok) return { ok: false, code: "likeness_not_allowed", tenantMessage: face.tenantMessage }
   return decision
 }
 
-/** The voice half of decideLiveAgentSpeech (module-private): which voice, and may it speak. `speakerUserId` is the agent's users.id, for the face. */
+/** Z16 (wave 159 round Z): the per-turn refusal when the session's face can no longer be named (its twin and voice profile are gone). */
+const LIVE_FACE_UNNAMED_REFUSAL = "The live agent's face is no longer set up (its twin was removed), so the session stopped. Nothing more was spoken or charged."
+
+/**
+ * The voice half of decideLiveAgentSpeech (module-private): which voice, and may it speak. `speakerUserId` is the agent's users.id,
+ * for the face; `sessionLikenessId` (Z16) is the face the portal door shows for this agent, read by the SAME twin read as the voice.
+ */
 async function decideLiveAgentVoice(
   svc: SupabaseClient<any, any, any>,
-  a: { agentId: string | null; tenantId: string; voiceId?: string | null; context?: TwinUseContext },
-): Promise<LiveAgentSpeechDecision & { speakerUserId?: string | null }> {
+  a: { agentId: string | null; tenantId: string; voiceId?: string | null; context?: TwinUseContext; faceOfSessionTwin?: boolean },
+): Promise<LiveAgentSpeechDecision & { speakerUserId?: string | null; sessionLikenessId?: string | null }> {
   if (!a.agentId) {
     // No agent behind it (the platform's own agent): a clone cannot be judged, so only a stock voice is presented — as an AI.
     return { ok: true, voiceId: a.voiceId ?? null, speaksThroughOurKey: liveAgentSpeaksThroughOurKey(a.voiceId), presentation: stockPresentation() }
@@ -596,14 +616,20 @@ async function decideLiveAgentVoice(
   if (ag.error) return unreadable()
   const agentRow = (ag.data ?? [])[0] as { user_id?: string | null; voice_id?: string | null } | undefined
   let voiceId: string | null | undefined = a.voiceId
-  if (voiceId === undefined) {
-    const twin = (await svc.from("agent_avatar_assets").select("voice_id").eq("agent_id", a.agentId).eq("is_default", true)) as Read
+  let sessionLikenessId: string | null = null
+  if (voiceId === undefined || a.faceOfSessionTwin) {
+    // The door's own order (app/api/did/agents/session): the default twin (look + voice), else the voice profile. Z16 reads the
+    // face from the same rows, so the per-turn face is the one the door showed — and a caller-held voice is never overridden.
+    const twin = (await svc.from("agent_avatar_assets").select("voice_id, did_avatar_id").eq("agent_id", a.agentId).eq("is_default", true)) as Read
     if (twin.error) return unreadable()
-    if ((twin.data ?? []).length) voiceId = (twin.data ?? [])[0].voice_id ?? null
-    else {
-      const prof = (await svc.from("agent_voice_profiles").select("elevenlabs_voice_id").eq("agent_id", a.agentId)) as Read
+    if ((twin.data ?? []).length) {
+      if (voiceId === undefined) voiceId = (twin.data ?? [])[0].voice_id ?? null
+      sessionLikenessId = (twin.data ?? [])[0].did_avatar_id ?? null
+    } else {
+      const prof = (await svc.from("agent_voice_profiles").select("elevenlabs_voice_id, did_avatar_id").eq("agent_id", a.agentId)) as Read
       if (prof.error) return unreadable()
-      voiceId = (prof.data ?? [])[0]?.elevenlabs_voice_id ?? agentRow?.voice_id ?? null
+      if (voiceId === undefined) voiceId = (prof.data ?? [])[0]?.elevenlabs_voice_id ?? agentRow?.voice_id ?? null
+      sessionLikenessId = (prof.data ?? [])[0]?.did_avatar_id ?? null
     }
   }
   const speaksThroughOurKey = liveAgentSpeaksThroughOurKey(voiceId)
@@ -613,7 +639,7 @@ async function decideLiveAgentVoice(
     if (a.context?.channel === "website_embed" && !normalizeGrantDomain(a.context.domain)) {
       return { ok: false, code: "twin_grant_not_covering", tenantMessage: "A website widget names the website it is shown on; this one didn't, so the live agent did not start." }
     }
-    return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey, presentation: stockPresentation(), speakerUserId: agentRow?.user_id ?? null }
+    return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey, presentation: stockPresentation(), speakerUserId: agentRow?.user_id ?? null, sessionLikenessId }
   }
   const speakerUserId = agentRow?.user_id ?? null
   const owned = await resolveVoiceOwnership(svc, { voiceId, speakerUserId, tenantId: a.tenantId })
@@ -624,7 +650,7 @@ async function decideLiveAgentVoice(
   })
   if (!d.ok) return { ok: false, code: d.code, tenantMessage: d.tenantMessage }
   return {
-    ok: true, voiceId: voiceId ?? null, speaksThroughOurKey, speakerUserId,
+    ok: true, voiceId: voiceId ?? null, speaksThroughOurKey, speakerUserId, sessionLikenessId,
     presentation: { discloseAutomation: true, mayPresentAsAgent: true, persona: "agents_digital_twin", voiceLabel: "the agent's own voice (an AI digital twin, used with their permission)", disclosure: TWIN_DISCLOSURE },
   }
 }

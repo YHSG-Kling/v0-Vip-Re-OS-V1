@@ -34,7 +34,7 @@
 import "server-only"
 import { type NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolveOpenSimliSession, issueSimliSpeechTurn, preflightLiveAgentSpeech } from "@/lib/did/live-session-metering"
+import { resolveOpenSimliSession, issueSimliSpeechTurn, preflightLiveAgentSpeech, terminateLiveAgentSession } from "@/lib/did/live-session-metering"
 import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
 import { withActionLedger, doorTrust } from "@/lib/kernel/action-ledger"
 import { createHash, randomUUID } from "node:crypto"
@@ -158,6 +158,21 @@ export async function POST(request: NextRequest) {
 
   if (!upstream.ok || !upstream.body) {
     const detail = await upstream.text().catch(() => "")
+    // Z16 (wave 159 round Z, lane ZB): the brain refused this turn because the twin's face or voice grant was withdrawn, has ended
+    // or no longer covers this use — and ENDED the session. That refusal will not change, so it reaches the browser as a TERMINAL
+    // 403 (SimliFaceSession ends the face on it) instead of a 502 it would retry, and this Simli row is closed here as well (the
+    // brain closes the rows it can name; this is the row this relay holds). Nothing is spoken: no turn is issued, and the voice
+    // leg refuses a closed session (resolveOpenSimliSession).
+    if (upstream.status === 403) {
+      let refusal: { error?: unknown; refused?: unknown; terminated?: unknown } | null = null
+      try { refusal = JSON.parse(detail) } catch { refusal = null }
+      if (refusal?.terminated === true) {
+        const closed = await terminateLiveAgentSession(session.id, { code: String(refusal.refused ?? "grant_withdrawn"), detail: "the brain refused the turn on a withdrawn or out-of-reach twin grant" }, svc)
+          .catch((e) => ({ ok: false as const, terminated: false, error: String(e) }))
+        if (!closed.ok) console.error(`[simli-turn] Z16 Simli session ${session.id} refused but NOT closed: ${closed.error}`)
+        return NextResponse.json({ error: String(refusal.error ?? "This live conversation has ended."), refused: refusal.refused ?? null, terminated: true }, { status: 403 })
+      }
+    }
     return NextResponse.json({ error: detail || `brain call failed (HTTP ${upstream.status})` }, { status: 502 })
   }
 

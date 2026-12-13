@@ -430,6 +430,11 @@ export function settleUnknownAction(row: UnknownActionRow, claims: readonly Clai
   // the abandon window — that let a person's later reschedule post it a second time. It stays 'unknown' ("check the destination")
   // until lib/social/coordinated-posting.ts reconciles it against the provider (the publish cron, or the retry door).
   if (row.action === "marketing.social.publish") return null
+  // WAVE 159 round Z (lane ZB, Z19): a provider SIDE EFFECT whose outcome is unknown (a dial, a payout, a signature request, an
+  // order, a filing, a render) — or any row send recovery already made a person's exception — is never relabelled 'failed'
+  // either: its retry reuses the same idempotency key, and the ledger re-claims a 'failed' key, so the label WAS the second
+  // act. It stays 'unknown' until provider evidence settles it; past the window settleUnknownActions hands it to a person once.
+  if (isUnknownOutcomeHeld(row)) return null
   if (Number.isFinite(startedAt) && now.getTime() - startedAt >= UNKNOWN_ABANDON_HOURS * 3_600_000) {
     return { status: "failed", outcome: "reconcile_no_evidence", providerRef: row.provider_ref, error: `no provider record within ${UNKNOWN_ABANDON_HOURS}h proves this left — settled failed; a later cycle may act again` }
   }
@@ -541,6 +546,46 @@ export type SendRecoveryDecision =
   | { action: "cancel"; why: string }
   | { action: "backoff"; why: string }
   | { action: "exception"; why: string }
+
+// ─── Z19 — THE SIDE-EFFECT DOORS (wave 159 round Z, lane ZB) ─────────────────────────────────────────────────────────────────
+// Every ledger action that sends, posts, pays, signs, files, orders or renders through a provider. Each door's own claim already
+// refuses to act on an 'unknown' receipt (withActionLedger → kind "unknown", or the door's own provider lookup); what made a
+// second act possible was the 72h abandon rule turning that 'unknown' into 'failed', which the ledger then re-claims under the
+// SAME key. A door listed here keeps 'unknown' until provider evidence (a reconciled_* match) settles it; past the abandon
+// window it is escalated ONCE to a person (settleUnknownActions — the Exception Center reads self_heal_events). A new provider
+// side effect joins this list, or its unknown outcome is abandoned like a plain write.
+export const UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS: Readonly<Record<string, { act: "send" | "post" | "pay" | "sign" | "file" | "order" | "render"; reconciledBy: string }>> = Object.freeze({
+  "comms.voice.call": { act: "send", reconciledBy: "send recovery makes it a person's exception, and the dialer refuses to repeat an unknown call" },
+  "marketing.social.publish": { act: "post", reconciledBy: "the social reconciler checks the destination network" },
+  "vendor.payout.transfer": { act: "pay", reconciledBy: "the payout is re-sent only under its own Stripe idempotency key, after its reconcile" },
+  "transaction.buyer_agreement.dispatch_for_signature": { act: "sign", reconciledBy: "a person (the e-sign provider console)" },
+  "transaction.title_order.create": { act: "file", reconciledBy: "a person (the title vendor)" },
+  "reputation.closing_gift.provider_order": { act: "order", reconciledBy: "the gift provider's idempotency key; a person confirms" },
+  "listing.prelisting_box_kit.ship": { act: "order", reconciledBy: "the box-kit order's own outcome-unknown read; a person confirms" },
+  "video.did.render": { act: "render", reconciledBy: "the D-ID job id on the receipt; a person confirms" },
+})
+
+/** PURE. Must the 72h abandon rule leave this unknown row alone? A send intent (send recovery owns it), a row send recovery
+ *  already made a visible exception (a person owns it), or a provider side effect from UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS.
+ *  Module-private: settleUnknownAction is its one caller (scripts/wave159-zb-guard.ts drives it through settleUnknownActions). */
+function isUnknownOutcomeHeld(row: { action?: string | null; detail?: Record<string, unknown> | null }): boolean {
+  if (isSendRecoveryHeld(row.detail)) return true
+  const rec = row.detail?.["send_recovery"] as { exception?: unknown } | undefined
+  if (rec && rec.exception) return true
+  return !!row.action && Object.prototype.hasOwnProperty.call(UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS, row.action)
+}
+
+/** PURE. The ONE escalation a held side effect earns: past the abandon window, not owned by another recoverer (send recovery's
+ *  intent or exception, the social reconciler), and not escalated before. Returns the plain-English reason, or null. */
+export function unknownOutcomeEscalation(row: UnknownActionRow, now: Date): string | null {
+  if (!row.action || !Object.prototype.hasOwnProperty.call(UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS, row.action)) return null
+  if (row.action === "marketing.social.publish" || isSendRecoveryHeld(row.detail) || row.detail?.["send_recovery"]) return null
+  if ((row.detail?.["unknown_hold"] as { escalated_at?: unknown } | undefined)?.escalated_at) return null
+  const startedAt = Date.parse(row.created_at)
+  if (!Number.isFinite(startedAt) || now.getTime() - startedAt < UNKNOWN_ABANDON_HOURS * 3_600_000) return null
+  const door = UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS[row.action]
+  return `outcome unknown for ${UNKNOWN_ABANDON_HOURS}h: no provider record proves this ${door.act} happened or did not — it is NOT retried automatically; a person checks (${door.reconciledBy}) and then repeats or closes it`
+}
 
 /** Is this ledger detail a send intent recovery owns (so the 72h abandon rule must leave it alone)? */
 export function isSendRecoveryHeld(detail: Record<string, unknown> | null | undefined): boolean {

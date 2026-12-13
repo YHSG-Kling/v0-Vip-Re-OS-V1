@@ -240,3 +240,148 @@ export async function replayFailedKernelReactions(
   }
   return out
 }
+
+// ─── WAVE 159 round Z (lane ZB — Z18 / RA13): THE ORCHESTRATOR'S REGISTERED REACTIONS HEAL THE SAME WAY ───────────────────
+// The arbitration census still listed three orchestrator events whose reaction had no retry, sweep or escalation on its path
+// (journey.all_tasks_done, journey.stage_completed, video.script_approved): lib/orchestrator/internal.ts logged a failed
+// reaction to event_processing_log, stamped the lifecycle row processed, and moved on. That dispatch now writes ONE receipt per
+// registered reaction (action `orchestrator.reaction.<event type>`, keyed by the lifecycle event), and this sweep — on the SAME
+// reaper-net entry as the kernel replay, the same window, batch and grace — re-drives each FAILED receipt with its ORIGINAL
+// lifecycle event through lib/orchestrator/internal.ts redriveOrchestratorReaction. The ledger bounds it (a failed key is
+// re-claimed, attempts + 1; at LEDGER_FAILURE_LOOP_CAP it stamps loop_stopped and refuses, which os-health's ledger_loop_stops
+// hands to a person). Every outcome is a self_heal_events row (replay_orchestrator_reaction). No new cron, table or dispatcher.
+//
+// BLIND SPOTS: a reaction that died mid-run leaves its receipt `proposed` (in flight) — never re-claimed, never touched here; a
+// lifecycle row that was deleted, moved tenant or changed type is refused (never repaired); a receipt older than the lookback is
+// left to the human surfaces (os-health event_backlog).
+
+/** The ONE spelling of the orchestrator receipt's action prefix (lib/orchestrator/internal.ts writes it; this sweep reads it). */
+const ORCHESTRATOR_REACTION_ACTION_PREFIX = "orchestrator.reaction."
+/**
+ * The receipt's action for one orchestrator event type. The ledger takes `domain.entity.action` — three segments — and an
+ * event type carries its own dot (`journey.all_tasks_done`), so the dot is spelled `__` (`orchestrator.reaction.journey__all_tasks_done`).
+ * Never decoded: the sweep re-derives it from the lifecycle row's own type and compares (event_type_mismatch otherwise).
+ */
+export function orchestratorReactionAction(eventType: string): string {
+  return `${ORCHESTRATOR_REACTION_ACTION_PREFIX}${eventType.replace(/\./g, "__").replace(/[^a-z0-9_]/g, "_")}`
+}
+
+export interface LifecycleEventForRedrive {
+  id: string
+  brokerage_id: string | null
+  event_type: string | null
+  entity_type: string | null
+  entity_id: string | null
+  metadata: Record<string, unknown> | null
+  actor_user_id: string | null
+  source: string | null
+  created_at: string | null
+}
+/** The orchestrator's Event, rebuilt from its lifecycle row exactly as lib/events/lifecycle-event-core.ts dispatched it. */
+export interface RedriveEvent {
+  id: string; brokerage_id: string; event_type: string; payload: Record<string, any>; user_id?: string
+  source: "ui" | "webhook" | "system" | "cron"; entity_type?: string; entity_id?: string; created_at: string
+}
+type Redriver = (event: RedriveEvent) => Promise<{ success: boolean; error?: string }>
+
+/** PURE — the event a failed orchestrator receipt names, rebuilt from ITS lifecycle row, or why it must not run. */
+function orchestratorRedrivePlan(
+  row: FailedReactionRow,
+  lifecycle: LifecycleEventForRedrive | null,
+  brokerageId: string,
+): { ok: true; event: RedriveEvent } | { ok: false; reason: string } {
+  if (row.brokerage_id !== brokerageId) return { ok: false, reason: "wrong_tenant" }
+  const action = row.action ?? ""
+  if (!action.startsWith(ORCHESTRATOR_REACTION_ACTION_PREFIX)) return { ok: false, reason: "not_an_orchestrator_reaction" }
+  const cycle = receiptLifecycleId(row)
+  if (!cycle) return { ok: false, reason: "no_lifecycle_cycle" }
+  if (!lifecycle || lifecycle.id !== cycle) return { ok: false, reason: "lifecycle_row_missing" }
+  if (lifecycle.brokerage_id !== brokerageId) return { ok: false, reason: "lifecycle_wrong_tenant" }
+  const eventType = lifecycle.event_type ?? ""
+  const written = row.detail?.event_type
+  if (!eventType || orchestratorReactionAction(eventType) !== action || (typeof written === "string" && written !== eventType)) {
+    return { ok: false, reason: "event_type_mismatch" }
+  }
+  if (row.subject_type !== "lifecycle_event" || row.subject_id !== cycle) return { ok: false, reason: "subject_mismatch" }
+  const source = lifecycle.source === "ui" || lifecycle.source === "webhook" || lifecycle.source === "cron" ? lifecycle.source : "system"
+  return {
+    ok: true,
+    event: {
+      id: cycle, brokerage_id: brokerageId, event_type: eventType, payload: (lifecycle.metadata ?? {}) as Record<string, any>,
+      ...(lifecycle.actor_user_id ? { user_id: lifecycle.actor_user_id } : {}), source,
+      ...(lifecycle.entity_type ? { entity_type: lifecycle.entity_type } : {}), ...(lifecycle.entity_id ? { entity_id: lifecycle.entity_id } : {}),
+      created_at: lifecycle.created_at ?? new Date(0).toISOString(),
+    },
+  }
+}
+
+/**
+ * THE ORCHESTRATOR SWEEP — one tenant, one tick (Z18 / RA13). Reads the tenant's FAILED orchestrator receipts inside the window,
+ * re-reads each receipt's lifecycle row, and re-drives the reaction with the SAME event: the ledger re-claims the failed key, or
+ * at the cap stamps it loop_stopped and refuses — the escalation. The receipt, not the absence of a throw, is the verdict.
+ */
+export async function replayFailedOrchestratorReactions(
+  brokerageId: string,
+  svc: Svc,
+  opts: { now?: Date; redrive?: Redriver } = {},
+): Promise<KernelReplayResult> {
+  const now = opts.now ?? new Date()
+  const out: KernelReplayResult = { scanned: 0, reaped: 0, escalated: 0, skipped: [], errors: [] }
+  const since = new Date(now.getTime() - KERNEL_REPLAY_LOOKBACK_HOURS * 3_600_000).toISOString()
+  const settledBefore = new Date(now.getTime() - KERNEL_REPLAY_GRACE_MINUTES * 60_000).toISOString()
+  const { data, error } = await svc.from("agent_action_ledger")
+    .select("id, brokerage_id, action, subject_type, subject_id, attempts, outcome, detail")
+    .eq("brokerage_id", brokerageId)
+    .like("action", `${ORCHESTRATOR_REACTION_ACTION_PREFIX}%`)
+    .eq("status", "failed")
+    .gte("created_at", since)
+    .lte("updated_at", settledBefore)
+    .or(`outcome.is.null,outcome.neq.${LEDGER_LOOP_STOPPED}`)
+    .order("created_at", { ascending: true })
+    .limit(KERNEL_REPLAY_READ)
+  if (error) { out.errors.push(`failed orchestrator reactions could not be read: ${error.message}`); return out }
+  const rows = ((data ?? []) as FailedReactionRow[]).filter((r) => r.outcome !== LEDGER_LOOP_STOPPED)
+  out.scanned = rows.length
+  if (rows.length === 0) return out
+
+  const ids = [...new Set(rows.map(receiptLifecycleId).filter((x): x is string => !!x))]
+  const lifecycleById = new Map<string, LifecycleEventForRedrive>()
+  if (ids.length > 0) {
+    const { data: lc, error: lcErr } = await svc.from("lifecycle_events")
+      .select("id, brokerage_id, event_type, entity_type, entity_id, metadata, actor_user_id, source, created_at")
+      .eq("brokerage_id", brokerageId).in("id", ids)
+    if (lcErr) { out.errors.push(`lifecycle rows could not be read: ${lcErr.message}`); return out }
+    for (const r of (lc ?? []) as LifecycleEventForRedrive[]) lifecycleById.set(r.id, r)
+  }
+
+  const redrive: Redriver = opts.redrive ?? (async (e) => {
+    const { redriveOrchestratorReaction } = await import("@/lib/orchestrator/internal")
+    return redriveOrchestratorReaction(e)
+  })
+  const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+  let driven = 0
+  for (const row of rows) {
+    const cycle = receiptLifecycleId(row)
+    const plan = orchestratorRedrivePlan(row, cycle ? lifecycleById.get(cycle) ?? null : null, brokerageId)
+    if (!plan.ok) { out.skipped.push({ id: row.id, reason: plan.reason }); continue }
+    if (driven >= KERNEL_REPLAY_BATCH) { out.skipped.push({ id: row.id, reason: "batch_full" }); continue }
+    driven++
+    let threw: string | null = null
+    try { await redrive(plan.event) } catch (e) { threw = (e as Error)?.message ?? String(e) }
+    const { data: after, error: afterErr } = await svc.from("agent_action_ledger").select("status, outcome").eq("id", row.id).eq("brokerage_id", brokerageId).maybeSingle()
+    if (afterErr) { out.errors.push(`receipt ${row.id} could not be re-read: ${afterErr.message}`); continue }
+    const status = (after as { status?: string } | null)?.status ?? null
+    const outcome = (after as { outcome?: string } | null)?.outcome ?? null
+    const healed = status === "executed" || status === "skipped"
+    const stopped = outcome === LEDGER_LOOP_STOPPED
+    if (healed) out.reaped++
+    else if (stopped) out.escalated++
+    else if (threw) out.errors.push(`replay of ${row.action} (${cycle}) threw: ${threw}`)
+    await recordSelfHeal(svc, {
+      brokerageId, domain: "data_flow", subject: `lifecycle_event:${cycle}`, action: "replay_orchestrator_reaction",
+      outcome: healed ? "healed" : stopped ? "escalated" : "failed",
+      detail: { receipt_id: row.id, event_type: plan.event.event_type, attempts_before: row.attempts ?? null, status_after: status, outcome_after: outcome, ...(threw ? { error: threw } : {}) },
+    })
+  }
+  return out
+}

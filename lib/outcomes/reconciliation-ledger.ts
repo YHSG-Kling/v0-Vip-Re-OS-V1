@@ -28,6 +28,7 @@ import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import {
   reconcile,
   settleUnknownAction,
+  unknownOutcomeEscalation,
   decideSendRecovery,
   recoveryCapabilityKey,
   recoveryBackoffMs,
@@ -406,7 +407,25 @@ export async function settleUnknownActions(
     }
     for (const row of unknownRows) {
       const s = settleUnknownAction(row, (claims ?? []) as ClaimRow[], now)
-      if (!s) continue
+      if (!s) {
+        // WAVE 159 round Z (lane ZB, Z19): a HELD provider side effect past the window → a person, ONCE (counted stamp first).
+        const why = unknownOutcomeEscalation(row, now)
+        if (!why) continue
+        const stamp = new Date().toISOString()
+        const { data: held, error: hErr } = await svc.from("agent_action_ledger")
+          .update({ detail: { ...(row.detail ?? {}), unknown_hold: { escalated_at: stamp, why } }, updated_at: stamp })
+          .eq("id", row.id).eq("brokerage_id", brokerageId).eq("status", "unknown")
+          .select("id")
+        if (hErr) { out.errors.push(`hold ${row.id} refused: ${hErr.message}`); continue }
+        if (!Array.isArray(held) || held.length !== 1) continue
+        const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+        await recordSelfHeal(svc, {
+          brokerageId, domain: "connector", subject: `unknown_outcome:${row.action}`, action: "outcome_unknown_side_effect", outcome: "escalated",
+          detail: { ledger_id: row.id, action: row.action, subject_type: row.subject_type, subject_id: row.subject_id, provider_ref: row.provider_ref, attempted_at: row.created_at, why, door: "a person decides: confirm with the provider, then repeat or close it" },
+        })
+        out.escalated++
+        continue
+      }
       const stamp = new Date().toISOString()
       const { data: upd, error: upErr } = await svc.from("agent_action_ledger")
         .update({ status: s.status, outcome: s.outcome, provider_ref: s.providerRef, error: s.error, settled_at: stamp, updated_at: stamp })
