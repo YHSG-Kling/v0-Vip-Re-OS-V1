@@ -313,7 +313,8 @@ export async function evaluateVideoRenderHold(params: {
       //     so this returns before the human-verdict lookup, exactly as the memory-video rule does.
       const onCamera = row ? onCameraSubjectsOf({ video_type: row.video_type ?? null, video_metadata: (row.video_metadata ?? null) as Record<string, unknown> | null }) : { required: false, subjects: [] }
       if (onCamera.required) {
-        const release = await verifyOnCameraReleases(params.supabase, { brokerageId: params.actor.brokerageId, subjects: onCamera.subjects, use: "render" })
+        // B5 (wave 159 round Z, lane ZRA): the video being rendered is named, so a release signed for another video does not cover it.
+        const release = await verifyOnCameraReleases(params.supabase, { brokerageId: params.actor.brokerageId, subjects: onCamera.subjects, use: "render", videoId: params.projectId })
         if (!release.ok) {
           const reason = `on-camera release: ${release.reasons.join("; ")}`
           return { hold: true, state: "red_flag", redFlags: [reason], warnings: [], humanVerdict: "none", reasons: [`${VIDEO_HOLD_PREFIX} ${reason}`] }

@@ -219,8 +219,13 @@ export default function ArtifactPdfStudio() {
               <div className="mt-2 flex flex-wrap gap-2">
                 {a.openHref && <button className="rounded border px-2 py-1" onClick={() => setPreview(preview === a.documentId ? null : a.documentId)}>{preview === a.documentId ? "Close preview" : "Preview every page"}</button>}
                 {a.downloadHref && <a className="rounded border px-2 py-1" href={a.downloadHref} target="_blank" rel="noreferrer" download>Download print-ready PDF</a>}
-                {(a.state === "approved" || a.state === "delivered") && !a.superseded && a.contactId && (
+                {/* Wave 159 round Z (lane ZRA, C1): the agent's private meeting copy carries the net sheet and the value range and is
+                    never sent, so it offers no way out (the planner and the document door refuse it too) — the seller copy does. */}
+                {(a.state === "approved" || a.state === "delivered") && !a.superseded && a.contactId && !a.privateMeetingCopy && (
                   <button className="rounded border px-2 py-1" disabled={busy} onClick={() => void showGoesOut(a.documentId, a.contactId!)}>{goesOut?.documentId === a.documentId ? "Close" : "How it goes out"}</button>
+                )}
+                {a.privateMeetingCopy && (
+                  <span className="text-xs text-muted-foreground">Your private meeting copy (net sheet and value range) — shown in the meeting, never sent. Send the seller copy instead.</span>
                 )}
                 {a.state === "rendered_verified" && !a.superseded && (
                   <button className="rounded border px-2 py-1" disabled={busy} onClick={() => run(() => approveArtifactAction({ documentId: a.documentId, sha256: a.sha256 }), "Approved.")}>Approve this file</button>

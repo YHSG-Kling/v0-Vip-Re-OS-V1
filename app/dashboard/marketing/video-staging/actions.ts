@@ -169,7 +169,7 @@ export async function recordOnCameraReleaseAction(videoId: string, form: OnCamer
         signatureMethod: "typed_name", releaseTextVersion: String(form?.releaseTextVersion ?? ""),
       })
       if (!rec.ok) return { success: false as const, error: rec.error }
-      const named = await attachOnCameraReleaseToVideo(svc, { brokerageId, videoId, releaseId: rec.releaseId })
+      const named = await attachOnCameraReleaseToVideo(svc, { brokerageId, videoId, releaseId: rec.releaseId, attachedByUserId: userId })
       if (!named.ok) return { success: false as const, error: `The release was recorded, but it could not be named on this video: ${named.error}` }
       revalidatePath("/dashboard/marketing/video-staging")
       return { success: true as const, releaseId: rec.releaseId, peopleOnCamera: named.subjects }
@@ -178,6 +178,17 @@ export async function recordOnCameraReleaseAction(videoId: string, form: OnCamer
   } catch (err: any) {
     return { success: false as const, error: err?.message ?? "The release could not be recorded" }
   }
+}
+
+/** A4 (wave 159 round Z, lane ZRA): who may withdraw a release that names no video — its recorder, or a brokerage-wide admin with write. */
+async function unpinnedReleaseReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string; role: string }, recordedBy: string | null): Promise<string | null> {
+  if (recordedBy && recordedBy === ctx.userId) return null
+  const refusal = "This release names no video, so only the person who recorded it or a brokerage-wide admin can withdraw it."
+  if (!isAdminOrBroker({ user_type: ctx.role })) return refusal
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
+  if (!listed.ok) return listed.error
+  return listed.scope.canWrite && listed.scope.kind === "tenant" ? null : refusal
 }
 
 /** The person withdraws their release (the release text promises they may): every later render, post and ad of them is held. */
@@ -189,6 +200,19 @@ export async function withdrawOnCameraReleaseAction(releaseId: string, reason?: 
     const svc = createServiceClient()
     const brokerageId = ctx.brokerageId
     const userId = ctx.userId
+    // WAVE 159 round Z (lane ZRA, A4) — THE SAME REACH AS THE SIBLING DOORS, before the receipt. This door skipped it, so any
+    // staff seat of the tenant could withdraw another agent's release (and so hold every render, post and ad of that person).
+    // A release signed for a video is withdrawn by whoever reaches that video (onCameraVideoReach: its agent, or a leader who
+    // oversees them with write reach). A release that names no video is withdrawn only by the seat that recorded it, or by an
+    // admin whose reach is the whole brokerage with write — the narrowest honest owners of a release tied to nothing else.
+    const { readOnCameraReleaseOwnership } = await import("@/lib/video/video-staging")
+    const owned = await readOnCameraReleaseOwnership(svc, { brokerageId, releaseId: String(releaseId ?? "") })
+    if (!owned.ok) return { success: false as const, error: owned.error }
+    const reachCtx = { userId, brokerageId, agentId: ctx.agentId ?? null, role: ctx.role }
+    const refused = owned.videoProjectId
+      ? await onCameraVideoReach(svc, reachCtx, owned.videoProjectId, "withdraw its release")
+      : await unpinnedReleaseReach(svc, reachCtx, owned.recordedBy)
+    if (refused) return { success: false as const, error: refused }
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     const out = await ledgerSessionAction({ brokerageId, action: "marketing.on_camera_release.withdraw", actor: { type: "user", userId, agentId: ctx.agentId ?? null }, subject: { type: "on_camera_release", id: releaseId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
       const { revokeOnCameraRelease } = await import("@/lib/video/video-staging")
@@ -286,7 +310,10 @@ export async function packageVideoAdAction(videoId: string, form: VideoAdPackage
           },
         },
         master: { inputProps: props, brand: { brokerageName: (brk as { name?: string | null } | null)?.name ?? null, licenseLine, showEhoMark: true } },
-        onCameraSubjects: subjects.map((s) => ({ release_id: s.releaseId ?? "", name: s.name })),
+        // B5 (wave 159 round Z, lane ZRA): who attached each release and the person it names travel with the package, and the
+        // package names its video — a release signed for another video does not cover this ad.
+        onCameraSubjects: subjects.map((s) => ({ release_id: s.releaseId ?? "", name: s.name, contact_id: s.contactId ?? null, attached_by: s.attachedBy ?? null })),
+        videoId,
         partnership: { mode: form?.partnershipMode ?? "none", partnerHandle: form?.partnerHandle ?? null, permissionRecordedAt: form?.partnerPermissionRecordedAt ?? null },
       })
       if (!r.ok) return { success: false as const, error: r.status === "escalated" ? `A person must review this ad before it can be made: ${r.reasons.join("; ")}` : `${r.status === "held" ? "Held" : "Not packaged"}: ${r.reasons.join("; ")}` }

@@ -711,8 +711,17 @@ async function sectionG() {
   m.tables.users.push({ id: U_C, brokerage_id: B1, user_type: "contact", first_name: "Jane", last_name: "Seller", email: "jane@example.test", deleted_at: null, status: null })
   m.tables.contacts.find((c) => c.id === CONTACT1)!.contact_user_id = U_C
   const made = await as(U_A1, () => actions.createListingPresentationPdfAction({ presentationId: PRES1, pageSize: "slide_16x9" }))
-  const row = docs(m, "presentation_deck")[0]
-  if (!made.success || !row) { check("setup: a private deck exists", false, made); return }
+  // WAVE 159 round Z (lane ZRA, C1) — THE RULE, not the old waypoint: the Create door makes the agent's private MEETING copy (it
+  // prints the seller's net sheet and the value range), and that copy is never delivered to anyone outside the seats. This
+  // section used to deliver it to the seller, which is the defect C1 closed. Deliveries are proven on the SELLER copy
+  // (seller_distribution — no figure slide), produced by the same producer the meeting kit calls
+  // (lib/listing-presentation/meeting-kit.ts), and the meeting copy is proven refused below.
+  const pd = await load("lib/documents/presentation-deck.ts")
+  const sellerMade = await quiet(() => pd.produceListingPresentationDeck({ brokerageId: B1, presentationId: PRES1, actorUserId: U_A1, actorUserType: "agent", pageSize: "slide_16x9", audience: "seller_distribution" }, { client: m }))
+  const audienceOf = (r: any) => r?.metadata?.artifact?.detail?.deck_audience
+  const meeting = docs(m, "presentation_deck").find((r) => audienceOf(r) === "agent_meeting")
+  const row = docs(m, "presentation_deck").find((r) => audienceOf(r) === "seller_distribution")
+  if (!made.success || !sellerMade?.ok || !row || !meeting) { check("setup: the meeting copy and the seller copy of one presentation exist", false, { made, sellerMade }); return }
   const open = async (seat: string | null, ref: string, g?: string) => { G.__D.seat = seat; try { return await quiet(() => route.GET(new Request(`${ORIGIN}/api/documents/open?ref=${encodeURIComponent(ref)}${g ? `&g=${encodeURIComponent(g)}` : ""}`))) } finally { G.__D.seat = null } }
   const deliveriesOf = () => docs(m, "presentation_deck").find((r) => r.id === row.id)?.metadata?.artifact?.deliveries ?? []
   // NEG — before approval: the seller's portal open of the DRAFT is refused and nothing is delivered; an email naming it records nothing.
@@ -737,6 +746,14 @@ async function sectionG() {
   const viaLink = await open(null, row.blob_url, gParam ?? undefined)
   const email = deliveriesOf().filter((d: any) => d.channel === "email")
   check("EMAIL LINK · the seller opening the emailed share link (no session) is a 302 and records ONE email delivery whose receipt is the door read", viaLink.status === 302 && email.length === 1 && /^document_door:share_grant:/.test(email[0].receipt), { status: viaLink.status, email })
+  // C1 (wave 159 round Z, lane ZRA): the MEETING copy, approved too, is never delivered — no portal open, no grant.
+  await as(U_A1, () => actions.approveArtifactAction({ documentId: meeting.id, sha256: meeting.metadata.artifact.sha256 }))
+  const meetingApproved = docs(m, "presentation_deck").find((r) => r.id === meeting.id)?.metadata?.artifact?.approval?.sha256 === meeting.metadata.artifact.sha256
+  const meetingOpen = await open(U_C, meeting.blob_url)
+  const meetingGrant = await sdu.grantDoorLinksInText(m, `See ${meeting.blob_url}`, { brokerageId: B1, recipientContactId: CONTACT1, sealer, origin: ORIGIN })
+  const meetingDeliveries = docs(m, "presentation_deck").find((r) => r.id === meeting.id)?.metadata?.artifact?.deliveries ?? []
+  check("C1 NEG · the agent's private MEETING copy (net sheet + value range), even APPROVED, is never delivered: the seller's portal open is refused (404), an email that links it gets no share grant, and nothing is recorded",
+    meetingApproved && meetingOpen.status === 404 && meetingGrant.ok && meetingGrant.granted === 0 && meetingDeliveries.length === 0, { approved: meetingApproved, status: meetingOpen.status, granted: meetingGrant.ok && meetingGrant.granted, deliveries: meetingDeliveries.length })
   // EMAIL SEND — the message door records with the PROVIDER'S message id (idempotent per version + recipient + channel).
   const sent1 = await quiet(() => pr.recordArtifactDeliveriesInSentBody(m, { brokerageId: B1, body: `Your deck: ${row.blob_url}`, channel: "email", recipient: "contact:other-recipient", providerMessageId: "sg-msg-123", actorUserId: U_A1, actorUserType: "agent", door: "email:guard" }))
   const sent2 = await quiet(() => pr.recordArtifactDeliveriesInSentBody(m, { brokerageId: B1, body: `Again: ${row.blob_url}`, channel: "email", recipient: "contact:other-recipient", providerMessageId: "sg-msg-124", actorUserId: U_A1, actorUserType: "agent", door: "email:guard" }))

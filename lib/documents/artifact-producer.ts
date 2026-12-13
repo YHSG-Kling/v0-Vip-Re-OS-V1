@@ -37,7 +37,7 @@
  */
 import { verifyPdfBytes, ARTIFACT_PDF_PRODUCER, ARTIFACT_PDF_PRODUCER_VERSION, type RenderedArtifactPdf } from "./artifact-pdf"
 import { GENERATED_DOCUMENT_BUCKET, isDocumentClassBucket } from "@/lib/storage/document-buckets"
-import { toDocumentRef } from "@/lib/storage/signed-doc-url"
+import { toDocumentRef, isPrivateMeetingCopy } from "@/lib/storage/signed-doc-url"
 
 type Db = { from: (t: string) => any; storage?: any }
 
@@ -623,6 +623,8 @@ export interface ArtifactListing {
   items: Array<{ key: number; label: string }>; order: number[]; preparedFor: { grantId: string; preparerUserId: string } | null
   /** The contact the file is addressed to (a private client file), or null — what the channel-variant preview asks for. */
   contactId: string | null
+  /** WAVE 159 round Z (lane ZRA, C1): the agent's private meeting copy of a listing deck — shown in the meeting, never sent. */
+  privateMeetingCopy: boolean
 }
 
 /** Tenant-pinned; a seat outside the admin roster sees only artifacts that speak for them (agent_id = their agents.id). */
@@ -652,6 +654,7 @@ export async function listArtifacts(svc: Db, scope: { brokerageId: string; agent
         items: Array.isArray(rec.detail?.items) ? (rec.detail.items as Array<{ key: number; label: string }>) : [], order: Array.isArray(rec.detail?.slide_order) ? (rec.detail.slide_order as number[]) : Array.isArray(rec.detail?.layout) ? (rec.detail.layout as number[]) : [],
         preparedFor: rec.delegation ? { grantId: rec.delegation.grant_id, preparerUserId: rec.delegation.preparer_user_id } : null,
         contactId: typeof r.contact_id === "string" && r.contact_id ? r.contact_id : null,
+        privateMeetingCopy: isPrivateMeetingCopy(rec),
       }
     }),
   }
@@ -675,6 +678,9 @@ export interface ArtifactVariantContext {
   permission: Record<ArtifactVariantChannel, { allowed: boolean; reason: string }>
   legal: { brokerageName: string; licenseLine: string | null; postalAddress: string | null }
   recipientFirstName: string | null
+  /** WAVE 159 round Z (lane ZRA, A5): set when the file may not go to this recipient at all (a private file addressed to
+   *  someone else) — every channel is refused with this sentence, not only the portal. */
+  notAddressed?: string | null
 }
 export interface ArtifactChannelVariant {
   channel: ArtifactVariantChannel
@@ -695,8 +701,15 @@ const isDoorLink = (u: string | null): boolean => {
   try { const x = new URL(u); return x.protocol === "https:" && x.pathname === "/api/documents/open" && !!x.searchParams.get("ref") } catch { return false }
 }
 
+/**
+ * WAVE 159 round Z (lane ZRA, C1) — why the agent's private meeting copy never goes out (lib/storage/signed-doc-url.ts
+ * isPrivateMeetingCopy is the one predicate; the door refuses its share links with the same rule).
+ */
+const PRIVATE_MEETING_COPY_REFUSAL = "this is the agent's private meeting copy of the presentation: it carries the seller's net sheet and the value range, so it is never sent by any channel. Send the seller copy instead"
+
 /** PURE — the four channel variants of one artifact, each with its permission, its link, its legal lines and its reason. */
 function planArtifactChannelVariants(rec: ArtifactRecord, ctx: ArtifactVariantContext): ArtifactChannelVariant[] {
+  const privateCopy = isPrivateMeetingCopy(rec)
   const st = artifactStateOf(rec)
   const released = (st.state === "approved" || st.state === "delivered") && !st.superseded
   const layout = { sha256: rec.sha256, version: rec.version, pageCount: rec.page_count, pageSize: rec.page_size?.name ?? "" }
@@ -712,7 +725,9 @@ function planArtifactChannelVariants(rec: ArtifactRecord, ctx: ArtifactVariantCo
       : channel === "portal" ? [license, EHO].filter((x): x is string => !!x)
       : [license, EHO, ctx.legal.postalAddress ? `Return to: ${ctx.legal.postalAddress}` : null].filter((x): x is string => !!x)
     const refuse = (why: string): ArtifactChannelVariant => ({ channel, send: false, refused: why, layout, subject: null, text: "", link: null, thumbnail: null, legal })
+    if (privateCopy) return refuse(PRIVATE_MEETING_COPY_REFUSAL)
     if (!released) return refuse(`not released — ${st.reason}`)
+    if (ctx.notAddressed) return refuse(ctx.notAddressed)
     const perm = ctx.permission[channel]
     if (!perm?.allowed) return refuse(`the recipient has not permitted ${channel === "sms" ? "text messages" : channel === "direct_mail" ? "mail" : channel} (${perm?.reason ?? "no record"})`)
     if (channel !== "direct_mail" && !linkOk) return refuse("no working door link for this recipient — nothing is sent with a broken link")
@@ -752,6 +767,31 @@ export async function artifactChannelVariantsFor(
   if (a.actor) {
     const who = await (a.authorize ?? authorizeArtifactActor)(svc, { brokerageId: a.brokerageId, actorUserId: a.actor.userId, actorUserType: a.actor.userType, principalUserId: rec.principal_user_id, contactId: a.contactId, purpose: "send", kind: ARTIFACT_GRANT_KIND[rec.kind] ?? "presentation", now: a.now })
     if (!who.ok) return { ok: false, reason: who.reason }
+    // WAVE 159 round Z (lane ZRA, A5) — THE PERSON MUST REACH THE RECIPIENT, before anything about them is read. Send authority
+    // over the agent the file speaks for said nothing about WHICH contact: an agent could plan another agent's contact and read
+    // back that contact's first name, consent and mail status. The reach is the one resolver of who works a contact
+    // (lib/auth/agent-work-oversight.ts assertWorksAgentRecord: own work, led teams, the office scope, the tenant, an assigned
+    // coordinator), judged on the contact's own agent read inside this tenant. A delegated preparer (a 157B grant) sends the
+    // PRINCIPAL's piece, so the contact must be the principal's own (assertAgentOwnsContact) — a grant never widens the reach past
+    // the principal's book. A refused read refuses (fail closed).
+    const { data: rc, error: rcErr } = await svc.from("contacts").select("id, agent_id").eq("id", a.contactId).eq("brokerage_id", a.brokerageId).maybeSingle()
+    if (rcErr) return { ok: false, reason: `the recipient could not be read (${rcErr.message})` }
+    if (!rc) return { ok: false, reason: "the recipient is not in this workspace" }
+    const { assertWorksAgentRecord, assertAgentOwnsContact } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertWorksAgentRecord(svc as never, { userId: a.actor.userId, brokerageId: a.brokerageId, userType: a.actor.userType }, { kind: "contact", id: a.contactId, agentId: (rc as { agent_id?: string | null }).agent_id ?? null }, "contact")
+    if (!reach.ok) {
+      const principal = who.grant && !reach.unreadable ? await assertAgentOwnsContact(svc as never, { userId: rec.principal_user_id, brokerageId: a.brokerageId }, a.contactId) : null
+      if (!principal?.ok) return { ok: false, reason: `you can't reach that contact — ${(principal && !principal.ok && principal.unreadable ? principal.error : reach.error).replace(/[.\s]+$/, "")}` }
+    }
+  }
+  // C1 + A5: a file that may not go to this recipient at all is refused on EVERY channel before the recipient's details, consent
+  // or a share link are touched — the agent's private meeting copy (never sent), or a private file addressed to someone else.
+  const addressedTo = (doc as { contact_id?: string | null }).contact_id ?? null
+  const addressed = addressedTo === a.contactId || rec.privacy_class === "public_marketing"
+  if (isPrivateMeetingCopy(rec) || !addressed) {
+    const why = addressedTo ? "the file is addressed to another contact" : "a private file goes only to the contact it is addressed to, and this one names none"
+    const none = { allowed: false, reason: why }
+    return { ok: true, variants: planArtifactChannelVariants(rec, { link: null, thumbnail: null, permission: { email: none, sms: none, portal: none, direct_mail: none }, legal: { brokerageName: "", licenseLine: null, postalAddress: null }, recipientFirstName: null, notAddressed: why }) }
   }
   const { data: c, error: cErr } = await svc.from("contacts").select("id, first_name, mailing_address, mailing_city, mailing_state, mailing_zip").eq("id", a.contactId).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (cErr) return { ok: false, reason: `the recipient could not be read (${cErr.message})` }
@@ -766,7 +806,7 @@ export async function artifactChannelVariantsFor(
   const mailable = !!(contact.mailing_address && contact.mailing_city && contact.mailing_state && contact.mailing_zip)
   const permission: ArtifactVariantContext["permission"] = {
     email: ask("email"), sms: ask("sms"),
-    portal: (doc as { contact_id?: string | null }).contact_id === a.contactId || rec.privacy_class === "public_marketing" ? { allowed: true, reason: "their own portal" } : { allowed: false, reason: "the file is addressed to another contact" },
+    portal: { allowed: true, reason: addressedTo === a.contactId ? "their own portal" : "a public file, in their own portal" },
     direct_mail: scope.error ? { allowed: false, reason: `the consent record could not be read (${scope.error})` } : scope.optedOut.includes("direct_mail") ? { allowed: false, reason: "the contact opted out of mail" } : mailable ? { allowed: true, reason: "a complete mailing address and no mail opt-out" } : { allowed: false, reason: "no complete mailing address on file" },
   }
   let link: string | null = null

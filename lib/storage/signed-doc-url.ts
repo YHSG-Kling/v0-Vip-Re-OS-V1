@@ -276,7 +276,24 @@ function generatedSharePurpose(row: { document_type?: unknown; metadata?: unknow
 function artifactReleasedToOutsiders(row: { metadata?: unknown }): boolean {
   const a = (row.metadata as { artifact?: { sha256?: unknown; version?: unknown; approval?: { sha256?: unknown; version?: unknown } | null; superseded_by?: unknown } } | null)?.artifact
   if (!a || typeof a !== "object") return true
+  // WAVE 159 round Z (lane ZRA, C1): the agent's private meeting copy is never released outside the seats, approved or not.
+  if (isPrivateMeetingCopy(a)) return false
   return !!a.approval && a.approval.sha256 === a.sha256 && a.approval.version === a.version && !a.superseded_by
+}
+
+/**
+ * WAVE 159 round Z (lane ZRA, C1) — THE AGENT'S PRIVATE MEETING COPY of a listing deck (lib/documents/presentation-deck.ts
+ * DECK_AUDIENCES, `agent_meeting`) prints the seller's net sheet and the CMA value range. It is shown in the meeting and is never
+ * released to anyone outside the tenant's seats: no share grant, no portal open, no channel. A listing deck from before decks
+ * were produced per audience (no `deck_audience`) was that same one file, so it counts as the meeting copy (fail closed). The
+ * seller copy (`seller_distribution`), an educational deck and every other kind are unaffected. PURE — the ONE predicate: the
+ * door here (artifactReleasedToOutsiders) and the channel planner (lib/documents/artifact-producer.ts) both read it.
+ */
+export function isPrivateMeetingCopy(artifact: unknown): boolean {
+  const r = (artifact && typeof artifact === "object" ? artifact : null) as { kind?: unknown; source?: { table?: unknown } | null; detail?: { deck_audience?: unknown } | null } | null
+  if (!r || r.kind !== "presentation_deck") return false
+  const audience = r.detail?.deck_audience
+  return audience === "agent_meeting" || (r.source?.table === "listing_presentations" && audience !== "seller_distribution")
 }
 const isArtifactRow = (row: { metadata?: unknown }) => !!(row.metadata as { artifact?: unknown } | null)?.artifact
 

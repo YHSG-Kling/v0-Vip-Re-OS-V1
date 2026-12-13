@@ -223,11 +223,13 @@ async function main() {
   const minor = record ? (await drive(() => record(memR, releaseInput({ subjectName: "Sample Minor", isMinor: true, signedName: null, guardianName: "Pat Guardian", guardianRelationship: "parent", guardianSignedName: "pat guardian", usesPaid: false })))).r : null
   check("Z17 POSITIVE a minor's release is recorded only with the guardian's matching signature (the subject's own signature column stays empty)",
     !!minor?.ok && memR.tables.on_camera_releases.some((r) => r.id === minor.releaseId && r.is_minor === true && r.guardian_signed_name === "pat guardian" && r.signed_name === null), minor)
+  // Round Z (lane ZRA, B5): these releases name no video and no contact, so the RULE is that they cover a video only once someone
+  // ATTACHED them to it — every positive below names who attached it (`attachedBy` / `attached_by`), as the record door writes it.
   const v = (subjects: any[], use: string, db: any = memR, brk = T1) => verify ? drive(() => verify(db, { brokerageId: brk, subjects, use })) : Promise.resolve({ r: null as any, threw: "absent" })
-  const okPaid = (await v([{ releaseId: relId, name: "Sample Client" }], "paid")).r
+  const okPaid = (await v([{ releaseId: relId, name: "Sample Client", attachedBy: USER1 }], "paid")).r
   check("Z17 PACKET-ONLY READ (m1470 NOT applied) the release reads back verified for paid use, in this tenant", okPaid?.ok === true && okPaid?.state === "verified" && okPaid?.checked === 1, okPaid)
-  const minorPaid = (await v([{ releaseId: minor?.releaseId ?? "x", name: "Sample Minor" }], "paid")).r
-  const minorOrganic = (await v([{ releaseId: minor?.releaseId ?? "x", name: "Sample Minor" }], "organic")).r
+  const minorPaid = (await v([{ releaseId: minor?.releaseId ?? "x", name: "Sample Minor", attachedBy: USER1 }], "paid")).r
+  const minorOrganic = (await v([{ releaseId: minor?.releaseId ?? "x", name: "Sample Minor", attachedBy: USER1 }], "organic")).r
   check("Z17 NEGATIVE an organic-only release does NOT cover a paid ad (and still covers an organic post)",
     minorPaid?.ok === false && minorPaid.reasons.some((r: string) => /paid advertising/.test(r)) && minorOrganic?.ok === true, { paid: minorPaid?.reasons, organic: minorOrganic?.ok })
   const crossTenant = (await v([{ releaseId: relId, name: "Sample Client" }], "render", memR, T2)).r
@@ -264,7 +266,7 @@ async function main() {
   const memH = memSupabase({
     ai_video_projects: [
       { id: "proj-none", brokerage_id: T1, video_type: "testimonial", video_metadata: {} },
-      { id: "proj-ok", brokerage_id: T1, video_type: "testimonial", video_metadata: { on_camera_subjects: [{ release_id: relId, name: "Sample Client" }] } },
+      { id: "proj-ok", brokerage_id: T1, video_type: "testimonial", video_metadata: { on_camera_subjects: [{ release_id: relId, name: "Sample Client", attached_by: USER1 }] } },
       { id: "proj-cross", brokerage_id: T1, video_type: "market_update", video_metadata: { on_camera_subjects: [{ release_id: "rel-of-t2", name: "Neighbor" }] } },
     ],
     on_camera_releases: memR.tables.on_camera_releases.map((r) => ({ ...r })).concat([{ id: "rel-of-t2", brokerage_id: T2, subject_name: "Neighbor", is_minor: false, release_text_version: "2026-12-v1", uses_organic: true, uses_paid: true, signed_at: "2026-12-01T00:00:00Z", revoked_at: null }]),
@@ -288,7 +290,7 @@ async function main() {
   // THE STAGING DOOR — stageVideoForPublication (organic public channels).
   const stage = fn(vs, "stageVideoForPublication")
   const stageRow = (id: string, metadata: Record<string, unknown>) => ({ id, brokerage_id: T1, agent_id: null, title: "Client story", video_type: "testimonial", audience_type: null, usage_intent: "public_marketing", contact_id: null, learning_module_id: null, approval_status: "draft", approved_by: null, status: "completed", compliance_status: "passed", video_url: "https://example.test/v.mp4", video_provider: "remotion", is_published: false, video_metadata: metadata })
-  const memS = memSupabase({ ai_video_projects: [stageRow("v-flag", { testimonial_consent: { verified: true } }), stageRow("v-rel", { on_camera_subjects: [{ release_id: minor?.releaseId ?? "x", name: "Sample Minor" }] })], on_camera_releases: memR.tables.on_camera_releases.map((r) => ({ ...r })), brokerage_settings: [] })
+  const memS = memSupabase({ ai_video_projects: [stageRow("v-flag", { testimonial_consent: { verified: true } }), stageRow("v-rel", { on_camera_subjects: [{ release_id: minor?.releaseId ?? "x", name: "Sample Minor", attached_by: USER1 }] })], on_camera_releases: memR.tables.on_camera_releases.map((r) => ({ ...r })), brokerage_settings: [] })
   const stageDeps = { approverFor: async () => ({ ok: true, userIds: [USER1], primaryUserIds: [USER1], basis: "simulated" }), brand: async () => ({ passed: true, violations: [] }), notify: async () => ({ sent: 0, errors: [] }) }
   const sFlag = stage ? (await drive(() => stage(memS, { brokerageId: T1, videoId: "v-flag" }, stageDeps))).r : null
   const sRel = stage ? (await drive(() => stage(memS, { brokerageId: T1, videoId: "v-rel" }, stageDeps))).r : null
@@ -414,7 +416,7 @@ async function main() {
   const pkgInput = (over: Record<string, unknown> = {}) => ({
     brokerageId: T1, userId: USER1, campaignId: "camp-1", format: "client_testimonial", sheet,
     master: { inputProps: { quote: CAPTION, clientName: "Sample Client", captionScript: CAPTION }, brand: BRAND },
-    onCameraSubjects: [{ release_id: goodRel?.id ?? "x", name: "Sample Client" }], partnership: { mode: "whitelisted", partnerHandle: "@sample.partner", permissionRecordedAt: "2026-12-10T15:00:00Z" },
+    onCameraSubjects: [{ release_id: goodRel?.id ?? "x", name: "Sample Client", attached_by: USER1 }], partnership: { mode: "whitelisted", partnerHandle: "@sample.partner", permissionRecordedAt: "2026-12-10T15:00:00Z" },
     destinationUrl: "https://example.test/stories", ...over,
   })
   const pk = pkg ? (await drive(() => pkg(memP, pkgInput()))).r : null
@@ -430,7 +432,7 @@ async function main() {
   check("Z17 POSITIVE each variant carries its own hook and its hook angle (what the readback learns from)", new Set(va.map((x) => x?.hook)).size === 3 && va.every((x) => typeof x?.hook_angle === "string"))
   const before = { a: assets.length, c: creatives.length }
   const pkNoRel = pkg ? (await drive(() => pkg(memP, pkgInput({ onCameraSubjects: [] , sheet: { ...sheet, proof: { ...sheet.proof, releaseId: "missing-rel" } } })))).r : null
-  const pkOrganic = pkg ? (await drive(() => pkg(memP, pkgInput({ onCameraSubjects: [{ release_id: minor?.releaseId ?? "x", name: "Sample Minor" }] })))).r : null
+  const pkOrganic = pkg ? (await drive(() => pkg(memP, pkgInput({ onCameraSubjects: [{ release_id: minor?.releaseId ?? "x", name: "Sample Minor", attached_by: USER1 }] })))).r : null
   const pkCross = pkg ? (await drive(() => pkg(memP, pkgInput({ campaignId: "camp-t2" })))).r : null
   check("Z17 NEGATIVE no release on record → HELD before packaging; an organic-only release → HELD (paid advertising not covered); another tenant's campaign → refused — and NOTHING is written",
     pkNoRel?.ok === false && pkNoRel.status === "held" && pkOrganic?.ok === false && pkOrganic.status === "held" && /paid advertising/.test(pkOrganic.reasons.join(" ")) && pkCross?.ok === false && /no such campaign/.test(pkCross.reasons.join(" ")) && (memP.tables.marketing_assets ?? []).length === before.a && (memP.tables.ad_creative_variations ?? []).length === before.c,
@@ -463,22 +465,22 @@ async function main() {
     facebook_custom_audiences: [],
   })
   const fair = { locations: [{ city: "Cedar Hills", state: "OR", radius_miles: 20 }] }
-  const aOk = assemble ? (await drive(() => assemble("camp-L", launchDb(fair, [{ release_id: goodRel?.id, name: "Sample Client" }])))).r : null
+  const aOk = assemble ? (await drive(() => assemble("camp-L", launchDb(fair, [{ release_id: goodRel?.id, name: "Sample Client", attached_by: USER1 }])))).r : null
   const aOkV = aOk?.input ? validate?.(aOk.input) : null
   check("Z17 POSITIVE the launch door reads the package back (tenant-pinned), re-checks the release for PAID use, and the assembled ad is ready",
     aOk?.ok === true && aOk.input?.creative?.videoAd?.placements?.length === 4 && aOk.input.creative.videoAd.onCameraRelease?.coversPaid === true && aOkV?.ready === true, { aOk: aOk?.error ?? aOk?.input?.creative?.videoAd, v: aOkV })
-  const aOrg = assemble ? (await drive(() => assemble("camp-L", launchDb(fair, [{ release_id: minor?.releaseId, name: "Sample Minor" }])))).r : null
+  const aOrg = assemble ? (await drive(() => assemble("camp-L", launchDb(fair, [{ release_id: minor?.releaseId, name: "Sample Minor", attached_by: USER1 }])))).r : null
   const aOrgV = aOrg?.input ? validate?.(aOrg.input) : null
   check("Z17 NEGATIVE at launch, an organic-only release on a paid video ad is caught and the ad is NOT ready",
     aOrg?.ok === true && aOrg.input?.creative?.videoAd?.onCameraRelease?.coversPaid === false && aOrgV?.ready === false && aOrgV.violations.some((x: string) => /covers paid advertising/.test(x)), { v: aOrgV, va: aOrg?.input?.creative?.videoAd })
   const narrowed = { locations: [{ zip: "97005" }], age_min: 25, age_max: 45, interests: ["Hispanic culture"] }
-  const aNar = assemble ? (await drive(() => assemble("camp-L", launchDb(narrowed, [{ release_id: goodRel?.id, name: "Sample Client" }])))).r : null
+  const aNar = assemble ? (await drive(() => assemble("camp-L", launchDb(narrowed, [{ release_id: goodRel?.id, name: "Sample Client", attached_by: USER1 }])))).r : null
   const aNarV = aNar?.input ? validate?.(aNar.input) : null
   const vio = (aNarV?.violations ?? []).join(" | ")
   check("Z17 NEGATIVE a packaged VIDEO ad meets the SAME housing audience door, which REFUSES a narrowed audience — age, a ZIP list, a protected-class interest",
     !!aNar?.input?.creative?.videoAd && aNarV?.ready === false && /cannot narrow by age/.test(vio) && /ZIP/i.test(vio) && /interest/.test(vio), { v: aNarV, video: !!aNar?.input?.creative?.videoAd })
   // The launch door RE-JUDGES the partnership from what is on record — a stored `ready: true` with no permission date is not ready.
-  const wlDb = (partnership: Record<string, unknown>) => { const db = launchDb(fair, [{ release_id: goodRel?.id, name: "Sample Client" }]); db.tables.marketing_assets[0].metadata.video_ad.partnership = partnership; return db }
+  const wlDb = (partnership: Record<string, unknown>) => { const db = launchDb(fair, [{ release_id: goodRel?.id, name: "Sample Client", attached_by: USER1 }]); db.tables.marketing_assets[0].metadata.video_ad.partnership = partnership; return db }
   const aWl = assemble ? (await drive(() => assemble("camp-L", wlDb({ mode: "whitelisted", ready: true, partner_handle: "@sample.partner" })))).r : null
   const aWlOk = assemble ? (await drive(() => assemble("camp-L", wlDb({ mode: "whitelisted", ready: false, partner_handle: "@sample.partner", permission_recorded_at: "2026-12-10T15:00:00Z" })))).r : null
   const aWlV = aWl?.input ? validate?.(aWl.input) : null

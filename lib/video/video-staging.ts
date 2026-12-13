@@ -207,7 +207,15 @@ export const ON_CAMERA_RELEASE_TEXT = [
 ].join("\n")
 
 export type OnCameraUse = "render" | "organic" | "paid"
-export interface OnCameraSubjectRef { releaseId: string | null; name: string | null }
+export interface OnCameraSubjectRef {
+  releaseId: string | null
+  name: string | null
+  /** WAVE 159 round Z (lane ZRA, B5): the person the video names, when it names one by contact (contacts.id). */
+  contactId?: string | null
+  /** WAVE 159 round Z (lane ZRA, B5): who named this release on the video (attachOnCameraReleaseToVideo) — the explicit attach a
+   *  release pinned to no video and no person needs before it can cover one. */
+  attachedBy?: string | null
+}
 
 /** Video kinds that show a real person who is not the agent — a release is required even when nobody listed them. */
 const THIRD_PARTY_ON_CAMERA_TYPES = new Set(["testimonial"])
@@ -217,8 +225,9 @@ export function onCameraSubjectsOf(row: { video_type?: string | null; video_meta
   const raw = (row.video_metadata as { on_camera_subjects?: unknown } | null | undefined)?.on_camera_subjects
   const subjects: OnCameraSubjectRef[] = Array.isArray(raw)
     ? raw.map((x) => {
-        const o = (x ?? {}) as { release_id?: unknown; name?: unknown }
-        return { releaseId: typeof o.release_id === "string" && o.release_id.trim() ? o.release_id.trim() : null, name: typeof o.name === "string" ? o.name : null }
+        const o = (x ?? {}) as { release_id?: unknown; name?: unknown; contact_id?: unknown; attached_by?: unknown }
+        const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null)
+        return { releaseId: text(o.release_id), name: typeof o.name === "string" ? o.name : null, contactId: text(o.contact_id), attachedBy: text(o.attached_by) }
       })
     : []
   return { required: subjects.length > 0 || THIRD_PARTY_ON_CAMERA_TYPES.has(String(row.video_type ?? "")), subjects }
@@ -240,8 +249,15 @@ function notSwitchedOn(err: { code?: string; message?: string } | null | undefin
 /**
  * THE CHECK. Every subject has a release IN THIS TENANT that is unrevoked, signed to the text in force, signed by a guardian
  * when the subject is a minor, and covers `use` (render = any use agreed; organic; paid). Never throws; fails closed.
+ *
+ * WAVE 159 round Z (lane ZRA, B5) — A RELEASE COVERS ITS OWN PERSON ON ITS OWN VIDEO. Any unrevoked release of the tenant used to
+ * satisfy any video: person A's release for video X cleared video Y showing person B. Now a release pinned to a video
+ * (video_project_id) covers only that video — `videoId` is the video being judged, and a caller that cannot name it is refused
+ * for a pinned release (fail closed); a release pinned to a person (subject_contact_id) does not cover a different person the
+ * video names; the name on the video must be the name that signed; and a release pinned to neither covers a video only through
+ * an explicit attach that recorded who made it (`attached_by`, attachOnCameraReleaseToVideo).
  */
-export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: string; subjects: OnCameraSubjectRef[]; use: OnCameraUse }): Promise<OnCameraReleaseVerdict> {
+export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: string; subjects: OnCameraSubjectRef[]; use: OnCameraUse; videoId?: string | null }): Promise<OnCameraReleaseVerdict> {
   const subjects = input.subjects ?? []
   if (subjects.length === 0) return { ok: false, state: "missing", checked: 0, reasons: ["nobody on camera has a release on record — record the person's on-camera release first"] }
   const unnamed = subjects.filter((x) => !x.releaseId)
@@ -249,7 +265,7 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
   try {
     const ids = [...new Set(subjects.map((x) => x.releaseId as string))]
     const { data, error } = await svc.from("on_camera_releases")
-      .select("id, subject_name, is_minor, guardian_name, guardian_signed_name, release_text_version, uses_organic, uses_paid, signed_at, revoked_at")
+      .select("id, subject_name, subject_contact_id, video_project_id, is_minor, guardian_name, guardian_signed_name, release_text_version, uses_organic, uses_paid, signed_at, revoked_at")
       .eq("brokerage_id", input.brokerageId).in("id", ids)
     if (error) {
       return notSwitchedOn(error)
@@ -258,6 +274,8 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
     }
     const byId = new Map(((data ?? []) as Array<Record<string, any>>).map((r) => [String(r.id), r]))
     const reasons: string[] = []
+    const norm = (x: unknown) => String(x ?? "").trim().toLowerCase().replace(/\s+/g, " ")
+    const videoId = String(input.videoId ?? "").trim() || null
     for (const sub of subjects) {
       const r = byId.get(sub.releaseId as string)
       const who = sub.name ?? r?.subject_name ?? "a person on camera"
@@ -266,6 +284,12 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
       if (r.release_text_version !== ON_CAMERA_RELEASE_TEXT_VERSION) { reasons.push(`${who}: signed an earlier release text — they re-sign the current one before new use`); continue }
       if (!r.signed_at) { reasons.push(`${who}: the release was never signed`); continue }
       if (r.is_minor === true && !(String(r.guardian_name ?? "").trim() && String(r.guardian_signed_name ?? "").trim())) { reasons.push(`${who}: a minor's release is signed by their parent or guardian — no guardian signature is on record`); continue }
+      // B5 — whose release, for which video. A release is only as good as the person and the video it was signed for: one pinned
+      // to another video, signed by another contact or another name, or pinned to nothing and attached by nobody covers no one here.
+      if (r.video_project_id && r.video_project_id !== videoId) { reasons.push(`${who}: that release was signed for a different video — record their release for this one`); continue }
+      if (r.subject_contact_id && sub.contactId && r.subject_contact_id !== sub.contactId) { reasons.push(`${who}: that release was signed by a different person than the one this video names`); continue }
+      if (sub.name && r.subject_name && norm(sub.name) !== norm(r.subject_name)) { reasons.push(`${who}: the release on record was signed by someone else (${r.subject_name})`); continue }
+      if (!r.video_project_id && !r.subject_contact_id && !sub.attachedBy) { reasons.push(`${who}: the release names no video and no person, and nobody attached it to this video — attach it here first`); continue }
       const covers = input.use === "paid" ? r.uses_paid === true : input.use === "organic" ? r.uses_organic === true : (r.uses_paid === true || r.uses_organic === true)
       if (!covers) reasons.push(`${who}: the release does not cover ${input.use === "paid" ? "paid advertising" : input.use === "organic" ? "organic posts" : "any use"}`)
     }
@@ -340,6 +364,25 @@ export async function recordOnCameraRelease(svc: Db, input: RecordOnCameraReleas
 }
 
 /**
+ * WAVE 159 round Z (lane ZRA, A4) — WHOSE release this is, read before anyone may withdraw it: the video it was signed for and
+ * the seat that recorded it. Tenant-pinned, the error read; a table not switched on yet says so. The withdraw door judges reach
+ * from this (app/dashboard/marketing/video-staging/actions.ts withdrawOnCameraReleaseAction). Never throws.
+ */
+export async function readOnCameraReleaseOwnership(svc: Db, input: { brokerageId: string; releaseId: string }): Promise<{ ok: true; videoProjectId: string | null; recordedBy: string | null } | { ok: false; error: string }> {
+  if (!input.brokerageId) return { ok: false, error: "not signed in" }
+  if (!String(input.releaseId ?? "").trim()) return { ok: false, error: "which release is being withdrawn?" }
+  try {
+    const { data, error } = await svc.from("on_camera_releases").select("id, video_project_id, recorded_by").eq("brokerage_id", input.brokerageId).eq("id", input.releaseId).maybeSingle()
+    if (error) return { ok: false, error: notSwitchedOn(error) ? "on-camera releases are not switched on yet (owner packet m1470 is not applied)" : `the release could not be read: ${error.message ?? "unknown"}` }
+    if (!data) return { ok: false, error: "no release with that reference in this brokerage" }
+    const r = data as { video_project_id?: string | null; recorded_by?: string | null }
+    return { ok: true, videoProjectId: r.video_project_id ?? null, recordedBy: r.recorded_by ?? null }
+  } catch (e) {
+    return { ok: false, error: `the release could not be read: ${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
+/**
  * The person withdraws their release (the release text promises they may). Stamps the withdrawal ONCE — tenant-pinned, only
  * on a release not already withdrawn — and counts the row: zero rows is a refusal said in words, never a silent success
  * (CLAUDE.md §3). Every later render, post and ad of that person is held by verifyOnCameraReleases.
@@ -366,16 +409,23 @@ export async function revokeOnCameraRelease(svc: Db, input: { brokerageId: strin
  * are tenant-pinned: the release must be this brokerage's and still open, the video this brokerage's. The update is counted —
  * a write that matched no row is a refusal said in words, never a silent success (CLAUDE.md §3). Idempotent: a release
  * already named on the video is not added twice. Never throws.
+ * WAVE 159 round Z (lane ZRA, B5): a release signed for ANOTHER video is refused here, and every attach records who made it
+ * (`attached_by`, `attached_at`) and the person the release names (`contact_id`) — the explicit attach verifyOnCameraReleases
+ * asks of a release pinned to no video and no person.
  */
-export async function attachOnCameraReleaseToVideo(svc: Db, input: { brokerageId: string; videoId: string; releaseId: string }): Promise<{ ok: true; subjects: number } | { ok: false; error: string }> {
+export async function attachOnCameraReleaseToVideo(svc: Db, input: { brokerageId: string; videoId: string; releaseId: string; attachedByUserId?: string | null }, deps: { now?: Date } = {}): Promise<{ ok: true; subjects: number } | { ok: false; error: string }> {
   if (!input.brokerageId) return { ok: false, error: "not signed in" }
   if (!String(input.videoId ?? "").trim() || !String(input.releaseId ?? "").trim()) return { ok: false, error: "which video, and which release?" }
   try {
-    const { data: rel, error: relErr } = await svc.from("on_camera_releases").select("id, subject_name, revoked_at")
+    const { data: rel, error: relErr } = await svc.from("on_camera_releases").select("id, subject_name, subject_contact_id, video_project_id, revoked_at")
       .eq("brokerage_id", input.brokerageId).eq("id", input.releaseId).maybeSingle()
     if (relErr) return { ok: false, error: notSwitchedOn(relErr) ? "on-camera releases are not switched on yet (owner packet m1470 is not applied)" : `the release could not be read: ${relErr.message ?? "unknown"}` }
     if (!rel) return { ok: false, error: "no release with that reference in this brokerage" }
     if ((rel as { revoked_at?: string | null }).revoked_at) return { ok: false, error: "that release was withdrawn — it cannot cover a video" }
+    const pinnedTo = (rel as { video_project_id?: string | null }).video_project_id ?? null
+    if (pinnedTo && pinnedTo !== input.videoId) return { ok: false, error: "that release was signed for a different video — record the person's release for this one" }
+    const attachedBy = String(input.attachedByUserId ?? "").trim()
+    if (!attachedBy) return { ok: false, error: "who is attaching this release? An attach records the person who made it" }
     const { data: vid, error: vidErr } = await svc.from("ai_video_projects").select("id, video_metadata")
       .eq("brokerage_id", input.brokerageId).eq("id", input.videoId).maybeSingle()
     if (vidErr) return { ok: false, error: `the video could not be read: ${vidErr.message ?? "unknown"}` }
@@ -384,7 +434,11 @@ export async function attachOnCameraReleaseToVideo(svc: Db, input: { brokerageId
     const meta: Record<string, unknown> = rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta) ? { ...(rawMeta as Record<string, unknown>) } : {}
     const listed = Array.isArray(meta.on_camera_subjects) ? (meta.on_camera_subjects as unknown[]).filter((x) => !!x && typeof x === "object") as Array<Record<string, unknown>> : []
     if (listed.some((x) => x.release_id === input.releaseId)) return { ok: true, subjects: listed.length }
-    const next = [...listed, { release_id: input.releaseId, name: (rel as { subject_name?: string | null }).subject_name ?? null }]
+    const next = [...listed, {
+      release_id: input.releaseId, name: (rel as { subject_name?: string | null }).subject_name ?? null,
+      contact_id: (rel as { subject_contact_id?: string | null }).subject_contact_id ?? null,
+      attached_by: attachedBy, attached_at: (deps.now ?? new Date()).toISOString(),
+    }]
     const { data: upd, error: updErr } = await svc.from("ai_video_projects").update({ video_metadata: { ...meta, on_camera_subjects: next } })
       .eq("brokerage_id", input.brokerageId).eq("id", input.videoId).select("id")
     if (updErr) return { ok: false, error: `the video was not updated: ${updErr.message ?? "unknown"}` }
@@ -453,7 +507,7 @@ export async function stageVideoForPublication(svc: Db, input: { brokerageId: st
     // only a testimonial. Staging is for the organic public channels, so the release must cover organic use.
     const onCamera = onCameraSubjectsOf(row)
     if (onCamera.required) {
-      const verdict = await verifyOnCameraReleases(svc, { brokerageId: input.brokerageId, subjects: onCamera.subjects, use: "organic" })
+      const verdict = await verifyOnCameraReleases(svc, { brokerageId: input.brokerageId, subjects: onCamera.subjects, use: "organic", videoId: input.videoId })
       checks.push({ key: "on_camera_release", ok: verdict.ok, detail: verdict.ok ? `on-camera release verified for ${verdict.checked} ${verdict.checked === 1 ? "person" : "people"} (organic use)` : `a real person on camera needs their verified consent — a recorded on-camera release — before it is public: ${verdict.reasons.join("; ")}` })
     }
     if (row.video_provider === "did") checks.push({ key: "likeness_consent", ok: true, detail: "enforced at render submit — a video-sourced avatar is refused without a verified on-camera consent (lib/did/avatar-consent-gate.ts)" })

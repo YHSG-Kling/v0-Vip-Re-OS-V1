@@ -614,11 +614,15 @@ export async function POST(request: NextRequest) {
   // memory, tool or model is touched. Portal: the face the portal door opened for the session's agent (faceOfSessionTwin).
   // Website: the twin the embed door recorded, on the site the session was minted for. A refusal speaks NOTHING — any text
   // returned here would be spoken in that voice over that face — and closes the session (endLiveSessionOnRefusal).
-  const { decideLiveAgentSpeech, honestPromptForVoice } = await import("@/lib/did/speech-route")
+  // WAVE 159 round Z (lane ZRA, A6): except a refusal that only says a record could not be READ right now (isSpeechReadUnavailable
+  // — an ownership read, a consent or grant ledger read). That turn speaks nothing too, but the session stays OPEN: a transient
+  // read error is not the owner's withdrawal, and ending the session for good on one punished the visitor for an outage.
+  const { decideLiveAgentSpeech, honestPromptForVoice, isSpeechReadUnavailable } = await import("@/lib/did/speech-route")
   const speech = embedCtx
     ? await decideEmbedTurnSpeech(embedCtx, brokerageId)
     : await decideLiveAgentSpeech(createServiceClient(), { agentId: portalSession?.agentId ?? agentId ?? null, tenantId: brokerageId, faceOfSessionTwin: true })
   if (!speech.ok) {
+    if (isSpeechReadUnavailable(speech.code)) return liveTurnHeldResponse(speech.code)
     return endLiveSessionOnRefusal({
       brokerageId, code: speech.code, detail: speech.tenantMessage,
       portalSessionId: portalSession?.id ?? null, embedSessionId, embedCtx,
@@ -787,6 +791,19 @@ function liveTurnEndedResponse(code: string): Response {
   return NextResponse.json({ error: LIVE_TURN_ENDED_MESSAGE, refused: code, terminated: true }, { status: 403 })
 }
 
+/** A6 (wave 159 round Z, lane ZRA): what a visitor's client receives when a turn is held on a read that could not be made. */
+const LIVE_TURN_HELD_MESSAGE = "The live agent couldn't confirm its voice and face just now, so it said nothing. Please try again in a moment."
+
+/**
+ * A6: the turn speaks NOTHING (no model, no tool, no memory was touched — this returns before them) and the session is NOT
+ * closed: no row is stamped ended, nothing is billed to now. The response is the route's refusal shape with `terminated: false`,
+ * so the Simli relay (app/api/live-agent/simli-turn) does not close its row either (it closes only on `terminated: true`).
+ */
+function liveTurnHeldResponse(code: string): Response {
+  console.warn(`[custom-llm] A6 live turn held (${code}) — a record could not be read; nothing spoken, the session stays open`)
+  return NextResponse.json({ error: LIVE_TURN_HELD_MESSAGE, refused: code, terminated: false }, { status: 403 })
+}
+
 /**
  * The face and voice a WEBSITE session shows, re-asked exactly as the embed door asked them at mint (app/api/embed/session): the
  * twin it recorded (else the widget's pinned twin), its voice and its D-ID face, judged for `live_avatar_agent` on the site the
@@ -801,7 +818,7 @@ async function decideEmbedTurnSpeech(embedCtx: EmbedContext, brokerageId: string
   if (embedCtx.twinId) {
     const { data: twin, error } = await svc
       .from("agent_avatar_assets").select("agent_id, did_avatar_id, voice_id").eq("id", embedCtx.twinId).eq("brokerage_id", brokerageId).maybeSingle()
-    if (error) return { ok: false as const, code: "voice_ownership_unreadable" as const, tenantMessage: "The live agent's twin couldn't be confirmed right now, so the session stopped. Please try again in a moment." }
+    if (error) return { ok: false as const, code: "voice_ownership_unreadable" as const, tenantMessage: "The live agent's twin couldn't be confirmed right now, so it said nothing this turn. Please try again in a moment." }
     if (!twin?.did_avatar_id) return { ok: false as const, code: "likeness_not_allowed" as const, tenantMessage: "This website chat's twin is no longer set up (it was removed or moved), so the live session stopped. Nothing more was spoken or charged." }
     return decideLiveAgentSpeech(svc, { agentId: twin.agent_id ?? null, tenantId: brokerageId, voiceId: twin.voice_id ?? null, likenessId: twin.did_avatar_id, context })
   }
