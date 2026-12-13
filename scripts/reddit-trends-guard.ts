@@ -82,7 +82,9 @@ const code = (f: string) => blankStrings(stripComments(readFileSync(join(process
 
   console.log("\n[R3 · the one pass files them]")
   const A = "aaaaaaaa-0000-4000-8000-000000000001", B = "bbbbbbbb-0000-4000-8000-000000000002"
-  const bank = (brokerage_id: string | null, d: number, ck: string[], n: number): Row => ({ id: `r-${brokerage_id ?? "p"}-${n}`, source_id: "reddit-src", brokerage_id, topic_title: "reworded", topic_posted_at: ago(d), source_url: `https://www.reddit.com/r/RealEstate/comments/${brokerage_id ?? "p"}${n}/x/`, expires_at: ago(-30), status: "fresh", categories: [], raw_data: { intake: { source_kind: "reddit_thread" }, competitor_keys: ck, theme_keys: [], subreddit: "RealEstate", evidence: { value: 10 } } })
+  // Wave 159 round Z (lane ZD1, gate Z13): each thread is filed the way the licensed cron files it — with the agreement it rode on
+  // (raw_data.data_license); the pass now leaves out a thread with no recorded agreement or past its retention (counted in dropped).
+  const bank = (brokerage_id: string | null, d: number, ck: string[], n: number): Row => ({ id: `r-${brokerage_id ?? "p"}-${n}`, source_id: "reddit-src", brokerage_id, topic_title: "reworded", topic_posted_at: ago(d), source_url: `https://www.reddit.com/r/RealEstate/comments/${brokerage_id ?? "p"}${n}/x/`, expires_at: ago(-30), status: "fresh", categories: [], raw_data: { intake: { source_kind: "reddit_thread", first_observed_at: ago(d) }, data_license: { license_id: "lic-r3", retention_days: 30 }, competitor_keys: ck, theme_keys: [], subreddit: "RealEstate", evidence: { value: 10 } } })
   // Opendoor: one thread in A's own pool + one in the platform's shared pool = 2 → a theme for A. Offerpad: two threads in B's pool only → never A's.
   const db = memSupabase({ content_topic_sources: [], content_topic_bank: [bank(A, 1, ["opendoor"], 1), bank(null, 2, ["opendoor"], 2), bank(B, 1, ["offerpad"], 3), bank(B, 2, ["offerpad"], 4)] })
   const res = await TI.runTopicIntelligencePass(db, A, { now: NOW, maxIdeas: 0 })

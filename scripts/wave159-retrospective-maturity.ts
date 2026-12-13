@@ -115,6 +115,9 @@ interface Cap {
   priority?: number
   /** A capability that used to work and now does not. */
   degraded?: boolean
+  /** A Batch 2 lane's RESULT, recorded beside the audit (`before` stays the pre-round grade): the grade its driven proof shows,
+   *  the lane, the package script that proves it (red at base), and what that proof drives. Validated in annotationDefects. */
+  reached?: { grade: Grade; lane: Lane; proof: string; evidence: string }
   ev: Ev[]
   note: string
 }
@@ -372,7 +375,7 @@ const CAPS: Cap[] = [
     chain: "lead-scraping cron → resolveSourceDoor → withTerritoryBudget → runPooledBatchDataLane / Datafiniti / Exa → RawData → pipeline → dedup → Lead",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M2", verify: "driven test", lane: "ZD1", owner: "provider contracts and paid-pull caps (W159-60)", priority: 17,
     ev: [["lib/lead-pipeline/source-discovery-planner.ts", 514, "resolveSourceDoor", "d"], ["app/api/cron/lead-scraping/route.ts", 372, "resolveSourceDoor", "c"], ["lib/lead-pipeline/pooled-pull.ts", 478, "runPooledBatchDataLane", "d"], ["app/api/cron/lead-scraping/route.ts", 2028, "runPooledBatchDataLane", "c"]],
-    note: "Wave 150 §7: provider behaviour proven with injected transports, never live. The design (early opportunity, relevance) is static per territory; adapting source choice to measured usable-record yield is the M3 gap." },
+    note: "Wave 150 §7: provider behaviour proven with injected transports, never live. The design (early opportunity, relevance) is static per territory; adapting source choice to measured usable-record yield is the M3 gap. Round Z (ZD1, P20): NOT upgraded — the measured-yield choice was built for the TOPIC source ladder (nextLegalTopicSource picks the alternate when a platform is held), not for this lead waterfall; the lead half of P20 stays open." },
   { id: "dedup_first_enrichment", wave: 150, band: "150–151", req: "Dedup-first field waterfall: never pay for a field already known and fresh; never silently overwrite what a person stated.",
     src: SRC_148_155(150), keys: ["md:identity_dedup", "md:provider_dedup_no_silent_overwrite", "md:enrichment_conservation", "md:pre_pull_chooser_and_measured_winner"], covers: ["z_waterfall_enrichment_dedup", "r150_waterfall"],
     chain: "enrichment cron → processEnrichmentQueue → decidePrePull (fresh? cheaper adequate?) → protectStatedValues → mergeSourceFacts → contact",
@@ -514,9 +517,10 @@ const CAPS: Cap[] = [
   { id: "refurbish_measured_winner", wave: 157, band: "156–157", req: "A real measured winner triggers an original refresh with attribution; absent evidence, no winner claim (RA07).",
     src: SRC_157 + " (157K) + DIRECTIVE §14 RA07", keys: ["md:pre_pull_chooser_and_measured_winner", "md:refurbish_original", "md:topic_video_persona_learning"], covers: ["r156_measured_winner"],
     chain: "daily sweep → produceOwnContentWinnerTopics (own baseline) → intakeTopicIdeas → refurbishCompetitorIdea / assessOriginality → Command Center approval",
-    status: "PARTIAL", before: "M2", intended: "M4", target: "M3", verify: "driven test", lane: "ZD1", owner: "none", priority: 10,
-    ev: [["lib/repurpose/refurbish-run.ts", 646, "produceOwnContentWinnerTopics", "d"], ["lib/repurpose/refurbish-run.ts", 537, "produceOwnContentWinnerTopics", "c"], ["lib/repurpose/refurbish-idea.ts", 88, "assessOriginality", "d"], ["lib/repurpose/actions.ts", 913, "refurbishCompetitorIdea", "d"], ["app/api/marketing/content-command/route.ts", 36, "refurbishCompetitorIdea", "c"]],
-    note: "The measured-winner input Wave 156 found missing now exists (157K). The loop does not yet ADJUST strategy from the refreshed piece's outcome (M4)." },
+    status: "PARTIAL", before: "M2", intended: "M4", target: "M3", verify: "driven test", lane: "ZD1", owner: "opt-in cross-office sharing of a winner (owner decision; not built)", priority: 10,
+    ev: [["lib/repurpose/refurbish-run.ts", 682, "produceOwnContentWinnerTopics", "d"], ["lib/repurpose/refurbish-run.ts", 558, "produceOwnContentWinnerTopics", "c"], ["lib/repurpose/refurbish-run.ts", 679, "REFRESH_OUTCOME_POLICY", "d"], ["lib/repurpose/refurbish-run.ts", 767, "REFRESH_OUTCOME_POLICY", "c"], ["lib/repurpose/refurbish-idea.ts", 88, "assessOriginality", "d"], ["lib/repurpose/actions.ts", 913, "refurbishCompetitorIdea", "d"], ["app/api/marketing/content-command/route.ts", 36, "refurbishCompetitorIdea", "c"]],
+    reached: { grade: "M3", lane: "ZD1", proof: "test:wave159-zd1", evidence: "The refreshed piece's OWN measured outcome now decides what happens next, on the campaign orchestrator's ledger: won on a real sample (rate against the tenant's own baseline, impressions as the denominator) → recorded with attribution and ONE generation-2 variant that keeps the angle and moves channel; lost on a real sample → the angle is retired, the source winner is not refreshed again; unmeasured → inconclusive, no winner claim; generation 2 is the cap (a bounded loop); unreadable earlier outcomes → fail closed. Short of M4: one variable adjusts (channel), the adjustment is a rule (no model re-plans), opt-in cross-office sharing is not built, and every proof is SIMULATED." },
+    note: "The measured-winner input Wave 156 found missing now exists (157K). Before round Z the loop did not ADJUST strategy from the refreshed piece's outcome (M4)." },
   { id: "prelisting_presell", wave: 157, band: "156–157", req: "Pre-listing and presell: a seven-day personalised programme, chapters from the approved deck, released only when the artifact is approved.",
     src: SRC_157 + " + " + SRC_158 + " + acceptance W159-32..W159-41", keys: ["md:prelisting_seven_day_scheduling", "md:prelisting_presell_send_and_release", "md:presell_chapters_from_the_approved_deck", "md:seller_intake_and_presell_chapters", "acc:G159-N04", "acc:G159-N05", "acc:G159-N06"], covers: ["z_economics_prelisting_presell", "j_seller_presell"],
     chain: "booking → planPresentationSections → presentation-section-drip cron → sweepPrelistingDeliveryGate → deliverDueSections → decideArtifactRelease → section email / portal",
@@ -569,10 +573,12 @@ const CAPS: Cap[] = [
     note: "R6: clips are SIMULATED MP4s; real rendered/audio proof incomplete. Production is deterministic plumbing; the gap is evidence, not intelligence." },
   { id: "trend_topic_pool", wave: 159, band: "158–159", req: "Trend → campaign: source-permitted topics feed one pool; enough evidence routes to an original local campaign/artifact; weak or stale trends stay exploratory (RA05/RA06).",
     src: SRC_159 + " (G, Y10) + DIRECTIVE §14 RA05 / RA06", keys: ["md:topic_pool", "md:topic_intake", "md:lawful_community_trend_and_local_market_intelligence", "md:reddit_authorization_is_platform_level", "acc:W159-54", "acc:W159-55", "acc:G159-N20"], covers: ["z_meetingkit_voice_trend_portals_recovery", "j_trend_campaign"],
-    chain: "source crons → intakeTopicIdeas (one pool) → runTopicIntelligencePass → redditTrendThemes / competitorPostThemes → routeTopicEvidence (fixed table by source kind) → buildTerritoryIntelligenceBrief → executor",
-    status: "OPEN ENGINEERING", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD1", owner: "Reddit commercial licence (platform-level, owner)", priority: 10,
-    ev: [["lib/content-intel/topic-intake.ts", 585, "intakeTopicIdeas", "d"], ["lib/newsletter/local-events.ts", 328, "intakeTopicIdeas", "c"], ["lib/content-intel/topic-themes.ts", 830, "redditTrendThemes", "d"], ["lib/content-intel/topic-intelligence.ts", 212, "redditTrendThemes", "c"], ["lib/content-intel/topic-intelligence.ts", 444, "routeTopicEvidence", "d"], ["lib/content-intel/topic-intelligence.ts", 555, "routeTopicEvidence", "c"]],
-    note: "Lawful intake, rising-theme thresholds and a route table that holds expired topics (good — baseline B3: a 4-thread theme rises, 1-thread themes are dropped, an expired topic routes to no_action). The route is chosen by SOURCE KIND (public question → educational video; competitor post → refurbish; 9 measured website observations → omnipresence), not by the topic's fit to this territory's audience or goal. A competitor key with 2 threads becomes the pool theme 'For sale by owner in the conversation' (B3); the newsletter planner keeps competitor themes out, the pool itself does not — RA06's exclusion must be checked on every consumer (ZD1). R6 Y10: the Reddit rate window is per process." },
+    chain: "source crons → intakeTopicIdeas (one pool) → runTopicIntelligencePass (decideTopicUse: stored, licensed, in-retention threads only) → redditTrendThemes (assessTrendSignal) / competitorPostThemes → corroborateTrendThemes → routeTopicEvidence (source-kind table re-ranked by measureTopicAudience) → pickTopics (topicServesConsumerPool) / startTopicRefurbish (composeTrendCampaignBrief) → executor",
+    status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD1", owner: "Reddit commercial licence (platform-level, owner)", priority: 10,
+    ev: [["lib/content-intel/topic-intake.ts", 756, "intakeTopicIdeas", "d"], ["lib/newsletter/local-events.ts", 328, "intakeTopicIdeas", "c"], ["lib/content-intel/topic-themes.ts", 879, "redditTrendThemes", "d"], ["lib/content-intel/topic-intelligence.ts", 228, "redditTrendThemes", "c"], ["lib/content-intel/topic-intelligence.ts", 545, "routeTopicEvidence", "d"], ["lib/content-intel/topic-intelligence.ts", 672, "routeTopicEvidence", "c"],
+      ["lib/content-intel/topic-intake.ts", 336, "decideTopicUse", "d"], ["lib/content-intel/topic-intelligence.ts", 224, "decideTopicUse", "c"], ["lib/content-intel/topic-bank.ts", 186, "topicServesConsumerPool", "c"], ["lib/content-intel/topic-themes.ts", 1030, "assessTrendSignal", "d"], ["lib/content-intel/topic-intelligence.ts", 233, "corroborateTrendThemes", "c"], ["lib/content-intel/topic-intelligence.ts", 712, "measureTopicAudience", "c"], ["lib/repurpose/refurbish-run.ts", 252, "composeTrendCampaignBrief", "c"], ["lib/content-intel/reddit-scraper.ts", 383, "takeRedditRateSlot", "c"]],
+    reached: { grade: "M3", lane: "ZD1", proof: "test:wave159-zd1", evidence: "One purpose gate (ideation / reproduction / outreach; deleted, superseded, expired, other-tenant, unlicensed, past-retention and personal-data rows refused) feeds every pool consumer; a trend carries velocity with its sample, question share, engagement measured against the read's own baseline or labelled, territory match, freshness and corroboration across two independent source families, and only an ACTIONABLE trend reaches a writer or starts Refurbish → Omnipresence with an objective, audience, what it teaches, an original angle, an explicit trigger and a readback set before launch; the 2-thread FSBO key is competitor intelligence, never a consumer theme; routes are re-ranked by THIS tenant's measured response per channel; the Reddit rate window holds across processes in the license's own store; with no agreement there are zero Reddit requests and the alternate is chosen by measured yield. Short: the policy is deterministic (no model plans the route), the brief's teaching and angle lines are templated, the civic / chamber / permit / newsletter rungs are modelled without producers, and every proof is SIMULATED." },
+    note: "Before round Z: lawful intake, rising-theme thresholds and a route table that holds expired topics (good — baseline B3: a 4-thread theme rises, 1-thread themes are dropped, an expired topic routes to no_action). The route is chosen by SOURCE KIND (public question → educational video; competitor post → refurbish; 9 measured website observations → omnipresence), not by the topic's fit to this territory's audience or goal. A competitor key with 2 threads becomes the pool theme 'For sale by owner in the conversation' (B3); the newsletter planner keeps competitor themes out, the pool itself does not — RA06's exclusion must be checked on every consumer (ZD1). R6 Y10: the Reddit rate window is per process." },
   { id: "persona_portals", wave: 159, band: "158–159", req: "Persona portals: each client's portal is shaped by their persona, stage and goals (seller plan, buyer, investor, relocation).",
     src: SRC_159 + " (K3) + acceptance OC-C15 / W159-72", keys: ["md:contact_portal_by_kernel_persona_and_seller_plan_door", "md:client_portal_capabilities", "md:persona_widget_render", "acc:OC-C15", "acc:W159-72"], covers: ["z_meetingkit_voice_trend_portals_recovery", "r_public_entry"],
     chain: "portal route → resolvePortalExperience → getPersonaConfig (static PERSONA_CONFIGS) → widgets (getInvestorCriteria …)",
@@ -864,6 +870,15 @@ function annotationDefects(caps: readonly Cap[]): string[] {
     if (!c.keys.some((k) => k.startsWith("md:") || k.startsWith("cron:") || k.startsWith("table:"))) out.push(`${c.id}: no registry key that names an accountable manager`)
     if (!c.ev.some((e) => e[3] === "c" || e[3] === "l")) out.push(`${c.id}: no sampled live call site`)
     for (const e of c.ev) if (!/^(app|lib|workflows)\//.test(e[0])) out.push(`${c.id}: evidence ${e[0]} is not product code`)
+    if (c.reached) {
+      const r = c.reached
+      if (!(GRADES as readonly string[]).includes(r.grade)) out.push(`${c.id}: reached grade outside M0–M4`)
+      else if (g(r.grade) < g(c.before)) out.push(`${c.id}: reached ${r.grade} below before ${c.before}`)
+      else if (g(r.grade) > g(c.intended)) out.push(`${c.id}: reached ${r.grade} above intended ${c.intended}`)
+      if (!(LANES as readonly string[]).includes(r.lane) || r.lane === "—" || r.lane === "OWNER") out.push(`${c.id}: reached by ${r.lane} (not a lane)`)
+      if (!/^test:[a-z0-9:-]+$/.test(r.proof)) out.push(`${c.id}: reached without a package-script proof`)
+      if (!r.evidence.trim()) out.push(`${c.id}: reached without saying what the proof drives`)
+    }
   }
   return out
 }
@@ -1031,7 +1046,7 @@ function renderDoc(reg: Registries, ctx: { codePlanes: { planes: string[]; verbs
     P("|---|---:|---|---|---|---|---|---|")
     for (const c of rows) {
       const m = managerOf(c, reg)
-      P(`| \`${c.id}\` | ${c.wave} | ${m.manager}${m.co.length ? ` (+ ${m.co.join(", ")})` : ""} | ${c.status} | ${c.before} → ${c.target} (${c.intended}) | ${c.verify} | ${c.lane} | ${esc(c.owner)} |`)
+      P(`| \`${c.id}\` | ${c.wave} | ${m.manager}${m.co.length ? ` (+ ${m.co.join(", ")})` : ""} | ${c.status} | ${c.before} → ${c.target} (${c.intended})${c.reached ? ` · reached ${c.reached.grade} (${c.reached.lane})` : ""} | ${c.verify} | ${c.lane} | ${esc(c.owner)} |`)
     }
     P()
     for (const c of rows) {
@@ -1043,6 +1058,7 @@ function renderDoc(reg: Registries, ctx: { codePlanes: { planes: string[]; verbs
       P(`- Chain: ${c.chain}.`)
       P(`- Evidence (re-read every run): ${c.ev.map((e) => `\`${e[0]}:${e[1]}\` ${e[3] === "l" ? "carries" : e[3] === "d" ? "defines" : "calls"} \`${e[2]}\``).join("; ")}.`)
       P(`- Verdict: **${verdict}** (${c.before} today, ${c.intended} intended). ${c.note}`)
+      if (c.reached) P(`- Round Z result: **${c.before} → ${c.reached.grade}** (${c.reached.lane}; proof \`${c.reached.proof}\`, red at base). ${c.reached.evidence}`)
       P()
     }
   }
@@ -1243,6 +1259,10 @@ async function main(): Promise<void> {
   check("every annotation is in the §11.2 vocabulary, the punch-list rule holds (≤ M2 where M3–M4 is intended ⇒ a lane or OWNER and a priority), and every row cites a live call site in product code", ann.length === 0, ann.join("; "))
   const plantedAnn = annotationDefects([{ ...CAPS[0], id: "za_control_unrepaired", before: "M1", intended: "M4", target: "M1", lane: "—", priority: undefined, ev: [["scripts/x.ts", 1, "x", "d"]] }])
   check("…POSITIVE CONTROL · an M1 row where M4 is intended with no lane, no priority and only script evidence is caught (3 defects)", plantedAnn.length >= 3, plantedAnn.join("; "))
+  const reachedBad = CAPS.filter((c) => c.reached && !reg.pkg.has(c.reached.proof)).map((c) => `${c.id} → ${c.reached!.proof}`)
+  check(`every lane result (${CAPS.filter((c) => c.reached).length} recorded) names a proof that is a package script`, reachedBad.length === 0, reachedBad.join("; "))
+  const plantedReached = annotationDefects([{ ...CAPS[0], id: "za_control_reached", before: "M2", intended: "M3", target: "M3", reached: { grade: "M4", lane: "—", proof: "a guard", evidence: "" } }])
+  check("…POSITIVE CONTROL · a lane result above the intended grade, from no lane, with no package-script proof and no evidence is caught (4 defects)", plantedReached.filter((d) => /reached/.test(d)).length >= 4, plantedReached.join("; "))
 
   const drift: string[] = []
   let evCount = 0

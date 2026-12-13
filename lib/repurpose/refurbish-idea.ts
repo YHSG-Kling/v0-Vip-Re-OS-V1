@@ -234,8 +234,10 @@ export type RefurbishTriggerKind = "competitor_watch" | "google_trend" | "public
  * evidence): the piece's delivered engagement rate must beat the tenant's own 28-day baseline for its platform and post type by
  * `minLift`, that baseline must stand on at least `minBaselinePosts` measured posts, and the piece itself must have been seen at least
  * `minImpressions` times. Anything unmeasured is UNKNOWN — a winner is never assumed.
+ * Exported (wave 159 round Z, lane ZD1) so the REFRESH OUTCOME reader (refurbish-run.ts produceOwnContentWinnerTopics) judges a
+ * refresh's loss on the SAME sample and reach floors — one policy, never a second copy of its numbers.
  */
-const OWN_WINNER_POLICY = Object.freeze({ minLift: 1.5, minBaselinePosts: 5, minImpressions: 100 })
+export const OWN_WINNER_POLICY = Object.freeze({ minLift: 1.5, minBaselinePosts: 5, minImpressions: 100 })
 
 export interface IdeaSourceInput {
   kind: "competitor_post" | "own_asset" | "google_trend" | "public_chatter" | "external_url"
