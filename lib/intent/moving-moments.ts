@@ -244,6 +244,9 @@ export interface MovingMomentFacts {
   staleAfterDays?: number | null
   /** The facts the loader could not read — published beside the moment. */
   unread?: readonly string[]
+  /** WAVE 159 (ZD2, RA03): contacts.contact_persona — the person's SITUATION (downsize, first_time, relocated …), a recorded fact
+   *  with its provenance. Never contact_type (R2). It shapes the KIND of help and its artifact, never whether to reach out. */
+  persona?: { value: string; basis: "person_stated" | "staff_entered" | "unstamped" } | null
 }
 
 export interface MovingMoment {
@@ -539,7 +542,29 @@ export interface ReadinessPlayOption {
   brief: string | null
 }
 
-export interface ReadinessPlays { options: ReadinessPlayOption[]; floor: "watch" | "stay_quiet"; holdout: boolean }
+export interface ReadinessPlays { options: ReadinessPlayOption[]; floor: "watch" | "stay_quiet"; holdout: boolean; recommended: RecommendedPlay }
+
+/**
+ * WAVE 159 (ZD2, RA03 / P18): THE ONE PLAY THIS PERSON'S CONTEXT POINTS TO — chosen among the ELIGIBLE options (never more than the
+ * gate allows), with the artifact that fits their situation, a copy brief for the writer (screened like every brief), a cadence in
+ * their own timeline bucket, and a them-first WHY that cites only what they told us or what is on record. Opt-out / declined →
+ * stay quiet; contradicted evidence → watch; the person asked and is near → a person (handoff). No intent is invented: with nothing
+ * they said or did, the recommendation is to stay quiet.
+ */
+export interface RecommendedPlay {
+  play: ReadinessPlay
+  /** The kind of help the writer prepares — a plain name, never a template id. Null for watch / stay quiet. */
+  artifact: string | null
+  brief: string | null
+  /** In the person's own bucket words (1-3 / 3-6 / 6-12 months) — never 30/60/90 (CLAUDE.md §5). */
+  cadence: string
+  /** "agent" when a person should take it from here (they asked, and a side is near). */
+  handoff: "agent" | null
+  /** Them-first reasons, each naming what it rests on (their words, a record) — never a source name, an event, a score. */
+  why: string[]
+  /** The play the context preferred when it was not eligible, and the gate that refused it. */
+  fellBackFrom: { play: ReadinessPlay; because: string } | null
+}
 
 const NEVER = "Never mention what was observed, where it came from, any life event, a score or a probability; offer, never push."
 
@@ -548,7 +573,7 @@ const NEVER = "Never mention what was observed, where it came from, any life eve
  * it rides). An independent HOLDOUT subject is offered watch / stay quiet only — unless the person told us themselves (the person
  * asked; a measurement never withholds an answer).
  */
-export function readinessPlays(moment: MovingMoment, menu: OpportunityMenu | null, reading: OpportunityReading, opts: { holdout?: boolean } = {}): ReadinessPlays {
+export function readinessPlays(moment: MovingMoment, menu: OpportunityMenu | null, reading: OpportunityReading, opts: { holdout?: boolean; persona?: MovingMomentFacts["persona"] } = {}): ReadinessPlays {
   const modeStatus = (m: LifeEventEngagementMode) => menu?.options.find((o) => o.mode === m) ?? null
   const stated = reading.primary?.stage === "stated"
   const holdout = opts.holdout === true && !stated
@@ -577,7 +602,75 @@ export function readinessPlays(moment: MovingMoment, menu: OpportunityMenu | nul
   options.push(outward("clarify", desire && (moment.decision_window.window === "unknown" || moment.expects_to_move.level !== "expects") ? [] : ["the window is already known — nothing to ask"], "One kind, easy question about what they are hoping for and what would help — never about why we asked."))
   options.push({ play: "watch", mode: "quiet_monitoring", status: moment.personLevel && !quiet ? "eligible" : "not_eligible", why: moment.personLevel && !quiet ? "keep reading the approved signals; new evidence re-opens the decision (no timer)" : "nothing to watch for this subject", brief: null })
   options.push({ play: "stay_quiet", mode: "quiet_monitoring", status: "eligible", why: "always permitted — doing nothing is a kind answer when evidence is thin, mixed or unwelcome", brief: null })
-  return { options, floor: quiet || moment.decision_window.window === "unknown" && !desire ? "stay_quiet" : "watch", holdout }
+  const floor = quiet || moment.decision_window.window === "unknown" && !desire ? "stay_quiet" : "watch"
+  return { options, floor, holdout, recommended: recommendReadinessPlay(moment, options, reading, { quiet, contradicted, holdout, persona: opts.persona ?? null, screen }) }
+}
+
+// ── WAVE 159 (ZD2, RA03 / P18): the contextual recommendation over the eligible plays ──────────────────────────────────────────
+
+const BUCKET_WORDS: Readonly<Record<DecisionWindow, string>> = Object.freeze({ "0_30": "within the month", "31_90": "1-3 months", "91_180": "3-6 months", "181_365": "6-12 months", over_365: "more than 12 months", unknown: "no timing yet" })
+/** The cadence a bucket earns: nearer = more frequent, always one helpful thing per touch (one CTA), never a countdown. */
+const BUCKET_CADENCE: Readonly<Record<DecisionWindow, string>> = Object.freeze({
+  "0_30": "this week, then as they reply — a person keeps it", "31_90": "one helpful touch now, a follow-up in about a week if unanswered, then every two weeks while inside 1-3 months",
+  "91_180": "about every three weeks while inside 3-6 months", "181_365": "about monthly while inside 6-12 months — education, never a push", over_365: "every couple of months — light education only", unknown: "no outreach cadence — watch for something new",
+})
+/** What a situation asks for — artifact + brief per side. Situation (persona) shapes the KIND of help, never whether to reach out. */
+const SITUATION_HELP: Readonly<Record<string, { side: "seller" | "buyer" | "any"; artifact: string; brief: string }>> = Object.freeze({
+  downsize: { side: "seller", artifact: "a right-sizing plan: the sell-then-move timeline, what a smaller home nearby involves, and what the move could free up — no price without a CMA", brief: "Lead with THEIR plan to right-size and their timing; walk the sell-then-move steps in order (prepare, list, move, settle into the smaller home), offer one short planning conversation. Warm, unhurried, no urgency." },
+  senior: { side: "any", artifact: "a gentle move-planning guide (the steps, who helps with each, what can wait)", brief: "Plain, patient language; the steps in order, with a person available on request; never pressure, never assume." },
+  upsize: { side: "seller", artifact: "a sell-and-buy sequencing guide (how a move up is usually timed, bridge options to ask a lender they choose about)", brief: "Their goal is more room: explain how selling and buying are timed together and what to ask a lender of their choosing; offer a planning call." },
+  first_time: { side: "buyer", artifact: "a first-home roadmap: the steps in order, what a lender they choose will ask for, and what to save toward", brief: "Their FIRST purchase: plain steps in order, what a lender of their choosing will ask, no jargon, no pressure; one easy next step they control." },
+  relocated: { side: "any", artifact: "a relocation guide to the area (neighbourhood overview, commute and schools as public facts, how a remote purchase or sale works)", brief: "They are moving to or from the area: practical orientation and how the process works at a distance; one useful next step." },
+  investor: { side: "any", artifact: "an investment-criteria worksheet (their own target return and strategy — never a default figure)", brief: "Ask for or reflect THEIR stated criteria; never assume a target return; offer matching only against criteria they gave." },
+  fsbo: { side: "seller", artifact: "a selling-it-yourself checklist (disclosures, pricing evidence, showings) with a person available if wanted", brief: "Respect that they chose to sell themselves; useful checklist, no pitch; offer help only if they want it." },
+  expired: { side: "seller", artifact: "a relaunch review: what changes a second launch (presentation, timing, access) — no price without a CMA", brief: "Their listing ended without a sale: what usually changes a relaunch, factually and kindly; offer a review conversation." },
+  probate: { side: "seller", artifact: "an estate-sale steps guide (what an executor usually handles, in order, and where a professional they choose helps)", brief: "A sensitive situation: steps only, a person available, never mention the circumstance unprompted." },
+  divorce: { side: "seller", artifact: "a neutral home-sale options guide (sell, buy out, timing) — facts both parties can read", brief: "Neutral and factual; never take a side; never mention the circumstance unprompted." },
+  military: { side: "any", artifact: "a move-orders timeline guide (selling or renting out, timing around a reporting date)", brief: "Practical timing around their move; facts about options; one next step." },
+  luxury: { side: "any", artifact: "a private-market brief (how discreet marketing and qualified showings work)", brief: "Discreet, precise, no hype; one considered next step." },
+})
+
+/** PURE. The recommended play over the eligible options (see RecommendedPlay). @proofSeam scripts/wave159-zd2-guard.ts */
+export function recommendReadinessPlay(moment: MovingMoment, options: readonly ReadinessPlayOption[], reading: OpportunityReading, ctx: { quiet: boolean; contradicted: boolean; holdout: boolean; persona: MovingMomentFacts["persona"]; screen: (b: string) => string }): RecommendedPlay {
+  const window = moment.decision_window.window
+  const bucket = BUCKET_WORDS[window]
+  const why: string[] = []
+  const quietPlay = (w: string, play: ReadinessPlay = "stay_quiet"): RecommendedPlay => ({ play, artifact: null, brief: null, cadence: play === "watch" ? "no outreach — new evidence re-opens the decision" : "none — they are left in peace", handoff: null, why: [w], fellBackFrom: null })
+  if (ctx.quiet) return quietPlay(moment.negative_evidence.some((n) => n.key === "opted_out") ? "They opted out — doing nothing is the respectful answer." : moment.negative_evidence.some((n) => n.key === "declined") ? "They declined help — we wait until they come back to us." : moment.outreach_permission === "consent_refused" ? "They have not given consent to be contacted — nothing is sent." : "Not a person we hold — no one to help yet.")
+  if (ctx.contradicted) return quietPlay(moment.negative_evidence.some((n) => n.basis === "person_stated") ? "Their own words (they told us they are staying put) outrank everything else — we watch, and act only if they tell us something new." : "The evidence is stale or contradicted — we watch for something new rather than act on it.", "watch")
+  if (ctx.holdout) return quietPlay("An independent holdout for outcome learning — watched, not contacted on this evidence.", "watch")
+  const statedWords = moment.decision_window.basis === "stated_bucket" || moment.decision_window.basis === "stated_date"
+  if (moment.forecast.verdict === "nothing_to_forecast" && !statedWords && moment.desire_to_move.basis !== "person_stated") return quietPlay("Nothing they told us or did suggests a move — no intent is invented, so nothing is sent.")
+  // ── what they told us / what is on record (them-first, each with what it rests on)
+  const side: "seller" | "buyer" | "both" | null = moment.segments.includes("seller") && moment.segments.includes("buyer") ? "both" : moment.segments.includes("seller") ? "seller" : moment.segments.includes("buyer") ? "buyer" : null
+  const persona = ctx.persona?.value && SITUATION_HELP[ctx.persona.value] ? ctx.persona.value : null
+  if (statedWords) why.push(window === "unknown" ? "They have not told us when." : `They told us their timing: ${bucket}${moment.decision_window.basis === "stated_date" ? " (a date on record)" : ""}.`)
+  else if (window !== "unknown") why.push(`Their timing reads ${bucket} from what they did (not their own words — held lightly).`)
+  if (persona) why.push(`Their situation on record: ${persona.replace(/_/g, " ")} (${ctx.persona!.basis === "person_stated" ? "they told us" : ctx.persona!.basis === "staff_entered" ? "entered by their agent" : "recorded"}).`)
+  if (side) why.push(`What they are doing: ${side === "both" ? "selling and buying" : side === "seller" ? "selling" : "buying"} (${moment.seller_readiness.basis === "person_stated" || moment.buyer_readiness.basis === "person_stated" ? "their words" : "the evidence"}).`)
+  for (const b of moment.barrier) why.push(`In the way: ${b.key.replace(/_/g, " ")} (${b.basis === "person_stated" ? "they told us" : "on record"}).`)
+  if (moment.ability_to_act.level === "able") why.push("Nothing on record stands in the way of acting.")
+  // ── the play the context prefers, then down a fixed fall-back ladder through the ELIGIBLE options only
+  const near = window === "0_30" || window === "31_90"
+  const mid = window === "91_180"
+  const blocked = moment.ability_to_act.level === "blocked" || moment.ability_to_act.level === "partly"
+  const asked = reading.primary?.stage === "stated"
+  const prefer: ReadinessPlay = blocked ? "explain" : near ? "invite" : mid ? (side === "buyer" && moment.ability_to_act.level === "able" ? "match" : "explain") : window === "unknown" ? "clarify" : "explain"
+  const eligible = (p: ReadinessPlay) => options.find((o) => o.play === p && o.status !== "not_eligible") ?? null
+  const ladder: ReadinessPlay[] = [prefer, ...(["explain", "clarify", "watch", "stay_quiet"] as ReadinessPlay[]).filter((p) => p !== prefer)]
+  const chosen = ladder.find((p) => !!eligible(p)) ?? "stay_quiet"
+  const refused = chosen !== prefer ? options.find((o) => o.play === prefer) ?? null : null
+  // ── the artifact and the brief fit the situation and the side (a situation for the other side falls back to the side's help)
+  const help = persona && (SITUATION_HELP[persona].side === "any" || SITUATION_HELP[persona].side === side || side === "both") ? SITUATION_HELP[persona] : null
+  const sideHelp = side === "buyer" ? { artifact: blocked ? "a what-makes-it-possible guide (financing steps, what to ask a lender they choose)" : "a home-buying steps guide matched to their timing", brief: "Plain help with what makes a purchase possible and how their timing fits; one easy next step." }
+    : side === "seller" || side === "both" ? { artifact: side === "both" ? "a sell-and-buy timeline guide" : "a home-position guide (the steps owners usually look at first — no price without a CMA)", brief: "Plain help with their home's position and the steps in order; one easy next step." }
+    : { artifact: "a short, useful local guide", brief: "Something genuinely useful to anyone in their situation; one easy next step." }
+  const outward = chosen !== "watch" && chosen !== "stay_quiet"
+  const artifact = !outward ? null : chosen === "clarify" ? "one easy question about what they are hoping for" : chosen === "match" ? "only licensed active homes that meet the criteria they gave" : chosen === "invite" ? `${(help ?? sideHelp).artifact}, with an invitation to a short planning conversation` : (help ?? sideHelp).artifact
+  const brief = !outward ? null : ctx.screen(`${(help ?? sideHelp).brief} Timing: ${bucket}.`)
+  const handoff = asked && near && outward ? "agent" : null
+  if (handoff) why.push("They asked us themselves and their timing is near — a person takes it from here.")
+  return { play: chosen, artifact, brief, cadence: outward ? BUCKET_CADENCE[window] : "no outreach — new evidence re-opens the decision", handoff, why, fellBackFrom: refused ? { play: prefer, because: refused.why } : null }
 }
 
 // ── independent holdouts (the ONE arm picker) ─────────────────────────────────────────────────────────────────────────────────

@@ -41,6 +41,8 @@ import {
   type MeetingKitFacts, type KitLine, type KitIntakeReader,
 } from "./meeting-kit"
 import { sellerChapterFacts } from "@/lib/cma/seller-upgrades"
+// PURE — the seller's private figures by VALUE (wave 159, ZD2 — P5).
+import { sellerPrivateFiguresOf, findSellerPrivateFigures } from "@/lib/cma/customer-facing-guard"
 import { estimateClosingCosts, estimatePanelRows, estimateRangeText, type ClosingCostEstimate } from "@/lib/offers/net-sheet-calc"
 import { SELLER_SECTIONS, PRESENTATION_SECTION_KEYS, AGENT_TEAM, PREP_STEPS, type TemplateSection } from "@/lib/design-studio/template-copy"
 
@@ -583,6 +585,7 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
     }
     const pieceCtx: BoxKitPieceContext = { brand, qr, pricing: deps.pricing ?? "withheld", createdAt: now }
     const builds = sellerBoxKitPieceInputs(f, pieceCtx)
+    const privateFigures = sellerPrivateFiguresOf(pres as Parameters<typeof sellerPrivateFiguresOf>[0])
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const principalAgentId = await agentIdOf(svc as never, input.brokerageId, f.principalUserId)
     const pieces: BoxKitPieceOutcome[] = []
@@ -591,6 +594,13 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
       const m = qrMeta.get(b.piece)
       const code = m && "id" in m ? m : null
       if (!b.ok) { pieces.push({ piece: b.piece, label, ok: false, state: "refused", documentId: null, reason: code ? b.reason : `${b.reason} (${m && "reason" in m ? m.reason : "no code"})`, blanks: [], qrCodeId: null, scanUrl: null, pageCount: null, bytes: null }); continue }
+      // WAVE 159 (ZD2 — P5): THE SELLER'S OWN FIGURES, BY VALUE. An insert never carries one in any mode; with pricing withheld no
+      // piece does. Every word the piece would print is screened against THIS seller's figures before it is rendered — a bare
+      // "432,500" passes a currency-shape check. A hit refuses the piece; the reason names which figure, never the amount.
+      if (isInsert(b.piece) || (deps.pricing ?? "withheld") === "withheld") {
+        const hits = findSellerPrivateFigures(JSON.stringify({ title: b.input.title, cover: (b.input as { cover?: unknown }).cover ?? null, pages: (b.input as { pages?: unknown }).pages ?? null, disclaimers: b.input.disclaimers ?? [] }), privateFigures)
+        if (hits.length) { pieces.push({ piece: b.piece, label, ok: false, state: "refused", documentId: null, reason: `a private seller figure reached this piece (${hits.join("; ")}) — it was not printed; the seller's figures are reviewed in person only`, blanks: b.blanks, qrCodeId: code?.id ?? null, scanUrl: code?.scanUrl ?? null, pageCount: null, bytes: null }); continue }
+      }
       let rendered: RenderedArtifactPdf
       try { rendered = await renderPrintPiecePdf(b.input, { font }) } catch (e) {
         pieces.push({ piece: b.piece, label, ok: false, state: e instanceof ArtifactRenderRefused ? "refused" : "render_failed", documentId: null, reason: (e as Error)?.message ?? String(e), blanks: b.blanks, qrCodeId: code?.id ?? null, scanUrl: code?.scanUrl ?? null, pageCount: null, bytes: null }); continue
