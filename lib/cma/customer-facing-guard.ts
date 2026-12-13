@@ -241,7 +241,9 @@ function wordAmounts(t: string): WrittenAmount[] {
       else if (x in MAGNITUDE) { const sc = MAGNITUDE[x]; const n = (current || 1) + (decimals ? Number(`0.${decimals}`) : 0); total += n * sc; current = 0; decimals = ""; magnitude = Math.max(magnitude, sc) }
       else if (x === "point" && current > 0) {
         while (toks[j + 1] && toks[j + 1].w in SMALL_WORDS && SMALL_WORDS[toks[j + 1].w] < 10) { decimals += String(SMALL_WORDS[toks[j + 1].w]); j++ }
-        if (!(toks[j + 1]?.w in MAGNITUDE)) break
+        // WAVE 159 (ZN follow-up): a decimal with NO magnitude after it ("two point one" percent) is that decimal — it used to drop
+        // the digits after "point" and then re-read the last of them as a second amount ("two" and "one").
+        if (!(toks[j + 1]?.w in MAGNITUDE)) { if (decimals) { current = Number((current + Number(`0.${decimals}`)).toFixed(decimals.length)); decimals = ""; j++ } break }
       }
       else if (x === "and" && isNum(toks[j + 1]?.w)) {
         // "four hundred AND twelve" and "four hundred and thirty-two thousand five hundred" continue the amount; "four hundred and four
@@ -292,6 +294,8 @@ function bandAmounts(t: string): WrittenAmount[] {
 function amountTolerance(a: WrittenAmount): number {
   if (a.band) return a.band
   if (!a.approx) return 0.5
+  // A decimal written in words ("two point one") is read to its last written digit.
+  if (!Number.isInteger(a.value) && Math.abs(a.value) < 1_000) return 0.5 * 10 ** -((String(a.value).split(".")[1] ?? "").length)
   const v = Math.round(Math.abs(a.value))
   if (v < 10) return 0.5
   const digits = String(v).length

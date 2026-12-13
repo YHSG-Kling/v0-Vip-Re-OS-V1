@@ -59,6 +59,8 @@ import {
   Eye,
   Newspaper,
   Settings2,
+  AlertTriangle,
+  MessageCircleQuestion,
 } from "lucide-react"
 import {
   aiGenerateSubjectLines,
@@ -89,6 +91,8 @@ import { computeSeoScore } from "@/lib/newsletter/seo-score"
 import { validateScheduleTime } from "@/lib/newsletter/schedule-time"
 import { format } from "date-fns"
 import { toast } from "sonner"
+// WAVE 159 (ZN follow-up): why an issue was held, in plain words — the same mapping the writer and send-now use.
+import { newsletterHoldInWords } from "@/lib/kernel/newsletter/section-types"
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -100,6 +104,21 @@ interface Campaign {
   subject_line: string
   created_at: string
   send_date: string | null
+  /** Why a sender held it (newsletter_campaigns.defer_reason) — shown only through newsletterHoldInWords, never raw. */
+  defer_reason?: string | null
+  approval_status?: string | null
+  /** Send-now's own refusal, already in plain words, when it held the issue in this session. */
+  hold_words?: string | null
+}
+
+/** WAVE 159 (ZN follow-up): what the editorial review said about a draft, in the server's plain words. */
+interface EditorialNotice {
+  title: string | null
+  angle: string | null
+  askAgent: string | null
+  hold: string | null
+  refusal: string | null
+  held: Array<{ label: string; sentence: string }>
 }
 
 interface NewslettersClientProps {
@@ -151,6 +170,8 @@ interface WizardData {
   seedTopicIds: string[]
   /** WAVE 155 (155G2): the authored row's id — the server stamps per-section provenance from ITS stored plan. */
   authoredContentId: string | null
+  /** WAVE 159 (ZN follow-up): the issue's idea, the question back to the agent, a hold or a refusal, the held modules. */
+  editorial: EditorialNotice | null
   // Step 5 – Timing
   sendOptimization: {
     recommendedDay: string
@@ -174,6 +195,7 @@ const INITIAL_WIZARD: WizardData = {
   generatedSections: [],
   seedTopicIds: [],
   authoredContentId: null,
+  editorial: null,
   subjectLine: "",
   subjectVariants: [],
   wordCount: null,
@@ -210,6 +232,64 @@ const STATUS_COLORS: Record<string, string> = {
   scheduled: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
   sent: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
   cancelled: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+  deferred: "bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-100",
+}
+// The status a person reads (a sender's "deferred" is a HOLD to the agent; never the column value itself).
+const STATUS_LABELS: Record<string, string> = { draft: "Draft", scheduled: "Scheduled", sending: "Sending", sent: "Sent", cancelled: "Cancelled", deferred: "Held" }
+
+/** WAVE 159 (ZN follow-up): the editorial review's word on a draft, on the screen the agent writes it in — the issue's idea, the
+ *  question back to the agent (with the goal field to answer it), a hold or a refusal, and the modules held — each with its
+ *  next step.
+ *  The ONE notice for it: the content studio (app/content-studio/content-studio-client.tsx), which drafts through the same
+ *  write action, mounts this component too — never a second copy of these boxes. */
+export function EditorialReviewNotice({ notice, goal, onGoal, onRewrite, busy }: { notice: EditorialNotice; goal: string; onGoal: (v: string) => void; onRewrite: () => void; busy: boolean }) {
+  return (
+    <div className="space-y-3" data-editorial-notice>
+      {notice.refusal && (
+        <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100" data-editorial-refusal>
+          <p className="font-medium flex items-center gap-1.5"><AlertTriangle className="h-4 w-4" />This draft was not kept</p>
+          <p className="mt-1">{notice.refusal}</p>
+          <p className="mt-2 text-xs">Next step: write it again. Nothing from this draft was saved or sent.</p>
+        </div>
+      )}
+      {notice.title && (
+        <div className="rounded-md border p-3" data-editorial-thesis>
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">This issue is built around</p>
+          <p className="text-sm font-medium mt-1">{notice.title}</p>
+          {notice.angle && <p className="text-xs text-muted-foreground mt-0.5">{notice.angle}</p>}
+        </div>
+      )}
+      {notice.hold && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" data-editorial-hold>
+          <p className="font-medium flex items-center gap-1.5"><AlertTriangle className="h-4 w-4" />Kept for editing, not ready to send</p>
+          <p className="mt-1">{notice.hold}</p>
+          <p className="mt-2 text-xs">Next step: edit the draft below, or write it again. It will not be sent until the review passes.</p>
+        </div>
+      )}
+      {notice.askAgent && (
+        <div className="rounded-md border border-blue-300 bg-blue-50 p-3 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100" data-editorial-ask>
+          <p className="font-medium flex items-center gap-1.5"><MessageCircleQuestion className="h-4 w-4" />A question for you</p>
+          <p className="mt-1">{notice.askAgent}</p>
+          <div className="mt-2 flex flex-col sm:flex-row gap-2">
+            <Input aria-label="This month's goal" placeholder="e.g. Help first-time buyers in Naples get ready for spring" value={goal} onChange={(e) => onGoal(e.target.value)} className="h-8 text-sm bg-background" />
+            <Button size="sm" className="h-8 gap-1 shrink-0" onClick={onRewrite} disabled={busy || !goal.trim()}>
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Rewrite with this goal
+            </Button>
+          </div>
+        </div>
+      )}
+      {notice.held.length > 0 && (
+        <div className="rounded-md border border-dashed p-3 text-sm" data-editorial-held>
+          <p className="font-medium">Held this month</p>
+          <ul className="mt-1 space-y-1">
+            {notice.held.map((h, i) => <li key={i}><span className="font-medium">{h.label}:</span> <span className="text-muted-foreground">{h.sentence}</span></li>)}
+          </ul>
+          <p className="mt-2 text-xs text-muted-foreground">Readers see this note in place of the section. Nothing is made up to fill the space.</p>
+        </div>
+      )}
+    </div>
+  )
 }
 
 const STEP_LABELS = ["Setup", "Sections", "Content", "Preview", "Timing", "Send"]
@@ -765,7 +845,9 @@ export function NewslettersClient({
         tone: "professional",
       })
       if (result.success && result.sections) {
+        const ed = (result as { editorial?: Omit<EditorialNotice, "refusal"> | null }).editorial ?? null
         updateWizard({
+          editorial: ed ? { ...ed, refusal: null } : null,
           generatedSections: result.sections as GeneratedSection[],
           // Wave 20.1 — capture seed topic IDs so handleSubmit can thread them
           // into createNewsletterCampaign. Without this the cohesion + Wave 19
@@ -779,6 +861,10 @@ export function NewslettersClient({
         })
         // Also auto-generate subject variants
         handleGenerateSubjectVariants()
+      } else if ((result as { editorialRefusal?: boolean }).editorialRefusal) {
+        // The review's refusal is long and specific: it stays on the screen, above the sections, with its next step.
+        updateWizard({ editorial: { title: null, angle: null, askAgent: null, hold: null, held: [], refusal: (result as { error?: string }).error ?? "The draft did not pass the editorial review." } })
+        toast.error("The draft did not pass the editorial review. The reason is shown above.")
       } else {
         toast.error((result as any).error ?? "Content generation failed")
       }
@@ -878,14 +964,7 @@ export function NewslettersClient({
         if (wizard.sendMode === "now") {
           // Immediately send
           const sendResult = await sendNewsletter({ newsletterId: result.newsletter.id })
-          if (sendResult.success) {
-            toast.success(`Sent to ${(sendResult as any).recipientCount ?? 0} subscribers`)
-            setCampaigns((prev) =>
-              prev.map((c) => (c.id === result.newsletter!.id ? { ...c, status: "sent" } : c))
-            )
-          } else {
-            toast.warning("Campaign created but send failed — check Campaigns list")
-          }
+          applySendResult(result.newsletter.id, sendResult, "Campaign created but not sent.")
         } else {
           toast.success(
             wizard.scheduleDate
@@ -964,18 +1043,25 @@ export function NewslettersClient({
 
   // ── Campaign list actions ────────────────────────────────────────────────
 
+  /** WAVE 159 (ZN follow-up): a send-now result on the screen, in the server's plain words — a HOLD marks the campaign held
+   *  with its reason on the card; a send names what readers see in place of a held module. */
+  function applySendResult(campaignId: string, result: { success?: boolean; error?: string; held?: boolean; recipientCount?: number; heldModules?: Array<{ label: string; sentence: string }> }, failedLead: string) {
+    if (result.success) {
+      setCampaigns((prev) => prev.map((c) => (c.id === campaignId ? { ...c, status: "sent" } : c)))
+      const held = result.heldModules ?? []
+      toast.success(`Sent to ${result.recipientCount ?? 0} subscribers`, held.length ? { description: `Held this month: ${held.map((h) => `${h.label} (${h.sentence})`).join(" ")}`, duration: 12_000 } : undefined)
+      return
+    }
+    const words = result.error ?? "The newsletter could not be sent."
+    if (result.held) setCampaigns((prev) => prev.map((c) => (c.id === campaignId ? { ...c, status: "deferred", approval_status: "pending_review", hold_words: words } : c)))
+    toast.error(failedLead, { description: words, duration: 12_000 })
+  }
+
   async function handleSend(campaignId: string) {
     setSendingId(campaignId)
     try {
       const result = await sendNewsletter({ newsletterId: campaignId })
-      if (result.success) {
-        setCampaigns((prev) =>
-          prev.map((c) => (c.id === campaignId ? { ...c, status: "sent" } : c))
-        )
-        toast.success(`Sent to ${(result as any).recipientCount ?? 0} subscribers`)
-      } else {
-        toast.error((result as any).error ?? "Failed to send campaign")
-      }
+      applySendResult(campaignId, result, "Not sent.")
     } catch {
       toast.error("Unexpected error sending campaign")
     } finally {
@@ -1255,6 +1341,15 @@ export function NewslettersClient({
                   <CardTitle className="text-base">AI Content Generation</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  {wizard.editorial && (
+                    <EditorialReviewNotice
+                      notice={wizard.editorial}
+                      goal={wizard.topic}
+                      onGoal={(v) => updateWizard({ topic: v })}
+                      onRewrite={handleGenerateContent}
+                      busy={isGenerating}
+                    />
+                  )}
                   {wizard.generatedSections.length === 0 ? (
                     <div className="text-center py-8">
                       <Sparkles className="h-10 w-10 text-amber-400 mx-auto mb-3" />
@@ -2065,10 +2160,18 @@ export function NewslettersClient({
                         className={`text-xs ${STATUS_COLORS[campaign.status] ?? "bg-muted text-muted-foreground"}`}
                         variant="secondary"
                       >
-                        {campaign.status}
+                        {STATUS_LABELS[campaign.status] ?? "Saved"}
                       </Badge>
+                      {campaign.approval_status === "pending_review" && (
+                        <Badge variant="outline" className="text-xs">In review</Badge>
+                      )}
                     </div>
                     <p className="text-sm text-muted-foreground truncate mt-0.5">{campaign.subject_line}</p>
+                    {campaign.status === "deferred" && (
+                      <p className="text-xs mt-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" data-campaign-hold>
+                        {campaign.hold_words ?? newsletterHoldInWords(campaign.defer_reason) ?? "This issue was held before sending. Open it to review what needs to change."}
+                      </p>
+                    )}
                     <p className="text-xs text-muted-foreground mt-1">
                       Created {format(new Date(campaign.created_at), "MMM d, yyyy")}
                       {campaign.send_date &&

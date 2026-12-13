@@ -38,10 +38,11 @@
  * Last line:    WAVE159_ZN_PASS | WAVE159_ZN_FAIL
  *
  * BLIND SPOTS (published beside the count): the thesis is a scored catalogue of nine real-estate theses, not open-ended insight;
- * there is no stored "monthly goal" setting (the goal is the topic the agent typed); a personal NAME in a question is not
- * detectable by pattern; a figure written in words is not caught by the rubric; the rubric is deterministic; the send-now door
- * (app/actions/ai-newsletter.ts sendNewsletter, a cookie-session action) is checked by its stripped source here, not driven;
- * the real provider, the email client rendering and row security are not exercised.
+ * there is no stored "monthly goal" setting (the goal is the topic the agent typed, read against the readers on file); a personal
+ * NAME is caught only beside a cue (a bare name reads like a place); a COUNT and a worded amount under one thousand are not figures
+ * to the rubric; the rubric is deterministic; the send-now door is driven with a stubbed session (the cookie is not); the screens
+ * are server-rendered (no click is driven) and the content studio is checked by its stripped source; the real provider, the email
+ * client rendering and row security are not exercised.
  */
 import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from "node:fs"
@@ -89,7 +90,7 @@ for (const k of ["AI_GATEWAY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "R
 
 // ── seams ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__ZN = { mem: null as MemClient | null, sent: [] as any[], events: [] as any[], usage: 0, prompts: [] as string[], model: null as null | ((a: any) => any), topics: {} as Record<string, any[]>, facts: {} as Record<string, any[]> }
+G.__ZN = { mem: null as MemClient | null, session: null as any, sent: [] as any[], compliance: [] as any[], events: [] as any[], usage: 0, prompts: [] as string[], model: null as null | ((a: any) => any), topics: {} as Record<string, any[]>, facts: {} as Record<string, any[]> }
 const Z = G.__ZN
 const S = "globalThis.__ZN"
 const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
@@ -99,7 +100,7 @@ const BY_URL: Record<string, Stub> = {
   "lib/supabase/server.ts": { code: `export async function createClient(){ return ${S}.mem }; export async function createServerClient(){ return ${S}.mem }` },
   "lib/providers/dispatch.ts": { full: true, code: `export async function dispatchEmail(a){ ${S}.sent.push(a); return { success: true, messageId: "m-" + ${S}.sent.length } }; export async function dispatchSms(){ return { success: false, error: "fixture: no provider" } }` },
   "lib/kernel/deconflict.ts": { full: true, code: "export const evaluateBroadcastDeconflict = async () => ({ allowed: true })" },
-  "lib/kernel/tenant-config-reads.ts": { full: true, code: "export const evaluateTenantOutbound = async () => ({ allowed: true, violations: [] }); export const applyTenantBrandVoice = async (a) => ({ content: a.content })" },
+  "lib/kernel/tenant-config-reads.ts": { full: true, code: `export const evaluateTenantOutbound = async (p) => { ${S}.compliance.push(p); return { allowed: true, violations: [] } }; export const applyTenantBrandVoice = async (a) => ({ content: a.content })` },
   "lib/kernel/events.ts": { full: true, code: "export const KernelEvent = new Proxy({}, { get: (_, k) => String(k) })" },
   "lib/kernel/notification-engine.ts": { full: true, code: `export const processKernelEvent = async (e) => { ${S}.events.push(e); return {} }` },
   "lib/kernel/composition-gate.ts": { full: true, code: "export const ASSET_READINESS_CONFIGS = { newsletter_video: {} }; export const checkAssetReadiness = async () => ({ kind: 'not_staged', reason: 'fixture' })" },
@@ -119,11 +120,16 @@ const BY_URL: Record<string, Stub> = {
   "lib/video/script-compliance.ts": { code: "export async function buildComplianceSystemBlocks(){ return ['FAIR HOUSING (fixture block)'] }; export async function postcheckScript(){ return undefined }" },
   "lib/kernel/brand-voice.ts": { code: "export async function loadSenderVoiceBrief(){ return null }; export function renderSenderVoiceBrief(){ return '' }" },
   "lib/content-intel/performance-aggregator.ts": { code: "export async function logTopicUses(){ return { ok: true } }" },
+  // Send-now and the write action read the SESSION through these two seams (section 10 sets it per call).
+  "lib/auth/require-caller.ts": { code: `export async function getStaffAgentContext(){ return ${S}.session ?? { userId: "", agentId: null, brokerageId: null, teamId: null, userType: "", role: "", isAuthenticated: false } }` },
+  "lib/kernel/brand-compliance.ts": { code: "export async function checkBrandCompliance(){ return { passed: true, violations: [] } }" },
 }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }; export async function draftMode(){ return { isEnabled: false } }",
+  // The newsletter screen is server-rendered outside the app router (section 10): its router hook gets an inert router.
+  "next/navigation": "export function useRouter(){ return { push(){}, replace(){}, refresh(){}, back(){}, forward(){}, prefetch(){} } }; export function usePathname(){ return '/newsletters' }; export function useSearchParams(){ return new URLSearchParams() }; export function useParams(){ return {} }; export function redirect(u){ throw new Error('redirect ' + u) }; export function notFound(){ throw new Error('not found') }",
 }
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 function aliasPath(rel: string): string | null {
@@ -273,7 +279,7 @@ function world(o: { noFacts?: boolean; refuse?: Record<string, string> } = {}): 
     tenant_custom_domains: [], leads: [], content_topic_uses: [],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]], qr_codes: [["slug"]] }, ...(o.refuse ? { refuse: o.refuse } : {}) }) as MemClient
   const e = embedAware(m)
-  Z.mem = e; Z.sent = []; Z.events = []; Z.usage = 0; Z.prompts = []
+  Z.mem = e; Z.sent = []; Z.compliance = []; Z.events = []; Z.usage = 0; Z.prompts = []
   Z.topics = o.noFacts ? {} : { [BA]: TOPICS_A, [BB]: TOPICS_B }
   Z.facts = o.noFacts ? {} : { [BA]: [EVENT_A], [BB]: [EVENT_B_UNSOURCED] }
   return e
@@ -303,7 +309,7 @@ const COPY: Record<string, (label: string) => { title: string; content: string }
   local_news: () => ({ title: "In the news", content: "<p>A local update worth knowing about.</p>" }),
 }
 const COPY_B_QA = { title: "Downsize first, or sell first?", content: "<p>Most people sell first so they know exactly what they have to spend, then bridge the gap with a short rent-back or a brief stay elsewhere. Buying first is possible with enough savings or a bridge loan, but it means carrying two homes for a while. The right order depends on how much of the next purchase depends on this sale.</p>" }
-let TAMPER: null | "lead_figure" | "market_figure" | "no_lead" = null
+let TAMPER: null | "lead_figure" | "lead_words" | "market_figure" | "no_lead" = null
 Z.model = (a: { prompt?: string }) => {
   const prompt = String(a?.prompt ?? "")
   const thesis = /^Thesis: (.+)$/m.exec(prompt)?.[1]?.trim() ?? ""
@@ -320,6 +326,7 @@ Z.model = (a: { prompt?: string }) => {
   }
   for (const v of variants) sections.push({ type: "lead_feature", section_type: "agent_intro", title: v.title, content: leadFor(v.title), target_personas: [v.persona] })
   if (TAMPER === "lead_figure") { const l = sections.find((s) => s.section_type === "agent_intro"); if (l) l.content += "<p>A typical home here sells for about $500,000.</p>" }
+  if (TAMPER === "lead_words") { const l = sections.find((s) => s.section_type === "agent_intro"); if (l) l.content += "<p>A typical home here sells for about six hundred fifty thousand dollars.</p>" }
   if (TAMPER === "no_lead") for (let i = sections.length - 1; i >= 0; i--) if (sections[i].section_type === "agent_intro") sections.splice(i, 1)
   if (TAMPER === "market_figure") { const m = sections.find((s) => s.section_type === "market_update"); if (m) m.content = m.content.replace("$615,000", "$650,000") }
   return { object: { sections, estimatedReadTime: 4, wordCount: sections.reduce((n, s) => n + words(s.content), 0) } }
@@ -334,6 +341,7 @@ const LEAKS = (t: string) => ({
   snake: [...t.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((m) => m[0]),
   uuid: [...t.matchAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g)].map((m) => m[0]),
 })
+const UI_CSS = `body{margin:0;background:#f7f7f5;font:14px/1.5 -apple-system,Segoe UI,Arial,sans-serif;color:#16191c}.space-y-3>*+*{margin-top:.75rem}.space-y-4>*+*{margin-top:1rem}.space-y-1>*+*{margin-top:.25rem}.rounded-md,.rounded{border-radius:6px}.border{border:1px solid #d9dcd8}.border-dashed{border-style:dashed}.p-3{padding:.75rem}.px-2{padding-left:.5rem;padding-right:.5rem}.py-1\\.5{padding-top:.375rem;padding-bottom:.375rem}.mt-1{margin-top:.25rem}.mt-2{margin-top:.5rem}.mt-0\\.5{margin-top:.125rem}.mt-1\\.5{margin-top:.375rem}.text-xs{font-size:12px}.text-sm{font-size:14px}.font-medium{font-weight:600}.uppercase{text-transform:uppercase}.tracking-wide{letter-spacing:.04em}.text-muted-foreground{color:#5f6660}.flex{display:flex}.items-center{align-items:center}.gap-1\\.5{gap:.375rem}.gap-2{gap:.5rem}.bg-red-50{background:#fef2f2}.border-red-300{border-color:#fca5a5}.text-red-900{color:#7f1d1d}.bg-amber-50{background:#fffbeb}.border-amber-300{border-color:#fcd34d}.text-amber-950{color:#451a03}.bg-blue-50{background:#eff6ff}.border-blue-300{border-color:#93c5fd}.text-blue-950{color:#172554}.bg-amber-100{background:#fef3c7}.text-amber-900{color:#78350f}.flex-col{flex-direction:column}.shrink-0{flex-shrink:0}@media (min-width:640px){.sm\\:flex-row{flex-direction:row}}input{border:1px solid #c9ccc8;border-radius:6px;padding:4px 8px;min-width:0;flex:1 1 auto}button{border:0;border-radius:6px;background:#16191c;color:#fff;padding:5px 10px}svg{width:16px;height:16px}h1,h2,h3{font-size:18px}`
 const h1Of = (html: string) => (/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html)?.[1] ?? "").replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").trim()
 const count = (s: string, needle: string) => s.split(needle).length - 1
 
@@ -381,6 +389,18 @@ async function main() {
     check("a different AUDIENCE chooses a different thesis over the same facts (first-time buyers vs downsizers)", !!tDown && !!tFirst && tDown.key !== tFirst.key, `${tFirst?.key} vs ${tDown?.key}`)
     const tGoal = choose ? choose(thesisIn({ goal: "Helping first-time buyers this spring", candidates: cands, held: g?.held ?? [] })) : null
     check("the agent's GOAL for the issue moves the thesis (a first-time-buyer goal → the first-home path)", tGoal?.key === "first_home_path" && tGoal.whyChosen.some((w: string) => /goal/.test(w)), tGoal?.key)
+    // THE MONTHLY GOAL, read against the evidence (who it names and where, weighed against the readers on file) — not the typed topic alone.
+    const citiesAB = [{ city: "Naples", state: "FL", count: 5 }, { city: "Marco Island", state: "FL", count: 2 }]
+    const tGoalEv = choose ? choose(thesisIn({ goal: "Help first-time buyers in Naples get ready for spring", candidates: cands, held: g?.held ?? [] })) : null
+    check("POSITIVE — a goal naming first-time buyers in Naples is READ against the readers on file: the reasons say how many of the readers it names are on file and where they live; nothing is asked", tGoalEv?.key === "first_home_path" && tGoalEv.whyChosen.some((w: string) => /first-time buyers \(3 of 5 readers\)/.test(w) && /Naples \(5 readers\)/.test(w)) && tGoalEv.whyChosen.some((w: string) => /serves the readers the goal names \(first-time buyers\), who are on file/.test(w)) && tGoalEv.askAgent === null, tGoalEv ? { key: tGoalEv.key, why: tGoalEv.whyChosen, ask: tGoalEv.askAgent } : absent("chooseIssueThesis"))
+    const tPlace = choose ? choose(thesisIn({ goal: "Our first-time buyers on Marco Island", cities: citiesAB, candidates: [], held: [] })) : null
+    check("POSITIVE — a goal naming one of the audience's OTHER cities localises the issue there (never just the biggest city)", tPlace?.locality === "Marco Island" && tPlace.whyChosen.some((w: string) => /Marco Island \(2 readers\)/.test(w)), tPlace ? { locality: tPlace.locality, why: tPlace.whyChosen } : null)
+    const tNobody = choose ? choose(thesisIn({ goal: "Help first-time buyers get ready for spring", personas: [{ persona: "downsize", count: 4 }, { persona: "senior", count: 2 }], candidates: cands, held: g?.held ?? [] })) : null
+    check("NEGATIVE — a goal naming readers NONE of the subscribers are (first-time buyers, to a list of downsizers) is weighed at half and the agent is ASKED, in a plain sentence naming who is on file", !!tNobody && /Your goal names first-time buyers, but none of your subscribers are on file as first-time buyers \(most are downsizers\)/.test(tNobody.askAgent ?? "") && tNobody.whyChosen.some((w: string) => /first-time buyers \(0 of 6 readers\)/.test(w)) && LEAKS(tNobody.askAgent ?? "").snake.length === 0, tNobody ? { key: tNobody.key, ask: tNobody.askAgent, why: tNobody.whyChosen } : null)
+    const tElsewhere = choose ? choose(thesisIn({ goal: "Downsizing in Bonita Springs this year", candidates: cands, held: g?.held ?? [] })) : null
+    check("NEGATIVE — a goal naming a place NONE of the readers live in keeps the issue on the readers' city and ASKS the agent", !!tElsewhere && tElsewhere.locality === "Naples" && /Your goal names Bonita Springs, but none of your subscribers are on file there \(most are in Naples\)/.test(tElsewhere.askAgent ?? ""), tElsewhere ? { locality: tElsewhere.locality, ask: tElsewhere.askAgent } : null)
+    const tSeason = choose ? choose(thesisIn({ goal: "Market update in April for everyone", candidates: cands, held: g?.held ?? [] })) : null
+    check("CONTROL — a month, a season or a weekday after 'in' / 'on' is not a place, and a goal naming no readers asks nothing", !!tSeason && tSeason.askAgent === null && !tSeason.whyChosen.some((w: string) => /goal read against/.test(w)), tSeason ? { ask: tSeason.askAgent, why: tSeason.whyChosen } : null)
     const tRepeat = choose && t1 ? choose(thesisIn({ prior: { thesisKey: t1.key, openRate: 0.41, clickRate: 0.06 }, candidates: cands, held: g?.held ?? [] })) : null
     const before = t1?.considered.find((c: any) => c.key === t1.key)?.score, after = tRepeat?.considered.find((c: any) => c.key === t1?.key)?.score
     check("the LAST ISSUE is an input: its thesis is penalised (−0.45) and its engagement is named in the reasons", typeof before === "number" && typeof after === "number" && Math.abs(before - after - 0.45) < 0.001 && tRepeat.whyChosen.some((w: string) => /last issue: .*opened by 41%.*clicked by 6%/.test(w)), { before, after, why: tRepeat?.whyChosen })
@@ -474,6 +494,20 @@ async function main() {
     check("an email, a phone, a handle and a street address in a question each hold the Q&A, the kind named (identifiable_detail:<kind>)", kinds.email.held === "identifiable_detail:email" && kinds.phone.held === "identifiable_detail:phone" && kinds.handle.held === "identifiable_detail:handle" && kinds.street.held === "identifiable_detail:street_address" && !kinds.email.card && !kinds.phone.card && !kinds.handle.card && !kinds.street.card, kinds)
     const clean = await qaHeldFor("Should you downsize before or after you sell?")
     check("CONTROL — …and a clean question becomes the card, nothing held", clean.card && clean.held === null, clean)
+    // A personal NAME, carried by each cue (relation, attribution, self-introduction, sign-off), in a PUBLIC question and in a
+    // FIRST-PARTY one: the Q&A is held (identifiable_detail:name), never paraphrased around.
+    const named = {
+      relation: await qaHeldFor("My husband John and I want to downsize — sell first?"),
+      attribution: await qaHeldFor("Sarah K. asks: should we wait to list?"),
+      introduction: await qaHeldFor("My name is Dana and we're relocating — rent first?"),
+      signOff: await qaHeldFor("Should we sell before we buy? — Tom R."),
+    }
+    check("NEGATIVE — a NAME in a public question (relation, attribution, self-introduction, sign-off) holds the Q&A (identifiable_detail:name), no card", Object.values(named).every((k) => k.held === "identifiable_detail:name" && !k.card), named)
+    const firstParty = gather ? (await quiet(() => gather(world(), { brokerageId: BA, agentId: null, now: NOW, localFacts: [], topics: [topic({ id: T_FAQ_A, topic_title: "Is it smarter to rent before buying? Thanks, Sarah", categories: ["faq"] })], audienceCities: [] }))).r as any : null
+    const fpHeld = firstParty?.held?.find((h: any) => h.module === "community_value")
+    check("NEGATIVE — a NAME in a FIRST-PARTY question (a sign-off) holds the Q&A too, said in words", fpHeld?.reason === "identifiable_detail:name" && /held until it can be asked without one/.test(fpHeld.sentence ?? "") && !firstParty.candidates.some((c: any) => c.module === "community_value"), firstParty?.held)
+    const unnamed = { title: await qaHeldFor("Should I Sell Before I Buy?"), place: await qaHeldFor("Is Cambier Park a good place to live?"), relation: await qaHeldFor("My husband and I want to downsize — sell first?"), crowd: await qaHeldFor("Everyone asks whether to wait for spring") }
+    check("CONTROL — a Title-Cased question, a place name, a relation with no name and a crowd ('Everyone asks') are NOT names: each becomes the card", Object.values(unnamed).every((k) => k.card && k.held === null), unnamed)
   }
 
   // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -510,6 +544,38 @@ async function main() {
     check("a spotlight photo without alt text → blocked (accessibility)", !!rec?.spotlight?.photo && !!rv({ editorial: { ...rec, spotlight: { ...rec.spotlight, photo: { ...rec.spotlight.photo, alt: "" } } } })?.critical.some((c: any) => c.category === "accessibility" && c.reason === "image_without_alt"))
     check("a hard fair-housing flag → blocked (legal compliance)", !!rv({ fairHousingFlags: ["steering"] })?.critical.some((c: any) => c.reason === "fair_housing:steering"))
     check("the block reason names category and reason, ≤ 300 characters", !!blockReason && !!leadFig && /^editorial_review:source_fidelity:unsourced_figure:lead_feature/.test(blockReason(leadFig)) && blockReason(leadFig).length <= 300)
+
+    // A figure written in WORDS is held to the same rule, read by THE one finder (lib/cma/customer-facing-guard.ts writtenAmounts).
+    const crits = (r: any) => (r?.critical ?? []).map((c: any) => c.reason)
+    const inLead = (txt: string) => rv({ sections: swap((s) => s.plan_module === "lead_feature", (s) => ({ ...s, content: s.content + `<p>${txt}</p>` })) })
+    const inMarket = (from: string, to: string) => rv({ sections: swap((s) => s.plan_module === "market_education", (s) => ({ ...s, content: s.content.replace(from, to) })) })
+    const leadWords = inLead("A typical home here sells for about six hundred fifty thousand dollars.")
+    check("NEGATIVE — a money figure written in WORDS in the lead is a critical source-fidelity failure (unsourced_figure:lead_feature:words:650000)", !!leadWords?.blocked && crits(leadWords).includes("unsourced_figure:lead_feature:words:650000"), crits(leadWords))
+    const mktWordsBad = inMarket("$615,000", "six hundred ninety-nine thousand dollars")
+    check("NEGATIVE — a market figure written in words that the READING does not hold is blocked (figure_not_in_reading:words:699000)", !!mktWordsBad?.blocked && crits(mktWordsBad).includes("figure_not_in_reading:words:699000"), crits(mktWordsBad))
+    const pctWordsBad = inMarket("up 2.1%", "up three point five percent")
+    check("NEGATIVE — a percentage written in words that the reading does not hold is blocked (figure_not_in_reading:words:3.5%)", !!pctWordsBad?.blocked && crits(pctWordsBad).includes("figure_not_in_reading:words:3.5%"), crits(pctWordsBad))
+    const pctDigitWord = inMarket("up 2.1%", "up 9.9 percent")
+    check("NEGATIVE — a percentage in digits with the WORD 'percent' is a figure too (figure_not_in_reading:9.9 percent)", !!pctDigitWord?.blocked && crits(pctDigitWord).includes("figure_not_in_reading:9.9 percent"), crits(pctDigitWord))
+    const spotWordsBad = rv({ sections: swap((s) => s.plan_module === "active_listing", (s) => ({ ...s, content: s.content.replace("$725,000", "seven hundred thousand dollars") })) })
+    check("NEGATIVE — a spotlight price written in words that is not the listing's is blocked (figure_not_on_listing:words:700000)", !!spotWordsBad?.blocked && crits(spotWordsBad).includes("figure_not_on_listing:words:700000"), crits(spotWordsBad))
+    const mktWordsOk = inMarket("$615,000", "six hundred fifteen thousand dollars")
+    const pctWordsOk = inMarket("up 2.1%", "up two point one percent")
+    const spotWordsOk = rv({ sections: swap((s) => s.plan_module === "active_listing", (s) => ({ ...s, content: s.content.replace("$725,000", "seven hundred twenty-five thousand dollars") })) })
+    check("CONTROL — the reading's own figures written in words (six hundred fifteen thousand; two point one percent) and the listing's price in words pass", !!mktWordsOk && !mktWordsOk.blocked && !!pctWordsOk && !pctWordsOk.blocked && !!spotWordsOk && !spotWordsOk.blocked, { m: crits(mktWordsOk), p: crits(pctWordsOk), s: crits(spotWordsOk) })
+    const notFigures = inLead("Since two thousand twenty, forty-two families have asked us the same three questions.")
+    check("CONTROL — a year and a count written in words are not money figures (nothing blocked)", !!notFigures && !notFigures.blocked, crits(notFigures))
+    const FIN = await load("lib/cma/customer-facing-guard.ts")
+    const wa = fn(FIN, "writtenAmounts")
+    check("CONTROL — THE one finder (lane ZD2's) still reads a worded amount in a specimen", !!wa && wa("about six hundred fifty thousand").some((a: any) => a.value === 650000), wa ? wa("about six hundred fifty thousand") : absent("writtenAmounts"))
+    // The finder used to read "two point one" as TWO amounts (2 and 1), so "two point one percent" could never match a 2.1% reading.
+    check("NEGATIVE — that finder reads a worded DECIMAL as one amount ('two point one' is 2.1, never 2 and 1), with a tolerance of half its last digit", !!wa && JSON.stringify(wa("two point one").map((a: any) => [a.value, a.tolerance])) === JSON.stringify([[2.1, 0.05]]), wa ? wa("two point one") : absent("writtenAmounts"))
+
+    // A NAME in the reader question, or in the community answer, is a legal failure (the person is identified either way).
+    const qaNamed = rec?.qa ? rv({ editorial: { ...rec, qa: { ...rec.qa, question: "Sarah K. asks: should we wait to list?" } } }) : null
+    check("NEGATIVE — a reader question carrying a NAME is a critical legal failure (identifiable_detail:name)", !!qaNamed?.blocked && qaNamed.critical.some((c: any) => c.category === "legal_compliance" && c.reason === "identifiable_detail:name"), crits(qaNamed))
+    const answerNamed = rv({ sections: swap((s) => s.plan_module === "community_value", (s) => ({ ...s, content: s.content + "<p>My neighbor Ruth asked the same thing last spring.</p>" })) })
+    check("NEGATIVE — a NAME that reaches the community answer is blocked (identifiable_detail_in_answer:name)", !!answerNamed?.blocked && crits(answerNamed).includes("identifiable_detail_in_answer:name"), crits(answerNamed))
   }
 
   // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -549,11 +615,12 @@ async function main() {
     const tipsPlanned = ((wB.r as any)?.sectionPlan?.selected ?? []).filter((s: any) => s.sectionType === "tips").map((s: any) => s.module).sort()
     check("the explainer and the Q&A (both `tips`) are stamped to their OWN modules (the writer's type picks between owners)", tipsPlanned.length >= 2 && new Set(tipsStamped).size === tipsStamped.length && tipsStamped.join(",") === tipsPlanned.join(","), { stamped: tipsStamped, planned: tipsPlanned })
 
-    for (const [what, tamper, reason] of [["a figure in the lead", "lead_figure", /unsourced figure/], ["a market figure the reading does not hold", "market_figure", /figure not in reading/]] as const) {
+    for (const [what, tamper, reason] of [["a figure in the lead", "lead_figure", /lead story states a figure \(\$500,000\) that has no source/], ["a figure written in WORDS in the lead", "lead_words", /lead story states a figure \(\$650,000 \(written out in words\)\) that has no source/], ["a market figure the reading does not hold", "market_figure", /\$650,000, which is not in this month's market reading/]] as const) {
       const dbT = world(); TAMPER = tamper as any
       const wt = author ? await quiet(() => author({ ctx: ctxA, client: dbT, topic: "Helping first-time buyers this spring", template: "modern" })) : { r: undefined, threw: "absent" }
       TAMPER = null
-      check(`a draft with ${what} FAILS the editorial review: refused in words, nothing stored, usage not counted`, (wt.r as any)?.success === false && /editorial review/.test((wt.r as any).error ?? "") && reason.test((wt.r as any).error ?? "") && dbT.tables.ai_generated_content.length === 0 && Z.usage === 0, (wt.r as any)?.error ?? wt.threw)
+      const said = String((wt.r as any)?.error ?? "")
+      check(`a draft with ${what} FAILS the editorial review: refused in PLAIN words (what is wrong, what to do; no code), nothing stored, usage not counted`, (wt.r as any)?.success === false && /editorial review/.test(said) && reason.test(said) && LEAKS(said).snake.length === 0 && !/\b[a-z]+:[a-z$]/.test(said) && dbT.tables.ai_generated_content.length === 0 && Z.usage === 0, said || wt.threw)
     }
   }
 
@@ -744,11 +811,14 @@ async function main() {
     check("the owner's issue is a BROKERAGE edition (no agents row: agent_id null, created_by the owner)", !!made.row && made.row.agent_id === null && made.row.created_by === U_OWNA && made.a?.thesis?.edition === "brokerage", made.err ?? made.row)
     if (made.row) {
       const owner = made.row
+      Z.compliance = []
       await runCron()
       const toOwner = Z.sent.map((s: any) => s.to).sort()
       check("the OWNER's edition reaches every tenant-A subscriber across both offices — once per address — and no tenant-B reader", toOwner.join(",") === ["reader01", "reader02", "reader03", "reader04", "reader05", "reader06", "reader08"].map((r) => `${r}@example.test`).join(","), { to: toOwner, reason: owner.defer_reason, status: owner.status })
       const html = String(Z.sent[0]?.html ?? "")
       check("the brokerage edition is signed by the brokerage (edition line, identity card), not by an agent", /data-edition="brokerage"/.test(html) && html.includes("Brokerage edition") && html.includes("FL License # BK3000001") && !html.includes("Maya Torres"))
+      const actOwner = Z.compliance.map((p: any) => p?.actorContext)
+      check("the brokerage edition is gated AS its creating staff seat: the compliance actor is the owner's users id with a staff role (never 'agent')", actOwner.length === 1 && actOwner[0]?.userId === U_OWNA && actOwner[0]?.role === "broker" && actOwner[0]?.brokerageId === BA, actOwner)
       writeRender("brokerage-edition-owner", html)
       const nB = cloneIssue(db, owner, { created_by: U_BRKA1 })
       Z.sent = []
@@ -772,6 +842,148 @@ async function main() {
   }
 
   // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("8b · CLAUDE.md §3 — the scheduled sender is gated and signed AS a users seat (agents.id and users.id are disjoint)")
+  {
+    // MANUAL issues (no editorial record) so the brand frame — which reads agents itself — is not what stops a wrong-class id:
+    // the only thing between the id and the compliance gate is the actor resolution under test.
+    const { db, row } = agentIssue
+    if (row) {
+      const manual = JSON.stringify((JSON.parse(String(row.content)) as Row[]).map((s) => { const { editorial: _e, ...rest } = s; void _e; return rest }))
+      const runOne = async (over: Record<string, unknown>) => {
+        for (const x of db.tables.newsletter_campaigns) if (x.status === "scheduled") x.status = "sent"
+        const nid = cloneIssue(db, row, { content: manual, ...over })
+        Z.mem = db; Z.sent = []; Z.compliance = []
+        await runCron()
+        return { c: db.tables.newsletter_campaigns.find((x: Row) => x.id === nid), sent: [...Z.sent], actors: Z.compliance.map((p: any) => p?.actorContext ?? null) }
+      }
+      const usersA = new Set((db.tables.users as Row[]).filter((u) => u.brokerage_id === BA).map((u) => u.id))
+      const pos = await runOne({ agent_id: AGA1, created_by: null })
+      check("POSITIVE — an agent edition with no creator is gated AS the signing agent's USERS id (crossed via agents.user_id), role 'agent', and the dispatcher is handed the same users id", pos.actors.length === 1 && pos.actors[0]?.userId === U_AGA1 && pos.actors[0]?.role === "agent" && pos.sent.length === 5 && pos.sent.every((s) => s.userId === U_AGA1) && pos.c?.status === "sent", { actors: pos.actors, sent: pos.sent.length, status: pos.c?.status, reason: pos.c?.defer_reason })
+      const legacy = await runOne({ agent_id: AGA1, created_by: AGA1 })
+      check("POSITIVE — an agents id stored in created_by (the wrong class) is never the actor: the gate still sees the agent's users id", legacy.actors.length === 1 && legacy.actors[0]?.userId === U_AGA1 && legacy.sent.length === 5 && legacy.sent.every((s) => s.userId === U_AGA1), { actors: legacy.actors, sent: legacy.sent.length, reason: legacy.c?.defer_reason })
+      const negBrk = await runOne({ agent_id: null, created_by: AGA1 })
+      check("NEGATIVE — a brokerage edition whose creator is an AGENTS id DEFERS by name (brokerage_edition:creator_not_tenant_staff), 0 mailed, and the compliance gate is never handed that id", negBrk.c?.status === "deferred" && negBrk.c.defer_reason === "brokerage_edition:creator_not_tenant_staff" && negBrk.sent.length === 0 && negBrk.actors.length === 0, { status: negBrk.c?.status, reason: negBrk.c?.defer_reason, sent: negBrk.sent.length, actors: negBrk.actors })
+      const negAg = await runOne({ agent_id: U_AGA1, created_by: null })
+      check("NEGATIVE — an agent edition whose agent_id holds a USERS id DEFERS (sender_identity_unresolved:agent_not_in_tenant), 0 mailed, and the compliance gate is never handed it", negAg.c?.status === "deferred" && negAg.c.defer_reason === "sender_identity_unresolved:agent_not_in_tenant" && negAg.sent.length === 0 && negAg.actors.length === 0, { status: negAg.c?.status, reason: negAg.c?.defer_reason, sent: negAg.sent.length, actors: negAg.actors })
+      const all = [...pos.actors, ...legacy.actors, ...negBrk.actors, ...negAg.actors]
+      check("every actor the gate saw across these runs is a users id of THIS tenant (never an agents id, never the tenant id)", all.length >= 2 && all.every((a) => usersA.has(a?.userId)), all.map((a) => a?.userId))
+      check("CONTROL — that users-of-this-tenant test still rejects an agents id and the tenant id", !usersA.has(AGA1) && !usersA.has(BA) && usersA.has(U_AGA1))
+    } else check("the actor-class proofs (need the created agent issue)", false, absent("the editorial issue"))
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("8c · SEND NOW is driven: the pure decision, then the action itself (authority, the edition's audience, the sender, holds)")
+  {
+    const decide = fn(A, "decideNewsletterSendNow")
+    const AUD_A1 = { ok: true, edition: "agent", agentId: AGA1, agentLocationId: LA1, agentTeamId: null, actorUserId: U_AGA1, actorRole: "agent" }
+    const HELD = [{ module: "market_education", label: "Market pulse", sentence: "The latest market reading on file is 72 days old, too old to describe this month, so no figures are shown." }]
+    const BLOCK = { blocked: true, critical: [{ category: "source_fidelity", reason: "figure_not_in_reading:$699,000" }], holdReason: "editorial_review:source_fidelity:figure_not_in_reading:$699,000" }
+    const dec = (o: Record<string, unknown>) => decide ? decide({ session: { userId: U_AGA1, agentId: AGA1, tenantStaff: false, staffScope: null }, audience: AUD_A1, review: null, held: [], ...o }) : null
+    const blocked = dec({ review: BLOCK })
+    check("PURE — a BLOCKED review refuses and HOLDS (hold: true), in plain words with what to do — never sends", !!blocked && blocked.send === false && blocked.hold === true && /\$699,000, which is not in this month's market reading/.test(blocked.words) && LEAKS(blocked.words).snake.length === 0, blocked ?? absent("decideNewsletterSendNow"))
+    const broker = dec({ session: { userId: U_BRKA1, agentId: null, tenantStaff: true, staffScope: { kind: "office", locationIds: [LA1], teamIds: [] } }, held: HELD })
+    check("PURE — an office broker whose offices include the agent's sends AS THE AGENT (actor = the agent's users id) and the held modules are reported", !!broker && broker.send === true && broker.actorUserId === U_AGA1 && broker.held.length === 1 && broker.held[0].label === "Market pulse", broker)
+    const otherOffice = dec({ session: { userId: U_BRKA1, agentId: null, tenantStaff: true, staffScope: { kind: "office", locationIds: [LA2], teamIds: [] } } })
+    const agentSeatTenantScope = dec({ session: { userId: U_AGA2, agentId: AGA2, tenantStaff: false, staffScope: { kind: "tenant", locationIds: [], teamIds: [] } } })
+    check("PURE — a broker of ANOTHER office, and an agent seat (even one whose record scope reads 'tenant' in a one-office brokerage), may not send another agent's edition", !!otherOffice && otherOffice.send === false && otherOffice.reason === "send_now:not_your_edition" && !!agentSeatTenantScope && agentSeatTenantScope.send === false && !otherOffice.hold, { otherOffice, agentSeatTenantScope })
+    const unresolved = dec({ audience: { ok: false, reason: "sender_identity_unresolved:agent_not_in_tenant" } })
+    check("PURE — an unresolved edition (a wrong-class id) refuses with its reason in words, never a code", !!unresolved && unresolved.send === false && /not on this brokerage's roster/.test(unresolved.words) && !/_/.test(unresolved.words), unresolved)
+
+    const SEND = await load("app/actions/ai-newsletter.ts")
+    if (SEND?.__err) console.log(`  (send-now door failed to load: ${SEND.__err})`)
+    const sendNow = fn(SEND, "sendNewsletter"), writeAction = fn(SEND, "aiWriteNewsletterContent")
+    const seat = (userId: string, agentId: string | null, brokerageId: string, userType: string) => ({ userId, agentId, brokerageId, teamId: null, userType, role: userType, isAuthenticated: true })
+    const drive = async (db: MemClient, nid: string, session: unknown) => {
+      Z.mem = db; Z.sent = []; Z.session = session
+      const r = sendNow ? await quiet(() => sendNow({ newsletterId: nid })) : { r: undefined, threw: absent("sendNewsletter") }
+      return { r: (r.r ?? {}) as any, threw: r.threw, sent: [...Z.sent] as any[], camp: db.tables.newsletter_campaigns.find((x: Row) => x.id === nid) }
+    }
+    const { db, row } = agentIssue
+    if (row) {
+      const own = await drive(db, cloneIssue(db, row, {}), seat(U_AGA1, AGA1, BA, "agent"))
+      check("CARRIED — the agent sends their own edition now: their five readers, signed as their users seat", own.r.success === true && own.sent.length === 5 && own.sent.every((m) => /^reader0[1-5]@/.test(m.to) && m.userId === U_AGA1), { r: own.r, threw: own.threw, to: own.sent.map((m) => m.to) })
+      const byBroker = await drive(db, cloneIssue(db, row, {}), seat(U_BRKA1, null, BA, "broker"))
+      check("POSITIVE — the office broker (no agents row) sends the agent's edition now: the AGENT's five readers, signed as the AGENT — never the broker's list or the broker's signature", byBroker.r.success === true && byBroker.sent.length === 5 && byBroker.sent.every((m) => /^reader0[1-5]@/.test(m.to) && m.userId === U_AGA1), { r: byBroker.r, threw: byBroker.threw, to: byBroker.sent.map((m) => m.to), as: byBroker.sent.map((m) => m.userId).slice(0, 1) })
+      const byOther = await drive(db, cloneIssue(db, row, {}), seat(U_AGA2, AGA2, BA, "agent"))
+      check("NEGATIVE — ANOTHER agent's send-now of this edition is refused in words, 0 mailed (it used to mail the session agent's own list)", byOther.r.success === false && /Only the agent this issue is signed by/.test(byOther.r.error ?? "") && byOther.sent.length === 0, { r: byOther.r, sent: byOther.sent.map((m) => m.to) })
+      const nid2 = cloneIssue(db, row, { agent_id: AGA2 })
+      const wrongOffice = await drive(db, nid2, seat(U_BRKA1, null, BA, "broker"))
+      check("NEGATIVE — a broker whose offices do NOT include the signing agent's is refused in words, 0 mailed", wrongOffice.r.success === false && /Only the agent this issue is signed by, or a broker whose offices include that agent/.test(wrongOffice.r.error ?? "") && wrongOffice.sent.length === 0, wrongOffice.r)
+      const wrongClass = await drive(db, cloneIssue(db, row, { agent_id: U_AGA1 }), seat(U_AGA1, AGA1, BA, "agent"))
+      check("NEGATIVE — an edition whose agent_id holds a USERS id is refused (the signer is not on the roster), 0 mailed", wrongClass.r.success === false && /not on this brokerage's roster/.test(wrongClass.r.error ?? "") && wrongClass.sent.length === 0, wrongClass.r)
+      const editMarket = (v: any): any => Array.isArray(v) ? v.map(editMarket)
+        : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "content" && typeof x === "string" && v.plan_module === "market_education" ? x.split("$615,000").join("$699,000") : k === "editorial" ? x : editMarket(x)]))
+        : v
+      const nidT = cloneIssue(db, row, { content: JSON.stringify(editMarket(JSON.parse(String(row.content)))) })
+      const tampered = await drive(db, nidT, seat(U_AGA1, AGA1, BA, "agent"))
+      check("NEGATIVE — a BLOCKED rubric (a figure changed after approval) refuses send-now in plain words, says it is back in review, HOLDS the campaign (deferred, pending review), 0 mailed", tampered.r.success === false && tampered.r.held === true && /editorial review held this issue, and it is back in review/.test(tampered.r.error ?? "") && /\$699,000, which is not in this month's market reading/.test(tampered.r.error ?? "") && LEAKS(tampered.r.error ?? "").snake.length === 0 && tampered.camp?.status === "deferred" && tampered.camp.approval_status === "pending_review" && /^editorial_review:source_fidelity:figure_not_in_reading:\$699,000/.test(tampered.camp.defer_reason ?? "") && tampered.sent.length === 0, { r: tampered.r, status: tampered.camp?.status, reason: tampered.camp?.defer_reason })
+    } else check("the driven send-now proofs (need the created agent issue)", false, absent("the editorial issue"))
+    {
+      const dbO = world()
+      const madeO = await authorAndCreate(dbO, { userId: U_OWNA, brokerageId: BA }, "This month in the market", "The Alder Realty monthly")
+      const o = madeO.row ? await drive(dbO, madeO.row.id, seat(U_OWNA, null, BA, "broker_owner")) : null
+      check("POSITIVE — the owner (no agents row) sends the BROKERAGE edition now: every tenant reader once, signed as the owner's seat", !!o && o.r.success === true && o.r.edition === "brokerage" && o.sent.map((m) => m.to).sort().join(",") === ["reader01", "reader02", "reader03", "reader04", "reader05", "reader06", "reader08"].map((r) => `${r}@example.test`).join(",") && o.sent.every((m) => m.userId === U_OWNA), o ? { r: o.r, to: o.sent.map((m) => m.to) } : madeO.err)
+    }
+    {
+      const dbB = world()
+      const madeB = await authorAndCreate(dbB, { userId: U_AGB1, brokerageId: BB }, "Monthly newsletter", "This month at Birch Homes")
+      const b = madeB.row ? await drive(dbB, madeB.row.id, seat(U_AGB1, AGB1, BB, "agent")) : null
+      const hm = (b?.r?.heldModules ?? []) as Array<{ label: string; sentence: string }>
+      check("POSITIVE — a send with HELD modules reports them in plain words (what readers see in place of the market pulse and the event)", !!b && b.r.success === true && hm.some((h) => h.label === "Market pulse" && /too old to describe this month/.test(h.sentence)) && hm.some((h) => h.label === "Local event" && /no public source/.test(h.sentence)) && hm.every((h) => LEAKS(`${h.label} ${h.sentence}`).snake.length === 0), b ? { held: hm, r: b.r } : madeB.err)
+
+      // THE WRITE ACTION carries the review's words to the screen: the idea, the held modules and — when nothing on file points
+      // to a subject (no subscriber on file, no verified local fact, no goal typed) — the QUESTION back to the agent.
+      Z.mem = world(); Z.session = seat(U_AGB1, AGB1, BB, "agent")
+      const wr = writeAction ? (await quiet(() => writeAction({ topic: "Monthly newsletter" }))).r as any : null
+      const edB = wr?.editorial
+      check("the write action returns the issue's idea and its held modules, in plain words", !!edB && !!edB.title && edB.held.some((h: any) => h.label === "Market pulse" && /too old/.test(h.sentence)) && LEAKS(`${edB.title} ${edB.held.map((h: any) => h.sentence).join(" ")}`).snake.length === 0, edB ?? wr?.error ?? absent("aiWriteNewsletterContent"))
+      const bare = world({ noFacts: true }); bare.tables.newsletter_subscribers = []; bare.tables.contacts = []
+      Z.mem = bare; Z.session = seat(U_AGA1, AGA1, BA, "agent")
+      const wq = writeAction ? (await quiet(() => writeAction({ topic: "Monthly newsletter" }))).r as any : null
+      // The screen fixture shows every box at once: the question from this bare world, the held modules from tenant B's (ONE entry
+      // per module — two worlds' market-pulse notes side by side would contradict each other, which no single draft can).
+      const ed = wq?.editorial ? { ...wq.editorial, held: edB?.held?.length ? edB.held : wq.editorial.held ?? [] } : null
+      check("…and the QUESTION back to the agent when nothing on file points to a subject (plain words, what to tell it)", !!wq?.editorial && /Tell me who it is for or what you want it to achieve this month/.test(wq.editorial.askAgent ?? "") && LEAKS(wq.editorial.askAgent ?? "").snake.length === 0, wq?.editorial ?? wq?.error)
+      Z.mem = world(); Z.session = seat(U_AGA1, AGA1, BA, "agent"); TAMPER = "no_lead"
+      const wh = writeAction ? (await quiet(() => writeAction({ topic: "Helping first-time buyers this spring" }))).r as any : null
+      TAMPER = "lead_figure"; Z.mem = world()
+      const wf = writeAction ? (await quiet(() => writeAction({ topic: "Helping first-time buyers this spring" }))).r as any : null
+      TAMPER = null
+      check("…a structural failure comes back as the HOLD in plain words (the lead story is missing, and what to do)", wh?.success === true && /lead story is missing/.test(wh.editorial?.hold ?? "") && LEAKS(wh.editorial?.hold ?? "").snake.length === 0, wh?.editorial ?? wh?.error)
+      check("…and an unsafe draft as a REFUSAL the screen can keep (editorialRefusal, its plain-words reason)", wf?.success === false && wf.editorialRefusal === true && /has no source/.test(wf.error ?? ""), wf)
+
+      // THE SCREEN: the agent's newsletter page renders the notice and the held campaign (server-rendered, the page's own code).
+      const UI = await load("app/newsletters/newsletters-client.tsx")
+      if (UI?.__err) console.log(`  (newsletter screen failed to load: ${UI.__err})`)
+      const Notice = UI?.EditorialReviewNotice, Page = UI?.NewslettersClient
+      const React = await import("react"), RDS0 = await import("react-dom/server")
+      // A render that throws (at base the page's JSX may not compile the same way) is reported as NOTHING RENDERED, never a crash.
+      const RDS = { renderToStaticMarkup: (el: any): string => { try { return RDS0.renderToStaticMarkup(el) } catch (e: any) { console.log(`  (screen render failed: ${String(e?.message ?? e).slice(0, 160)})`); return "" } } }
+      const noticeHtml = Notice && ed && wh?.editorial ? RDS.renderToStaticMarkup(React.createElement(Notice, { notice: { ...ed, hold: wh.editorial.hold, refusal: null }, goal: "", onGoal: () => {}, onRewrite: () => {}, busy: false })) : ""
+      const nv = visibleText(noticeHtml)
+      check("the agent's newsletter screen SHOWS the hold and the question back to the agent, each with its next step, and the held modules — plain words, no code", /data-editorial-hold/.test(noticeHtml) && /data-editorial-ask/.test(noticeHtml) && /data-editorial-held/.test(noticeHtml) && /Next step: edit the draft below/.test(nv) && /Rewrite with this goal/.test(nv) && nv.includes(ed?.askAgent ?? "\u0000") && LEAKS(nv).snake.length === 0 && LEAKS(nv).uuid.length === 0, noticeHtml ? nv.slice(0, 400) : absent("EditorialReviewNotice"))
+      const refusalHtml = Notice && wf?.error ? RDS.renderToStaticMarkup(React.createElement(Notice, { notice: { title: null, angle: null, askAgent: null, hold: null, held: [], refusal: wf.error }, goal: "", onGoal: () => {}, onRewrite: () => {}, busy: false })) : ""
+      check("…and a refused draft stays on the screen with its reason and its next step", /data-editorial-refusal/.test(refusalHtml) && /This draft was not kept/.test(refusalHtml) && /Next step: write it again/.test(refusalHtml))
+      const heldReason = agentIssue.row ? (db.tables.newsletter_campaigns as Row[]).find((x) => /^editorial_review:source_fidelity/.test(x.defer_reason ?? ""))?.defer_reason ?? null : null
+      const pageHtml = Page && heldReason ? RDS.renderToStaticMarkup(React.createElement(Page, { userId: U_AGA1, agentId: AGA1, brokerageId: BA, stats: { activeCampaigns: 0, totalSubscribers: 5, avgOpenRate: null, totalCampaigns: 1 }, campaigns: [{ id: C(90), status: "deferred", approval_status: "pending_review", defer_reason: heldReason, open_rate: null, campaign_name: "April in Naples", subject_line: "April in Naples", created_at: NOW.toISOString(), send_date: null }] })) : ""
+      const hold = visibleText(/<p[^>]*data-campaign-hold[^>]*>([\s\S]*?)<\/p>/.exec(pageHtml)?.[1] ?? "")
+      check("the CAMPAIGN LIST shows a held issue as 'Held · In review' with its reason in plain words and the next step — never the stored reason code", />Held</.test(pageHtml) && />In review</.test(pageHtml) && /editorial review held this issue/.test(hold) && /\$699,000/.test(hold) && /Use the reading's figure or remove it/.test(hold) && !/editorial_review|source_fidelity|figure_not_in_reading/.test(visibleText(pageHtml)), hold || (pageHtml ? visibleText(pageHtml).slice(0, 300) : absent("NewslettersClient")))
+      // The other screen that drafts a newsletter (the content studio) used to toast "Newsletter drafted" over a HELD draft and only
+      // toast a refusal. STRUCTURAL (stripped source; the studio is not rendered here): it keeps the write action's editorial word and
+      // mounts THE SAME notice component — one set of boxes, never a second copy (CLAUDE.md §6).
+      const studio = code("app/content-studio/content-studio-client.tsx")
+      check("STRUCTURAL — the content studio, which drafts through the same write action, keeps its editorial word (the hold, the question, a refusal) and mounts the newsletter screen's EditorialReviewNotice with the goal field wired to its title and redraft", /import\s*\{[^}]*\bEditorialReviewNotice\b[^}]*\}\s*from\s*"@\/app\/newsletters\/newsletters-client"/.test(studio) && /<EditorialReviewNotice\b[\s\S]{0,400}?onRewrite=\{handleCreateNewsletter\}/.test(studio) && /contentResult[\s\S]{0,200}?\)\.editorial\b/.test(studio) && /\beditorialRefusal\b/.test(studio))
+      const BOX_COPY = /data-editorial-(hold|ask|refusal|thesis|held)\b/
+      check("CARRIED — …and draws no second copy of those boxes (no data-editorial-* markup of its own)", !!studio && !BOX_COPY.test(studio))
+      check("CONTROL — that copy scan still recognises the boxes in a specimen", BOX_COPY.test(`<div className="rounded-md" data-editorial-ask>`) && !BOX_COPY.test(`<div data-editorial-notice>`))
+      const shell = (body: string, title: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>${UI_CSS}</style></head><body><main style="max-width:760px;margin:24px auto;padding:0 16px">${body}</main></body></html>`
+      if (noticeHtml) writeRender("screen-editorial-notice", shell(noticeHtml, "newsletter editorial notice"))
+      if (refusalHtml) writeRender("screen-editorial-refusal", shell(refusalHtml, "newsletter editorial refusal"))
+      if (pageHtml) writeRender("screen-campaign-held", shell(pageHtml, "newsletter campaign held"))
+    }
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("9 · the wiring, read from comment-stripped source (positive controls beside each absence)")
   {
     const asm = code("lib/kernel/newsletter/assemble.ts"), cron = code("app/api/cron/publish-newsletters/route.ts"), send = code("app/actions/ai-newsletter.ts"), cc = code("lib/kernel/content-creators.ts")
@@ -787,9 +999,14 @@ async function main() {
     check("CONTROL — that scan still recognises a hardcoded identity in a specimen", FORBIDDEN.test("signed by Deborah"))
   }
 
-  console.log(`\nBLIND SPOTS: the thesis is a scored catalogue (nine theses + the educational fallback), not open-ended insight; the goal is the
-typed topic (no stored monthly goal exists); a personal NAME in a question and a figure written in words are not detected; the
-rubric is deterministic; send-now is read from stripped source, not driven; no provider, email client or row security is exercised.`)
+  console.log(`\nBLIND SPOTS: the thesis is a scored catalogue (nine theses + the educational fallback), not open-ended insight; the goal is
+read for the readers and the place it names against the readers on file (eight persona cues; a place is an audience city, or a
+capitalised word after in / around / near / on) — it is the typed topic of this issue, since no stored monthly goal exists; a NAME is caught only beside a cue (my husband John, Sarah K. asks, — Tom R., my name is,
+Mrs. Alvarez) — a bare name reads like a place; a COUNT (in digits or words) and a worded amount under one thousand are not figures to
+the rubric; the rubric is deterministic; the newsletter screen is server-rendered from its own code (no click is driven: the wizard's
+step-3 notice is rendered as the component the step mounts, the campaign list as the page renders it); the content studio's hold and
+question are checked by its stripped source (STRUCTURAL), not rendered; the send-now session is stubbed (no cookie); no provider,
+email client or row security is exercised.`)
   if (renders.length) console.log(`\nrenders written (${renders.length}): ${renders.join(", ")}`)
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed) console.log(`failed: ${fails.join(" | ")}`)

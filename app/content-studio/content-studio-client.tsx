@@ -46,6 +46,7 @@ import {
 import { checkContentCompliance } from "@/app/dashboard/marketing/studio/components/ad-os/ad-os-actions"
 import { toGateContentType, toReadinessContentType } from "@/lib/campaign-readiness/content-type-vocabulary"
 import { aiWriteNewsletterContent, aiGenerateSubjectLines, getNewsletters } from "@/app/actions/ai-newsletter"
+import { EditorialReviewNotice } from "@/app/newsletters/newsletters-client"
 import { getDirectMailCampaigns } from "@/app/actions/ai-direct-mail"
 import { createMailCampaign } from "@/app/actions/direct-mail"
 import { createClient } from "@/lib/supabase/client"
@@ -147,6 +148,9 @@ export default function ContentStudioClient({ userId, userRole, brokerageId: bro
     body: string
     topic: string
   } | null>(null)
+  // WAVE 159 (ZN follow-up): the editorial review's word on the draft (its idea, a hold, the question back to the agent, a
+  // refusal, the held modules), shown with the newsletter screen's own notice — the same write action, the same words.
+  const [newsletterEditorial, setNewsletterEditorial] = useState<Parameters<typeof EditorialReviewNotice>[0]["notice"] | null>(null)
 
   // Compliance state — shared across newsletter and direct mail publish paths
   const [newsletterComplianceBlockers, setNewsletterComplianceBlockers] = useState<string[]>([])
@@ -473,6 +477,9 @@ export default function ContentStudioClient({ userId, userRole, brokerageId: bro
                 ...(rawSubjects?.variants?.map((v: any) => v.subject) ?? []),
               ].filter(Boolean)
             : []
+        // The editorial review's word on this draft (a hold keeps it from being sent; a question asks the agent for the subject).
+        const editorial = (contentResult as { editorial?: { title: string; angle: string; askAgent: string | null; hold: string | null; held: Array<{ label: string; sentence: string }> } | null }).editorial ?? null
+        setNewsletterEditorial(editorial ? { ...editorial, refusal: null } : null)
         setGeneratedNewsletterContent({
           subjects: subjectStrings,
           body: typeof (contentResult as any).content === "string"
@@ -480,9 +487,14 @@ export default function ContentStudioClient({ userId, userRole, brokerageId: bro
             : "",
           topic,
         })
-        toast.success("Newsletter drafted — check Social Planner")
+        if (editorial?.hold) toast.warning("Newsletter drafted, and held until the editorial review passes — see below")
+        else if (editorial?.askAgent) toast.success("Newsletter drafted — one question for you below")
+        else toast.success("Newsletter drafted — check Social Planner")
       } else {
-        toast.error(contentResult?.error ?? "Generation failed")
+        // An unsafe draft is refused and nothing is kept: the reason stays on screen with its next step, not only in a toast.
+        const refused = (contentResult as { editorialRefusal?: true } | null)?.editorialRefusal === true
+        setNewsletterEditorial(refused ? { title: null, angle: null, askAgent: null, hold: null, held: [], refusal: contentResult?.error ?? "The drafted newsletter failed the editorial review and was not kept." } : null)
+        toast.error(refused ? "The draft failed the editorial review and was not kept — see below" : contentResult?.error ?? "Generation failed")
       }
     } catch {
       toast.error("Newsletter generation failed")
@@ -1589,6 +1601,18 @@ export default function ContentStudioClient({ userId, userRole, brokerageId: bro
                     )}
                   </Button>
 
+                  {newsletterEditorial && (
+                    <div className="mt-4">
+                      <EditorialReviewNotice
+                        notice={newsletterEditorial}
+                        goal={newNewsletter.title}
+                        onGoal={(v) => setNewNewsletter({ ...newNewsletter, title: v })}
+                        onRewrite={handleCreateNewsletter}
+                        busy={isProcessing === "create-newsletter"}
+                      />
+                    </div>
+                  )}
+
                   {generatedNewsletterContent && (
                     <div className="mt-4 rounded-lg border border-orange-200 bg-orange-50 p-4 space-y-3">
                       <p className="text-sm font-semibold text-orange-900">Newsletter Drafted</p>
@@ -1625,7 +1649,7 @@ export default function ContentStudioClient({ userId, userRole, brokerageId: bro
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => setGeneratedNewsletterContent(null)}
+                          onClick={() => { setGeneratedNewsletterContent(null); setNewsletterEditorial(null) }}
                         >
                           Discard
                         </Button>

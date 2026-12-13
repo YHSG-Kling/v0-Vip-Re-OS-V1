@@ -25,7 +25,7 @@ import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
   defaultOrderFor, normalizeSectionType, mastheadPalette, contrastRatio, type NewsletterSectionType, type IssueEditorialRecord,
-  type NewsletterBrandFrame,
+  type NewsletterBrandFrame, editorialReviewInWords, newsletterHoldInWords,
 } from "./section-types"
 import { escapeHtmlBasic as escapeHtml } from "@/lib/format/html"
 
@@ -205,10 +205,14 @@ export async function resolveNewsletterSendFrame(svc: FrameDb, c: FrameCampaign)
   }
 }
 
+/** WHO the send is evaluated and signed AS — always a USERS id (CLAUDE.md §3: `agents.id` and `users.id` are DISJOINT;
+ *  compliance_events.actor_user_id and the dispatcher's signature waterfall both read `users`). */
+export type EditionActor = { actorUserId: string; actorRole: "agent" | "broker" | "admin" | "team_lead" | "compliance_officer" }
 export type EditionAudience =
-  | { ok: true; edition: "agent"; agentId: string }
-  | { ok: true; edition: "brokerage"; scope: { kind: string; locationIds: string[]; teamIds: string[]; basis: string[] } }
+  | ({ ok: true; edition: "agent"; agentId: string; agentLocationId: string | null; agentTeamId: string | null } & EditionActor)
+  | ({ ok: true; edition: "brokerage"; scope: { kind: string; locationIds: string[]; teamIds: string[]; basis: string[] } } & EditionActor)
   | { ok: false; reason: string }
+const STAFF_ACTOR_ROLE: Record<string, EditionActor["actorRole"]> = { broker: "broker", broker_admin: "broker", broker_owner: "broker", admin: "admin", team_lead: "team_lead", compliance_officer: "compliance_officer" }
 
 /**
  * Who a campaign may reach. An AGENT edition reaches its agent's own subscribers. A BROKERAGE-SPONSORED edition (agent_id
@@ -217,19 +221,69 @@ export type EditionAudience =
  * (the §4 roster, lib/auth/resolve-user-role.ts TENANT_ADMIN_USER_TYPES), and its reach is that seat's RECORD scope
  * (lib/kernel/resolve-user-office.ts resolveRecordGateScope): tenant-wide for an owner, the seat's own offices for an office
  * broker — never another office's subscribers, never another tenant's. Fail closed: any refused read refuses.
+ *
+ * It also names the ACTOR (a users id) the send is gated and signed as. The scheduled sender used to hand the compliance gate
+ * `created_by ?? agent_id ?? brokerage_id` — an AGENTS id for every agent edition created without a creator, and the TENANT id
+ * after that, so the audit row's users-keyed actor was refused and the gate judged a seat that does not exist. An agent edition
+ * acts as its signing agent's seat, crossed via `agents.user_id` and pinned to this tenant; a brokerage edition acts as its
+ * creating staff seat. An id of the wrong class matches no row and is refused here — never passed on as if it were a user.
  */
 export async function resolveEditionAudience(svc: FrameDb, c: FrameCampaign): Promise<EditionAudience> {
-  if (c.agent_id) return { ok: true, edition: "agent", agentId: c.agent_id }
+  if (c.agent_id) {
+    const { data, error } = await svc.from("agents").select("user_id, location_id, team_id").eq("id", c.agent_id).eq("brokerage_id", c.brokerage_id).limit(1)
+    if (error) return { ok: false, reason: `sender_identity_unresolved:agent_unreadable:${error.message ?? "refused"}` }
+    const row = ((data ?? []) as Array<{ user_id: string | null; location_id: string | null; team_id: string | null }>)[0]
+    if (!row) return { ok: false, reason: "sender_identity_unresolved:agent_not_in_tenant" }
+    if (!row.user_id) return { ok: false, reason: "sender_identity_unresolved:agent_has_no_user" }
+    return { ok: true, edition: "agent", agentId: c.agent_id, agentLocationId: row.location_id ?? null, agentTeamId: row.team_id ?? null, actorUserId: row.user_id, actorRole: "agent" }
+  }
   if (!c.created_by) return { ok: false, reason: "brokerage_edition:no_creator" }
   const { data, error } = await svc.from("users").select("user_type, brokerage_id").eq("id", c.created_by).eq("brokerage_id", c.brokerage_id).limit(1)
   if (error) return { ok: false, reason: `brokerage_edition:creator_unreadable:${error.message ?? "refused"}` }
   const u = ((data ?? []) as Array<{ user_type: string | null }>)[0]
   const [{ TENANT_ADMIN_USER_TYPES }, { resolveRecordGateScope }] = await Promise.all([import("@/lib/auth/resolve-user-role"), import("@/lib/kernel/resolve-user-office")])
   if (!u || !TENANT_ADMIN_USER_TYPES.has(String(u.user_type ?? ""))) return { ok: false, reason: "brokerage_edition:creator_not_tenant_staff" }
+  const actorRole = STAFF_ACTOR_ROLE[String(u.user_type)]
+  if (!actorRole) return { ok: false, reason: "brokerage_edition:creator_role_unmapped" }
   const scope = await resolveRecordGateScope(svc as never, { userId: c.created_by, brokerageId: c.brokerage_id })
   if (!scope.ok) return { ok: false, reason: `brokerage_edition:scope_unresolved:${scope.error}` }
   if (scope.scope.kind === "own") return { ok: false, reason: "brokerage_edition:no_office_scope" }
-  return { ok: true, edition: "brokerage", scope: { kind: scope.scope.kind, locationIds: [...scope.scope.locationIds], teamIds: [...scope.scope.teamIds], basis: [...scope.scope.basis] } }
+  return { ok: true, edition: "brokerage", scope: { kind: scope.scope.kind, locationIds: [...scope.scope.locationIds], teamIds: [...scope.scope.teamIds], basis: [...scope.scope.basis] }, actorUserId: c.created_by, actorRole }
+}
+
+/** The session pressing SEND NOW: its users id, its agents id (null for a seat with no agents row), whether it is tenant staff
+ *  (the §4 roster, TENANT_ADMIN_USER_TYPES) and, for staff, its record scope (resolveRecordGateScope). */
+export type SendNowSession = { userId: string; agentId: string | null; tenantStaff: boolean; staffScope: { kind: string; locationIds: readonly string[]; teamIds: readonly string[] } | null }
+export type SendNowDecision =
+  | { send: true; edition: "agent" | "brokerage"; actorUserId: string; held: Array<{ module: string; label: string; sentence: string }> }
+  | { send: false; reason: string; words: string; hold: boolean }
+
+/**
+ * PURE — WAVE 159 (ZN follow-up): may this session send this issue NOW, as whom, and what does the agent read? Decided in this
+ * order, and the first "no" wins:
+ *  1. the edition's audience and actor must resolve (resolveEditionAudience — a wrong-class id refuses there);
+ *  2. AUTHORITY — an agent edition goes out from its own agent, or from tenant staff whose record scope includes that agent's
+ *     office or team (tenant-wide staff: every agent); a brokerage edition from its creator or tenant-wide staff. Nobody else —
+ *     send-now used to mail the SESSION agent's own list whatever edition it was handed;
+ *  3. a BLOCKED editorial review refuses and HOLDS the issue (hold: true — the caller records it, back to review).
+ * A "yes" names the actor the dispatcher signs as (a users id, never the session's when the session is not the sender) and the
+ * modules this issue holds, so the agent is told what readers will see in their place.
+ */
+export function decideNewsletterSendNow(a: {
+  session: SendNowSession
+  audience: EditionAudience
+  review: { blocked: boolean; critical: ReadonlyArray<{ category: string; reason: string }>; holdReason: string } | null
+  held: ReadonlyArray<{ module: string; label: string; sentence: string }>
+}): SendNowDecision {
+  const refuse = (reason: string, hold = false, words?: string): SendNowDecision => ({ send: false, reason, hold, words: `Not sent. ${words ?? newsletterHoldInWords(reason) ?? ""}`.trim() })
+  if (!a.audience.ok) return refuse(a.audience.reason)
+  const s = a.session, scope = s.tenantStaff ? s.staffScope : null
+  const allowed = a.audience.edition === "agent"
+    ? s.agentId === a.audience.agentId || (!!scope && (scope.kind === "tenant" || (!!a.audience.agentLocationId && scope.locationIds.includes(a.audience.agentLocationId)) || (!!a.audience.agentTeamId && scope.teamIds.includes(a.audience.agentTeamId))))
+    : s.userId === a.audience.actorUserId || scope?.kind === "tenant"
+  if (!allowed) return refuse("send_now:not_your_edition")
+  if (a.review?.blocked) return refuse(a.review.holdReason, true, `The editorial review held this issue, and it is back in review. ${editorialReviewInWords(a.review.critical).join(" ")}`)
+  return { send: true, edition: a.audience.edition, actorUserId: a.audience.actorUserId, held: a.held.map((h) => ({ module: h.module, label: h.label, sentence: h.sentence })) }
 }
 
 /** A brokerage edition's subscribers narrowed to its scope: tenant-wide keeps every tenant subscriber; an office scope keeps

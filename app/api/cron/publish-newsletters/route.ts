@@ -396,6 +396,13 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
     console.error(`[publish-newsletters] SEO score gate threw for ${c.id} (continuing):`, seoGateErr)
   }
 
+  // WAVE 159 (ZN, Z09): WHO this edition may reach and WHO it is sent AS, decided before the compliance gate and the claim
+  // (agent edition: its agent's list, as that agent's users seat via agents.user_id; brokerage edition: the creating staff
+  // seat's record scope, as that seat — resolveEditionAudience). CLAUDE.md §3: `agents.id` and `users.id` are DISJOINT, so an
+  // id of the wrong class resolves to no seat and DEFERS by name here — it is never handed to the gate as if it were a user.
+  const audience = await resolveEditionAudience(svc, c)
+  if (!audience.ok) return await deferCampaign(svc, c, audience.reason)
+
   // Check (3) — final-shape compliance gate. Per-section evaluateOutbound runs
   // at draft time inside aiWriteNewsletterContent (broadcast shape), but the
   // FINAL assembled email body (video embed + sections stitched into one
@@ -428,7 +435,9 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
     editorial, brand: frame, storedSections: issue.sections, issueDate,
   })
   const finalCompliance = await evaluateTenantOutbound({
-    actorContext: { userId: c.created_by ?? c.agent_id ?? c.brokerage_id, role: "agent", brokerageId: c.brokerage_id },
+    // The ACTOR is a USERS id (compliance_events.actor_user_id → users). It was `created_by ?? agent_id ?? brokerage_id` — an
+    // agents id, or the tenant id, whenever the creator was unset (CLAUDE.md §3). SURVIVOR: audience.actorUserId above.
+    actorContext: { userId: audience.actorUserId, role: audience.actorRole, brokerageId: c.brokerage_id },
     journeyType:  "seller",
     // 'other' is the canonical Persona value when no specific persona
     // narrows the broadcast; the per-recipient pass later uses the actual
@@ -455,22 +464,10 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
     return await deferCampaign(svc, c, "sender_unset:NEWSLETTER_FROM_DOMAIN")
   }
 
-  // WAVE 159 (ZN, Z09): WHO this edition may reach, decided before the claim (agent edition: its agent's list; brokerage
-  // edition: the creating staff seat's record scope — resolveEditionAudience). A refusal defers by name.
-  const audience = await resolveEditionAudience(svc, c)
-  if (!audience.ok) return await deferCampaign(svc, c, audience.reason)
-  // WAVE 159 (ZN, Z09 — CLAUDE.md §3): the dispatcher's userId is a USERS id (its signature waterfall reads `users` by it). It
-  // was handed `c.agent_id ?? c.created_by` — an AGENTS id for every agent edition, so the agent's own signature never matched
-  // and every agent edition went out under the brokerage's. The signing agent's users id is crossed via agents.user_id,
-  // tenant-pinned; an agent edition whose agent is not in this tenant is not mailed.
-  let senderUserId: string | null = c.created_by ?? null
-  if (c.agent_id) {
-    const { data: signer, error: signerErr } = await svc.from("agents").select("user_id").eq("id", c.agent_id).eq("brokerage_id", c.brokerage_id).limit(1)
-    if (signerErr) return await deferCampaign(svc, c, `sender_identity_unresolved:agent_unreadable:${signerErr.message ?? "refused"}`)
-    const signerUserId = ((signer ?? []) as Array<{ user_id: string | null }>)[0]?.user_id ?? null
-    if (!signerUserId) return await deferCampaign(svc, c, "sender_identity_unresolved:agent_not_in_tenant")
-    senderUserId = signerUserId
-  }
+  // TOMBSTONE (wave 159, ZN follow-up): the sender's users id was crossed here, AFTER the compliance gate had already run on a
+  // mixed-class id. SURVIVOR: resolveEditionAudience (lib/kernel/newsletter/assemble.ts) returns the actor's users id
+  // (`audience.actorUserId`, via agents.user_id for an agent edition), resolved above before the final compliance gate.
+  const senderUserId = audience.actorUserId
 
   // Claim the campaign so concurrent ticks don't re-send it.
   const { data: claimed, error: claimErr } = await svc
@@ -701,7 +698,7 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
 
     const result = await dispatchEmail({
       brokerageId:    c.brokerage_id,
-      userId:         senderUserId ?? undefined,
+      userId:         senderUserId,
       contactId:      s.contact_id ?? undefined,
       systemSource:   "newsletter",
       channelPurpose: "campaign",
