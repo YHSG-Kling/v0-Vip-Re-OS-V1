@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3171** — working **3051** · partial **0** · missing **59** · owner-held **61**. Consequential rows: 2807.
+Rows: **3172** — working **3052** · partial **0** · missing **59** · owner-held **61**. Consequential rows: 2808.
 
 | population | rows / scanned |
 |---|---|
@@ -18,7 +18,7 @@ Rows: **3171** — working **3051** · partial **0** · missing **59** · owner-
 | provider_egress | 7 |
 | http | 126 |
 | webhook | 28 |
-| server_action | 2023 |
+| server_action | 2024 |
 | server_action (read-only, not rows) | 1212 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
@@ -34,7 +34,7 @@ Rows: **3171** — working **3051** · partial **0** · missing **59** · owner-
 | manager_signal | 329 | 329 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
 | provider_egress | 7 | 7 | 0 | 0 |
-| server_action | 2023 | 2001 | 0 | 0 |
+| server_action | 2024 | 2002 | 0 | 0 |
 | webhook | 28 | 28 | 0 | 0 |
 
 Missing links across all rows: worker 82 · owner 22 · trigger 6 · evidence 2.
@@ -57,8 +57,8 @@ Missing links across all rows: worker 82 · owner 22 · trigger 6 · evidence 2.
 | plane | rows | working | partial | missing |
 |---|---|---|---|---|
 | P1 platform · billing · metering | 792 | 779 | 0 | 4 |
-| P2 tenant provisioning · seats · offices · websites | 368 | 359 | 0 | 3 |
-| P3 command center · NL / voice · tasks · approvals | 763 | 748 | 0 | 14 |
+| P2 tenant provisioning · seats · offices · websites | 369 | 360 | 0 | 3 |
+| P3 command center · NL / voice · tasks · approvals | 764 | 749 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 529 | 510 | 0 | 17 |
 | P5 prospects · contacts · portal · conversation | 917 | 899 | 0 | 7 |
 | P6 marketing · content · channels · ads | 1013 | 1002 | 0 | 2 |
@@ -87,7 +87,7 @@ Unclassified rows (no plane matcher): 234.
 | Raw Lead to Lead | 95 | 95 | 0 | 0 | `server_action:app/actions/leads.ts#qualifyLead` @ app/actions/leads.ts:230 |
 | Lead to Contact | 221 | 220 | 0 | 0 | `capability:app:agent_coaching_assign` @ lib/agentic-os/app-capability-registry.ts:229 |
 | Existing Contact / Customer 360 | 534 | 526 | 0 | 7 | `kernel_event:contact_channel_opt_out` @ lib/kernel/event-reactor.ts:1272 |
-| Conversation / AI ISA | 178 | 177 | 0 | 1 | `server_action:app/actions/ai-communication-hub.ts#markConversationRead` @ app/actions/ai-communication-hub.ts:417 |
+| Conversation / AI ISA | 178 | 177 | 0 | 1 | `server_action:app/actions/ai-communication-hub.ts#markConversationRead` @ app/actions/ai-communication-hub.ts:542 |
 | Consumer portals / stage education, collaboration | 318 | 317 | 0 | 1 | `orchestrator_event:journey.all_tasks_done` @ lib/orchestrator/internal.ts:313 |
 | Shopping Agent / property search | 28 | 27 | 0 | 0 | `kernel_event:buyer_search_configured` @ lib/kernel/event-reactor.ts:260 |
 | Market Twin / intelligence graph | 56 | 54 | 0 | 0 | `server_action:app/actions/admin/brokerage-intelligence-doors.ts#seedFarmTerritoriesFromServiceAreaAction` @ app/actions/admin/brokerage-intelligence-doors.ts:39 |
@@ -108,7 +108,7 @@ Unclassified rows (no plane matcher): 234.
 | Brokerage finance | 108 | 106 | 0 | 2 | `http:/api/accounting/sync` @ app/api/accounting/sync/route.ts:26 |
 | ROI and budgets | 24 | 23 | 0 | 1 | `kernel_event:campaign_roi_updated` @ lib/kernel/event-reactor.ts:1065 |
 | Gamification / Academy | 187 | 175 | 0 | 2 | `server_action:app/actions/academy.ts#addTemplateFeedback` @ app/actions/academy.ts:254 |
-| Recruitment / onboarding | 84 | 81 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
+| Recruitment / onboarding | 85 | 82 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
 | Sphere / lifetime / reviews | 133 | 129 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
 | Support / education | 23 | 23 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:824 |
 | Operations and incidents | 653 | 645 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:678 → `checkSuppression` @ lib/providers/dispatch.ts:868 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:898 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1033 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1402 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2244.
 
-Per row: 945 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 69 rows hold for a human approver on the path; 2104 rows are decided by the signed-in person.
+Per row: 945 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 69 rows hold for a human approver on the path; 2105 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 
