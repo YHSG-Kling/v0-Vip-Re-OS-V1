@@ -34,6 +34,9 @@ import {
   type MarketPulseRecord, type PulseFigure, type HeldModuleRecord, type EventCardRecord, type SpotlightRecord, type QaCardRecord,
   type IssueEditorialRecord, type NewsletterBrandFrame, mastheadPalette,
 } from "./section-types"
+// THE one worded-amount finder (lane ZD2, wave 159): digits, magnitude words, words, ranges, hedges and bands. A leaf module (no
+// imports). CLAUDE.md §6 — the rubric reads figures written in words through it; it never keeps a second copy.
+import { writtenAmounts } from "@/lib/cma/customer-facing-guard"
 
 type Db = { from: (table: string) => any }
 
@@ -221,18 +224,51 @@ function eventCardGap(f: LocalFactLike): string | null {
   return null
 }
 
-/** PURE — the first identifiable consumer detail in a question (an email, a phone, a handle, a street address, a long
- *  verbatim quote), or null. A personal NAME is not detectable by pattern: that stays the topic bank's de-identification
- *  at ingestion (a published blind spot). */
+/** PURE — the first identifiable consumer detail in a question (an email, a phone, a handle, a street address, a personal
+ *  NAME carried by a cue, a long verbatim quote), or null. */
 function identifiableDetail(text: string): string | null {
   const t = String(text ?? "")
   if (/[\w.+-]+@[\w-]+\.[\w.]{2,}/.test(t)) return "email"
   if (/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/.test(t)) return "phone"
   if (/(?:^|\s)@[A-Za-z0-9_]{2,}/.test(t) || /\bu\/[A-Za-z0-9_-]{3,}/.test(t)) return "handle"
   if (/\b\d{2,6}\s+[A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s(?:St|Street|Ave|Avenue|Rd|Road|Ln|Lane|Dr|Drive|Ct|Court|Blvd|Boulevard|Way|Pl|Place|Ter|Terrace)\b/.test(t)) return "street_address"
+  if (personalName(t)) return "name"
   if (/["“][^"”]{80,}["”]/.test(t)) return "verbatim_quote"
   return null
 }
+
+// WAVE 159 (ZN follow-up): a personal NAME, read from the CUES a question carries it with — a self-introduction ("my name is
+// Dana", "I'm Dana"), a relation ("my husband John"), an attribution ("Sarah K. asks"), a sign-off ("— Tom R.", "Thanks,
+// Sarah"), an honorific ("Mrs. Alvarez"). A capitalised word is a name only beside a cue and outside this stoplist of words
+// that start sentences or name a role; a Title-Cased headline turns the capital-letter cues off (every word is capitalised there)
+// except "my name is", the attribution and the sign-off, which stand on the cue alone. Blind spot (published): a bare name with no
+// cue ("John and I want to sell") reads like a place or a brand and is not caught here.
+const NOT_A_NAME = new Set(("I A An The We You He She They It My Our Your Their His Her Is Are Was Were Be Should Would Could Can Will Do Does Did " +
+  "How What When Where Why Who Which Whether And Or But So If Then Than That This These Those Thinking Looking Planning Trying Hoping Wondering New Not Just " +
+  "Also Still Here There Now Buying Selling Moving Ready Retired Renting Married Single Reader Readers Buyer Buyers Seller Sellers Owner Owners Homeowner " +
+  "Homeowners Someone Everyone Anyone People Many Most Some One Nobody Agent Agents Client Clients Neighbor Neighbors Investor Investors Family Families " +
+  "Parents Retirees Thanks Thank Hi Hello Hey Dear Please Help Question Questions Asking Anonymous Me Us All Both Each Every First Second Last Next").split(" "))
+const RELATION_RE = /\b(?:my|our)\s+(?:husband|wife|partner|spouse|fianc[eé]e?|boyfriend|girlfriend|son|daughter|kids?|mom|mother|dad|father|parents?|brother|sister|neighbou?r|friend|landlord|tenant|roommate|boss|grandson|granddaughter|grandma|grandpa|aunt|uncle|cousin)\s*,?\s+([A-Za-z]+)\b/gi
+function personalName(text: string): boolean {
+  const t = text.replace(/\s+/g, " ").trim()
+  const isName = (w: string | undefined) => !!w && /^[A-Z][a-z]+$/.test(w) && !NOT_A_NAME.has(w)
+  const longWords = t.split(" ").filter((w) => /^[A-Za-z]{4,}$/.test(w))
+  const titleCased = longWords.length >= 3 && longWords.filter((w) => /^[A-Z]/.test(w)).length / longWords.length > 0.6
+  const named = /\bmy name(?:['’]s| is)\s+([A-Za-z]+)/i.exec(t)?.[1]
+  if (named && !/^(?:not|withheld|private|anonymous|unimportant)$/i.test(named)) return true
+  const lead = /^\s*["“']?\s*([A-Z][a-z]+)(?:\s+([A-Z]\.|[A-Z][a-z]+))?\s*,?\s+(?:asks|asked|writes|wrote|wonders|wondered|wants to know|says)\b/i.exec(t)
+  if (lead && isName(lead[1]) && !(lead[2] && NOT_A_NAME.has(lead[2]))) return true
+  const signOff = /(?:[—–]|--|\bthanks,?|\bthank you,?|\bcheers,?|\bregards,?|\basked by|\bsigned,?)\s*([A-Z][a-z]+)(?:\s+[A-Z]\.?)?\s*[.!]?\s*$/i.exec(t)
+  if (signOff && isName(signOff[1])) return true
+  if (/\b(?:Mr|Mrs|Ms|Miss|Dr)\.?\s+[A-Z][a-z]+/.test(t)) return true
+  if (titleCased) return false
+  const intro = /(?:^|[\s,.!?;:])(?:I['’]m|I am|call me)\s+([A-Z][a-z]+)\b/.exec(t)
+  if (intro && isName(intro[1])) return true
+  for (const m of t.matchAll(RELATION_RE)) if (isName(m[1])) return true
+  return false
+}
+/** A topic's identifiable detail, its title and its angle read SEPARATELY (a sign-off ends the title, not the pair). */
+const topicDetail = (t: { topic_title: string; value_angle?: string | null }): string | null => identifiableDetail(t.topic_title) ?? identifiableDetail(t.value_angle ?? "")
 const isPublicTheme = (cats: readonly string[]) => cats.includes("reddit_trends") || cats.includes("market_pulse")
 const QA_LABEL: Record<QaCardRecord["source"], string> = {
   first_party: "A question our clients keep asking",
@@ -422,9 +458,9 @@ export async function gatherSectionCandidates(db: Db, a: {
   // labelled DISTINCTLY: a public (Reddit-counted) theme is never told to the reader, or the writer, as this tenant's clients'.
   // The question is HELD (and said so) only when no clean question can take the slot — a held band beside a Q&A card would
   // tell the reader two contradictory things about one slot.
-  const identifiable = community.find((t) => identifiableDetail(`${t.topic_title} ${t.value_angle ?? ""}`))
-  const ct = community.find((t) => !identifiableDetail(`${t.topic_title} ${t.value_angle ?? ""}`))
-  if (identifiable && !ct) held.push({ module: "community_value", label: "Community question", reason: `identifiable_detail:${identifiableDetail(`${identifiable.topic_title} ${identifiable.value_angle ?? ""}`)}`, sentence: "This month's reader question carried a personal detail, so it is held until it can be asked without one." })
+  const identifiable = community.find((t) => topicDetail(t))
+  const ct = community.find((t) => !topicDetail(t))
+  if (identifiable && !ct) held.push({ module: "community_value", label: "Community question", reason: `identifiable_detail:${topicDetail(identifiable)}`, sentence: "This month's reader question carried a personal detail, so it is held until it can be asked without one." })
   if (ct) {
     const finance = (ct.categories ?? []).includes("finance")
     const qaSource: QaCardRecord["source"] = ct.source_url ? "guide" : isPublicTheme(ct.categories ?? []) ? "public" : "first_party"
@@ -499,6 +535,19 @@ export interface IssueThesis {
   inputsMissing: string[]
   askAgent: string | null
   variants: Array<{ persona: string; key: EditorialThesisKey; title: string; angle: string; cta: { label: string; outcome: string } }>
+  /** WAVE 159 (ZN follow-up): the agent's monthly goal as READ against the evidence — the readers it names and whether they are
+   *  on file, the place it names and how many readers live there. Null when no goal was given (or a generic one). */
+  goalRead?: GoalRead | null
+}
+
+interface GoalRead {
+  text: string
+  /** Personas the goal names (first_time, downsize, …) and, of those, the ones with subscribers on file. */
+  personas: string[]
+  personasOnFile: string[]
+  /** The place the goal names: an audience city (with its reader count), or a place none of the readers live in. */
+  city: string | null
+  cityReaders: number
 }
 
 export interface ThesisInput {
@@ -575,6 +624,34 @@ const APPROVED_EDUCATIONAL = (now: Date): ThesisDef => ({
 })
 const GENERIC_GOAL = /^\s*(?:(?:your\s+)?(?:\w+\s+)?(?:monthly|weekly)?\s*(?:real[- ]estate\s+)?(?:newsletter|update|issue)|monthly newsletter|newsletter)\s*$/i
 
+// WAVE 159 (ZN follow-up): THE MONTHLY GOAL, READ AGAINST THE EVIDENCE. The goal used to be one regex per thesis over the typed
+// topic. It is now read for WHO it names (the personas below) and WHERE (an audience city, or a place none of the readers live
+// in), and each is weighed against what is on file: a goal that names first-time buyers lifts the theses that serve first-time
+// buyers in proportion to that fit — fully when such readers are on file, by half when none are (and the agent is asked); a goal
+// that names one of the audience's cities localises the issue there. Deterministic; nothing is invented about the readers.
+const GOAL_PERSONAS: ReadonlyArray<readonly [RegExp, string, string]> = [
+  [/first[- ]time|first home|starter home|\brenters?\b/i, "first_time", "first-time buyers"],
+  [/downsiz|empty[- ]nest|smaller (?:home|place)|right[- ]siz/i, "downsize", "downsizers"],
+  [/upsiz|bigger (?:home|place)|more space|growing family|move[- ]up/i, "upsize", "move-up buyers"],
+  [/relocat|moving (?:to|here)|new to (?:the )?area|transferr/i, "relocated", "people relocating"],
+  [/investor|rental propert|cash flow|landlord/i, "investor", "investors"],
+  [/retire|senior|\b55\+|aging in place/i, "senior", "retirees"],
+  [/luxury|high[- ]end/i, "luxury", "luxury buyers"],
+  [/military|veteran|\bVA\b|\bPCS\b/, "military", "military families"],
+]
+const PERSONA_WORDS: Readonly<Record<string, string>> = Object.fromEntries(GOAL_PERSONAS.map(([, k, w]) => [k, w]))
+const NOT_A_PLACE = /^(?:January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Spring|Summer|Fall|Autumn|Winter|The|This|That|Time|Your|Our|My|Their|Every|Each|All|Q[1-4])$/
+const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+function readGoal(goal: string | null, input: Pick<ThesisInput, "personas" | "cities">): GoalRead | null {
+  if (!goal) return null
+  const personas = GOAL_PERSONAS.filter(([re]) => re.test(goal)).map(([, k]) => k)
+  const personasOnFile = personas.filter((p) => input.personas.some((x) => x.persona === p && x.count > 0))
+  const onFile = [...input.cities].filter((c) => clean(c.city)).sort((x, y) => y.count - x.count).find((c) => new RegExp(`\\b${escapeRe(clean(c.city))}\\b`, "i").test(goal))
+  const named = /\b(?:in|around|near|on)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)/.exec(goal)?.[1]
+  const city = onFile ? clean(onFile.city) : named && !NOT_A_PLACE.test(named.split(" ")[0]) ? named : null
+  return { text: goal, personas, personasOnFile, city, cityReaders: onFile ? onFile.count : 0 }
+}
+
 /** PURE — the issue's thesis and why. Deterministic (ties fall to catalogue order); every input that moved the choice is
  *  named in whyChosen, and every alternative considered is kept with its score. */
 /** "a", "a and b", "a, b and c" — a list as a sentence writes it. */
@@ -587,8 +664,13 @@ export function chooseIssueThesis(input: ThesisInput): IssueThesis {
   const share = (p: string) => (total > 0 ? (input.personas.find((x) => x.persona === p)?.count ?? 0) / total : 0)
   const topCity = [...input.cities].filter((c) => clean(c.city)).sort((x, y) => y.count - x.count)[0]
   const market = input.candidates.find((c) => c.module === "market_education")
-  const area = clean(market?.card?.pulse?.area) || clean(topCity?.city) || null
   const goal = input.goal && !GENERIC_GOAL.test(input.goal) ? clean(input.goal) : null
+  const gr = readGoal(goal, input)
+  // The goal's city localises the issue when readers live there — unless a market reading on file describes another area (its
+  // figures are that area's, so the issue keeps the reading's name).
+  const pulseArea = clean(market?.card?.pulse?.area) || null
+  const goalArea = gr?.cityReaders ? gr.city : null
+  const area = goalArea && (!pulseArea || pulseArea.toLowerCase() === goalArea.toLowerCase()) ? goalArea : pulseArea || clean(topCity?.city) || null
   const has = (m: SectionModule) => input.candidates.some((c) => c.module === m && c.quality >= MIN_QUALITY)
   const needMet = (n: Need) => n === null ? true
     : n === "market_stance" ? !!market?.card?.pulse?.stance
@@ -607,6 +689,14 @@ export function chooseIssueThesis(input: ThesisInput): IssueThesis {
     const support = d.relevant.filter((m) => has(m)).length
     if (support) { s += Math.min(0.2, 0.1 * support); why.push(`${support} verified module(s) serve it`) }
     if (goal && d.goal.test(goal)) { s += 0.6; why.push("matches the agent's goal for this issue") }
+    if (gr?.personas.length) {
+      const fit = Math.max(...gr.personas.map((p) => d.personas[p] ?? 0))
+      if (fit > 0) {
+        const onFile = gr.personas.some((p) => (d.personas[p] ?? 0) === fit && gr.personasOnFile.includes(p))
+        s += 0.4 * fit * (onFile ? 1 : 0.5)
+        why.push(`serves the readers the goal names (${listAnd(gr.personas.map((p) => PERSONA_WORDS[p] ?? p))})${onFile ? ", who are on file" : ", though none are on file"}`)
+      }
+    }
     if (d.needs && market?.local) { s += 0.1; why.push("the reading is local to the audience") }
     if (input.edition === "brokerage" && (d.needs === "market_stance" || d.needs === "community")) { s += 0.1; why.push("brokerage edition: an area-wide subject") }
     if (input.prior?.thesisKey === d.key) { s -= 0.45; why.push("ran last issue (-0.45)") }
@@ -617,6 +707,16 @@ export function chooseIssueThesis(input: ThesisInput): IssueThesis {
   const fallback = APPROVED_EDUCATIONAL(input.now)
   const pick = eligible[0] ?? { d: fallback, s: 0.15, why: ["nothing on file points to a thesis: an approved educational issue"] }
   const inputsMissing = [total === 0 ? "who the audience is (no subscriber personas on file)" : null, goal ? null : "a goal for this issue", market || has("community_value") || has("active_listing") || has("local_event") ? null : "a verified local reading"].filter((x): x is string => !!x)
+  // The goal against the evidence, in words: who it names and how many of them are on file, where it names and who lives there.
+  const readersOf = (p: string) => input.personas.find((x) => x.persona === p)?.count ?? 0
+  const goalWhy = gr && (gr.personas.length || gr.city)
+    ? `goal read against the readers on file: ${[gr.personas.length ? gr.personas.map((p) => `${PERSONA_WORDS[p] ?? p} (${readersOf(p)} of ${total} readers)`).join(", ") : null, gr.city ? `${gr.city} (${gr.cityReaders} reader${gr.cityReaders === 1 ? "" : "s"})` : null].filter(Boolean).join("; ")}`
+    : null
+  const topPersona = [...input.personas].sort((x, y) => y.count - x.count)[0]
+  const goalQuestions = [
+    gr && gr.personas.length && !gr.personasOnFile.length && total > 0 ? `Your goal names ${listAnd(gr.personas.map((p) => PERSONA_WORDS[p] ?? p))}, but none of your subscribers are on file as ${gr.personas.length > 1 ? "any of them" : PERSONA_WORDS[gr.personas[0]] ?? "those readers"}${topPersona ? ` (most are ${PERSONA_WORDS[topPersona.persona] ?? "other readers"})` : ""}. The issue is written as you asked; tell me if it should speak to the readers you have instead.` : null,
+    gr?.city && !gr.cityReaders && topCity ? `Your goal names ${gr.city}, but none of your subscribers are on file there (most are in ${clean(topCity.city)}). Tell me if the issue should cover ${clean(topCity.city)} instead, or add readers in ${gr.city}.` : null,
+  ].filter((x): x is string => !!x)
   const priorWhy = input.prior?.thesisKey
     ? `last issue: ${input.prior.thesisKey.replace(/_/g, " ")}${input.prior.openRate != null ? `, opened by ${Math.round(input.prior.openRate * (input.prior.openRate <= 1 ? 100 : 1))}%` : ""}${input.prior.clickRate != null ? `, clicked by ${Math.round(input.prior.clickRate * (input.prior.clickRate <= 1 ? 100 : 1))}%` : ""}`
     : "no prior issue on file"
@@ -627,13 +727,14 @@ export function chooseIssueThesis(input: ThesisInput): IssueThesis {
   }
   return {
     key: pick.d.key, title: pick.d.title(area, input.now), angle: pick.d.angle,
-    whyChosen: [...pick.why, priorWhy, input.hasVoiceBrief ? "written in the sender's voice brief" : "no voice brief on file (default voice)", `${input.edition} edition`],
+    whyChosen: [...pick.why, ...(goalWhy ? [goalWhy] : []), priorWhy, input.hasVoiceBrief ? "written in the sender's voice brief" : "no voice brief on file (default voice)", `${input.edition} edition`],
     considered: scored.map((x) => ({ key: x.d.key, score: Number.isFinite(x.s) ? Number(x.s.toFixed(3)) : -1, why: x.why.join("; ") })),
     relevantModules: [...pick.d.relevant],
     lead: { minWords: 120, maxWords: 220, mustCover: [...pick.d.mustCover], brief: `${pick.d.title(area, input.now)}. ${pick.d.angle}` },
     explainerSubject: pick.d.explainer, cta: { ...pick.d.cta }, locality: area, edition: input.edition,
-    inputsMissing, askAgent: pick.d.key === "approved_educational" ? `This is an approved educational issue. ${inputsMissing.length ? `Missing: ${listAnd(inputsMissing)}.` : "Nothing on file points clearly to one subject."} Tell me who it is for or what you want it to achieve this month, and the next issue is built around that.` : null,
-    variants,
+    inputsMissing,
+    askAgent: [pick.d.key === "approved_educational" ? `This is an approved educational issue. ${inputsMissing.length ? `Missing: ${listAnd(inputsMissing)}.` : "Nothing on file points clearly to one subject."} Tell me who it is for or what you want it to achieve this month, and the next issue is built around that.` : null, ...goalQuestions].filter(Boolean).join(" ") || null,
+    variants, goalRead: gr,
   }
 }
 
@@ -987,9 +1088,12 @@ export async function verifyIssueProvenance(db: Db, brokerageId: string, provena
 //
 // Eight categories, each 0–5 with its notes. A CRITICAL failure in source fidelity, thematic coherence, legal compliance,
 // accessibility or brand fit BLOCKS the issue: the writer does not keep the draft, and both senders hold the issue (deferred,
-// back to review) before any recipient is mailed. Deterministic — no model grades its own copy. Blind spots (published):
-// a figure written in words ("six hundred thousand") is not caught; a personal NAME is not detectable by pattern; the
-// originality score is a duplicate-and-cliché measure, not a judgement of insight.
+// back to review) before any recipient is mailed. Deterministic — no model grades its own copy. A figure written in WORDS ("six
+// hundred fifty thousand", "two point one percent") is held to the digit rule through THE one worded-amount finder, and a
+// personal name in the reader question, or in its answer, is a legal failure. Blind spots (published): a COUNT ("forty-two
+// sales", in digits or words) is not a figure to this rule, only money and percentages are; a worded amount under one thousand
+// is not policed; a bare name with no cue is not caught (personalName above); the originality score is a duplicate-and-cliché
+// measure, not a judgement of insight.
 
 export type RubricCategory = "source_fidelity" | "recipient_usefulness" | "thematic_coherence" | "originality" | "design_sophistication" | "legal_compliance" | "accessibility" | "brand_fit"
 export const RUBRIC_CATEGORIES: readonly RubricCategory[] = ["source_fidelity", "recipient_usefulness", "thematic_coherence", "originality", "design_sophistication", "legal_compliance", "accessibility", "brand_fit"]
@@ -1004,13 +1108,32 @@ export interface EditorialReview {
 type ReviewSection = { section_type?: string | null; type?: string | null; title?: string | null; content?: string | null; plan_module?: unknown; target_personas?: string[] | null }
 
 // Thousands groups are matched as groups, so the comma that ends a clause ("$615,000, up from…") is not part of the figure.
-const FIGURE_RE = /\$\s?\d+(?:,\d{3})*(?:\.\d+)?(?:\s?(?:k|m|million|thousand)\b)?|[+-]?\d+(?:\.\d+)?\s?%/gi
+const FIGURE_RE = /\$\s?\d+(?:,\d{3})*(?:\.\d+)?(?:\s?(?:k|m|million|thousand)\b)?|[+-]?\d+(?:\.\d+)?\s?(?:%|percent\b|per cent\b)/gi
+// Every digit run (with its $ and magnitude word) is set aside before the worded pass, because FIGURE_RE judged it; a decade
+// written as digits ("the low 400s") stays, so the finder can read it as the band it is.
+const DIGIT_RUN_RE = /\$?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|grand|thousand|m|mm|mil|million)\b)?(?!\d|['’]?s\b)/gi
+const PCT_WORDS_RE = /\b((?:[A-Za-z-]+\s+){1,4})(?:percent|per cent)\b/gi
+/** PURE — the money and percentages a passage writes in WORDS, read by writtenAmounts (never a second finder). A percentage is the
+ *  last amount in the four words before "percent" ("two point one percent" is 2.1, read to its last written digit). Money is an
+ *  amount of one thousand or more; a whole 1900–2100 with no "dollar" in the passage is a year. */
+function wordedFigures(text: string): Array<{ said: string; values: Array<{ value: number; tolerance: number }>; percent: boolean }> {
+  const words = text.replace(DIGIT_RUN_RE, " ")
+  const out: Array<{ said: string; values: Array<{ value: number; tolerance: number }>; percent: boolean }> = []
+  for (const m of words.matchAll(PCT_WORDS_RE)) { const v = writtenAmounts(m[1]).at(-1); if (v) out.push({ said: `words:${v.value}%`, values: [v], percent: true }) }
+  const dollars = /dollar/i.test(words)
+  for (const a of writtenAmounts(words.replace(PCT_WORDS_RE, " "))) {
+    if (a.value < 1_000) continue
+    if (Number.isInteger(a.value) && a.value >= 1900 && a.value <= 2100 && !dollars) continue
+    out.push({ said: `words:${a.value}`, values: [a], percent: false })
+  }
+  return out
+}
 const MAINTENANCE_RE = /\b(?:gutters?|furnace filters?|air filters?|hvac|smoke (?:alarms?|detectors?)|caulk(?:ing)?|lawn|mulch|pressure[- ]wash(?:ing)?|dryer vents?|winteriz(?:e|ing)|leaf blow|fallen leaves|water heater)\b/i
 const CLICHE_RE = /\b(?:dream home|in today'?s market|don'?t hesitate|nestled|look no further|hot market|act now|perfect for|whether you'?re)\b/gi
 const EXPLAIN_RE = /\b(?:because|which means|so that|that is why|this matters|in practice|for example|for instance|if you)\b/gi
 const CTA_VERB_RE = /^(?:ask|book|reply|send|start|map|get|see|request|call|schedule|read|find|tell)\b/i
 const plain = (h: unknown) => String(h ?? "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim()
-const normFig = (f: string) => f.replace(/\s+/g, "").replace(/^\+/, "").toLowerCase()
+const normFig = (f: string) => f.replace(/per\s?cent/gi, "%").replace(/\s+/g, "").replace(/^\+/, "").toLowerCase()
 const relevantFor = (key: string, now: Date): readonly SectionModule[] => (THESES.find((d) => d.key === key) ?? APPROVED_EDUCATIONAL(now)).relevant
 
 /** PURE — the editorial arbiter's rubric over an issue's sections and its editorial record. `stage: "send"` also requires
@@ -1044,6 +1167,19 @@ export function scoreEditorialIssue(a: {
       for (const f of figs) if (normFig(f) !== normFig(ed?.spotlight?.price ?? "")) crit("source_fidelity", `figure_not_on_listing:${f.trim()}`)
     } else if (r.module !== "local_event" && r.module !== "local_news") {
       crit("source_fidelity", `unsourced_figure:${r.module ?? r.type}:${figs[0].trim()}`)
+    }
+  }
+  // …and the same rule for a figure written in WORDS: in the market module it must be a figure the reading holds (to the
+  // precision it was written to), in the spotlight the listing's price, and nowhere else at all.
+  const pulseMoney = (ed?.pulse?.figures ?? []).filter((f) => !/%$/.test(f.value)).map((f) => Math.abs(f.raw))
+  const pulsePct = (ed?.pulse?.figures ?? []).filter((f) => /%$/.test(f.value)).map((f) => Math.abs(f.raw))
+  const listPrice = Number(String(ed?.spotlight?.price ?? "").replace(/[^0-9.]/g, "")) || null
+  for (const r of parts) {
+    if (r.module === "local_event" || r.module === "local_news") continue
+    for (const w of wordedFigures(r.text)) {
+      const pool = r.module === "market_education" ? (w.percent ? pulsePct : pulseMoney) : r.module === "active_listing" && !w.percent && listPrice ? [listPrice] : []
+      if (w.values.some((v) => pool.some((x) => Math.abs(x - Math.abs(v.value)) <= v.tolerance))) continue
+      crit("source_fidelity", r.module === "market_education" ? (ed?.pulse ? `figure_not_in_reading:${w.said}` : "market_section_without_reading") : r.module === "active_listing" ? `figure_not_on_listing:${w.said}` : `unsourced_figure:${r.module ?? r.type}:${w.said}`)
     }
   }
   if (ed?.event && (!/^\d{4}-\d{2}-\d{2}$/.test(ed.event.date) || !clean(ed.event.place) || !/^https?:\/\//.test(ed.event.sourceUrl))) crit("source_fidelity", "event_card_unverified")
@@ -1100,6 +1236,12 @@ export function scoreEditorialIssue(a: {
   for (const f of a.fairHousingFlags ?? []) crit("legal_compliance", `fair_housing:${f}`)
   if (parts.some((r) => r.module === "active_listing") && !(ed?.spotlight?.representation && ed.spotlight.price)) crit("legal_compliance", "listing_without_representation")
   if (ed?.qa && identifiableDetail(ed.qa.question)) crit("legal_compliance", `identifiable_detail:${identifiableDetail(ed.qa.question)}`)
+  // The ANSWER is read too: a name (or a handle, an address, a long quote) that reaches the community module's prose identifies the
+  // person whatever the question said. Phone and email are left to the question: the agent's own contact lines are not a consumer's.
+  for (const r of parts) if (r.module === "community_value") {
+    const kind = identifiableDetail(r.text)
+    if (kind && kind !== "phone" && kind !== "email") crit("legal_compliance", `identifiable_detail_in_answer:${kind}`)
+  }
   let legal = 5
   if (a.stage === "send") {
     if (!a.frame) crit("legal_compliance", "no_sender_identity")

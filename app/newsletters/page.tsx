@@ -54,6 +54,8 @@ export default async function NewslettersPage() {
     subject_line: string
     created_at: string
     send_date: string | null
+    defer_reason: string | null
+    approval_status: string | null
   }> = []
   let totalSubscribers = 0
 
@@ -62,7 +64,7 @@ export default async function NewslettersPage() {
       brokerageId
         ? supabase
             .from("newsletter_campaigns")
-            .select("id, status, open_rate, campaign_name, subject_line, created_at, send_date")
+            .select("id, status, open_rate, campaign_name, subject_line, created_at, send_date, defer_reason, approval_status")
             .eq("brokerage_id", brokerageId)
             .order("created_at", { ascending: false })
         : Promise.resolve({ data: [] as typeof campaigns, error: null }),

@@ -72,7 +72,7 @@ type ContentClient = ReturnType<typeof createServiceClient>
 type FeatureClient = Parameters<typeof canAccessFeature>[3]
 
 /** Refusal shape shared by every creator here. */
-interface ContentRefusal { success: false; error: string; complianceWarnings?: string[] }
+interface ContentRefusal { success: false; error: string; complianceWarnings?: string[]; /** The newsletter editorial review refused the draft (its words are the error). */ editorialRefusal?: true }
 
 // ─── shared gates ─────────────────────────────────────────────────────────────
 
@@ -594,13 +594,13 @@ ${insiderBlock}`,
     sections: brandedSections as never, editorial: planner.editorialRecordFromPlan(sectionPlan), stage: "draft", tenantId: brokerageId,
     fairHousingFlags: compliance.detectFairHousingRedFlags(plainText, "buyer"), priorThesisKey: prior.thesisKey,
   }) : null
-  const reviewWords = (list: ReadonlyArray<{ category: string; reason: string }>) => list.map((c) => `${c.category.replace(/_/g, " ")} (${c.reason.replace(/_/g, " ")})`).join("; ")
+  const { editorialReviewInWords: inWords } = await import("@/lib/kernel/newsletter/section-types"), reviewWords = (list: ReadonlyArray<{ category: string; reason: string }>) => inWords(list).join(" ") // plain words + next step, never a code
   const unsafe = (editorialReview?.critical ?? []).filter((c) => c.category === "source_fidelity" || c.category === "legal_compliance")
   if (unsafe.length) {
-    return { success: false, error: `The drafted newsletter failed the editorial review and was not kept: ${reviewWords(unsafe)}` }
+    return { success: false, editorialRefusal: true, error: `The drafted newsletter failed the editorial review and was not kept. ${reviewWords(unsafe)}` }
   }
   const editorialHold = editorialReview?.blocked
-    ? `Kept for editing, and it will not be sent until the editorial review passes: ${reviewWords(editorialReview.critical)}`
+    ? `Kept for editing, and it will not be sent until the editorial review passes. ${reviewWords(editorialReview.critical)}`
     : null
 
   const usage = await incrementFeatureUsage(userId, "newsletter_engine", featureClient)

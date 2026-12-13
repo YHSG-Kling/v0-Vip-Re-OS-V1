@@ -337,3 +337,98 @@ export function mastheadPalette(primary: string | null | undefined): { bg: strin
   const cl = contrastRatio(bg, light) ?? 1, cd = contrastRatio(bg, dark) ?? 1
   return cl >= cd ? { bg, ink: light, contrast: cl } : { bg, ink: dark, contrast: cd }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// WAVE 159 (ZN follow-up): THE REVIEW AND THE HOLD IN PLAIN WORDS — what the agent reads on the newsletter screen when the
+// writer keeps a draft for editing, refuses one, or a sender holds an issue. One mapping for every surface (the writer's
+// refusal and hold, send-now's refusal, the campaign list's held badge); never a code, an underscore or an id.
+// ═════════════════════════════════════════════════════════════════════════════
+
+const MODULE_WORDS: Readonly<Record<string, string>> = {
+  lead_feature: "lead story", agent_intro: "lead story", market_education: "market section", market_update: "market section",
+  active_listing: "listing spotlight", property_highlight: "listing spotlight", community_value: "reader question section",
+  evergreen_education: "explainer", tips: "explainer", next_action: "next step", cta: "next step", local_event: "event section", local_news: "local news section",
+}
+const DETAIL_WORDS: Readonly<Record<string, string>> = {
+  email: "an email address", phone: "a phone number", handle: "a username", street_address: "a street address", name: "a person's name", verbatim_quote: "a long quotation",
+}
+const moduleWords = (m: string) => MODULE_WORDS[m] ?? m.replace(/_/g, " ")
+/** "words:650000" → "$650,000 (written out in words)"; a digit figure is shown as it was written. */
+function figureWords(f: string): string {
+  const m = /^words:(-?[\d.]+)(%?)$/.exec(f.trim())
+  if (!m) return f.trim()
+  const n = Number(m[1])
+  return `${m[2] ? `${n}%` : `$${n.toLocaleString("en-US")}`} (written out in words)`
+}
+
+/** PURE — each critical failure of an editorial review as one plain sentence: what is wrong and what to do about it. */
+export function editorialReviewInWords(critical: ReadonlyArray<{ category: string; reason: string }>): string[] {
+  const out: string[] = []
+  for (const c of critical) {
+    const [head, ...rest] = c.reason.split(":")
+    const tail = rest.join(":")
+    let s: string
+    switch (head) {
+      case "unsourced_figure": { const [mod, ...fig] = rest; s = `The ${moduleWords(mod ?? "")} states a figure (${figureWords(fig.join(":"))}) that has no source. Take it out, or leave figures to the market section, which is backed by the reading.`; break }
+      case "figure_not_in_reading": s = `The market section states ${figureWords(tail)}, which is not in this month's market reading. Use the reading's figure or remove it.`; break
+      case "market_section_without_reading": s = "The market section states figures, but there is no current market reading behind them. Remove the figures, or wait for a fresh reading."; break
+      case "figure_not_on_listing": s = `The listing spotlight states ${figureWords(tail)}, which is not the listing's current price. Use the listed price or remove it.`; break
+      case "event_card_unverified": s = "The event has no confirmed date, place or public source. Remove it or confirm the details."; break
+      case "no_thesis": s = "The issue has no single idea it is built around. Re-draft it with the newsletter writer."; break
+      case "off_thesis_module": s = `The ${moduleWords(tail)} does not serve this issue's idea. Remove it, or re-draft the issue.`; break
+      case "no_lead_story": s = "The lead story is missing. Every issue needs one: add it, or re-draft the issue."; break
+      case "maintenance_dump": s = "A section is mostly a home-maintenance checklist instead of its subject. Rewrite that section."; break
+      case "fair_housing": s = `A passage raised a fair housing concern (${tail.replace(/_/g, " ")}). A person must review and reword it before it can go.`; break
+      case "listing_without_representation": s = "The listing spotlight does not say who represents the listing, or its price. Add both, or remove the listing."; break
+      case "identifiable_detail": s = `The reader question includes ${DETAIL_WORDS[tail] ?? "a personal detail"}, which identifies someone. Ask it without that detail, or leave the question out this month.`; break
+      case "identifiable_detail_in_answer": s = `The answer to the reader question includes ${DETAIL_WORDS[tail] ?? "a personal detail"}, which identifies someone. Remove that detail.`; break
+      case "no_sender_identity": s = "The sender could not be identified. Check who this issue is from."; break
+      case "no_business_address": s = "No business mailing address is on file, and a marketing email must carry one. Add the brokerage address in settings."; break
+      case "no_agent_identity": s = "The agent's name is missing from the sender details. Complete the agent's profile."; break
+      case "image_without_alt": s = "The listing photo has no description for people using screen readers. Add one."; break
+      case "masthead_contrast": s = "The brand colour is too light for the header text to be readable. Choose a darker brand colour."; break
+      case "cross_tenant_brand": s = "The brand on this issue is not this brokerage's. It cannot be sent."; break
+      case "no_brand_name": s = "No brand name is on file. Add the brokerage name in settings."; break
+      case "no_brand_frame": s = "The brand details could not be loaded. Try again shortly."; break
+      default: s = `A ${c.category.replace(/_/g, " ")} check did not pass. Open the issue and review it.`
+    }
+    if (!out.includes(s)) out.push(s)
+  }
+  return out
+}
+
+/** PURE — why a newsletter was HELD (newsletter_campaigns.defer_reason, or a sender's refusal reason), in plain words with
+ *  the next step. Null for no reason. */
+export function newsletterHoldInWords(reason: string | null | undefined): string | null {
+  const r = String(reason ?? "").trim()
+  if (!r) return null
+  if (r === "editorial_review:record_missing") return "This issue was written under the editorial review, but the record the review needs is missing. Re-draft it with the newsletter writer."
+  if (r.startsWith("editorial_review:")) {
+    const critical = r.slice("editorial_review:".length).split("|").filter(Boolean).map((p) => { const i = p.indexOf(":"); return i < 0 ? { category: p, reason: p } : { category: p.slice(0, i), reason: p.slice(i + 1) } })
+    return `The editorial review held this issue, and it is back in review. ${editorialReviewInWords(critical).join(" ")}`
+  }
+  const [head, ...rest] = r.split(":")
+  const tail = rest.join(":")
+  switch (head) {
+    case "sender_identity_unresolved":
+      if (tail.startsWith("agent_not_in_tenant")) return "The agent this issue is signed by is not on this brokerage's roster, so it was not sent. Check who the issue is from, then schedule it again."
+      if (tail.startsWith("agent_has_no_user")) return "The agent this issue is signed by has no login on file, so it could not be signed. Finish setting up that agent, then schedule it again."
+      if (tail.startsWith("agent_unreadable")) return "The signing agent's record could not be read when the issue was due. Nothing was mailed. Schedule it again shortly."
+      return "The sender's brand and business identity could not be confirmed, so nothing was mailed. Check the brokerage address and brand settings, then schedule it again."
+    case "brokerage_edition":
+      if (tail.startsWith("creator_not_tenant_staff")) return "A brokerage edition must be created by a broker or a brokerage admin, and this one was not, so it was not sent."
+      if (tail.startsWith("no_creator")) return "This brokerage edition has no recorded creator, so nobody can sign it. Create it again from a broker's account."
+      if (tail.startsWith("no_office_scope")) return "The person who created this brokerage edition is not assigned to an office, so it has no audience. Assign them an office, then schedule it again."
+      return "The audience for this brokerage edition could not be worked out, so nothing was mailed. Schedule it again shortly."
+    case "sections_unreadable": return "The issue's content could not be read when it was due to send. Nothing was mailed. Schedule it again shortly."
+    case "sections_missing": return "The issue has no content to send. Add sections, then schedule it again."
+    case "provenance_invalid": return "Something this issue states changed after it was approved: a listing sold, an event moved, or the market reading went out of date. Revise it and send it for review again."
+    case "provenance_unverifiable": return "A fact in this issue could not be re-checked when it was due to send, so nothing was mailed. Schedule it again shortly."
+    case "final_compliance": return "The final compliance check stopped this issue. Open it, review the wording, and send it for review again."
+    case "sender_unset": return "Newsletter sending is not set up yet (there is no sending address). Ask your administrator to finish email setup."
+    case "seo_score_low": return `The issue scored ${tail || "below 70"} out of 100 on the readability and search check, under the 70 it needs to send. Improve it, then schedule it again.`
+    case "broadcast_cap": return "Sending now would go over the brokerage's broadcast limit, so the issue was held. It can be scheduled for later."
+    case "send_now": return tail === "not_your_edition" ? "Only the agent this issue is signed by, or a broker whose offices include that agent, can send it now." : "This issue cannot be sent from your account."
+    default: return head.startsWith("video_") ? "The video in this issue was not ready when it was due to send. Schedule it again once the video is ready." : "This issue was held before sending. Open it to review what needs to change."
+  }
+}

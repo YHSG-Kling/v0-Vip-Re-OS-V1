@@ -194,6 +194,11 @@ export async function aiWriteNewsletterContent(params: {
   contentId?: string | null
   seedTopicIds?: string[]
   complianceWarnings?: string[]
+  /** WAVE 159 (ZN follow-up): the editorial review refused the draft; `error` is its plain-words reason. */
+  editorialRefusal?: true
+  /** WAVE 159 (ZN follow-up): what the agent reads beside the draft — the issue's idea, the question back to them, a hold, and
+   *  the modules held — all plain words from the server (never a reason code). */
+  editorial?: { title: string; angle: string; askAgent: string | null; hold: string | null; held: Array<{ label: string; sentence: string }> } | null
 }> {
   // TOMBSTONE (wave 85F, §1.1). The writer's body (topic seeding, persona/location sections,
   // brand voice, the per-section compliance gate, the quality verdict and the
@@ -209,7 +214,7 @@ export async function aiWriteNewsletterContent(params: {
       return { success: false, error: "Unauthorized" }
     }
     const { authorNewsletterContent } = await import("@/lib/kernel/content-creators")
-    return await authorNewsletterContent({
+    const written = await authorNewsletterContent({
       ctx: { userId: ctx.userId, brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? undefined },
       topic: params.topic,
       template: params.template,
@@ -220,6 +225,12 @@ export async function aiWriteNewsletterContent(params: {
       customSections: params.customSections,
       seedTopicIds: params.seedTopicIds,
     })
+    if (!written.success) return written
+    // The writer's thesis, hold and held modules reach the agent's screen (app/newsletters/newsletters-client.tsx).
+    const editorial = written.thesis
+      ? { title: written.thesis.title, angle: written.thesis.angle, askAgent: written.thesis.askAgent ?? null, hold: written.editorialHold ?? null, held: (written.sectionPlan?.held ?? []).map((h) => ({ label: h.label, sentence: h.sentence })) }
+      : null
+    return { ...written, editorial }
   } catch (error) {
     console.error("[AI Newsletter] Content error:", error)
     return handleError(error, "aiWriteNewsletterContent")
@@ -524,12 +535,10 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
       return { success: false, error: "Invalid IDs" }
     }
 
-    // newsletter_subscribers.agent_id is agents-class. Substituting the session
-    // USERS id matched no rows and surfaced as "No active subscribers for this
-    // agent" — a missing agents profile reported as an empty audience.
-    if (!sessionAgentId) {
-      return { success: false, error: "No agent profile for this user in this brokerage — there is no subscriber list to send to." }
-    }
+    // TOMBSTONE (wave 159, ZN follow-up): a seat with no agents row was refused here, because the subscriber list was always
+    // the SESSION agent's. SURVIVOR: the edition's own audience (resolveEditionAudience) and the authority rule in
+    // decideNewsletterSendNow (lib/kernel/newsletter/assemble.ts) below — a broker may send a brokerage edition without an
+    // agents row, and nobody's send reaches a list the edition does not own.
 
     // Kernel: Feature access check
     const access = await mayUseFeature(sessionUserId, "newsletter_engine")
@@ -591,20 +600,39 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     if (!editorial && planner.editorialRecordMissing(issue.sections)) {
       return { success: false, error: "Not sent: this issue was written under the editorial review, and the record the review needs is missing. Re-draft it, or edit it and send it for review again." }
     }
+    // WAVE 159 (ZN follow-up): WHO this edition reaches and WHO it is sent AS — the same resolution as the scheduled sender
+    // (resolveEditionAudience: an agent edition as its agent's users seat via agents.user_id; a brokerage edition as its
+    // creating staff seat, to that seat's offices) — and whether THIS session may send it (decideNewsletterSendNow, pure). The
+    // tenant is the session's, verified above, before the service client is used (gate first).
+    const svc = (await import("@/lib/supabase/service")).createServiceClient()
+    const campaignFrame = { brokerage_id: sessionBrokerageId, agent_id: nlRow.agent_id ?? null, created_by: nlRow.created_by ?? null }
+    const audience = await assembly.resolveEditionAudience(svc, campaignFrame)
+    const [{ TENANT_ADMIN_USER_TYPES }, { resolveRecordGateScope }] = await Promise.all([import("@/lib/auth/resolve-user-role"), import("@/lib/kernel/resolve-user-office")])
+    const tenantStaff = TENANT_ADMIN_USER_TYPES.has(String(ctx.userType ?? ""))
+    // Fail closed: a staff scope that cannot be resolved grants no reach beyond the session's own edition.
+    const staffScope = tenantStaff ? await resolveRecordGateScope(svc as never, { userId: sessionUserId, brokerageId: sessionBrokerageId }) : null
     let frame: import("@/lib/kernel/newsletter/section-types").NewsletterBrandFrame | null = null
-    if (editorial) {
-      const svcForFrame = (await import("@/lib/supabase/service")).createServiceClient()
-      const resolved = await assembly.resolveNewsletterSendFrame(svcForFrame, { brokerage_id: sessionBrokerageId, agent_id: nlRow.agent_id ?? null, created_by: nlRow.created_by ?? null })
-      if (!resolved.ok) return { success: false, error: "Not sent: the sender's brand and business identity could not be resolved for this newsletter. Check the brokerage address and brand settings, then send it again." }
+    let review: ReturnType<typeof planner.scoreEditorialIssue> | null = null
+    if (editorial && audience.ok) {
+      const resolved = await assembly.resolveNewsletterSendFrame(svc, campaignFrame)
+      if (!resolved.ok) return { success: false, error: "Not sent. The sender's brand and business identity could not be confirmed for this newsletter. Check the brokerage address and brand settings, then send it again." }
       frame = resolved.frame
-      const review = planner.scoreEditorialIssue({ sections: (issue.sections ?? []) as never, editorial, stage: "send", tenantId: sessionBrokerageId, frame })
-      if (review.blocked) {
+      review = planner.scoreEditorialIssue({ sections: (issue.sections ?? []) as never, editorial, stage: "send", tenantId: sessionBrokerageId, frame })
+    }
+    const decision = assembly.decideNewsletterSendNow({
+      session: { userId: sessionUserId, agentId: sessionAgentId ?? null, tenantStaff, staffScope: staffScope?.ok ? staffScope.scope : null },
+      audience,
+      review: review ? { blocked: review.blocked, critical: review.critical, holdReason: planner.editorialBlockReason(review) } : null,
+      held: editorial?.held ?? [],
+    })
+    if (!decision.send) {
+      if (decision.hold) {
         const { data: held, error: holdErr } = await supabase.from("newsletter_campaigns")
-          .update({ status: "deferred", approval_status: "pending_review", defer_reason: planner.editorialBlockReason(review) })
+          .update({ status: "deferred", approval_status: "pending_review", defer_reason: decision.reason })
           .eq("id", params.newsletterId).eq("brokerage_id", sessionBrokerageId).select("id")
         if (holdErr || (held ?? []).length !== 1) console.error(`[ai-newsletter] editorial hold not recorded for ${params.newsletterId}: ${holdErr?.message ?? "matched no row"}`)
-        return { success: false, error: `Not sent: the editorial review held this issue (${review.critical.map((c) => c.reason.split(":")[0].replace(/_/g, " ")).join(", ")}). It is back in review.` }
       }
+      return { success: false, error: decision.words, held: decision.hold }
     }
 
     // Kernel: Brand compliance check before send
@@ -621,16 +649,26 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     // sender; this action lets an authenticated agent fire one campaign
     // immediately. Both paths converge on the SAME dispatch + assembly
     // helpers so the De-Conflict + compliance + suppression gates fire once.
-    const { data: subscribers, error: subscribersErr } = await supabase
+    // TOMBSTONE (wave 159, ZN follow-up): `.eq("agent_id", sessionAgentId)` mailed the SESSION agent's list whatever edition it
+    // was handed (a broker's send of a brokerage edition reached nobody; an office broker's send of an agent's edition reached the
+    // broker's own list). SURVIVOR: the edition's audience — its agent's list, or the creating seat's offices (narrowToEditionScope).
+    let subQuery = supabase
       .from("newsletter_subscribers")
       .select("id, contact_id, email, first_name, last_name, status, agent_id, contact:contacts(id, email, first_name, last_name, contact_persona, city, state, zip_code)")
       .eq("brokerage_id", sessionBrokerageId)
-      .eq("agent_id", sessionAgentId)
       .eq("status", "subscribed")
+    if (audience.ok && audience.edition === "agent") subQuery = subQuery.eq("agent_id", audience.agentId)
+    const { data: subscriberRows, error: subscribersErr } = await subQuery
 
-    if (subscribersErr) return { success: false, error: "Not sent: the subscriber list could not be read. Nothing was mailed — try again shortly." }
-    if (!subscribers || subscribers.length === 0) {
-      return { success: false, error: "No active subscribers for this agent" }
+    if (subscribersErr) return { success: false, error: "Not sent. The subscriber list could not be read, and nothing was mailed. Try again shortly." }
+    let subscribers = subscriberRows ?? []
+    if (audience.ok && audience.edition === "brokerage") {
+      const narrowed = await assembly.narrowToEditionScope(svc, sessionBrokerageId, subscribers, audience.scope)
+      if (!narrowed.ok) return { success: false, error: "Not sent. The offices this brokerage edition reaches could not be read, and nothing was mailed. Try again shortly." }
+      subscribers = narrowed.subs
+    }
+    if (subscribers.length === 0) {
+      return { success: false, error: decision.edition === "agent" ? "Not sent. This agent has no subscribed readers yet." : "Not sent. No subscribed readers are in the offices this brokerage edition reaches." }
     }
 
     // newsletter_sections.newsletter_id targets newsletter_campaigns.id, so the
@@ -650,7 +688,7 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     // WAVE 155 (155G2 — 155E carry-in 1): the ONE email QR slot, resolved once for the campaign (THE minter, service door —
     // the tenant is the session's, verified above).
     const nl = newsletter as { id: string; brokerage_id: string; agent_id?: string | null; created_by?: string | null; marketing_campaign_id?: string | null }
-    const nlQr = await planner.resolveNewsletterEmailQr((await import("@/lib/supabase/service")).createServiceClient() as never, { id: nl.id, brokerage_id: sessionBrokerageId, agent_id: nl.agent_id ?? null, created_by: nl.created_by ?? null, marketing_campaign_id: nl.marketing_campaign_id ?? null }, issue.provenance)
+    const nlQr = await planner.resolveNewsletterEmailQr(svc as never, { id: nl.id, brokerage_id: sessionBrokerageId, agent_id: nl.agent_id ?? null, created_by: nl.created_by ?? null, marketing_campaign_id: nl.marketing_campaign_id ?? null }, issue.provenance)
 
     // WAVE 159 (ZN — P10): a refused sections read refuses the send in words, before anyone is mailed.
     try { await resolveSectionsForRecipient({ brokerageId: sessionBrokerageId, newsletterId, recipientPersona: null, recipientLocation: null }) }
@@ -692,7 +730,8 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
 
       const result = await dispatchEmail({
         brokerageId:    sessionBrokerageId,
-        userId:         sessionUserId,
+        // The SENDER is the edition's actor (a users id — the agent's seat for an agent edition), not whoever pressed send.
+        userId:         decision.actorUserId,
         contactId:      subscriber.contact_id ?? undefined,
         systemSource:   "newsletter",
         channelPurpose: "campaign",
@@ -765,6 +804,9 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
       sent,
       suppressed,
       errors,
+      edition: decision.edition,
+      // What readers see in place of a module this issue holds (the agent is told on the send result, in plain words).
+      heldModules: decision.held.map((h) => ({ label: h.label, sentence: h.sentence })),
     }
   } catch (error) {
     console.error("[AI Newsletter] Send error:", error)
