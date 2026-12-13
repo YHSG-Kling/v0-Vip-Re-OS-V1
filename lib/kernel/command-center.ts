@@ -379,8 +379,19 @@ async function resolveScopedEntities(
   }
   if (scope.kind === "team" && scope.teamId) {
     const teams = scope.teamIds?.length ? scope.teamIds : [scope.teamId]
+    // A TEAM'S CONTACTS (wave 159, round Z, lane ZA2 — team transfer): the ONE team contact rule
+    // (lib/auth/lead-visibility.ts teamContactInScope, spelled for a query by teamContactOrFilter) — the contacts of the
+    // team's agents NOW by the precedence rule, and the stamped team_id only for an unassigned contact or one whose agent is
+    // on no team. This read used the stamp alone, so a team lead's queue kept the contacts of an agent who had moved away and
+    // never showed the new agent's. A roster that cannot be read narrows to nothing, like every refusal here.
+    const { resolveTeamSliceContactScope, teamContactOrFilter } = await import("@/lib/auth/lead-visibility")
+    const slice = await resolveTeamSliceContactScope(supabase, { brokerageId, teamIds: teams })
+    if (!slice.ok) {
+      console.error(`[command-center] team roster read refused — showing nothing for this scope: ${slice.reason}`)
+      return { contactIds: [], listingIds: [] }
+    }
     const [cs, ls] = await Promise.all([
-      supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).in("team_id", teams),
+      supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).or(teamContactOrFilter(slice.scope) ?? `id.eq.${NO_MATCH_UUID}`),
       supabase.from("listings").select("id").eq("brokerage_id", brokerageId).in("team_id", teams),
     ])
     return ids(cs, ls)

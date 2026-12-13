@@ -69,6 +69,7 @@ import {
 } from "@/lib/auth/resolve-user-role"
 import { readRoleGrants } from "@/lib/auth/role-grants"
 import { SYSTEM_AI_USER_TYPES } from "@/lib/kernel/tier-role-matrix"
+import { resolveTenantAgentTeams } from "@/lib/kernel/resolve-user-team"
 
 type AnySupabase = SupabaseClient<any, any, any>
 
@@ -409,13 +410,19 @@ export async function resolveLeadVisibilityForSession(supabase: AnySupabase): Pr
  *
  *   · teamIds   — teams.team_lead_id = userId, in the caller's OWN tenant, not deleted.
  *   · allTeamIds — every live team of the tenant (the lead scope's collapse rule reads it).
- *   · agentIds  — BOTH membership sources, because both are live: `agents.team_id` is the
- *                 denormalised one every agent row carries, and `team_members` is the roster
- *                 table with effective dating. A row present in one and not the other is a
- *                 member either way; taking only one would silently drop the rows the team is
- *                 actually working. Plus the team lead's OWN agents row — a record assigned to
- *                 the team lead in person is their team's, and their agents row may carry a
- *                 NULL team_id and be missed by both reads.
+ *   · agentIds  — the agents the ONE precedence rule puts on a led team NOW (lib/kernel/resolve-user-team.ts
+ *                 resolveTenantAgentTeams — lead link > users.team_id > a current team_members row >
+ *                 agents.team_id, the app twin of public.agent_team_id(), m431). Plus the team lead's
+ *                 OWN agents row — a record assigned to the team lead in person is their team's.
+ *   · otherTeamAgentIds — the agents the same rule puts on a team the caller does NOT lead (the lead's own
+ *                 row excepted). A contact of one of them is another team's whatever team_id was stamped on it.
+ *
+ * Wave 159, round Z, lane ZA2 (team transfer — the integrator's two reach defects): agentIds used to be the
+ * UNION of agents.team_id and every active team_members row. A transfer (app/actions/admin/agent-profile.ts,
+ * lib/kernel/users.ts assignUserToTeam) sets users.team_id and agents.team_id and leaves the old roster row
+ * active on purpose (it carries the commission split terms), so the union kept the OLD lead's reach — a stale
+ * membership the agent's current team contradicts. The precedence ignores it, as the transfer writer intends;
+ * a membership nothing outranks still counts.
  *
  * Every read's error is READ (§3): a refused roster read is `{ ok: false }`, never an empty
  * roster — for a widening gate, "empty" would mean "no restriction".
@@ -424,7 +431,7 @@ async function readLedTeamRoster(
   supabase: AnySupabase,
   userId: string,
   brokerageId: string,
-): Promise<{ ok: true; teamIds: string[]; allTeamIds: string[]; agentIds: string[] } | { ok: false; reason: string }> {
+): Promise<{ ok: true; teamIds: string[]; allTeamIds: string[]; agentIds: string[]; otherTeamAgentIds: string[] } | { ok: false; reason: string }> {
   const { data: ledRows, error: ledError } = await supabase
     .from("teams")
     .select("id")
@@ -442,55 +449,37 @@ async function readLedTeamRoster(
   if (allError) return { ok: false, reason: "Could not resolve your brokerage's teams" }
   const allTeamIds = ((allRows ?? []) as Array<{ id: string }>).map((r) => r.id).filter(Boolean)
 
-  if (teamIds.length === 0) return { ok: true, teamIds, allTeamIds, agentIds: [] }
+  if (teamIds.length === 0) return { ok: true, teamIds, allTeamIds, agentIds: [], otherTeamAgentIds: [] }
 
-  const [byAgents, byMembers, ownAgent] = await Promise.all([
-    supabase.from("agents").select("id").eq("brokerage_id", brokerageId).in("team_id", teamIds),
-    supabase.from("team_members").select("agent_id").eq("brokerage_id", brokerageId).in("team_id", teamIds).eq("is_active", true),
-    supabase.from("agents").select("id").eq("brokerage_id", brokerageId).eq("user_id", userId),
-  ])
-  if (byAgents.error || byMembers.error || ownAgent.error) {
-    return { ok: false, reason: "Could not resolve your team roster" }
-  }
-  const agentIds = [
-    ...new Set([
-      ...((byAgents.data ?? []) as Array<{ id: string }>).map((r) => r.id),
-      ...((byMembers.data ?? []) as Array<{ agent_id: string | null }>).map((r) => r.agent_id ?? ""),
-      ...((ownAgent.data ?? []) as Array<{ id: string }>).map((r) => r.id),
-    ]),
-  ].filter(Boolean)
-  return { ok: true, teamIds, allTeamIds, agentIds }
+  const tenant = await resolveTenantAgentTeams(supabase, brokerageId)
+  if (!tenant.ok) return { ok: false, reason: "Could not resolve your team roster" }
+  const split = splitAgentsByTeams(tenant.agents, teamIds, userId)
+  return { ok: true, teamIds, allTeamIds, ...split }
 }
 
 /**
- * The teams an agent is on NOW — by the SAME two membership sources readLedTeamRoster reads (agents.team_id and the active
- * team_members rows), tenant-pinned, so "member of a team" is spelled once in this file.
- *
- * Wave 159, round Z, lane ZA2 (team transfer; ZL's CROSS-LANE 6): the contact gate's TEAM-LEAD branch
- * (lib/auth/contact-access.ts assertCanActOnContact) judges an ASSIGNED contact by the team its agent works on NOW, not by the
- * team_id stamped on the contact at conversion. An agent on some team that the lead does not lead is another team's; only an
- * agent on NO team hands the decision back to the stamp. A refused read is `{ ok: false }` — never "on no team", which would
- * quietly hand the decision back to the stale stamp (§3, fail closed).
+ * PURE. Split a tenant's agents (each already put on ONE team by the precedence rule) against a set of teams: on one of
+ * them — or the caller's own agents row when `ownUserId` names it — versus on some OTHER team. An agent on no team is in
+ * neither list (a contact of theirs is judged by its stamped team). The two lists never share an id.
  */
-export async function readAgentCurrentTeams(
-  supabase: AnySupabase,
-  brokerageId: string,
-  agentId: string,
-): Promise<{ ok: true; teamIds: string[] } | { ok: false; reason: string }> {
-  if (!brokerageId || !agentId) return { ok: false, reason: "No tenant or agent to read" }
-  const [byAgent, byMembers] = await Promise.all([
-    supabase.from("agents").select("team_id").eq("brokerage_id", brokerageId).eq("id", agentId).maybeSingle(),
-    supabase.from("team_members").select("team_id").eq("brokerage_id", brokerageId).eq("agent_id", agentId).eq("is_active", true),
-  ])
-  if (byAgent.error || byMembers.error) return { ok: false, reason: "Could not resolve the agent's current team" }
-  const teamIds = [
-    ...new Set([
-      ((byAgent.data ?? null) as { team_id?: string | null } | null)?.team_id ?? "",
-      ...((byMembers.data ?? []) as Array<{ team_id: string | null }>).map((r) => r.team_id ?? ""),
-    ]),
-  ].filter(Boolean)
-  return { ok: true, teamIds }
+function splitAgentsByTeams(
+  agents: ReadonlyArray<{ agentId: string; userId: string | null; teamId: string | null }>,
+  teamIds: readonly string[],
+  ownUserId: string | null,
+): { agentIds: string[]; otherTeamAgentIds: string[] } {
+  const led = new Set(teamIds)
+  const agentIds = new Set<string>()
+  for (const a of agents) if ((ownUserId && a.userId === ownUserId) || (a.teamId && led.has(a.teamId))) agentIds.add(a.agentId)
+  const otherTeamAgentIds = agents.filter((a) => !!a.teamId && !led.has(a.teamId) && !agentIds.has(a.agentId)).map((a) => a.agentId)
+  return { agentIds: [...agentIds], otherTeamAgentIds: [...new Set(otherTeamAgentIds)] }
 }
+
+// TOMBSTONE (wave 159, round Z, lane ZA2 — the integrator's follow-up): readAgentCurrentTeams (added by ZA2 for the gate's
+// per-contact "which teams is this agent on" read; the union of agents.team_id and the active team_members rows) is DELETED.
+// Survivor: the roster above — readLedTeamRoster on lib/kernel/resolve-user-team.ts resolveTenantAgentTeams — carries
+// otherTeamAgentIds into the team contact scope, and teamContactInScope (the foot of this file) is the one rule the gate
+// (lib/auth/contact-access.ts), the list and the search apply. Its union kept a stale roster row's team, which the precedence
+// rule does not.
 
 async function resolveTeamLeadScope(
   supabase: AnySupabase,
@@ -720,17 +709,33 @@ export async function leadDeskRecipientUserIds(
 //     Resolved by resolveTenantPrincipalTeamLead (lib/auth/resolve-user-role.ts), the app-side
 //     twin of that function — NOT the lead scope's "leads every team" collapse, which is wider
 //     (a brokerage-tier tenant with one team) and is a lead-desk ruling, not a contact one.
-//   · otherwise the led teams' rows: contacts whose team_id is a led team, or whose agent_id is
-//     an agent of a led team (agents.team_id OR active team_members) or the lead's own agents row.
+//   · otherwise the led teams' rows, by teamContactInScope (below) — THE ONE RULE, which the gate
+//     (lib/auth/contact-access.ts assertCanActOnContact), the list (app/actions/contacts.ts
+//     getContacts) and the search (lib/search/scoped-record-search.ts, through teamContactOrFilter)
+//     all apply: an ASSIGNED contact is the team's when its agent is on a led team NOW (the
+//     precedence rule — readLedTeamRoster) or is the lead's own agents row; the team_id stamped on
+//     the contact decides only an UNASSIGNED contact, or one whose agent is on no team at all.
 //   · a seat that leads no team is `none` — the policy admits nothing extra, whatever the
 //     user_type says (CLAUDE.md §4: the anchor is teams.team_lead_id, not the seat).
+//
+// Wave 159, round Z, lane ZA2 (team transfer): the stamp used to admit on its own, in the list and
+// the search as in the gate, so after a move the OLD team's lead kept every contact the agent had
+// been stamped with. The database twin moves with it — supabase/migrations/m1465 (OWNER SQL, NOT
+// APPLIED) rewrites m963's predicate onto public.agent_team_id(); until it is applied, a session
+// read that leans on row security alone still follows m963.
 //
 // FAIL CLOSED: a refused read is `{ ok: false }` and the caller refuses the surface.
 // ═════════════════════════════════════════════════════════════════════════════
 
 export type TeamContactScope =
   | { kind: "brokerage"; brokerageId: string; via: "tenant_principal" }
-  | { kind: "team"; brokerageId: string; teamIds: string[]; agentIds: string[] }
+  | {
+      kind: "team"; brokerageId: string; teamIds: string[]
+      /** agents.id on a led team NOW (precedence rule) + the lead's own agents row. */
+      agentIds: string[]
+      /** agents.id on some OTHER team NOW — their contacts are that team's, whatever team_id was stamped. Never shares an id with agentIds. */
+      otherTeamAgentIds: string[]
+    }
   | { kind: "none"; brokerageId: string }
 
 export async function resolveTeamLeadContactScope(
@@ -752,20 +757,62 @@ export async function resolveTeamLeadContactScope(
   const roster = await readLedTeamRoster(supabase, userId, brokerageId)
   if (!roster.ok) return { ok: false, reason: roster.reason }
   if (roster.teamIds.length === 0) return { ok: true, scope: { kind: "none", brokerageId } }
-  return { ok: true, scope: { kind: "team", brokerageId, teamIds: roster.teamIds, agentIds: roster.agentIds } }
+  return { ok: true, scope: { kind: "team", brokerageId, teamIds: roster.teamIds, agentIds: roster.agentIds, otherTeamAgentIds: roster.otherTeamAgentIds } }
+}
+
+/**
+ * The contact scope of a team SLICE that is not the caller's own lead — the Command Center's team view
+ * (lib/kernel/command-center.ts, an egress scope of kind `team`). The same rule and the same roster as the
+ * team lead's scope, without the lead's own agents row: the teams' agents NOW by the precedence rule, and the
+ * stamp only for an unassigned contact or one whose agent is on no team. Fail closed like the rest.
+ */
+export async function resolveTeamSliceContactScope(
+  supabase: AnySupabase,
+  slice: { brokerageId: string; teamIds: string[] },
+): Promise<{ ok: true; scope: TeamContactScope } | { ok: false; reason: string }> {
+  const brokerageId = String(slice.brokerageId ?? "")
+  const teamIds = [...new Set((slice.teamIds ?? []).filter(Boolean))]
+  if (!brokerageId) return { ok: false, reason: "No tenant to read" }
+  if (teamIds.length === 0) return { ok: true, scope: { kind: "none", brokerageId } }
+  const tenant = await resolveTenantAgentTeams(supabase, brokerageId)
+  if (!tenant.ok) return { ok: false, reason: "Could not resolve the team roster" }
+  return { ok: true, scope: { kind: "team", brokerageId, teamIds, ...splitAgentsByTeams(tenant.agents, teamIds, null) } }
+}
+
+/**
+ * PURE. THE ONE RULE — is this contact inside the team contact scope? The gate asks it of one row; teamContactOrFilter
+ * below is the same rule spelled for a query, and test:wave159-za2 evaluates both over the same rows.
+ *   · brokerage → yes; none → no.
+ *   · its agent on a led team NOW (or the lead's own agents row) → yes.
+ *   · its agent on some OTHER team NOW → no, whatever team_id the contact was stamped with.
+ *   · otherwise (unassigned, or its agent is on no team) → its stamped team_id is a led team.
+ */
+export function teamContactInScope(scope: TeamContactScope, row: { agentId?: string | null; teamId?: string | null }): boolean {
+  if (scope.kind === "brokerage") return true
+  if (scope.kind === "none") return false
+  if (row.agentId && scope.agentIds.includes(row.agentId)) return true
+  if (row.agentId && scope.otherTeamAgentIds.includes(row.agentId)) return false
+  return !!row.teamId && scope.teamIds.includes(row.teamId)
 }
 
 /**
  * PURE. The PostgREST `or=(…)` filter a team contact scope becomes on a CONTACT-bearing table
  * (team_id + agent_id columns): null for a brokerage scope (no narrowing beyond the tenant), an
- * impossible filter for `none` (no rows — never "no filter"), otherwise the led teams and their
- * agents. One applicator, so a surface cannot spell the scope a second way.
+ * impossible filter for `none` (no rows — never "no filter"), otherwise teamContactInScope's rule:
+ * `agent_id ∈ agentIds` OR (`team_id ∈ teamIds` AND (`agent_id IS NULL` OR `agent_id ∉ otherTeamAgentIds`)).
+ * The `is.null` arm is spelled out because SQL's `NULL NOT IN (…)` is not true. One applicator, so a
+ * surface cannot spell the scope a second way.
  */
 export function teamContactOrFilter(scope: TeamContactScope): string | null {
   if (scope.kind === "brokerage") return null
   if (scope.kind === "none") return `id.eq.${NIL_UUID}`
   const parts: string[] = []
-  if (scope.teamIds.length > 0) parts.push(`team_id.in.(${scope.teamIds.join(",")})`)
   if (scope.agentIds.length > 0) parts.push(`agent_id.in.(${scope.agentIds.join(",")})`)
+  if (scope.teamIds.length > 0) {
+    const stamped = `team_id.in.(${scope.teamIds.join(",")})`
+    parts.push(scope.otherTeamAgentIds.length > 0
+      ? `and(${stamped},or(agent_id.is.null,agent_id.not.in.(${scope.otherTeamAgentIds.join(",")})))`
+      : stamped)
+  }
   return parts.length > 0 ? parts.join(",") : `id.eq.${NIL_UUID}`
 }

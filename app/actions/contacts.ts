@@ -89,6 +89,26 @@ import {
   archiveContactRecord,
 } from "@/lib/kernel/crm"
 import { getContact as getContactEnriched } from "@/lib/services/contact-management.service"
+import { TEAM_LEAD_USER_TYPES } from "@/lib/auth/contact-access"
+import { resolveTeamLeadContactScope, teamContactInScope, teamContactOrFilter, type TeamContactScope } from "@/lib/auth/lead-visibility"
+
+// ─── The team lead's reach (wave 159, round Z, lane ZA2) ─────────────────────
+// A team-lead seat reads this list and the detail below through the session client, so until now its reach was row security
+// alone — m963, whose predicate admits a contact on the team_id stamped at conversion. After an agent moved teams the OLD
+// lead still listed and searched every contact that agent had been stamped with, while the gate (lib/auth/contact-access.ts)
+// refused them. Now the same seats are judged by the same scope as the gate (resolveTeamLeadContactScope, read with the
+// SESSION ids) and the same rule (teamContactInScope; teamContactOrFilter is its query spelling), ANDed onto the query, so
+// list, search, detail and gate agree whether or not the owner has applied m1465 (the RLS twin). A roster that cannot be read
+// refuses the read in words (fail closed). Module-private: not an endpoint.
+async function teamLeadContactReach(ctx: { userId: string; brokerageId: string; userType: string | null | undefined }): Promise<
+  { applies: false } | { applies: true; ok: false; error: string } | { applies: true; ok: true; scope: TeamContactScope }
+> {
+  if (!ctx.userType || !TEAM_LEAD_USER_TYPES.has(ctx.userType)) return { applies: false }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const res = await resolveTeamLeadContactScope(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId })
+  if (!res.ok) return { applies: true, ok: false, error: "Your team could not be read — your contacts are held until it can." }
+  return { applies: true, ok: true, scope: res.scope }
+}
 
 // ─── getContacts ──────────────────────────────────────────────────────────────
 
@@ -100,7 +120,7 @@ export async function getContacts(params?: {
   search?: string
 }) {
   try {
-    const { agentId, brokerageId, userType } = await getAgentContext()
+    const { agentId, brokerageId, userType, userId } = await getAgentContext()
     const supabase = await createClient()
 
     // ABSORBED (wave 16) from the retired /api/dashboard/data `contacts` branch:
@@ -132,6 +152,14 @@ export async function getContacts(params?: {
     // Agents only see their own contacts — contacts.agent_id → agents.id
     if (userType === "agent" && agentId) {
       query = query.eq("agent_id", agentId)
+    }
+
+    // A team lead sees the contacts of the teams they lead NOW — the gate's scope and rule (teamLeadContactReach above).
+    const team = await teamLeadContactReach({ userId, brokerageId, userType })
+    if (team.applies && !team.ok) return { success: false, error: team.error, contacts: [] as any[] }
+    if (team.applies && team.ok) {
+      const reach = teamContactOrFilter(team.scope)
+      if (reach) query = query.or(reach)
     }
 
     if (params?.status) {
@@ -170,7 +198,7 @@ export async function getContacts(params?: {
 
 export async function getContactById(contactId: string) {
   try {
-    const { agentId, brokerageId, userType } = await getAgentContext()
+    const { agentId, brokerageId, userType, userId } = await getAgentContext()
     const supabase = await createClient()
 
     if (!brokerageId) {
@@ -195,6 +223,13 @@ export async function getContactById(contactId: string) {
     }
     if (!data) {
       return { success: false, error: "Contact not found", contact: null }
+    }
+
+    // A team lead opens only a contact of the teams they lead NOW — the gate's scope and rule (teamLeadContactReach above).
+    const team = await teamLeadContactReach({ userId, brokerageId, userType })
+    if (team.applies && !team.ok) return { success: false, error: team.error, contact: null }
+    if (team.applies && team.ok && !teamContactInScope(team.scope, { agentId: data.agent_id ?? null, teamId: data.team_id ?? null })) {
+      return { success: false, error: "This contact is worked by another team.", contact: null }
     }
 
     // Tenant already verified above (brokerage_id + agent scoping when the

@@ -17,6 +17,13 @@
  *        counts each plane correctly.
  *   TEAM team transfer — after an agent moves teams, the OLD team's lead loses reach to the agent's contacts and the NEW lead has it
  *        (lib/auth/contact-access.ts assertCanActOnContact, team-lead branch).
+ *   TEAM-LIST (round Z resume, the integrator's item 1) — the list (app/actions/contacts.ts getContacts), the detail
+ *        (getContactById), the search (lib/search/scoped-record-search.ts) and the team queue (lib/kernel/command-center.ts
+ *        loadCommandCenter) follow the gate's ONE rule (lib/auth/lead-visibility.ts teamContactInScope / teamContactOrFilter).
+ *   STALE (item 2) — an ACTIVE roster row left on the old team keeps no reach once the agent's own record says the new team (the
+ *        precedence rule); the roster row itself is not touched. Driven at the gate, list, detail, search and the property-alert
+ *        shortage task (lib/property-alerts/inventory-friction.ts), each beside a genuine membership that still counts.
+ *   EQUIVALENCE — the query spelling admits exactly the rows the rule admits, over a grid; CENSUS of the team-lead contact doors.
  *
  * Loaded from W159ZA2_ROOT (default: this tree) so the same file run against the base tree shows each NEGATIVE red there.
  * SIMULATED: no live database, no row security, no CHECK / FK, no provider, no model, no send. Every id is fixed; no check judges
@@ -33,7 +40,7 @@
  * Red at base:  W159ZA2_ROOT=<base tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx --conditions=react-server scripts/wave159-za2-guard.ts
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync } from "node:fs"
+import { readFileSync, existsSync, statSync, readdirSync } from "node:fs"
 import { pathToFileURL, fileURLToPath } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
@@ -237,6 +244,51 @@ function byPlane(rows: Row[]): Record<string, Record<string, number>> {
     t[g.plane][verb] = (t[g.plane][verb] ?? 0) + 1
   }
   return t
+}
+
+// ── the team transfer fixtures ───────────────────────────────────────────────────────────────────────────────────────────────
+const TM_STALE = id("7", 1), TM_REAL = id("7", 2), SESS_A1 = id("6", 1)
+/** THE MOVE as both transfer writers make it (app/actions/admin/agent-profile.ts, lib/kernel/users.ts assignUserToTeam): the
+ *  agent's user record and agents row now say team 2; team_members is left alone (it carries commission split terms). */
+const movedPrep = (t: Record<string, Row[]>) => {
+  const a = t.agents.find((x) => x.id === AGA1); if (a) a.team_id = TA2
+  const u = t.users.find((x) => x.id === U_AGA1); if (u) { u.team_id = TA2; u.location_id = LA2 }
+}
+/** The move PLUS the old team's roster row still ACTIVE — what the transfer writers leave behind. */
+const stalePrep = (t: Record<string, Row[]>) => {
+  movedPrep(t)
+  t.team_members.push({ id: TM_STALE, brokerage_id: BA, agent_id: AGA1, team_id: TA1, is_active: true, effective_from: "2025-06-01", effective_to: null, split_percent: 70 })
+}
+/** A GENUINE membership: an agent recorded on a team ONLY by an active roster row (no user record team, no agents.team_id). */
+const memberPrep = (t: Record<string, Row[]>) => {
+  t.team_members.push({ id: TM_REAL, brokerage_id: BA, agent_id: AGA3, team_id: TA2, is_active: true, effective_from: "2025-06-01", effective_to: null, split_percent: 80 })
+}
+
+/** The property-alert shortage task's world (wave 156-i's §M fixture, on this guard's tenant and teams, a FIXED clock): team 1's
+ *  lead opens the task; three agents' consented owners live in the shortage area — Morgan's agent MOVED to team 2 with the old
+ *  roster row left active, Jordan's agent moved INTO team 1 (user record + agents row, no roster row), Riley's agent is a
+ *  genuine roster-only member of team 1. */
+const NOW_INV = new Date("2026-06-15T12:00:00.000Z")
+const invAgo = (d: number) => new Date(NOW_INV.getTime() - d * 86_400_000).toISOString()
+const AL1 = id("5", 1), C_BUYER = id("5", 2), O_MORGAN = id("5", 3), O_JORDAN = id("5", 4), O_RILEY = id("5", 5)
+function frictionWorld(): MemClient {
+  const owner = (cid: string, agentId: string, first: string): Row => ({ id: cid, brokerage_id: BA, agent_id: agentId, first_name: first, last_name: "Owner", zip_code: "78701", city: "Austin", beds: 3,
+    home_owner_status: "owner", deleted_at: null, email_opt_out: false, email_unsubscribed: false })
+  const grant = (contactId: string): Row => ({ id: `g-${contactId}`, brokerage_id: BA, contact_id: contactId, consented: true, channels: ["email"], purposes: ["real_estate_services"], consent_type: "email", created_at: invAgo(30) })
+  return memSupabase({
+    property_alerts: [{ id: AL1, brokerage_id: BA, contact_id: C_BUYER, alert_name: "3 bed under 400k", cities: ["Austin"], zip_codes: ["78701"], min_price: null, max_price: 400_000, bedrooms_min: 3, bathrooms_min: 2, is_active: true, created_at: invAgo(30) }],
+    property_alert_delivery_log: Array.from({ length: 5 }, (_, i) => ({ alert_id: AL1, brokerage_id: BA, properties_checked: 42, properties_matched: 0, error_message: null, created_at: invAgo(i * 2 + 1) })),
+    property_alert_results: [], agent_action_ledger: [], tasks: [],
+    teams: [{ id: TA1, brokerage_id: BA, location_id: LA1, team_lead_id: U_LEADA1, deleted_at: null, created_at: "2025-01-01T00:00:00.000Z" }, { id: TA2, brokerage_id: BA, location_id: LA2, team_lead_id: U_LEADA2, deleted_at: null, created_at: "2025-02-01T00:00:00.000Z" }],
+    users: [usr(U_LEADA1, BA, "team_lead"), usr(U_LEADA2, BA, "team_lead"), usr(U_AGA1, BA, "agent", LA2, TA2), usr(U_AGA2, BA, "agent", LA1, TA1), usr(U_AGA3, BA, "agent", LA1)],
+    agents: [ag(AGA_L1, U_LEADA1, BA, TA1, LA1), ag(AGA_L2, U_LEADA2, BA, TA2, LA2), ag(AGA1, U_AGA1, BA, TA2, LA2), ag(AGA2, U_AGA2, BA, TA1, LA1), ag(AGA3, U_AGA3, BA, null, LA1)],
+    team_members: [
+      { id: TM_STALE, brokerage_id: BA, agent_id: AGA1, team_id: TA1, is_active: true, effective_from: "2025-06-01", effective_to: null, split_percent: 70 },
+      { id: TM_REAL, brokerage_id: BA, agent_id: AGA3, team_id: TA1, is_active: true, effective_from: "2025-06-01", effective_to: null, split_percent: 80 },
+    ],
+    contacts: [{ id: C_BUYER, brokerage_id: BA, agent_id: AGA_L1, first_name: "Sam", last_name: "Buyer", deleted_at: null }, owner(O_MORGAN, AGA1, "Morgan"), owner(O_JORDAN, AGA2, "Jordan"), owner(O_RILEY, AGA3, "Riley")],
+    contact_consent_events: [grant(O_MORGAN), grant(O_JORDAN), grant(O_RILEY)],
+  }, { unique: { agent_action_ledger: [["idempotency_key"]] } })
 }
 
 async function main() {
@@ -499,24 +551,151 @@ async function main() {
   section("TEAM · after an agent moves teams the OLD team's lead loses reach to the agent's contacts; the NEW lead has it")
   {
     const read = (cid: string) => () => CACC.assertCanActOnContact(cid, { intent: "read" })
-    const moved = (t: Record<string, Row[]>) => { const a = t.agents.find((x) => x.id === AGA1); if (a) a.team_id = TA2; const u = t.users.find((x) => x.id === U_AGA1); if (u) { u.team_id = TA2; u.location_id = LA2 } }
     const before = await drive(U_LEADA1, read(C_A1))
     check("TEAM POSITIVE CONTROL before the move, team 1's lead reaches the contact of their team's agent (basis team)", before.r?.ok === true && before.r?.basis === "team", before.r)
-    const oldLead = await drive(U_LEADA1, read(C_A1), { prep: moved })
+    const oldLead = await drive(U_LEADA1, read(C_A1), { prep: movedPrep })
     check("TEAM NEGATIVE after the agent moves to team 2, team 1's lead is REFUSED that agent's contact — the team stamped on the contact at conversion is history, not reach",
       oldLead.r?.ok !== true && /another team/.test(errOf(oldLead.r)), oldLead.r)
-    const newLead = await drive(U_LEADA2, read(C_A1), { prep: moved })
+    const newLead = await drive(U_LEADA2, read(C_A1), { prep: movedPrep })
     check("TEAM POSITIVE the new team's lead reaches it (basis team)", newLead.r?.ok === true && newLead.r?.basis === "team", newLead.r)
-    const un = await drive(U_LEADA1, read(C_UN), { prep: moved })
-    const unOther = await drive(U_LEADA2, read(C_UN), { prep: moved })
-    const teamless = await drive(U_LEADA1, read(C_NOTEAM), { prep: moved })
+    const un = await drive(U_LEADA1, read(C_UN), { prep: movedPrep })
+    const unOther = await drive(U_LEADA2, read(C_UN), { prep: movedPrep })
+    const teamless = await drive(U_LEADA1, read(C_NOTEAM), { prep: movedPrep })
     check("TEAM POSITIVE CONTROL the stamp still decides an UNASSIGNED contact (team 1's lead yes, team 2's lead no) and an assigned one whose agent is on NO team",
       un.r?.ok === true && unOther.r?.ok !== true && teamless.r?.ok === true, { un: un.r, unOther: unOther.r, teamless: teamless.r })
-    const held = await drive(U_LEADA1, read(C_A1), { prep: moved, refuse: (table, method, args) => table === "team_members" && method === "eq" && args[0] === "agent_id" })
-    check("TEAM FAIL CLOSED the agent's current team cannot be read → the old lead is refused in words (never handed back to the stale stamp)",
+    // Re-anchored (round Z resume): the agent's current team now comes from the one tenant roster read (resolveTenantAgentTeams),
+    // which reads team_members for the whole tenant — so the refusal is put on that table's read, whatever its filters.
+    const held = await drive(U_LEADA1, read(C_A1), { prep: movedPrep, refuse: (table) => table === "team_members" })
+    check("TEAM FAIL CLOSED the team roster cannot be read → the old lead is refused in words (never handed back to the stale stamp)",
       held.r?.ok !== true && /could not be read/.test(errOf(held.r)), held.r)
-    const foreign = await drive(U_LEADA1, read(C_B1), { prep: moved })
+    const foreign = await drive(U_LEADA1, read(C_B1), { prep: movedPrep })
     check("TEAM NEGATIVE CONTROL another tenant's contact is refused to any lead", foreign.r?.ok !== true, foreign.r)
+  }
+
+  // ═══ TEAM · list / search / detail / queue (the integrator's item 1) ════════════════════════════════════════════════════════
+  const SRS = await load("lib/search/scoped-record-search.ts")
+  const CON = await load("app/actions/contacts.ts")
+  const CCK = await load("lib/kernel/command-center.ts")
+  const INV = await load("lib/property-alerts/inventory-friction.ts")
+  const TSC = await load("lib/kernel/tenant-scope.ts")
+  const LV = await load("lib/auth/lead-visibility.ts")
+  const gate = (cid: string) => () => CACC.assertCanActOnContact(cid, { intent: "read" })
+  const search = (seat: string) => () => SRS.searchScopedRecords(G.__ZA2.base(), { userId: seat, brokerageId: BA, userType: "team_lead", platformRole: null }, "example")
+  const list = () => CON.getContacts({ search: "example" })
+  const detail = (cid: string) => () => CON.getContactById(cid)
+  const queue = (teamId: string) => () => CCK.loadCommandCenter({ scope: { kind: "team", brokerageId: BA, locationId: null, teamId, agentUserId: null, seesAllLocations: false, teamIds: [teamId] }, limit: 20 })
+  const withSession = (prep?: (t: Record<string, Row[]>) => void) => (t: Record<string, Row[]>) => {
+    prep?.(t)
+    t.managed_agent_sessions = [{ id: SESS_A1, brokerage_id: BA, entity_type: "contact", entity_id: C_A1, status: "active", created_at: V0, last_event_at: V0, ended_at: null, last_agent_message: null, managed_agent_id: null }]
+  }
+  /** The contact ids a list / search answer carries (search hits and list rows both carry `id`). */
+  const ids = (r: any): string[] => (Array.isArray(r?.contacts) ? r.contacts : []).map((h: Row) => String(h.id)).sort()
+  const sessions = (r: any): string[] => (Array.isArray(r?.sessions) ? r.sessions : []).map((s: Row) => String(s.id))
+  const answered = (r: any) => r?.ok === true || r?.success === true
+  section("TEAM-LIST · after the move the OLD lead's list, search, detail and team queue drop the agent's contact; the NEW lead's show it — the gate's rule")
+  {
+    check("[load] the list, detail, search and queue doors load from ROOT",
+      typeof SRS.searchScopedRecords === "function" && typeof CON.getContacts === "function" && typeof CON.getContactById === "function" && typeof CCK.loadCommandCenter === "function")
+    const sB = await drive(U_LEADA1, search(U_LEADA1)), lB = await drive(U_LEADA1, list), qB = await drive(U_LEADA1, queue(TA1), { prep: withSession() })
+    check("TEAM-LIST POSITIVE CONTROL before the move, team 1's lead finds the agent's contact in search and in the list, and team 1's queue shows the session on it",
+      ids(sB.r).includes(C_A1) && ids(lB.r).includes(C_A1) && sessions(qB.r).includes(SESS_A1), { search: ids(sB.r), list: ids(lB.r), queue: sessions(qB.r) })
+    const sOld = await drive(U_LEADA1, search(U_LEADA1), { prep: movedPrep })
+    check("TEAM-LIST NEGATIVE after the agent moves to team 2, team 1's lead's SEARCH returns no row for that agent's contact — and still returns the team's unassigned contact and the teamless agent's (it is narrowed, not emptied)",
+      answered(sOld.r) && !ids(sOld.r).includes(C_A1) && ids(sOld.r).includes(C_UN) && ids(sOld.r).includes(C_NOTEAM), sOld.r)
+    const lOld = await drive(U_LEADA1, list, { prep: movedPrep })
+    check("TEAM-LIST NEGATIVE after the move, team 1's lead's CONTACT LIST returns no row for that agent's contact — and still lists the unassigned and teamless-agent contacts (at base this list leaned on row security alone: m963 admits on the stamp)",
+      answered(lOld.r) && !ids(lOld.r).includes(C_A1) && ids(lOld.r).includes(C_UN) && ids(lOld.r).includes(C_NOTEAM), lOld.r)
+    const dOld = await drive(U_LEADA1, detail(C_A1), { prep: movedPrep })
+    check("TEAM-LIST NEGATIVE after the move, team 1's lead OPENING that contact by id is refused in words",
+      dOld.r?.success === false && dOld.r?.contact == null && /another team/.test(errOf(dOld.r)) && ENGLISH(errOf(dOld.r)), dOld.r)
+    const qOld = await drive(U_LEADA1, queue(TA1), { prep: withSession(movedPrep) })
+    check("TEAM-LIST NEGATIVE after the move, team 1's command-center queue no longer shows the session on that agent's contact", Array.isArray(qOld.r?.sessions) && !sessions(qOld.r).includes(SESS_A1), qOld.r?.sessions ?? qOld.r)
+    const sNew = await drive(U_LEADA2, search(U_LEADA2), { prep: movedPrep }), lNew = await drive(U_LEADA2, list, { prep: movedPrep })
+    const dNew = await drive(U_LEADA2, detail(C_A1), { prep: movedPrep }), qNew = await drive(U_LEADA2, queue(TA2), { prep: withSession(movedPrep) })
+    check("TEAM-LIST POSITIVE team 2's lead finds the contact in search and in the list, opens it by id, and team 2's queue shows the session on it",
+      ids(sNew.r).includes(C_A1) && ids(lNew.r).includes(C_A1) && dNew.r?.success === true && dNew.r?.contact?.id === C_A1 && sessions(qNew.r).includes(SESS_A1),
+      { search: ids(sNew.r), list: ids(lNew.r), detail: dNew.r?.success ?? dNew.r, queue: sessions(qNew.r) })
+    check("TEAM-LIST NEGATIVE CONTROL team 2's lead's search and list do NOT carry team 1's unassigned contact or another tenant's (the new lead is narrowed too)",
+      answered(sNew.r) && answered(lNew.r) && !ids(sNew.r).includes(C_UN) && !ids(lNew.r).includes(C_UN) && !ids(sNew.r).includes(C_B1) && !ids(lNew.r).includes(C_B1), { search: ids(sNew.r), list: ids(lNew.r) })
+    const lHeld = await drive(U_LEADA1, list, { prep: movedPrep, refuse: (table) => table === "team_members" })
+    const sHeld = await drive(U_LEADA1, search(U_LEADA1), { prep: movedPrep, refuse: (table) => table === "team_members" })
+    check("TEAM-LIST FAIL CLOSED the team roster cannot be read → the list is refused in words with no rows, and the search is refused (never the whole tenant, never the stale stamp)",
+      lHeld.r?.success === false && ids(lHeld.r).length === 0 && /could not be read/.test(errOf(lHeld.r)) && sHeld.r?.ok === false && /could not confirm your team/.test(errOf(sHeld.r)), { list: lHeld.r, search: sHeld.r })
+    const agentList = await drive(U_AGA1, list, { prep: movedPrep })
+    check("TEAM-LIST POSITIVE CONTROL the moved agent's own list is untouched by the team-lead rule — their own contact, and only it, as before the move", agentList.r?.success === true && JSON.stringify(ids(agentList.r)) === JSON.stringify([C_A1]), agentList.r)
+  }
+
+  // ═══ STALE MEMBERSHIP (the integrator's item 2) ═════════════════════════════════════════════════════════════════════════════
+  section("STALE · an ACTIVE roster row left on the old team keeps no reach once the agent's own record says the new team (the precedence rule); the row itself is untouched")
+  {
+    const gOld = await drive(U_LEADA1, gate(C_A1), { prep: stalePrep })
+    check("STALE NEGATIVE the move plus the old team's roster row still ACTIVE: team 1's lead is REFUSED the agent's contact at the gate (users.team_id outranks the roster — public.resolve_team_id's order)",
+      gOld.r?.ok !== true && /another team/.test(errOf(gOld.r)), gOld.r)
+    const sOld = await drive(U_LEADA1, search(U_LEADA1), { prep: stalePrep }), lOld = await drive(U_LEADA1, list, { prep: stalePrep }), dOld = await drive(U_LEADA1, detail(C_A1), { prep: stalePrep })
+    check("STALE NEGATIVE … and team 1's lead's search and list return no row for it, and opening it by id is refused",
+      answered(sOld.r) && !ids(sOld.r).includes(C_A1) && answered(lOld.r) && !ids(lOld.r).includes(C_A1) && dOld.r?.success === false, { search: ids(sOld.r), list: ids(lOld.r), detail: dOld.r })
+    const gNew = await drive(U_LEADA2, gate(C_A1), { prep: stalePrep }), sNew = await drive(U_LEADA2, search(U_LEADA2), { prep: stalePrep }), lNew = await drive(U_LEADA2, list, { prep: stalePrep })
+    check("STALE POSITIVE team 2's lead reaches it at the gate (basis team), finds it in search and in the list",
+      gNew.r?.ok === true && gNew.r?.basis === "team" && ids(sNew.r).includes(C_A1) && ids(lNew.r).includes(C_A1), { gate: gNew.r, search: ids(sNew.r), list: ids(lNew.r) })
+    const row = T("team_members").find((r) => r.id === TM_STALE)
+    check("STALE the roster row (the commission split terms) is left exactly as it was — no door wrote team_members", wrote(gOld, "team_members") + wrote(sOld, "team_members") + wrote(lOld, "team_members") + wrote(lNew, "team_members") === 0
+      && row?.is_active === true && row?.team_id === TA1 && row?.split_percent === 70, row)
+    const mOther = await drive(U_LEADA2, gate(C_NOTEAM), { prep: memberPrep }), mOtherS = await drive(U_LEADA2, search(U_LEADA2), { prep: memberPrep })
+    const mOld = await drive(U_LEADA1, gate(C_NOTEAM), { prep: memberPrep }), mOldS = await drive(U_LEADA1, search(U_LEADA1), { prep: memberPrep })
+    check("STALE POSITIVE CONTROL a GENUINE roster-only membership still counts: the agent with no team on their own record, active on team 2's roster → team 2's lead reaches their contact at the gate and in search",
+      mOther.r?.ok === true && mOther.r?.basis === "team" && ids(mOtherS.r).includes(C_NOTEAM), { gate2: mOther.r, search2: ids(mOtherS.r) })
+    check("STALE NEGATIVE … and team 1's lead, whose team is only STAMPED on that contact, is refused it at the gate and does not find it in search (the stamp yields to the agent's team now)",
+      mOld.r?.ok !== true && answered(mOldS.r) && !ids(mOldS.r).includes(C_NOTEAM), { gate1: mOld.r, search1: ids(mOldS.r) })
+    const task = async () => {
+      await INV.detectInventoryFriction(G.__ZA2.mem, TSC.tenantScope(BA, "wave159-za2 guard"), { now: NOW_INV })
+      return String(((G.__ZA2.mem as MemClient).tables.tasks ?? [])[0]?.description ?? "")
+    }
+    const inv = await drive(null, task, { world: frictionWorld })
+    const desc = String(inv.r ?? "")
+    check("STALE NEGATIVE the property-alert shortage task team 1's lead opens does NOT name the moved agent's owner (Morgan — the old roster row is still active)",
+      desc.length > 0 && !/Morgan/.test(desc), desc.slice(-400) || inv.r)
+    check("STALE POSITIVE … and DOES name the owner of the agent moved INTO team 1 by their own record (Jordan — no roster row), beside the genuine roster member's (Riley, the positive control)",
+      /Jordan Owner/.test(desc) && /Riley Owner/.test(desc) && /\b2 of your contacts/.test(desc), desc.slice(-400) || inv.r)
+    check("STALE the shortage task sends nothing", quietSends(inv) && /Nothing has been sent/.test(desc), inv.calls)
+  }
+
+  // ═══ EQUIVALENCE · the rule and its query spelling ══════════════════════════════════════════════════════════════════════════
+  section("EQUIVALENCE · teamContactOrFilter (the query spelling) admits exactly the rows teamContactInScope (the rule) admits")
+  {
+    const has = typeof LV.teamContactInScope === "function" && typeof LV.teamContactOrFilter === "function"
+    check("[load] the ONE team contact rule and its query spelling are exported from lib/auth/lead-visibility.ts", has)
+    const A_IN = id("f", 1), A_OUT = id("f", 2), A_NONE = id("f", 3), T_LED = id("f", 11), T_OTHER = id("f", 12)
+    const grid: Row[] = []
+    for (const agent of [A_IN, A_OUT, A_NONE, null]) for (const team of [T_LED, T_OTHER, null]) grid.push({ id: id("f", 100 + grid.length), brokerage_id: BA, agent_id: agent, team_id: team, deleted_at: null })
+    const viaQuery = async (f: string | null): Promise<string[] | string> => {
+      const db = memSupabase({ contacts: grid.map((r) => ({ ...r })) })
+      let q: any = db.from("contacts").select("id").eq("brokerage_id", BA)
+      if (f) q = q.or(f)
+      const { data, error } = await q
+      return error ? `refused: ${error.message}` : ((data ?? []) as Row[]).map((r) => String(r.id)).sort()
+    }
+    const viaRule = (scope: Row) => grid.filter((r) => LV.teamContactInScope(scope, { agentId: r.agent_id, teamId: r.team_id })).map((r) => String(r.id)).sort()
+    const scopes: Array<[string, Row]> = [
+      ["agents on and off the led team", { kind: "team", brokerageId: BA, teamIds: [T_LED], agentIds: [A_IN], otherTeamAgentIds: [A_OUT] }],
+      ["no agent on another team", { kind: "team", brokerageId: BA, teamIds: [T_LED], agentIds: [A_IN], otherTeamAgentIds: [] }],
+      ["no agent on the led team", { kind: "team", brokerageId: BA, teamIds: [T_LED], agentIds: [], otherTeamAgentIds: [A_OUT] }],
+      ["a seat that leads no team", { kind: "none", brokerageId: BA }],
+    ]
+    for (const [label, scope] of scopes) {
+      const want = has ? viaRule(scope) : ["(rule missing)"]
+      const got = has ? await viaQuery(LV.teamContactOrFilter(scope)) : "(spelling missing)"
+      check(`EQUIVALENCE ${label}: the query admits exactly the rule's rows over the 12-row grid (${Array.isArray(want) ? want.length : 0} rows)`, JSON.stringify(got) === JSON.stringify(want), { want, got })
+    }
+    check("EQUIVALENCE a tenant principal (brokerage scope) adds no narrowing and the rule admits every row", has && LV.teamContactOrFilter({ kind: "brokerage", brokerageId: BA, via: "tenant_principal" }) === null
+      && viaRule({ kind: "brokerage", brokerageId: BA, via: "tenant_principal" }).length === grid.length)
+    const baseShape = await viaQuery(`team_id.in.(${T_LED}),agent_id.in.(${A_IN})`)
+    const movedRow = grid.find((r) => r.agent_id === A_OUT && r.team_id === T_LED)!
+    check("EQUIVALENCE POSITIVE CONTROL the base spelling (stamp OR roster) DISAGREES with the rule — it admits the contact of an agent now on another team, stamped with the led team",
+      Array.isArray(baseShape) && baseShape.includes(String(movedRow.id)) && has && !viaRule(scopes[0][1]).includes(String(movedRow.id)), baseShape)
+    const noNullArm = await viaQuery(`and(team_id.in.(${T_LED}),agent_id.not.in.(${A_OUT}))`)
+    const unassigned = grid.find((r) => r.agent_id === null && r.team_id === T_LED)!
+    check("EQUIVALENCE POSITIVE CONTROL the in-memory client keeps SQL's null rule (NULL NOT IN (…) is not true) — so the spelling's `agent_id.is.null` arm is load-bearing",
+      Array.isArray(noNullArm) && !noNullArm.includes(String(unassigned.id)) && noNullArm.includes(String(grid.find((r) => r.agent_id === A_IN && r.team_id === T_LED)!.id)), noNullArm)
   }
 
   // ═══ census (stripped source) ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -529,8 +708,77 @@ async function main() {
     check("P3 POSITIVE CONTROL the finder sees the rule in a specimen and not in a tombstone comment", FINDER.test("if (input.actorIsDealAgent === true) {}") && !FINDER.test(stripComments("// if (input.actorIsDealAgent === true)\nconst x = 1")))
     const contactAccess = src("lib/auth/contact-access.ts")
     const STAMP_FIRST = /scope\.kind === "team" && \(\(!!c\.team_id && scope\.teamIds\.includes\(c\.team_id\)\)/
-    check("TEAM the team-lead branch no longer admits on the stamp first (the base shape is absent) and asks the agent's current team", !STAMP_FIRST.test(contactAccess) && /readAgentCurrentTeams\(/.test(contactAccess))
+    // Re-anchored (round Z resume): the branch now asks THE ONE RULE (teamContactInScope), which the list and the search share.
+    check("TEAM the team-lead branch no longer admits on the stamp first (the base shape is absent) and asks the ONE rule (teamContactInScope)", !STAMP_FIRST.test(contactAccess) && /teamContactInScope\(/.test(contactAccess))
     check("TEAM POSITIVE CONTROL the stamp-first finder recognises the base shape", STAMP_FIRST.test(`if (scope.kind === "team" && ((!!c.team_id && scope.teamIds.includes(c.team_id)) || x)) {}`))
+
+    // ── every door a team lead's contact reach goes through (app/ + lib/, comment-stripped) ──
+    const walk = (dir: string, out: string[] = []): string[] => {
+      const abs = join(ROOT, dir)
+      if (!existsSync(abs)) return out
+      for (const e of readdirSync(abs)) {
+        if (e === "node_modules" || e.startsWith(".")) continue
+        const rel = `${dir}/${e}`
+        if (statSync(join(ROOT, rel)).isDirectory()) walk(rel, out)
+        else if (/\.(ts|tsx)$/.test(e)) out.push(rel)
+      }
+      return out
+    }
+    const code = new Map<string, string>()
+    for (const rel of [...walk("app"), ...walk("lib")]) code.set(rel, stripComments(readFileSync(join(ROOT, rel), "utf8")))
+    const CONTACTS_FROM = /\.from\(\s*["'`]contacts["'`]\s*\)/g
+    const STAMP_ON_CHAIN = /\.(?:in|eq)\(\s*["'`]team_id["'`]|team_id\.(?:in|eq)\./
+    /** Each `.from("contacts")` chain — up to the next `.from(` or 700 characters — whose filter names the stamped team_id. */
+    const stampChains = (rel: string, s: string): string[] => {
+      const out: string[] = []
+      for (const m of s.matchAll(CONTACTS_FROM)) {
+        const rest = s.slice((m.index ?? 0) + m[0].length)
+        const next = rest.search(/\.from\(/)
+        if (STAMP_ON_CHAIN.test(rest.slice(0, Math.min(next < 0 ? rest.length : next, 700)))) out.push(`${rel}:${s.slice(0, m.index).split("\n").length}`)
+      }
+      return out
+    }
+    const readers = [...code].filter(([, s]) => new RegExp(CONTACTS_FROM.source).test(s)).map(([rel]) => rel)
+    const stamped = [...code].flatMap(([rel, s]) => stampChains(rel, s))
+    const SCOPE_CALL = /\bresolveTeam(?:Lead|Slice)ContactScope\(/
+    const ONE_RULE = /\bteamContact(?:OrFilter|InScope)\(|\bscope\.agentIds\.includes\(/
+    const doors = [...code].filter(([rel, s]) => rel !== "lib/auth/lead-visibility.ts" && SCOPE_CALL.test(s)).map(([rel]) => rel).sort()
+    const contactDoors = doors.filter((rel) => new RegExp(CONTACTS_FROM.source).test(code.get(rel) ?? ""))
+    const offRule = contactDoors.filter((rel) => !ONE_RULE.test(code.get(rel) ?? ""))
+    console.log(`  · census: ${readers.length} files in app/ + lib/ read contacts; ${doors.length} take a team lead's (or team slice's) contact scope — ${doors.join(", ")};`)
+    console.log(`    ${contactDoors.length} of those read contacts themselves; contacts chains filtered on the stamped team_id: ${stamped.length}${stamped.length ? ` (${stamped.join(", ")})` : ""}`)
+    check("TEAM CENSUS no contacts read in app/ or lib/ filters on the stamped team_id (comment-stripped; the team queue's was the last)", stamped.length === 0, stamped)
+    check("TEAM CENSUS POSITIVE CONTROL the chain finder sees the base team-queue shape and not a tombstone comment that quotes it",
+      stampChains("specimen", `supabase.from("contacts").select("id").eq("brokerage_id", brokerageId).in("team_id", teams),\n  supabase.from("listings")`).length === 1
+      && stampChains("specimen", stripComments(`// was: supabase.from("contacts").select("id").in("team_id", teams)\nconst x = 1`)).length === 0)
+    check(`TEAM CENSUS every door that takes the team contact scope AND reads contacts judges a contact by the ONE rule (teamContactInScope / teamContactOrFilter) or by the roster alone (scope.agentIds) — ${contactDoors.length} doors`,
+      contactDoors.length > 0 && offRule.length === 0 && ["app/actions/contacts.ts", "lib/auth/contact-access.ts", "lib/search/scoped-record-search.ts", "lib/kernel/command-center.ts"].every((d) => contactDoors.includes(d)), { contactDoors, offRule })
+    check("TEAM CENSUS POSITIVE CONTROL the door rule flags a specimen that takes the scope and filters contacts by the stamp",
+      SCOPE_CALL.test(`await resolveTeamLeadContactScope(svc, s)`) && !ONE_RULE.test(`const r = await resolveTeamLeadContactScope(svc, s); svc.from("contacts").in("team_id", r.scope.teamIds)`))
+    const lvSrc = code.get("lib/auth/lead-visibility.ts") ?? ""
+    const rosterStart = lvSrc.indexOf("async function readLedTeamRoster(")
+    const rosterBody = rosterStart < 0 ? "" : lvSrc.slice(rosterStart, lvSrc.indexOf("\n}", rosterStart) + 2)
+    const TM_READ = /\.from\(\s*["'`]team_members["'`]\s*\)/
+    const invSrc = code.get("lib/property-alerts/inventory-friction.ts") ?? ""
+    check("STALE the team lead's roster (readLedTeamRoster) and the shortage task place an agent by the ONE precedence roster (resolveTenantAgentTeams), never by team_members alone",
+      rosterBody.length > 0 && /resolveTenantAgentTeams\(/.test(rosterBody) && !TM_READ.test(rosterBody) && /resolveTenantAgentTeams\(/.test(invSrc) && !TM_READ.test(invSrc), { rosterBody: rosterBody.length })
+    check("STALE POSITIVE CONTROL the roster finder sees a team_members-only roster read in a specimen", TM_READ.test(`const { data } = await svc.from("team_members").select("agent_id").in("team_id", led)`))
+    const tmOnly = [...code].filter(([, s]) => TM_READ.test(s)).map(([rel]) => rel).sort()
+    console.log(`  · published, not judged here: ${tmOnly.length} files in app/ + lib/ still read team_members directly — ${tmOnly.join(", ")}`)
+
+    // ── the database twin (OWNER SQL, not applied by this lane) ──
+    const migDir = join(ROOT, "supabase/migrations")
+    const migFile = existsSync(migDir) ? readdirSync(migDir).find((f) => /^m1465-/.test(f)) : undefined
+    const mig = migFile ? readFileSync(join(migDir, migFile), "utf8") : ""
+    const migCode = mig.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n")
+    const m963File = existsSync(migDir) ? readdirSync(migDir).find((f) => /^m963-/.test(f)) : undefined
+    const m963Code = m963File ? readFileSync(join(migDir, m963File), "utf8").split("\n").filter((l) => !/^\s*--/.test(l)).join("\n") : ""
+    check("TEAM m1465 (OWNER SQL, marked NOT APPLIED) rewrites the SAME policy onto public.agent_team_id(), keeps the tenant pin and the tenant principal, and no longer reads team_members in its live text",
+      /^-- OWNER SQL PACKET — NOT APPLIED/.test(mig) && /ALTER POLICY team_lead_read_team_contacts ON public\.contacts/.test(migCode) && /public\.agent_team_id\(a\.id\)/.test(migCode)
+      && /brokerage_id = public\.current_user_brokerage_id\(\)/.test(migCode) && /public\.is_tenant_principal_team_lead\(\)/.test(migCode) && !/team_members/.test(migCode) && /agent_id IS NULL/.test(migCode), migFile ?? "missing")
+    check("TEAM m1465 carries its preconditions (refuses without agent_team_id / the principal function / the policy) and an exact ROLLBACK to the m963 text",
+      /to_regprocedure\('public\.agent_team_id\(uuid\)'\) IS NULL/.test(migCode) && /RAISE EXCEPTION/.test(migCode) && /-- ROLLBACK/.test(mig) && /--\s+OR agent_id IN \(SELECT tm\.agent_id FROM public\.team_members tm/.test(mig))
+    check("TEAM POSITIVE CONTROL the predicate finder tells the two texts apart: m963 (live) reads team_members and not agent_team_id", m963Code.length > 0 && /team_members/.test(m963Code) && !/agent_team_id/.test(m963Code))
   }
 
   console.log(`\nBLIND SPOTS: SIMULATED throughout (in-memory client; no row security, CHECK or FK; no live database, provider, model or send).`)
@@ -540,9 +788,14 @@ async function main() {
   console.log(`  · P4: driven through the consent grants the profile door builds, not the profile door's HTTP layer (test:wave159-y9 drives it).`)
   console.log(`  · P6: the close's outer gates are stubbed for the close path only (as test:wave159-y3); the queue's books-reach filter is`)
   console.log(`    judged here for a tenant leader and an office broker, not for a team lead (test:wave159-y3 holds team scope).`)
-  console.log(`  · TEAM: the GATE (assertCanActOnContact) is judged; the list/search surface for team leads still reads the contact's stamped`)
-  console.log(`    team (lib/auth/lead-visibility.ts teamContactOrFilter) — CROSS-LANE, not changed here. A stale ACTIVE team_members row`)
-  console.log(`    for the old team keeps the old lead's reach (that row is membership, so the gate honours it).`)
+  console.log(`  · TEAM: no row security here — the list and the detail are judged by their app-side filter; the session reads that lean on`)
+  console.log(`    row security alone follow m963 until the owner applies m1465 (OWNER SQL, NOT APPLIED; its text is read, not run).`)
+  console.log(`  · TEAM: the id lists in the query spelling grow with the tenant's agents (URL length) and the list keeps its 500-row cap;`)
+  console.log(`    the search's hierarchy TEAM GRANT (a non-lead seat with a team grant) and every office reach still read the stamp — the office`)
+  console.log(`    placement is lane ZL's, not changed here. Rosters built from agents.team_id alone (the team-lead brief, team broadcasts,`)
+  console.log(`    source analytics, gifting, reporting autonomy, the voice admin) are narrower, not wider, and are not judged here.`)
+  console.log(`  · STALE: judged at the gate, list, detail, search and the shortage task; the files still reading team_members directly`)
+  console.log(`    (listed above — the commission waterfall's legitimate readers among them) are published, not judged.`)
   console.log(`\nRESULT: ${passed} passed, ${failed} failed`)
   if (failed) { console.log("FAILED:"); for (const f of fails) console.log(`  - ${f}`) }
   console.log(failed === 0 ? "WAVE159_ZA2_PASS" : "WAVE159_ZA2_FAIL")
