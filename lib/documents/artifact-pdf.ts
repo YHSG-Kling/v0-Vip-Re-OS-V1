@@ -35,11 +35,12 @@
 import {
   PDFDocument, PDFFont, PDFPage, PDFName, PDFString, PDFArray, PDFDict, StandardFonts, rgb, type RGB,
   pushGraphicsState, popGraphicsState, setTextRenderingMode, TextRenderingMode, setLineWidth, setStrokingColor, setFillingColor,
-  rectangle, fill, beginMarkedContent, endMarkedContent,
+  rectangle, fill, beginMarkedContent, endMarkedContent, cmyk,
 } from "pdf-lib"
 import QRCode from "qrcode"
 import { createHash } from "node:crypto"
 import { hexToRgb, wrapText, CMA_DISCLAIMER, NET_SHEET_DISCLAIMER, type ClientPdfBrand } from "./client-pdf"
+import { TRIFOLD_LETTER_SHEET, trifoldFoldsPt, trifoldPanelWidthsPt } from "@/lib/design-studio/template-copy"
 
 export const ARTIFACT_PDF_PRODUCER = "vipagents-artifact-pdf"
 /** Bumped whenever the layout changes what a page shows — it is recorded on every artifact (producer/version). */
@@ -1148,6 +1149,9 @@ export interface PrintPieceInput {
    *  (MediaBox / CropBox / BleedBox), the TrimBox is the finished size, background art that touches a trim edge runs on into the
    *  bleed, and every word stays inside the 0.125 in safe zone within the trim. Absent = a screen or office-printer PDF, page = trim. */
   bleed?: boolean
+  /** With `bleed`: also draw the PRINTER'S MARKS (crop marks, and fold marks at each sheet's own creases) in a 0.5 in slug around
+   *  the bleed — the sheet the vendor trims and folds from (drawPrintMarks below). Absent = no marks, MediaBox = BleedBox. */
+  marks?: boolean
 }
 
 /** 0.125 in — the print vendor's bleed, and the safe zone inside the trim that no word crosses. */
@@ -1396,7 +1400,16 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
   } else {
     // panels (three a side) and faces (one a page): nothing flows — a panel/face that does not fit is refused.
     const per = input.layout === "panels" ? 3 : 1
-    const pw = W / per, M = input.layout === "panels" ? 20 : Math.round(W * 0.06), CW = pw - M * 2
+    // THE PRINTER'S REAL SHEET (round Z, lane ZT): a tri-fold on Letter is a ROLL fold — the tuck panel is 3.625 in and the other
+    // two 3.6875 in, mirrored between the two sides (template-copy TRIFOLD_LETTER_SHEET, the one geometry the studio uses too).
+    // Sheets alternate outside, inside. Any other panel size keeps equal thirds.
+    const sideOf = (sheet: number): "outside" | "inside" => (sheet % 2 === 0 ? "outside" : "inside")
+    const panelXs = (sheet: number): Array<{ x: number; w: number }> => {
+      if (input.layout !== "panels") return [{ x: 0, w: W }]
+      const ws = input.size === "trifold_letter" ? trifoldPanelWidthsPt(sideOf(sheet)) : [W / 3, W / 3, W / 3]
+      return ws.map((w, i) => ({ x: ws.slice(0, i).reduce((a, b) => a + b, 0), w }))
+    }
+    const pw = Math.min(...panelXs(0).map((x) => x.w), ...panelXs(1).map((x) => x.w)), M = input.layout === "panels" ? 20 : Math.round(W * 0.06), CW = pw - M * 2
     const bandH = (input.layout === "panels" ? 22 : 34) * s
     // THE FINE PRINT NEVER CROSSES A FOLD (owner, 2026-12-11: "be sure that the fine print doesn't interfere with the dimension").
     // A face is one surface, so its imprint runs the face's width. A tri-fold sheet is THREE surfaces: an imprint set across the
@@ -1405,7 +1418,7 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
     // the outside sheet), whole; the band under it stays sheet-wide art. The y2 guard reads every rendered tri-fold back and
     // refuses any word that crosses a fold.
     const fs = (input.layout === "panels" ? 7 : 8.5) * s
-    const imprintX = input.layout === "panels" ? pw + M : M
+    const imprintX = (sheet: number) => (input.layout === "panels" ? panelXs(sheet)[1].x + M : M)
     const fl = footerLines(k, input.brand, fs, input.layout === "panels" ? CW : W - M * 2)
     const bandTop = bandH + fl.length * 9 * s + 2.4 * s
     const dl = disclaimers.flatMap((d) => wrap(k, d, 7 * s, CW))
@@ -1414,12 +1427,13 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
         const p = doc.addPage([W, H]); pages.push(p)
         p.drawRectangle(edge({ x: 0, y: 0, width: W, height: bandH + fl.length * 9 * s, color: k.accent }))
         p.drawRectangle(edge({ x: 0, y: bandH + fl.length * 9 * s, width: W, height: 2.4 * s, color: second }))
-        fl.forEach((ln, j) => text(k, p, ln, imprintX, bandH + (fl.length - 1 - j) * 9 * s - 4 * s, fs, { color: WHITE }))
-        for (let c = 1; c < per; c++) p.drawRectangle({ x: c * pw, y: bandTop + 28 * s, width: 0.5, height: H - bandTop - 58 * s, color: FAINT })
+        fl.forEach((ln, j) => text(k, p, ln, imprintX(pages.length - 1), bandH + (fl.length - 1 - j) * 9 * s - 4 * s, fs, { color: WHITE }))
+        // (no hairline is printed on a crease: a fold drifts, and a line on it shows the drift — the fold marks sit in the slug,
+        //  see drawPrintMarks below)
         bannerOn(p, M, H - 10 * s, W - M)
       }
       const p = pages[pages.length - 1]
-      const x = (idx % per) * pw + M
+      const x = panelXs(pages.length - 1)[idx % per].x + M
       const top = H - (input.layout === "faces" ? M * 0.9 : 30 * s) - (input.banner ? 12 * s : 0)
       const floor = bandH + fl.length * 9 * s + 12 * s + (idx === input.pages.length - 1 && dl.length ? dl.length * 9 * s + 6 * s : 0)
       let y = top
@@ -1445,12 +1459,61 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
     p.setMediaBox(0, 0, W + 2 * B, H + 2 * B); p.setCropBox(0, 0, W + 2 * B, H + 2 * B); p.setBleedBox(0, 0, W + 2 * B, H + 2 * B)
     p.setTrimBox(B, B, W, H)
   }
+  // the vendor's marks, asked for by the piece — only on a bleed sheet (a mark needs the bleed between it and the art)
+  if (B && input.marks) drawPrintMarks(doc, input.size, k)
 
   return finish(k, {
     title: input.title, author: [input.brand.agentName, input.brand.brokerageName].filter(Boolean).join(" · "), subject: input.cover?.preparedFor ?? "",
     keywords: ["print_piece", input.size, input.layout], createdAt: input.createdAt ?? null,
   }, { name: input.size, width: W, height: H }, toc, [])
 }
+
+/** PURE — the creases of one sheet of a print piece, in points from the left trim (a tri-fold: the roll fold's, by side; the sheets
+ *  alternate outside, inside). Any other piece: none. */
+function printPieceFolds(size: string, sheetIndex: number): number[] {
+  return size === "trifold_letter" ? trifoldFoldsPt(sheetIndex % 2 === 0 ? "outside" : "inside") : []
+}
+
+/** The tag every printer's mark sits under, so a reader (or a guard) can tell the marks from the artwork. */
+const PRINT_MARKS_TAG = "VipPrintMarks"
+
+/**
+ * PRINTER'S MARKS (round Z, lane ZT) — drawn on a finished BLEED sheet for the print vendor when the piece asks for them
+ * (PrintPieceInput.marks): the page grows a slug around its bleed (the MediaBox gains a negative origin, so nothing on the page
+ * moves), and in that slug go crop marks at the four trim corners, starting just past the bleed so no mark prints into the art,
+ * and a short dashed fold mark at each crease of THAT sheet, above and below it (a tri-fold's outside and inside creases differ).
+ * Every mark is in registration colour (all four inks) and sits inside one marked-content block tagged PRINT_MARKS_TAG; a
+ * tri-fold's slug also carries the roll fold's spec for the press (from the one geometry, template-copy). The TrimBox and the
+ * BleedBox are kept, so the imposition software still finds the trim. Without `marks` a bleed sheet stays MediaBox = BleedBox.
+ */
+function drawPrintMarks(doc: PDFDocument, size: string, k: Kit | null): void {
+  const SLUG = 36, LEN = 18, LW = 0.25
+  const reg = cmyk(1, 1, 1, 1)
+  const label = size === "trifold_letter" ? TRIFOLD_LETTER_SHEET.specNote : null
+  doc.getPages().forEach((p, i) => {
+    const t = p.getTrimBox(), b = p.getBleedBox()
+    const off = Math.max(0, t.x - b.x)
+    const line = (x1: number, y1: number, x2: number, y2: number, dash?: number[]) => p.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: LW, color: reg, dashArray: dash })
+    p.setMediaBox(b.x - SLUG, b.y - SLUG, b.width + 2 * SLUG, b.height + 2 * SLUG)
+    p.setCropBox(b.x - SLUG, b.y - SLUG, b.width + 2 * SLUG, b.height + 2 * SLUG)
+    p.setBleedBox(b.x, b.y, b.width, b.height)
+    p.setTrimBox(t.x, t.y, t.width, t.height)
+    p.pushOperators(beginMarkedContent(PRINT_MARKS_TAG))
+    const g = off + 2 // the mark starts just past the bleed
+    for (const [cx, sx] of [[t.x, -1], [t.x + t.width, 1]] as const) for (const [cy, sy] of [[t.y, -1], [t.y + t.height, 1]] as const) {
+      line(cx + sx * g, cy, cx + sx * (g + LEN), cy) // horizontal, on the trim line
+      line(cx, cy + sy * g, cx, cy + sy * (g + LEN)) // vertical, on the trim line
+    }
+    for (const f of printPieceFolds(size, i)) {
+      const fx = t.x + f
+      line(fx, t.y + t.height + g, fx, t.y + t.height + g + LEN, [3, 2])
+      line(fx, t.y - g, fx, t.y - g - LEN, [3, 2])
+    }
+    if (k && label) text(k, p, printableText(`${label} · sheet ${i + 1}`), t.x + 2 * LEN + g, t.y - off - SLUG + 6, 6, { color: rgb(0, 0, 0) }) // below the marks, inside the slug
+    p.pushOperators(endMarkedContent())
+  })
+}
+
 
 // ─── Verification (the producer's evidence that the bytes are a real, whole PDF) ────────────────────────────────────────────
 

@@ -321,8 +321,11 @@ async function sectionBox() {
     //    faces of the folded piece. Read back from the RENDERED bytes: no word on any tri-fold page crosses either fold, and every
     //    sheet still carries the licence line whole (on one panel). [control] the same tri-fold content set as FACES (one surface
     //    the sheet's width) is caught crossing a fold — the finder sees the defect it was written for.
-    const folds = (w: number) => [w / 3, (2 * w) / 3].map((f) => BLEED_PT + f)
-    const foldProblems = (g: PageGeo[], w: number) => g.flatMap((p, i) => folds(w).flatMap((f) => p.texts.filter((t) => t.x < f - 0.5 && t.x + t.w > f + 0.5).map((t) => `page ${i + 1}: "${t.s.slice(0, 50)}" crosses the fold at ${Math.round(f - BLEED_PT)} pt`)))
+    //    Round Z (lane ZT): the creases are the printer's ROLL fold, DERIVED from template-copy's one sheet geometry by sheet parity
+    //    (outside, inside, …) — never equal thirds, which no longer name a crease of the printed sheet.
+    const TCF = await load("lib/design-studio/template-copy.ts")
+    const folds = (w: number, sheet: number) => (w === 792 ? (TCF.trifoldFoldsPt(sheet % 2 === 0 ? "outside" : "inside") as number[]) : [w / 3, (2 * w) / 3]).map((f) => BLEED_PT + f)
+    const foldProblems = (g: PageGeo[], w: number) => g.flatMap((p, i) => folds(w, i).flatMap((f) => p.texts.filter((t) => t.x < f - 0.5 && t.x + t.w > f + 0.5).map((t) => `page ${i + 1}: "${t.s.slice(0, 50)}" crosses the fold at ${Math.round(f - BLEED_PT)} pt`)))
     const tri = rendered.filter((r) => r.size === "trifold_letter")
     const lic = KIT_BRAND_A.licenseLine
     check("FOLDS — no word on any page of any tri-fold crosses a fold (the imprint is set on one panel, whole), and every tri-fold sheet carries the licence line",

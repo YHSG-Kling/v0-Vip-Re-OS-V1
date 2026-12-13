@@ -167,13 +167,15 @@ async function sectionTemplates() {
   // Rule, not waypoint (wave 159 round Y, lane Y2 added and rewrote templates): every first-party template names the wave-159 lane
   // that wrote it, and the original 159S gallery keeps its author on every template Y2 did not rewrite.
   const Y2_IDS = new Set(["fp-box-pre-listing-presentation", "fp-box-seller-discovery", "fp-box-home-description", "fp-box-welcome-note", "fp-agent-team-brochure", "fp-property-showcase", "fp-seller-guide", "fp-buyer-guide", "fp-buyer-consultation-worksheet", "fp-newsletter-market-letter"])
-  check("every template is tagged origin: first-party with its author lane (159S, or 159Y2 for the round-Y templates)", D.DESIGN_TEMPLATES.every((t: any) => t.origin === "first-party" && /^lane 159[A-Z0-9]+$/.test(t.author) && t.build().template?.author === t.author && (Y2_IDS.has(t.id) || t.author === "lane 159S")))
+  // Round Z (lane ZT) rebuilt the two tri-folds on the printer's real sheet and the six families in place (same ids, same types).
+  const ZT_IDS = new Set(["fp-box-prep-trifold", "fp-brochure-trifold-listing", "fp-flyer-feature", "fp-social-square-listing", "fp-story-cover-arch", "fp-thumb-bold", "fp-property-sheet", "fp-infographic-glance", "fp-cma-slides", "fp-email-header", "fp-postcard-neighbor", "fp-box-just-listed-postcard", "fp-book-booklet", "fp-lead-magnet-guide", "fp-deck-clean", "fp-buyer-consult", "fp-open-house-sign", "fp-box-just-listed-sign"])
+  check("every template is tagged origin: first-party with its author lane (159S, 159Y2 for the round-Y templates, 159ZT for the round-Z rebuilds)", D.DESIGN_TEMPLATES.every((t: any) => t.origin === "first-party" && /^lane 159[A-Z0-9]+$/.test(t.author) && t.build().template?.author === t.author && (ZT_IDS.has(t.id) ? t.author === "lane 159ZT" : Y2_IDS.has(t.id) || t.author === "lane 159S")))
   const bad: string[] = []
   for (const b of [BA, BB, BC]) for (const t of D.DESIGN_TEMPLATES) { const v = D.validateDesignStructure(t.build(), BRANDS[b]); if (!v.ok) bad.push(`${t.id}@${BRANDS[b].displayName}: ${v.errors[0]}`) }
   check(`every template passes the save-time structure rules under all three fixture brands (${3 * D.DESIGN_TEMPLATES.length} checks)`, bad.length === 0, bad.slice(0, 5))
   {
     // FOLDS AND FINE PRINT (owner, 2026-12-11: "be sure that the fine print doesn't interfere with the dimension"). On the tri-fold
-    // (creases at 264 and 528 pt) a word, a code or the imprint set across a crease is REFUSED, and so is the fine print set on top
+    // (a roll fold: its creases are DERIVED from template-copy's one sheet geometry, and the outside's are not the inside's) a word, a code or the imprint set across a crease is REFUSED, and so is the fine print set on top
     // of other words; the same placements on a flat Letter page are not fold errors. The tri-fold templates pass (above), and
     // every tri-fold template's words and imprint each sit inside one panel.
     const tri = D.designTemplateById("fp-box-prep-trifold")!.build()
@@ -181,10 +183,12 @@ async function sectionTemplates() {
     const withText = (d: any, x: number) => ({ ...d, pages: d.pages.map((p: any, i: number) => i ? p : { ...p, layers: [{ kind: "text", id: "foldprobe", name: "Fold probe", text: "Across the crease", x, y: 40, w: 120, h: 20, fontSize: 12, color: "ink", align: "left" }, ...p.layers] }) })
     const imprintAt = (d: any, x: number, w: number) => ({ ...d, pages: d.pages.map((p: any, i: number) => i !== 1 ? p : { ...p, layers: p.layers.map((l: any) => l.kind === "imprint" ? { ...l, x, w } : l) }) })
     const flat = { ...withText(tri, 220), size: "letter" }
-    const panelsOk = D.DESIGN_TEMPLATES.filter((t: any) => t.size === "trifold_letter").every((t: any) => t.build().pages.every((p: any) => p.layers.every((l: any) => !["text", "field", "qr", "imprint"].includes(l.kind) || [264, 528].every((f) => !(l.x < f - 0.5 && l.x + l.w > f + 0.5)))))
+    const TC = await load("lib/design-studio/template-copy.ts")
+    const outF = TC.trifoldFoldsPt("outside") as number[], inF = TC.trifoldFoldsPt("inside") as number[]
+    const panelsOk = D.DESIGN_TEMPLATES.filter((t: any) => t.size === "trifold_letter").every((t: any) => t.build().pages.every((p: any, pi: number) => p.layers.every((l: any) => !["text", "field", "qr", "imprint"].includes(l.kind) || (D.designFolds(t.size, pi) as number[]).every((f) => !(l.x < f - 0.5 && l.x + l.w > f + 0.5)))))
     const underErr = (D.validateDesignStructure({ ...tri, pages: tri.pages.map((p: any, i: number) => i !== 1 ? p : { ...p, layers: [{ kind: "text", id: "underprobe", name: "Words under the fine print", text: "Hidden words", x: 560, y: 540, w: 150, h: 20, fontSize: 10, color: "ink", align: "left" }, ...p.layers] }) }, BRANDS[BA]).errors as string[]).filter((e) => /fine print sits on top of/.test(e))
-    check("FOLDS — the tri-fold size declares its two creases (264, 528 pt) and a flat size none; every tri-fold template's words, codes and imprint sit inside one panel",
-      JSON.stringify(D.designFolds("trifold_letter")) === "[264,528]" && D.designFolds("letter").length === 0 && panelsOk)
+    check(`FOLDS — the tri-fold size declares each side's two creases from the one sheet geometry (outside ${outF.join(", ")} pt; inside ${inF.join(", ")} pt — mirrored, so they differ) and a flat size none; every tri-fold template's words, codes and imprint sit inside one panel of their own side`,
+      outF.length === 2 && inF.length === 2 && JSON.stringify(D.designFolds("trifold_letter", 0)) === JSON.stringify(outF) && JSON.stringify(D.designFolds("trifold_letter", 1)) === JSON.stringify(inF) && JSON.stringify(outF) !== JSON.stringify(inF) && D.designFolds("letter").length === 0 && panelsOk, { outF, inF })
     check("FOLDS — a word set across a crease is REFUSED; the same word inside a panel is not; the same word at the same x on a flat Letter page is not a fold error",
       foldErr(withText(tri, 220)).length === 1 && foldErr(withText(tri, 30)).length === 0 && foldErr(flat).length === 0, { across: foldErr(withText(tri, 220)), inside: foldErr(withText(tri, 30)), flat: foldErr(flat) })
     check("FOLDS — the fine print stretched across the inside's three panels (the old 756 pt imprint) is REFUSED; set whole on one panel it is not",

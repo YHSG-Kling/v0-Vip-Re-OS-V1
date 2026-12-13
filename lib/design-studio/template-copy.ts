@@ -254,3 +254,220 @@ export const NEWSLETTER_COPY = Object.freeze({
   unsubscribe: "You are receiving this because you asked to hear from us. To stop, use the unsubscribe link at the foot of the email edition, or reply with the word unsubscribe, and you will be removed.",
   postalPrefix: "Mailing address: ",
 })
+
+// ═══ WAVE 159 ROUND Z (lane ZT) — THE TRI-FOLD SHEET, AND THE WORDS OF THE PREMIUM FAMILIES ═══════════════════════════════════
+//
+// WHY THE SHEET LIVES HERE. This file is the one pure leaf that BOTH sides of the printed tri-fold already read: the Design
+// Studio (lib/design-studio/design-document.ts DESIGN_SIZES.trifold_letter) and the printed seller box (lib/documents/
+// artifact-pdf.ts renderPrintPiecePdf, layout "panels", for lib/listing-presentation/box-kit-pieces.ts). One definition of the
+// panel widths, so the editor's creases, the save rule, the print QA and the PDF can never disagree (CLAUDE.md §6).
+
+/** The role each panel of a letter tri-fold plays (owner directive 2026-12-12 §2C). Code keys only — never printed. */
+export type TrifoldPanelRole = "flap" | "back" | "cover" | "insideLeft" | "insideMiddle" | "insideRight"
+export interface TrifoldPanelSpec { readonly role: TrifoldPanelRole; readonly label: string; readonly widthIn: number; readonly purpose: string }
+
+/**
+ * THE LETTER TRI-FOLD, ROLL (LETTER) FOLD — 11 × 8.5 in flat, folded to about 3.7 × 8.5 in.
+ *
+ * PRINTER SPEC. US commercial and online printers set a letter-fold 11 × 8.5 brochure as two 3.6875 in panels and ONE 3.625 in
+ * "fold-in" (tuck) panel: the panel that folds inside must be 1/16 in narrower or it buckles against the spine (the published
+ * letter-fold templates of the large US trade printers use exactly 3.625 / 3.6875 / 3.6875 in; the owner's brief names the same
+ * numbers). The bleed is 0.125 in on every edge; the printer's minimum safe zone is 0.125 in inside the trim and each side of
+ * each fold, and the studio designs to 0.1875 in.
+ *
+ * PANEL ORDER IS MIRRORED. The outside, read left to right, is: flap (the tuck's outside face) · back · front cover. Turn the sheet
+ * over about its vertical axis and the inside reads: inside left (behind the cover) · inside middle (behind the back) · inside
+ * right (the tuck itself). So outside[i] is printed on the back of inside[2 - i], and the outside's creases are NOT the inside's:
+ * outside folds at 3.625 and 7.3125 in, inside folds at 3.6875 and 7.375 in.
+ *
+ * FOLDED, the reader meets: the cover (front), the back (turned over), then — opening the cover — the inside left beside the
+ * flap, and last the whole inside spread.
+ */
+export const TRIFOLD_LETTER_SHEET = Object.freeze({
+  trimIn: Object.freeze({ width: 11, height: 8.5 }),
+  bleedIn: 0.125,
+  /** The printer's minimum distance from the trim and from each fold that nothing readable may enter (a blocker below it). */
+  minSafeIn: 0.125,
+  /** The studio's design margin: closer than this is a warning (a near miss) — trim and fold drift is about 1/32 to 1/16 in. */
+  designSafeIn: 0.1875,
+  fold: "roll" as const,
+  specNote: "Letter fold (roll fold), 11 × 8.5 in: fold-in (tuck) panel 3.625 in, the other two 3.6875 in; 0.125 in bleed; 0.125 in minimum safe zone inside the trim and each side of each fold.",
+  sides: Object.freeze({
+    outside: Object.freeze([
+      { role: "flap", label: "Outside flap", widthIn: 3.625, purpose: "The first panel seen when the cover opens: a reason to keep reading — five practical steps." },
+      { role: "back", label: "Back panel", widthIn: 3.6875, purpose: "Who stands behind the piece: honest contact details, a QR code and the full legal imprint, with room to breathe." },
+      { role: "cover", label: "Front cover", widthIn: 3.6875, purpose: "One sharp promise, a hero image, the agent or team and the brokerage of record." },
+    ] as TrifoldPanelSpec[]),
+    inside: Object.freeze([
+      { role: "insideLeft", label: "Inside left", widthIn: 3.6875, purpose: "Preparation: what to do, room by room, and why it pays." },
+      { role: "insideMiddle", label: "Inside middle", widthIn: 3.6875, purpose: "Market education: how price is set, from sourced figures or a plain explanation with no numbers." },
+      { role: "insideRight", label: "Inside right (tuck)", widthIn: 3.625, purpose: "The marketing plan, the next step and a QR code to the approved digital companion." },
+    ] as TrifoldPanelSpec[]),
+  }),
+  /** The four views of the folded piece, in the order a reader meets them: each is a list of [side, panel index] left to right. */
+  foldedViews: Object.freeze([
+    { label: "Folded — front cover", panels: [["outside", 2]] },
+    { label: "Folded — back", panels: [["outside", 1]] },
+    { label: "Cover opened", panels: [["inside", 0], ["outside", 0]] },
+    { label: "Opened flat — inside", panels: [["inside", 0], ["inside", 1], ["inside", 2]] },
+  ] as Array<{ label: string; panels: Array<["outside" | "inside", number]> }>),
+})
+
+/** PURE — the panel widths of one side in points (72 per inch). */
+export const trifoldPanelWidthsPt = (side: "outside" | "inside"): number[] => TRIFOLD_LETTER_SHEET.sides[side].map((p) => p.widthIn * 72)
+/** PURE — the x of each crease of one side, in points from the left trim. */
+export const trifoldFoldsPt = (side: "outside" | "inside"): number[] => {
+  const w = trifoldPanelWidthsPt(side)
+  return [w[0], w[0] + w[1]]
+}
+
+/** "Preparing your home to sell" — the seller's prep tri-fold (box kit piece prep_your_home_brochure). Original words; the
+ *  owner's reference artwork set the panel ROLES only. No figure, no date, no tenant name. */
+export const PREP_TRIFOLD_COPY = Object.freeze({
+  coverEyebrow: "A seller's guide",
+  coverTitle: "Preparing your home to sell",
+  coverDeck: "The work buyers notice first, in the order that pays off.",
+  presentedBy: "Prepared for you by",
+  flapEyebrow: "Before the first showing",
+  flapTitle: "Five steps buyers notice",
+  flapSteps: Object.freeze([
+    { title: "Clear the clutter", text: "Pack what you will not need for a few months. Each room shows its true size." },
+    { title: "Clean like a buyer", text: "Kitchens, baths, windows and floors first — the places buyers touch." },
+    { title: "Lift the first impression", text: "Door, entry, lawn and lighting set the mood before anyone steps inside." },
+    { title: "Fix the small things", text: "Drips, sticking doors and chipped paint make a buyer wonder what else waits." },
+    { title: "Get photo-ready", text: "Blinds open, counters clear, every light on. Your listing photos are your first showing." },
+  ] as TemplateCard[]),
+  flapCloser: "Start two to three weeks before your photos. Most of this costs time, not money.",
+  backEyebrow: "Questions at any step",
+  backTitle: "Ask a person, not a form",
+  backBody: "Call or text when something comes up. You will hear back from your agent, not a call center.",
+  backQr: "Scan for your home's plan online",
+  prepEyebrow: "Room by room",
+  prepTitle: "Small work, visible results",
+  prepRooms: Object.freeze([
+    { title: "Kitchen", text: "Clear the counters down to one or two pieces, polish the fixtures and empty the sink before every showing." },
+    { title: "Bathrooms", text: "Fresh caulk, bright bulbs and folded towels. A clean bath reads as a well-kept house." },
+    { title: "Living spaces", text: "Pull furniture away from walls, open the curtains and let each room say what it is for." },
+    { title: "Outside", text: "Edge the lawn, sweep the walk and make the house number easy to read from the street." },
+  ] as TemplateCard[]),
+  marketEyebrow: "How your price is set",
+  marketTitle: "Three numbers, one decision",
+  marketLead: "When people ask what a home is worth, they usually mean one of three different numbers. Knowing which is which keeps the pricing conversation honest.",
+  marketNumbers: Object.freeze([
+    { title: "The asking price", text: "The number you list at. It invites buyers in and frames their offers; it does not decide the sale." },
+    { title: "The market value", text: "What a ready, informed buyer is likely to pay now, read from recent nearby sales and the homes competing today." },
+    { title: "The appraised value", text: "A licensed appraiser's opinion for the buyer's lender. It can cap the loan, so a price near the evidence protects the sale." },
+  ] as TemplateCard[]),
+  marketNote: "Your agent shows the recent sales and competing homes behind every figure, with their sources and dates. No figure appears in this guide because yours has not been measured yet.",
+  planEyebrow: "Your launch plan",
+  planTitle: "How buyers will meet your home",
+  planSteps: Object.freeze([
+    { title: "Photography and film", text: "Scheduled once the home is ready, and shown to you before anyone else sees it." },
+    { title: "The listing story", text: "Words written for this home, checked for accuracy and approved by you." },
+    { title: "Launch week", text: "Online, in print and to the buyers' agents most likely to bring a buyer." },
+    { title: "Showings and feedback", text: "Every showing on your terms, and the feedback passed on when agents share it." },
+  ] as TemplateCard[]),
+  planQr: "Scan to open your digital plan",
+})
+
+/** The listing tri-fold (artifact type brochure). Bound facts come from the listing record; these words only frame them. */
+export const LISTING_TRIFOLD_COPY = Object.freeze({
+  coverEyebrow: "Now available",
+  flapEyebrow: "At a glance",
+  flapTitle: "Why it is worth the visit",
+  highlights: Object.freeze([
+    { title: "The layout", text: "How the rooms connect, and where people gather. Replace with what a visitor will see." },
+    { title: "The light", text: "Which rooms catch the morning or the evening sun." },
+    { title: "The updates", text: "What has been done and when, as the seller recorded it." },
+  ] as TemplateCard[]),
+  backEyebrow: "Plan your visit",
+  backTitle: "See it in person",
+  backBody: "Ask for a private showing, the disclosures or the floor plan. Your questions are answered by a licensed agent.",
+  backQr: "Scan for photos, the floor plan and showing times",
+  homeEyebrow: "The home",
+  homeTitle: "A closer look",
+  homeBody: "Describe the home in the order a visitor walks it: the arrival, the main living space, the kitchen, then the private rooms. Keep every claim to what a buyer can see and verify.",
+  galleryEyebrow: "Inside",
+  areaEyebrow: "The area",
+  areaTitle: "Around the corner",
+  areaBody: "Name the parks, shops and commute routes nearby, with distances a buyer can check on a map. Describe places, never the people who live there.",
+})
+
+/** The six premium families' words (round Z). Each line frames a bound fact or asks for one; none states a figure. */
+export const FAMILY_COPY = Object.freeze({
+  signature: Object.freeze({
+    eyebrow: "Just listed",
+    description: "Describe what makes this home worth a visit — the light, the layout, the street. Keep it to what a buyer can see and verify.",
+    carouselTitles: Object.freeze(["The arrival", "Where life happens", "The details"]),
+    carouselNotes: Object.freeze(["The first view from the street, and why it matters.", "The room people will gather in, and what it opens onto.", "The finishes and updates a buyer will ask about."]),
+    cta: "Ask for a private showing",
+    storyKicker: "Take the tour",
+    storyTitle: "Step inside",
+    thumbTitle: "Inside this home",
+  }),
+  market: Object.freeze({
+    eyebrow: "Market reading",
+    title: "Your market, measured",
+    deck: "Each figure is read from the market reading named beneath it, with its date. A figure with no source stays blank.",
+    method: Object.freeze([
+      { title: "What is counted", text: "Homes listed for sale in one ZIP code, from the reading named at the foot of the page." },
+      { title: "What it is not", text: "Asking prices are not sale prices, and a market reading is not an appraisal of any one home." },
+      { title: "What to ask", text: "Ask your agent which recent sales are closest to your home, and why." },
+    ] as TemplateCard[]),
+    emailLine: "Market notes",
+    cmaEyebrow: "How to read it",
+    cmaMethod: Object.freeze([
+      { title: "The closest sales", text: "Recent sales nearest your home in size, age and condition, each with its date and source." },
+      { title: "What competes today", text: "The homes a buyer could choose instead of yours this week, at their asking prices." },
+      { title: "A range, not a number", text: "The analysis points to a range to talk through together. It is not an appraisal of your home." },
+    ] as TemplateCard[]),
+    cmaTableNote: "Fill each row from the analysis with its date and source — this slide prints no figure of its own.",
+  }),
+  mail: Object.freeze({
+    neighborFront: "A note for your street",
+    neighborBody: "Write two or three sentences a neighbor would actually want: a recent sale nearby, what it means, and how to reach you.",
+    justListedNote: "Curious what a new listing nearby means for your own home? Ask for a conversation. There is no obligation.",
+    mailing: "Address and postage area — keep clear.",
+  }),
+  guide: Object.freeze({
+    bookTitle: "A short guide to a confident move",
+    bookDeck: "What to know before you decide, in the order you will need it.",
+    chapters: Object.freeze([
+      { title: "Start with your goal", text: "Timing, money and convenience pull in different directions. Write down which matters most before you look at a single listing." },
+      { title: "Know the numbers that matter", text: "The figures that decide a move are the monthly cost, the cash to close and the time you plan to stay." },
+      { title: "Build a team you trust", text: "A licensed agent, a lender you chose and an inspector you can reach. Each answers a different question." },
+    ] as TemplateCard[]),
+    checklist: Object.freeze(["Pick your window: the months that work for you", "Sort and pack the rooms you use least", "List the repairs to make before photos", "Gather manuals, keys and warranties to hand over", "Book the people you need, in order"]),
+    magnetTitle: "The before-you-move checklist",
+    magnetDeck: "Practical steps, in order, with nothing to buy.",
+    magnetInside: Object.freeze([
+      { title: "A checklist in order", text: "Five steps, from the first decision to the hand-over." },
+      { title: "Nothing to buy", text: "Every step is something you can do yourself." },
+      { title: "A person to ask", text: "Your agent's direct line, on the last page." },
+    ] as TemplateCard[]),
+    pullLine: "Write the goal down before you look at a single listing.",
+    notesLabel: "Your notes",
+    nextSteps: Object.freeze([
+      { title: "Call or text", text: "Say where you are in the checklist and what is still open." },
+      { title: "A short first meeting", text: "In person or on a video call, about your timing and your questions." },
+      { title: "A plan in writing", text: "The steps that remain, who does each one and when — yours to keep." },
+    ] as TemplateCard[]),
+  }),
+  deck: Object.freeze({
+    title: "A plan built around your goals",
+    agenda: Object.freeze([
+      { title: "Where things stand", text: "The facts as of today, with their sources." },
+      { title: "The plan", text: "Steps, owners and dates." },
+      { title: "Your decision", text: "The choices in front of you, side by side." },
+    ] as TemplateCard[]),
+    point: "One clear point per slide",
+    support: "Support it with one fact and where it came from.",
+    close: "Thank you",
+  }),
+  signage: Object.freeze({
+    openHouse: "Open house",
+    when: "Saturday 1–4 pm",
+    justListed: "Just listed",
+    scan: "Scan for photos and details",
+  }),
+})
