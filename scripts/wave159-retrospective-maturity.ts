@@ -241,7 +241,7 @@ const CAPS: Cap[] = [
     src: SRC_EARLY("143–149"), keys: ["md:followup_arbiter", "md:arbiter_timing", "md:inbound_sms_arbiter"], covers: ["z_kernel_arbiter_router_managers", "r147_sms_arbitration", "r148_persona_cadence"],
     chain: "planner (lead-action-plan / nurture / ghost / saved-home / sequences / sphere) → arbitratePlannedTouch → lawful options → model chooses among them (generateObjectRouted) or halts → recordArbitration (ledger) → dispatch",
     status: "PARTIAL", before: "M3", intended: "M4", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 15,
-    ev: [["lib/ai-isa/followup-arbiter.ts", 1892, "arbitratePlannedTouch", "d"], ["lib/ai-isa/lead-action-plan.ts", 999, "arbitratePlannedTouch", "c"], ["lib/ai-isa/lead-nurture.ts", 197, "arbitratePlannedTouch", "c"], ["lib/ai-isa/followup-arbiter.ts", 1620, "arbitrateCadence", "d"], ["lib/ai-isa/ghost-reengagement.ts", 340, "arbitrateCadence", "c"]],
+    ev: [["lib/ai-isa/followup-arbiter.ts", 1897, "arbitratePlannedTouch", "d"], ["lib/ai-isa/lead-action-plan.ts", 999, "arbitratePlannedTouch", "c"], ["lib/ai-isa/lead-nurture.ts", 197, "arbitratePlannedTouch", "c"], ["lib/ai-isa/followup-arbiter.ts", 1625, "arbitrateCadence", "d"], ["lib/ai-isa/ghost-reengagement.ts", 340, "arbitrateCadence", "c"]],
     note: "The strongest agentic survivor: a model chooses among LAWFUL options, an outage degrades to the deterministic planner, protected-class memory never reaches the model (test:intent-driven-followup). M4 needs the measured strategy adjustment to be live-verified (self-optimization exists — see bounded_learning) and the explanation in the Command Center." },
   { id: "immediate_enrichment", wave: 142, band: "137–145", req: "A new contact is enriched immediately, once, within budget (no waiting for a nightly batch).",
     src: SRC_EARLY("142"), keys: ["md:immediate_enrichment", "md:automatic_contact_enrichment", "acc:OC-C20", "acc:OC-C21"], covers: ["z_waterfall_enrichment_dedup"],
@@ -253,7 +253,7 @@ const CAPS: Cap[] = [
     src: SRC_EARLY("145"), keys: ["md:enrichment_fact_watcher"], covers: ["z_earlier_kernel", "r146_intent_watcher"],
     chain: "enrichment cron → watchEnrichmentFactChanges → publishNewIntentFacts → intentSignalsFromContact (read by the follow-up arbiter)",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "none",
-    ev: [["lib/enrichment/intent-signal-sources.ts", 417, "watchEnrichmentFactChanges", "d"], ["app/api/cron/enrichment-processor/route.ts", 146, "watchEnrichmentFactChanges", "c"], ["lib/ai-isa/followup-arbiter.ts", 2390, "intentSignalsFromContact", "c"]],
+    ev: [["lib/enrichment/intent-signal-sources.ts", 417, "watchEnrichmentFactChanges", "d"], ["app/api/cron/enrichment-processor/route.ts", 146, "watchEnrichmentFactChanges", "c"], ["lib/ai-isa/followup-arbiter.ts", 2394, "intentSignalsFromContact", "c"]],
     note: "A detector, deterministic; the response to the signal is the arbiter's (graded there)." },
 
   // ── 146–149: kernel, arbiter, capability router, managers; the Wave 146–149 subscriber journeys ─────────────
@@ -309,7 +309,7 @@ const CAPS: Cap[] = [
     src: SRC_147, keys: ["md:moving_moments", "md:movement_outcome_learning", "olk:147B-SO-01", "olk:147B-SO-04"], covers: ["r147_movement", "r150_early_opportunity"],
     chain: "signal sources → movement-signals → buildMovingMoment → readinessPlays → arbiter; outcomes → runStrategyLearning (experiments)",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 16,
-    ev: [["lib/intent/moving-moments.ts", 319, "buildMovingMoment", "d"], ["lib/intent/movement-signals.ts", 1288, "buildMovingMoment", "c"], ["lib/intent/moving-moments.ts", 551, "readinessPlays", "d"], ["lib/intelligence/strategy-learning.ts", 454, "runStrategyLearning", "d"], ["app/api/cron/network-intelligence/route.ts", 42, "runStrategyLearning", "c"]],
+    ev: [["lib/intent/moving-moments.ts", 322, "buildMovingMoment", "d"], ["lib/intent/movement-signals.ts", 1298, "buildMovingMoment", "c"], ["lib/intent/moving-moments.ts", 576, "readinessPlays", "d"], ["lib/intelligence/strategy-learning.ts", 454, "runStrategyLearning", "d"], ["app/api/cron/network-intelligence/route.ts", 42, "runStrategyLearning", "c"]],
     note: "Scored combinations with fixed strength points (147B-BS-04) and a human disposition door still open (147B-SO-04). RA03's contrast pair (same event, different goal/consent → different action; reversed signal → hold) is not yet driven end-to-end." },
   { id: "buyer_experience", wave: 147, band: "146–149", req: "Buyer experience: conversational search captures stated criteria, explains matches with evidence, never overwrites what the buyer said.",
     src: SRC_147, keys: ["md:conversational_buyer_search", "md:buyer_explanation_evidence", "md:saved_home_alerts", "olk:147C-OL-02"], covers: ["r147_buyer_experience", "r148_comm_preference"],
@@ -389,7 +389,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(151), keys: ["md:readiness_dimensions", "md:decision_window_forecaster"], covers: ["r151_readiness"],
     chain: "signals → buildMovingMoment → readinessPlays → arbiter",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 16,
-    ev: [["lib/intent/moving-moments.ts", 551, "readinessPlays", "d"], ["lib/intent/movement-signals.ts", 1291, "readinessPlays", "c"]],
+    ev: [["lib/intent/moving-moments.ts", 576, "readinessPlays", "d"], ["lib/intent/movement-signals.ts", 1301, "readinessPlays", "c"]],
     note: "Dimensions are scored independently; the play chosen per dimension is a fixed table." },
   { id: "provider_economics", wave: 156, band: "156–157", req: "Provider economics and usable-record economics: a paid pull only under an owner cap, at a documented price, with measured yield.",
     src: SRC_156 + " (156G)", keys: ["md:provider_spend_discipline", "md:provider_scorecard", "md:spend_backpressure", "md:provider_gap_matrix", "acc:W159-60", "acc:W159-63"], covers: ["r151_record_economics", "z_economics_prelisting_presell"],
@@ -433,7 +433,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(153), keys: ["md:campaign_bundle_follow_on", "md:next_action_follow_on"], covers: ["r153_crash_recovery", "r155_roi_follow_ons"],
     chain: "queue-drain cron → executeBundleFollowOnTask → dispatch; recoverStaleBundleFollowOns",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 15,
-    ev: [["lib/direct-mail/orchestrate-bundle-send.ts", 564, "executeBundleFollowOnTask", "d"], ["app/api/cron/queue-drain/route.ts", 464, "executeBundleFollowOnTask", "c"], ["lib/direct-mail/orchestrate-bundle-send.ts", 841, "recoverStaleBundleFollowOns", "d"]],
+    ev: [["lib/direct-mail/orchestrate-bundle-send.ts", 639, "executeBundleFollowOnTask", "d"], ["app/api/cron/queue-drain/route.ts", 464, "executeBundleFollowOnTask", "c"], ["lib/direct-mail/orchestrate-bundle-send.ts", 924, "recoverStaleBundleFollowOns", "d"]],
     note: "RA08 asks for an ALTERNATE follow-on chosen after a response or failure; today the next step is the bundle's fixed order." },
 
   // ── 154–155: marketing, campaigns, studio, newsletter ───────────────────────────────────────────────────────
@@ -441,7 +441,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(154), keys: ["md:artifact_production", "md:asset_producer"], covers: ["r154_media_paths"],
     chain: "situation → chooseSituationArtifact → produceArtifact (versioned) → approval → delivery",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 14,
-    ev: [["lib/video/situation-artifact-choice.ts", 80, "chooseSituationArtifact", "d"], ["lib/portal/question-answer-decision.ts", 535, "chooseSituationArtifact", "c"], ["lib/documents/artifact-producer.ts", 272, "produceArtifact", "d"], ["lib/documents/presentation-deck.ts", 541, "produceArtifact", "c"]],
+    ev: [["lib/video/situation-artifact-choice.ts", 80, "chooseSituationArtifact", "d"], ["lib/portal/question-answer-decision.ts", 535, "chooseSituationArtifact", "c"], ["lib/documents/artifact-producer.ts", 272, "produceArtifact", "d"], ["lib/documents/presentation-deck.ts", 594, "produceArtifact", "c"]],
     note: "Wave 154 §14 named these missing; the survivor exists and is reached. The choice is a rule table by situation kind." },
   { id: "marketing_attribution", wave: 154, band: "154–155", req: "Topic/campaign attribution: a result traces to the topic, campaign and QR that produced it.",
     src: SRC_148_155(154), keys: ["md:marketing_attribution_lineage", "md:qr_everywhere", "md:roi_outcome_ledger"], covers: ["r154_attribution", "r155_qr_approvers", "r155_roi_follow_ons"],
@@ -521,7 +521,7 @@ const CAPS: Cap[] = [
     src: SRC_157 + " + " + SRC_158 + " + acceptance W159-32..W159-41", keys: ["md:prelisting_seven_day_scheduling", "md:prelisting_presell_send_and_release", "md:presell_chapters_from_the_approved_deck", "md:seller_intake_and_presell_chapters", "acc:G159-N04", "acc:G159-N05", "acc:G159-N06"], covers: ["z_economics_prelisting_presell", "j_seller_presell"],
     chain: "booking → planPresentationSections → presentation-section-drip cron → sweepPrelistingDeliveryGate → deliverDueSections → decideArtifactRelease → section email / portal",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "D-ID / ElevenLabs production render (owner)", priority: 14,
-    ev: [["lib/listing-presentation/section-drip.ts", 2181, "deliverDueSections", "d"], ["app/api/cron/presentation-section-drip/route.ts", 40, "deliverDueSections", "c"], ["lib/listing-presentation/prelisting-delivery.ts", 440, "sweepPrelistingDeliveryGate", "d"], ["app/api/cron/presentation-section-drip/route.ts", 39, "sweepPrelistingDeliveryGate", "c"], ["lib/listing-presentation/prelisting-delivery.ts", 501, "decideArtifactRelease", "c"]],
+    ev: [["lib/listing-presentation/section-drip.ts", 2184, "deliverDueSections", "d"], ["app/api/cron/presentation-section-drip/route.ts", 40, "deliverDueSections", "c"], ["lib/listing-presentation/prelisting-delivery.ts", 440, "sweepPrelistingDeliveryGate", "d"], ["app/api/cron/presentation-section-drip/route.ts", 39, "sweepPrelistingDeliveryGate", "c"], ["lib/listing-presentation/prelisting-delivery.ts", 501, "decideArtifactRelease", "c"]],
     note: "Timing and release are correct and driven; the chapters' CONTENT is the deck's sections in order (contextual to the seller's facts, not to the seller's goal — RA09 contrast pair is ZD2's)." },
   { id: "tenant_continuity", wave: 157, band: "156–157", req: "Tenant continuity: a departing agent or cancelled sponsor keeps earned commission; self-pay conversion offered.",
     src: SRC_157 + " (157E)", keys: ["md:earned_commission_survives_a_tenant_change", "md:sponsor_cancel_self_pay_conversion", "md:departing_agent_deal_mobility"], covers: ["r157_tenant_continuity"],
@@ -553,7 +553,7 @@ const CAPS: Cap[] = [
     src: SRC_158 + " (158H) + " + SRC_159 + " (Y1A)", keys: ["md:meeting_kit_is_specific_to_this_seller", "md:prelisting_meeting_kit_print_view", "md:seller_box_kit_and_deck_versions_round_y", "acc:G159-N01", "acc:G159-N02"], covers: ["r157_meeting_materials", "z_meetingkit_voice_trend_portals_recovery"],
     chain: "appointment prep chain → loadMeetingKitFacts → sellerPrepRecommendations → assembleSellerBoxKit → print / digital twin (one QR)",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "rendered", lane: "ZD2", owner: "none", priority: 14,
-    ev: [["lib/listing-presentation/meeting-kit.ts", 181, "loadMeetingKitFacts", "d"], ["lib/listing-presentation/box-kit-pieces.ts", 562, "loadMeetingKitFacts", "c"], ["lib/listing-presentation/box-kit-pieces.ts", 550, "assembleSellerBoxKit", "d"], ["lib/workflow-orchestrator/chains/listing-appt-prep.ts", 1052, "assembleSellerBoxKit", "c"]],
+    ev: [["lib/listing-presentation/meeting-kit.ts", 181, "loadMeetingKitFacts", "d"], ["lib/listing-presentation/box-kit-pieces.ts", 564, "loadMeetingKitFacts", "c"], ["lib/listing-presentation/box-kit-pieces.ts", 552, "assembleSellerBoxKit", "d"], ["lib/workflow-orchestrator/chains/listing-appt-prep.ts", 1052, "assembleSellerBoxKit", "c"]],
     note: "Specific to the seller's facts (good); recommendations are a fixed prep list keyed by answers. RA09 asks substantively different presentations for different sellers — a contrast pair is not yet rendered." },
   { id: "live_voice_avatar", wave: 159, band: "158–159", req: "Voice and avatar: a live session speaks with an authorized voice and face; a revoked grant stops the next turn; cloned voice needs consent.",
     src: SRC_159 + " (R6 custom-llm voice-only) + DIRECTIVE §5", keys: ["md:live_avatar_widget", "md:digital_twin_grant_ledger_and_stock_voices", "md:cloned_voice_consent", "acc:OC-C29", "acc:G159-N15"], covers: ["z_meetingkit_voice_trend_portals_recovery", "r159_visual_audio"],
@@ -577,7 +577,7 @@ const CAPS: Cap[] = [
     src: SRC_159 + " (K3) + acceptance OC-C15 / W159-72", keys: ["md:contact_portal_by_kernel_persona_and_seller_plan_door", "md:client_portal_capabilities", "md:persona_widget_render", "acc:OC-C15", "acc:W159-72"], covers: ["z_meetingkit_voice_trend_portals_recovery", "r_public_entry"],
     chain: "portal route → resolvePortalExperience → getPersonaConfig (static PERSONA_CONFIGS) → widgets (getInvestorCriteria …)",
     status: "OPEN ENGINEERING", before: "M1", intended: "M3", target: "M2", verify: "source inspection", lane: "ZD3", owner: "none", priority: 10,
-    ev: [["lib/portal/persona-config.ts", 2636, "resolvePortalExperience", "d"], ["app/portal/listing-plan/[id]/page.tsx", 283, "resolvePortalExperience", "c"], ["lib/portal/persona-config.ts", 2275, "getPersonaConfig", "d"], ["app/portal/[contactId]/properties/page.tsx", 25, "getPersonaConfig", "c"], ["lib/portal/persona-config.ts", 123, "getInvestorCriteria", "d"]],
+    ev: [["lib/portal/persona-config.ts", 2636, "resolvePortalExperience", "d"], ["app/portal/listing-plan/[id]/page.tsx", 288, "resolvePortalExperience", "c"], ["lib/portal/persona-config.ts", 2275, "getPersonaConfig", "d"], ["app/portal/[contactId]/properties/page.tsx", 25, "getPersonaConfig", "c"], ["lib/portal/persona-config.ts", 123, "getInvestorCriteria", "d"]],
     note: "Static configuration per persona: the investor dashboard assumes a 7% target cap rate when the client never stated one (baseline B6) — an invented number shown as the client's goal. M1 for the business function." },
   { id: "recovery_bindings", wave: 159, band: "158–159", req: "Recovery: the five remaining recovery bindings connected; failed reactions replayed without stale or duplicate side effects (RA13).",
     src: SRC_159 + " (R6 OI-Y11-2: unbound autonomous rows 203 → 5) + DIRECTIVE §11.1 row 159 + §14 RA13", keys: ["md:kernel_reaction_replay", "md:reaper_net", "md:coverage_ledger_counts_owned_live_capabilities", "acc:OC-C60", "acc:G159-20"], covers: ["r159_recovery_bindings", "z_meetingkit_voice_trend_portals_recovery", "r146_self_healing"],
@@ -595,7 +595,7 @@ const CAPS: Cap[] = [
     src: SRC_159 + " (R6) + acceptance W159-43 / G159-N07", keys: ["md:seller_box_kit_and_deck_versions_round_y", "acc:W159-43", "acc:G159-N07"], covers: ["r159_private_artifacts"],
     chain: "box kit / reel → sellerWordsWithheld / artifactCarriesLikeness → release decision",
     status: "OPEN ENGINEERING", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "ZD2", owner: "none", priority: 4,
-    ev: [["lib/listing-presentation/meeting-kit.ts", 518, "sellerWordsWithheld", "d"], ["lib/listing-presentation/box-kit-pieces.ts", 139, "sellerWordsWithheld", "c"], ["lib/listing-presentation/presell-policy.ts", 138, "artifactCarriesLikeness", "d"], ["lib/listing-presentation/prelisting-delivery.ts", 253, "artifactCarriesLikeness", "c"]],
+    ev: [["lib/listing-presentation/meeting-kit.ts", 518, "sellerWordsWithheld", "d"], ["lib/listing-presentation/box-kit-pieces.ts", 141, "sellerWordsWithheld", "c"], ["lib/listing-presentation/presell-policy.ts", 138, "artifactCarriesLikeness", "d"], ["lib/listing-presentation/prelisting-delivery.ts", 253, "artifactCarriesLikeness", "c"]],
     note: "R6: the leak scan does not yet cover clip audio, subtitles, inserts or QR files. Privacy is deterministic; M2 once scanned." },
   { id: "coaching", wave: 159, band: "158–159", req: "Coaching recommendation: a coaching moment draws on this agent's evidence, links an authorized mentor, a relevant course and a proven template, and follows up the outcome.",
     src: SRC_159 + " (Y4) + acceptance G159-N10", keys: ["md:coaching_moments_by_the_agents_grant", "md:agent_coaching_loop", "md:round_y_review_coaching_and_knowledge", "acc:G159-N10"], covers: ["j_coaching", "r159_finance_coaching_knowledge"],
@@ -669,7 +669,7 @@ const PLANES: Plane[] = [
     gap: "The voice route that calls ledgerToolCall is not itself driven; the door it calls is (and by this guard, below)." },
   { plane: "delegation", ev: ["lib/kernel/manager-delegation.ts", 196, "plane: \"delegation\"", "l"], guard: "test:manager-delegation",
     pos: "A5 requestDelegation → REQUESTED", neg: "B1 a capability the assignee does NOT own", door: "product door", gap: "none found" },
-  { plane: "contact_engagement", ev: ["lib/ai-isa/followup-arbiter.ts", 2136, "plane: \"contact_engagement\"", "l"], guard: "test:intent-driven-followup",
+  { plane: "contact_engagement", ev: ["lib/ai-isa/followup-arbiter.ts", 2141, "plane: \"contact_engagement\"", "l"], guard: "test:intent-driven-followup",
     pos: "a valid model choice becomes the plan's chosen experience", neg: "PROTECTED-CLASS-ADJACENT memory never reaches the model", door: "product door",
     gap: "The model is an injected seam (SIMULATED); no live model run." },
   { plane: "ledger_decision", ev: ["lib/kernel/action-ledger.ts", 1565, "\"ledger_decision\" : \"action_sink\"", "l"], guard: "test:wave156-m",
@@ -734,6 +734,55 @@ const BLIND_SPOTS = [
   "RA02: eight planes have a driven guard at a product or function door; the closing plane is structural only. ZA itself drives the shared sink (tool_boundary + action_sink + ledger_decision rows) and the decision vocabulary of all nine.",
   "The REQUIRED list's phrases are checked against THE DIRECTIVE and Z-LANES only when those files are on the machine (they are not in CI); elsewhere the frozen list stands.",
   "The generated doc embeds live registry counts: after another lane adds a maintenance domain or acceptance row, run --write again (a stale doc fails this guard by design).",
+]
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// LANE UPGRADES — Z-LANES-B2: "add annotation rows for the capabilities you upgrade, keyed by existing ids, with before→after
+// grades and evidence". The CAPS grades above are the BASELINE and are never rewritten; a lane records what it moved here.
+// Each row names an existing CAPS id; `before` / `statusBefore` must equal that row's baseline; `after` may not exceed the
+// row's intended grade nor fall below its baseline (a regression is a CAPS `degraded` flag, not an upgrade); the evidence is
+// judged exactly like every other citation; the guard must be a package script. A row whose grade did not move says so —
+// better evidence at the same grade is recorded, never inflated. `note` says what changed AND what is still short.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+interface Upgrade {
+  /** An existing CAPS id. */
+  id: string
+  lane: Lane
+  /** The gate(s) and punch-list item(s) that moved it. */
+  gate: string
+  before: Grade
+  after: Grade
+  statusBefore: Status
+  statusAfter: Status
+  verify: Verify
+  /** The package script that proves the after-state (red at the base tree). */
+  guard: string
+  ev: Ev[]
+  note: string
+}
+const UPGRADES: Upgrade[] = [
+  // ── ZD2 (them-first seller / buyer / campaign intelligence and video paths) ──────────────────────────────────
+  { id: "readiness_dimensions", lane: "ZD2", gate: "RA03 · P18", before: "M2", after: "M3", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/intent/moving-moments.ts", 634, "recommendReadinessPlay", "d"], ["lib/intent/moving-moments.ts", 606, "recommendReadinessPlay", "c"], ["lib/intent/movement-signals.ts", 1278, "recommended: plays?.recommended", "l"], ["lib/ai-isa/followup-arbiter.ts", 1496, "recOpt", "c"]],
+    note: "Was: one fixed play per dimension. Now the door chooses ONE play per person from every dimension together with their persona, their timeline bucket (1-3 / 3-6 / 6-12) and their consent — artifact, writer brief, cadence and a them-first why — persisted on the moment summary; the arbiter's writer prefers it when it rides the chosen mode. Driven: a downsizing seller (1-3) is invited to a conversation, a first-time buyer (6-12) is educated; an opt-out stays quiet, their own 'staying put' is watched, no evidence sends nothing; no dollar figure in any brief. Still short: the choice is a deterministic rule over context, not learned or measured; the movement-signals → arbiter → send leg is proven by stripped source, not driven end to end; the cadence is a per-bucket table." },
+  { id: "movement_intelligence", lane: "ZD2", gate: "RA03", before: "M2", after: "M2", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/intent/moving-moments.ts", 576, "readinessPlays", "d"], ["lib/intent/movement-signals.ts", 1588, "readinessPlays", "c"]],
+    note: "GRADE UNCHANGED. RA03's contrast pair is now driven at the door (same door, different context → a different play, artifact, brief and cadence; contradicting words → watch; an opt-out → quiet). It is still not driven end to end from a real signal through the arbiter to a send, which is what this row's baseline names as missing." },
+  { id: "campaign_follow_ons", lane: "ZD2", gate: "RA08 · P17", before: "M2", after: "M3", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/direct-mail/orchestrate-bundle-send.ts", 463, "chooseNextBundleItem", "d"], ["lib/direct-mail/orchestrate-bundle-send.ts", 498, "chooseNextBundleItem", "c"], ["lib/direct-mail/orchestrate-bundle-send.ts", 703, "persistNextFollowOn", "c"], ["lib/direct-mail/orchestrate-bundle-send.ts", 818, "stopChain", "c"]],
+    note: "Was: the bundle's fixed order (the gap this row's baseline names). Now the next piece is chosen from what just happened: a refusal closes that channel family and the next piece goes by another channel; a provider failure moves off the failing channel; a send keeps the author's order with timing left to the arbiter; a reply records its choice and stops the chain. Every passed-over piece leaves a cancelled task with its why and the chosen piece carries the decision record. Driven through orchestrateBundleSend over the in-memory database with a refusing send seam (exactly one send attempted). Still short: the chooser is a channel-family rule, not a plan — it does not weigh the contact's stated channel preference or measured response (M4); surfacing the decision record in the Command Center is lane ZC's." },
+  { id: "private_artifact_scan", lane: "ZD2", gate: "P5 (SECURITY) · RA09 privacy negatives", before: "M2", after: "M2", statusBefore: "OPEN ENGINEERING", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/cma/customer-facing-guard.ts", 195, "findSellerPrivateFigures", "d"], ["lib/listing-presentation/section-render.ts", 440, "findSellerPrivateFigures", "c"], ["lib/listing-presentation/section-drip.ts", 3367, "findSellerPrivateFigures", "c"], ["lib/listing-presentation/box-kit-pieces.ts", 601, "findSellerPrivateFigures", "c"], ["lib/documents/presentation-deck.ts", 463, "screenSellerPlanPieces", "d"], ["app/portal/listing-plan/[id]/page.tsx", 367, "screenSellerPlanPieces", "c"]],
+    note: "Was: the leak scan missed clip audio, subtitles, inserts and the QR-served page. Now THIS seller's figures (estimate range, proceeds, payoff, list price) are screened by value before a clip is staged (narration, captions, bullets, title, share card), before each chapter touch is sent, before an insert is printed, and on the QR-served plan page, which fails closed when the screen cannot run; a hit names a label, never the amount. Driven: the plan-page screen over the in-memory database (withheld, tenant-pinned, fail-closed). Still short: figures written out in words are not caught; the clip-staging and chapter-send call sites are proven by stripped source only (their own guard needs database credentials); the QR image encodes only a link and is not itself scanned." },
+  { id: "net_sheet_provenance", lane: "ZD2", gate: "P5 · RA09 private net sheet", before: "M2", after: "M2", statusBefore: "OPEN ENGINEERING", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/offers/net-sheet-calc.ts", 1787, "netSheetProvenance", "d"], ["lib/documents/presentation-deck.ts", 438, "netSheetProvenanceFor", "d"], ["lib/documents/presentation-deck.ts", 497, "netSheetProvenanceFor", "c"], ["lib/documents/presentation-deck.ts", 590, "netSheetProvenanceFor", "c"]],
+    note: "Was: no provenance block. Now the agent-only net sheet carries how its figures were made — version, assumptions, dates and the variable fees the agent confirms — on the staff appendix and as a slide in the agent's meeting deck; with no stored net sheet it says so instead of inventing figures. Driven over the in-memory database. Still short: the deck slide and the appendix are proven by stripped source, not a rendered page; the 'never leaks' half of this requirement is private_artifact_scan, itself PARTIAL." },
+  { id: "video_pipeline", lane: "ZD2", gate: "Z14 · RA09", before: "M2", after: "M2", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "rendered", guard: "test:wave159-zd2",
+    ev: [["lib/video/cinema-finish.ts", 807, "deckPortraitFit", "d"], ["remotion/ListingPresentationSlide.tsx", 346, "deckPortraitFit", "c"]],
+    note: "GRADE UNCHANGED (the gap is evidence, not intelligence). Z14: the deck layout was landscape-only — on 9:16 the presenter column squeezed the content and the captions sat over the last bullet. Now a portrait frame gets a brand band with the circular presenter inside it, content full width ending above the caption band, type scaled rather than clipped (deckPortraitFit); landscape content also ends above the caption stack. Rendered and inspected as stills at 16:9 and 9:16 (market chapter and title card). Still short: no 9:16 ListingSectionReel is registered (a composition row is integrator / owner work); stills only, no motion or audio render; real avatar and Lambda output is owner-held." },
+  { id: "live_voice_avatar", lane: "ZD2", gate: "Z15", before: "M2", after: "M2", statusBefore: "OPEN ENGINEERING", statusAfter: "OPEN ENGINEERING", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/did/speech-route.ts", 886, "speechReceiptPlan", "d"], ["lib/did/speech-route.ts", 912, "voiceSourceRows", "d"], ["app/dashboard/settings/twin-studio/page.tsx", 105, "voiceSourceRows", "c"]],
+    note: "GRADE AND STATUS UNCHANGED. Z15: the personal video, the slide-narrated chapter, the live agent and the backup face now have one receipt plan each — four distinct receipt sets, the voice billed once at most (bundled speech books no voice charge; a clone through our key is one charge, on the render) — and Twin Studio shows where the twin's voice comes from in vendor-neutral words. Still short: the plan is a statement the Settings page reads and that is checked against the router for one case; the booking doors (render, live-agent turn, backup-face session) are not driven against it; the likeness-revocation defect that keeps this row OPEN is ZB's and is untouched." },
 ]
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -815,6 +864,34 @@ function annotationDefects(caps: readonly Cap[]): string[] {
     if (!c.keys.some((k) => k.startsWith("md:") || k.startsWith("cron:") || k.startsWith("table:"))) out.push(`${c.id}: no registry key that names an accountable manager`)
     if (!c.ev.some((e) => e[3] === "c" || e[3] === "l")) out.push(`${c.id}: no sampled live call site`)
     for (const e of c.ev) if (!/^(app|lib|workflows)\//.test(e[0])) out.push(`${c.id}: evidence ${e[0]} is not product code`)
+  }
+  return out
+}
+
+/** The lane-upgrade rule: keyed by an existing row, before = that row's baseline, baseline ≤ after ≤ intended, a proof
+ *  for COMPLETE WITH PROOF, a package-script guard, a live call site in product code. Pure; evidence drift is judged apart. */
+function upgradeDefects(ups: readonly Upgrade[], caps: readonly Cap[], pkg: ReadonlySet<string>): string[] {
+  const out: string[] = []
+  const byId = new Map(caps.map((c) => [c.id, c]))
+  const seen = new Set<string>()
+  for (const u of ups) {
+    const at = `${u.id} (${u.lane})`
+    if (seen.has(at)) out.push(`${at}: duplicate upgrade row`); seen.add(at)
+    const c = byId.get(u.id)
+    if (!c) { out.push(`${at}: no such capability row`); continue }
+    if (!(LANES as readonly string[]).includes(u.lane) || u.lane === "—" || u.lane === "OWNER") out.push(`${at}: lane ${u.lane} is not a repairing lane`)
+    if (![u.before, u.after].every((x) => (GRADES as readonly string[]).includes(x))) out.push(`${at}: grade outside M0–M4`)
+    if (![u.statusBefore, u.statusAfter].every((x) => (STATUSES as readonly string[]).includes(x))) out.push(`${at}: status outside the vocabulary`)
+    if (!(VERIFY as readonly string[]).includes(u.verify)) out.push(`${at}: verification ${u.verify}`)
+    if (u.before !== c.before) out.push(`${at}: before ${u.before} but the baseline row says ${c.before}`)
+    if (u.statusBefore !== c.status) out.push(`${at}: statusBefore ${u.statusBefore} but the baseline row says ${c.status}`)
+    if (g(u.after) < g(u.before)) out.push(`${at}: after ${u.after} is below the baseline — a regression is a degraded flag, not an upgrade`)
+    if (g(u.after) > g(c.intended)) out.push(`${at}: after ${u.after} is above the intended ${c.intended}`)
+    if (u.statusAfter === "COMPLETE WITH PROOF" && (g(u.after) < g(c.intended) || u.verify === "owner-held")) out.push(`${at}: COMPLETE WITH PROOF below the intended grade or without proof`)
+    if (!pkg.has(u.guard)) out.push(`${at}: guard ${u.guard} is not a package script`)
+    if (!u.ev.some((e) => e[3] === "c" || e[3] === "l")) out.push(`${at}: no live call site`)
+    for (const e of u.ev) if (!/^(app|lib|workflows|remotion)\//.test(e[0])) out.push(`${at}: evidence ${e[0]} is not product code`)
+    if (!u.note.trim()) out.push(`${at}: no note`)
   }
   return out
 }
@@ -1024,6 +1101,14 @@ function renderDoc(reg: Registries, ctx: { codePlanes: { planes: string[]; verbs
   P("## 10. Blind spots")
   P()
   for (const b of BLIND_SPOTS) P(`- ${b}`)
+  P()
+  P("## 11. Lane upgrades — before → after (keyed by the rows above; the baseline grades are never rewritten)")
+  P()
+  P("A grade that did not move is recorded as unchanged, with what the lane proved; the note says what is still short.")
+  P()
+  P("| Row | Lane · gate | Grade | Status | Verification · guard | Evidence | What changed, and what is still short |")
+  P("|---|---|---|---|---|---|---|")
+  for (const u of UPGRADES) P(`| \`${u.id}\` | ${u.lane} · ${esc(u.gate)} | ${u.before} → ${u.after}${u.after === u.before ? " (unchanged)" : ""} | ${u.statusBefore} → ${u.statusAfter} | ${u.verify} · \`${u.guard}\` | ${u.ev.map((e) => `${e[0]}:${e[1]} \`${esc(e[2])}\``).join("<br>")} | ${esc(u.note)} |`)
   P()
   return L.join("\n")
 }
@@ -1316,6 +1401,23 @@ async function main(): Promise<void> {
   } catch (e) {
     check("RA02 · the ledger doors load and run over the in-memory client", false, (e as Error).stack?.split("\n").slice(0, 3).join(" | "))
   }
+
+  // ── lane upgrades (Z-LANES-B2) ──
+  section("LANE UPGRADES · before → after, keyed by existing rows, each with live evidence and a red-at-base guard")
+  const upd = upgradeDefects(UPGRADES, CAPS, reg.pkg)
+  check(`every one of ${UPGRADES.length} lane-upgrade rows names an existing capability, starts from its baseline, stays within its intended grade and names a package-script guard`, upd.length === 0, upd.join("; "))
+  const base0 = CAPS.find((c) => g(c.intended) < 4) ?? CAPS[0]
+  const plantedUp = upgradeDefects([
+    { id: "za_control_no_such_row", lane: "ZD2", gate: "control", before: "M2", after: "M2", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-za", ev: [["lib/x.ts", 1, "x", "c"]], note: "control" },
+    { id: base0.id, lane: "ZD2", gate: "control", before: GRADES[(g(base0.before) + 1) % GRADES.length], after: "M4", statusBefore: base0.status, statusAfter: "PARTIAL", verify: "driven test", guard: "test:no-such-guard", ev: [["scripts/x.ts", 1, "x", "d"]], note: "control" },
+  ], CAPS, reg.pkg)
+  check("…POSITIVE CONTROL · an invented row id, a before that is not the baseline, an after above the intended grade, a guard that is no script and script-only evidence are each caught",
+    ["no such capability row", "but the baseline row says", "a package script", "no live call site", "not product code"].every((s) => plantedUp.some((d) => d.includes(s))) && plantedUp.some((d) => d.includes("above the intended")), plantedUp.join("; "))
+  const upDrift: string[] = []
+  for (const u of UPGRADES) for (const e of u.ev) { const d = evidenceDefect(ROOT, e); if (d) upDrift.push(`${u.id}: ${d}`) }
+  check(`every one of the ${UPGRADES.reduce((n, u) => n + u.ev.length, 0)} upgrade citations still exists and carries its symbol IN CODE (comments stripped, strings blanked)`, upDrift.length === 0, upDrift.join("; "))
+  const moved = UPGRADES[0] ? evidenceDefect(ROOT, [UPGRADES[0].ev[0][0], UPGRADES[0].ev[0][1] + 1, UPGRADES[0].ev[0][2], UPGRADES[0].ev[0][3]]) : "none"
+  check("…POSITIVE CONTROL · the same citation moved one line is caught", moved !== null, String(moved))
 
   // ── the generated doc ──
   section("DOC · docs/operations/WAVE159-RETROSPECTIVE-CAPABILITY-MATURITY.md is what the registries generate")
