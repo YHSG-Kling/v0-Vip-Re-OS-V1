@@ -18,14 +18,14 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 
 | Evidence word | Rows |
 |---|---|
-| PASS—CODE | 147 |
+| PASS—CODE | 148 |
 | PASS—RENDERED | 1 |
 | PASS—LIVE READ | 0 |
 | PARTIAL | 36 |
 | OWNER-HELD | 33 |
 | NOT RUN | 4 |
 | NOT PROVEN | 2 |
-| FAIL | 8 |
+| FAIL | 7 |
 | PENDING | 2 |
 
 | Proof kind (a row counts once under each kind it names) | Rows |
@@ -799,13 +799,13 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 
 ## Round Z — the 15 retrospective gates (directive 2026-12-12 §14; additive, nothing above is replaced)
 
-### G159-RA01 — FAIL
+### G159-RA01 — PASS—CODE
 
 - **Pass condition (short):** A historical requirement inventory (Waves 146–159 and earlier dependencies) with source precedence and maturity; every downgraded or missing function repaired or assigned a documented dependency; sampled call sites prove it real.
 - **Lane:** ZA.
 - **Named evidence:** `test:wave159-za` POS `RA01 POSITIVE · every one of the ` · NEG `RA01 NEGATIVE · a FABRICATED id (an invented domain, acceptance row and open-loop item) is caught as an orphan — all three`, `RA01 NEGATIVE · removing the only row for one requirement (design → print) is caught as uncovered`
 - **Exercised:** source-scan.
-- **Note:** test:wave159-za is RED on this tree (49 passed, 2 failed, run 2026-12-13 on 1d625e4fb plus this lane's change; the same two checks are red on 1d625e4fb alone): RA01's own positive, that every sampled call site still carries its symbol in code, fails, and so does the lane-upgrade citation check. Six sampled sites and several upgrade citations now sit a line or more from their symbol after the round-Z merges (lib/intent/movement-signals.ts, lib/documents/presentation-deck.ts, lib/listing-presentation/section-drip.ts, lib/content-intel/topic-themes.ts, lib/kernel/tour-optimizer.ts). The finder is right to refuse a moved citation, and a red guard is FAIL. What the guard otherwise shows (static by nature: an inventory derived from the registries and the tree, SIMULATED, no live data): every annotation id resolves, every requirement has a row, every capability graded below its target carries a lane and a priority or a named owner dependency, and the finder controls catch a fabricated id, a dropped requirement and a moved, commented, tombstoned or string-only call site. To clear: re-anchor the citations in scripts/wave159-retrospective-maturity.ts and run it with --write; the row can then read PASS—CODE. Caveats that stay: the call sites are a sample; final reports for Waves 146–155 do not exist in the tree or its history; grades are judgement.
+- **Note:** test:wave159-za is GREEN on the integrated tree (51 passed, 0 failed, run 2026-12-13 after the ZM merge): the integrator re-anchored the 25 citations that the round-Z merges and the orphan-export seam tags had moved a line or two (lib/intent/movement-signals.ts, lib/documents/presentation-deck.ts, lib/listing-presentation/section-drip.ts, lib/content-intel/topic-themes.ts, lib/kernel/tour-optimizer.ts, lib/did/speech-route.ts) and re-ran scripts/wave159-retrospective-maturity.ts --write. The finder refused every moved citation until then, which is the rule working. What the guard shows (static by nature: an inventory derived from the registries and the tree, SIMULATED, no live data): every annotation id resolves, every requirement has a row, every capability graded below its target carries a lane and a priority or a named owner dependency, every sampled call site carries its symbol in code, and the finder controls catch a fabricated id, a dropped requirement and a moved, commented, tombstoned or string-only call site. Caveats that stay: the call sites are a sample; final reports for Waves 146–155 do not exist in the tree or its history; grades are judgement.
 
 ### G159-RA02 — PASS—CODE
 
@@ -917,7 +917,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Lane:** ZV.
 - **Named evidence:** `test:wave159-zv` POS `RA15 POSITIVE CONTROL the cover-label reader rejects` · NEG `RA15 NEGATIVE the testimonial cover no longer claims`<br>`test:wave159-zn` POS `a different AUDIENCE chooses a different thesis over the same facts` · NEG `a maintenance dump is a critical thematic failure (never the issue)`
 - **Exercised:** driven-door, rendered.
-- **Note:** Primary lane ZV; ZA, ZN and ZT2 named. ZA's baseline names a before-state for every representative journey and the round-Z lanes recorded before → after against it, but ZA's guard (test:wave159-za) is red on this tree on unrelated citation drift (see G159-RA01) and is not cited. ZV's reels export 7 of 7 formats to all four ratios against 0 of 7 at base, with before and after stills RENDERED and every NEGATIVE red at base; ZN's issue thesis changes with the audience over the same facts (SIMULATED); ZT2 compares its catalogue renders with the base tree. Every proof is labelled SIMULATED or RENDERED, none live, and the five release states are preserved (G159-R1..R5; G159-Z25 holds the no-override rule). Missing: the running UI and its exports were not inspected in the app (running-app screenshots: lane ZP, pending integration), and latency and cost were not measured.
+- **Note:** Primary lane ZV; ZA, ZN and ZT2 named. ZA's baseline names a before-state for every representative journey and the round-Z lanes recorded before → after against it, and ZA's guard (test:wave159-za) is green on the integrated tree after the citation re-anchor (see G159-RA01); it proves the inventory, not the before → after usefulness, so it is not cited here. ZV's reels export 7 of 7 formats to all four ratios against 0 of 7 at base, with before and after stills RENDERED and every NEGATIVE red at base; ZN's issue thesis changes with the audience over the same facts (SIMULATED); ZT2 compares its catalogue renders with the base tree. Every proof is labelled SIMULATED or RENDERED, none live, and the five release states are preserved (G159-R1..R5; G159-Z25 holds the no-override rule). Missing: the running UI and its exports were not inspected in the app (running-app screenshots: lane ZP, pending integration), and latency and cost were not measured.
 
 ## Open and owner-held findings of the independent review
 

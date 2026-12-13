@@ -34,7 +34,7 @@ public release. A complete green branch may still be NOT READY for public subscr
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | MET | 2026-12-12 | ci | integrator | head 38917f739451d307f0633a0f308b8ff935c445dd: guards run 48933856366 green, both halves; build run 48933856412 green; chain log final line GUARD_EXIT=0 |
+| CODE GREEN | NOT MET | 2026-12-13 | — | integrator | pending: round Z (directive of 2026-12-12, owner messages of 2026-12-13) changed the tree after the last certified commit, 38917f739451d307f0633a0f308b8ff935c445dd (guards run 48933856366 green, both halves; build run 48933856412 green; chain log final line GUARD_EXIT=0 — recorded under "What was run on the certified commit" below). The round-Z head is not certified until its own serial chain, build and CI are green and a sheet-only commit writes this row MET for it. |
 | SECURITY READBACK GREEN | NOT MET | 2026-12-07 | live_read | lane 159B (postgres, read-only SELECTs) | read 2026-12-07 17:54–17:59 UTC on hrvaqgvukzxfskkcrwbt (LR45–LR54): the five private document buckets have 19 bucket-wide PERMISSIVE policies and 0 RESTRICTIVE; listing-media has 4 PERMISSIVE and 0 RESTRICTIVE; §R.6 not applied (all 10 fingerprints equal 2026-12-04); m1347 and m1348 not applied; 4 portal seed seats unlinked; 0 policies name an office; anon holds TRUNCATE on 809 of 813 public tables; the two-tenant live checks NOT RUN. Open: R-1 … R-8 of WAVE159-OWNER-SQL-PACKETS.md. |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off of any exact versioned document and no provider licence or contract recorded (steps 9 and 10) |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run (steps 13 and 14) |
@@ -195,9 +195,9 @@ and none of them is MET.
   the line's state matches the file's own first line; a packet a later lane brings turns it red until its line is added.
   **Apply order, safest first:** (1) the database locks that stop one signed-in person rewriting their own role, split, vendor
   or money rows, in this order: m1373, m1374, m1376, m1370, m1371, m1380, m1382, m1378, m1387, m1379; (2) the narrower reach and
-  money locks: m1381, m1383, m1384, m1385, m1386, m1377, m1347, m1348, then round Y's coordinator reach, m1398 and m1399; (3) packets with a dependency: m1349 before m1375, then
+  money locks: m1381, m1383, m1384, m1385, m1386, m1377, m1347, m1348, then round Y's coordinator reach, m1398 and m1399, then round Z's team-lead contact reach, m1465 (after m963 and m431); (3) packets with a dependency: m1349 before m1375, then
   m1350, m1361, m1351, m1365; m1388 after m1375 and m1386, its Part B only after the code table in Packet — m1388 is empty; m1369 only after the reads named in Packet 19 move to the service path; round Y's: m1400 after m1349 and m1375, then m1401; m1404, then m1405 (its Part B ends the sessions of the connections it quarantines); m1406, then m1407; (4) feature packets that
-  change no reach: m1372, m1354, m1355, m1360, m1402, m1403, m1408, m1415; (5) m1353 last among the packets that change behaviour, and only after counsel approves the exact words (step 9); (6) m1414, Step 7's TRUNCATE sweep, after every packet above has run and its AFTER passed, so the N28 AFTER run finds it last. Each
+  change no reach: m1372, m1354, m1355, m1360, m1402, m1403, m1408, m1415, and round Z's m1470 and m1471 (independent of each other); (5) m1353 last among the packets that change behaviour, and only after counsel approves the exact words (step 9); (6) m1414, Step 7's TRUNCATE sweep, after every packet above has run and its AFTER passed, so the N28 AFTER run finds it last. Each
   line's "Needs first" names its own dependency. Registers: every OI-SEC row, OI-04, OI-05, OI-19, OI-23 to OI-26, OI-A0-2, OI-A1-1,
   OI-D-2, OI-K2-1, OI-L-1, OI-S-1 and OI-V-1 (the register says which packet each belongs to).
 - **Who:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor
@@ -476,6 +476,24 @@ and none of them is MET.
   - BEFORE: the file's BEFORE readback (the primary key, exactly one `UNIQUE (email, tos_version)`, the m1066 CHECK; row-level security on; record the receipt counts) and WAVE159-OWNER-SQL-PACKETS.md Packet — m1408.
   - AFTER: Positive: inside one transaction that ends in ROLLBACK, two receipts of the same email and version insert (2 rows). Negative: an UPDATE of either receipt is refused 23514, and a DELETE is refused 23514. Then regenerate `scripts/unique-indexes.ts`.
   - ROLLBACK: the file's own ROLLBACK, only while no `(email, tos_version)` pair repeats (otherwise STOP: restoring the index would mean deleting acceptance evidence), Packet — m1408 "Rollback".
+- m1465 status: NOT APPLIED — `m1465-a-team-lead-reads-a-contact-by-the-team-its-agent-is-on-now.sql` (round Z lane ZA2, team-transfer reach, G159-Z02); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159, round Z, lane ZA2 (team transfer: the integrator's two reach defects)`
+  - What it does: rewrites the live policy `contacts.team_lead_read_team_contacts` (m963) to the app's rule: a team lead reads a contact when its agent is on a team they lead NOW (or its stamped team is led and its agent is on no other team now), not by the team stamped at conversion or a stale roster row. No table, column or CHECK.
+  - Needs first: m963 and m431 (the file's Step 0 refuses the whole packet, changing nothing, when either is missing).
+  - BEFORE: the file's Step 0 and the current policy text (it names `team_members`), and WAVE159-OWNER-SQL-PACKETS.md Packet — m1465.
+  - AFTER: Positive: the policy text names `agent_team_id` and `is_tenant_principal_team_lead()`; on a TEST tenant inside BEGIN … ROLLBACK the new lead reads the moved agent's contact (1 row). Negative: the old lead, with the stale roster row left active, reads 0 rows. Positive control: with no move the lead reads it.
+  - ROLLBACK: the file's own ROLLBACK (the exact inverse; restores the m963 policy text), Packet — m1465 "Rollback".
+- m1470 status: NOT APPLIED — `m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql` (round Z lane ZV, Z17 / RA06, owner request 2026-12-13); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: adds `public.on_camera_releases`, the recorded release of a real person on camera who is not the agent (uses agreed, text version and fingerprint, signature, a minor's guardian, who recorded it, a withdrawal stamp), with tenant-staff SELECT only, service-role writes, and a trigger that keeps a release final except its one withdrawal. It approves no release wording: counsel reviews `ON_CAMERA_RELEASE_TEXT` first (step 9).
+  - Needs first: none (independent of every other packet).
+  - BEFORE: the file's BEFORE readback (the table and function absent; the referenced tables and helper functions present) and Packet — m1470.
+  - AFTER: Positive: the file's AFTER readback (the columns, row security on, the policies; authenticated cannot insert, anon cannot read); in a rolled-back transaction an adult's release inserts and a withdrawal stamps once. Negative: a minor with no guardian signature, a change of who signed, and a second withdrawal are each refused 23514. Then regenerate the schema caches and lift the two OWNER_HELD rows in `scripts/os-coverage-ledger.ts`.
+  - ROLLBACK: the file's own ROLLBACK, Packet — m1470 "Rollback" (only while no real release has been recorded: a recorded release is evidence).
+- m1471 status: NOT APPLIED — `m1471-a-video-ads-hook-and-hold-are-counted-not-guessed.sql` (round Z lane ZV, RA08); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: adds three nullable non-negative integer counts to `ad_performance` (`video_plays_3s`, `video_thruplays`, `link_clicks`) so a video ad's hook rate, hold rate and link CTR are counted, not inferred. NULL means not reported. No backfill, no policy change.
+  - Needs first: none (independent of m1470).
+  - BEFORE: the file's BEFORE readback (the three columns absent; record the row count) and Packet — m1471.
+  - AFTER: Positive: the three columns read back integer and nullable, and the row count is unchanged. Negative: no row carries a value yet, and a negative count is refused 23514. Then regenerate the schema snapshot.
+  - ROLLBACK: the file's own ROLLBACK (drop the three columns), Packet — m1471 "Rollback".
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 
@@ -676,7 +694,7 @@ decision or action; the step says how, with its read-back. Engineering rows (EN-
 
 | Gate | Release state | Steps | State today |
 |---|---|---|---|
-| G159-R1 | CODE GREEN | the integrator's certification (table above) | MET 2026-12-12 — head `38917f73`; guards runs 48933849013 (push) and 48933856366 (pull request) green, both halves; build run 48933856412 green; the full chain ended `GUARD_EXIT=0`. Previous MET 2026-12-08 — head `1047a8b5`, superseded by round Y |
+| G159-R1 | CODE GREEN | the integrator's certification (table above) | NOT MET 2026-12-13 — pending the round-Z head; last MET 2026-12-12 — head `38917f73`; guards runs 48933849013 (push) and 48933856366 (pull request) green, both halves; build run 48933856412 green; the full chain ended `GUARD_EXIT=0`. Previous MET 2026-12-08 — head `1047a8b5`, superseded by round Y |
 | G159-R2 | SECURITY READBACK GREEN | 1, 2, 3, 4, 6, 7, 14 (two-tenant checks) | NOT MET — read 2026-12-07 by lane 159B |
 | G159-R3 | LEGAL/LICENSING READY | 9, 10 | NOT MET — no counsel sign-off, no licence |
 | G159-R4 | PREVIEW LIVE VERIFIED | 8, 12, 13, 14 | NOT MET — no deployment |
