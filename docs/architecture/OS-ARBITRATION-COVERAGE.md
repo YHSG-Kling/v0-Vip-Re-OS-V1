@@ -22,7 +22,7 @@ Rows: **3171** — working **3051** · partial **0** · missing **59** · owner-
 | server_action (read-only, not rows) | 1212 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
-| runtime files scanned | 5543 |
+| runtime files scanned | 5544 |
 
 | trigger kind | rows | working | partial | missing |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ Missing links across all rows: worker 82 · owner 22 · trigger 6 · evidence 2.
 | IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3646 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
 | BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3631 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:91 · `approverFor` @ lib/kernel/approval-authority.ts:118 |
-| COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1892 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
+| COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1897 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
 | EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
 | VERIFY · LEDGER · READER | `withActionLedger` @ lib/kernel/action-ledger.ts:656 · `ledgerToolCall` @ lib/kernel/action-ledger.ts:752 |
 | RECOVER / LEARN | `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 · `redispatchSendIntent` @ lib/providers/dispatch.ts:426 |
@@ -56,7 +56,7 @@ Missing links across all rows: worker 82 · owner 22 · trigger 6 · evidence 2.
 
 | plane | rows | working | partial | missing |
 |---|---|---|---|---|
-| P1 platform · billing · metering | 791 | 778 | 0 | 4 |
+| P1 platform · billing · metering | 792 | 779 | 0 | 4 |
 | P2 tenant provisioning · seats · offices · websites | 368 | 359 | 0 | 3 |
 | P3 command center · NL / voice · tasks · approvals | 763 | 748 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 529 | 510 | 0 | 17 |
@@ -77,7 +77,7 @@ Unclassified rows (no plane matcher): 234.
 | Organization and membership | 120 | 113 | 0 | 6 | `server_action:app/actions/admin/invitations.ts#revokeInvitationAction` @ app/actions/admin/invitations.ts:198 |
 | Tenant website / landing / IDX | 258 | 249 | 0 | 4 | `http:/api/form-wizard/intake-notes` @ app/api/form-wizard/intake-notes/route.ts:20 |
 | Platform provider fabric | 246 | 240 | 0 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
-| Platform security | 387 | 375 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
+| Platform security | 391 | 379 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
 | Kernel supervisor / mission board | 160 | 152 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
 | Manager-to-manager bus | 906 | 898 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
 | Cron / scheduling / watchers | 285 | 282 | 0 | 3 | `cron:/api/cron/marketing-agent-weekly` @ app/api/cron/marketing-agent-weekly/route.ts:33 |
