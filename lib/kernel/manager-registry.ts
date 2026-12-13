@@ -11,7 +11,7 @@
  * Command Center UI (client) share ONE source of truth for manager identity + labels —
  * no drift between a server map and a hand-kept client KIND_LABEL.
  *
- * 12 accountable managers. The first 10 mirror managed_agents.agent_kind (lib/agents/spawn-helper.ts
+ * 13 accountable managers. The first 10 mirror managed_agents.agent_kind (lib/agents/spawn-helper.ts
  * AgentKind) — the lead-working bench: the 6 core managers + Ads Manager (m193) + AI ISA (m197,
  * lead qualification/nurture) + Recruiting Manager (m215, agent recruiting / talent pipeline —
  * brokerage growth) + Data Steward (m203, data integrity / identity / field stewardship).
@@ -20,17 +20,17 @@
  * distinct sales-boundary seat — brand/promotion overlapped campaign_orchestrator's own
  * "multi-touch campaigns & content" charter on the SAME tables. SURVIVORS: organic
  * brand/content/social/newsletter/direct-mail/SEO-GEO work → campaign_orchestrator
- * (lib/kernel/manager-registry.ts:52, lib/agents/campaign-orchestrator.ts); paid-spend
+ * (lib/kernel/manager-registry.ts:90, lib/agents/campaign-orchestrator.ts); paid-spend
  * work already routed to ads_manager unchanged. See supabase/migrations/m618-retire-marketing-agent-manager.sql
  * (WRITTEN, NOT APPLIED) for the managed_agents.agent_kind / manager_signals CHECK + backfill.
- * The final 2 are BACK-OFFICE OVERSIGHT managers — orthogonal to the customer journey, so they do
+ * The next 2 are BACK-OFFICE OVERSIGHT managers — orthogonal to the customer journey, so they do
  * NOT split a sales boundary (and are not spawned as autonomous lead-working agents); they exist to
  * make two cross-cutting functions ACCOUNTABLE instead of diffused into Data Steward / Deal Coord:
  *   · Compliance Officer — Fair Housing peer-review, consent/TCPA suppression + recovery, the
  *                          regulatory-change watcher (the named owner those domains escalate to).
  *   · Finance Manager    — commission ledger/disbursement, brokerage P&L, billing, budgets,
  *                          the GCI/commission forecast (back-office money, distinct from the TC).
- *
+ * The 13th is the OPERATIONS manager, Cron Manager (cron_manager) — the heartbeat as a governed domain.
  * ── PRESERVED MANAGER BOUNDARIES (the product's governance contract) ──────────
  * Sides of the business map to managers precisely — no blurring:
  *   · AI ISA            — leads (unconsented, ISA + brokerage owned) and ISA
@@ -97,7 +97,7 @@ export const MANAGERS: Record<ManagerKey, ManagerInfo> = {
   //    sales journey; they make compliance & finance ACCOUNTABLE instead of diffused. ──
   compliance_officer:    { key: "compliance_officer",    label: "Compliance Officer",    domain: "Fair Housing, consent & regulatory governance", accent: "bg-cyan-100 text-cyan-800" },
   finance_manager:       { key: "finance_manager",       label: "Finance Manager",       domain: "Commissions, brokerage P&L & back-office finance", accent: "bg-lime-100 text-lime-800" },
-  // ── The OPERATIONS manager — the 14th seat: the heartbeat itself is a governed
+  // ── The OPERATIONS manager — the 13th seat: the heartbeat itself is a governed
   //    domain. Owns cron dispatch + loop health + the bus's self-heal + per-manager
   //    SLO + the OS sentinel — the manager that keeps every OTHER manager running.
   cron_manager:          { key: "cron_manager",          label: "Cron Manager",          domain: "Schedules, heartbeat & loop health (operations)", accent: "bg-fuchsia-100 text-fuchsia-800" },
