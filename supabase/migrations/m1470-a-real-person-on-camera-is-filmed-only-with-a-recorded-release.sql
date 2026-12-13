@@ -36,6 +36,18 @@
 --      INSERT, UPDATE, DELETE and TRUNCATE on this table.
 --   3. public.on_camera_release_is_final() (pinned search_path) — a release is evidence: DELETE is refused, TRUNCATE is refused,
 --      and an UPDATE may only stamp the withdrawal (revoked_at / revoked_by / revoked_reason) once, changing nothing else.
+--      THE FOREIGN-KEY RULE (wave 159 round Z, lane ZRA, B2 — one rule, chosen and written here): the referential actions on
+--      this table must be able to run, so erasing a referenced row and rolling back a tenant still work. The trigger admits
+--      exactly two more changes, and only when the row they answer for is already gone:
+--        a. an ON DELETE SET NULL — an UPDATE whose only change is a reference column (video_project_id, subject_contact_id,
+--           recorded_by, revoked_by) going NULL because the video, contact or user it named no longer exists. The release, the
+--           name that signed, the text and the uses stay: erasing the contact unlinks the record, never destroys it.
+--        b. an ON DELETE CASCADE from the brokerage — a DELETE when the release's brokerage row no longer exists (a tenant
+--           rollback takes its releases with it, never one alone).
+--      Before this rule the trigger raised check_violation inside every referential action, so deleting a referenced contact,
+--      video, user or brokerage aborted. ON DELETE RESTRICT was the other choice and was NOT taken: it would block a contact's
+--      erasure and a tenant rollback outright. Only the service role and the table owner can write here; both read every row,
+--      so "already gone" is not a row hidden by row security.
 --
 -- BEFORE (the owner runs these; STOP if any differs):
 --   SELECT to_regclass('public.on_camera_releases');                                                     -- NULL
@@ -79,6 +91,25 @@
 --     DELETE FROM public.on_camera_releases WHERE brokerage_id = :b AND subject_name = 'Readback Person';                          -- 23514
 --   ROLLBACK;
 --   BEGIN;
+--     -- B2 NEGATIVE: unlinking the person by hand while their contact still exists is refused 23514 (pick any contact :c of :b).
+--     INSERT INTO public.on_camera_releases (brokerage_id, subject_name, subject_contact_id, signed_name, signature_method,
+--       release_text_version, release_text_sha256, uses_organic, uses_paid, signed_at)
+--     VALUES (:b, 'Readback Person', :c, 'Readback Person', 'typed_name', '2026-12-v1', repeat('a', 64), true, false, now());
+--     UPDATE public.on_camera_releases SET subject_contact_id = NULL WHERE brokerage_id = :b AND subject_name = 'Readback Person';  -- 23514
+--   ROLLBACK;
+--   BEGIN;
+--     -- B2 POSITIVE: erasing the contact the release names succeeds, and the release stays, unlinked (ends in ROLLBACK, so the
+--     -- contact is not lost; pick a contact with no other records — another table's own rule may refuse the delete first).
+--     INSERT INTO public.on_camera_releases (brokerage_id, subject_name, subject_contact_id, signed_name, signature_method,
+--       release_text_version, release_text_sha256, uses_organic, uses_paid, signed_at)
+--     VALUES (:b, 'Readback Person', :c, 'Readback Person', 'typed_name', '2026-12-v1', repeat('a', 64), true, false, now());
+--     DELETE FROM public.contacts WHERE id = :c;                                                            -- 1 row (no 23514)
+--     SELECT count(*), count(subject_contact_id) FROM public.on_camera_releases
+--      WHERE brokerage_id = :b AND subject_name = 'Readback Person';                                       -- 1, 0
+--   ROLLBACK;
+--   (A brokerage delete — a tenant rollback — cascades by rule b; it is not read back here, because that would delete a real
+--   tenant. The direct DELETE above, with the brokerage still present, is the rule's negative.)
+--   BEGIN;
 --     -- POSITIVE then NEGATIVE: a withdrawal stamps once (1 row), and a second withdrawal is refused 23514.
 --     INSERT INTO public.on_camera_releases (brokerage_id, subject_name, signed_name, signature_method, release_text_version,
 --       release_text_sha256, uses_organic, uses_paid, signed_at)
@@ -97,6 +128,8 @@
 --   DROP FUNCTION IF EXISTS public.on_camera_release_is_final();
 --   DROP TABLE IF EXISTS public.on_camera_releases;
 --   COMMIT;
+--   (Re-runnable as written: on a table that is already gone, PostgreSQL 9.4 and later answer `DROP TRIGGER IF EXISTS … ON` it
+--   with NOTICE "relation … does not exist, skipping", not an error — measured on PostgreSQL 16, wave 159 round Z, lane ZRA.)
 --   (the code keeps working: every check answers "not switched on yet" and holds.)
 
 BEGIN;
@@ -158,12 +191,32 @@ BEGIN
   -- Nested, never one AND: OLD and NEW are unassigned in the statement-level TRUNCATE trigger, and SQL does not promise to
   -- short-circuit.
   IF TG_OP = 'UPDATE' THEN
+    -- The one withdrawal stamp, changing nothing else.
     IF OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
        AND (to_jsonb(NEW) - ARRAY['revoked_at', 'revoked_by', 'revoked_reason']) = (to_jsonb(OLD) - ARRAY['revoked_at', 'revoked_by', 'revoked_reason']) THEN
       RETURN NEW;
     END IF;
+    -- B2 rule a — an ON DELETE SET NULL: only reference columns change, and each one is unchanged or went NULL because the row
+    -- it named no longer exists.
+    IF (to_jsonb(NEW) - ARRAY['video_project_id', 'subject_contact_id', 'recorded_by', 'revoked_by'])
+         = (to_jsonb(OLD) - ARRAY['video_project_id', 'subject_contact_id', 'recorded_by', 'revoked_by'])
+       AND (NEW.video_project_id IS NOT DISTINCT FROM OLD.video_project_id
+            OR (NEW.video_project_id IS NULL AND NOT EXISTS (SELECT 1 FROM public.ai_video_projects v WHERE v.id = OLD.video_project_id)))
+       AND (NEW.subject_contact_id IS NOT DISTINCT FROM OLD.subject_contact_id
+            OR (NEW.subject_contact_id IS NULL AND NOT EXISTS (SELECT 1 FROM public.contacts c WHERE c.id = OLD.subject_contact_id)))
+       AND (NEW.recorded_by IS NOT DISTINCT FROM OLD.recorded_by
+            OR (NEW.recorded_by IS NULL AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = OLD.recorded_by)))
+       AND (NEW.revoked_by IS NOT DISTINCT FROM OLD.revoked_by
+            OR (NEW.revoked_by IS NULL AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = OLD.revoked_by))) THEN
+      RETURN NEW;
+    END IF;
+  ELSIF TG_OP = 'DELETE' THEN
+    -- B2 rule b — an ON DELETE CASCADE from the brokerage: the release goes with its tenant, never alone.
+    IF NOT EXISTS (SELECT 1 FROM public.brokerages b WHERE b.id = OLD.brokerage_id) THEN
+      RETURN OLD;
+    END IF;
   END IF;
-  RAISE EXCEPTION 'An on-camera release is evidence: it can be signed and later withdrawn once, never changed or removed (%).', TG_OP
+  RAISE EXCEPTION 'An on-camera release is evidence: it can be signed and later withdrawn once, never changed or removed (%); only a deleted video, contact, user or brokerage it names may unlink or remove it.', TG_OP
     USING ERRCODE = 'check_violation';
 END;
 $$;

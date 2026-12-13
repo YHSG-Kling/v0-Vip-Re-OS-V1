@@ -10,7 +10,7 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import type { ActionContext } from "@/lib/kernel/action-ledger"
 import type { AdBuildInput, AdObjective, VideoAdPackageSpec } from "./connectors/ad-payload"
-import { verifyOnCameraReleases } from "@/lib/video/video-staging"
+import { verifyOnCameraReleases, onCameraSubjectsOf } from "@/lib/video/video-staging"
 import { getConnector, loadConnectorCredential } from "./connectors/registry"
 import { adCredentialPlatform } from "./connection-status"
 // THE LAST DOOR BEFORE THE PLATFORM. The define doors gate the exclusion slot
@@ -95,11 +95,11 @@ export async function assembleAdFromCampaign(
     if (assetErr) return { ok: false, error: `could not read this creative's media asset: ${assetErr.message}` }
     const pkg = ((asset as { metadata?: Record<string, any> | null } | null)?.metadata ?? {}).video_ad as Record<string, any> | undefined
     if (pkg && typeof pkg === "object") {
-      const subjects = Array.isArray(pkg.on_camera_subjects)
-        ? (pkg.on_camera_subjects as Array<{ release_id?: string; name?: string }>).map((x) => ({ releaseId: x.release_id ?? null, name: x.name ?? null }))
-        : []
+      // B5 (wave 159 round Z, lane ZRA): the stored subjects are read by the one parser (who attached each release, the person it
+      // names) and the release is re-checked against the video the package was cut from (`video_id`, written at packaging).
+      const subjects = onCameraSubjectsOf({ video_metadata: { on_camera_subjects: pkg.on_camera_subjects } }).subjects
       const releaseRequired = pkg.release_required === true || subjects.length > 0
-      const release = releaseRequired ? await verifyOnCameraReleases(supabase, { brokerageId: campaign.brokerage_id, subjects, use: "paid" }) : null
+      const release = releaseRequired ? await verifyOnCameraReleases(supabase, { brokerageId: campaign.brokerage_id, subjects, use: "paid", videoId: typeof pkg.video_id === "string" ? pkg.video_id : null }) : null
       // The partnership is RE-JUDGED here from what is on record — the partner's account and the date their permission was
       // recorded — by the one rule (lib/ads/connectors/ad-payload.ts partnershipReadiness); a stored `ready: true` alone is never trusted.
       const stored = (pkg.partnership ?? { mode: "none" }) as { mode?: string; partner_handle?: string | null; permission_recorded_at?: string | null }

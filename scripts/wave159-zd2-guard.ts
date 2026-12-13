@@ -601,7 +601,10 @@ async function main() {
     type Z = { rec?: Record<string, unknown>; contact?: Record<string, unknown>; brokerage?: Record<string, unknown>; consent?: unknown[]; refuse?: Record<string, string>; sealer?: unknown; brokerageId?: string }
     const seedOf = (o: Z = {}) => memSupabase({
         generated_documents: [{ id: DOC, brokerage_id: B1, contact_id: C, document_type: "seller_cma_report", metadata: { artifact: { ...REC, ...(o.rec ?? {}) } } }],
-        contacts: [{ id: C, brokerage_id: B1, first_name: "Morgan", mailing_address: "88 Pelican Point", mailing_city: "Navarre", mailing_state: "FL", mailing_zip: "32566", email_opt_out: false, sms_opt_out: false, direct_mail_opt_out: false, ...(o.contact ?? {}) }],
+        // Round Z (lane ZRA, A5): the recipient is the principal agent's own contact (contacts.agent_id → agents.user_id = A17), so the
+        // door's contact reach (assertWorksAgentRecord) admits the agent the file speaks for — the RULE, not a bypass.
+        agents: [{ id: id("e", 17), user_id: id("a", 17), brokerage_id: B1, team_id: null }],
+        contacts: [{ id: C, brokerage_id: B1, agent_id: id("e", 17), first_name: "Morgan", mailing_address: "88 Pelican Point", mailing_city: "Navarre", mailing_state: "FL", mailing_zip: "32566", email_opt_out: false, sms_opt_out: false, direct_mail_opt_out: false, ...(o.contact ?? {}) }],
         brokerages: [{ id: B1, name: "Harbor & Pine Realty", license_number: "BK3012345", license_state: "FL", address: "100 Gulf Breeze Pkwy", city: "Navarre", state: "FL", zip: "32566", ...(o.brokerage ?? {}) }],
         contact_consent_events: o.consent ?? [consentRow(["email", "sms"])],
       }, { refuse: o.refuse ?? {} })

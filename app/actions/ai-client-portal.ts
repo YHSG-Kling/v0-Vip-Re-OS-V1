@@ -64,9 +64,14 @@ export async function getRecommendedProperties(params: {
     const statedMinBaths = said("minBaths") ? criteria?.minBaths ?? null : null
 
     // Build query based on preferences
+    // WAVE 159 round Z (lane ZRA, A1) — NAMED PUBLIC COLUMNS, NEVER `*` (CLAUDE.md §5: contacts see no financials). These
+    // rows reach the browser (the portal page hands them to a "use client" dashboard), and `*` carried the seller's walk-away
+    // price, the commission rate, the marketing budget, the seller's contact id, appointment notes and showing instructions to
+    // the buyer. Read only what the ranking, the rent query and the card use; the returned object is built from
+    // portalListingFields below, never by spreading the row.
     let query = supabase
       .from("listings")
-      .select("*")
+      .select("id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, status, property_type, primary_photo_url, hoa_dues, year_built, go_live_date, last_price_change_at, created_at")
       // tenant anchor (scope burn-down): recommendations come from the contact's own brokerage
       .eq("brokerage_id", access.brokerageId)
       .eq("status", "active")
@@ -110,24 +115,20 @@ export async function getRecommendedProperties(params: {
     // spends nothing and shows no cap rate.
     if (plan.wantsCapRates) {
       const shownIds = plan.ranked.slice(0, shown).map((r) => r.id)
-      // LAW 5 (CLAUDE.md §1: consequential actions leave evidence) — the rent lookups are PAID provider requests, so the spend
-      // leaves one action-ledger receipt naming who asked (the gate's session user), for whom (the contact), under which tenant
-      // (the GATE's) and how many lookups it could make. A refused receipt means no lookup ran: every shown home is HELD and
-      // says so — never a figure made without the record.
-      const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-      let ran = false
-      const sourced = await ledgerSessionAction({
-        brokerageId: access.brokerageId, action: "portal.investor_cap_rate.source", actor: { type: "user", userId: access.userId },
-        subject: { type: "contact", id: params.contactId }, riskClass: "READ", reasonCode: "HUMAN_REQUESTED",
-        detail: { homes_shown: shownIds.length, max_rent_lookups: RENT_LOOKUPS_PER_VIEW, goal: plan.goal ?? null },
-      }, async () => { ran = true; return sourceCapRatesForShownHomes(pool, shownIds, access.brokerageId, params.contactId) })
-      const capRates: Record<string, import("@/lib/portal/persona-config").CapRateFigure> = ran
-        ? sourced as Record<string, import("@/lib/portal/persona-config").CapRateFigure>
-        : Object.fromEntries(shownIds.map((id) => [id, { status: "held" as const, reason: "Cap rate held. The rent lookups could not be recorded, so none was made. Nothing was estimated in its place." }]))
+      // LAW 5 (CLAUDE.md §1: consequential actions leave evidence) — each rent lookup is a PAID provider request, so each one
+      // leaves its own action-ledger receipt naming who asked (the gate's session user), for whom (the contact), under which
+      // tenant (the GATE's) and which area it asked about. WAVE 159 round Z (lane ZRA, A3): the receipt is keyed per tenant,
+      // contact, area query and UTC day and carries the figure it bought, so a second view the same day reads that figure back
+      // and asks the provider NOTHING (a reload loop used to repeat up to three paid requests per view: the receipt had no key
+      // and the rental search is uncached by design). A lookup that could not be recorded is HELD — never a figure made
+      // without the record.
+      const capRates = await sourceCapRatesForShownHomes(pool, shownIds, {
+        brokerageId: access.brokerageId, contactId: params.contactId, userId: access.userId, goal: plan.goal ?? null,
+      })
       plan = planPersonaRecommendations({ ...planArgs, capRates })
     }
     const byId = new Map(pool.map((l: any) => [l.id, l]))
-    const properties = plan.ranked.slice(0, shown).map((r) => ({ ...byId.get(r.id), match_reason: r.reasons.join(" · ") || null, cap_rate: r.capRate }))
+    const properties = plan.ranked.slice(0, shown).map((r) => ({ ...portalListingFields(byId.get(r.id) ?? { id: r.id }), match_reason: r.reasons.join(" · ") || null, cap_rate: r.capRate }))
     return { success: true, properties, plan: { lens: plan.lens, goal: plan.goal, personalized: plan.personalized, orderedBy: plan.orderedBy, nextStep: plan.nextStep, asks: plan.asks, capRateNote: plan.capRateNote } }
   } catch (error) {
     console.error("[getRecommendedProperties] Error:", error)
@@ -135,52 +136,156 @@ export async function getRecommendedProperties(params: {
   }
 }
 
-/** At most this many rent lookups (each a paid provider request) are made for one view of the list. */
+/**
+ * WAVE 159 round Z (lane ZRA, A1) — the ONLY fields a returned home carries: public listing facts. What the persona order
+ * ranks on (lib/portal/persona-config.ts PersonaRecommendationListing), what a rent query is built from (area, bedrooms,
+ * property type) and what the picked-for-you card renders (app/components/portal/PersonaPropertiesDashboard.tsx).
+ * `go_live_date` is read for the time on market and is not returned. Never a seller figure, a commission, a budget, a note or
+ * a private contact: the reader above does not even select those columns. `primary_image_url` is the name the card reads;
+ * the column is `primary_photo_url`.
+ */
+function portalListingFields(l: Record<string, any>) {
+  return {
+    id: l.id, address: l.address ?? null, city: l.city ?? null, state: l.state ?? null, zip: l.zip ?? null,
+    list_price: l.list_price ?? null, bedrooms: l.bedrooms ?? null, bathrooms: l.bathrooms ?? null, sqft: l.sqft ?? null,
+    status: l.status ?? null, property_type: l.property_type ?? null, primary_image_url: l.primary_photo_url ?? null,
+    hoa_dues: l.hoa_dues ?? null, year_built: l.year_built ?? null, days_on_market: l.days_on_market ?? null,
+    last_price_change_at: l.last_price_change_at ?? null, created_at: l.created_at ?? null,
+  }
+}
+
+/** At most this many rent queries (each a paid provider request, or today's receipt of one) are answered for one view. */
 const RENT_LOOKUPS_PER_VIEW = 3
+/** The ledger action every rent lookup for the investor's list is receipted under (one spelling, CLAUDE.md §6). */
+const CAP_RATE_ACTION = "portal.investor_cap_rate.source"
 
 /**
  * NOT EXPORTED (a "use server" export is a public endpoint; this spends, so it is reachable only through the gated door
- * above, with the GATE's tenant). One rent lookup per comparable-rental query — the same area, bedrooms and property type
- * share one median, so they share one paid request — up to RENT_LOOKUPS_PER_VIEW; a shown home past the limit is HELD and
- * says so. The rent reader never throws by contract; a throw anyway is held, never a figure.
+ * above, with the GATE's tenant). One rent query per comparable-rental group — the same area, bedrooms and property type
+ * share one median, so they share one paid request — for the first RENT_LOOKUPS_PER_VIEW groups; a shown home past the limit
+ * is HELD and says so. The rent reader never throws by contract; a throw anyway is held, never a figure.
+ *
+ * WAVE 159 round Z (lane ZRA, A3) — ONE PAID REQUEST PER AREA PER CONTACT PER DAY. Each query's receipt is keyed on the tenant,
+ * the contact, the query and the UTC day (its explicit idempotency key, UNIQUE on agent_action_ledger), and on success the
+ * figure it bought is attached to that same receipt (attachActionEvidence: the median rent and the sample size the cap rate
+ * is computed from — never a comparable row, because rental listings are never cached, lib/property/rentcast.ts). Before asking, today's receipts are read (service
+ * client, tenant-pinned, error read): a query with an executed receipt is answered from it and the provider is not asked. A
+ * racing view loses the key (23505), is not run, and reads the winner's figure back. A failure that may pass (the provider
+ * did not answer, the reader threw, the IDX check could not be read) settles `failed`, so a later view may ask again, and the
+ * ledger's loop cap stops it after three unchanged failures. A refused read of today's receipts asks NOTHING (fail closed).
  */
 async function sourceCapRatesForShownHomes(
-  pool: Array<Record<string, any>>, shownIds: string[], brokerageId: string, contactId: string,
+  pool: Array<Record<string, any>>, shownIds: string[], a: { brokerageId: string; contactId: string; userId: string; goal: string | null },
 ): Promise<Record<string, import("@/lib/portal/persona-config").CapRateFigure>> {
-  const { estimateMonthlyRentFromComps, capRateFromProviderRent } = await import("@/lib/property/rent-estimate")
+  type Figure = import("@/lib/portal/persona-config").CapRateFigure
+  const { estimateMonthlyRentFromComps, capRateFromProviderRent, PROVIDER_RENT_LABEL } = await import("@/lib/property/rent-estimate")
+  const { ledgerSessionAction, attachActionEvidence, LEDGER_LOOP_STOPPED } = await import("@/lib/kernel/action-ledger")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  type RentEstimate = Awaited<ReturnType<typeof estimateMonthlyRentFromComps>>
+  const svc = createServiceClient()
   const byId = new Map(pool.map((l) => [String(l.id), l]))
   const groups = new Map<string, string[]>()
   for (const id of shownIds) {
     const l = byId.get(id)
     if (!l) continue
-    const key = [l.zip ?? "", l.city ?? "", l.state ?? "", l.bedrooms ?? "", l.property_type ?? ""].join("|")
-    groups.set(key, [...(groups.get(key) ?? []), id])
+    const q = [l.zip ?? "", l.city ?? "", l.state ?? "", l.bedrooms ?? "", l.property_type ?? ""].map((v) => String(v).trim().toLowerCase()).join("|")
+    groups.set(q, [...(groups.get(q) ?? []), id])
   }
-  const out: Record<string, import("@/lib/portal/persona-config").CapRateFigure> = {}
-  let lookups = 0
-  for (const members of groups.values()) {
-    if (lookups >= RENT_LOOKUPS_PER_VIEW) {
-      for (const id of members) out[id] = { status: "held", reason: `Cap rate held. At most ${RENT_LOOKUPS_PER_VIEW} rent lookups are made for one view (each is a paid request), and this home was not among them. Open the home for its own investment snapshot.` }
-      continue
+  const out: Record<string, Figure> = {}
+  const hold = (ids: string[], reason: string) => { for (const id of ids) out[id] = { status: "held", reason } }
+  const entries = [...groups.entries()]
+  for (const [, members] of entries.slice(RENT_LOOKUPS_PER_VIEW)) {
+    hold(members, `Cap rate held. At most ${RENT_LOOKUPS_PER_VIEW} rent lookups are made for one view (each is a paid request), and this home was not among them. Open the home for its own investment snapshot.`)
+  }
+  const asked = entries.slice(0, RENT_LOOKUPS_PER_VIEW)
+  if (asked.length === 0) return out
+  const day = new Date().toISOString().slice(0, 10)
+  // The receipt's explicit key (an explicit key wins over a derived one): the action, the tenant, the contact, the day, the query.
+  const keyOf = (q: string) => [CAP_RATE_ACTION, a.brokerageId, a.contactId, day, q].join(":")
+
+  // The figure a receipt stores, and the estimate it stands for (capRateFromProviderRent reads only these fields).
+  const stored = (detail: unknown): RentEstimate | null => {
+    const f = (detail && typeof detail === "object" ? (detail as Record<string, any>).rent_figure : null) as Record<string, any> | null
+    if (!f || typeof f !== "object" || typeof f.available !== "boolean") return null
+    return {
+      kind: "provider_sourced_rent_comps", provider: "rentcast", label: typeof f.label === "string" ? f.label : PROVIDER_RENT_LABEL,
+      available: f.available, monthlyRent: typeof f.monthlyRent === "number" ? f.monthlyRent : null, rangeLow: null, rangeHigh: null,
+      sampleSize: typeof f.sampleSize === "number" ? f.sampleSize : 0, comps: [], unavailableNote: typeof f.unavailableNote === "string" ? f.unavailableNote : null,
+      unavailableReason: f.unavailableReason ?? null, eligibilityReason: null,
     }
-    lookups++
-    const first = byId.get(members[0])!
-    let est: Awaited<ReturnType<typeof estimateMonthlyRentFromComps>> | null = null
-    try {
-      est = await estimateMonthlyRentFromComps({
-        brokerageId, contactId, city: first.city ?? null, state: first.state ?? null, zip: first.zip ?? null,
-        bedrooms: first.bedrooms ?? null, bathroomsMin: null, propertyType: first.property_type ?? null,
-        // The buyer-portal investment lane (the snapshot's own lane) — never buyer_search.
-        systemSource: "portal_investment_snapshot",
-      })
-    } catch (e) {
-      console.error("[getRecommendedProperties] rent lookup threw:", (e as Error)?.message ?? e)
-    }
+  }
+  const figuresFrom = (est: RentEstimate, members: string[]) => {
     for (const id of members) {
-      if (!est) { out[id] = { status: "held", reason: "Cap rate held. The rent lookup failed, so no rent could be read. Nothing was estimated in its place." }; continue }
       const f = capRateFromProviderRent(est, byId.get(id)?.list_price ?? null)
       out[id] = "held" in f ? { status: "held", reason: f.held } : { status: "sourced", ...f, label: est.label }
     }
+  }
+  // A failure that may pass on its own: the provider did not answer, or the IDX check could not be read. Not kept for the day.
+  const mayPass = (est: RentEstimate) => est.unavailableReason === "provider_error" || est.eligibilityReason === "idx_check_unreadable"
+
+  const { data: today, error: todayErr } = await svc.from("agent_action_ledger")
+    .select("idempotency_key, status, detail").eq("brokerage_id", a.brokerageId).eq("action", CAP_RATE_ACTION)
+    .in("idempotency_key", asked.map(([q]) => keyOf(q)))
+  if (todayErr) {
+    for (const [, members] of asked) hold(members, "Cap rate held. Today's earlier rent lookups could not be read, so none was made (a paid request is never repeated on an unread record). Nothing was estimated in its place.")
+    return out
+  }
+  const receipts = new Map(((today ?? []) as Array<{ idempotency_key: string; status: string; detail: unknown }>).map((r) => [r.idempotency_key, r]))
+
+  for (const [q, members] of asked) {
+    const key = keyOf(q)
+    const prior = receipts.get(key)
+    const reuse = prior?.status === "executed" ? stored(prior.detail) : null
+    if (reuse) { figuresFrom(reuse, members); continue }
+    const first = byId.get(members[0])!
+    let ran = false
+    let est: RentEstimate | null = null
+    await ledgerSessionAction({
+      brokerageId: a.brokerageId, action: CAP_RATE_ACTION, actor: { type: "user", userId: a.userId },
+      subject: { type: "contact", id: a.contactId }, riskClass: "READ", reasonCode: "HUMAN_REQUESTED", idempotencyKey: key,
+      detail: {
+        homes_shown: shownIds.length, max_rent_lookups: RENT_LOOKUPS_PER_VIEW, goal: a.goal, lookup_day: day,
+        rent_query: { zip: first.zip ?? null, city: first.city ?? null, state: first.state ?? null, bedrooms: first.bedrooms ?? null, property_type: first.property_type ?? null },
+      },
+    }, async (): Promise<{ success: boolean; error?: string }> => {
+      ran = true
+      try {
+        est = await estimateMonthlyRentFromComps({
+          brokerageId: a.brokerageId, contactId: a.contactId, city: first.city ?? null, state: first.state ?? null, zip: first.zip ?? null,
+          bedrooms: first.bedrooms ?? null, bathroomsMin: null, propertyType: first.property_type ?? null,
+          // The buyer-portal investment lane (the snapshot's own lane) — never buyer_search.
+          systemSource: "portal_investment_snapshot",
+        })
+      } catch (e) {
+        console.error("[getRecommendedProperties] rent lookup threw:", (e as Error)?.message ?? e)
+      }
+      const got = est as RentEstimate | null
+      if (!got || mayPass(got)) return { success: false, error: "the rent lookup did not complete; a later view may ask again" }
+      // The figure rides THIS receipt, found by its own key in this tenant (the claim's id is the ledger's, not handed to run).
+      const own = await svc.from("agent_action_ledger").select("id").eq("brokerage_id", a.brokerageId).eq("idempotency_key", key).maybeSingle()
+      if (own.error || !own.data?.id) return { success: false, error: `the rent figure could not be recorded: ${own.error?.message ?? "the receipt was not found"}` }
+      const kept = await attachActionEvidence({
+        id: own.data.id as string, brokerageId: a.brokerageId,
+        evidence: { rent_figure: { available: got.available, monthlyRent: got.monthlyRent, sampleSize: got.sampleSize, label: got.label, unavailableNote: got.unavailableNote, unavailableReason: got.unavailableReason } },
+      }, { client: svc })
+      return kept.ok ? { success: true } : { success: false, error: `the rent figure could not be recorded: ${kept.error}` }
+    }, { client: svc })
+    const bought = est as RentEstimate | null
+    if (ran) {
+      // This view paid for the answer, so it shows it — even when the record of it failed (a later view then asks again).
+      if (bought) figuresFrom(bought, members)
+      else hold(members, "Cap rate held. The rent lookup failed, so no rent could be read. Nothing was estimated in its place.")
+      continue
+    }
+    // Not run: the key was already taken (another view today, or one racing this one). Read that receipt's figure back.
+    const back = await svc.from("agent_action_ledger").select("status, outcome, detail").eq("brokerage_id", a.brokerageId).eq("idempotency_key", key).maybeSingle()
+    const theirs = !back.error && back.data?.status === "executed" ? stored(back.data.detail) : null
+    if (theirs) { figuresFrom(theirs, members); continue }
+    hold(members, back.data?.status === "proposed"
+      ? "Cap rate held. A rent lookup for this area is already under way; reload in a moment for its figure. Nothing was estimated in its place."
+      : back.data?.outcome === LEDGER_LOOP_STOPPED
+        ? "Cap rate held. The rent lookup for this area failed three times today, so it is not tried again today. Nothing was estimated in its place."
+        : "Cap rate held. The rent lookups could not be recorded, so none was made. Nothing was estimated in its place.")
   }
   return out
 }

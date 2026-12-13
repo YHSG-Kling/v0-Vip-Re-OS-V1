@@ -110,6 +110,17 @@ export type SpeechRefusalCode =
   | "twin_tenant_unresolved"
   | "likeness_not_allowed"
 
+/**
+ * WAVE 159 round Z (lane ZRA, A6) — the refusals that mean "a record could not be READ right now" (an ownership read, a consent
+ * or grant ledger read refused), never "withdrawn". A render refuses on them exactly as before; a LIVE session speaks nothing on
+ * that turn and stays open (app/api/did/custom-llm/route.ts), because a transient read error is not the owner's withdrawal —
+ * only a real withdrawal, revocation or loss of scope ends the session. PURE.
+ */
+const READ_UNAVAILABLE_REFUSALS: ReadonlySet<SpeechRefusalCode> = new Set<SpeechRefusalCode>(["voice_ownership_unreadable", "voice_consent_unverifiable"])
+export function isSpeechReadUnavailable(code: SpeechRefusalCode | string): boolean {
+  return READ_UNAVAILABLE_REFUSALS.has(code as SpeechRefusalCode)
+}
+
 export type SpeechRouteDecision =
   | {
       ok: true
@@ -410,7 +421,11 @@ export async function resolveVoiceOwnership(
 
 // ─── Likeness (the face) never crosses tenants ───────────────────────────────────────────────────────────────────────
 
-export type LikenessDecision = { ok: true; evidence: string } | { ok: false; tenantMessage: string }
+export type LikenessDecision = { ok: true; evidence: string } | {
+  ok: false; tenantMessage: string
+  /** WAVE 159 round Z (lane ZRA, A6): set when the refusal is a READ that could not be made (whose face; its grant ledger). */
+  unreadable?: "ownership" | "consent"
+}
 
 /** PURE. A D-ID public gallery presenter ("public_…" / the platform's listed stock avatars) belongs to nobody here. */
 function isPublicPresenter(actorId: string): boolean {
@@ -433,7 +448,7 @@ export async function resolveLikenessOwnership(
 ): Promise<LikenessDecision> {
   const actorId = a.actorId.trim()
   if (isPublicPresenter(actorId)) return { ok: true, evidence: "public D-ID presenter" }
-  const unreadable: LikenessDecision = { ok: false, tenantMessage: "We couldn't confirm whose avatar that is, so nothing was rendered or charged. Please try again in a moment." }
+  const unreadable: LikenessDecision = { ok: false, tenantMessage: "We couldn't confirm whose avatar that is, so nothing was rendered or charged. Please try again in a moment.", unreadable: "ownership" }
   const reads = await Promise.all([
     svc.from("agent_avatar_assets").select("agent_id, brokerage_id, status, voice_id").eq("did_avatar_id", actorId),
     svc.from("agent_voice_profiles").select("agent_id, brokerage_id").eq("did_avatar_id", actorId),
@@ -506,12 +521,12 @@ export async function resolveLikenessOwnership(
 async function readLikenessGrant(
   svc: SupabaseClient<any, any, any>,
   a: { tenantId: string; likenessId: string; use: ClonedVoiceUse | readonly ClonedVoiceUse[]; context: TwinUseContext; now?: Date },
-): Promise<{ ok: true; granted: true; evidence: string; grant: { rowId: string; version: string; evidenceSha256: string | null } } | { ok: true; granted: false; ledger: "applied" | "not_applied" } | { ok: false; tenantMessage: string }> {
+): Promise<{ ok: true; granted: true; evidence: string; grant: { rowId: string; version: string; evidenceSha256: string | null } } | { ok: true; granted: false; ledger: "applied" | "not_applied" } | { ok: false; tenantMessage: string; unreadable?: "consent" }> {
   const { readTwinGrantTerms, grantRowIsLive } = await import("./voice-consent")
   const g = await readTwinGrantTerms(svc, { brokerageId: a.tenantId, likenessId: a.likenessId })
   // ONE phrase for "the consent ledger can't be read", whichever path reached it first (CLAUDE.md §6) — the face's grant lives in
   // the same ledger as the voice's consent (agent_voice_consents), and it is the same person's.
-  if (g.ledger === "unreadable") return { ok: false, tenantMessage: "We couldn't confirm the voice owner's consent for this twin's face (its grant record couldn't be read), so nothing was rendered or charged. Please try again in a moment." }
+  if (g.ledger === "unreadable") return { ok: false, tenantMessage: "We couldn't confirm the voice owner's consent for this twin's face (its grant record couldn't be read), so nothing was rendered or charged. Please try again in a moment.", unreadable: "consent" }
   if (g.ledger === "not_applied" || g.rows.length === 0) return { ok: true, granted: false, ledger: g.ledger }
   const now = a.now ?? new Date()
   const live = g.rows.filter((r) => grantRowIsLive(r, now))
@@ -592,7 +607,9 @@ export async function decideLiveAgentSpeech(
     actorId: likenessId, tenantId: a.tenantId, speakerUserId: speakerUserId ?? null,
     use: "live_avatar_agent", context: { scriptClass: "model_generated", phase: "call", ...(a.context ?? {}) },
   })
-  if (!face.ok) return { ok: false, code: "likeness_not_allowed", tenantMessage: face.tenantMessage }
+  // A6 (wave 159 round Z, lane ZRA): a face that could not be READ is said as a read-unavailable refusal (the live session keeps
+  // its turn silent and stays open); a face that is not allowed stays likeness_not_allowed (the session ends).
+  if (!face.ok) return { ok: false, code: face.unreadable === "ownership" ? "voice_ownership_unreadable" : face.unreadable === "consent" ? "voice_consent_unverifiable" : "likeness_not_allowed", tenantMessage: face.tenantMessage }
   return decision
 }
 

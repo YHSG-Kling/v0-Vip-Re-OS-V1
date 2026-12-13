@@ -268,7 +268,9 @@ export interface VideoAdPackageInput {
   format: import("@/lib/video/script-structure").VideoAdFormat
   sheet: Omit<import("@/lib/video/script-structure").VideoAdBeatSheetInput, "format">
   master: { inputProps: Record<string, unknown>; brand: { brokerageName?: string | null; licenseLine?: string | null; showEhoMark?: boolean | null } }
-  onCameraSubjects?: Array<{ release_id: string; name?: string | null }>
+  onCameraSubjects?: Array<{ release_id: string; name?: string | null; contact_id?: string | null; attached_by?: string | null }>
+  /** WAVE 159 round Z (lane ZRA, B5): the video this package is cut from — a release signed for another video does not cover it. */
+  videoId?: string | null
   partnership?: { mode: "none" | "partnership" | "whitelisted"; partnerHandle?: string | null; permissionRecordedAt?: string | null }
   destinationUrl?: string | null
   callToAction?: "LEARN_MORE" | "SIGN_UP" | "CONTACT_US" | "GET_OFFER"
@@ -297,11 +299,13 @@ export async function packageVideoAdCreative(svc: ReturnType<typeof createServic
   if (plan.status === "held") return { ok: false, status: "held", reasons: plan.sheet.held }
 
   // 2. A real person on camera → a release that covers PAID use, before anything is packaged.
-  const subjects = (input.onCameraSubjects ?? []).map((x) => ({ releaseId: x.release_id ?? null, name: x.name ?? null }))
+  //    B5 (wave 159 round Z, lane ZRA): the subjects are read by the one parser (onCameraSubjectsOf — who attached each release,
+  //    the person it names) and judged against THIS video, so another video's release does not cover it.
+  const { verifyOnCameraReleases, onCameraSubjectsOf } = await import("@/lib/video/video-staging")
+  const subjects = onCameraSubjectsOf({ video_metadata: { on_camera_subjects: input.onCameraSubjects ?? [] } }).subjects
   const releaseRequired = plan.spec.onCamera === "third_party" || subjects.length > 0
   if (releaseRequired) {
-    const { verifyOnCameraReleases } = await import("@/lib/video/video-staging")
-    const v = await verifyOnCameraReleases(svc, { brokerageId: input.brokerageId, subjects, use: "paid" })
+    const v = await verifyOnCameraReleases(svc, { brokerageId: input.brokerageId, subjects, use: "paid", videoId: input.videoId ?? null })
     if (!v.ok) return { ok: false, status: "held", reasons: v.reasons }
   }
 
@@ -337,7 +341,7 @@ export async function packageVideoAdCreative(svc: ReturnType<typeof createServic
         brokerage_identified: true, disclosure_shown: true,
       })),
       captions: placementPlan.captions, brand_intro_seconds: placementPlan.brandIntroSeconds, brand_outro_seconds: placementPlan.brandOutroSeconds,
-      partnership, release_required: releaseRequired, on_camera_subjects: input.onCameraSubjects ?? [],
+      partnership, release_required: releaseRequired, on_camera_subjects: input.onCameraSubjects ?? [], video_id: input.videoId ?? null,
     }
     const { data: asset, error: assetErr } = await svc.from("marketing_assets").insert({
       brokerage_id: input.brokerageId, created_by: input.userId, agent_user_id: input.userId,
