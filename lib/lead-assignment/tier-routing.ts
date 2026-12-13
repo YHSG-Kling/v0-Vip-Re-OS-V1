@@ -84,10 +84,10 @@ import type { createServiceClient } from "@/lib/supabase/service"
 import { resolvePlanTier, FALLBACK_TIER, type PlanTier } from "@/lib/billing/plan-tier"
 import { resolveSoloAgentOwner } from "./solo-agent"
 import { assignByDefaultMethod } from "./default-assignment"
-import { evaluateAssignmentEligibility, type LeadRoutingHints } from "./rule-matcher"
+import { evaluateAssignmentEligibility, assignmentOptOut, LEAD_OPT_OUT_COLUMNS, type LeadRoutingHints, type LeadOptOutFacts } from "./rule-matcher"
 import { handleLeadAssigned } from "@/lib/kernel/lead-acquisition-handlers"
 import { decideMailboxOwnerPreference, loadMailboxOwnerFacts } from "./mailbox-owner-preference"
-import { decideTerritoryAssignment } from "./rule-matcher"
+import { decideTerritoryAssignment, territoryZip } from "./rule-matcher"
 import { loadTerritoryClaimFacts } from "./routing-profiles"
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -251,6 +251,22 @@ async function territoryRung(
   if (!facts.ok) return { kind: "hold", reason: `territory: ${facts.error} — held for a person rather than routed on a guess` }
   const d = decideTerritoryAssignment({ zip: lead.property_zip_code, onDate: new Date().toISOString().slice(0, 10), claims: facts.claims })
   if (d.kind === "assign") return { kind: "assign", agentId: d.agentId, reason: d.reason }
+  // TERRITORY COLLISION (wave 159, round Z, lane ZL — Z11): two or more agents' approved territories tie on this ZIP. The tie is
+  // broken DETERMINISTICALLY by the tenant's own default method applied among ONLY the tied agents (in claim order), and the
+  // pick is the them-first one (the client's needs, then load, then claim order) — with the reason in the ledger. A tenant whose
+  // default is Manual keeps the round-Y answer: nobody is picked, the lead falls through and is held for a person. A read the
+  // tie-break needed that was refused HOLDS (fail closed) — never a guess.
+  if (d.why === "overlap" && (d.tiedAgentIds?.length ?? 0) > 1) {
+    const tie = await assignByDefaultMethod(supabase, brokerageId, lead, d.tiedAgentIds)
+    if (tie.error) return { kind: "hold", reason: `${d.reason}; the tie could not be broken (${tie.error}) — held for a person rather than routed on a guess` }
+    if (tie.agentId) {
+      const how = tie.method.replace(/^default_/, "").replace(/_/g, " ")
+      return {
+        kind: "assign", agentId: tie.agentId,
+        reason: `territory collision: ZIP ${territoryZip(lead.property_zip_code)} is in ${d.tiedAgentIds!.length} agents' approved territories at the same priority; the brokerage's default method (${how}) broke the tie among only those agents — ${tie.reason ?? "picked by the default method"}`,
+      }
+    }
+  }
   // No claim on the ZIP (or no ZIP): the territory had nothing to say, and every existing reason stays as it was.
   return { kind: "none", note: d.why === "no_zip" || d.why === "no_territory" ? "" : `; ${d.reason}` }
 }
@@ -355,7 +371,7 @@ async function resolveTierRouting(
         const n = normalizeAssignmentMethod(ruled.method ?? "rule_match")
         return {
           tier, agentId: ruled.agentId, method: n.method, ruleId: ruled.ruleId, held: false,
-          routingReason: [`team tier${scopeNote} — matched rule, routed within the team${tNote}`, ...n.detail].join("; "),
+          routingReason: [`team tier${scopeNote} — matched rule, routed within the team${tNote}`, ...n.detail, ...(ruled.reason ? [ruled.reason] : [])].join("; "),
         }
       }
       const rejectedNote = ruled.agentId
@@ -365,6 +381,14 @@ async function resolveTierRouting(
       // The team lead's DEFAULT method, applied WITHIN the team.
       if (pool.length > 0) {
         const pick = await assignByDefaultMethod(supabase, brokerageId, lead, pool)
+        if (pick.error) {
+          // Wave 159 ZL — a refused settings / workload read is NOT the team lead's Manual policy, and NOT a reason to hand the
+          // lead to the team lead either: it stays in the queue, held, and the words say why.
+          return {
+            tier, agentId: null, method: "manual", ruleId: null, held: true,
+            routingReason: `team tier${scopeNote} — ${pick.error}; nobody was assigned on a guess — held for a person${rejectedNote}${tNote}`,
+          }
+        }
         if (pick.held) {
           return {
             tier, agentId: null, method: "manual", ruleId: null, held: true,
@@ -375,7 +399,7 @@ async function resolveTierRouting(
           const n = normalizeAssignmentMethod(pick.method)
           return {
             tier, agentId: pick.agentId, method: n.method, ruleId: null, held: false,
-            routingReason: [`team tier${scopeNote} — the team lead's default method, applied within the team${rejectedNote}${tNote}`, ...n.detail].join("; "),
+            routingReason: [`team tier${scopeNote} — the team lead's default method, applied within the team${rejectedNote}${tNote}`, ...n.detail, ...(pick.reason ? [pick.reason] : [])].join("; "),
           }
         }
       }
@@ -443,11 +467,17 @@ async function resolveTierRouting(
     const n = normalizeAssignmentMethod(ruled.method ?? "rule_match")
     return {
       tier, agentId: ruled.agentId, method: n.method, ruleId: ruled.ruleId, held: false,
-      routingReason: [`${tierNote}; matched rule${tNote}`, ...n.detail].join("; "),
+      routingReason: [`${tierNote}; matched rule${tNote}`, ...n.detail, ...(ruled.reason ? [ruled.reason] : [])].join("; "),
     }
   }
 
   const fallback = await assignByDefaultMethod(supabase, brokerageId, lead)
+  if (fallback.error) {
+    return {
+      tier, agentId: null, method: "manual", ruleId: null, held: true,
+      routingReason: `${tierNote}; ${fallback.error} — nobody was assigned on a guess; the lead stays in the brokerage's queue, held for a person${tNote}`,
+    }
+  }
   if (fallback.held) {
     return {
       tier, agentId: null, method: "manual", ruleId: null, held: true,
@@ -460,7 +490,7 @@ async function resolveTierRouting(
   const n = normalizeAssignmentMethod(fallback.method)
   return {
     tier, agentId: fallback.agentId, method: n.method, ruleId: null, held: false,
-    routingReason: [`${tierNote}; default policy${tNote}`, ...n.detail].join("; "),
+    routingReason: [`${tierNote}; default policy${tNote}`, ...n.detail, ...(fallback.reason ? [fallback.reason] : [])].join("; "),
   }
 }
 
@@ -492,6 +522,8 @@ export interface AutoAssignResult {
   held?: boolean
   /** The lead already had an owner. Idempotent no-op, not a failure. */
   alreadyAssigned?: boolean
+  /** Wave 159 ZL — the person opted out of all outreach: nobody is assigned, the lead stays with the brokerage. */
+  optedOut?: boolean
 }
 
 /**
@@ -540,7 +572,8 @@ export async function autoAssignLead(params: {
     .from("leads")
     .select(
       "id, brokerage_id, lifecycle_state, lead_stage, lead_score, property_zip_code, " +
-        "source, urgency_level, agent_id, motivation_type, persona",
+        "source, urgency_level, agent_id, motivation_type, persona, timeline, property_type, lead_type, " +
+        LEAD_OPT_OUT_COLUMNS,
     )
     .eq("id", leadId)
     .eq("brokerage_id", brokerageId) // explicit tenant predicate — the service client bypasses RLS
@@ -558,13 +591,16 @@ export async function autoAssignLead(params: {
     return { assigned: false, tier: FALLBACK_TIER, reason: "Lead not found in this brokerage" }
   }
 
-  const lead = leadData as unknown as LeadRoutingHints & {
+  const lead = leadData as unknown as LeadRoutingHints & LeadOptOutFacts & {
     id: string
     agent_id: string | null
     lead_stage: string | null
     lifecycle_state: string | null
     lead_score: number | null
+    lead_type?: string | null
   }
+  // The client's own kind (buyer / seller / investor …) for the them-first pick — a lead carries it as lead_type.
+  if (!lead.contact_type && lead.lead_type) lead.contact_type = lead.lead_type
 
   // IDEMPOTENCY. Leads belong to the BROKERAGE until assignment happens; once it
   // has happened, a repeat signal must not re-run it.
@@ -574,6 +610,15 @@ export async function autoAssignLead(params: {
       assigned: false, alreadyAssigned: true, agentId: lead.agent_id, tier,
       reason: "Lead already has an assigned agent — no second assignment",
     }
+  }
+
+  // THE OPT-OUT GATE (wave 159, round Z, lane ZL — Z11 "opt-out: no outreach assignment"). A person who stopped everything is
+  // never handed to an agent for outreach; the lead stays with the brokerage (assignment converts it into an agent's Contact and
+  // starts their clock). Asked BEFORE the routing decision, so no rule, territory or default can override it.
+  const optOut = assignmentOptOut(lead)
+  if (optOut) {
+    const tier = await resolvePlanTier(supabase, brokerageId)
+    return { assigned: false, optedOut: true, tier, reason: `Not assigned — ${optOut}. No agent is given this person for outreach; the lead stays with the brokerage.` }
   }
 
   // THE GATE — qualified OR positive intent (owner ruling), one pure predicate
@@ -641,14 +686,24 @@ export async function autoAssignLead(params: {
 
   // Commits the whole handoff: leads.agent_id + handed_to_agent_at, lifecycle
   // advance, assignment_log row, SLA close, contact conversion, agent notify.
-  await handleLeadAssigned({
-    leadId,
-    brokerageId,
-    agentId,
-    ruleId: decision.ruleId ?? undefined,
-    method: decision.method,
-    scoreAtAssignment: lead.lead_score ?? 0,
-  })
+  try {
+    await handleLeadAssigned({
+      leadId,
+      brokerageId,
+      agentId,
+      ruleId: decision.ruleId ?? undefined,
+      method: decision.method,
+      scoreAtAssignment: lead.lead_score ?? 0,
+    })
+  } catch (e) {
+    // RA04 (wave 159, round Z, lane ZL): two runs on the same lead both read agent_id null above; handleLeadAssigned's claim is a
+    // compare-and-set, so exactly one wins and the loser is told BEFORE any assignment row or contact is written. The loser is
+    // the idempotent no-op this function already promises — never a second assignment, never a second contact.
+    if ((e as { code?: string } | null)?.code === "LEAD_CLAIM_LOST") {
+      return { assigned: false, alreadyAssigned: true, tier: decision.tier, reason: "Another run assigned this lead first — no second assignment and no second contact" }
+    }
+    throw e
+  }
 
   // ATTRIBUTION. handleLeadAssigned does not take a routing reason, and m489
   // deliberately keeps the DECORATIONS out of assignment_method, so the "why"

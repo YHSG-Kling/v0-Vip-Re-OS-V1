@@ -98,7 +98,9 @@ function mockSupabase(agentRow: { location_id: string | null; team_id: string | 
   return { from: (t: string) => make(t) }
 }
 
-const baseLead = { first_name: "Dana", last_name: "Buyer", email: "dana@demo.local", phone: "+15125550100", source: "web_form", motivation_type: "buyer" }
+// WAVE 159 ZL (Z10): the converter refuses a lead that is not the converting brokerage's, so the fixture lead is brk-1's own —
+// the tenant every conversion below runs for.
+const baseLead = { brokerage_id: "brk-1", first_name: "Dana", last_name: "Buyer", email: "dana@demo.local", phone: "+15125550100", source: "web_form", motivation_type: "buyer" }
 
 async function main(): Promise<void> {
   console.log("\n[contact inheritance · pure — converted contact inherits the agent's office + team]")

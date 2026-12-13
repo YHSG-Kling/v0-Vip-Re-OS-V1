@@ -176,6 +176,41 @@ export function evaluateAssignmentEligibility(
   }
 }
 
+/** The opt-out columns a lead carries (leads.*, written by lib/lead-intent/lead-opt-out.ts applyLeadOptOut). */
+export interface LeadOptOutFacts {
+  dnc_status?: boolean | null
+  reengagement_status?: string | null
+  opt_out_channels?: string[] | null
+  email_opt_out?: boolean | null
+  sms_opt_out?: boolean | null
+  phone_opt_out?: boolean | null
+}
+/** The columns autoAssignLead selects to read LeadOptOutFacts. */
+export const LEAD_OPT_OUT_COLUMNS = "dnc_status, reengagement_status, opt_out_channels, email_opt_out, sms_opt_out, phone_opt_out"
+
+/**
+ * PURE — THE OPT-OUT GATE ON ASSIGNMENT (wave 159, round Z, lane ZL; Z11 "opt-out: no outreach assignment"). Assignment hands
+ * the person to an agent whose job is to reach out (it converts the lead into that agent's Contact and starts their clock), so
+ * a person who said STOP to everything is never assigned for outreach: the lead stays with the brokerage. Returns the reason in
+ * words, or null when the person can still be reached on some channel.
+ *
+ * What counts as stopping everything is what applyLeadOptOut writes for channel 'all' (dnc_status, reengagement_status
+ * 'opted_out'), or every reachable channel (email, text and telephone) refused one by one. A single-channel stop is NOT this
+ * gate — the per-channel suppression (lib/lead-pipeline/lead-lifecycle.ts isLeadSuppressed, and every send's own consent gate)
+ * still guards each channel after assignment. An inbound reply that reopens consent (reopenLeadOnInboundConsent) clears these
+ * flags, and the gate opens with them.
+ */
+export function assignmentOptOut(lead: LeadOptOutFacts): string | null {
+  if (lead.dnc_status === true) return "the person asked not to be contacted at all"
+  if (lead.reengagement_status === "opted_out") return "the person opted out of all outreach"
+  const ch = new Set((lead.opt_out_channels ?? []).map((c) => String(c).toLowerCase()))
+  const email = lead.email_opt_out === true || ch.has("email")
+  const sms = lead.sms_opt_out === true || ch.has("sms")
+  const phone = lead.phone_opt_out === true || ch.has("phone")
+  if (email && sms && phone) return "the person opted out of email, text and telephone"
+  return null
+}
+
 export interface MatchableRule {
   id: string
   name?: string
@@ -198,6 +233,13 @@ export interface LeadRoutingHints {
   urgency_level?: string | null
   motivation_type?: string | null
   persona?: string | null
+  /** WAVE 159 (round Z, lane ZL) — THE CLIENT'S OWN NEEDS, read by the them-first scorer (rankAgentsForClient) and
+   *  by nothing that excludes anybody. `preferred_language` is the language the CLIENT STATED (contacts.preferred_language,
+   *  m620) — never inferred from a name or a place. `timeline` is the stored bucket vocabulary (timelineBucket). */
+  preferred_language?: string | null
+  timeline?: string | null
+  contact_type?: string | null
+  property_type?: string | null
 }
 
 /** All-conditions-must-match evaluation (identical semantics to Engine 2). */
@@ -258,6 +300,9 @@ export interface AgentProfileForRouting {
   locationId?: string | null
   /** ZIPs this agent farms, when the brokerage tracks them. */
   zipCodes?: string[] | null
+  /** agents.languages — the languages the agent set on their profile (app/actions/user-profile.ts). Wave 159 ZL: read by
+   *  the them-first scorer so a client who STATED a language is matched to an agent who speaks it. */
+  languages?: string[] | null
 }
 
 /**
@@ -277,7 +322,7 @@ export type RuleAgentPick =
   | { kind: 'manual'; method: 'manual' }
 
 /** The agents columns the expertise + geographic methods read. */
-export const ROUTING_PROFILE_COLUMNS = "id, specializations, location_id"
+export const ROUTING_PROFILE_COLUMNS = "id, specializations, location_id, languages"
 
 /**
  * Build the profile map from rows already selected with ROUTING_PROFILE_COLUMNS.
@@ -285,7 +330,7 @@ export const ROUTING_PROFILE_COLUMNS = "id, specializations, location_id"
  * shape the data identically.
  */
 export function toRoutingProfiles(
-  rows: Array<{ id: string; specializations?: string[] | null; location_id?: string | null; zip_codes?: string[] | null }>,
+  rows: Array<{ id: string; specializations?: string[] | null; location_id?: string | null; zip_codes?: string[] | null; languages?: string[] | null }>,
 ): Record<string, AgentProfileForRouting> {
   const out: Record<string, AgentProfileForRouting> = {}
   for (const r of rows) {
@@ -293,6 +338,7 @@ export function toRoutingProfiles(
       specializations: r.specializations ?? null,
       locationId: r.location_id ?? null,
       zipCodes: r.zip_codes ?? null,
+      languages: Array.isArray(r.languages) ? r.languages : null,
     }
   }
   return out
@@ -374,6 +420,129 @@ export function pickByMethod(
   // load_balance — and any value a future migration adds before this module
   // learns about it. Capacity over the whole pool is the safe, honest default.
   return { kind: 'capacity', candidates: pool, method: 'load_balance' }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE THEM-FIRST SCORER (wave 159, round Z, lane ZL — Z10/Z11 "contacts are assigned to ACTIVE agents per Users Settings").
+// Before this, every capacity pick was "the least-loaded agent with headroom": the AGENT's convenience was the whole
+// decision and nothing the CLIENT needed was read. This ranks a candidate pool by the client first — the language the
+// client stated, their ZIP, what they are (buyer / seller / investor …) and their property, their timeline bucket — and only
+// then by working load, then by the pool's own order (deterministic: the same pool and facts give the same pick).
+//
+// WHAT IT NEVER READS: persona, motivation, or any trait of the person beyond the four needs above. Language is matched
+// ONLY when the client stated it, and it can only RAISE an agent's fit — it never removes anybody from the pool, so no client
+// is routed away or stranded on it. Every point an agent earns is a sentence in `reasons`, and the pick carries one
+// `explanation` a person can read in the assignment ledger (routing_reason).
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** The timeline buckets (CLAUDE.md §5: buckets, never 30/60/90). */
+export type TimelineBucket = "now" | "1-3" | "3-6" | "6-12" | "12+" | "researching"
+const TIMELINE_WORDS: Record<TimelineBucket, string> = {
+  now: "right away", "1-3": "in 1–3 months", "3-6": "in 3–6 months", "6-12": "in 6–12 months", "12+": "in a year or more", researching: "just researching",
+}
+/** PURE — the stored timeline vocabulary (immediate · 1-3_months · 3-6_months · 6-12_months · 12+_months · researching) as a bucket. */
+export function timelineBucket(raw: string | null | undefined): TimelineBucket | null {
+  const t = String(raw ?? "").trim().toLowerCase()
+  if (!t) return null
+  if (t === "immediate" || t === "now" || t === "asap") return "now"
+  if (t.startsWith("1-3") || t.startsWith("1_3")) return "1-3"
+  if (t.startsWith("3-6") || t.startsWith("3_6")) return "3-6"
+  if (t.startsWith("6-12") || t.startsWith("6_12")) return "6-12"
+  if (t.startsWith("12+") || t.startsWith("12_plus") || t.startsWith("12plus")) return "12+"
+  if (t === "researching" || t === "just_looking") return "researching"
+  return null
+}
+
+/** What the scorer knows about one candidate's room: the kernel capacity band (lib/kernel/capacity-guardian.ts). */
+export interface ClientFitCandidate {
+  agentId: string
+  load: number
+  /** available · busy · at_capacity · over (CapacityBand). */
+  band?: string | null
+}
+export interface ClientFitRanking { agentId: string; fit: number; load: number; hasRoom: boolean; reasons: string[] }
+
+const LANGUAGE_ALIASES: Record<string, string> = { en: "english", es: "spanish", fr: "french", pt: "portuguese", zh: "chinese", vi: "vietnamese", ko: "korean", tl: "tagalog", ru: "russian", ar: "arabic", de: "german", it: "italian", ht: "haitian_creole", hi: "hindi", ja: "japanese", pl: "polish" }
+function langTag(s: string): string { const t = tag(s); return LANGUAGE_ALIASES[t] ?? t }
+function words(s: string): string { return s.replace(/_/g, " ") }
+/** Specialty tags that serve a client of this kind (contacts.contact_type / leads.lead_type), matched on the stem. */
+function specialtyServes(spec: string, need: string): boolean {
+  const a = spec.replace(/s$/, ""), b = need.replace(/s$/, "")
+  return a === b || a.includes(b) || b.includes(a)
+}
+
+/**
+ * PURE — rank `candidates` for THIS client. Tiers: an agent with room (band available/busy, or no band read) comes before an
+ * agent without; inside a tier, client fit (points below), then lower working load, then the pool's own order.
+ *   +3  speaks the language the client stated
+ *   +2  works the client's ZIP (an active farm territory)
+ *   +2  specializes in what the client is (buyer / seller / investor …) or in their property type (one award)
+ *   +1  the client's timeline is right away / 1–3 months and the agent is fully available (not merely busy)
+ * Nobody is excluded here — an unreadable candidate is the caller's to drop before ranking (fail closed upstream).
+ */
+export type ClientNeeds = Pick<LeadRoutingHints, "property_zip_code" | "preferred_language" | "contact_type" | "property_type" | "timeline">
+/** PURE — the client needs the them-first pick reads, from the routing hints (nothing else about the person). */
+export function clientNeedsOf(h: LeadRoutingHints): ClientNeeds {
+  return {
+    property_zip_code: h.property_zip_code ?? null,
+    preferred_language: h.preferred_language ?? null,
+    contact_type: h.contact_type ?? null,
+    property_type: h.property_type ?? null,
+    timeline: h.timeline ?? null,
+  }
+}
+
+/** PURE — did the client state ANY need the them-first pick reads? (No → the pick is the plain least-loaded answer, and no
+ *  routing profile needs to be read for it.) */
+export function hasStatedNeeds(needs: ClientNeeds): boolean {
+  return Object.values(needs).some((v) => v != null && v !== "")
+}
+
+export function rankAgentsForClient(
+  needs: ClientNeeds,
+  candidates: ClientFitCandidate[],
+  profiles?: Record<string, AgentProfileForRouting>,
+): { ranked: ClientFitRanking[]; explanation: string } {
+  const lang = needs.preferred_language ? langTag(needs.preferred_language) : null
+  const zip = territoryZip(needs.property_zip_code)
+  const kind = needs.contact_type ? tag(needs.contact_type) : null
+  const ptype = needs.property_type ? tag(needs.property_type) : null
+  const bucket = timelineBucket(needs.timeline)
+  const urgent = bucket === "now" || bucket === "1-3"
+  const roomOf = (band: string | null | undefined) => band == null || band === "available" || band === "busy"
+
+  const scored = candidates.map((c, i) => {
+    const p = profiles?.[c.agentId]
+    const reasons: string[] = []
+    let fit = 0
+    if (lang && (p?.languages ?? []).some((l) => langTag(l) === lang)) { fit += 3; reasons.push(`speaks ${words(lang)}, the language the client asked for`) }
+    if (zip && (p?.zipCodes ?? []).map((z) => territoryZip(z)).includes(zip)) { fit += 2; reasons.push(`works ZIP ${zip}`) }
+    const specs = (p?.specializations ?? []).map(tag)
+    const kindHit = kind ? specs.find((s) => specialtyServes(s, kind)) : undefined
+    const typeHit = !kindHit && ptype ? specs.find((s) => specialtyServes(s, ptype)) : undefined
+    if (kindHit) { fit += 2; reasons.push(`specializes in ${words(kindHit)}`) }
+    else if (typeHit) { fit += 2; reasons.push(`specializes in ${words(typeHit)} properties`) }
+    const hasRoom = roomOf(c.band)
+    if (urgent && c.band === "available") { fit += 1; reasons.push(`has room to start ${TIMELINE_WORDS[bucket!]}`) }
+    if (!hasRoom) reasons.push("is at capacity")
+    return { agentId: c.agentId, fit, load: c.load, hasRoom, reasons, i }
+  })
+  const anyRoom = scored.some((s) => s.hasRoom)
+  scored.sort((a, b) =>
+    (anyRoom ? Number(b.hasRoom) - Number(a.hasRoom) : 0) || b.fit - a.fit || a.load - b.load || a.i - b.i)
+  const ranked = scored.map(({ i: _i, ...r }) => r)
+  const asked = [
+    lang ? `language ${words(lang)}` : null, zip ? `ZIP ${zip}` : null, kind ? words(kind) : null,
+    ptype ? `${words(ptype)} property` : null, bucket ? `timeline ${TIMELINE_WORDS[bucket]}` : null,
+  ].filter(Boolean)
+  const top = ranked[0]
+  const explanation = !top
+    ? "no candidate to rank"
+    : `client first — ${asked.length ? `the client's needs (${asked.join(", ")})` : "the client stated no language, ZIP, kind or timeline"}; ` +
+      `picked the agent who ${top.reasons.length ? top.reasons.join(" and ") : "had the most room"}` +
+      `${ranked.length > 1 ? ` (fit ${top.fit}, working load ${top.load}; ${ranked.length - 1} other candidate${ranked.length > 2 ? "s" : ""} ranked by fit, then load, then pool order)` : ""}` +
+      `${anyRoom ? "" : "; every candidate is at capacity, so nobody is stranded and the best fit takes it"}`
+  return { ranked, explanation }
 }
 
 /**
@@ -574,7 +743,7 @@ export interface TerritoryClaimFacts {
 export type TerritoryFallThrough = "no_zip" | "no_territory" | "not_approved" | "out_of_dates" | "wrong_office" | "overlap" | "nobody_available"
 export type TerritoryDecision =
   | { kind: "assign"; agentId: string; via: "claimant" | "fallback"; claimId: string; priority: number; reason: string }
-  | { kind: "fall_through"; why: TerritoryFallThrough; reason: string }
+  | { kind: "fall_through"; why: TerritoryFallThrough; reason: string; tiedAgentIds?: string[] }
 
 /** PURE — the five-digit ZIP of a ZIP or ZIP+4, else null. */
 export function territoryZip(zip: string | null | undefined): string | null {
@@ -632,7 +801,10 @@ export function decideTerritoryAssignment(input: { zip: string | null | undefine
   const top = routable[0].claim.terms!.priority
   const tied = routable.filter((r) => r.claim.terms!.priority === top)
   if (new Set(tied.map((r) => r.agentId)).size > 1) {
-    return fall("overlap", `ZIP ${zip} has ${tied.length} approved territories at priority ${top} naming different agents — an admin must set which comes first, so none was picked`)
+    // Wave 159 ZL (Z11 territory collision): the tied agents ride along, in claim order (priority, then claim id — deterministic),
+    // so the caller can break the tie with the tenant's own default method; this decider still picks nobody.
+    const tiedAgentIds = [...new Set(tied.map((r) => r.agentId))]
+    return { ...fall("overlap", `ZIP ${zip} has ${tied.length} approved territories at priority ${top} naming different agents — an admin must set which comes first, so none was picked`), tiedAgentIds }
   }
   const win = tied[0]
   const reason = win.via === "claimant"

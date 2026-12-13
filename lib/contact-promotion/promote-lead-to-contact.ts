@@ -113,6 +113,7 @@ export async function promoteLeadToContactService(
       .from("agents")
       .select("id, user_id, brokerage_id")
       .eq("id", lead.agent_id)
+      .eq("brokerage_id", lead.brokerage_id) // Z10 (wave 159 ZL): the lead's owner must be an agent of the LEAD's brokerage
       .eq("is_active", true)
       .single()
 

@@ -68,7 +68,7 @@ export async function loadRoutingProfiles(
   }
 
   return toRoutingProfiles(
-    ((agentsRes.data ?? []) as Array<{ id: string; specializations?: string[] | null; location_id?: string | null }>)
+    ((agentsRes.data ?? []) as Array<{ id: string; specializations?: string[] | null; location_id?: string | null; languages?: string[] | null }>)
       .map((a) => ({ ...a, zip_codes: zipsByAgent.get(a.id) ?? null })),
   )
 }
