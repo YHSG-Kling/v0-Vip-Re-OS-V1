@@ -165,6 +165,8 @@ type CustomerQuestionOutcome =
   | { status: "held_for_repair"; topic: string; askers: number; repairTaskId: string }
   | { status: "submitted"; topic: string; askers: number; inserted: number; merged: number; excluded: number; faqDraft: FaqDraftOutcome }
   | { status: "refused"; reason: string }
+/** Phase 2: a question on a topic whose FAQ answer is published also re-measures that answer (see measureFaqAnswer). */
+type CustomerQuestionResult = CustomerQuestionOutcome & { faqAnswer?: FaqAnswerReview | null }
 
 /**
  * WAVE 159 round Z (lane ZD3, punch list P15 / gate RA11) — what became of the FAQ DRAFT for a theme that crossed the floor.
@@ -181,13 +183,141 @@ export function faqDraftTag(topic: string): string { return `faq:${topic}` }
 
 interface CustomerQuestionDeps {
   /** The tenant's customer questions in the window. Default: chat_messages ⋈ chat_sessions (tenant + website / portal). */
-  readQuestions?: (db: Db, a: { brokerageId: string; since: string }) => Promise<{ rows: CustomerQuestionRow[] } | { error: string }>
+  readQuestions?: (db: Db, a: { brokerageId: string; since: string; until?: string }) => Promise<{ rows: CustomerQuestionRow[] } | { error: string }>
   /** THE topic intake. Default: lib/content-intel/topic-intake.ts intakeTopicIdeas. */
   intake?: (db: Db, a: { brokerageId: string; ideas: TopicIdea[]; now?: Date }) => Promise<Pick<TopicIntakeResult, "ok" | "inserted" | "merged" | "excluded">>
   /** The F3 hold. Default: the open knowledge-repair task for the theme in this tenant (tasks). */
   openRepair?: (db: Db, brokerageId: string, topic: string) => Promise<{ id: string } | { error: string } | null>
   /** The FAQ draft (P15). Default: draftFaqArticle — one learning_modules draft per tenant + topic. */
   draftFaq?: (db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date }) => Promise<FaqDraftOutcome>
+  /** Phase 2: the knowledge-repair task a revise / retire verdict opens. Default: markKnowledgeForRepair (the F3 rail). */
+  markRepair?: (db: Db, a: { brokerageId: string; agentId: string | null; theme: string; reason: string; sources: string[]; now?: Date }) => Promise<{ filed: boolean; deduped: boolean; taskId: string | null; error?: string }>
+}
+
+// ── PHASE 2 (wave 159 round Z, lane ZD3): THE FAQ LOOP MEASURES ──────────────────────────────────────────────────────────────
+// A published FAQ answer is judged by the one thing it is for: do fewer customers ask the question afterwards? The count is the
+// topic's own (the same lexicon, the same individual-question exclusion, distinct askers), in EQUAL windows either side of the
+// article's published_at. The verdict — keep, revise, retire — is shown with its sample, and below the baseline floor it is
+// "no claim". A revise or retire verdict opens the existing knowledge-repair task (the F3 rail: it also holds new topics on the
+// theme until a person verifies the answer), assigned to the person who approved or wrote the answer. RETIRE NEVER TAKES THE
+// ANSWER DOWN BY ITSELF: un-publishing a reviewed article is a publisher's decision (lib/knowledge/article-publication.ts), and
+// the counts include anonymous website visitors, so automatic takedown would let unsigned traffic remove a reviewed answer.
+/** The FAQ answer measurement: window length (days, each side of publication), the baseline floor, and the two cut points. */
+export const FAQ_MEASURE = Object.freeze({ windowDays: 30, minBaselineAskers: 5, keepAtOrBelow: 0.5, retireAtOrAbove: 1.5 })
+export type FaqVerdict = "too_early" | "no_claim" | "keep" | "revise" | "retire"
+export interface FaqAnswerMeasurement {
+  articleId: string
+  topic: string
+  /** The consumer question the article answers (person-facing). */
+  title: string
+  publishedAt: string | null
+  /** Distinct askers of the topic in the window before / after publication (null = not counted). */
+  before: number | null
+  after: number | null
+  verdict: FaqVerdict
+  /** Person-facing, with the sample. */
+  explanation: string
+}
+export type FaqAnswerReview = FaqAnswerMeasurement & { action: { kind: "none" } | { kind: "repair_task"; taskId: string | null; deduped: boolean } | { kind: "not_routed"; reason: string } }
+
+/** PURE — the verdict for a closed comparison, said with its sample. */
+export function faqAnswerVerdict(c: { before: number; after: number }): { verdict: Exclude<FaqVerdict, "too_early">; explanation: string } {
+  const W = FAQ_MEASURE.windowDays
+  const sample = `${c.before} different customer${c.before === 1 ? "" : "s"} asked in the ${W} days before it was published, ${c.after} in the ${W} days after`
+  if (c.before < FAQ_MEASURE.minBaselineAskers) return { verdict: "no_claim", explanation: `No claim: ${sample}. At least ${FAQ_MEASURE.minBaselineAskers} before are needed to judge the answer.` }
+  const ratio = c.after / c.before
+  if (ratio <= FAQ_MEASURE.keepAtOrBelow) return { verdict: "keep", explanation: `Keep: ${sample}. Repeat questions fell by ${Math.round((1 - ratio) * 100)}%, so the answer is settling the question.` }
+  if (ratio >= FAQ_MEASURE.retireAtOrAbove) return { verdict: "retire", explanation: `Retire: ${sample}. Repeat questions rose after it was published, so a person should take it down and rewrite it.` }
+  return { verdict: "revise", explanation: `Revise: ${sample}. Repeat questions did not fall by half, so the answer is not settling the question yet.` }
+}
+
+/** Distinct askers of one lexicon topic in [from, to), with the topic's own counting rules. */
+function askersOnTopic(rows: readonly CustomerQuestionRow[], topic: string, from: number, to: number): number {
+  const askers = new Set<string>()
+  for (const r of rows) {
+    const t = Date.parse(r.createdAt)
+    if (!Number.isFinite(t) || t < from || t >= to || !r.askerKey) continue
+    if (classifyQuestion(r.content)?.topic !== topic || !classifyPortalQuestion(r.content).topicEligible) continue
+    askers.add(r.askerKey)
+  }
+  return askers.size
+}
+
+type FaqArticleRow = { id: string; title: string | null; gap_tags: string[] | null; published_at: string | null; approved_by?: string | null; authored_by?: string | null }
+const FAQ_ARTICLE_COLUMNS = "id, title, gap_tags, published_at, approved_by, authored_by"
+const topicOfFaqArticle = (a: FaqArticleRow) => (a.gap_tags ?? []).find((g) => g.startsWith("faq:"))?.slice("faq:".length) ?? null
+
+/** One published FAQ article, measured. A refused question read is an error, never zero askers. */
+async function measureFaqArticle(db: Db, a: { brokerageId: string; article: FaqArticleRow; now: Date }, deps: Pick<CustomerQuestionDeps, "readQuestions">): Promise<FaqAnswerMeasurement | { error: string }> {
+  const topic = topicOfFaqArticle(a.article)
+  if (!topic) return { error: "the article carries no FAQ topic" }
+  const base = { articleId: a.article.id, topic, title: a.article.title ?? CONSUMER_FAQ_TITLES[topic] ?? "FAQ answer", publishedAt: a.article.published_at ?? null }
+  const W = FAQ_MEASURE.windowDays * 86_400_000
+  const pub = a.article.published_at ? Date.parse(a.article.published_at) : NaN
+  if (!Number.isFinite(pub)) return { ...base, before: null, after: null, verdict: "no_claim", explanation: "No claim: the publication date is not recorded, so there is no before and after to compare." }
+  if (a.now.getTime() - pub < W) {
+    const ready = new Date(pub + W).toISOString().slice(0, 10)
+    return { ...base, before: null, after: null, verdict: "too_early", explanation: `Not measurable yet: published ${Math.floor((a.now.getTime() - pub) / 86_400_000)} days ago; the ${FAQ_MEASURE.windowDays}-day comparison is ready on ${ready}.` }
+  }
+  const read = await (deps.readQuestions ?? defaultReadQuestions)(db, { brokerageId: a.brokerageId, since: new Date(pub - W).toISOString(), until: new Date(pub + W).toISOString() })
+  if ("error" in read) return { error: `customer questions read refused: ${read.error}` }
+  const before = askersOnTopic(read.rows, topic, pub - W, pub)
+  const after = askersOnTopic(read.rows, topic, pub, pub + W)
+  return { ...base, before, after, ...faqAnswerVerdict({ before, after }) }
+}
+
+/** The tenant's published customer FAQ answers (optionally one topic's), tenant-pinned. */
+async function publishedFaqArticles(db: Db, brokerageId: string, topic?: string): Promise<FaqArticleRow[] | { error: string }> {
+  const { data, error } = await db.from("learning_modules").select(FAQ_ARTICLE_COLUMNS).eq("brokerage_id", brokerageId).eq("status", "published")
+    .contains("gap_tags", topic ? [faqDraftTag(topic)] : ["source:customer_questions"]).limit(200)
+  if (error) return { error: error.message }
+  return ((data ?? []) as FaqArticleRow[]).filter((r) => topicOfFaqArticle(r) !== null)
+}
+
+/** PER TENANT — every published FAQ answer, measured (the results reader; no writes). */
+export async function measureFaqAnswers(db: Db, a: { brokerageId: string; now?: Date }, deps: Pick<CustomerQuestionDeps, "readQuestions"> = {}): Promise<{ answers: FaqAnswerMeasurement[]; errors: string[] }> {
+  const now = a.now ?? new Date()
+  const list = await publishedFaqArticles(db, a.brokerageId)
+  if ("error" in list) return { answers: [], errors: [`FAQ answers not read (${list.error})`] }
+  const answers: FaqAnswerMeasurement[] = [], errors: string[] = []
+  for (const article of list) {
+    const m = await measureFaqArticle(db, { brokerageId: a.brokerageId, article, now }, deps)
+    if ("error" in m) errors.push(`"${article.title ?? "FAQ answer"}" not measured (${m.error})`); else answers.push(m)
+  }
+  return { answers, errors }
+}
+
+/** The agent seat of the person who approved (else wrote) the answer — the one a revise / retire task goes to. */
+async function faqAnswerOwner(db: Db, brokerageId: string, article: FaqArticleRow): Promise<{ agentId: string } | { reason: string }> {
+  for (const userId of [article.approved_by, article.authored_by]) {
+    if (!userId) continue
+    const { data, error } = await db.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { reason: `the reviewer's seat could not be read (${error.message})` }
+    const id = (data as { id?: string } | null)?.id
+    if (id) return { agentId: id }
+  }
+  return { reason: "nobody with an agent seat approved or wrote this answer, so the verdict is shown on the results page only" }
+}
+
+/**
+ * THE EVENT (phase 2): a question on a topic whose FAQ answer is published re-measures that answer and, on a revise or retire
+ * verdict, opens the knowledge-repair task with the verdict and its sample (deduplicated per theme by the repair rail). Keep,
+ * no claim and too early write nothing. Never throws; a refused read is said, never a verdict.
+ */
+async function reviewFaqAnswerOnQuestion(db: Db, a: { brokerageId: string; topic: string; now: Date }, deps: CustomerQuestionDeps): Promise<FaqAnswerReview | { error: string } | null> {
+  const list = await publishedFaqArticles(db, a.brokerageId, a.topic)
+  if ("error" in list) return { error: `FAQ answer read refused (${list.error})` }
+  const article = list[0]
+  if (!article) return null
+  const m = await measureFaqArticle(db, { brokerageId: a.brokerageId, article, now: a.now }, deps)
+  if ("error" in m) return m
+  if (m.verdict !== "revise" && m.verdict !== "retire") return { ...m, action: { kind: "none" } }
+  const owner = await faqAnswerOwner(db, a.brokerageId, article)
+  if ("reason" in owner) return { ...m, action: { kind: "not_routed", reason: owner.reason } }
+  const mark = deps.markRepair ?? (await import("@/lib/portal/question-answer-decision")).markKnowledgeForRepair
+  const r = await mark(db, { brokerageId: a.brokerageId, agentId: owner.agentId, theme: a.topic, reason: `the published FAQ answer "${m.title}" was measured: ${m.explanation}`, sources: [`FAQ answer: ${m.title}`], now: a.now })
+  if (!r.filed && !r.deduped) return { ...m, action: { kind: "not_routed", reason: r.error ?? "the repair task was not written" } }
+  return { ...m, action: { kind: "repair_task", taskId: r.taskId, deduped: r.deduped } }
 }
 
 /**
@@ -266,10 +396,12 @@ export async function adoptLiveSubjectKeys(db: Db, brokerageId: string, input: r
 }
 
 const defaultReadQuestions: NonNullable<CustomerQuestionDeps["readQuestions"]> = async (db, a) => {
-  const { data, error } = await db.from("chat_messages")
+  let q = db.from("chat_messages")
     .select("session_id, content, created_at, chat_sessions!inner(brokerage_id, session_type, contact_id)")
     .eq("role", "user").eq("chat_sessions.brokerage_id", a.brokerageId).in("chat_sessions.session_type", [...CUSTOMER_QUESTION_SESSION_TYPES])
-    .gte("created_at", a.since).order("created_at", { ascending: false }).limit(2000)
+    .gte("created_at", a.since)
+  if (a.until) q = q.lt("created_at", a.until)
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(2000)
   if (error) return { error: error.message }
   return {
     rows: ((data ?? []) as Array<{ session_id: string; content: string | null; created_at: string; chat_sessions?: { contact_id?: string | null; session_type?: string | null } | null }>).map((r) => ({
@@ -296,33 +428,51 @@ async function openRepairFor(db: Db, brokerageId: string, topic: string): Promis
  * TOMBSTONE (wave 155, lane 155F — CLAUDE.md §1): `considerWebsiteQuestion` was this function's name while the widget was its
  * only caller. RENAMED, not removed — the survivor is considerCustomerQuestion (this declaration), now also the portal tutor's door.
  */
-export async function considerCustomerQuestion(db: Db, a: { brokerageId: string | null; text: string; now?: Date }, deps: CustomerQuestionDeps = {}): Promise<CustomerQuestionOutcome> {
+export async function considerCustomerQuestion(db: Db, a: { brokerageId: string | null; text: string; now?: Date }, deps: CustomerQuestionDeps = {}): Promise<CustomerQuestionResult> {
   try {
     const cls = classifyQuestion(a.text)
     if (!cls || !CONSUMER_FAQ_TITLES[cls.topic]) return { status: "not_a_topic" }
     if (!classifyPortalQuestion(a.text).topicEligible) return { status: "individual", reason: "a question about one person's own deal, money or a preference is answered one-to-one, never published" }
     if (!a.brokerageId) return { status: "refused", reason: "no tenant on the session — nothing is published" }
     const now = a.now ?? new Date()
+    // Phase 2: a published answer on this topic is re-measured first (independent of the floor below); its result rides along.
+    let faqAnswer: FaqAnswerReview | null = null
+    try {
+      const review = await reviewFaqAnswerOnQuestion(db, { brokerageId: a.brokerageId, topic: cls.topic, now }, deps)
+      if (review && "error" in review) console.error(`[website-question-topics] FAQ answer for ${cls.topic} not re-measured: ${review.error}`)
+      else faqAnswer = review
+    } catch (e) { console.error(`[website-question-topics] FAQ answer review threw for ${cls.topic}:`, e instanceof Error ? e.message : e) }
+    const outcome = await considerTopicCrossing(db, { brokerageId: a.brokerageId, topic: cls.topic, now }, deps)
+    return { ...outcome, faqAnswer }
+  } catch (e) {
+    return { status: "refused", reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** The floor, the F3 hold, the intake and the FAQ draft for one classified, eligible, tenant-scoped question. */
+async function considerTopicCrossing(db: Db, a: { brokerageId: string; topic: string; now: Date }, deps: CustomerQuestionDeps): Promise<CustomerQuestionOutcome> {
+  const { topic, now } = a
+  try {
     const since = new Date(now.getTime() - QUESTION_TOPIC_FLOOR.windowDays * 86_400_000).toISOString()
     const read = await (deps.readQuestions ?? defaultReadQuestions)(db, { brokerageId: a.brokerageId, since })
     if ("error" in read) return { status: "refused", reason: `customer questions read refused: ${read.error}` }
     const { ideas, belowFloor } = customerQuestionTopicIdeas(read.rows, { now })
     // Two lexicon topics may share a subject (escrow / earnest money), so the idea is found by its own FAQ, not by the shared key.
-    const idea = ideas.find((i) => i.title === CONSUMER_FAQ_TITLES[cls.topic])
-    if (!idea) return { status: "below_floor", topic: cls.topic, askers: belowFloor.find((b) => b.topic === cls.topic)?.askers ?? 0 }
+    const idea = ideas.find((i) => i.title === CONSUMER_FAQ_TITLES[topic])
+    if (!idea) return { status: "below_floor", topic: topic, askers: belowFloor.find((b) => b.topic === topic)?.askers ?? 0 }
     const askers = idea.evidence.value ?? 0
-    const repair = await (deps.openRepair ?? openRepairFor)(db, a.brokerageId, cls.topic)
+    const repair = await (deps.openRepair ?? openRepairFor)(db, a.brokerageId, topic)
     if (repair && "error" in repair) return { status: "refused", reason: `knowledge-repair read refused (${repair.error}) — held, nothing published` }
-    if (repair) return { status: "held_for_repair", topic: cls.topic, askers, repairTaskId: repair.id }
+    if (repair) return { status: "held_for_repair", topic: topic, askers, repairTaskId: repair.id }
     const intake = deps.intake ?? defaultIntake
     const r = await intake(db, { brokerageId: a.brokerageId, ideas: [idea], now })
     if (!r.ok && r.inserted === 0 && r.merged === 0 && r.excluded.length === 0) return { status: "refused", reason: "the topic intake stored nothing" }
     // P15 / RA11 (wave 159 ZD3): the same crossing hands a person the article to write (draft only; see draftFaqArticle).
     let faqDraft: FaqDraftOutcome
-    try { faqDraft = await (deps.draftFaq ?? draftFaqArticle)(db, { brokerageId: a.brokerageId, topic: cls.topic, title: CONSUMER_FAQ_TITLES[cls.topic], askers, now }) }
+    try { faqDraft = await (deps.draftFaq ?? draftFaqArticle)(db, { brokerageId: a.brokerageId, topic: topic, title: CONSUMER_FAQ_TITLES[topic], askers, now }) }
     catch (e) { faqDraft = { status: "refused", reason: e instanceof Error ? e.message : String(e) } }
-    if (faqDraft.status === "refused") console.error(`[website-question-topics] FAQ draft not written for ${cls.topic}: ${faqDraft.reason}`)
-    return { status: "submitted", topic: cls.topic, askers, inserted: r.inserted, merged: r.merged, excluded: r.excluded.length, faqDraft }
+    if (faqDraft.status === "refused") console.error(`[website-question-topics] FAQ draft not written for ${topic}: ${faqDraft.reason}`)
+    return { status: "submitted", topic: topic, askers, inserted: r.inserted, merged: r.merged, excluded: r.excluded.length, faqDraft }
   } catch (e) {
     return { status: "refused", reason: e instanceof Error ? e.message : String(e) }
   }
@@ -341,6 +491,8 @@ export interface QuestionLoopMetrics {
   openKnowledgeRepairs: number
   /** Per published theme: distinct askers in the 30 days before vs after the topic's first use. null = not measurable yet. */
   repeatsAroundPublication: Array<{ theme: string; before: number; after: number | null; firstUsedAt: string }>
+  /** Phase 2 (wave 159 ZD3): each published FAQ answer, measured in equal windows around its publication (measureFaqAnswers). */
+  faqAnswers: FaqAnswerMeasurement[]
   blindSpots: string[]
 }
 
@@ -350,7 +502,7 @@ export interface QuestionLoopMetrics {
  */
 export async function readQuestionLoopMetrics(db: Db, a: { brokerageId: string; now?: Date }, deps: Pick<CustomerQuestionDeps, "readQuestions"> = {}): Promise<QuestionLoopMetrics> {
   const now = a.now ?? new Date()
-  const out: QuestionLoopMetrics = { windowDays: QUESTION_TOPIC_FLOOR.windowDays, repeatAskersByTheme: {}, medianHoursToAuthoritativeAnswer: null, openQuestionTasks: 0, reopenedQuestionTasks: 0, openKnowledgeRepairs: 0, repeatsAroundPublication: [], blindSpots: [] }
+  const out: QuestionLoopMetrics = { windowDays: QUESTION_TOPIC_FLOOR.windowDays, repeatAskersByTheme: {}, medianHoursToAuthoritativeAnswer: null, openQuestionTasks: 0, reopenedQuestionTasks: 0, openKnowledgeRepairs: 0, repeatsAroundPublication: [], faqAnswers: [], blindSpots: [] }
   const since = new Date(now.getTime() - QUESTION_TOPIC_FLOOR.windowDays * 86_400_000).toISOString()
   const read = await (deps.readQuestions ?? defaultReadQuestions)(db, { brokerageId: a.brokerageId, since })
   const rows = "error" in read ? [] : read.rows
@@ -396,5 +548,8 @@ export async function readQuestionLoopMetrics(db: Db, a: { brokerageId: string; 
       out.repeatsAroundPublication.push({ theme, before, after, firstUsedAt: first })
     }
   }
+  const faq = await measureFaqAnswers(db, { brokerageId: a.brokerageId, now }, deps)
+  out.faqAnswers = faq.answers
+  out.blindSpots.push(...faq.errors)
   return out
 }

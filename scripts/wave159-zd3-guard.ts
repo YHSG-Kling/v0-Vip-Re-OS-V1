@@ -257,6 +257,7 @@ async function main() {
   DOORS.P11 = hasFn(PC, "planPersonaRecommendations") && hasFn(PC, "statedInvestorCriteriaFromForm")
   DOORS.CDA = hasFn(SP, "explainCdaRefusal") && hasFn(SP, "cdaMissingDocWords")
   DOORS.CL = hasFn(AC, "learnedNextPlan")
+  DOORS.FQ = hasFn(WQ, "faqAnswerVerdict") && hasFn(WQ, "measureFaqAnswers")
   console.log(`  doors present: ${Object.entries(DOORS).map(([g, v]) => `${g}=${v ? "yes" : "no"}`).join(" ")}`)
 
   await z21Weekly(AC)
@@ -265,6 +266,7 @@ async function main() {
   await z21Outcome(AC)
   await clLearns(AC)
   await ra11(WQ)
+  await fqMeasures(WQ)
   await ra14(AC, WQ)
   await p7()
   await p11(PC)
@@ -524,6 +526,77 @@ async function clLearns(AC: any) {
   const unread = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
   check("CL NEGATIVE a refused read of her coaching moments: the record is 'could not be read', never 'no record' and never 'picked from your record'", unread?.next_plan?.basis === "standard" && /could not be read this time/.test(unread?.next_plan?.label ?? "") && !/no record yet/.test(unread?.next_plan?.label ?? ""), unread?.next_plan ?? unread)
   check("CL positive control: the same world without the refusal DOES learn from that record (so the refusal, not the fixture, made it standard)", a?.next_plan?.basis === "learned")
+}
+
+// ── FQ · the FAQ loop MEASURES (phase 2): a published answer is judged by repeat questions before vs after it went out ──────
+const FAQ_PUB = new Date(T0.getTime() - 40 * DAY)
+function faqArticle(id: string, topic: string, title: string, publishedAt: Date, opts: { approvedBy?: string | null; status?: string; brokerage?: string } = {}): Row {
+  return { id, brokerage_id: opts.brokerage ?? B1, team_id: null, title, summary: "A question your customers asked.", body: CLEAN_BODY, status: opts.status ?? "published", gap_tags: [`faq:${topic}`, "source:customer_questions"], stage_tags: [], audience_roles: ["customer"], channels: ["portal"], quiz_questions: [], authored_by: null, approved_by: opts.approvedBy === undefined ? U.bo : opts.approvedBy, published_at: publishedAt.toISOString(), required: false, display_priority: 0, view_count: 0 }
+}
+/** Distinct signed-in askers of one question: `before` in the 30 days before publication, `after` in the 30 days after. */
+function askedAround(q: string, before: number, after: number, pub = FAQ_PUB, seed = 0) {
+  return [
+    ...Array.from({ length: before }, (_, i) => ({ askerKey: `c:${u("4", 8000 + seed + i)}`, content: q, createdAt: new Date(pub.getTime() - (2 + i) * DAY).toISOString(), channel: "portal" as const })),
+    ...Array.from({ length: after }, (_, i) => ({ askerKey: `c:${u("4", 8500 + seed + i)}`, content: q, createdAt: new Date(pub.getTime() + (2 + i) * DAY).toISOString(), channel: "portal" as const })),
+  ]
+}
+/** A reader that honours the door's window ({since, until}) over one tenant's fixture questions; `refuse` makes it refuse. */
+function windowReader(byTenant: Record<string, Array<{ askerKey: string; content: string; createdAt: string; channel: "portal" | "website" }>>, refuse = false) {
+  return async (_db: unknown, a: { brokerageId: string; since: string; until?: string }) => refuse ? { error: "permission denied (fixture)" } : ({ rows: (byTenant[a.brokerageId] ?? []).filter((r) => r.createdAt >= a.since && (!a.until || r.createdAt < a.until)) })
+}
+async function fqMeasures(WQ: any) {
+  const consider = fn(WQ, "considerCustomerQuestion"), loop = fn(WQ, "readQuestionLoopMetrics")
+  const CC_Q = "What closing costs should a buyer expect?"
+  const FAQ_ID = u("d", 30)
+  const intake = async () => ({ ok: true, inserted: 0, merged: 1, excluded: [] })
+  const repairs = () => rows("tasks").filter((t) => t.source === "knowledge_repair")
+  const run = async (before: number, after: number, extra: Array<{ askerKey: string; content: string; createdAt: string; channel: "portal" | "website" }> = [], opts: { approvedBy?: string | null; refuse?: boolean; status?: string; pub?: Date } = {}) => {
+    fresh(null)
+    rows("learning_modules").push(faqArticle(FAQ_ID, "closing_costs", "What closing costs should I expect, and which ones are usually the buyer's or the seller's?", opts.pub ?? FAQ_PUB, { approvedBy: opts.approvedBy, status: opts.status }))
+    const qs = [...askedAround(CC_Q, before, after, opts.pub ?? FAQ_PUB), ...extra]
+    const r = (await drive(() => consider(svc(), { brokerageId: B1, text: CC_Q, now: T0 }, { readQuestions: windowReader({ [B1]: qs }, opts.refuse), intake }))).r as any
+    return { r, f: r?.faqAnswer ?? null, tasks: repairs(), article: rows("learning_modules").find((m) => m.id === FAQ_ID) }
+  }
+  section("FQ POSITIVE · the same published answer, different repeat counts after it went out → keep / revise / retire, each with its sample")
+  const keep = await run(6, 1)
+  check("FQ POSITIVE repeat questions fell from 6 to 1: KEEP, said with the sample", keep.f?.verdict === "keep" && /^Keep: 6 different customers asked in the 30 days before it was published, 1 in the 30 days after\. Repeat questions fell by 83%/.test(keep.f?.explanation ?? ""), keep.f ?? keep.r)
+  check("FQ POSITIVE a kept answer opens nothing (no repair task, the answer stays as it is)", keep.tasks.length === 0 && keep.f?.action?.kind === "none" && keep.article?.status === "published", { tasks: keep.tasks.length, action: keep.f?.action })
+  const revise = await run(6, 5)
+  check("FQ POSITIVE repeat questions barely moved (6 → 5): REVISE, said with the sample", revise.f?.verdict === "revise" && /^Revise: 6 different customers .* 5 in the 30 days after\. Repeat questions did not fall by half/.test(revise.f?.explanation ?? ""), revise.f ?? revise.r)
+  const rt = revise.tasks[0]
+  check("FQ POSITIVE a revise verdict opens ONE knowledge-repair task for the person who approved the answer, carrying the verdict and its sample", revise.tasks.length === 1 && rt?.assigned_to_agent_id === AG.bo && /was measured: Revise: 6 different customers/.test(String(rt?.description ?? "")) && (rt?.tags ?? []).includes("kb_repair:closing_costs") && revise.f?.action?.kind === "repair_task", rt ?? revise.f)
+  check("FQ POSITIVE the open repair holds the theme: the same question is now 'held for repair', not re-published as a topic", revise.r?.status === "held_for_repair" || ((await drive(() => consider(svc(), { brokerageId: B1, text: CC_Q, now: T0 }, { readQuestions: windowReader({ [B1]: askedAround(CC_Q, 6, 5) }), intake }))).r as any)?.status === "held_for_repair", revise.r?.status)
+  const retire = await run(6, 10)
+  check("FQ POSITIVE repeat questions ROSE (6 → 10): RETIRE, said with the sample", retire.f?.verdict === "retire" && /^Retire: 6 different customers .* 10 in the 30 days after\. Repeat questions rose after it was published/.test(retire.f?.explanation ?? ""), retire.f ?? retire.r)
+  check("FQ POSITIVE retire routes to a person (repair task) — the reviewed answer is NOT taken down by the measurement itself", retire.tasks.length === 1 && /was measured: Retire/.test(String(retire.tasks[0]?.description ?? "")) && retire.article?.status === "published", { tasks: retire.tasks.length, status: retire.article?.status })
+  const small = await run(3, 0)
+  check("FQ POSITIVE three askers before is too small a sample: 'No claim', with the sample and the floor, and nothing opened", small.f?.verdict === "no_claim" && /^No claim: 3 different customers .* 0 in the 30 days after\. At least 5 before are needed/.test(small.f?.explanation ?? "") && small.tasks.length === 0, small.f ?? small.r)
+  const early = await run(6, 1, [], { pub: new Date(T0.getTime() - 10 * DAY) })
+  check("FQ POSITIVE an answer published 10 days ago is 'not measurable yet', with the date the comparison is ready", early.f?.verdict === "too_early" && /^Not measurable yet: published 10 days ago; the 30-day comparison is ready on 2026-12-22/.test(early.f?.explanation ?? "") && early.tasks.length === 0, early.f)
+
+  section("FQ POSITIVE · the results reader shows every published answer's verdict (a kept answer needs no new question to be seen)")
+  fresh(null)
+  rows("learning_modules").push(faqArticle(FAQ_ID, "closing_costs", "What closing costs should I expect?", FAQ_PUB), faqArticle(u("d", 31), "inspection", "What does a home inspection cover?", FAQ_PUB))
+  const m = (await drive(() => loop(svc(), { brokerageId: B1, now: T0 }, { readQuestions: windowReader({ [B1]: [...askedAround(CC_Q, 6, 1), ...askedAround("What does a home inspection cover?", 5, 5, FAQ_PUB, 100)] }) }))).r as any
+  DUMP.questionLoop = m
+  const byTitle = (t: string) => (m?.faqAnswers ?? []).find((f: any) => f.title === t)
+  check("FQ POSITIVE the reader lists both published answers with their own verdicts (keep 6 → 1, revise 5 → 5)", byTitle("What closing costs should I expect?")?.verdict === "keep" && byTitle("What does a home inspection cover?")?.verdict === "revise", m?.faqAnswers)
+  check("FQ POSITIVE the reader writes nothing (a results page never opens a task)", rows("tasks").length === 0 && G.__ZD3.mem.writes.filter((w: any) => w.op !== "select").length === 0, G.__ZD3.mem.writes.filter((w: any) => w.op !== "select").map((w: any) => w.table))
+
+  section("FQ NEGATIVE · private questions, other tenants, drafts and refusals never move a verdict")
+  const priv = await run(6, 1, Array.from({ length: 6 }, (_, i) => ({ askerKey: `c:${u("4", 8900 + i)}`, content: "What will my closing costs be on my $412,000 purchase at 12 Oak St?", createdAt: new Date(FAQ_PUB.getTime() + (3 + i) * DAY).toISOString(), channel: "portal" as const })))
+  check("FQ NEGATIVE six questions about one person's own closing costs after publication are not counted: still keep, 1 after", priv.f?.verdict === "keep" && priv.f?.after === 1, priv.f)
+  fresh(null)
+  rows("learning_modules").push(faqArticle(FAQ_ID, "closing_costs", "What closing costs should I expect?", FAQ_PUB))
+  const other = (await drive(() => consider(svc(), { brokerageId: B1, text: CC_Q, now: T0 }, { readQuestions: windowReader({ [B1]: askedAround(CC_Q, 6, 1), [B2]: askedAround(CC_Q, 0, 20, FAQ_PUB, 300) }), intake }))).r as any
+  check("FQ NEGATIVE another tenant's twenty askers after publication do not count against this tenant's answer", other?.faqAnswer?.verdict === "keep" && other?.faqAnswer?.after === 1, other?.faqAnswer)
+  const draft = await run(6, 10, [], { status: "draft" })
+  check("FQ NEGATIVE an unpublished draft is never measured (no verdict, no task)", draft.f === null && draft.tasks.length === 0, draft.f)
+  const refused = await run(6, 10, [], { refuse: true })
+  check("FQ NEGATIVE a refused question read gives NO verdict and opens nothing (never zero askers, never 'keep')", refused.f === null && refused.tasks.length === 0, refused.f ?? refused.r)
+  const unowned = await run(6, 10, [], { approvedBy: U.xan })
+  check("FQ NEGATIVE a retire verdict whose approver has no agent seat here is said ('not routed'), never filed to a stranger", unowned.f?.verdict === "retire" && unowned.f?.action?.kind === "not_routed" && /nobody with an agent seat/.test(unowned.f?.action?.reason ?? "") && unowned.tasks.length === 0, unowned.f?.action)
+  check("FQ positive control: the revise case above DID open a task (so 'nothing opened' in these negatives is a reading, not a blind write log)", revise.tasks.length === 1)
 }
 
 // ── RA11 · a recurring portal question → a knowledge-article draft → review → Academy → quiz → award ──────────────────
