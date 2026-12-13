@@ -97,7 +97,7 @@
  * the compositions import this into the Remotion webpack bundle, which
  * resolves no alias — every import here is RELATIVE, like script-structure.ts).
  */
-import { COMPOSITION_GEOMETRY, compositionSeconds, geometryFor, type RegisteredGeometry } from "../remotion/composition-geometry"
+import { COMPOSITION_GEOMETRY, adPlacementOf, compositionSeconds, geometryFor, type RegisteredGeometry } from "../remotion/composition-geometry"
 import { computeAssemblyTimeline } from "./assembly-timeline"
 import {
   NARRATION_HEADROOM, WORDS_PER_MINUTE, spokenWords, type NarrationBudget,
@@ -1065,11 +1065,16 @@ export function renderedCompositionSeconds(
  */
 export function durationMetadata(compositionId: string) {
   const own = COMPOSITION_DURATION_RULES[compositionId]?.durationFromProps
-  return ({ props }: { props: Record<string, unknown> }): { durationInFrames: number } => ({
-    durationInFrames: own
+  return ({ props }: { props: Record<string, unknown> }): { durationInFrames: number; width?: number; height?: number } => {
+    const durationInFrames = own
       ? own(props, geometryFor(compositionId)?.fps ?? 30)
-      : planDurationForProps(compositionId, props).durationInFrames,
-  })
+      : planDurationForProps(compositionId, props).durationInFrames
+    // ONE MASTER, FOUR FRAMES (wave 159, lane ZV). A render whose props name an ad placement is re-framed to it here — the
+    // same calculateMetadata every composition already mounts — so the placement set is one composition rendered four
+    // times, never four compositions. No placement (or an unknown one) → the registered geometry stands, unchanged.
+    const placement = adPlacementOf(props)
+    return placement ? { durationInFrames, width: placement.width, height: placement.height } : { durationInFrames }
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

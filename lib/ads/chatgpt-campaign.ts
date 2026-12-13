@@ -379,9 +379,13 @@ export async function importChatgptPerformance(input: {
   if (c.platform !== "chatgpt") return { success: false, error: "Not a ChatGPT campaign" }
   const row = parseChatgptPerformanceCsv(input.csv)
   if (!row) return { success: false, error: "No Impressions / Clicks / Spend column found — export the campaign report from the Ads Manager as CSV" }
-  const { toAdPerformanceRow } = await import("./ad-performance-ingest")
-  const { error: pErr } = await svc.from("ad_performance").insert(toAdPerformanceRow(input.brokerageId, input.campaignId, row))
+  // ONE writer of a reading (lib/ads/ad-performance-ingest.ts insertAdPerformanceReading, wave 159 lane ZV): a report row that
+  // carries video counts before owner packet m1471 adds their columns still lands without them, and the drop is said — a direct
+  // insert naming an absent column is refused WHOLE (PGRST204, CLAUDE.md §3).
+  const { toAdPerformanceRow, insertAdPerformanceReading } = await import("./ad-performance-ingest")
+  const { error: pErr, videoCountsDropped } = await insertAdPerformanceReading(svc, toAdPerformanceRow(input.brokerageId, input.campaignId, row))
   if (pErr) return { success: false, error: `ad_performance insert refused: ${pErr.message}` }
+  if (videoCountsDropped) console.error("[chatgpt-campaign] video counts not stored — ad_performance has no video columns yet (owner packet m1471)")
   const { recordAdPerformanceSnapshot } = await import("./creative-fatigue-runner")
   await recordAdPerformanceSnapshot({ brokerageId: input.brokerageId, adCampaignId: input.campaignId, ctr: row.ctr, impressions: row.impressions, clicks: row.clicks, leads: row.leads, costPerLead: row.costPerLead }, svc)
   return { success: true, row }

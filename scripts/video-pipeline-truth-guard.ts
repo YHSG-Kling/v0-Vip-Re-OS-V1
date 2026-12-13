@@ -56,7 +56,7 @@ import { TENANT_POLICY_SETTINGS_KEYS } from "../lib/kernel/tenant-policy"
 import { MAINTENANCE_DOMAINS } from "../lib/kernel/manager-registry"
 import {
   NON_LISTING_PUBLIC_VIDEO_TYPES, LISTING_VIDEO_TYPES, VIDEO_STAGES, stagedPublicationVerdict, stageVideoForPublication,
-  approveStagedVideo, listStagedVideos,
+  approveStagedVideo, listStagedVideos, recordOnCameraRelease, ON_CAMERA_RELEASE_TEXT_VERSION,
 } from "../lib/video/video-staging"
 
 const ROOT = process.cwd()
@@ -571,7 +571,11 @@ async function main() {
       const mem = seedNL({ video_type: "testimonial" })
       const st = await stageVideoForPublication(mem, { brokerageId: B, videoId: NLV }, { approverFor, brand: brandOk })
       check("RIGHTS: a testimonial without the client's verified consent on record is BLOCKED (and nobody is asked to approve it)", st.ok && st.staged && st.blockers.some((b) => /verified consent/.test(b)) && mem.tables.notifications.length === 0)
-      mem.tables.ai_video_projects[0].video_metadata = { ...mem.tables.ai_video_projects[0].video_metadata, testimonial_consent: { verified: true, recorded_at: "2026-10-20" } }
+      // WAVE 159 (lane ZV): the consent is the RECORDED on-camera release (lib/video/video-staging.ts recordOnCameraRelease — the
+      // survivor of the writerless `testimonial_consent` flag), written through its own door and referenced from the video.
+      const rel = await recordOnCameraRelease(mem, { brokerageId: B, recordedByUserId: APPROVER, subjectName: "Pat Client", signedName: "Pat Client", isMinor: false, usesOrganic: true, usesPaid: false, signatureMethod: "typed_name", releaseTextVersion: ON_CAMERA_RELEASE_TEXT_VERSION, videoProjectId: NLV })
+      if (!rel.ok) throw new Error(`fixture release refused: ${rel.error}`)
+      mem.tables.ai_video_projects[0].video_metadata = { ...mem.tables.ai_video_projects[0].video_metadata, on_camera_subjects: [{ release_id: rel.releaseId, name: "Pat Client" }] }
       const st2 = await stageVideoForPublication(mem, { brokerageId: B, videoId: NLV }, { approverFor, brand: brandOk })
       check("…with the consent recorded the rights check passes and the approver is told", st2.ok && st2.staged && st2.blockers.length === 0 && mem.tables.notifications.length === 1)
     }

@@ -33,7 +33,7 @@ import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 import { SCHEMA_FK_COLUMN_AMBIGUOUS, SCHEMA_FK_MAP, SCHEMA_FK_PAIR_CARDINALITY, fkColumnCandidates, fkPairCount } from "./schema-fk-map"
 import { resolveTableManager } from "../lib/kernel/manager-registry"
 import { blankComments } from "./strip-comments"
-import { HEADER, MIG_DIR, acceptedPendingUses, isAcceptedPendingUse, judgeAccepted, pendingUsesIn, type RegisterIO, type RegisterRow } from "./packet-register"
+import { HEADER, MIG_DIR, acceptedPendingUses, isAcceptedPendingUse, judgeAccepted, packetOnlySchema, pendingUsesIn, type RegisterIO, type RegisterRow } from "./packet-register"
 
 const BASELINE_PATH = join(process.cwd(), "scripts/schema-drift-baseline.json")
 const UNGUARDED_BASELINE_PATH = join(process.cwd(), "scripts/schema-drift-unguarded-baseline.json")
@@ -2098,11 +2098,18 @@ function testScan() {
 // guarded (column-checked) nor on the acknowledged-unguarded burn-down list — so you can't introduce a
 // `.from("new_table")` without consciously guarding it or acknowledging it. Regenerate with
 // GUARD_WRITE_BASELINE=1.
+/** Layer 3's question, as one predicate: a table a NOT APPLIED packet creates, every one of whose querying files has every use of
+ *  it accepted by scripts/packet-register.ts judgeAccepted (keyed `${file}::${table}`). */
+function isRegisteredPendingTable(table: string, files: Set<string>, packetNames: Set<string>, accepted: Map<string, string>): boolean {
+  return packetNames.has(table) && files.size > 0 && [...files].every((file) => accepted.has(`${file}::${table}`))
+}
+
 function testCoverage() {
   console.log("\n[Layer 3 · table coverage ratchet]")
   const root = process.cwd()
   const files: string[] = scanCorpus(root)
   const referenced = new Set<string>()
+  const fromFiles = new Map<string, Set<string>>()
   const fromRe = /\.from\(\s*["'`]([a-z_][a-z0-9_]*)["'`]\s*\)/g
   // Only a SUPABASE query counts — `.from("x")` immediately chained to a PostgREST verb. This excludes
   // Buffer.from("base64") / Array.from("...") / other library .from() calls whose arg isn't a table.
@@ -2118,7 +2125,11 @@ function testCoverage() {
     let m: RegExpExecArray | null
     while ((m = fromRe.exec(src))) {
       const after = src.slice(m.index + m[0].length, m.index + m[0].length + 40)
-      if (PG_VERB.test(after)) referenced.add(m[1])
+      if (PG_VERB.test(after)) {
+        referenced.add(m[1])
+        if (!fromFiles.has(m[1])) fromFiles.set(m[1], new Set())
+        fromFiles.get(m[1])!.add(f.replace(root + "/", ""))
+      }
     }
   }
   const unguarded = [...referenced].filter((t) => !GUARDED.has(t)).sort()
@@ -2128,10 +2139,47 @@ function testCoverage() {
     console.log(`  ⚙  wrote unguarded baseline: ${unguarded.length} acknowledged tables`)
   }
   const acknowledged = new Set<string>(existsSync(UNGUARDED_BASELINE_PATH) ? JSON.parse(readFileSync(UNGUARDED_BASELINE_PATH, "utf8")) : [])
-  const fresh = unguarded.filter((t) => !acknowledged.has(t))
+  // REGISTERED PENDING TABLES (wave 159 round Z, lane ZV) — the SAME rule Layer 2 applies to a packet-only COLUMN, applied to a
+  // packet-only TABLE (scripts/packet-register.ts already finds both: packetNames holds every table a NOT APPLIED packet creates).
+  // A table a not-applied owner packet creates cannot be in the generated snapshot until the owner applies it, so it reads as a
+  // new unguarded table here. It is KNOWN — and only then — when every file that queries it has every use registered and proven
+  // (judgeAccepted: one `Code waiting on this packet:` row per file · exported function · read-or-write, the assertion that drives
+  // the absent-table refusal present in its guard, the packet file still NOT APPLIED). Anything else stays FRESH: a table no
+  // packet creates, an unregistered use in any file, a packet deleted, renamed or stamped applied. Nothing is written to the
+  // acknowledged list — once the owner applies the packet the regenerated snapshot guards the table's columns.
+  const freshBeforePending = unguarded.filter((t) => !acknowledged.has(t))
+  const packetSchema = packetOnlySchema(root)
+  const candidateTables = freshBeforePending.filter((t) => packetSchema.packetNames.has(t))
+  const pendingAccepted = candidateTables.length
+    ? acceptedPendingUses(root, [...new Set(candidateTables.flatMap((t) => [...(fromFiles.get(t) ?? [])]))], packetSchema).accepted
+    : new Map<string, string>()
+  const pendingTables = candidateTables.filter((t) => isRegisteredPendingTable(t, fromFiles.get(t) ?? new Set(), packetSchema.packetNames, pendingAccepted))
+  const fresh = freshBeforePending.filter((t) => !pendingTables.includes(t))
   const nowGuarded = [...acknowledged].filter((t) => GUARDED.has(t) || !referenced.has(t))
 
-  console.log(`  · ${referenced.size} tables referenced — ${GUARDED.size} column-guarded, ${acknowledged.size} acknowledged-unguarded (burn-down)`)
+  console.log(`  · ${referenced.size} tables referenced — ${GUARDED.size} column-guarded, ${acknowledged.size} acknowledged-unguarded (burn-down), ` +
+    `${pendingTables.length} registered pending table(s) a not-applied owner packet creates`)
+  for (const t of pendingTables) console.log(`      ⧗ ${t}   [waits on ${packetSchema.createdIn.get(t)}; queried in ${[...(fromFiles.get(t) ?? [])].join(", ")}]`)
+  {
+    // POSITIVE CONTROLS — the predicate run on a specimen through the very functions above (no copy of the rule here).
+    const P = "m9998-gadgets-are-recorded.sql"
+    const spec = `export async function listGadgets(db: any) {\n  const { data, error } = await db.from("gadgets").select("id")\n  return { data, error }\n}\n`
+    const found = pendingUsesIn("lib/spec.ts", spec, [], new Set(["gadgets"]), new Map([["gadgets", P]])).uses
+    const row: RegisterRow = { packet: P, file: "lib/spec.ts", fn: "listGadgets", access: "read", schema: "gadgets", key: "test:spec", assertion: "CANARY 9 HELD" }
+    const io = (files: Record<string, string>): RegisterIO => ({ scripts: { "test:spec": "tsx scripts/spec-guard.ts" },
+      read: (rel) => rel === "scripts/spec-guard.ts" ? `check("CANARY 9 HELD", ok)` : files[rel] ?? null, snap: new Map() })
+    const notApplied = `${HEADER}\ncreate table public.gadgets (id uuid primary key);`
+    const ok = judgeAccepted(found, [row], io({ [`${MIG_DIR}/${P}`]: notApplied })).accepted
+    const unregistered = judgeAccepted(found, [], io({ [`${MIG_DIR}/${P}`]: notApplied })).accepted
+    const stamped = judgeAccepted(found, [row], io({ [`${MIG_DIR}/${P}`]: "-- OWNER APPROVED AND APPLIED 2026-12-13 — owner — sheet — Wave 159\n" + notApplied })).accepted
+    const one = new Set(["lib/spec.ts"])
+    check("POSITIVE CONTROL (registered pending table): the finder sees the specimen's packet-only table, and a fully registered use is known",
+      found.length === 1 && isRegisteredPendingTable("gadgets", one, new Set(["gadgets"]), ok))
+    check("POSITIVE CONTROL: an UNREGISTERED use of a packet-only table is still a NEW unguarded table", !isRegisteredPendingTable("gadgets", one, new Set(["gadgets"]), unregistered))
+    check("POSITIVE CONTROL: a registered use whose packet is stamped applied is STALE — the table is a NEW unguarded table again", !isRegisteredPendingTable("gadgets", one, new Set(["gadgets"]), stamped))
+    check("POSITIVE CONTROL: a second file querying the table with no registered use keeps the whole table fresh", !isRegisteredPendingTable("gadgets", new Set(["lib/spec.ts", "lib/other.ts"]), new Set(["gadgets"]), ok))
+    check("POSITIVE CONTROL: a table no packet creates is never pending, even with an accepted entry", !isRegisteredPendingTable("gadgets", one, new Set(), ok))
+  }
   check("no NEW unguarded table — add it to schema-snapshot (column-check) or acknowledge it (GUARD_WRITE_BASELINE=1)",
     fresh.length === 0, fresh.join(", "))
   if (nowGuarded.length > 0) console.log(`  ↘  ${nowGuarded.length} acknowledged tables are now guarded/unused — run GUARD_WRITE_BASELINE=1 to tighten.`)

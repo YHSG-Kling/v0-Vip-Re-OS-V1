@@ -28,6 +28,10 @@
  */
 import { OUTPUT_FORMAT_CONFIG, type OutputFormat } from "@/lib/repurpose/types"
 import type { SocialOAuthProvider } from "@/lib/social/oauth-config"
+import { AD_PLACEMENTS, AD_PLACEMENT_IDS, geometryFor, type AdPlacementId } from "@/lib/remotion/composition-geometry"
+import { compositionBookends } from "./duration-model"
+import { safeInsets, type SafeInsets } from "./body-visual-model"
+import { VIDEO_AD_HOOK_WINDOW_SECONDS } from "./script-structure"
 
 export type MediaKind = "video" | "image" | "unknown"
 
@@ -142,4 +146,109 @@ export function mediaEgressVerdict(platform: string, mediaUrls: readonly string[
   const wrong = urls.find((u) => { const k = classifyMediaUrl(u); return k !== "unknown" && k !== want })
   if (wrong) return { ok: false, reason: want === "image" && VIDEO_VARIANT_ROUTES[p]?.route === "export_handoff" ? `${p}'s publisher here posts images only — the approved video is an export / handoff, never published by API` : `${p}'s publisher here carries ${want === "video" ? "video" : "images"}, and this post carries ${want === "video" ? "an image" : "a video"}` }
   return { ok: true }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § ONE MASTER → THE PLACEMENT SET (wave 159, lane ZV)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// A video post or ad is produced ONCE (one composition, one set of props — the
+// master) and exported to every placement in AD_PLACEMENTS (9:16, 4:5, 1:1,
+// 16:9). Each export is the same composition re-framed by durationMetadata
+// (lib/video/duration-model.ts), so captions, the call to action and the
+// disclosure are laid out by the composition's own safe-area rule
+// (body-visual-model.ts safeInsets — the ONE safe-zone survivor) for that
+// frame, never cropped out of a square.
+//
+// What this plan REFUSES (each is a hard reason, in words): a composition that
+// is not registered; an ad with no brokerage identification or no Equal Housing
+// Opportunity line; a master with no burned-in captions (most feed video plays
+// muted); a brand-only intro or a brand end card longer than
+// VIDEO_AD_BRAND_BOOKEND_MAX_SECONDS. Each placement gets its own thumbnail,
+// taken inside the hook beat of THAT frame.
+
+/** A brand-only intro or a brand end card runs this long at most. */
+export const VIDEO_AD_BRAND_BOOKEND_MAX_SECONDS = 2
+
+/**
+ * Compositions whose cover renders `props.hook` as its headline — with a hook,
+ * the cover IS the hook beat and carries no brand-only intro. Proven against the
+ * composition source by scripts/wave159-zv-guard.ts (a listed composition that
+ * stops reading `hook` turns the guard red).
+ */
+export const HOOK_COVER_COMPOSITIONS: readonly string[] = ["TestimonialReel", "MarketUpdateReel", "NeighborhoodSpotlightReel", "AgentTalkingHeadReel"]
+
+export interface VideoAdMaster {
+  compositionId: string
+  /** The ONE set of props every placement renders. */
+  inputProps: Record<string, unknown>
+  brand: { brokerageName?: string | null; licenseLine?: string | null; showEhoMark?: boolean | null }
+}
+
+export interface PlacementRenderJob {
+  placement: AdPlacementId
+  ratio: string
+  width: number
+  height: number
+  surfaces: string
+  compositionId: string
+  /** The master's props plus `placement` — what the render is handed. */
+  inputProps: Record<string, unknown>
+  /** One still per placement, inside the hook beat. */
+  thumbnail: { frame: number; seconds: number }
+  /** The frame's UI-safe insets — captions, the call to action and the disclosure sit inside them. */
+  safe: SafeInsets
+}
+
+export interface PlacementSetPlan {
+  ok: boolean
+  jobs: PlacementRenderJob[]
+  refused: string[]
+  notes: string[]
+  brandIntroSeconds: number
+  brandOutroSeconds: number
+  captions: "word_cues" | "script_estimate" | "none"
+}
+
+/** PURE. Plan the four placement renders of one master, or say in words why it may not be exported. */
+export function planPlacementSet(master: VideoAdMaster): PlacementSetPlan {
+  const refused: string[] = []
+  const notes: string[] = []
+  const geo = geometryFor(master.compositionId)
+  const props = master.inputProps ?? {}
+  if (!geo) refused.push(`"${master.compositionId}" is not a registered composition — nothing renders it`)
+  const fps = geo?.fps ?? 30
+
+  // BROKERAGE IDENTIFICATION + REQUIRED DISCLOSURE on every ad, in every frame.
+  if (!String(master.brand?.brokerageName ?? "").trim()) refused.push("every ad identifies the brokerage — the brand carries no brokerage name")
+  if (master.brand?.showEhoMark === false) refused.push("every housing ad carries the Equal Housing Opportunity line — it is switched off for this master")
+  if (!String(master.brand?.licenseLine ?? "").trim()) notes.push("no license line on the brand — many states require it on advertising; add it in brand settings")
+
+  // BURNED-IN CAPTIONS.
+  const cues = Array.isArray(props.captionsCues) ? (props.captionsCues as unknown[]) : []
+  const script = typeof props.captionScript === "string" ? props.captionScript.trim() : ""
+  const captions: PlacementSetPlan["captions"] = cues.length > 0 ? "word_cues" : script ? "script_estimate" : "none"
+  if (captions === "none") refused.push("no burned-in captions — most feed video plays with the sound off; stage captionsCues or captionScript on the master")
+
+  // BRAND BOOKENDS ≤ 2 s.
+  const bookends = compositionBookends(master.compositionId)
+  const hookCover = HOOK_COVER_COMPOSITIONS.includes(master.compositionId) && typeof props.hook === "string" && props.hook.trim().length > 0
+  const brandIntroSeconds = hookCover ? 0 : Number((bookends.introFrames / fps).toFixed(2))
+  const brandOutroSeconds = Number((bookends.outroFrames / fps).toFixed(2))
+  if (brandIntroSeconds > VIDEO_AD_BRAND_BOOKEND_MAX_SECONDS) refused.push(`the brand intro runs ${brandIntroSeconds}s — ${VIDEO_AD_BRAND_BOOKEND_MAX_SECONDS}s at most; supply a hook so the cover is the hook beat`)
+  if (brandOutroSeconds > VIDEO_AD_BRAND_BOOKEND_MAX_SECONDS) refused.push(`the end card runs ${brandOutroSeconds}s — a brand outro is ${VIDEO_AD_BRAND_BOOKEND_MAX_SECONDS}s at most`)
+
+  // THE THUMBNAIL — inside the hook beat (the cover when it carries the hook, else just after it).
+  const thumbSeconds = hookCover ? Math.min(1.5, Math.max(0.5, bookends.introFrames / fps - 0.3)) : Math.min(VIDEO_AD_HOOK_WINDOW_SECONDS - 0.5, bookends.introFrames / fps + 1)
+  const jobs: PlacementRenderJob[] = refused.length > 0 || !geo ? [] : AD_PLACEMENT_IDS.map((id) => {
+    const p = AD_PLACEMENTS[id]
+    return {
+      placement: id, ratio: p.ratio, width: p.width, height: p.height, surfaces: p.surfaces,
+      compositionId: master.compositionId,
+      inputProps: { ...props, placement: id },
+      thumbnail: { frame: Math.round(thumbSeconds * fps), seconds: thumbSeconds },
+      safe: safeInsets(p.width, p.height),
+    }
+  })
+  return { ok: refused.length === 0, jobs, refused, notes, brandIntroSeconds, brandOutroSeconds, captions }
 }

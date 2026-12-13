@@ -24,6 +24,12 @@
  * existing market-data path — same source as MarketUpdateReel.
  * Composer typically pulls 2 highlights here; the format reads
  * cleanly with 1-3.
+ *
+ * WAVE 159 (round Z, lane ZV) — the ad cut. `hook` (one of the beat
+ * sheet's hooks) is the cover's headline; `sourceLine` prints above the
+ * highlight chips (the chips are figures — the PROOF beat names where
+ * they come from); `placement` re-frames to 9:16 / 4:5 / 1:1 / 16:9 and
+ * adds the brokerage identity line (AdPlacementChrome).
  */
 import React from "react"
 import { Audio, Video } from "@remotion/media"
@@ -37,6 +43,8 @@ import { CaptionLayer } from "./components/CaptionLayer"
 import { QrOutroBadge } from "./components/QrOutroBadge"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaBadgeSlot, cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
+import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
+import { adPlacementOf } from "../lib/remotion/composition-geometry"
 
 /** Clearance the presenter ring keeps above the highlight-chip row (the chips' own
  *  height — value 36 + label 14 + 6 + 32 padding ≈ 92 px — plus a body-step gap). */
@@ -92,6 +100,12 @@ export interface NeighborhoodSpotlightReelProps {
   captionsCues?: CaptionCue[] | null
   /** SOUND-OFF CAPTIONS fallback — raw VO script text; timing estimated in-comp. */
   captionScript?: string | null
+  /** WAVE 159 (lane ZV) — the beat sheet's hook for THIS variant. Present → it is the cover's headline. */
+  hook?:          string | null
+  /** WAVE 159 (lane ZV) — where the highlight figures come from, and as of when. Printed above the chips. */
+  sourceLine?:    string | null
+  /** WAVE 159 (lane ZV) — an ad placement id (AD_PLACEMENTS). Present → re-framed + identity line. */
+  placement?:     string | null
 }
 
 const FPS    = 30
@@ -107,6 +121,7 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
   neighborhood, tagline, highlights, brollClips, ctaLabel,
   agentName, agentPhone, voiceoverUrl, avatarVideoUrl, agentPhotoUrl,
   contextCues, brand, captionsCues, captionScript, qrCodeDataUrl, qrCaption, mlsClean,
+  hook, sourceLine, placement,
 }) => {
   const frame    = useCurrentFrame()
   const showEho  = brand.showEhoMark ?? true
@@ -114,7 +129,11 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
   const cues     = contextCues ?? []
   const overlay  = `${brand.primaryColor}A6`  // ~65% alpha — clips still readable
   const { durationInFrames, width, height } = useVideoConfig()
-  const { safe } = cinemaFrame(width, height)
+  const { safe, type } = cinemaFrame(width, height)
+  const hookLine = typeof hook === "string" && hook.trim() ? hook.trim() : null
+  const source   = typeof sourceLine === "string" && sourceLine.trim() ? sourceLine.trim() : null
+  // With a placement the identity line takes the safe top inset; the tagline sits below it.
+  const chromeH  = adPlacementOf({ placement }) ? Math.round(type.caption * 1.5) + 12 : 0
   // WAVE 90 (lane 90E — the lane's real render): the highlight chips sat 56 px
   // from the bottom edge (under the platform UI AND under the burned-in caption
   // band), the presenter ring at a typed 160 px (across the caption band), the
@@ -148,7 +167,7 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           padding: 64, textAlign: "center",
         }}>
-          {brand.logoUrl && (
+          {brand.logoUrl && !(hookLine && placement) && (
             <SafeImg src={brand.logoUrl} style={{
               height: 56, objectFit: "contain", marginBottom: 32,
               opacity: interpolate(frame, [0, 12], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
@@ -158,17 +177,20 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
             display: "inline-block", padding: "8px 20px", borderRadius: 4,
             backgroundColor: brand.accentColor, color: brand.primaryColor,
             fontSize: 18, fontWeight: 700, letterSpacing: 5, textTransform: "uppercase",
-            marginBottom: 24, opacity: interpolate(frame, [4, 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+            marginBottom: 24, opacity: interpolate(frame, hookLine ? [0, 8] : [4, 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
           }}>
-            Neighborhood spotlight
+            {hookLine ? `Neighborhood spotlight · ${neighborhood}` : "Neighborhood spotlight"}
           </div>
-          <div style={{
-            fontSize: 96, fontWeight: 900, color: "#fff", lineHeight: 0.98,
-            opacity: interpolate(frame, [12, 32], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
-            textShadow: "0 4px 24px rgba(0,0,0,0.45)",
-          }}>
-            {neighborhood}
-          </div>
+          {/* Lane ZV: with a hook, the hook is the headline (the ad's first frame says something). */}
+          {hookLine ? <HookHeadline text={hookLine} accentColor={brand.accentColor} shadow /> : (
+            <div style={{
+              fontSize: 96, fontWeight: 900, color: "#fff", lineHeight: 0.98,
+              opacity: interpolate(frame, [12, 32], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+              textShadow: "0 4px 24px rgba(0,0,0,0.45)",
+            }}>
+              {neighborhood}
+            </div>
+          )}
         </AbsoluteFill>
       </Sequence>
 
@@ -176,7 +198,7 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
       <Sequence from={COVER} durationInFrames={BODY}>
         <AbsoluteFill style={{
           display: "flex", flexDirection: "column", justifyContent: "space-between",
-          padding: `${safe.top + 52}px ${safe.right}px ${badge.bottom}px ${safe.left}px`,
+          padding: `${safe.top + 52 + chromeH}px ${safe.right}px ${badge.bottom}px ${safe.left}px`,
         }}>
           {/* Top tagline */}
           <div style={{
@@ -218,7 +240,17 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
             </div>
           )}
 
-          {/* Highlight chips along the bottom */}
+          {/* Highlight chips along the bottom — with their citation above them (lane ZV). */}
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+          {source && (
+            <div style={{
+              padding: "4px 12px", borderRadius: 4, backgroundColor: "rgba(0,0,0,0.5)",
+              color: "rgba(255,255,255,0.9)", fontSize: Math.round(type.caption * 0.62), fontWeight: 500, letterSpacing: 0.5,
+              opacity: interpolate(frame, [36, 52], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+            }}>
+              {source}
+            </div>
+          )}
           <div style={{ display: "flex", justifyContent: "center", gap: 16, flexWrap: "wrap" }}>
             {highlights.slice(0, 3).map((h, i) => (
               <div key={i} style={{
@@ -239,6 +271,7 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
                 </div>
               </div>
             ))}
+          </div>
           </div>
           <ContextCueRow cues={cues} accentColor={brand.accentColor} position="top" />
         </AbsoluteFill>
@@ -276,6 +309,10 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
       <Sequence from={durationInFrames - 1} durationInFrames={1}>
         <AbsoluteFill />
       </Sequence>
+
+      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. */}
+      <AdPlacementChrome placement={placement} brokerageName={brand.brokerageName} showEhoMark={showEho}
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} />
 
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile. */}
       <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
