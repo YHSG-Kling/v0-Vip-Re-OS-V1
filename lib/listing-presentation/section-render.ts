@@ -315,11 +315,14 @@ export async function renderSectionsForPresentation(
     budget:      narrationBudgetForSections,
   })
 
-  const { data: sections } = await supabase
+  const { data: sections, error: secErr } = await supabase
     .from("presentation_sections")
     .select("section_key, title, render_id")
     .eq("presentation_id", presentationId)
     .order("section_order")
+  // READ, not swallowed (wave 159, ZD2): an unreadable section list used to report { rendered: 0, refused: 0 } — byte-identical to
+  // "nothing left to render". It is a refusal, named on the receipt.
+  if (secErr) return { rendered, skipped, refused: 1, refusals: [`the presentation's sections could not be read (${secErr.message}) — no clip was staged`] }
   const list = (sections ?? []) as Array<{ section_key: string; title: string | null; render_id: string | null }>
   const total = list.length
 

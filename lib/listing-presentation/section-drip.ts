@@ -61,6 +61,95 @@ export const SECTION_SEQUENCE: SectionSpec[] = [
   { key: "closing",     title: "Let's Talk Strategy",      body: { kind: "closing" } },
 ]
 
+/** The seller's situation the chapter ORDER is chosen from (wave 159, ZD2 — RA09 / P16). Facts only; no figure travels here. */
+export interface SellerOrderContext {
+  /** The intake's upgrades basis — "not_answered" when the questionnaire has not been answered; null when no seller is linked. */
+  intakeBasis: "seller_upgrades" | "no_upgrades" | "not_answered" | null
+  /** Themes of the seller's own stated worry (seller-upgrades sellerWorryThemes), first-mentioned first. */
+  worryThemes: readonly string[]
+  /** The seller named repairs still needed. */
+  repairsNamed: boolean
+  /** The property record's year built (title slide propertyFacts), when known. */
+  yearBuilt: number | null
+  appointmentAt: string | null
+  now: Date
+}
+export interface SellerChapterOrder {
+  /** SECTION_SEQUENCE re-ordered (intro first, closing last), each body carrying its emphasis and why. */
+  sections: SectionSpec[]
+  /** One line per reason the order moved, in the seller's terms (said on the receipt). Empty = deck order, and said so. */
+  why: string[]
+}
+
+/**
+ * PURE (wave 159, ZD2 — RA09 / P16): THE CHAPTER ORDER AND EMPHASIS, CHOSEN FROM THE SELLER'S SITUATION — not deck order for
+ * everyone. The introduction always opens and the strategy conversation always closes; between them a chapter moves EARLY when
+ * this seller's situation calls for it, and is kept BRIEF when the runway is short:
+ *   · short notice (the meeting within 48 hours) → the market and getting the home ready first; who we are and how we market, brief;
+ *   · no questionnaire answers → the questions that shape the plan come right after the introduction (retitled, never padded);
+ *   · an older home (30+ years by the record) or repairs they named → getting the home ready comes early;
+ *   · their biggest worry → the chapter that answers it comes early (showings → how we sell, timing → what to expect,
+ *     price → the market, condition → getting ready).
+ * Ties keep deck order; with nothing to go on the order is the deck's, and `why` says so. A buyer consultation never comes here
+ * (BUYER_SECTION_SEQUENCE is its own).
+ */
+export function sellerChapterOrder(ctx: SellerOrderContext): SellerChapterOrder {
+  const base = new Map(SECTION_SEQUENCE.map((s, i) => [s.key, i * 10]))
+  const lift = new Map<string, number>()
+  const why: string[] = []
+  const brief = new Set<string>()
+  const retitle = new Map<string, string>()
+  const reasonOf = new Map<string, string>()
+  const move = (key: string, by: number, reason: string) => {
+    if (by > (lift.get(key) ?? 0)) { lift.set(key, by); reasonOf.set(key, reason) }
+  }
+  const hours = ctx.appointmentAt ? (new Date(ctx.appointmentAt).getTime() - ctx.now.getTime()) / 3_600_000 : null
+  if (hours !== null && Number.isFinite(hours) && hours > 0 && hours <= 48) {
+    const h = Math.max(1, Math.round(hours))
+    move("market", 45, `your meeting is ${h} hours away — what buyers near you are doing comes first`)
+    move("cma", 44, `your meeting is ${h} hours away — getting the home ready comes early`)
+    move("process", 15, `your meeting is ${h} hours away — what to expect, before the brief parts`)
+    brief.add("credibility"); brief.add("marketing")
+    why.push(`Your meeting is ${h} hours away, so the market and getting your home ready come first; who we are and how we market are kept brief.`)
+  }
+  if (ctx.intakeBasis === "not_answered") {
+    move("cma", 50, "we have not heard your answers yet — the questions that shape your plan come right after the introduction")
+    retitle.set("cma", "Questions That Shape Your Plan")
+    why.push("We have not heard your answers yet, so the questions that shape your plan come right after the introduction.")
+  }
+  const age = ctx.yearBuilt && ctx.yearBuilt > 1700 ? ctx.now.getUTCFullYear() - ctx.yearBuilt : null
+  if ((age !== null && age >= 30) || ctx.repairsNamed) {
+    const r = age !== null && age >= 30 ? `your home was built in ${ctx.yearBuilt} — getting it ready comes early` : "you named repairs — getting the home ready comes early"
+    move("cma", 30, r)
+    why.push(`${r[0].toUpperCase()}${r.slice(1)}.`)
+  }
+  const WORRY_CHAPTER: Record<string, [string, string]> = {
+    showings: ["marketing", "showings are your biggest worry — how showings and marketing work comes early"],
+    timing: ["process", "timing is your biggest worry — what to expect, step by step, comes early"],
+    price: ["market", "price is your biggest worry — what buyers near you are paying for homes like yours comes early"],
+    condition: ["cma", "the home's condition is your biggest worry — getting it ready comes early"],
+  }
+  const theme = ctx.worryThemes.find((t) => WORRY_CHAPTER[t])
+  if (theme) { const [k, r] = WORRY_CHAPTER[theme]; move(k, 40, r); brief.delete(k); why.push(`${r[0].toUpperCase()}${r.slice(1)}.`) }
+  // A lifted chapter goes ahead of every unlifted one (the larger lift first); ties and the unlifted keep the deck's order.
+  const middle = SECTION_SEQUENCE.filter((s) => s.key !== "intro" && s.key !== "closing")
+    .sort((a, b) => (lift.get(b.key) ?? 0) - (lift.get(a.key) ?? 0) || (base.get(a.key) ?? 0) - (base.get(b.key) ?? 0))
+  const ordered = [SECTION_SEQUENCE[0], ...middle, SECTION_SEQUENCE[SECTION_SEQUENCE.length - 1]]
+  const sections = ordered.map((s) => ({
+    ...s,
+    title: retitle.get(s.key) ?? s.title,
+    body: { ...s.body, emphasis: lift.has(s.key) ? "lead" : brief.has(s.key) ? "brief" : "standard", ...(reasonOf.has(s.key) ? { order_reason: reasonOf.get(s.key) } : brief.has(s.key) ? { order_reason: "kept brief — the runway before your meeting is short" } : {}) },
+  }))
+  return { sections, why: why.length ? why : ["Nothing in your situation calls for a different order, so the chapters keep the deck's order."] }
+}
+
+/** PURE — the property record's year built from a deck's title slide (content.propertyFacts), or null. */
+export function deckYearBuilt(slideDeck: unknown): number | null {
+  const cover = Array.isArray(slideDeck) ? (slideDeck as Array<Record<string, any>>).find((s) => s?.layout === "title" && s?.content?.propertyFacts) : null
+  const y = Number(cover?.content?.propertyFacts?.yearBuilt)
+  return Number.isInteger(y) && y > 1700 ? y : null
+}
+
 // TOMBSTONE (wave 150, lane 150SZ — owner ruling "no fixed timetables anywhere"; wave-149 §4 carried C-4): the
 // 7-day fallback drip window (DEFAULT_DRIP_WINDOW_DAYS) used when a presentation has NO appointment_at is gone. Its
 // survivor is the arbiter: with no appointment every section is planned as due now (planPresentationSections given
@@ -1177,6 +1266,22 @@ export function planChapterReelSections(
 
 export interface ComposedSectionEmail { subject: string; previewText: string; html: string; text: string }
 
+/**
+ * PURE (wave 159, ZD2 — P5): THE ONE DECISION that holds a chapter touch carrying a private seller figure. Everything the touch would
+ * carry — the subject, the message (text and html), the clip's audio script and its burned-in subtitles — is screened by value against
+ * THIS seller's figures, however written (digits, magnitude words, words, ranges, hedges: findSellerPrivateFigures). A hit returns the
+ * hold reason — which figure and where, never the amount — and the caller sends nothing; null = clean. sendSectionEmail below is its
+ * product caller; the proof drives it over the real composer's output (composeSectionEmail).
+ */
+export function touchPrivateFigureHold(
+  touch: { email: Pick<ComposedSectionEmail, "subject" | "text" | "html">; transcript: string | null; screen: readonly string[] | null },
+  figures: readonly SellerPrivateFigure[],
+): string | null {
+  const pieces: Array<[string, string | null | undefined]> = [["subject", touch.email.subject], ["message", touch.email.text], ["html", touch.email.html], ["clip audio script", touch.transcript], ...(touch.screen ?? []).map((t): [string, string] => ["clip subtitles", t])]
+  const hits = pieces.flatMap(([where, v]) => findSellerPrivateFigures(v, figures).map((label) => `${label} in the ${where}`))
+  return hits.length ? `held — a private seller figure reached this touch (${[...new Set(hits)].join("; ")}); nothing was sent (the seller's figures are reviewed in person only)` : null
+}
+
 export interface SectionEmailInput {
   agentName:       string
   brokerageName:   string
@@ -1381,6 +1486,8 @@ export interface MaterializeResult {
    * but "best-effort" is no longer a `catch {}` that erases what went wrong.
    */
   productionError?: string
+  /** WAVE 159 (ZD2 — RA09): the chapter order chosen from this seller's situation, and why (absent when a caller named the sequence). */
+  chapterOrder?: { keys: string[]; why: string[] }
   /** WAVE 159 (Y1B, G159-N04): narration was not synthesized — no person-approved full deck yet (the reason). */
   narrationHeld?: string
   /** WAVE 159 (Y1B): the approved deck this plan was built from (version + sha256), or why there was none. */
@@ -1459,6 +1566,8 @@ export interface MaterializeOpts {
    *  producer (lib/buyer-consultation/consultation-render); anything else (or
    *  absent) keeps the listing lane's CMAReel + ListingSectionReel path. */
   presentationType?: string | null
+  /** The caller's clock (wave 159, ZD2): the chapter order's short-notice rule and the planner read it. Absent = now. */
+  now?: Date
 }
 
 /**
@@ -1515,12 +1624,14 @@ export async function materializePresentationSections(
   let sellerPrep: PlanInput["sellerPrep"] = null
   let creativity: import("@/lib/cma/seller-upgrades").SellerInsightVerdict | null = null
   let intakeAnswers: unknown = null
+  let orderFacts: Pick<SellerOrderContext, "intakeBasis" | "worryThemes" | "repairsNamed"> = { intakeBasis: null, worryThemes: [], repairsNamed: false }
   if (!buyerDeck && pres.contact_id) {
-    const { readSellerIntakeFacts, sellerPrepRecommendations, arbitrateSellerInsights } = await import("@/lib/cma/seller-upgrades")
+    const { readSellerIntakeFacts, sellerPrepRecommendations, arbitrateSellerInsights, sellerWorryThemes } = await import("@/lib/cma/seller-upgrades")
     const facts = await readSellerIntakeFacts({ brokerageId, contactId: pres.contact_id as string }, supabase)
     for (const u of facts.unreadable) console.error(`[section-drip] seller facts for ${presentationId} unreadable: ${u}`)
-    sellerPrep = sellerPrepRecommendations(facts)
+    sellerPrep = sellerPrepRecommendations(facts, { property: { yearBuilt: deckYearBuilt((presRow as { slide_deck?: unknown }).slide_deck) } })
     intakeAnswers = facts.answers
+    orderFacts = { intakeBasis: facts.upgradesBasis, worryThemes: sellerWorryThemes(typeof facts.answers?.biggest_worry?.value === "string" ? facts.answers.biggest_worry.value : null), repairsNamed: !!facts.answers?.repairs_needed }
     // THE CREATIVITY GATE (wave 159, 159D — directive: "the arbiter must refuse generic filler"). Fewer than three different,
     // evidenced insights about THIS seller → the shorter, high-value set (the parts that stand on facts we hold: the introduction,
     // the market, the questions that would shape the plan, the process and the meeting) and a missing-information request the
@@ -1540,6 +1651,14 @@ export async function materializePresentationSections(
     // chapters speak only the approved deck (whose missing facts are marked discussion items), so no generic filler is added.
     // The verdict stays on the packet stamp and the missing-information request is still filed for the agent — as information.
   }
+  // THE CHAPTER ORDER, CHOSEN FROM THIS SELLER'S SITUATION (wave 159, ZD2 — RA09 / P16): a listing deck whose caller named no
+  // sequence is ordered and weighted by sellerChapterOrder; a caller's own sequence and a buyer consultation are never re-ordered.
+  let chapterOrder: SellerChapterOrder | null = null
+  if (!buyerDeck && !sections) {
+    chapterOrder = sellerChapterOrder({ ...orderFacts, yearBuilt: deckYearBuilt((presRow as { slide_deck?: unknown }).slide_deck), appointmentAt, now: opts.now ?? new Date() })
+    sections = chapterOrder.sections
+    console.log(`[section-drip] presentation ${presentationId} chapter order — ${chapterOrder.sections.map((x) => x.key).join(" → ")}: ${chapterOrder.why.join(" ")}`)
+  }
   const packetVersion = presentationPacketVersion({ presentationType: opts.presentationType ?? null, slideDeck: (presRow as { slide_deck?: unknown }).slide_deck ?? null, intakeAnswers })
   const shortNoticeAcknowledged = await readShortNoticeAcknowledged(supabase, brokerageId, (presRow as { appointment_id?: string | null }).appointment_id ?? null)
   // WAVE 159 (round Y, Y1B — G159-N04/N05): the chapter calendar is counted in the APPOINTMENT's zone inside the tenant's send
@@ -1550,6 +1669,7 @@ export async function materializePresentationSections(
   const plannedRaw = planPresentationSections({
     sellerPrep,
     shortNoticeAcknowledged,
+    ...(opts.now ? { now: opts.now } : {}),
     presentationId,
     brokerageId,
     contactId:       pres.contact_id ?? null,
@@ -1659,6 +1779,7 @@ export async function materializePresentationSections(
     ...(meetingReel ? { meetingReel } : {}),
     ...(productionError ? { productionError } : {}),
     ...(narrationHeld ? { narrationHeld } : {}),
+    ...(chapterOrder ? { chapterOrder: { keys: chapterOrder.sections.map((x) => x.key), why: chapterOrder.why } } : {}),
     ...(approvedDeck ? { approvedDeck: approvedDeck.ok ? { version: approvedDeck.deck.version, sha256: approvedDeck.deck.sha256 } : { refusal: approvedDeck.refusal } } : {}),
   }
 }
@@ -2040,7 +2161,7 @@ export async function rebuildStaleSections(presentationId: string, client?: Retu
   const supabase = client ?? createServiceClient()
   const now = opts.now ?? new Date()
   const none = (error: string): RebuildStaleResult => ({ ok: false, rebuilt: 0, chapterLinksDropped: 0, released: 0, activeVersion: null, error })
-  const { data: pres, error } = await supabase.from("listing_presentations").select("id, brokerage_id, contact_id, agent_user_id, property_address, appointment_at").eq("id", presentationId).maybeSingle()
+  const { data: pres, error } = await supabase.from("listing_presentations").select("id, brokerage_id, contact_id, agent_user_id, property_address, appointment_at, slide_deck").eq("id", presentationId).maybeSingle()
   if (error || !pres?.brokerage_id) return none(error?.message ?? "presentation not found")
   const brokerageId = pres.brokerage_id as string
   const active = await readActivePacket(supabase, presentationId, brokerageId)
@@ -2052,7 +2173,7 @@ export async function rebuildStaleSections(presentationId: string, client?: Retu
   if (active.deck === "listing" && pres.contact_id) {
     const { readSellerIntakeFacts, sellerPrepRecommendations } = await import("@/lib/cma/seller-upgrades")
     facts = await readSellerIntakeFacts({ brokerageId, contactId: pres.contact_id as string }, supabase)
-    const plan = sellerPrepRecommendations(facts, { now })
+    const plan = sellerPrepRecommendations(facts, { now, property: { yearBuilt: deckYearBuilt((pres as { slide_deck?: unknown }).slide_deck) } })
     prep = { basis: plan.basis, items: plan.items.slice(0, 8).map((it) => ({ title: redactPriceAmounts(it.title), why: redactPriceAmounts(it.why), basis: redactPriceAmounts(it.basis) })) }
   }
   let rebuilt = 0, dropped = 0
@@ -3363,9 +3484,8 @@ async function sendSectionEmail(
   // burned-in subtitles or the message itself passes it. Each is screened against THIS seller's figures; a hit HOLDS the touch —
   // nothing is sent — and the recorded reason names which figure and where, never the amount.
   {
-    const pieces: Array<[string, string | null | undefined]> = [["subject", email.subject], ["message", email.text], ["html", email.html], ["clip audio script", tr.text], ...(tr.screen ?? []).map((t): [string, string] => ["clip subtitles", t])]
-    const hits = pieces.flatMap(([where, v]) => findSellerPrivateFigures(v, ctx.privateFigures).map((label) => `${label} in the ${where}`))
-    if (hits.length) return { ok: false, to, error: `held — a private seller figure reached this touch (${[...new Set(hits)].join("; ")}); nothing was sent (the seller's figures are reviewed in person only)` }
+    const held = touchPrivateFigureHold({ email, transcript: tr.text, screen: tr.screen ?? null }, ctx.privateFigures)
+    if (held) return { ok: false, to, error: held }
   }
 
   try {

@@ -218,7 +218,7 @@ export function buildSectionNarrationScript(input: NarrationInput): SectionNarra
 
   // Compliance belt: the narration must never carry a suggested price.
   if (findSuggestedPriceLeaks({ script: out.script, bullets: out.bullets }).length > 0) {
-    return { sectionKey: out.sectionKey, script: out.script.replace(/\$[\d,]+/g, "the right price"), bullets: out.bullets }
+    return { sectionKey: out.sectionKey, script: out.script.replace(/\$\s?[\d,]+(?:\.\d+)?(?:\s?(?:k|mm|m|million|thousand|grand)\b)?/gi, "the right price"), bullets: out.bullets }
   }
   return out
 }
@@ -588,7 +588,7 @@ export async function generateSectionNarration(input: AINarrationInput): Promise
         // Absolute no-price rule — scrub any dollar figure or leaked valuation,
         // BEFORE the fit, so the trim measures the text that will be spoken.
         if (/\$\s?\d/.test(draft) || findSuggestedPriceLeaks({ script: draft }).length > 0) {
-          draft = draft.replace(/\$\s?[\d,]+(?:\.\d+)?/g, "the right price")
+          draft = draft.replace(/\$\s?[\d,]+(?:\.\d+)?(?:\s?(?:k|mm|m|million|thousand|grand)\b)?/gi, "the right price") // the magnitude goes with the figure (wave 159, ZD2: "$410K" left "the right priceK")
         }
         return fitNarrationToBudget(draft, budget)
       },
