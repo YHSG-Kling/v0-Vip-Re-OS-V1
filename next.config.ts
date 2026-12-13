@@ -253,7 +253,15 @@ const nextConfig: NextConfig = {
     // beside it) from the function root by a runtime path the tracer cannot see; without this entry a deployed render says
     // "screen edition (fonts not embedded)". The doors are server actions (app/actions/artifact-pdf-actions.ts) executed by
     // the Marketing Studio page. scripts/wave157-d-guard.ts holds this entry and PRINT_FONT_PATH together.
-    "/dashboard/marketing/studio": ["./public/fonts/inter/inter-latin-wght-normal.woff2", "./public/fonts/inter/OFL.txt"],
+    // Wave 159 (lane ZT2) — the studio's DISPLAY serif (Newsreader, SIL OFL 1.1, OFL.txt beside it) rides with the same
+    // function: a design that sets a headline in the display face embeds it in the PDF and outlines it in the PNG
+    // (DISPLAY_FONT_PATH, lib/documents/artifact-pdf.ts). scripts/wave159-zt2-guard.ts holds this entry and that path together.
+    "/dashboard/marketing/studio": [
+      "./public/fonts/inter/inter-latin-wght-normal.woff2",
+      "./public/fonts/inter/OFL.txt",
+      "./public/fonts/newsreader/newsreader-latin-wght-normal.woff2",
+      "./public/fonts/newsreader/OFL.txt",
+    ],
     // Lane 157M.2 — the pre-listing MEETING KIT renders through the same producers: by a person from the appointment desk
     // (app/actions/meeting-kit-actions.ts, executed by /dashboard/listing-appointments/[runId]) and autonomously by the daily
     // prep cron's checkpoint sweep. scripts/wave157-m2-guard.ts holds both entries to PRINT_FONT_PATH.

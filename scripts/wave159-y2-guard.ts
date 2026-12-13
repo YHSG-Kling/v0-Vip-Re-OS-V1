@@ -451,7 +451,7 @@ async function studioWorld() {
   const db = memSupabase({
     marketing_assets: [img(PHOTOA, BA, UA, `${STORE}/a/photo.jpg`), img(PHOTOB, BB, UB, `${STORE}/b/photo.jpg`)],
     listings: [
-      { id: LA, brokerage_id: BA, address: "18 Marsh Hollow Road", city: "Seaview", state: "FL", zip: "32459", list_price: 468000, bedrooms: 3, bathrooms: 2, sqft: 1760, deleted_at: null },
+      { id: LA, brokerage_id: BA, address: "18 Marsh Hollow Road", city: "Seaview", state: "FL", zip: "32459", list_price: 468000, bedrooms: 3, bathrooms: 2, sqft: 1760, public_remarks: REMARKS_A, deleted_at: null },
       { id: LB, brokerage_id: BB, address: "9 Larkspur Trail", city: "Granite Falls", state: "CO", zip: "80403", list_price: 615000, bedrooms: 4, bathrooms: 3, sqft: 2310, deleted_at: null },
     ],
     listing_media: [], qr_codes: [],
@@ -464,6 +464,7 @@ async function studioWorld() {
     ],
     market_data: [{ id: id("c", 1), brokerage_id: BA, zip_code: "32459", source_type: "rentcast", data_date: "2026-11-20", median_sale_price: 512000, active_listings: 143, new_listings_30d: 37, avg_days_on_market: 46, price_trend_pct_1yr: 2.1 }],
     property_preferences: [],
+    agents: [{ id: id("7", 1), brokerage_id: BA, user_id: UA, bio: EXPECT_BIO[BA] }],
   }, { uuidIds: true })
   const mints: any[] = []
   let n = 0
@@ -500,8 +501,12 @@ const EXPECT_MARKET: Record<string, Record<string, string>> = {
   [LA]: { "market.active_listings": "143", "market.new_listings_30d": "37", "market.median_asking_price": "$512,000", "market.avg_days_on_market": "46 days", "market.source": "Source: RentCast listing statistics (your stored reading), ZIP 32459, as of 2026-11-20." },
   [LB]: {},
 }
+// round Z (159ZT2): the listing's description (listings.public_remarks) and the agent's bio (agents.bio) are BOUND fields now — tenant
+// A's records carry both, so each prints the record's own words; tenant B's carry neither (its pieces print their held lines).
+const REMARKS_A = "Morning light reaches the kitchen first, and the screened porch looks over the marsh."
+const EXPECT_BIO: Record<string, string> = { [BA]: "Casey has helped neighbors along this coast buy and sell for nine years." }
 const LISTING_FACTS: Record<string, any> = {
-  [LA]: { id: LA, address: "18 Marsh Hollow Road", city: "Seaview", state: "FL", price: 468000, beds: 3, baths: 2, sqft: 1760 },
+  [LA]: { id: LA, address: "18 Marsh Hollow Road", city: "Seaview", state: "FL", price: 468000, beds: 3, baths: 2, sqft: 1760, description: REMARKS_A },
   [LB]: { id: LB, address: "9 Larkspur Trail", city: "Granite Falls", state: "CO", price: 615000, beds: 4, baths: 3, sqft: 2310 },
 }
 /** The digital twin of the seller's plan (presell-policy sellerDigitalPacketUrl, the address lane Y1A's link names): what a seller
@@ -548,7 +553,7 @@ async function renderTemplate(S: any, D: any, w: any, templateId: string, who: {
   if (final.ok) final.doc.pages.forEach((p: any, pi: number) => p.layers.forEach((l: any) => {
     if (l.kind !== "field" || l.hidden) return
     // the facts beyond the brand and the listing are expected from the FIXTURE's records (never computed by the code under test)
-    const v = l.field === "brokerage.postal_address" ? EXPECT_POSTAL[who.brokerage] : l.field === "issue.label" ? EXPECT_ISSUE[ISSUE_OF[who.brokerage]] : String(l.field).startsWith("market.") ? EXPECT_MARKET[who.listing]?.[l.field] ?? "" : D.resolveField(l.field, brand, listing)
+    const v = l.field === "brokerage.postal_address" ? EXPECT_POSTAL[who.brokerage] : l.field === "agent.bio" ? EXPECT_BIO[who.brokerage] ?? null : l.field === "issue.label" ? EXPECT_ISSUE[ISSUE_OF[who.brokerage]] : String(l.field).startsWith("market.") ? EXPECT_MARKET[who.listing]?.[l.field] ?? "" : D.resolveField(l.field, brand, listing)
     if (v === "") return
     out.fieldsExpected.push({ page: pi, field: l.field, value: `${l.prefix ?? ""}${v ?? "<UNRESOLVED>"}` })
   }))

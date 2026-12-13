@@ -226,7 +226,8 @@ export const NEWSLETTER_COPY = Object.freeze({
   readerLabels: Object.freeze({ agent_intro: "A note from your agent", tips: "Real estate, explained", cta: "Your next step" } as Record<string, string>),
   /** What each slot asks the agent for, before it is filled. A section model key with no line here shows its own description. */
   slots: Object.freeze({
-    agent_intro: "Your opening note: two or three sentences on what this issue covers and why it matters to the people reading it.",
+    // TOMBSTONE (lane ZT2): the agent_intro slot ("Your opening note: …", a line asking the agent to type) is gone — the section now
+    // binds the agent's own bio (the "Agent bio" field in design-document.ts's newsletter agent_intro block, DESIGN_HELD_FIELDS).
     new_listings: "Each new listing from its record: the address, the price and one fact. A home that is no longer active comes out before sending.",
     local_news: "One local news item in your own words, with its public source named.",
     neighborhood_spotlight: "One neighborhood's parks, shops, roads or new building, from public sources. Describe places, never the people who live there.",
@@ -370,36 +371,35 @@ export const PREP_TRIFOLD_COPY = Object.freeze({
   planQr: "Scan to open your digital plan",
 })
 
-/** The listing tri-fold (artifact type brochure). Bound facts come from the listing record; these words only frame them. */
+/** The listing tri-fold (artifact type brochure). Bound facts and the listing's own description come from the listing record; these
+ *  words only frame them (lane ZT2: no line asks the agent to "replace" or "describe" anything — a printed instruction is a defect). */
 export const LISTING_TRIFOLD_COPY = Object.freeze({
   coverEyebrow: "Now available",
   flapEyebrow: "At a glance",
-  flapTitle: "Why it is worth the visit",
-  highlights: Object.freeze([
-    { title: "The layout", text: "How the rooms connect, and where people gather. Replace with what a visitor will see." },
-    { title: "The light", text: "Which rooms catch the morning or the evening sun." },
-    { title: "The updates", text: "What has been done and when, as the seller recorded it." },
-  ] as TemplateCard[]),
+  flapTitle: "The home in brief",
   backEyebrow: "Plan your visit",
   backTitle: "See it in person",
   backBody: "Ask for a private showing, the disclosures or the floor plan. Your questions are answered by a licensed agent.",
   backQr: "Scan for photos, the floor plan and showing times",
   homeEyebrow: "The home",
   homeTitle: "A closer look",
-  homeBody: "Describe the home in the order a visitor walks it: the arrival, the main living space, the kitchen, then the private rooms. Keep every claim to what a buyer can see and verify.",
   galleryEyebrow: "Inside",
   areaEyebrow: "The area",
   areaTitle: "Around the corner",
-  areaBody: "Name the parks, shops and commute routes nearby, with distances a buyer can check on a map. Describe places, never the people who live there.",
+  areaBody: "The drive times, the errands and the routes that matter differ for every buyer. Ask, and they are mapped from this front door.",
+  // offers the agent makes, not facts about the area — nothing here names a place, a distance or the people who live nearby
+  areaAsks: Object.freeze([
+    { title: "Your drive times", text: "To work, school or the water, measured from the door." },
+    { title: "Daily errands", text: "The nearest grocery, pharmacy and coffee, on a map." },
+    { title: "Getting around", text: "The main routes and transit, at the hours you travel." },
+  ] as TemplateCard[]),
 })
 
-/** The six premium families' words (round Z). Each line frames a bound fact or asks for one; none states a figure. */
+/** The six premium families' words (round Z; re-cut by lane ZT2). Each line frames a bound fact, makes an offer or names a section;
+ *  none states a figure, a date or a feature of a home, and none is an instruction to the agent. */
 export const FAMILY_COPY = Object.freeze({
   signature: Object.freeze({
     eyebrow: "Just listed",
-    description: "Describe what makes this home worth a visit — the light, the layout, the street. Keep it to what a buyer can see and verify.",
-    carouselTitles: Object.freeze(["The arrival", "Where life happens", "The details"]),
-    carouselNotes: Object.freeze(["The first view from the street, and why it matters.", "The room people will gather in, and what it opens onto.", "The finishes and updates a buyer will ask about."]),
     cta: "Ask for a private showing",
     storyKicker: "Take the tour",
     storyTitle: "Step inside",
@@ -408,37 +408,45 @@ export const FAMILY_COPY = Object.freeze({
   market: Object.freeze({
     eyebrow: "Market reading",
     title: "Your market, measured",
-    deck: "Each figure is read from the market reading named beneath it, with its date. A figure with no source stays blank.",
+    deck: "Each figure is read from the market reading named above, with its date. A figure with no source stays blank.",
     method: Object.freeze([
       { title: "What is counted", text: "Homes listed for sale in one ZIP code, from the reading named at the foot of the page." },
       { title: "What it is not", text: "Asking prices are not sale prices, and a market reading is not an appraisal of any one home." },
       { title: "What to ask", text: "Ask your agent which recent sales are closest to your home, and why." },
     ] as TemplateCard[]),
     emailLine: "Market notes",
+    cmaTitleEyebrow: "Market analysis",
+    cmaSalesEyebrow: "Recent nearby sales",
+    cmaSalesTitle: "Sales like yours",
     cmaEyebrow: "How to read it",
+    cmaReadTitle: "A range to discuss together",
     cmaMethod: Object.freeze([
       { title: "The closest sales", text: "Recent sales nearest your home in size, age and condition, each with its date and source." },
       { title: "What competes today", text: "The homes a buyer could choose instead of yours this week, at their asking prices." },
       { title: "A range, not a number", text: "The analysis points to a range to talk through together. It is not an appraisal of your home." },
     ] as TemplateCard[]),
-    cmaTableNote: "Fill each row from the analysis with its date and source — this slide prints no figure of its own.",
   }),
   mail: Object.freeze({
+    neighborKicker: "From your neighborhood agent",
     neighborFront: "A note for your street",
-    neighborBody: "Write two or three sentences a neighbor would actually want: a recent sale nearby, what it means, and how to reach you.",
+    salutation: "Hello, neighbor",
+    neighborBody: "If you have wondered what homes near you have sold for, I can send you the recent sales with their dates and sources. There is no obligation.",
+    neighborQr: "Scan to ask for the recent sales near you.",
     justListedNote: "Curious what a new listing nearby means for your own home? Ask for a conversation. There is no obligation.",
     mailing: "Address and postage area — keep clear.",
   }),
   guide: Object.freeze({
+    bookKicker: "A short guide",
     bookTitle: "A short guide to a confident move",
     bookDeck: "What to know before you decide, in the order you will need it.",
     chapters: Object.freeze([
-      { title: "Start with your goal", text: "Timing, money and convenience pull in different directions. Write down which matters most before you look at a single listing." },
+      { title: "Start with your goal", text: "Timing, money and convenience pull in different directions. Decide which one leads, and the rest of the plan follows from it." },
       { title: "Know the numbers that matter", text: "The figures that decide a move are the monthly cost, the cash to close and the time you plan to stay." },
       { title: "Build a team you trust", text: "A licensed agent, a lender you chose and an inspector you can reach. Each answers a different question." },
     ] as TemplateCard[]),
     checklist: Object.freeze(["Pick your window: the months that work for you", "Sort and pack the rooms you use least", "List the repairs to make before photos", "Gather manuals, keys and warranties to hand over", "Book the people you need, in order"]),
-    magnetTitle: "The before-you-move checklist",
+    magnetKicker: "Free guide",
+    magnetTitle: "Before you move: the checklist",
     magnetDeck: "Practical steps, in order, with nothing to buy.",
     magnetInside: Object.freeze([
       { title: "A checklist in order", text: "Five steps, from the first decision to the hand-over." },
@@ -447,6 +455,7 @@ export const FAMILY_COPY = Object.freeze({
     ] as TemplateCard[]),
     pullLine: "Write the goal down before you look at a single listing.",
     notesLabel: "Your notes",
+    backTitle: "Questions at any step? Ask a person.",
     nextSteps: Object.freeze([
       { title: "Call or text", text: "Say where you are in the checklist and what is still open." },
       { title: "A short first meeting", text: "In person or on a video call, about your timing and your questions." },
@@ -455,19 +464,32 @@ export const FAMILY_COPY = Object.freeze({
   }),
   deck: Object.freeze({
     title: "A plan built around your goals",
+    agendaTitle: "What we will cover",
     agenda: Object.freeze([
       { title: "Where things stand", text: "The facts as of today, with their sources." },
       { title: "The plan", text: "Steps, owners and dates." },
       { title: "Your decision", text: "The choices in front of you, side by side." },
     ] as TemplateCard[]),
-    point: "One clear point per slide",
-    support: "Support it with one fact and where it came from.",
+    point: "Your goals set the plan",
+    support: "Timing, price and convenience pull in different directions. Every step we propose answers to the one you choose first.",
     close: "Thank you",
+    buyerTitle: "Finding the right home, step by step",
+    buyerSettleTitle: "Three things we settle first",
+    buyerSettle: Object.freeze([
+      { title: "Where", text: "The areas you are open to, and why." },
+      { title: "Budget", text: "Set with the lender you choose — never by us." },
+      { title: "Timing", text: "When you need to move, and what could change it." },
+    ] as TemplateCard[]),
+    buyerReadyTitle: "Bring these to the first tour",
+    buyerReady: Object.freeze([
+      { title: "A pre-approval letter", text: "From the lender you choose." },
+      { title: "Your must-haves list", text: "What you cannot do without, and what you can." },
+    ] as TemplateCard[]),
   }),
   signage: Object.freeze({
     openHouse: "Open house",
-    when: "Saturday 1–4 pm",
     justListed: "Just listed",
     scan: "Scan for photos and details",
   }),
 })
+

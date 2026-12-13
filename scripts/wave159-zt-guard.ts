@@ -577,12 +577,13 @@ async function z06() {
       const z = D.DESIGN_SIZES[doc.size]
       for (const [pi, p] of doc.pages.entries()) for (const l of p.layers) {
         if (l.hidden || (l.kind !== "text" && l.kind !== "field")) continue
-        const value = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : (() => { const v = D.resolveField(l.field, brand, listing, { market: MARKET }); return v ? `${l.prefix ?? ""}${v}` : D.DESIGN_FIELDS[l.field] })()
+        // a field reads what the page prints (bound value, or a held line clamped to its box — D.fieldShown), else its label
+        const value = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : (D.fieldShown(l, brand, listing, { market: MARKET })?.text ?? D.DESIGN_FIELDS[l.field])
         if (!value?.trim()) continue
-        const lh = l.kind === "text" ? l.lineHeight ?? 1.25 : 1.2
-        const lines = D.layoutText(value, l.fontSize, l.w)
+        const lh = l.kind === "text" ? l.lineHeight ?? 1.25 : l.lineHeight ?? 1.2
+        const lines = D.layoutText(value, l.fontSize, l.w, l.face)
         const need = lines.length * l.fontSize * lh - (lh - 1) * l.fontSize
-        const placed = D.placeLines(lines, l, l.fontSize, l.align ?? "left", lh, !!l.bold)
+        const placed = D.placeLines(lines, l, l.fontSize, l.align ?? "left", lh, !!l.bold, l.face)
         if (need > l.h + 0.5) out.push(`p${pi + 1} "${l.name}": needs ${need.toFixed(1)} of ${l.h}`)
         if (placed.some((x: any) => x.x < -0.5 || x.x > z.width + 0.5)) out.push(`p${pi + 1} "${l.name}": a line starts off the page`)
         if (l.x < -0.5 || l.y < -0.5 || l.x + l.w > z.width + 0.5 || l.y + l.h > z.height + 0.5) out.push(`p${pi + 1} "${l.name}": the box leaves the page`)
@@ -617,8 +618,14 @@ async function z06() {
     check(`Z06 POSITIVE · every page of every ZT template RENDERS to PNG at its size (${pages} of ${expected} pages; print at 150 dpi of the trim)`, pages > 0 && pages === expected && wrong.length === 0, wrong.slice(0, 4))
     const svgFonts = new Set<string>()
     for (const t of zt) { const d = filledLocally(t.build(), LA); for (let i = 0; i < d.pages.length; i++) for (const m of D.pageSvg(d, i, { brand: BRANDS[BA], listing: LISTING_FACTS[BA], images: {}, mode: "export" }).matchAll(/font-family="([^"]+)"/g)) svgFonts.add(m[1]) }
-    check(`Z06 POSITIVE · LICENSED FONTS: every word in every template is set in the one licensed face (Inter, SIL OFL — public/fonts/inter/OFL.txt) — faces seen: ${[...svgFonts].join(" | ")}`,
-      svgFonts.size >= 1 && [...svgFonts].every((f) => /^Inter\b/.test(f)) && existsSync(join(ROOT, "public/fonts/inter/OFL.txt")) && /SIL OPEN FONT LICENSE/i.test(raw("public/fonts/inter/OFL.txt")), [...svgFonts])
+    // 159ZT2 added the display serif (Newsreader, SIL OFL, committed with its licence): every face seen must be one of the
+    // two licensed faces, and EACH face seen must have its licence text on disk — a third face, or a face without its
+    // OFL.txt, still fails.
+    const LICENSED_FACES: [RegExp, string][] = [[/^Inter\b/, "public/fonts/inter/OFL.txt"], [/^Newsreader\b/, "public/fonts/newsreader/OFL.txt"]]
+    const licenceOf = (f: string) => LICENSED_FACES.find(([re]) => re.test(f))?.[1] ?? null
+    check(`Z06 POSITIVE · LICENSED FONTS: every word in every template is set in a licensed face (Inter or Newsreader, SIL OFL — public/fonts/{inter,newsreader}/OFL.txt) — faces seen: ${[...svgFonts].join(" | ")}`,
+      svgFonts.size >= 1 && [...svgFonts].every((f) => { const lic = licenceOf(f); return lic !== null && existsSync(join(ROOT, lic)) && /SIL OPEN FONT LICENSE/i.test(raw(lic)) }), [...svgFonts])
+    check("POSITIVE CONTROL: the licensed-face finder refuses an unlicensed face (Georgia, Arial, a system serif) and accepts both licensed stacks", licenceOf("Georgia, serif") === null && licenceOf("Arial") === null && licenceOf("serif") === null && licenceOf("Inter, sans-serif") !== null && licenceOf("Newsreader, Georgia, serif") !== null && [...svgFonts].some((f) => /^Newsreader\b/.test(f)))
     const docs = zt.map((t: any) => t.build())
     check("Z06 POSITIVE · LICENSED IMAGES: no template carries a photo, a URL or a logo of its own — every slot is empty until the tenant fills it from its own rights-recorded media",
       docs.length >= ZT_FLOOR && docs.every((d: any) => d.pages.every((p: any) => p.layers.every((l: any) => l.kind !== "image" || (l.role === "photo" ? l.src === null && l.assetRef === null : l.src === "brand:logo" && l.assetRef === null)))) && !docs.some((d: any) => /https?:\/\//.test(JSON.stringify(d.pages))))
@@ -715,7 +722,7 @@ async function z17() {
     for (const [pi, p] of PREP_DOC.pages.entries()) for (const l of p.layers) {
       if (l.kind !== "text" || l.hidden || !l.text.trim()) continue
       const s = l.caps ? l.text.toUpperCase() : l.text
-      const placed = D.placeLines(D.layoutText(s, l.fontSize, l.w), l, l.fontSize, l.align ?? "left", l.lineHeight ?? 1.25, !!l.bold)
+      const placed = D.placeLines(D.layoutText(s, l.fontSize, l.w, l.face), l, l.fontSize, l.align ?? "left", l.lineHeight ?? 1.25, !!l.bold, l.face)
       const ln = placed.find((x: any) => x.text && x.text.length >= 6)
       if (!ln) continue
       const it = items[pi].find((i) => i.s.trim() === ln.text.trim())
@@ -730,7 +737,7 @@ async function z17() {
     const FF2 = pdfLib.PDFName.of("FontFile2"), FN = pdfLib.PDFName.of("FontName")
     const pd = await pdfLib.PDFDocument.load(PREP_PDF)
     const faces = pd.context.enumerateIndirectObjects().filter(([, o]: [unknown, any]) => o instanceof pdfLib.PDFDict && o.get(FF2) !== undefined).map(([, o]: [unknown, any]) => String(o.get(FN)))
-    check(`Z17 POSITIVE · the print face is EMBEDDED (FontFile2) and it is the licensed one (${faces.join(", ")})`, faces.length >= 1 && faces.every((f: string) => /Inter/i.test(f)), faces)
+    check(`Z17 POSITIVE · the print face is EMBEDDED (FontFile2) and it is the licensed one (${faces.join(", ")})`, faces.length >= 1 && faces.every((f: string) => /Inter|Newsreader/i.test(f)), faces)
   })
 
   await guarded("Z17 · the box kit's tri-fold on the real widths", async () => {
