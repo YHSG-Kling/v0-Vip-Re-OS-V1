@@ -330,6 +330,8 @@ interface FollowOnPayload {
   expected_evidence: string[]
   deferrals: number
   outcome?: Record<string, unknown>
+  /** WAVE 159 (lane ZD2 — P17/RA08): WHY this piece was chosen to follow the last one (and which later pieces were passed over). */
+  choice?: FollowOnChoice
 }
 
 const followOnKey = (dispatchId: string, itemId: string) => `${BUNDLE_FOLLOW_ON_TASK}:${dispatchId}:${itemId}`
@@ -395,9 +397,10 @@ async function recordItemOutcome(svc: Svc, brokerageId: string, dispatchId: stri
  * Persist ONE follow-on (idempotent). `status` is "pending" for a follow-on the drain will decide, or the terminal status of
  * the first item (its record is the chain's root evidence). Returns whether a NEW row landed.
  */
-async function persistFollowOnRecord(svc: Svc, ctx: ChainContext, item: BundleItem, originItemId: string | null, opts: { status: "pending" | "completed" | "failed" | "cancelled"; outcome?: Record<string, unknown>; lastError?: string | null; now: Date }): Promise<{ persisted: boolean; duplicate: boolean; error?: string }> {
+async function persistFollowOnRecord(svc: Svc, ctx: ChainContext, item: BundleItem, originItemId: string | null, opts: { status: "pending" | "completed" | "failed" | "cancelled"; outcome?: Record<string, unknown>; lastError?: string | null; now: Date; choice?: FollowOnChoice }): Promise<{ persisted: boolean; duplicate: boolean; error?: string }> {
   const payload = payloadFor(ctx, item, originItemId)
   if (opts.outcome) payload.outcome = opts.outcome
+  if (opts.choice) payload.choice = opts.choice
   const { data: prior, error: readErr } = await svc.from("orchestrator_tasks").select("id")
     .eq("brokerage_id", ctx.brokerageId).eq("task_type", BUNDLE_FOLLOW_ON_TASK).eq("payload->>idempotency_key", payload.idempotency_key).limit(1).maybeSingle()
   if (readErr) return { persisted: false, duplicate: false, error: `follow-on read refused: ${readErr.message}` }
@@ -423,16 +426,88 @@ async function loadItems(svc: Svc, brokerageId: string, bundleId: string): Promi
   return { items: ((data ?? []) as BundleItem[]).slice().sort((a, b) => a.order_index - b.order_index), error: null }
 }
 
-/** After an item is terminal: persist the NEXT item (the first with a later order) as a pending follow-on. */
-async function persistNextFollowOn(svc: Svc, ctx: ChainContext, origin: { itemId: string; orderIndex: number }, now: Date): Promise<{ scheduled: boolean; channel: string | null; remaining: number; reason?: string }> {
+/**
+ * WAVE 159 (lane ZD2 — punch list P17 / gate RA08). What just happened to the piece the chain is leaving. At base the next piece
+ * was ALWAYS "the first with a later order" — after a refusal (opt-out, no consent, no lawful address) the chain queued the next
+ * piece on the SAME closed channel, and after a provider failure it queued the same failing channel again.
+ *   sent    — the piece went out: the author's order stands (the arbiter still decides the timing).
+ *   refused — a gate refused the PERSON's channel (consent · opt-out · suppression · no address · a lead reached by email or mail
+ *             only): that channel is CLOSED for this person — later pieces on it would meet the same refusal and are passed over.
+ *   failed  — the provider failed / the outcome is unknown: the next touch goes on ANOTHER channel when the bundle has one,
+ *             and the failing channel is used again only when no other is left.
+ */
+export interface FollowOnAfter {
+  kind: "sent" | "refused" | "failed"
+  channel: string
+  why?: string | null
+}
+
+/** The decision record carried on the chosen follow-on (and returned): picked, passed over (each with its why), and because. */
+export interface FollowOnChoice {
+  picked: { item_id: string; channel: string; order_index: number } | null
+  skipped: Array<{ item_id: string; channel: string; order_index: number; why: string }>
+  because: string
+  after: FollowOnAfter["kind"] | "order" | "reply"
+}
+
+const CHANNEL_WORDS: Readonly<Record<string, string>> = Object.freeze({ email: "email", sms: "text message", voice: "telephone", mail: "mail" })
+
+/** One meaning of "the same channel" for a person: the arbiter's channel for person-facing pieces; every mail piece is mail. */
+export function bundleChannelFamily(channel: string): string {
+  if (channel.startsWith("direct_mail")) return "mail"
+  return PERSON_FACING_ARBITER_CHANNEL[channel] ?? channel
+}
+const familyWords = (c: string) => CHANNEL_WORDS[bundleChannelFamily(c)] ?? bundleChannelFamily(c).replace(/_/g, " ")
+
+/** PURE. Choose the next piece after `origin` from what just happened to it; every passed-over piece carries its why. */
+export function chooseNextBundleItem(items: BundleItem[], origin: { itemId: string; orderIndex: number }, after?: FollowOnAfter | null): { next: BundleItem | null; choice: FollowOnChoice } {
+  const later = items.filter((i) => i.order_index > origin.orderIndex && i.id !== origin.itemId).slice().sort((a, b) => a.order_index - b.order_index)
+  const ref = (i: BundleItem) => ({ item_id: i.id, channel: i.channel, order_index: i.order_index })
+  if (!after || after.kind === "sent") {
+    const next = later[0] ?? null
+    const because = !next ? "the bundle has no later piece"
+      : after ? `the ${familyWords(after.channel)} piece went out — the author's next piece (${familyWords(next.channel)}) follows; the arbiter decides when`
+      : `the next piece in the author's order (${familyWords(next.channel)})`
+    return { next, choice: { picked: next ? ref(next) : null, skipped: [], because, after: after ? "sent" : "order" } }
+  }
+  const closed = bundleChannelFamily(after.channel)
+  const why = (after.why ?? "").replace(/\s+/g, " ").trim().slice(0, 160) || (after.kind === "refused" ? "refused" : "failed")
+  const alternate = later.find((i) => bundleChannelFamily(i.channel) !== closed) ?? null
+  if (after.kind === "refused") {
+    const skipped = later.filter((i) => bundleChannelFamily(i.channel) === closed && (!alternate || i.order_index < alternate.order_index))
+      .map((i) => ({ ...ref(i), why: `the ${familyWords(closed)} channel is closed for this person (${why}) — this piece would meet the same refusal, so it is not queued` }))
+    if (!alternate) {
+      return { next: null, choice: { picked: null, skipped, because: later.length ? `every later piece rides the closed ${familyWords(closed)} channel — the chain stops rather than knock on a closed door` : "the bundle has no later piece", after: "refused" } }
+    }
+    return { next: alternate, choice: { picked: ref(alternate), skipped, because: `the ${familyWords(closed)} channel was refused for this person (${why}) — the next touch goes by ${familyWords(alternate.channel)}, a channel they have not closed`, after: "refused" } }
+  }
+  if (alternate) {
+    const skipped = later.filter((i) => bundleChannelFamily(i.channel) === closed && i.order_index < alternate.order_index)
+      .map((i) => ({ ...ref(i), why: `the ${familyWords(closed)} piece just failed (${why}) — repeating a failing channel is passed over for ${familyWords(alternate.channel)}` }))
+    return { next: alternate, choice: { picked: ref(alternate), skipped, because: `the ${familyWords(closed)} piece failed (${why}) — the next touch goes by ${familyWords(alternate.channel)} instead of repeating it`, after: "failed" } }
+  }
+  const next = later[0] ?? null
+  return { next, choice: { picked: next ? ref(next) : null, skipped: [], because: next ? `the ${familyWords(closed)} piece failed (${why}) and no other channel is left in this bundle — the next ${familyWords(next.channel)} piece follows by order (the failure was the provider's, not the person's)` : "the bundle has no later piece", after: "failed" } }
+}
+
+/** After an item is terminal: CHOOSE the next piece from what just happened (chooseNextBundleItem) and persist it pending. */
+async function persistNextFollowOn(svc: Svc, ctx: ChainContext, origin: { itemId: string; orderIndex: number }, now: Date, after?: FollowOnAfter | null): Promise<{ scheduled: boolean; channel: string | null; remaining: number; reason?: string; choice?: FollowOnChoice }> {
   const { items, error } = await loadItems(svc, ctx.brokerageId, ctx.bundleId)
   if (error) return { scheduled: false, channel: null, remaining: 0, reason: `the bundle's items could not be read (${error}) — the chain stops here, honestly` }
   const later = items.filter((i) => i.order_index > origin.orderIndex && i.id !== origin.itemId)
-  const next = later[0]
-  if (!next) return { scheduled: false, channel: null, remaining: 0, reason: "the bundle has no later item" }
-  const r = await persistFollowOnRecord(svc, ctx, next, origin.itemId, { status: "pending", now })
-  if (r.error) return { scheduled: false, channel: next.channel, remaining: later.length, reason: r.error }
-  return { scheduled: true, channel: next.channel, remaining: later.length, reason: r.duplicate ? "already persisted (idempotent)" : undefined }
+  const { next, choice } = chooseNextBundleItem(items, origin, after)
+  // Every passed-over piece leaves its own visible record (cancelled, with its why) — never a silent gap in the chain.
+  for (const sk of choice.skipped) {
+    const item = items.find((i) => i.id === sk.item_id)
+    if (!item) continue
+    const r = await persistFollowOnRecord(svc, ctx, item, origin.itemId, { status: "cancelled", now, lastError: sk.why, outcome: { status: "cancelled", error: sk.why, chain: "passed over", decided_at: now.toISOString() } })
+    if (r.error) console.error(`[bundle-follow-on] passed-over piece ${item.id} not recorded: ${r.error}`)
+    await recordItemOutcome(svc, ctx.brokerageId, ctx.bundleDispatchId, item.id, { channel: item.channel, preset_id: item.preset_id, success: false, error: sk.why, status: "cancelled" })
+  }
+  if (!next) return { scheduled: false, channel: null, remaining: 0, reason: choice.because, choice }
+  const r = await persistFollowOnRecord(svc, ctx, next, origin.itemId, { status: "pending", now, choice })
+  if (r.error) return { scheduled: false, channel: next.channel, remaining: later.length, reason: r.error, choice }
+  return { scheduled: true, channel: next.channel, remaining: later.length, reason: r.duplicate ? "already persisted (idempotent)" : undefined, choice }
 }
 
 // ─── The click: the first item now, the rest as follow-ons ────────────────────────────────────────────────────────
@@ -521,7 +596,7 @@ export async function orchestrateBundleSend(
   await recordItemOutcome(svc, args.brokerageId, bundleDispatchId, first.id, { ...outcome, status: firstStatus })
 
   const followOn = items.length > 1
-    ? await persistNextFollowOn(svc, ctx, { itemId: first.id, orderIndex: first.order_index }, now)
+    ? await persistNextFollowOn(svc, ctx, { itemId: first.id, orderIndex: first.order_index }, now, { kind: firstStatus === "completed" ? "sent" : firstStatus === "cancelled" ? "refused" : "failed", channel: first.channel, why: outcome.error ?? null })
     : null
 
   return {
@@ -561,7 +636,7 @@ interface ClaimedTask { id: string; brokerage_id: string; payload: FollowOnPaylo
  * re-resolve the recipient from the live row (no PII is stored on the task) → send through the channel orchestrator →
  * settle (counted) → record the outcome → persist the next item. Never throws.
  */
-export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, deps: FollowOnDeps = {}): Promise<{ verdict: FollowOnVerdict; reason: string; next?: { scheduled: boolean; channel: string | null; reason?: string } }> {
+export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, deps: FollowOnDeps = {}): Promise<{ verdict: FollowOnVerdict; reason: string; next?: { scheduled: boolean; channel: string | null; reason?: string; choice?: FollowOnChoice } }> {
   const now = (deps.now ?? (() => new Date()))()
   try {
     // 1. CLAIM — pending → running, counted. A concurrent or replayed drain matches nothing.
@@ -612,18 +687,20 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
         return { verdict: "retry" as const, reason: why }
       }
       await settle("failed", { lastError: `${why} — gave up after ${d.attempt - 1} re-checks; nothing was sent`, countAttempt: true, payload: withOutcome({ status: "failed", error: why }) })
-      const next = await persistNextFollowOn(svc, ctx, origin, now)
+      const next = await persistNextFollowOn(svc, ctx, origin, now, { kind: "failed", channel: p.item.channel, why })
       return { verdict: "failed" as const, reason: why, next }
     }
-    const stopChain = async (why: string) => {
-      await settle("cancelled", { lastError: why, payload: withOutcome({ status: "cancelled", error: why, chain: "stopped" }) })
+    const stopChain = async (why: string, choice?: FollowOnChoice) => {
+      await settle("cancelled", { lastError: why, payload: withOutcome({ status: "cancelled", error: why, chain: "stopped", ...(choice ? { choice } : {}) }) })
       await recordItemOutcome(svc, B, p.bundle_dispatch_id, p.bundle_item_id, { channel: p.item.channel, preset_id: p.item.preset_id, success: false, error: why, status: "cancelled" })
-      return { verdict: "cancelled" as const, reason: why, next: { scheduled: false, channel: null, reason: "the chain stopped" } }
+      return { verdict: "cancelled" as const, reason: why, next: { scheduled: false, channel: null, reason: choice?.because ?? "the chain stopped", ...(choice ? { choice } : {}) } }
     }
-    const skipItem = async (why: string) => {
+    // closesChannel: the refusal is about the PERSON's channel (consent, opt-out, no lawful address) — later pieces on it are
+    // passed over (chooseNextBundleItem); a removed or changed step closes nothing and the author's order stands.
+    const skipItem = async (why: string, closesChannel = false) => {
       await settle("cancelled", { lastError: why, payload: withOutcome({ status: "cancelled", error: why, chain: "continues" }) })
       await recordItemOutcome(svc, B, p.bundle_dispatch_id, p.bundle_item_id, { channel: p.item.channel, preset_id: p.item.preset_id, success: false, error: why, status: "cancelled" })
-      const next = await persistNextFollowOn(svc, ctx, origin, now)
+      const next = await persistNextFollowOn(svc, ctx, origin, now, closesChannel ? { kind: "refused", channel: p.item.channel, why } : null)
       return { verdict: "cancelled" as const, reason: why, next }
     }
     const awaitSendRecovery = async (why: string) => {
@@ -640,7 +717,7 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
       const final = `outcome unknown — ${why}; still unresolved after ${d.attempt - 1} re-checks — held as a send-recovery exception, not re-sent`
       await settle("failed", { lastError: final, countAttempt: true, payload: withOutcome({ status: "failed", error: final }) })
       await recordItemOutcome(svc, B, p.bundle_dispatch_id, p.bundle_item_id, { channel: p.item.channel, preset_id: p.item.preset_id, success: false, error: final, status: "failed" })
-      const next = await persistNextFollowOn(svc, ctx, origin, now)
+      const next = await persistNextFollowOn(svc, ctx, origin, now, { kind: "failed", channel: p.item.channel, why: final })
       return { verdict: "failed" as const, reason: final, next }
     }
 
@@ -711,7 +788,7 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
       if (row.converted_at) return await stopChain("the lead became a contact — their own preferences and consent govern from here")
       const { channelRefusalForRecipient } = await import("@/lib/ai-isa/lead-channel-policy")
       const refusal = channelRefusalForRecipient({ contactId: null, leadId }, PERSON_FACING_ARBITER_CHANNEL[p.item.channel] ?? p.item.channel)
-      if (refusal && PERSON_FACING_ARBITER_CHANNEL[p.item.channel]) return await skipItem(`a lead is reached by email or mail only (${refusal})`)
+      if (refusal && PERSON_FACING_ARBITER_CHANNEL[p.item.channel]) return await skipItem(`a lead is reached by email or mail only (${refusal})`, true)
       recipient = {
         recipientName: `${row.first_name ?? ""} ${row.last_name ?? ""}`.trim() || "Neighbor", recipientFirstName: row.first_name, recipientLastName: row.last_name,
         recipientEmail: row.email, recipientPhone: row.phone,
@@ -733,7 +810,13 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
       if (!own.ok) return await hold(`the conversation could not be read (${own.reason})`)
       const began = (dispatch as { dispatched_at?: string | null }).dispatched_at ?? null
       const lastIn = own.ownership.lastInboundAt
-      if (began && lastIn && lastIn > began) return await stopChain(`the recipient replied at ${lastIn}, after this bundle began — the live conversation owns the next step; this stale piece is cancelled and no later piece is sent`)
+      if (began && lastIn && lastIn > began) {
+        // WAVE 159 (lane ZD2 — P17/RA08): a reply is an ENGAGEMENT, and its right follow-on is an answer in the conversation, not
+        // the next marketing piece — the chain records that choice (who owns the answer, and why) instead of a bare stop.
+        const owner = own.ownership.humanOwnedUntil ? `a person owns the conversation until ${own.ownership.humanOwnedUntil}` : "the response desk answers it under the arbiter"
+        const choice: FollowOnChoice = { picked: null, skipped: [], after: "reply", because: `they replied at ${lastIn}, after this bundle began — the follow-on is the answer to their reply (${owner}); no later marketing piece is queued on top of their own words` }
+        return await stopChain(`the recipient replied at ${lastIn}, after this bundle began — the live conversation owns the next step; this stale piece is cancelled and no later piece is sent`, choice)
+      }
     }
 
     // 5. THE CONTACT-ENGAGEMENT ARBITER — person-facing touches only. Send now, a bounded wait, or a HALT (no lawful channel).
@@ -756,7 +839,7 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
         return await hold(`the arbiter could not be asked (${(err as Error)?.message ?? String(err)})`)
       }
       decisionNote = { choice: arb.choice ?? arb.decision.kind, kind: arb.decision.kind, rationale: String(arb.decision.rationale ?? "").slice(0, 300) }
-      if (arb.halt) return await skipItem(`no lawful ${arbiterChannel.replace("_", " ")} channel is left for this person (opted out, no consent or no address) — this piece is not sent`)
+      if (arb.halt) return await skipItem(`no lawful ${arbiterChannel.replace("_", " ")} channel is left for this person (opted out, no consent or no address) — this piece is not sent`, true)
       if (arb.decision.kind === "wait" && typeof arb.decision.waitHours === "number" && arb.decision.waitHours > 0) {
         const retryAt = new Date(now.getTime() + arb.decision.waitHours * 3_600_000).toISOString()
         const ok = await settle("pending", { scheduledFor: retryAt, lastError: null, payload: { ...p, timing: { ...p.timing, arbiter_waits: (p.timing?.arbiter_waits ?? 0) + 1 }, outcome: { ...(p.outcome ?? {}), last_decision: decisionNote, held_until: retryAt } } })
@@ -798,7 +881,7 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
       const why = `outcome unknown — the send threw (${(err as Error)?.message ?? String(err)}); this ${li.channel} piece has no keyed send intent, so it is never re-sent automatically (a person decides)`
       await settle("failed", { lastError: why, countAttempt: true, payload: withOutcome({ status: "failed", error: why, decision: decisionNote }) })
       await recordItemOutcome(svc, B, p.bundle_dispatch_id, p.bundle_item_id, { channel: li.channel, preset_id: li.preset_id, success: false, error: why, status: "failed" })
-      const next = await persistNextFollowOn(svc, ctx, origin, now)
+      const next = await persistNextFollowOn(svc, ctx, origin, now, { kind: "failed", channel: li.channel, why })
       return { verdict: "failed", reason: why, next }
     }
     if (!outcome.success && ledgered && isOutcomePendingRecoveryError(outcome.error)) {
@@ -809,11 +892,11 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
     if (outcome.success) {
       await settle("completed", { countAttempt: true, payload: withOutcome({ status: "completed", message_id: outcome.messageId ?? null, decision: decisionNote, expires_at: expiresAt }) })
       await recordItemOutcome(svc, B, p.bundle_dispatch_id, p.bundle_item_id, { ...outcome, status: "completed" })
-      const next = await persistNextFollowOn(svc, ctx, origin, now)
+      const next = await persistNextFollowOn(svc, ctx, origin, now, { kind: "sent", channel: li.channel })
       return { verdict: "sent", reason: `sent (${outcome.messageId ?? "no provider reference"})`, next }
     }
     if (classifyRefusal(outcome.error) === "cancel") {
-      return await skipItem(`a gate refused this piece and it is not retried: ${outcome.error ?? "refused"}`)
+      return await skipItem(`a gate refused this piece and it is not retried: ${outcome.error ?? "refused"}`, true)
     }
     // The provider refused and nothing was sent: retry the SAME piece later, bounded by the de-confliction policy.
     const { decideDeferral } = await import("@/lib/campaign-sequences/deferral-policy")
@@ -825,7 +908,7 @@ export async function executeBundleFollowOnTask(svc: Svc, task: { id: string }, 
     const why = `the provider refused ${d.attempt - 1} times (${outcome.error ?? "no reason"}) — not retried again`
     await settle("failed", { lastError: why, countAttempt: true, payload: withOutcome({ status: "failed", error: outcome.error ?? null, decision: decisionNote }) })
     await recordItemOutcome(svc, B, p.bundle_dispatch_id, p.bundle_item_id, { ...outcome, status: "failed" })
-    const next = await persistNextFollowOn(svc, ctx, origin, now)
+    const next = await persistNextFollowOn(svc, ctx, origin, now, { kind: "failed", channel: li.channel, why: outcome.error ?? null })
     return { verdict: "failed", reason: why, next }
   } catch (err) {
     return { verdict: "skipped", reason: `threw before a send: ${(err as Error)?.message ?? String(err)}` }
@@ -878,7 +961,7 @@ export async function recoverStaleBundleFollowOns(svc: Svc, deps: Pick<FollowOnD
       if (p && isId(p.bundle_id) && isId(p.bundle_dispatch_id) && isId(p.bundle_item_id) && p.item) {
         const ctx: ChainContext = { brokerageId: row.brokerage_id, bundleId: p.bundle_id, bundleDispatchId: p.bundle_dispatch_id, audience: p.audience, sender: p.sender, qrScanUrl: p.qr_scan_url ?? null, systemSource: p.system_source ?? null }
         await recordItemOutcome(svc, row.brokerage_id, p.bundle_dispatch_id, p.bundle_item_id, { channel: p.item.channel, preset_id: p.item.preset_id, success: false, error: why, status: "failed" })
-        await persistNextFollowOn(svc, ctx, { itemId: p.bundle_item_id, orderIndex: p.item.order_index }, now)
+        await persistNextFollowOn(svc, ctx, { itemId: p.bundle_item_id, orderIndex: p.item.order_index }, now, { kind: "failed", channel: p.item.channel, why })
       }
     }
   } catch (err) {

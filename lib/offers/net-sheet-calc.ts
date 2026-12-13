@@ -1769,6 +1769,51 @@ export function estimateSourceText(src: EstimateSource | null): string {
   return src ? [src.name, src.citation, src.retrievedOn ? `read ${src.retrievedOn}` : null, src.effectiveDate ? `effective ${src.effectiveDate}` : null].filter(Boolean).join(" — ") : ""
 }
 
+// ── THE NET-SHEET PROVENANCE BLOCK (wave 159, round Z, lane ZD2 — punch list P5) ─────────────────────────────────────────────
+// The agent-only net-sheet appendix printed figures with no account of how they were made. This block is that account, in words,
+// from the ONE estimate the figures came from: the VERSION (engine + the sheet's build), the ASSUMPTIONS the figures rest on (price
+// basis, commission basis, the closing window, what is not on file), the DATES (estimate as of, built, every rule's read and
+// effective dates) and the VARIABLE FEES (each line whose amount moves with the date, the rate, the contract or local custom, and
+// why). It carries NO amount: it is printed beside the figures on agent / staff surfaces only, and is safe to print anywhere.
+export interface NetSheetProvenance {
+  heading: string
+  version: string
+  assumptions: string[]
+  dates: string[]
+  variableFees: string[]
+}
+
+/** PURE. The provenance block for one stored net-sheet row's estimate (null estimate = a legacy row with no stored line estimate). */
+export function netSheetProvenance(input: { estimate: ClosingCostEstimate | null; builtAt: string | null; commissionLabel?: string | null; payoffOnFile: boolean; prorationsOnFile: boolean; rowVersion?: string | null }): NetSheetProvenance {
+  const est = input.estimate
+  const built = typeof input.builtAt === "string" && /^\d{4}-\d{2}-\d{2}/.test(input.builtAt) ? input.builtAt.slice(0, 10) : null
+  const version = [est ? `Estimate engine ${est.version}` : "No line-by-line estimate is stored on this row", input.rowVersion ? `net sheet ${input.rowVersion}` : null, built ? `built ${built}` : "build date not recorded"].filter(Boolean).join(" · ")
+  const assumptions: string[] = []
+  if (est) assumptions.push(`Price: ${est.priceBasis}.`, est.window ? `${est.window.label}.` : "No closing window — date-dependent lines are not available.", `Phase: ${est.phase === "after_contract" ? "after the executed contract" : "before a contract (an estimate, not a settlement statement)"}.`)
+  assumptions.push(`Commission: ${input.commissionLabel && input.commissionLabel.trim() ? input.commissionLabel.trim() : "not on file — the proceeds are before it"}.`)
+  assumptions.push(input.payoffOnFile ? "Mortgage payoff: on file." : "Mortgage payoff: not on file — the proceeds are before it; the lender's written payoff statement replaces it.")
+  assumptions.push(input.prorationsOnFile ? "Prorations: on file." : "Property-tax and HOA prorations: not on file — settled at closing from the tax bill and the HOA statement.")
+  for (const r of est?.refusals ?? []) assumptions.push(r)
+  const dates: string[] = []
+  if (est?.asOf) dates.push(`Estimate as of ${est.asOf}.`)
+  if (built) dates.push(`Net sheet built ${built}.`)
+  const seen = new Set<string>()
+  for (const l of est?.lines ?? []) {
+    const src = l.source
+    if (!src || (!src.retrievedOn && !src.effectiveDate)) continue
+    const line = `${l.label}: ${[src.retrievedOn ? `rule read ${src.retrievedOn}` : null, src.effectiveDate ? `effective ${src.effectiveDate}` : null].filter(Boolean).join(", ")}.`
+    if (!seen.has(line)) { seen.add(line); dates.push(line) }
+  }
+  const CATEGORY_WHY: Record<EstimateCategory, string> = { known_fixed: "", date_dependent: "moves with the closing date", rate_dependent: "moves with a rate or the price", negotiated: "set by negotiation", unavailable: "no published source to estimate it from — the agent confirms it" }
+  const variableFees = (est?.lines ?? []).filter((l) => l.sides.includes("seller") && (l.category !== "known_fixed" || l.rangeWhy)).map((l) => `${l.label} — ${l.rangeWhy ?? CATEGORY_WHY[l.category]}${l.badge ? ` (${l.badge})` : ""}.`)
+  return { heading: "How these figures were made", version, assumptions, dates, variableFees }
+}
+
+/** PURE. The provenance block as printable lines (one list for a slide or an appendix). */
+export function netSheetProvenanceLines(p: NetSheetProvenance): string[] {
+  return [`Version: ${p.version}.`, ...p.assumptions.map((a) => `Assumption — ${a}`), ...p.dates.map((d) => `Date — ${d}`), ...(p.variableFees.length ? p.variableFees.map((v) => `Variable fee — ${v}`) : ["Variable fees: none — every line is fixed or on file."])]
+}
+
 /** PURE. Today's calendar date (UTC, YYYY-MM-DD) — the estimate date a breakdown uses when its caller names none. */
 export function estimateDateToday(): string {
   return new Date().toISOString().slice(0, 10)
