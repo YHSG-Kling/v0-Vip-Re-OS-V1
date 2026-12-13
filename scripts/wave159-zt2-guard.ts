@@ -9,6 +9,10 @@
  * award quality: no placeholder guidance printed, a distinct signature per family (no shared wave), tenant colours driving the
  * colour roles, the agent's own bio and the analysis's own sourced sales read through the export door (a refused read refuses),
  * held states composed only from facts on file, and zero print findings across the WHOLE catalogue under three unrelated brands.
+ * Round 2 (integrator, 2026-12-13): the recent-sales list is exactly as long as the record (no empty ruled rows; one designed held
+ * panel when there is none), the market letter prints no section's slot description — its event comes from the issue lane ZN's
+ * writer stored (newsletter_campaigns.content), read through the export door (a refused read refuses) — and every other section
+ * with no verified module prints a held card that says so to the reader.
  *
  * Run:  NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-zt2-guard.ts
  * Base: W159ZT2_ROOT=<base tree> … (the same checks against the pre-lane tree; every NEGATIVE is red there).
@@ -123,7 +127,24 @@ const ZT_AUTHOR = "lane 159ZT"
 const ZT_FLOOR = 2 + 6 * 2, CATALOGUE_FLOOR = 30
 const REF_IDENTITY = /kling|axen|deborah|your\s+home\s+sold\s+guaranteed/i
 /** Words that instruct the agent instead of informing the reader — the copy an award gallery never prints. */
-const PLACEHOLDER_GUIDANCE = [/replace with/i, /describe the\b/i, /saturday 1[–-]4/i, /fill each row/i, /photos: replace/i, /start with the one number/i, /a feature a buyer/i, /your opening note/i, /walk the reader/i, /your title here/i, /feature (one|two|three|four)\b/i, /lorem ipsum/i, /write the chapter/i]
+const PLACEHOLDER_GUIDANCE = [/replace with/i, /describe the\b/i, /saturday 1[–-]4/i, /fill each row/i, /photos: replace/i, /start with the one number/i, /a feature a buyer/i, /your opening note/i, /walk the reader/i, /your title here/i, /feature (one|two|three|four)\b/i, /lorem ipsum/i, /write the chapter/i, /as the seller recorded it/i]
+/** Round 2: the issue lane ZN's writer stored on newsletter_campaigns.content — one section carrying the editorial record (format
+ *  newsletter_editorial_v1): a verified event, and the listing card HELD with the sentence a reader sees. Invented. */
+const ISSUE_A = id("d", 1), ISSUE_PLAIN = id("d", 2)
+const EVENT = { topicId: "t-zt2-1", title: "Harbor Lights Boat Parade", date: "2026-12-19", endDate: null, place: "Seaview Marina", sourceName: "City of Seaview events calendar", sourceUrl: "https://seaview.example/events", confidence: 0.92 }
+const ZN_HELD_LISTING = "No listing of the sender's with a verified price is in this issue, so its card waits for the next one."
+/** The slot lines the letter printed in rounds Y and Z1 — words asking the agent for a section (the defect this round removes). The
+ *  finder also reads the section model's own descriptions (the slots' fallback) and any layer still named as a slot. */
+const SLOT_SPECIMENS = [
+  "One local news item in your own words, with its public source named.",
+  "One neighborhood's parks, shops, roads or new building, from public sources. Describe places, never the people who live there.",
+  "A current rate from a named lender source, with its date. A rate shown here is not an offer of credit; a licensed loan officer quotes terms.",
+  "A past client's own words, quoted with their written permission, and their name only if they agree to it.",
+  "A local café or restaurant you like, with its street and hours from its own listing.",
+  "Each new listing from its record: the address, the price and one fact. A home that is no longer active comes out before sending.",
+  "Event name · day and time · place",
+]
+const storedIssue = (event: Record<string, unknown> | null) => JSON.stringify([{ type: "market_update", title: "Market pulse", content: "<p>The market this month.</p>", editorial: { issue: { format: "newsletter_editorial_v1", edition: "agent", thesis: { key: "supply_shift", title: "Supply shifted", angle: "More homes listed", cta: { label: "Ask", outcome: "A review" }, variants: [] }, pulse: null, held: [{ module: "active_listing", label: "Featured listing", reason: "no_source", sentence: ZN_HELD_LISTING }], event, spotlight: null, qa: null } } }])
 const DISPLAY_SHA256 = "1d90689c09f33ebf0b19f294047d9a21767bb3d505012eb75d88e303ac94c8ef"
 const DISPLAY_MAX_BYTES = 80_000
 
@@ -131,7 +152,7 @@ const scene = (sky: string, ground: string, house: string, w: number, h: number)
 const jpeg = async (svg: Buffer) => new Uint8Array(await sharp(svg).jpeg({ quality: 85 }).toBuffer())
 const logoPng = async () => new Uint8Array(await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><rect width="600" height="200" fill="#ffffff"/><path d="M40 150 L100 50 L160 150 Z" fill="#0b3d5c"/></svg>`)).png().toBuffer())
 
-interface WorldOpts { refuse?: Record<string, string>; remarks?: Record<string, string | null>; openHouse?: Record<string, string | null> }
+interface WorldOpts { refuse?: Record<string, string>; remarks?: Record<string, string | null>; openHouse?: Record<string, string | null>; refuseIssueContent?: string }
 async function world(o: WorldOpts = {}) {
   const files: Record<string, Uint8Array> = {
     [`${STORE}/a/photo.jpg`]: await jpeg(scene("#6fb3d8", "#5a8a4a", "#d9d2c3", 2400, 1800)),
@@ -159,11 +180,35 @@ async function world(o: WorldOpts = {}) {
       { id: id("7", 6), cma_id: CMA_A, address: "9 Noprice Row", sale_price: null, sale_date: "2026-11-02", bedrooms: 3, bathrooms: 2, source_provider: "rentcast" },
       { id: id("7", 7), cma_id: CMA_OTHER, address: "77 Othertenant Lane", sale_price: 999000, sale_date: "2026-12-01", bedrooms: 5, bathrooms: 4, source_provider: "rentcast" },
     ],
+    // round 2: tenant A's office (the market letter prints its mailing address) and its issues — one carrying ZN's editorial record,
+    // one of plain prose (no record) — and, listed FIRST, a row with the same issue id under another brokerage (the tenant pin)
+    brokerages: [{ id: BA, name: "Harborline Realty Partners LLC", dba: null, address: "1 Harbor Street", address_line2: null, city: "Seaview", state: "FL", zip: "32550" }],
+    newsletter_campaigns: [
+      { id: ISSUE_A, brokerage_id: BB, agent_id: null, campaign_name: "Foothill letter", send_date: null, status: "draft", created_at: "2026-12-03T10:00:00Z", content: storedIssue({ ...EVENT, title: "Othertenant Regatta", place: "Another Harbor" }) },
+      { id: ISSUE_A, brokerage_id: BA, agent_id: null, campaign_name: "Harbor notes", send_date: "2027-01-15", status: "scheduled", created_at: "2026-12-02T10:00:00Z", content: storedIssue(EVENT) },
+      { id: ISSUE_PLAIN, brokerage_id: BA, agent_id: null, campaign_name: "Harbor notes (prose)", send_date: null, status: "draft", created_at: "2026-12-01T10:00:00Z", content: "<p>A prose issue with no planner record.</p>" },
+    ],
   }, { uuidIds: true, refuse: o.refuse })
+  // a refusal of exactly ONE read — the issue's stored content — while the issue list (the same table, other columns) still answers
+  const client = o.refuseIssueContent ? new Proxy(db as any, { get(tgt, k) {
+    if (k !== "from") return Reflect.get(tgt, k)
+    return (t: string) => {
+      const q = (tgt as any).from(t)
+      if (t !== "newsletter_campaigns") return q
+      return new Proxy(q, { get(qt, m) {
+        if (m !== "select") return typeof qt[m] === "function" ? qt[m].bind(qt) : qt[m]
+        return (cols: string, ...rest: unknown[]) => {
+          if (!/\bcontent\b/.test(String(cols))) return qt.select(cols, ...rest)
+          const refused: any = new Proxy({}, { get(_r, mm) { return mm === "then" ? (res: any) => res({ data: null, error: { message: o.refuseIssueContent, code: "42501" } }) : () => refused } })
+          return refused
+        }
+      } })
+    }
+  } }) : db
   const stored: Array<{ path: string; bytes: Uint8Array; contentType: string }> = []
   const minted: Record<string, number> = {}
   const deps = (over: Record<string, unknown> = {}) => ({
-    client: db as any,
+    client: client as any,
     now: new Date("2026-12-12T19:00:00Z"),
     brand: async (actor: any, owner: string) => ({ ...BRANDS[BRAND_OF_USER[owner] ?? actor.brokerageId] }),
     fetchImage: async (u: string) => files[u] ?? null,
@@ -193,13 +238,14 @@ async function modules() {
 async function artifactPdf() { if (!AP) AP = await load("lib/documents/artifact-pdf.ts"); return AP }
 
 /** A design opened through the door, photos filled from the tenant's own media, the listing bound, every code PLACED. */
-async function openFilled(w: any, A: any, templateId: string, photo: string, listingId: string) {
+async function openFilled(w: any, A: any, templateId: string, photo: string, listingId: string, bind?: (d: any) => void) {
   const c = await S.createDesign(A, { templateId }, w.deps())
   if (!c.ok) return { ok: false as const, error: c.error, step: "create" }
   const r = await S.readDesign(A, c.id, w.deps())
   if (!r.ok) return { ok: false as const, error: r.error, step: "read" }
   const d = clone(r.doc)
   d.bindings.listingId = listingId
+  bind?.(d)
   const brand = BRANDS[A.brokerageId]
   for (const p of d.pages) for (const l of p.layers) {
     if (l.kind === "image" && l.role === "photo") l.assetRef = { table: "marketing_assets", id: photo }
@@ -216,8 +262,8 @@ async function openFilled(w: any, A: any, templateId: string, photo: string, lis
   return { ok: true as const, id: c.id, revision }
 }
 /** Open, fill and export one template as PDF through the door; the words and faces read back from the bytes. */
-async function exportPdf(w: any, A: any, templateId: string, photo: string, listingId: string, over: Record<string, unknown> = {}) {
-  const o = await quiet(() => openFilled(w, A, templateId, photo, listingId))
+async function exportPdf(w: any, A: any, templateId: string, photo: string, listingId: string, over: Record<string, unknown> = {}, bind?: (d: any) => void) {
+  const o = await quiet(() => openFilled(w, A, templateId, photo, listingId, bind))
   if (!o.ok) return { ok: false as const, error: `${o.step}: ${o.error ?? ""} ${JSON.stringify((o as any).errors ?? "")}`, hosted: 0, untouched: false }
   const before = JSON.stringify(rowOf(w.db, o.id)), hostedBefore = w.stored.length
   const x = await quiet(() => S.exportDesign(A, { id: o.id, format: "pdf", expectRevision: o.revision }, w.deps(over)))
@@ -243,6 +289,11 @@ function panelOf(doc: any, brand: any, opts: { pageIndex?: number; listing?: any
     .map((m) => ({ page: Number(m[1]), layerId: m[2] ? unesc(m[2]) : null, code: m[3], level: m[4], message: unesc(m[5]) }))
   return { html, findings, more: Number(/and (\d+) more/.exec(html)?.[1] ?? 0) }
 }
+/** The narrowest whole-point width at which `s` sits on ONE line on `face`, read through layoutText (the one line breaker). */
+const oneLineW = (s: string, size: number, face: string | null) => { let w = 1; while (w < 4000 && D.layoutText(s, size, w, face).length > 1) w++; return w }
+/** A paragraph field's HELD line, read through fieldShown (the reading every surface uses) on a box too large to cut it: the line
+ *  it prints when the record holds no words — null when the field is not held or prints nothing. */
+const heldOf = (field: string, brand: any, listing: any): string | null => { const r = D.fieldShown({ field, fontSize: 10, w: 5000, h: 5000 }, brand, listing); return r && r.held ? r.text : null }
 /** Digit runs (thousands separators dropped) a held line prints that the facts on file do not hold — the invention finder. */
 function inventedNumbers(text: string, facts: Array<string | number | null | undefined>): string[] {
   const have = new Set(facts.filter((f) => f != null).flatMap((f) => String(f).replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []))
@@ -274,8 +325,11 @@ async function z05Face() {
     // positive control: the comparison sees a table that drifts from the file
     const drifted = [...D.DISPLAY_FACE_ASCII_ADVANCE]; drifted[33] += 7
     check("POSITIVE CONTROL: the metrics comparison catches a display advance that drifts from the file by 7/1000 em", !!face && Math.round(face.advance1000(65)) !== drifted[33])
-    check("Z05 POSITIVE · the layout measures a display line on the display face (textWidth with face 'display' ≠ the text face's width for the same words)",
-      typeof D.textWidth === "function" && Math.abs(D.textWidth("Harborline Home Group", 40, "display") - D.textWidth("Harborline Home Group", 40)) > 10)
+    // measured through layoutText (the line breaker every surface reads): at some width the same words break on a different count
+    const words = "Harborline Home Group, coastal homes plainly told"
+    const splitAt = Array.from({ length: 300 }, (_, i) => 80 + i * 4).filter((w) => D.layoutText(words, 40, w, "display").length !== D.layoutText(words, 40, w).length)
+    check(`Z05 POSITIVE · the layout measures a display line on the display face (the same words at 40 pt break differently on the serif than on the text face at ${splitAt.length} of 300 widths)`,
+      typeof D.layoutText === "function" && splitAt.length >= 10, splitAt.slice(0, 5))
   })
   await guarded("Z05 POSITIVE · shipped and never fetched", async () => {
     const A = await artifactPdf()
@@ -310,7 +364,7 @@ async function z05Door() {
     const B = actor(UB, BB)
     const xb = await exportPdf(wb, B, "fp-brochure-trifold-listing", PHOTOB, LB)
     const tb = xb.ok ? norm(xb.pages.join(" ")) : ""
-    const held = D.heldFieldText ? D.heldFieldText("listing.description", BRANDS[BB], LISTING_FACTS[BB]) : null
+    const held = D.fieldShown ? heldOf("listing.description", BRANDS[BB], LISTING_FACTS[BB]) : null
     const lf = LISTING_FACTS[BB]
     check(`Z05 POSITIVE · NO DESCRIPTION ON FILE: the panel prints the HELD line (${JSON.stringify(held?.slice(0, 80))}) — composed only from the beds, baths, size, place and agent on file`,
       xb.ok && !!held && tb.includes(norm(held).slice(0, 60)), xb.ok ? tb.slice(0, 160) : xb.error)
@@ -349,7 +403,7 @@ async function z05Door() {
       // the probe stands alone on the page (the imprint kept): the only finding it can draw is its own measurement
       d.pages[0].layers = d.pages[0].layers.filter((l: any) => l.kind === "imprint")
       const lid = `zt2-probe-${face ?? "text"}`
-      d.pages[0].layers.push({ kind: "text", id: lid, name: "Probe headline", text: s, x: 40, y: 300, w: Math.ceil(D.textWidth(s, 30, "display")) + 2, h: 30 * 1.25, fontSize: 30, color: "ink", align: "left", ...(face ? { face } : {}) })
+      d.pages[0].layers.push({ kind: "text", id: lid, name: "Probe headline", text: s, x: 40, y: 300, w: oneLineW(s, 30, "display") + 2, h: 30 * 1.25, fontSize: 30, color: "ink", align: "left", ...(face ? { face } : {}) })
       return panelOf(filledLocally(d, LA), BRANDS[BA], { listing: LISTING_FACTS[BA], facts: { market: MARKET } }).findings.filter((f) => f.layerId === lid).map((f) => f.code)
     }
     const serif = probe("display"), sans = probe(null)
@@ -376,20 +430,53 @@ async function z06Gallery() {
     const hits = all.flatMap((t: any) => { const words = D.designWords(t.build()); return PLACEHOLDER_GUIDANCE.filter((re) => re.test(words)).map((re) => `${t.id}: ${re.source}`) })
     check(`Z06 POSITIVE · NO GUIDANCE COPY OF THE KINDS REMOVED: none of the ${all.length} templates prints one of the ${PLACEHOLDER_GUIDANCE.length} instruction patterns this lane replaced with bound fields or reader-facing words (e.g. "Describe the…", "Saturday 1–4 pm", "Your opening note", "Walk the reader…") — the slots with no record behind them are listed in BLIND SPOTS, not claimed`,
       all.length >= CATALOGUE_FLOOR && hits.length === 0, hits.slice(0, 8))
-    check("POSITIVE CONTROL: the guidance finder catches each pattern's specimen", ["Replace with your photo", "Describe the home", "Saturday 1–4 pm", "Fill each row", "Photos: replace", "Start with the one number", "A feature a buyer can see", "Your opening note: two lines", "Walk the reader through", "Your title here", "Feature one", "Lorem ipsum", "Write the chapter here"].every((s) => PLACEHOLDER_GUIDANCE.some((re) => re.test(s))))
+    check("POSITIVE CONTROL: the guidance finder catches each pattern's specimen", ["Replace with your photo", "Describe the home", "Saturday 1–4 pm", "Fill each row", "Photos: replace", "Start with the one number", "A feature a buyer can see", "Your opening note: two lines", "Walk the reader through", "Your title here", "Feature one", "Lorem ipsum", "Write the chapter here", "What and when, as the seller recorded it."].every((s) => PLACEHOLDER_GUIDANCE.some((re) => re.test(s))))
     const ids = new Set(D.DESIGN_TEMPLATES.map((t: any) => t.id))
     const nl = D.designTemplateById("fp-newsletter-market-letter")?.build()
     const sheet = D.designTemplateById("fp-property-sheet")?.build()
+    // round 2 — NO SLOT DESCRIPTION: the letter prints none of the section model's own descriptions of a slot
+    const ST = await load("lib/kernel/newsletter/section-types.ts")
+    const descs = [...ST.ALL_SECTION_TYPES].filter((d: any) => d.key !== "custom").map((d: any) => String(d.description))
+    const slotHits = (doc: any) => {
+      const w = norm(D.designWords(doc))
+      const named = doc.pages.flatMap((p: any) => p.layers.filter((l: any) => /^Slot: /.test(String(l.name))).map((l: any) => `layer ${l.name}`))
+      return [...descs, ...SLOT_SPECIMENS].filter((dsc) => w.includes(norm(dsc))).concat(named)
+    }
+    const nlHits = nl ? slotHits(nl) : ["(no letter)"]
+    check(`Z06 NEGATIVE · NO SLOT DESCRIPTION: the market letter prints none of the ${descs.length} section descriptions of the platform's section model nor any of the ${SLOT_SPECIMENS.length} slot lines it used to print, and no layer is a "Slot:" — each section prints its verified module (the issue's event and listing) or a held card in the reader's words`,
+      descs.length >= 5 && nlHits.length === 0, nlHits.slice(0, 3))
+    const specimen = nl ? { ...nl, pages: [{ ...nl.pages[0], layers: [...nl.pages[0].layers, { kind: "text", id: "slotprobe", name: "Slot probe", text: descs[0], x: 40, y: 40, w: 200, h: 20, fontSize: 10, color: "ink", align: "left" }] }, ...nl.pages.slice(1)] } : null
+    const specimen2 = nl ? { ...nl, pages: [{ ...nl.pages[0], layers: [...nl.pages[0].layers, { kind: "text", id: "slotprobe2", name: "Slot: Local news", text: SLOT_SPECIMENS[0], x: 40, y: 80, w: 200, h: 20, fontSize: 10, color: "ink", align: "left" }] }, ...nl.pages.slice(1)] } : null
+    check("POSITIVE CONTROL: the slot finder catches a section description, a slot line and a layer named as a slot, each set in a specimen page", !!specimen && slotHits(specimen).includes(descs[0]) && !!specimen2 && slotHits(specimen2).includes(SLOT_SPECIMENS[0]) && slotHits(specimen2).some((h: string) => h.startsWith("layer Slot:")))
     const home = D.designTemplateById("fp-box-home-description")?.build()
     const binds = (doc: any, f: string) => !!doc && doc.pages.some((p: any) => p.layers.some((l: any) => l.kind === "field" && l.field === f))
     check("Z06 POSITIVE · BOUND, NOT TYPED: the newsletter's note binds the agent's own bio, the property sheet and the home-description rooms page bind the listing's own description, the open-house sign binds the open-house date",
       ids.size >= CATALOGUE_FLOOR && binds(nl, "agent.bio") && binds(sheet, "listing.description") && binds(home, "listing.description") && binds(D.designTemplateById("fp-open-house-sign")?.build(), "listing.open_house"))
   })
+  await guarded("Z06 · no empty rows", async () => {
+    const cma = D.designTemplateById("fp-cma-slides")?.build()
+    const rowLines = (doc: any) => doc.pages.flatMap((p: any) => p.layers.filter((l: any) => l.kind === "shape" && /^Row line/i.test(String(l.name))))
+    // anchored on the record-shaped sales field being there: slides with no sales at all carry no rows and prove nothing
+    const salesBound = !!cma && cma.pages.some((p: any) => p.layers.some((l: any) => l.kind === "field" && l.field === "cma.sales"))
+    check("Z06 NEGATIVE · NO EMPTY RULED ROWS: the analysis slides carry no fixed table of ruled rows (the old five 'Row line' rules that printed blank under two sales) — the sales are ONE record-shaped field (cma.sales) whose rows are the record's",
+      salesBound && rowLines(cma).length === 0, cma ? { rows: rowLines(cma).length, salesBound } : "no template")
+    const spec = cma ? { ...cma, pages: [{ ...cma.pages[0], layers: [...cma.pages[0].layers, ...[1, 2, 3, 4, 5].map((i) => ({ kind: "shape", shape: "rule", id: `rowprobe${i}`, name: `Row line ${i}`, x: 0, y: 0, w: 10, h: 1, fill: "muted" }))] }, ...cma.pages.slice(1)] } : null
+    check("POSITIVE CONTROL: the row finder counts the five ruled rows set in a specimen slide (on top of any the template has)", !!spec && !!cma && rowLines(spec).length === rowLines(cma).length + 5)
+    const salesLayer = cma?.pages.flatMap((p: any) => p.layers).find((l: any) => l.kind === "field" && l.field === "cma.sales")
+    const comp = (i: number) => ({ address: `${i} Fixture Row`, sold: `Nov ${i}, 2026`, price: `$${600 + i * 7},000`, rooms: "3 bd · 2 ba" })
+    const marks = (n: number) => (D.expandDesignLayers([salesLayer], BRANDS[BA], LISTING_FACTS[BA], { cma: { asOf: "2026-12-01", attribution: "Sales records: RentCast", comps: Array.from({ length: n }, (_, i) => comp(i + 1)) } }, true) as any[])
+    const markCount = (ls: any[]) => ls.filter((l) => /\.mark-\d+$/.test(String(l.id))).length
+    const m2 = salesLayer ? marks(2) : [], m4 = salesLayer ? marks(4) : [], m0 = salesLayer ? marks(0) : []
+    const heldTitle = (await load("lib/design-studio/template-copy.ts")).FAMILY_COPY?.market?.cmaHeldTitle
+    check("Z06 POSITIVE · THE LIST IS AS LONG AS THE RECORD: two sourced sales draw two numbered rows, four draw four, none draws ZERO rows and one designed held panel (its title in the serif) — never blank rows",
+      !!salesLayer && markCount(m2) === 2 && markCount(m4) === 4 && markCount(m0) === 0 && m0.some((l) => l.kind === "text" && l.text === heldTitle && l.face === "display") && m2.every((l) => /^[A-Za-z0-9_-]+\.[A-Za-z0-9-]+$/.test(String(l.id))),
+      { m2: markCount(m2), m4: markCount(m4), m0: markCount(m0) })
+  })
   await guarded("Z06 · held states", async () => {
     const heldKeys = [...(D.DESIGN_HELD_FIELDS ?? [])] as string[]
     const bad: string[] = []
     for (const b of [BA, BB, BC]) for (const f of heldKeys) for (const lst of [LISTING_FACTS[b], null]) {
-      const h = D.heldFieldText(f, BRANDS[b], lst)
+      const h = heldOf(f, BRANDS[b], lst)
       if (h == null) continue
       const facts = lst ? [lst.beds, lst.baths, lst.sqft, lst.zip, BRANDS[b].phone] : [BRANDS[b].phone]
       if (/\$/.test(h) || inventedNumbers(h, facts).length || /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b\d{1,2}(:\d{2})?\s*(am|pm)\b/i.test(h)) bad.push(`${f}@${b.slice(0, 1)}: ${h}`)
@@ -503,7 +590,7 @@ async function z06Door() {
       !xr.ok && /bio could not be read/i.test(xr.error) && xr.hosted === 0 && xr.untouched, { ok: xr.ok, error: (xr as any).error })
     const xb = await exportPdf(await world(), actor(UB, BB), "fp-postcard-neighbor", PHOTOB, LB)
     const tb = xb.ok ? norm(xb.pages.join(" ")) : ""
-    const held = D.heldFieldText ? D.heldFieldText("agent.bio", BRANDS[BB], LISTING_FACTS[BB]) : null
+    const held = D.fieldShown ? heldOf("agent.bio", BRANDS[BB], LISTING_FACTS[BB]) : null
     check(`Z06 POSITIVE · NO BIO ON FILE: the card prints the held line (${JSON.stringify(held?.slice(0, 70))}) — never a line asking the agent to write one`, xb.ok && !!held && tb.includes(norm(held).slice(0, 40)) && !PLACEHOLDER_GUIDANCE.some((re) => re.test(tb)), xb.ok ? tb.slice(0, 160) : xb.error)
   })
   await guarded("Z06 · sales", async () => {
@@ -526,8 +613,33 @@ async function z06Door() {
       !xr.ok && /recent sales could not be read/i.test(xr.error) && xr.hosted === 0 && xr.untouched, { ok: xr.ok, error: (xr as any).error })
     const xn = await exportPdf(await world(), actor(UB, BB), "fp-cma-slides", PHOTOB, LB)
     const tn = xn.ok ? norm(xn.pages.join(" ")) : ""
-    check("Z06 POSITIVE · NO ANALYSIS ON FILE: the slide prints the held source line and an empty table, and the export warns why — no figure is typed in",
-      xn.ok && tn.includes("No recent sale with a recorded price, date and source is on file") && !/\$\s?[\d,]{4,}/.test(tn) && xn.warnings.some((s: string) => /No recent sale/i.test(s)), xn.ok ? { t: tn.slice(0, 200), warnings: xn.warnings } : xn.error)
+    const heldTitle = (await load("lib/design-studio/template-copy.ts")).FAMILY_COPY?.market?.cmaHeldTitle as string | undefined
+    check("Z06 POSITIVE · NO ANALYSIS ON FILE: the slide prints the designed held panel with the held source line (never blank ruled rows), and the export warns why — no figure is typed in",
+      xn.ok && tn.includes("No recent sale with a recorded price, date and source is on file") && !!heldTitle && tn.includes(norm(heldTitle)) && !/\$\s?[\d,]{4,}/.test(tn) && xn.warnings.some((s: string) => /No recent sale/i.test(s)), xn.ok ? { t: tn.slice(0, 200), warnings: xn.warnings } : xn.error)
+  })
+  await guarded("Z06 · the issue's verified sections through the door", async () => {
+    const C = await load("lib/design-studio/template-copy.ts")
+    const ST = await load("lib/kernel/newsletter/section-types.ts")
+    const bindIssue = (issueId: string) => (d: any) => { d.bindings.issueId = issueId }
+    const x = await exportPdf(await world(), actor(UA, BA), "fp-newsletter-market-letter", PHOTOA, LA, {}, bindIssue(ISSUE_A))
+    const t = x.ok ? norm(x.pages.join(" ")) : ""
+    check("Z06 POSITIVE · THE ISSUE'S VERIFIED EVENT prints from the record lane ZN's writer stored on the bound issue (newsletter_campaigns.content → editorialFromStoredIssue): its title, its exact day, its place and 'Source: <the public source>' — and the listing card prints the HELD sentence ZN stored for it, word for word",
+      x.ok && [EVENT.title, EVENT.place, `Source: ${EVENT.sourceName}`, "December 19", ZN_HELD_LISTING].every((w) => t.includes(norm(w))), x.ok ? t.slice(0, 300) : x.error)
+    check("Z06 NEGATIVE · THE TENANT PIN: a row with the SAME issue id under another brokerage (listed first) is never read — its event never prints",
+      x.ok && t.includes(EVENT.title) && !t.includes("Othertenant Regatta") && !t.includes("Another Harbor"))
+    const descs = [...ST.ALL_SECTION_TYPES].filter((d: any) => d.key !== "custom").map((d: any) => String(d.description))
+    const printed = [...descs, ...SLOT_SPECIMENS].filter((dsc) => t.includes(norm(dsc)))
+    check(`Z06 NEGATIVE · NO SLOT DESCRIPTION IN THE EXPORT: none of the ${descs.length} section descriptions of the platform's section model and none of the ${SLOT_SPECIMENS.length} old slot lines prints on the exported letter (a section prints its verified module or a held card that speaks to the reader)`,
+      x.ok && descs.length >= 5 && printed.length === 0, printed.slice(0, 3))
+    const wr = await world({ refuseIssueContent: "permission denied for column content" })
+    const xr = await exportPdf(wr, actor(UA, BA), "fp-newsletter-market-letter", PHOTOA, LA, {}, bindIssue(ISSUE_A))
+    check("Z06 NEGATIVE · FAIL CLOSED: the issue's stored sections REFUSED (the issue list still answers) → the export refuses saying so; nothing is hosted, the row is untouched (a refusal never prints as 'nothing verified')",
+      !xr.ok && /verified sections could not be read/i.test(xr.error) && xr.hosted === 0 && xr.untouched, { ok: xr.ok, error: (xr as any).error })
+    const xp = await exportPdf(await world(), actor(UA, BA), "fp-newsletter-market-letter", PHOTOA, LA, {}, bindIssue(ISSUE_PLAIN))
+    const tp = xp.ok ? norm(xp.pages.join(" ")) : ""
+    const heldEvent = C.NEWSLETTER_COPY?.held?.local_event as string | undefined
+    check("Z06 POSITIVE · AN ISSUE WITH NO RECORD: the event section prints the studio's held sentence (never an invented event, never the slot's description) and the export warns that the issue carries no verified sections",
+      xp.ok && !!heldEvent && tp.includes(norm(heldEvent).slice(0, 48)) && !tp.includes(EVENT.title) && xp.warnings.some((w: string) => /no verified sections/i.test(w)), xp.ok ? { t: tp.slice(0, 200), warnings: xp.warnings } : xp.error)
   })
   await guarded("Z06 · open house through the door", async () => {
     const x = await exportPdf(await world({ openHouse: { [BA]: "2026-12-19" } }), actor(UA, BA), "fp-open-house-sign", PHOTOA, LA)
@@ -583,7 +695,9 @@ async function main() {
     " - AWARD QUALITY IS A JUDGEMENT: this guard proves the measurable half (no guidance copy, a declared device per family, distinct fingerprints, tenant colours, zero print findings); the 25-point scores are a reviewer's, in the lane report, re-scored from the renders.",
     " - The serif's look on press (ink spread at small sizes, paper) is OWNER-HELD: a proof print is the only check of that.",
     " - Distinct signatures are judged on declared devices and layer fingerprints, not on pixels; two families could still read alike to a person.",
-    " - NOT CLAIMED CLEAN: the market letter's section slots (local news, local events \"Event name · day and time · place\", neighborhood spotlight, mortgage rates, community and eats, client testimonial) still print the section model's own description of the slot, and the home description's update rows print \"What and when, as the seller recorded it.\" — no record exists for them to bind (a data source is a later lane's), so they read as slots, not as copy.",
+    " - HELD, NOT BOUND: the market letter's local news, neighborhood spotlight, mortgage rates, client testimonial and community sections have no verified module in lane ZN's editorial record (its record carries an event and a listing only), and the home description's updates have no structured record in the studio — each prints a HELD card in the reader's words, never a slot description; they fill only when a record exists for them.",
+    " - The editor's preview of the issue's event and listing shows their held state: the issue's stored sections are read by the export door, not by readDesign's preview.",
+    " - The event's day is the record's YYYY-MM-DD formatted in the studio; whether that day is still ahead at print time is the newsletter writer's check (ZN), not re-judged here.",
   ].join("\n"))
   process.exit(failed === 0 ? 0 : 1)
 }

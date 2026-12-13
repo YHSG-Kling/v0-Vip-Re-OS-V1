@@ -551,7 +551,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (S, K) + acceptance OC-C47 / OC-C48 / G159-11.
 - Registry ids: `md:design_studio_in_the_one_command_center`, `md:content_studio`, `acc:OC-C47`, `acc:OC-C48`, `acc:G159-11`. Proofs (derived): `test:wave159-s`, `test:content-studio`.
 - Chain: editor → validateDesignStructure / reorderLayer / snapBox / applyBrandKit → designWriteLock (revision) → design store → pageSvg → export.
-- Evidence (re-read every run): `lib/design-studio/design-store.ts:172` defines `designWriteLock`; `app/actions/marketing-studio.ts:773` calls `designWriteLock`; `lib/design-studio/design-document.ts:1836` defines `reorderLayer`; `lib/design-studio/design-store.ts:1169` calls `pageSvg`.
+- Evidence (re-read every run): `lib/design-studio/design-store.ts:172` defines `designWriteLock`; `app/actions/marketing-studio.ts:773` calls `designWriteLock`; `lib/design-studio/design-document.ts:2048` defines `reorderLayer`; `lib/design-studio/design-store.ts:1187` calls `pageSvg`.
 - Verdict: **BASIC** (M2 today, M3 intended). A basic layer editor: no rotate, no gradient, crop only via fit/zoom (editor source census). Premium quality bar (DIRECTIVE §6) is ZS's.
 
 **`meeting_kit`** — MeetingKit: actual meeting materials specific to this seller (deck, booklet, box kit), private figures only in the agent copy.
@@ -657,7 +657,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (S, Y2) + acceptance W159-69 / OC-C48.
 - Registry ids: `md:printed_templates_render_with_their_qr`, `acc:W159-69`, `acc:OC-C48`. Proofs (derived): `test:wave159-y2`.
 - Chain: template → pageSvg (folds) → renderPrintPiecePdf → print vendor.
-- Evidence (re-read every run): `lib/design-studio/design-document.ts:78` defines `trifold_letter`; `lib/design-studio/design-document.ts:1144` defines `pageSvg`; `lib/documents/artifact-pdf.ts:1342` defines `renderPrintPiecePdf`; `lib/buyer-consultation/consultation-render.ts:761` calls `renderPrintPiecePdf`.
+- Evidence (re-read every run): `lib/design-studio/design-document.ts:78` defines `trifold_letter`; `lib/design-studio/design-document.ts:1352` defines `pageSvg`; `lib/documents/artifact-pdf.ts:1342` defines `renderPrintPiecePdf`; `lib/buyer-consultation/consultation-render.ts:761` calls `renderPrintPiecePdf`.
 - Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). The workflow is real (template → pageSvg → renderPrintPiecePdf, live callers), so the grade is M2; the GEOMETRY is wrong: the tri-fold size has three EQUAL panels (folds at 264 / 528 of 792 pt — baseline B5, both first-party tri-folds, rendered and looked at), so the inside tuck panel is not narrower and a folded piece buckles. Panel order and content are sound (outside: tuck flap · back with contact and QR · front cover). Print geometry is deterministic: done is M2 with correct folds.
 
 **`command_center`** — One Command Center by role: exceptions first, each manager's decision and its explanation visible (§11.2 M4 needs the explanation here).

@@ -550,10 +550,13 @@ async function renderTemplate(S: any, D: any, w: any, templateId: string, who: {
   if (!png.ok) return fail(`png: ${png.error}`)
   const final = await quiet(() => S.readDesign(A, c.id, w.deps))
   const brand = STUDIO_BRANDS[who.brokerage], listing = LISTING_FACTS[who.listing]
+  const HELD_COPY = (await load("lib/design-studio/template-copy.ts")).NEWSLETTER_COPY?.held as Record<string, string> | undefined
   if (final.ok) final.doc.pages.forEach((p: any, pi: number) => p.layers.forEach((l: any) => {
     if (l.kind !== "field" || l.hidden) return
     // the facts beyond the brand and the listing are expected from the FIXTURE's records (never computed by the code under test)
-    const v = l.field === "brokerage.postal_address" ? EXPECT_POSTAL[who.brokerage] : l.field === "agent.bio" ? EXPECT_BIO[who.brokerage] ?? null : l.field === "issue.label" ? EXPECT_ISSUE[ISSUE_OF[who.brokerage]] : String(l.field).startsWith("market.") ? EXPECT_MARKET[who.listing]?.[l.field] ?? "" : D.resolveField(l.field, brand, listing)
+    // round Z, lane ZT2 (round 2): the issue's event and listing card are record-shaped — the fixture's issues carry no stored
+    // editorial record (newsletter_campaigns.content is absent), so each prints the studio's held sentence for its section
+    const v = l.field === "brokerage.postal_address" ? EXPECT_POSTAL[who.brokerage] : l.field === "agent.bio" ? EXPECT_BIO[who.brokerage] ?? null : l.field === "issue.label" ? EXPECT_ISSUE[ISSUE_OF[who.brokerage]] : l.field === "issue.event" ? HELD_COPY?.local_event ?? null : l.field === "issue.spotlight" ? HELD_COPY?.new_listings ?? null : String(l.field).startsWith("market.") ? EXPECT_MARKET[who.listing]?.[l.field] ?? "" : D.resolveField(l.field, brand, listing)
     if (v === "") return
     out.fieldsExpected.push({ page: pi, field: l.field, value: `${l.prefix ?? ""}${v ?? "<UNRESOLVED>"}` })
   }))
@@ -753,17 +756,22 @@ async function sectionNewsletter() {
   const got = built ? panelsOf(built) : []
   check(`SECTIONS FROM THE MODEL — the newsletter's panels are the platform's newsletter sections (lib/kernel/newsletter/section-types.ts ALL_SECTION_TYPES, ${want.length} without "custom"), every one, in the model's default order`,
     want.length >= 5 && JSON.stringify(got) === JSON.stringify(want), { want, got })
-  // DERIVED: add a section to the model, rebuild — it appears with its own label and description; remove it — it is gone.
+  // DERIVED: add a section to the model, rebuild — it appears with its own label, in its order; remove it — it is gone. Round Z (lane
+  // ZT2, round 2): a section prints its verified module or a HELD card — never the model's description of the slot — so the probe,
+  // which no module fills, prints a held card that names it by its label, and its description does NOT print.
   const PROBE = { key: "y2_probe_section", label: "Probe Corner", description: "A section the proof adds to the model and takes out again.", defaultOrder: 47, aliases: [], personaAware: false }
-  let addedPanels: string[] = [], addedWords = "", afterPanels: string[] = []
+  let addedPanels: string[] = [], addedWords = "", afterPanels: string[] = [], probeHeld = ""
   if (T) {
     ST.ALL_SECTION_TYPES.push(PROBE)
-    try { const b = T.build(); addedPanels = panelsOf(b); addedWords = D.designWords(b) } finally { const i = ST.ALL_SECTION_TYPES.indexOf(PROBE); if (i >= 0) ST.ALL_SECTION_TYPES.splice(i, 1) }
+    try { const b = T.build(); addedPanels = panelsOf(b); addedWords = D.designWords(b); probeHeld = b.pages.flatMap((p: any) => p.layers).filter((l: any) => l.kind === "text" && l.name === `Held line: ${PROBE.label}`).map((l: any) => String(l.text)).join(" ") } finally { const i = ST.ALL_SECTION_TYPES.indexOf(PROBE); if (i >= 0) ST.ALL_SECTION_TYPES.splice(i, 1) }
     afterPanels = panelsOf(T.build())
   }
   const at = addedPanels.indexOf("Probe Corner")
-  check("DERIVED, NOT A HAND LIST — a section added to the model appears in the newsletter with its own label and description, in its default order; taken out, it is gone",
-    !got.includes("Probe Corner") && at >= 0 && addedWords.includes(PROBE.description) && addedPanels[at - 1] === labelOf(model.filter((d: any) => d.defaultOrder < 47).pop()) && !afterPanels.includes("Probe Corner"), { at, addedPanels })
+  check("DERIVED, NOT A HAND LIST — a section added to the model appears in the newsletter with its own label, in its default order, as a held card that names it (no module fills it); taken out, it is gone",
+    !got.includes("Probe Corner") && at >= 0 && probeHeld.toLowerCase().includes(PROBE.label.toLowerCase()) && addedPanels[at - 1] === labelOf(model.filter((d: any) => d.defaultOrder < 47).pop()) && !afterPanels.includes("Probe Corner"), { at, addedPanels, probeHeld })
+  check("NO SLOT DESCRIPTION — the probe's own description of its slot (the words that asked for content) is NOT printed; neither is any section's",
+    at >= 0 && !addedWords.includes(PROBE.description) && model.every((d: any) => !addedWords.includes(String(d.description))), model.filter((d: any) => addedWords.includes(String(d.description))).map((d: any) => d.key))
+  check("POSITIVE CONTROL: the description finder reads the probe's description in a specimen of the letter's words", `${addedWords} ${PROBE.description}`.includes(PROBE.description))
   check("THE ISSUE LINE IS A BOUND FIELD — no template text names a month or a year; the masthead and the running head bind the issue record",
     !!built && !/month and year/i.test(D.designWords(built)) && built.pages.every((p: any) => p.layers.some((l: any) => l.kind === "field" && l.field === "issue.label")))
 
