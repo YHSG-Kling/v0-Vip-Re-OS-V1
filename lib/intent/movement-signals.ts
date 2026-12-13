@@ -1177,6 +1177,7 @@ const PLAY_LANDED_OUTCOMES: ReadonlySet<string> = new Set(["engaged", "appointme
  * WAVE 159 (ZD2, RA03 learning): THIS person's measured outcomes of the plays earlier rows recommended — the movement ledger's own
  * closed rows (movement_signals.outcome; the play is the row's moment.recommended.play), tenant- and contact-pinned. A refused read
  * returns the error, never an empty history (an empty history would read as "nothing measured" and look checked).
+ * @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives readMeasuredPlayHistory directly on fixture inputs; its production caller is in this file.
  */
 export async function readMeasuredPlayHistory(svc: Svc, brokerageId: string, contactId: string): Promise<{ ok: true; history: MeasuredPlayHistory; closed: number } | { ok: false; error: string }> {
   const { data, error } = await svc.from("movement_signals").select("id, outcome, moment").eq("brokerage_id", brokerageId).eq("contact_id", contactId).not("outcome", "is", null).limit(200)

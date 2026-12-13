@@ -463,13 +463,13 @@ const unreachable = (h: MeasuredChannelHistory | null | undefined, family: strin
 const CHANNEL_WORDS: Readonly<Record<string, string>> = Object.freeze({ email: "email", sms: "text message", voice: "telephone", mail: "mail" })
 
 /** One meaning of "the same channel" for a person: the arbiter's channel for person-facing pieces; every mail piece is mail. */
-export function bundleChannelFamily(channel: string): string {
+function bundleChannelFamily(channel: string): string {
   if (channel.startsWith("direct_mail")) return "mail"
   return PERSON_FACING_ARBITER_CHANNEL[channel] ?? channel
 }
 const familyWords = (c: string) => CHANNEL_WORDS[bundleChannelFamily(c)] ?? bundleChannelFamily(c).replace(/_/g, " ")
 
-/** PURE. Choose the next piece after `origin` from what just happened to it; every passed-over piece carries its why. */
+/** PURE. Choose the next piece after `origin` from what just happened to it; every passed-over piece carries its why. @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives chooseNextBundleItem directly on fixture inputs; its production caller is in this file. */
 export function chooseNextBundleItem(items: BundleItem[], origin: { itemId: string; orderIndex: number }, after?: FollowOnAfter | null, measured?: MeasuredChannelHistory | null): { next: BundleItem | null; choice: FollowOnChoice } {
   const later = items.filter((i) => i.order_index > origin.orderIndex && i.id !== origin.itemId).slice().sort((a, b) => a.order_index - b.order_index)
   const ref = (i: BundleItem) => ({ item_id: i.id, channel: i.channel, order_index: i.order_index })

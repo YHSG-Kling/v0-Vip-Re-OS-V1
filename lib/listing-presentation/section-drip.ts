@@ -92,6 +92,7 @@ export interface SellerChapterOrder {
  *     price → the market, condition → getting ready).
  * Ties keep deck order; with nothing to go on the order is the deck's, and `why` says so. A buyer consultation never comes here
  * (BUYER_SECTION_SEQUENCE is its own).
+ * @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives sellerChapterOrder directly on fixture inputs; its production caller is in this file.
  */
 export function sellerChapterOrder(ctx: SellerOrderContext): SellerChapterOrder {
   const base = new Map(SECTION_SEQUENCE.map((s, i) => [s.key, i * 10]))
@@ -144,7 +145,7 @@ export function sellerChapterOrder(ctx: SellerOrderContext): SellerChapterOrder 
 }
 
 /** PURE — the property record's year built from a deck's title slide (content.propertyFacts), or null. */
-export function deckYearBuilt(slideDeck: unknown): number | null {
+function deckYearBuilt(slideDeck: unknown): number | null {
   const cover = Array.isArray(slideDeck) ? (slideDeck as Array<Record<string, any>>).find((s) => s?.layout === "title" && s?.content?.propertyFacts) : null
   const y = Number(cover?.content?.propertyFacts?.yearBuilt)
   return Number.isInteger(y) && y > 1700 ? y : null
@@ -1272,6 +1273,7 @@ export interface ComposedSectionEmail { subject: string; previewText: string; ht
  * THIS seller's figures, however written (digits, magnitude words, words, ranges, hedges: findSellerPrivateFigures). A hit returns the
  * hold reason — which figure and where, never the amount — and the caller sends nothing; null = clean. sendSectionEmail below is its
  * product caller; the proof drives it over the real composer's output (composeSectionEmail).
+ * @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives touchPrivateFigureHold directly on fixture inputs; its production caller is in this file.
  */
 export function touchPrivateFigureHold(
   touch: { email: Pick<ComposedSectionEmail, "subject" | "text" | "html">; transcript: string | null; screen: readonly string[] | null },

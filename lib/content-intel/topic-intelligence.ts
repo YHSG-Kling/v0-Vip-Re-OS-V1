@@ -506,7 +506,7 @@ function fitRouteToAudience(d: TopicRouteDecision, a: TopicAudienceContext): Top
   return { route: top, alternates: ranked.slice(1), executor: TOPIC_ROUTE_EXECUTORS[top], why, destination: TOPIC_ROUTE_DESTINATIONS[top] }
 }
 
-/** Read THIS tenant's audience response (its own uses, its own topics' measured scores, its active accounts). Every refusal is said. */
+/** Read THIS tenant's audience response (its own uses, its own topics' measured scores, its active accounts). Every refusal is said. @proofSeam scripts/wave159-zd1-guard.ts (wave 159 round Z) drives measureTopicAudience directly on fixture inputs; its production caller is in this file. */
 export async function measureTopicAudience(db: Db, brokerageId: string, opts: { now?: Date; windowDays?: number } = {}): Promise<{ context: TopicAudienceContext | null; blindSpot: string | null }> {
   const now = opts.now ?? new Date()
   const days = opts.windowDays ?? 90

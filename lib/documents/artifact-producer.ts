@@ -696,7 +696,7 @@ const isDoorLink = (u: string | null): boolean => {
 }
 
 /** PURE — the four channel variants of one artifact, each with its permission, its link, its legal lines and its reason. */
-export function planArtifactChannelVariants(rec: ArtifactRecord, ctx: ArtifactVariantContext): ArtifactChannelVariant[] {
+function planArtifactChannelVariants(rec: ArtifactRecord, ctx: ArtifactVariantContext): ArtifactChannelVariant[] {
   const st = artifactStateOf(rec)
   const released = (st.state === "approved" || st.state === "delivered") && !st.superseded
   const layout = { sha256: rec.sha256, version: rec.version, pageCount: rec.page_count, pageSize: rec.page_size?.name ?? "" }

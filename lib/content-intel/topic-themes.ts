@@ -1058,6 +1058,7 @@ export interface TrendSignal {
  *  observation inside the window. */
 export const TREND_SIGNAL_POLICY = Object.freeze({ minSample: MIN_DISTINCT_ASKERS, minIndependentSources: 2, minGrowth: 1.5 })
 
+/** @proofSeam scripts/wave159-zd1-guard.ts (wave 159 round Z) drives assessTrendSignal directly on fixture inputs; its production caller is in this file. */
 export function assessTrendSignal(i: TrendSignalInput): TrendSignal {
   const current = Math.max(0, Math.floor(Number(i.current) || 0)), prior = Math.max(0, Math.floor(Number(i.prior) || 0))
   const communities = Math.max(0, Math.floor(Number(i.communities) || 0))

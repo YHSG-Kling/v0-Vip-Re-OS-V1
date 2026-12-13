@@ -325,7 +325,7 @@ export interface TopicUseDecision { allowed: boolean; purpose: TopicUsePurpose; 
 
 /** The rights a stored row carries: the intake stamp, else the creative brief, else the first observation — never upgraded. A theme
  *  counted from Reddit threads carries the threads' class (public, reworded) whatever its stamp says. */
-export function topicRightsOf(row: TopicUseRow): TopicRights {
+function topicRightsOf(row: TopicUseRow): TopicRights {
   const rd = row.raw_data ?? {}
   const known = (v: unknown): v is TopicRights => typeof v === "string" && Object.prototype.hasOwnProperty.call(TOPIC_RIGHTS_PURPOSES, v)
   if (String(rd.topic_evidence?.theme_key ?? "").startsWith("reddit_trend:")) return "public_read_reworded"

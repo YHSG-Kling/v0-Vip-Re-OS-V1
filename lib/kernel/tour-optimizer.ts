@@ -421,6 +421,7 @@ export interface BuyerNextStepPlan {
 /**
  * PURE — plan the buyer's next step from the recap and what the door read. `scan` is the buyer-search fair-housing scanner
  * (lib/buyer-search/fair-housing.ts scanFairHousing) — required, so an unscanned word can never travel by default.
+ * @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives planBuyerNextStep directly on fixture inputs; its production caller is in this file.
  */
 export function planBuyerNextStep(
   stops: readonly RecapStopRating[],
@@ -689,6 +690,7 @@ export interface PushRecapResult {
  * The facts the next-step plan rests on, read tenant-pinned (wave 159, ZD2 — RA10). Every refusal is READ: an unreadable contact
  * returns `{ ok: false }` (no plan, no hand-off — nobody checked ≠ checked and fine); an unreadable consent record answers every
  * channel "not allowed" with its reason; an unreadable agent, vendor or deal row is treated as absent and said in `notes`.
+ * @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives readBuyerJourneyFacts directly on fixture inputs; its production caller is in this file.
  */
 export async function readBuyerJourneyFacts(
   supabase: Svc,
@@ -744,7 +746,7 @@ export async function readBuyerJourneyFacts(
  * PURE (wave 159, ZD2 — P16): the recap's LAST LINE, written from the planned step — what the buyer reads as their next step.
  * Buyer-facing words only: no manager names, no lead-desk talk, no lender pushed (the lender line is a QUESTION), no figure.
  */
-export function buyerFacingNextStep(plan: Pick<BuyerNextStepPlan, "stage" | "homes">): string {
+function buyerFacingNextStep(plan: Pick<BuyerNextStepPlan, "stage" | "homes">): string {
   const one = plan.homes.length === 1 ? plan.homes[0] : null
   switch (plan.stage) {
     case "offer_prep": return one ? `If ${one} is the one, the next step is talking through an offer together — whenever you're ready.` : `If one of the homes you loved is the one, the next step is talking through an offer together — whenever you're ready.`

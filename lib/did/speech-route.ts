@@ -883,6 +883,7 @@ const R_TTS: SpeechReceipt = { action: "voice.tts.synthesize", vendor: "elevenla
 const R_LIVE_SPEAK: SpeechReceipt = { action: "voice.live_agent.speak", vendor: "elevenlabs", what: "the spoken reply's characters, once per turn" }
 const R_SIMLI: SpeechReceipt = { action: "video.simli_session.open", vendor: "simli", what: "the live face session (streaming minutes)" }
 
+/** @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives speechReceiptPlan directly on fixture inputs; its production caller is in this file. */
 export function speechReceiptPlan(path: AvatarSpeechPath, a: { route?: SpeechRoute | null; ownVoice?: boolean; avatar?: boolean; cachedNarration?: boolean } = {}): SpeechReceiptPlan {
   const own = a.ownVoice === true
   if (path === "did_personal_video") {

@@ -434,6 +434,7 @@ export type StaffMeetingAppendix = { low: number | null; mid: number | null; hig
  * from the ONE estimate engine (lib/offers/net-sheet-calc.ts netSheetProvenance). The row's own stored 159C estimate is used when it
  * carries one; otherwise the engine is CALLED for that row's price (as the box kit does). The target option's row speaks for the
  * sheet (all three share the window, the jurisdiction and the rules). Agent / staff surfaces only — printed beside the figures.
+ * @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives netSheetProvenanceFor directly on fixture inputs; its production caller is in this file.
  */
 export async function netSheetProvenanceFor(row: { net_sheet: unknown; state: string | null; built_at: string | null; created_at: string | null; property_data?: unknown }): Promise<{ heading: string; lines: string[] }> {
   const { estimateClosingCosts, netSheetProvenance, netSheetProvenanceLines } = await import("@/lib/offers/net-sheet-calc")
