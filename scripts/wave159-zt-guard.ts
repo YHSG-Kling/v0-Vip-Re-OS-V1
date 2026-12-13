@@ -700,11 +700,11 @@ async function z17() {
     const xs0 = await pdfItems((await piece({})).bytes).then((it) => [1, 2, 3, 4, 5, 6].map((n) => it[(n - 1) < 3 ? 0 : 1]?.find((i) => i.s.trim() === `Panel ${n}`)?.x ?? NaN))
     check("Z17 POSITIVE · the marks move nothing on the sheet: every panel heading prints at the same x with and without them", xs.every((x, i) => Math.abs(x - xs0[i]) < 0.01 && Number.isFinite(x)), { xs, xs0 })
     const noBleed = await pdfLib.PDFDocument.load((await piece({ bleed: false, marks: true })).bytes)
-    check("[control] marks without the bleed are not drawn (a crop mark needs the bleed between it and the art): no marks block, the page is the trim", !hasMarks(noBleed) && noBleed.getPages().every((p: any) => box(p.getMediaBox()).join() === "0,0,792,612"), noBleed.getPages().map((p: any) => box(p.getMediaBox())))
+    check("Z17 NEGATIVE · marks asked for WITHOUT the bleed are NOT drawn (a crop mark needs the bleed between it and the art — it fails closed rather than print into the trim): no marks block, the page is the trim", !hasMarks(noBleed) && noBleed.getPages().every((p: any) => box(p.getMediaBox()).join() === "0,0,792,612"), noBleed.getPages().map((p: any) => box(p.getMediaBox())))
     const flat = await A.renderPrintPiecePdf({ title: "Flat probe", size: "postcard_6x9", layout: "faces", brand, disclaimers: [], createdAt: new Date("2026-12-12T19:00:00Z"), pages: [{ heading: "Face", blocks: [{ kind: "paragraphs", items: ["A short line."] }] }], bleed: true, marks: true }, { font })
     const fd = await pdfLib.PDFDocument.load(flat.bytes)
     const fblk = block(fd, fd.getPages()[0])
-    check("[control] a flat postcard gets its 8 crop strokes and NO fold mark and no tri-fold spec (the creases come from the piece's size)", fblk.length > 0 && strokes(fblk).length === 8 && !/\[3 2\] 0 d/.test(fblk) && !(await pdfItems(flat.bytes)).map(pageText).join(" ").includes("3.625 in"), strokes(fblk).length)
+    check("Z17 NEGATIVE · a flat postcard gets its 8 crop strokes and NO fold mark and no tri-fold spec — a crease is never marked where the piece has none (the creases come from the piece's size)", fblk.length > 0 && strokes(fblk).length === 8 && !/\[3 2\] 0 d/.test(fblk) && !(await pdfItems(flat.bytes)).map(pageText).join(" ").includes("3.625 in"), strokes(fblk).length)
   })
 
   await guarded("Z17 · PNG / PDF agreement", async () => {
