@@ -422,31 +422,92 @@ export interface TrendCampaignBrief {
   guardrails: string[]
 }
 
-export function composeTrendCampaignBrief(row: { id: string; title: string | null; raw_data: Record<string, any> | null; categories?: string[] | null; geo_relevance?: { cities?: string[]; states?: string[] } | null }, route: { route: string; why: string }): TrendCampaignBrief | null {
+/** "a", "a and b", "a, b and c" — a plain-English list. */
+function plainList(xs: readonly string[]): string {
+  return xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`
+}
+/** The trend's recorded evidence for the brief (topic-themes.ts TopicEvidence.recurring), validated — single terms only, never text. */
+function recurringEvidenceOf(rd: Record<string, any>): { terms: string[]; questionThreads: number | null; threads: number | null; communities: string[]; places: string[] } {
+  const r = rd.topic_evidence?.recurring
+  const words = (v: unknown, re: RegExp, max: number) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && re.test(x)).slice(0, max) : [])
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null)
+  return {
+    terms: words(r?.terms, /^[a-z]{4,30}$/, 4),
+    questionThreads: n(r?.question_threads), threads: n(r?.threads),
+    communities: words(r?.communities, /^[A-Za-z0-9_]{2,40}$/, 5), places: words(r?.places, /^[A-Za-z0-9_ .'-]{2,60}$/, 3),
+  }
+}
+/**
+ * The tenant's VOICE and PERSONA as short cues for the brief, read from the sender voice brief the creative step already loads
+ * (lib/kernel/brand-voice.ts renderSenderVoiceBrief: its "Tone: … · Formality: … · Personality: … · Style: …" line and its "Who they
+ * write for" line) — or, for a plain voice note, its first clause. Never the sender's name, signature or writing samples.
+ */
+function voiceCuesOf(voice: string | null | undefined): { cue: string | null; persona: string | null } {
+  const text = String(voice ?? "")
+  const clean = (v: string, max: number) => v.replace(/[^A-Za-z0-9 ,'-]/g, " ").replace(/\s+/g, " ").trim().toLowerCase().slice(0, max)
+  const settings = ["Tone", "Formality", "Personality", "Style"].map((k) => text.match(new RegExp(`(?:^|\\n|· )${k}: ([^·\\n]+)`))?.[1]?.trim() ?? null).filter((x): x is string => !!x)
+  const personaRaw = text.match(/Who they write for \(their stated audience\): ([^\n]+)/)?.[1] ?? null
+  const persona = personaRaw ? clean(personaRaw, 80) || null : null
+  if (settings.length) return { cue: clean(settings.join(", "), 60) || null, persona }
+  if (/SENDER VOICE BRIEF/.test(text)) return { cue: null, persona }
+  const first = clean(text.split(/[.;\n]/)[0] ?? "", 60)
+  return { cue: first.length >= 3 ? first : null, persona }
+}
+
+/**
+ * ZD1 (Phase 2 — the brief from EVIDENCE, not a template). What a trend TEACHES and its ORIGINAL ANGLE are derived from the trend's own
+ * record: the subject TERMS its reworded questions keep returning to (topic-themes.ts redditTrendThemes, single words counted in ≥ 2
+ * questions — never a phrase), how many of its observations were questions (answer them in turn) or not (explain what changed), the
+ * communities it was seen in that are the tenant's own territory, whether the tenant's own visitors and clients asked it too
+ * (corroboration), and — at the creative step — the sender's voice. Deterministic: the same evidence gives the same brief, and two
+ * trends with different evidence give materially different briefs. No source wording is carried: the brief holds single terms, counts
+ * and place names, and the stored rows hold no thread text.
+ */
+export function composeTrendCampaignBrief(row: { id: string; title: string | null; raw_data: Record<string, any> | null; categories?: string[] | null; geo_relevance?: { cities?: string[]; states?: string[] } | null }, route: { route: string; why: string }, tenant: { voice?: string | null } = {}): TrendCampaignBrief | null {
   if (!Object.prototype.hasOwnProperty.call(CAMPAIGN_ARTIFACTS, route.route)) return null
   const r = route.route as CampaignRoute
   const rd = row.raw_data ?? {}
   const sig = rd.trend_signal && rd.trend_signal.claims_trend === true ? rd.trend_signal : null
   const question = typeof rd.creative_brief?.consumer_question === "string" && rd.creative_brief.consumer_question.trim() ? rd.creative_brief.consumer_question.trim() : null
-  const place = row.geo_relevance?.cities?.[0] ?? row.geo_relevance?.states?.[0] ?? null
+  const ev = recurringEvidenceOf(rd)
+  const place = row.geo_relevance?.cities?.[0] ?? row.geo_relevance?.states?.[0] ?? ev.places[0] ?? null
   const subject = String(question ?? row.title ?? "this question").replace(/^Rising on Reddit:\s*/i, "").slice(0, 200)
-  const proof = typeof rd.creative_brief?.proof_needed === "string" && rd.creative_brief.proof_needed.trim() ? rd.creative_brief.proof_needed.trim() : "verified local facts with their source and date"
   const art = CAMPAIGN_ARTIFACTS[r]
   const competitor = sig?.audience_relevance === "competitor_intelligence"
+  const bare = subject.replace(/ in the conversation.*$/i, "")
+  // The evidence, in plain words.
+  const qShare = typeof sig?.question_frequency === "number" ? sig.question_frequency : ev.threads ? (ev.questionThreads ?? 0) / ev.threads : null
+  const asking = qShare !== null && qShare >= 0.5
+  const ownClients = Array.isArray(sig?.corroboration?.sources) && sig.corroboration.sources.some((x: unknown) => /your own visitors and clients/i.test(String(x)))
+  const termsLine = ev.terms.length ? `the questions keep returning to ${plainList(ev.terms)}` : null
+  const questionLine = ev.threads ? `${ev.questionThreads ?? 0} of the ${ev.threads} observations this week were questions` : null
+  const whereLine = ev.places.length ? `seen in your own territory (${plainList(ev.places)})` : ev.communities.length ? `seen in ${ev.communities.length} communit${ev.communities.length === 1 ? "y" : "ies"} outside your territory` : null
+  const evidenceLines = [termsLine, questionLine, whereLine, ownClients ? "your own visitors and clients asked it too" : null].filter((x): x is string => !!x)
+  const cues = voiceCuesOf(tenant.voice)
+  const voicePart = cues.cue ? `in your voice (${cues.cue})` : "in your own voice"
+  const local = place ? `with the ${place} specifics only you can document (your own sales, your local rules and costs)` : "with facts from your own market"
+  const shape = ev.terms.length
+    ? (asking ? `${ev.terms.length} short answers, one each for ${plainList(ev.terms)}` : `an explainer on what changed, covering ${plainList(ev.terms)}`)
+    : (asking ? "one plain answer to the question people keep asking" : "a plain explainer on what changed")
+  const opener = ownClients ? "Open with the question your own clients asked. " : ""
+  const proofDefault = ev.terms.length ? `verified ${place ? `${place} ` : "local "}facts on ${plainList(ev.terms)}, each with its source and date` : "verified local facts with their source and date"
+  const proof = typeof rd.creative_brief?.proof_needed === "string" && rd.creative_brief.proof_needed.trim() ? rd.creative_brief.proof_needed.trim() : proofDefault
   return {
     version: 1, topic_id: row.id,
     objective: {
       stage: competitor ? "awareness" : "consideration",
-      goal: `Help people ${place ? `around ${place} ` : ""}understand ${subject.replace(/ in the conversation.*$/i, "")} — judged by ${art.metric} over ${art.windowDays} days against ${art.baseline}.`,
+      goal: `Help people ${place ? `around ${place} ` : ""}understand ${bare} — judged by ${art.metric} over ${art.windowDays} days against ${art.baseline}.`,
       not: "Not lead generation: nobody is contacted, scored or filed as a lead because they took part in the conversation.",
     },
     audience: competitor
-      ? `People ${place ? `around ${place} ` : ""}weighing how to sell who are asking about ${subject.replace(/ in the conversation.*$/i, "")}`
-      : `People ${place ? `in and around ${place} ` : "in your market "}who are asking about ${subject}`,
-    teaches: sig ? `People ${place ? `around ${place} ` : ""}are asking about ${subject} more than before (${sig.velocity?.basis ?? "counts on record"}) — the questions show what they need explained, not what to copy.` : `People keep asking about ${subject} — the question shows what they need explained.`,
+      ? `People ${place ? `around ${place} ` : ""}weighing how to sell who are asking about ${bare}`
+      : `People ${place ? `in and around ${place} ` : "in your market "}who are asking about ${subject}${asking ? " — mostly people still deciding, asking before they act" : ""}${cues.persona ? `; written for the people you write for (${cues.persona})` : ""}`,
+    teaches: sig
+      ? `People ${place ? `around ${place} ` : ""}are asking about ${subject} more than before (${sig.velocity?.basis ?? "counts on record"})${evidenceLines.length ? `: ${evidenceLines.join("; ")}` : ""} — that is what they need explained, not what to copy.`
+      : `People keep asking about ${subject}${evidenceLines.length ? `: ${evidenceLines.join("; ")}` : ""} — the question shows what they need explained.`,
     original_angle: competitor
-      ? `Answer, in your own words, the questions people raise about ${subject.replace(/ in the conversation.*$/i, "")} — compare only what you can document; never disparage, misstate or mock any company.`
-      : `A wholly original, ${place ? `${place}-specific ` : ""}answer to "${subject}" in your own voice and branding — your facts, your examples, your design; no source wording, no source artwork.`,
+      ? `Answer, ${voicePart}, the questions people raise about ${bare}${ev.terms.length ? ` (${plainList(ev.terms)})` : ""} — compare only what you can document; never disparage, misstate or mock any company.`
+      : `${opener}A wholly original, ${place ? `${place}-specific ` : ""}piece on "${bare}": ${shape}, ${local}, ${voicePart} — your facts, your examples, your design; no source wording, no source artwork.`,
     proof_needed: proof,
     artifact: { route: r, family: art.family },
     trigger: { kind: sig ? "actionable_trend" : "topic_route", tier: sig ? String(sig.tier) : null, sample: sig ? Number(sig.velocity?.current ?? 0) : null, independent_sources: sig ? Number(sig.corroboration?.independent_sources ?? 0) : null, evidence_label: sig ? String(sig.engagement?.label ?? "none") : String(rd.evidence?.kind ?? rd.popularity_evidence_type ?? "unknown"), why: String(route.why ?? "").slice(0, 400) },
@@ -872,25 +933,29 @@ export async function intakeTopicIdeas(db: Db, args: { brokerageId: string | nul
       }
       const score = columnScore(ev)
       const brief = creativeBrief(p)
+      const insertedRawData: Record<string, any> = {
+        ...p.extra, dedup_key: p.dedupKey, provenance: [entry], independent_observations: 1, evidence: ev, popularity_evidence_type: ev.kind,
+        intake: { version: 1, source_kind: p.idea.sourceKind, rights: p.idea.rights, first_observed_at: p.observedAt, last_observed_at: p.observedAt, refurbish_trigger_kind: refurbishTriggerKindForTopicSource(p.idea.sourceKind), freshness: freshnessOf(p, now.toISOString(), 1, null, ev.kind) },
+        creative_brief: brief,
+        pool_card: topicPoolCard(p, brief, [entry], ev, null, p.idea.categories ?? []),
+        ...(trendSignalOf(p) ? { trend_signal: trendSignalOf(p) } : {}),
+      }
       const { data: ins, error: insErr } = await db.from("content_topic_bank").insert({
         source_id: sourceId, brokerage_id: brokerageId, topic_title: p.idea.title,
         value_angle: p.idea.angle ? String(p.idea.angle).slice(0, 600) : null, source_url: p.idea.sourceUrl ?? null,
         categories: [...new Set(p.idea.categories ?? [])], topic_posted_at: iso(p.idea.publishedAt), scraped_at: now.toISOString(),
         expires_at: p.expiresAt, status: "fresh", geo_relevance: geoRelevanceOf(p.idea.geo),
         ...(score !== undefined ? { engagement_score: score } : {}),
-        raw_data: {
-          ...p.extra, dedup_key: p.dedupKey, provenance: [entry], independent_observations: 1, evidence: ev, popularity_evidence_type: ev.kind,
-          intake: { version: 1, source_kind: p.idea.sourceKind, rights: p.idea.rights, first_observed_at: p.observedAt, last_observed_at: p.observedAt, refurbish_trigger_kind: refurbishTriggerKindForTopicSource(p.idea.sourceKind), freshness: freshnessOf(p, now.toISOString(), 1, null, ev.kind) },
-          creative_brief: brief,
-          pool_card: topicPoolCard(p, brief, [entry], ev, null, p.idea.categories ?? []),
-          ...(trendSignalOf(p) ? { trend_signal: trendSignalOf(p) } : {}),
-        },
+        raw_data: insertedRawData,
       }).select("id")
       const row = ((ins ?? []) as Array<{ id: string }>)[0]
       if (insErr || !row) { out.errors.push(`insert refused (${p.dedupKey}): ${insErr?.message ?? "no row returned"}`); continue }
       out.inserted++
       out.rows.push({ dedupKey: p.dedupKey, id: String(row.id), isNew: true })
-      byKey.set(p.dedupKey, { id: String(row.id), status: "fresh", categories: p.idea.categories ?? [], raw_data: { dedup_key: p.dedupKey, provenance: [entry] }, expires_at: p.expiresAt })
+      // WAVE 159 ROUND Z (ZD1) — the row JUST WRITTEN, whole. This held only { dedup_key, provenance } before, so a second idea with the
+      // same key in the SAME call merged onto that skeleton and its update REPLACED raw_data without intake.rights / source_kind /
+      // first_observed_at — a filed topic silently lost its rights. Found when two first-party channels filed one category together.
+      byKey.set(p.dedupKey, { id: String(row.id), status: "fresh", categories: [...new Set(p.idea.categories ?? [])], raw_data: insertedRawData, expires_at: p.expiresAt })
     }
     out.ok = out.errors.length === 0
     return out

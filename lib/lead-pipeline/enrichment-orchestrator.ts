@@ -259,6 +259,8 @@ export async function processEnrichmentQueue(
     return result
   }
   if (!entries || entries.length === 0) return result
+  // WAVE 159 round Z (ZD1, P20): THIS brokerage's measured contact-provider yield, read at most once per drain (Step 5).
+  let contactYieldMemo: Promise<import('@/lib/ai-isa/property-lookup-rail').ContactYieldReading> | null = null
 
   for (const entry of entries as QueueEntry[]) {
     result.processed++
@@ -616,18 +618,43 @@ export async function processEnrichmentQueue(
       // the persona builder without demographics for every address-bearing lead. REVERSED in lane
       // 83A (owner verbatim, wave 83: "we need the richer demographics for raw leads and leads,
       // etc") — see DEMOGRAPHICS_AFTER_CONTACT_MATCH at Step 5b below.
-      const { resolveBatchDataAccess, resolveContactProviderRoute, runVersiumContactLeg, licensedContactRoute } = await import('@/lib/ai-isa/property-lookup-rail')
+      // DEDUP FIRST (wave 159 round Z, ZD1 — moved above the route so the measured-yield read below is never made for a
+      // record that buys nothing). Wave 93 (lane 93D2 — found live): a CONTACT that already carries an email buys no
+      // contact point — no Versium phone append, no BatchData skip/reverse trace. The walk saw an
+      // email-only buyer queued for a phone lookup. Same rule the queue writer records
+      // (contactPointsToBuy). Leads keep their own route (93B2: Versium asks a lead for email only).
+      // PeopleData demographics below are not contact points and are unaffected.
+      // THE MISSING-FIELD FILTER on the live owner_contact ladder (wave 150, lane 150Z — lane 150HIAB Still open 1; the
+      // rule lib/providers/provider-scorecard.ts planProviderWaterfall states: "nothing is missing — no provider is asked").
+      // A LEAD needs only an email (email + direct mail, never SMS/voice — 93B2), so a lead that already holds one buys
+      // no contact point either: before this, every lead was traced (BatchData / PeopleData phones it never uses).
+      const leadMissingEmail = !String(entity.email ?? '').trim()
+      const contactPointLegs = entityType === 'lead' ? leadMissingEmail : contactPointsToBuy({ email: entity.email, phone: entity.phone }).length > 0
+      if (!contactPointLegs) console.info('[enrichment-orchestrator] contact already has an email — no contact-point purchase')
+      const { resolveBatchDataAccess, resolveContactProviderRoute, runVersiumContactLeg, licensedContactRoute, measureContactProviderYield, rankContactRouteByMeasuredYield } = await import('@/lib/ai-isa/property-lookup-rail')
       const propertyStreet = (entity.address as string | null) ?? (entity.mailing_address as string | null) ?? null
       const entityCity = (entity.city as string | null) ?? (entity.mailing_city as string | null) ?? null
       const entityState = (entity.state as string | null) ?? (entity.mailing_state as string | null) ?? null
       const entityZip = (entity.zip_code as string | null) ?? (entity.mailing_zip as string | null) ?? null
-      const route = licensedContactRoute(resolveContactProviderRoute({ // wave 156 (156G): the platform-paid route walks LICENSED providers only (dormant survivors are never a failover target)
+      const licensedRoute = licensedContactRoute(resolveContactProviderRoute({ // wave 156 (156G): the platform-paid route walks LICENSED providers only (dormant survivors are never a failover target)
         hasName: !!(entity.first_name || entity.last_name),
         hasPropertyAddress: !!propertyStreet,
         hasEmailOrPhone: !!(entity.email || entity.phone),
         hasProfileUrl: false,
         hasLocation: !!((entityCity && entityState) || entityZip),
       }))
+      // WAVE 159 round Z (ZD1, PUNCHLIST P20 — the lead half): the SAME licensed route, its Versium / BatchData overlap ordered
+      // by THIS brokerage's measured yield — cost per verified field, then per converted Contact, from its own provider-cost
+      // ledger (vendor_usage_tracking) and the leads that ledger names (property-lookup-rail.ts rankContactRouteByMeasuredYield).
+      // Read once per drain, only when a contact point is being bought and both overlapping providers are licensed on the route;
+      // below the sample floor or on a refused read the documented price order stands, and the reason says which.
+      const routeByYield = rankContactRouteByMeasuredYield(
+        licensedRoute,
+        contactPointLegs && licensedRoute.providers.includes('versium') && licensedRoute.providers.includes('batchdata')
+          ? await (contactYieldMemo = contactYieldMemo ?? measureContactProviderYield(supabase, brokerageId))
+          : null,
+      )
+      const route = routeByYield.route
       console.info('[enrichment-orchestrator] owner-contact route:', route.providers.join(' → ') || 'none', '—', route.reason)
 
       // The CONTACT-POINTS answer, whichever provider gave it (the name is historical — BatchData was
@@ -645,18 +672,6 @@ export async function processEnrichmentQueue(
       // Wave 96 (lane 96B): provenance per field the Versium leg returned (source, retrievedAt,
       // matchConfidence) — written into enrichment_profile.field_provenance beside the values.
       let versiumFieldProvenance: Record<string, unknown> = {}
-      // Wave 93 (lane 93D2 — found live): a CONTACT that already carries an email buys no
-      // contact point — no Versium phone append, no BatchData skip/reverse trace. The walk saw an
-      // email-only buyer queued for a phone lookup. Same rule the queue writer records
-      // (contactPointsToBuy). Leads keep their own route (93B2: Versium asks a lead for email only).
-      // PeopleData demographics below are not contact points and are unaffected.
-      // THE MISSING-FIELD FILTER on the live owner_contact ladder (wave 150, lane 150Z — lane 150HIAB Still open 1; the
-      // rule lib/providers/provider-scorecard.ts planProviderWaterfall states: "nothing is missing — no provider is asked").
-      // A LEAD needs only an email (email + direct mail, never SMS/voice — 93B2), so a lead that already holds one buys
-      // no contact point either: before this, every lead was traced (BatchData / PeopleData phones it never uses).
-      const leadMissingEmail = !String(entity.email ?? '').trim()
-      const contactPointLegs = entityType === 'lead' ? leadMissingEmail : contactPointsToBuy({ email: entity.email, phone: entity.phone }).length > 0
-      if (!contactPointLegs) console.info('[enrichment-orchestrator] contact already has an email — no contact-point purchase')
 
       // WAVE 159 (R-06 round 2) — RESERVE BEFORE ANY PAID LEG IS CALLED. Evidence first, money second: the row says
       // "a charge may be made" before the provider is asked, so no throw after this point can leave a charged row reading $0.
@@ -664,7 +679,7 @@ export async function processEnrichmentQueue(
       // thrown into the catch below, which retries on the ladder because nothing was reserved or charged.
       if (route.providers.length > 0) {
         const { error: reserveErr } = await supabase.from('lead_enrichment_queue')
-          .update({ enrichment_cost: ENRICHMENT_CHARGE_RESERVATION_USD, enrichment_results: { charge: 'reserved', reserved_usd: ENRICHMENT_CHARGE_RESERVATION_USD, route: route.providers.join('>') } })
+          .update({ enrichment_cost: ENRICHMENT_CHARGE_RESERVATION_USD, enrichment_results: { charge: 'reserved', reserved_usd: ENRICHMENT_CHARGE_RESERVATION_USD, route: route.providers.join('>'), route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why } })
           .eq('id', entry.id)
         if (reserveErr) throw new Error(`charge reservation refused — no paid call made: ${reserveErr.message}`)
         chargeReserved = true
@@ -771,6 +786,33 @@ export async function processEnrichmentQueue(
             attribution: personAttribution(entityType, entityId),
           })
         }
+      }
+
+      // ── Step 5-post: VERSIUM AS THE FALLBACK (wave 159 round Z, ZD1, P20). Reached only when THIS brokerage's measured yield put
+      // BatchData first (routeByYield above) and BatchData returned nothing — a miss, its monthly cap refused, no key, or a failed
+      // call. The SAME leg and request as Step 5-pre, inside its own budget gate (runVersiumContactLeg → checkVendorBudget); on the
+      // documented order Versium already ran first and this block is never reached.
+      if (contactPointLegs && !batchDataFallback && route.providers[0] !== 'versium' && route.providers.includes('versium')) {
+        const v = await runVersiumContactLeg({ // the same request as Step 5-pre (the leg asks only for what this person is missing)
+          brokerageId, stage: entityType === 'lead' ? 'lead' : 'contact',
+          identity: {
+            firstName: (entity.first_name as string | null) ?? null, lastName: (entity.last_name as string | null) ?? null,
+            email: (entity.email as string | null) ?? null, phone: (entity.phone as string | null) ?? null,
+            address: propertyStreet, city: entityCity, state: entityState, zip: entityZip,
+          },
+          hasEmail: !!entity.email, hasPhone: !!entity.phone,
+          systemSource: 'skip_trace',
+          metadata: { entityType, entityId, queueEntryId: entry.id, route: route.providers.join('>') },
+          attribution: personAttribution(entityType, entityId),
+          // Wave 93 (93B3): the categories this person's profile already carries are not re-bought.
+          existingProfile: (entity.enrichment_profile as Record<string, unknown> | null) ?? null,
+        })
+        batchDataFallbackCost += v.cost
+        await recordChargeOnRow(v.cost, 'versium')
+        versiumDemographics = v.demographicsProfile
+        versiumFieldProvenance = v.fieldProvenance
+        if (v.answered) batchDataFallback = { phones: v.phones, emails: v.emails, via: 'versium' }
+        else if (v.skipped) console.info('[enrichment-orchestrator] versium contact append (fallback) skipped:', v.skipped)
       }
 
       // Step 5b: PeopleData. Two jobs, one call:
@@ -1157,6 +1199,8 @@ export async function processEnrichmentQueue(
               free_osint: free ? freeLaneProfileBlock(free) : null,
               ...(free && free.unavailable.length ? { free_osint_note: describeFreeLane(free) } : {}),
               peopledata: enriched as unknown as Record<string, unknown>,
+              // ZD1 (P20): why the contact providers were asked in this order — measured yield or the documented price.
+              route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why,
             },
             completed_at: new Date().toISOString(),
           })
@@ -1497,6 +1541,8 @@ export async function processEnrichmentQueue(
                 person_enrichment: batchDataFallback.via === 'versium' ? (demographicProfile ? 'versium_demographics' : 'versium_match') : 'batchdata_match',
                 free_osint: free ? freeLaneProfileBlock(free) : null,
                 note: `${batchDataFallback.via === 'versium' ? 'Versium contact append' : `BatchData ${batchDataFallback.via === 'reverse' ? 'REVERSE' : 'V3'} skip trace`} (cheapest adequate provider, route ${route.providers.join('>')}) found a contact point; PeopleData ${askPeopleData ? 'demographics: no match ($0)' : 'not asked'}`,
+                // ZD1 (P20): why the contact providers were asked in this order — measured yield or the documented price.
+                route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why,
               },
               completed_at: new Date().toISOString(),
             })

@@ -131,6 +131,7 @@ function DiscoveryLadderSection() {
                   <td className="px-3 py-2">
                     {DISCOVERY_STATUS_LABELS[r.status]}
                     <span className="block text-xs text-gray-500">{r.statusReason}{next ? ` Instead: ${next.label}.` : ""}</span>
+                    {r.ownerAction && <span className="block text-xs text-gray-700 mt-1">To open it: {r.ownerAction}</span>}
                   </td>
                 </tr>
               )

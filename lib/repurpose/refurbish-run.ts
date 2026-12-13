@@ -444,16 +444,16 @@ export async function executeTopicRefurbishDefault(svc: Svc, a: { brokerageId: s
       rights: kind === "own_asset" ? "tenant_owned" : "idea_only", audience: { label: null }, localFacts: [], ownAssets: [], availableFormats: [],
     })
     if (!built.ok) return hold(`the idea brief refused: ${built.reason}`, { outcome: "refused_brief" })
-    // ZD1: the same campaign brief the starter recorded (deterministic from the stored row) — a trend's ORIGINAL angle steers the writer,
-    // and its readback rides the post so the measured result is read against the plan it was made for.
-    const campaign = composeTrendCampaignBrief({ id: a.topicId, title: t.topic_title, raw_data: rd, categories: t.categories, geo_relevance: t.geo_relevance }, { route: a.route === "both" || a.route === "omnipresence" ? "omnipresence" : "refurbish", why: "" })
-    const trendAngle = rd.trend_signal?.claims_trend === true && campaign ? campaign.original_angle : null
-    const brief = { ...built.brief, consumerQuestion: question || built.brief.consumerQuestion, whyFormatMayHelp: trendAngle ? trendAngle.slice(0, 300) : t.value_angle ? String(t.value_angle).slice(0, 300) : built.brief.whyFormatMayHelp }
     const voice = await (d.voice ?? ((s, b, u) => loadRefurbishVoiceFor(s, b, u, null)))(svc, a.brokerageId, sender.userId)
-    // ZD1 (P13): a variant of a refresh that WON goes to a DIFFERENT channel than the refresh did (the measured strategy adjustment).
-    const avoid = typeof rd.refresh_strategy?.avoid_platform === "string" ? rd.refresh_strategy.avoid_platform : null
-    const masterPlatform = textPlatforms.find((p) => p !== avoid) ?? textPlatforms[0]
-    const fmt = TEXT_FORMAT_BY_PLATFORM[masterPlatform]
+    // ZD1: the same campaign brief the starter recorded (deterministic from the stored row's evidence), refined with the SENDER's voice —
+    // a trend's ORIGINAL angle steers the writer, and its readback rides the post so the result is read against the plan it was made for.
+    const campaign = composeTrendCampaignBrief({ id: a.topicId, title: t.topic_title, raw_data: rd, categories: t.categories, geo_relevance: t.geo_relevance }, { route: a.route === "both" || a.route === "omnipresence" ? "omnipresence" : "refurbish", why: "" }, { voice: voice.voiceBriefText })
+    const trendAngle = rd.trend_signal?.claims_trend === true && campaign ? campaign.original_angle : null
+    // ZD1 (P13, phase 2): a WON refresh's variant changes the ONE variable its measured result chose — a new hook or format (same channel) or another channel (the measured stronger one, else any other).
+    const rs = rd.refresh_strategy && typeof rd.refresh_strategy === "object" ? (rd.refresh_strategy as Record<string, any>) : null, hookNote = rs?.adjust === "hook" ? " Keep this angle, but open with a NEW hook: the last opening trailed the original." : ""
+    const brief = { ...built.brief, consumerQuestion: question || built.brief.consumerQuestion, whyFormatMayHelp: `${trendAngle ? trendAngle.slice(0, 300) : t.value_angle ? String(t.value_angle).slice(0, 300) : built.brief.whyFormatMayHelp}${hookNote}` }
+    const avoid = typeof rs?.avoid_platform === "string" ? rs.avoid_platform : null, prefer = typeof rs?.prefer_platform === "string" && textPlatforms.includes(rs.prefer_platform) ? rs.prefer_platform : null, masterPlatform = prefer ?? textPlatforms.find((p) => p !== avoid) ?? textPlatforms[0]
+    const fmt = rs?.adjust === "format" && typeof rs.format_shape === "string" && rs.format_shape ? { ...TEXT_FORMAT_BY_PLATFORM[masterPlatform], displayName: `${TEXT_FORMAT_BY_PLATFORM[masterPlatform].displayName} written as ${String(rs.format_shape).slice(0, 60)}` } : TEXT_FORMAT_BY_PLATFORM[masterPlatform]
     let modelCalls = 0
     const generate = d.generate ?? prodGenerate
     const draft = await draftRefurbishOutput(
@@ -661,7 +661,7 @@ export interface OwnWinnerResult {
   verdicts: Array<{ postId: string; start: boolean; reason: string }>
   errors: string[]
   /** ZD1 (P13): what each delivered REFRESH's own result decided next. */
-  refreshOutcomes?: Array<{ postId: string; verdict: "refresh_won" | "refresh_lost" | "inconclusive"; strategy: string; measured: string }>
+  refreshOutcomes?: Array<{ postId: string; verdict: "refresh_won" | "refresh_lost" | "inconclusive"; strategy: string; measured: string; adjust?: RefreshAdjustment | null }>
 }
 
 const OWN_WINNER_WINDOW_DAYS = 28
@@ -678,6 +678,44 @@ const OWN_WINNER_WINDOW_DAYS = 28
 // financial return is assumed or recorded. A refresh is still never re-filed as a NEW winner.
 export const REFRESH_OUTCOME_POLICY = Object.freeze({ maxGeneration: 2 })
 const REFRESH_OUTCOME_SOURCE = "own_winner_refresh_outcome"
+
+// ZD1 PHASE 2 (P13 "refresh adjusts more than the channel"): the measured result chooses WHICH ONE variable the next variant changes, so
+// the variant's own result is attributable to that one change. A WON refresh changes exactly one of: the HOOK (it trailed the original it
+// came from — both measured), the CHANNEL (another channel of this tenant measures a higher own baseline for the same kind of post), or the
+// FORMAT (it beat its baseline AND its original, and none of the tenant's other measured channels is higher). A LOST refresh changes the
+// ANGLE (retired — never refreshed again). With nothing measured to choose by, the documented default (another channel) is used and said to
+// be a default, never a finding; an unmeasured refresh claims nothing at all.
+type RefreshAdjustment = "hook" | "format" | "channel" | "angle"
+const REFRESH_FORMAT_SHAPES = ["a short checklist", "a question-and-answer", "a short story from your own work"] as const
+const PLATFORM_WORDS: Readonly<Record<string, string>> = Object.freeze({ facebook: "Facebook", linkedin: "LinkedIn", twitter: "X", google_business: "Google Business Profile" })
+type BaselineRow = { platform: string; post_type: string; posts_measured: number | null; engagement_rate: string | number | null }
+function chooseRefreshAdjustment(i: { rate: number; sourceRate: number | null; platform: string | null; postType: string | null; baselines: readonly BaselineRow[]; previousShape: string | null }): { adjust: Exclude<RefreshAdjustment, "angle">; measured: boolean; preferPlatform: string | null; formatShape: string | null; evidence: string; why: string } {
+  const pct = (x: number) => `${(x * 100).toFixed(1)}%`
+  const word = (pl: string | null) => (pl && PLATFORM_WORDS[pl]) || "this channel"
+  const rateOf = (b: BaselineRow) => { const r = b.engagement_rate === null ? null : Number(b.engagement_rate); return r !== null && Number.isFinite(r) ? r : null }
+  const kind = i.postType ?? "unknown"
+  const here = i.baselines.find((b) => b.platform === i.platform && b.post_type === kind)
+  const hereRate = here ? rateOf(here) : null
+  const others = i.baselines.filter((b) => b.platform !== i.platform && b.post_type === kind && !!TEXT_FORMAT_BY_PLATFORM[b.platform] && (b.posts_measured ?? 0) >= OWN_WINNER_POLICY.minBaselinePosts && rateOf(b) !== null)
+    .sort((x, y) => rateOf(y)! - rateOf(x)!)
+  if (i.sourceRate !== null && i.rate < i.sourceRate) {
+    return { adjust: "hook", measured: true, preferPlatform: i.platform, formatShape: null, evidence: `this refresh ${pct(i.rate)} against the original's ${pct(i.sourceRate)}`,
+      why: "the angle still beats your own baseline, but this opening trailed the original — keep the angle, the channel and the format; write a new opening hook" }
+  }
+  const best = others[0]
+  if (best && hereRate !== null && rateOf(best)! > hereRate) {
+    return { adjust: "channel", measured: true, preferPlatform: best.platform, formatShape: null, evidence: `your own ${word(best.platform)} posts average ${pct(rateOf(best)!)} (${best.posts_measured} posts) against ${pct(hereRate)} on ${word(i.platform)}`,
+      why: `the refresh beat your baseline and ${word(best.platform)} measures higher for you — keep the angle, the hook and the format; take it there` }
+  }
+  if (i.sourceRate !== null && others.length > 0) {
+    const at = REFRESH_FORMAT_SHAPES.indexOf(i.previousShape as (typeof REFRESH_FORMAT_SHAPES)[number])
+    const shape = REFRESH_FORMAT_SHAPES[(at + 1) % REFRESH_FORMAT_SHAPES.length]
+    return { adjust: "format", measured: true, preferPlatform: i.platform, formatShape: shape, evidence: `this refresh ${pct(i.rate)} against the original's ${pct(i.sourceRate)}; none of your other measured channels is higher (${others.map((b) => `${word(b.platform)} ${pct(rateOf(b)!)}`).join(", ")})`,
+      why: `the angle and the opening both held and ${word(i.platform)} is your strongest measured channel — keep the angle and the channel; change only the format (${shape})` }
+  }
+  return { adjust: "channel", measured: false, preferPlatform: null, formatShape: null, evidence: i.sourceRate === null ? "the original's rate is not on record and no other channel of yours is measured" : "no other channel of yours is measured yet",
+    why: "nothing measured says to change the hook or the format — the documented default applies: keep the angle and try another channel (a default, not a finding)" }
+}
 
 export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: string, opts: { now?: Date } = {}, deps: { intake?: typeof intakeTopicIdeas; record?: (svc: Svc, row: Record<string, unknown>) => Promise<{ recorded: boolean; error?: string }> } = {}): Promise<OwnWinnerResult> {
   const now = opts.now ?? new Date()
@@ -765,16 +803,18 @@ export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: strin
         const verdict: "refresh_won" | "refresh_lost" | "inconclusive" = won ? "refresh_won" : lost ? "refresh_lost" : "inconclusive"
         const measuredText = rate === null ? "not measured" : `${(rate * 100).toFixed(1)}% against your own ${ownR.baselineRate === null ? "unknown" : `${(ownR.baselineRate * 100).toFixed(1)}%`} baseline (${ownR.baselineSample ?? "?"} posts, ${ownR.impressions ?? 0} impressions)`
         const capped = won && generation >= REFRESH_OUTCOME_POLICY.maxGeneration
-        const strategy = verdict === "refresh_won"
-          ? (capped ? { action: "hold", why: `generation ${generation} won — the variant cap (${REFRESH_OUTCOME_POLICY.maxGeneration}) is reached; nothing more is made from it` } : { action: "variant", keep_angle: true, avoid_platform: p.platform, generation: generation + 1, why: "the refresh beat your own baseline — keep the angle, try it on a different channel" })
-          : verdict === "refresh_lost" ? { action: "retire_angle", source_post_id: src?.postId ?? null, why: "the refresh fell below your own baseline on a real sample — the angle is retired; its source post is not refreshed again" }
-          : { action: "none", why: "no measured conclusion — no winner and no loser is claimed" }
-        out.refreshOutcomes!.push({ postId: p.id, verdict, strategy: strategy.action, measured: measuredText })
+        const adj = won && !capped ? chooseRefreshAdjustment({ rate: rate!, sourceRate: src?.rate ?? null, platform: p.platform, postType: p.post_type, baselines: (base ?? []) as BaselineRow[], previousShape: typeof p.post_brief?.refresh_strategy?.format_shape === "string" ? p.post_brief.refresh_strategy.format_shape : null }) : null
+        const strategy: Record<string, unknown> & { action: string; why: string; adjust: RefreshAdjustment | null } = verdict === "refresh_won"
+          ? (capped || !adj ? { action: "hold", adjust: null, why: `generation ${generation} won — the variant cap (${REFRESH_OUTCOME_POLICY.maxGeneration}) is reached; nothing more is made from it` }
+            : { action: "variant", adjust: adj.adjust, measured_choice: adj.measured, keep_angle: true, keep_hook: adj.adjust !== "hook", keep_format: adj.adjust !== "format", avoid_platform: adj.adjust === "channel" ? p.platform : null, prefer_platform: adj.preferPlatform, format_shape: adj.formatShape, generation: generation + 1, evidence: adj.evidence, why: adj.why })
+          : verdict === "refresh_lost" ? { action: "retire_angle", adjust: "angle", source_post_id: src?.postId ?? null, why: "the refresh fell below your own baseline on a real sample — the angle is retired; its source post is not refreshed again" }
+          : { action: "none", adjust: null, why: "no measured conclusion — no winner and no loser is claimed, and nothing is adjusted" }
+        out.refreshOutcomes!.push({ postId: p.id, verdict, strategy: strategy.action, measured: measuredText, adjust: strategy.adjust })
         out.verdicts.push({ postId: p.id, start: false, reason: `a refresh of a refresh is never re-filed as a new winner; its own result: ${verdict === "inconclusive" ? "inconclusive" : verdict === "refresh_won" ? "won" : "lost"} (${measuredText}) — ${strategy.why}` })
         if (verdict === "inconclusive") continue
         if (verdict === "refresh_lost" && src?.postId) retired.add(src.postId)
         const rec = await record(svc, { brokerageId, domain: "marketing", decision: verdict === "refresh_won" && !capped ? "send_touch" : "do_nothing", actor: { type: "manager", managerKey: "campaign_orchestrator" }, subject: { type: "social_posts", id: p.id, ref: `content_topic:${String(p.post_brief?.topic_id ?? "")}` }, reasonCode: "NURTURE_TOUCH", reasonDetail: `${verdict}: ${strategy.why}`.slice(0, 500), cycle: `refresh_outcome:${p.id}`, systemSource: REFRESH_OUTCOME_SOURCE, policyKey: "refurbish_trigger",
-          detail: { refresh_outcome: { verdict, refresh_post_id: p.id, source_topic_id: p.post_brief?.topic_id ?? null, source_post_id: src?.postId ?? null, generation, measured: { refresh_rate: rate, baseline_rate: ownR.baselineRate, baseline_sample: ownR.baselineSample, impressions: ownR.impressions, source_rate: src?.rate ?? null }, strategy, attribution: "the refresh post's own social_media_analytics row(s) ÷ this tenant's social_post_baselines_28d — the same definition as its source winner", sharing: "not shared — no other office sees this tenant's results", financial_return: "not assumed" } } }).catch((e: unknown) => ({ recorded: false, error: e instanceof Error ? e.message : String(e) }))
+          detail: { refresh_outcome: { verdict, refresh_post_id: p.id, source_topic_id: p.post_brief?.topic_id ?? null, source_post_id: src?.postId ?? null, generation, measured: { refresh_rate: rate, baseline_rate: ownR.baselineRate, baseline_sample: ownR.baselineSample, impressions: ownR.impressions, source_rate: src?.rate ?? null }, strategy, attribution: "the refresh post's own social_media_analytics row(s) ÷ this tenant's social_post_baselines_28d — the same definition as its source winner; a variant changes ONE variable (strategy.adjust) so its own result is attributable to that change", sharing: "not shared — no other office sees this tenant's results", financial_return: "not assumed" } } }).catch((e: unknown) => ({ recorded: false, error: e instanceof Error ? e.message : String(e) }))
         if (!rec.recorded) { out.errors.push(`refresh outcome NOT recorded for ${p.id}: ${rec.error ?? "refused"}`); continue }
         if (rec.error) continue // already recorded for this refresh — its strategy was applied when it was first measured
         if (verdict === "refresh_won" && !capped) {
@@ -786,7 +826,7 @@ export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: strin
             brief: {
               observation_key: `own_winner_variant:${p.id}`, transport: "own_outcome",
               own_performance: { ...ownR, metric: "engagement_rate", definition: "SUM(engagements) ÷ SUM(impressions), social_media_analytics, last 28 days — the baseline view's own definition", source_post_id: p.id, platform: p.platform, post_type: p.post_type, evidence: "social_media_analytics (this refresh) ÷ social_post_baselines_28d (the tenant's own)" },
-              refresh_strategy: { from: "refresh_won", avoid_platform: p.platform, generation: generation + 1, source_refresh_post_id: p.id },
+              refresh_strategy: { from: "refresh_won", adjust: adj!.adjust, measured_choice: adj!.measured, avoid_platform: adj!.adjust === "channel" ? p.platform : null, prefer_platform: adj!.preferPlatform, format_shape: adj!.formatShape, generation: generation + 1, source_refresh_post_id: p.id, evidence: adj!.evidence },
               brand_owner_user_id: p.user_id, brand_owner_brokerage_id: brokerageId,
             },
           })
