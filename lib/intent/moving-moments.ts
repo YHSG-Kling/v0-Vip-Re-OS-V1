@@ -653,7 +653,8 @@ export function recommendReadinessPlay(moment: MovingMoment, options: readonly R
   // ── the play the context prefers, then down a fixed fall-back ladder through the ELIGIBLE options only
   const near = window === "0_30" || window === "31_90"
   const mid = window === "91_180"
-  const blocked = moment.ability_to_act.level === "blocked" || moment.ability_to_act.level === "partly"
+  // Something actually in the way (a factor partly or fully blocked) — an UNKNOWN factor is not a barrier, it is a question.
+  const blocked = moment.ability_to_act.level === "blocked" || moment.ability_to_act.factors.some((f) => f.state === "blocked" || f.state === "partly")
   const asked = reading.primary?.stage === "stated"
   const prefer: ReadinessPlay = blocked ? "explain" : near ? "invite" : mid ? (side === "buyer" && moment.ability_to_act.level === "able" ? "match" : "explain") : window === "unknown" ? "clarify" : "explain"
   const eligible = (p: ReadinessPlay) => options.find((o) => o.play === p && o.status !== "not_eligible") ?? null
