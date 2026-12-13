@@ -128,6 +128,16 @@ export const INVESTOR_CRITERIA_ASKS: Readonly<Record<InvestorCriterion, string>>
   portfolioSize: "How many investment properties do you own today?",
 })
 
+/**
+ * PURE. The questions for the criteria an investor has not stated, STRATEGY FIRST: the strategy decides how her homes are
+ * ordered (planPersonaRecommendations), so it is the first thing asked. The criteria card and the recommendation plan both
+ * read this, so the portal asks in one order.
+ */
+export function investorCriteriaAsks(missing: readonly InvestorCriterion[]): string[] {
+  const order: InvestorCriterion[] = ["investmentStrategy", "targetCapRate", "portfolioSize"]
+  return order.filter((m) => missing.includes(m)).map((m) => INVESTOR_CRITERIA_ASKS[m])
+}
+
 /** A cap-rate target outside this band is not a target anyone states — it is a typo, and is read as not stated. */
 const CAP_RATE_STATED_MIN = 0
 const CAP_RATE_STATED_MAX = 30
@@ -2384,23 +2394,34 @@ export function getPersonaWidgets(persona: string, customFields?: Record<string,
 }
 
 // ============================================================================
-// PERSONA RECOMMENDATION PLAN (wave 159 round Z, lane ZD3 — punch-list P11)
+// PERSONA RECOMMENDATION PLAN (wave 159 round Z, lane ZD3 — punch-list P11; phase 2 item 4, gate PF)
 // ============================================================================
 // An investor and a first-time buyer looking in the SAME ZIP used to get the same homes in the same order (newest first) and
 // no next step: getRecommendedProperties (app/actions/ai-client-portal.ts) knew only the budget. The persona layouts here
-// already say what each one is shopping for (investor: deal analysis, cap rate; first-time buyer: budget, education), so the
-// order and the next step are decided HERE, beside them — one persona system, no second one.
+// already say what each one is shopping for, so the order and the next step are decided HERE, beside them — one persona
+// system, no second one.
 //
-// FAIR HOUSING: the order reads PROPERTY facts (price, size, HOA dues, year built, time on market) and the client's OWN stated
-// criteria — never a neighbourhood's people, schools or demographics. A figure that is not on file is not estimated: no rent
-// figure exists on a listing, so a cap rate is never computed here, and the plan says so.
+// PHASE 2 (item 4, "ranked by the persona's STATED goals and constraints; ask when unknown; never a default goal"): the
+// phase-1 order still CHOSE a goal for a client who had stated none — an investor with no strategy was ranked as a bargain
+// hunter (lowest price per square foot) and a first-time buyer as a monthly-cost minimiser (lowest HOA dues first). Now:
+//   · the ORDER comes from what the client STATED — the investor's strategy (the one list, INVESTOR_STRATEGY_OPTIONS) picks
+//     the measure; a stated target cap rate and a stated budget / minimum are CONSTRAINTS that partition (meets / cannot
+//     tell / does not); nothing stated → newest first, said plainly, and the question that would order them is asked;
+//   · a CAP RATE is never computed here. It arrives per home as a CapRateFigure the caller built from a provider-sourced
+//     rent (lib/property/rent-estimate.ts — the one place a monthly rent may come from) or as HELD with the reason; a home
+//     with no figure is held as "not looked up". No rent is ever estimated, here or by the caller.
+//
+// FAIR HOUSING: the order reads PROPERTY facts (price, size, HOA dues, year built, time on market, a sourced rent) and the
+// client's OWN stated criteria — never a neighbourhood's people, schools or demographics.
 
-export type PersonaRecommendationLens = "investor_value" | "first_home_fit" | "newest_first"
+export type PersonaRecommendationLens = "investor_income" | "investor_value_add" | "investor_wholesale" | "first_home_fit" | "awaiting_goal" | "newest_first"
 
 export interface PersonaRecommendationListing {
   id: string
   list_price?: number | null
   sqft?: number | null
+  bedrooms?: number | null
+  bathrooms?: number | null
   hoa_dues?: number | null
   year_built?: number | null
   days_on_market?: number | null
@@ -2408,12 +2429,28 @@ export interface PersonaRecommendationListing {
   created_at?: string | null
 }
 
+/** A cap rate for ONE home, as the CALLER sourced it — the planner never computes one. `sourced` only from a provider rent
+ *  (lib/property/rent-estimate.ts capRateFromProviderRent); `held` carries the reason in words. */
+export type CapRateFigure =
+  | { status: "sourced"; percent: number; monthlyRent: number; sampleSize: number; basis: string; label: string }
+  | { status: "held"; reason: string }
+
 export interface PersonaRecommendationPlan {
   lens: PersonaRecommendationLens
+  /** The goal the order serves, in words, as the client stated it. null = none stated (the order serves no goal). */
+  goal: string | null
+  /** True only when something the client STATED shaped the order (a strategy, a budget, a minimum). A newest-first list is
+   *  not personalized and must not be labelled so. */
+  personalized: boolean
   /** One person-facing sentence: how these homes were ordered, and what was NOT estimated. */
   orderedBy: string
-  /** The listings in order, each with the facts that put it there (person-facing, no codes). */
-  ranked: Array<{ id: string; reasons: string[] }>
+  /** The listings in order, each with the facts that put it there (person-facing, no codes) and, for an investor, its cap
+   *  rate as sourced or held (null for any other persona: no cap rate is shown to them). */
+  ranked: Array<{ id: string; reasons: string[]; capRate: CapRateFigure | null }>
+  /** True when the stated goal is measured by a cap rate (rental income): the caller may source rents for the homes shown. */
+  wantsCapRates: boolean
+  /** For an investor: how the cap rates on this list were sourced or why they are held (one sentence). null otherwise. */
+  capRateNote: string | null
   /** ONE next step (one call to action), with why it is the next one. */
   nextStep: { label: string; why: string; href: string | null }
   /** What we would ask, because a criterion that changes the order has not been stated. */
@@ -2422,89 +2459,173 @@ export interface PersonaRecommendationPlan {
 
 /** Days on market at or past which a listing is described as leaving room to negotiate. */
 const NEGOTIATING_ROOM_DAYS = 45
+/** The measure each stated strategy is ranked on — ONE map over the ONE strategy list (CLAUDE.md §6). */
+const STRATEGY_LENS: Readonly<Record<(typeof INVESTOR_STRATEGY_OPTIONS)[number], { lens: PersonaRecommendationLens; aim: string }>> = Object.freeze({
+  "Buy and Hold": { lens: "investor_income", aim: "rental income" },
+  "House Hacking": { lens: "investor_income", aim: "rental income from the part you do not live in" },
+  "Fix and Flip": { lens: "investor_value_add", aim: "buying below value and adding value" },
+  "BRRRR": { lens: "investor_value_add", aim: "buying below value, adding value, then renting and refinancing" },
+  "Wholesale": { lens: "investor_wholesale", aim: "a motivated seller and room between price and value" },
+})
+const NOT_LOOKED_UP = "Cap rate held. No rent was looked up for this home on this list, and none is estimated."
 const usd0 = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`
 const num = (v: unknown): number | null => { const n = Number(v); return v === null || v === undefined || v === "" || !Number.isFinite(n) ? null : n }
 const nullsLast = (a: number | null, b: number | null, dir: 1 | -1) => (a === null && b === null ? 0 : a === null ? 1 : b === null ? -1 : (a - b) * dir)
+const newestFirst = (a: { l: PersonaRecommendationListing }, b: { l: PersonaRecommendationListing }) =>
+  String(b.l.created_at ?? "").localeCompare(String(a.l.created_at ?? "")) || a.l.id.localeCompare(b.l.id)
 
 /**
- * PURE + deterministic. Order a pool of listings for THIS persona and pick its one next step. The persona is resolved through
- * resolvePortalPersonaKey (a stored "investor" / "first_time" and a layout key both resolve); anything that is neither an
- * investor nor a first-time buyer keeps the newest-first order it had.
+ * PURE + deterministic. Order a pool of listings for THIS persona by what the client STATED, and pick its one next step.
+ * The persona is resolved through resolvePortalPersonaKey (a stored "investor" / "first_time" and a layout key both
+ * resolve); anything that is neither an investor nor a first-time buyer keeps the newest-first order it had.
+ *
+ * `budgetMax`, `statedMinBeds` and `statedMinBaths` are passed ONLY when the client stated them (the caller reads the
+ * provenance); an inferred value is not a statement and must not be passed. `capRates` are the caller's sourced or held
+ * figures per listing id — never computed here.
  */
 export function planPersonaRecommendations(input: {
   persona: string | null | undefined
   listings: readonly PersonaRecommendationListing[]
   customFields?: Record<string, unknown> | null
   budgetMax?: number | null
+  statedMinBeds?: number | null
+  statedMinBaths?: number | null
+  capRates?: Readonly<Record<string, CapRateFigure>> | null
   contactId: string
 }): PersonaRecommendationPlan {
   const key = resolvePortalPersonaKey(String(input.persona ?? ""), "buyer")
   const journeyHref = `/portal/${input.contactId}/journey`
+  const searchHref = `/portal/${input.contactId}/search`
   const homeHref = (id: string | undefined) => (id ? `/portal/${input.contactId}/properties/${id}` : null)
   const rows = input.listings.map((l) => {
     const price = num(l.list_price), sqft = num(l.sqft)
-    return { l, price, ppsf: price !== null && sqft !== null && sqft > 0 && price > 0 ? price / sqft : null, hoa: num(l.hoa_dues), built: num(l.year_built), dom: num(l.days_on_market) }
+    return { l, price, ppsf: price !== null && sqft !== null && sqft > 0 && price > 0 ? price / sqft : null, hoa: num(l.hoa_dues), built: num(l.year_built), dom: num(l.days_on_market), beds: num(l.bedrooms), baths: num(l.bathrooms) }
   })
+  type Row = (typeof rows)[number]
   const hoaReason = (hoa: number | null) => (hoa === null ? null : hoa === 0 ? "No HOA dues" : `HOA dues ${usd0(hoa)} a month`)
+  const ppsfReason = (r: Row, lowest: number | null) => r.ppsf !== null ? `${usd0(r.ppsf)} per square foot${lowest !== null && r.ppsf === lowest ? " (the lowest here)" : ""}` : "Price per square foot unknown (size not on file)"
 
   if (key === "investor") {
     const c = getInvestorCriteria(input.customFields as Record<string, any> | null)
-    const valueAdd = c.investmentStrategy === "Fix and Flip" || c.investmentStrategy === "BRRRR"
-    rows.sort((a, b) =>
-      nullsLast(a.ppsf, b.ppsf, 1)
-      || (valueAdd ? nullsLast(a.built, b.built, 1) : nullsLast(a.hoa, b.hoa, 1))
-      || nullsLast(a.dom, b.dom, -1)
-      || a.l.id.localeCompare(b.l.id))
-    const lowest = rows.find((r) => r.ppsf !== null)?.ppsf ?? null
+    const asks = investorCriteriaAsks(c.missing)
+    const lensOf = c.investmentStrategy ? (STRATEGY_LENS as Record<string, { lens: PersonaRecommendationLens; aim: string } | undefined>)[c.investmentStrategy] : undefined
+    if (!lensOf) {
+      // NO STATED GOAL (or one outside the list): no measure is chosen for her. Newest first, said, and the strategy asked.
+      rows.sort(newestFirst)
+      const strategyAsk = INVESTOR_CRITERIA_ASKS.investmentStrategy
+      return {
+        lens: "awaiting_goal", goal: null, personalized: false,
+        orderedBy: c.investmentStrategy
+          ? `Newest listings first. You told us "${c.investmentStrategy}", which is not one of the strategies we rank for, so these homes are not ranked for a goal and no cap rate is shown.`
+          : "Newest listings first. You have not told us your strategy yet, so these homes are not ranked for a goal and no cap rate is shown.",
+        ranked: rows.map((r) => ({ id: r.l.id, reasons: [hoaReason(r.hoa)].filter((x): x is string => !!x), capRate: { status: "held" as const, reason: "Cap rate held. Your strategy is not stated, so no rent was looked up, and none is estimated." } })),
+        wantsCapRates: false,
+        capRateNote: "No cap rate is shown: your strategy is not stated yet. A cap rate needs a sourced rent, and we look one up only when rental income is the goal.",
+        nextStep: { label: "Tell us your investment strategy", why: "The order depends on it: a rental is judged on its income, a flip on its purchase price. We will not assume one for you.", href: journeyHref },
+        asks: asks.includes(strategyAsk) ? asks : [strategyAsk, ...asks],
+      }
+    }
+    const strategy = c.investmentStrategy as string
+    const goal = `${strategy} (${lensOf.aim})`
+    const target = c.targetCapRate
+    const lowest = () => rows.reduce<number | null>((m, r) => (r.ppsf !== null && (m === null || r.ppsf < m) ? r.ppsf : m), null)
+    const nextStep = target === null
+      ? { label: "Tell us your target cap rate", why: "Without it we cannot say which of these deals clears your bar, and we will not assume one for you.", href: journeyHref }
+      : { label: `Run the numbers on the top deal against your ${target}% target`, why: "The deal analyzer compares the cap rate you work out, from your own rent and costs, to the target you stated.", href: homeHref(undefined) }
+
+    if (lensOf.lens === "investor_income") {
+      const cap = (r: Row): CapRateFigure => input.capRates?.[r.l.id] ?? { status: "held", reason: NOT_LOOKED_UP }
+      const capPct = (r: Row) => { const f = cap(r); return f.status === "sourced" ? f.percent : null }
+      // A stated target is a CONSTRAINT: 0 = clears it, 1 = cannot tell (held), 2 = below it. No target → no partition.
+      const fit = (r: Row) => { if (target === null) return 0; const p = capPct(r); return p === null ? 1 : p >= target ? 0 : 2 }
+      rows.sort((a, b) => fit(a) - fit(b) || nullsLast(capPct(a), capPct(b), -1) || nullsLast(a.hoa, b.hoa, 1) || nullsLast(a.ppsf, b.ppsf, 1) || a.l.id.localeCompare(b.l.id))
+      const lo = lowest()
+      const ranked = rows.map((r) => {
+        const f = cap(r)
+        // The cap rate itself rides on `capRate` (the card shows it on its own line, with its basis or its held reason).
+        const reasons: string[] = []
+        if (target !== null) reasons.push(f.status === "sourced" ? (f.percent >= target ? `Clears your ${target}% target` : `Below your ${target}% target`) : `Whether it clears your ${target}% target cannot be checked without a sourced rent`)
+        if (r.hoa !== null) reasons.push(r.hoa === 0 ? "No HOA dues coming out of the rent" : `HOA dues ${usd0(r.hoa)} a month, which come out of the rent`)
+        reasons.push(ppsfReason(r, lo))
+        return { id: r.l.id, reasons, capRate: f }
+      })
+      const sourced = ranked.filter((x) => x.capRate.status === "sourced").length
+      const label = ranked.map((x) => x.capRate).find((f): f is Extract<CapRateFigure, { status: "sourced" }> => f.status === "sourced")?.label ?? null
+      return {
+        lens: "investor_income", goal, personalized: true,
+        orderedBy: `Ordered for your stated strategy, ${goal}: ${target !== null ? `homes that clear your ${target}% target first, then ` : ""}the highest cap rate from a sourced rent, then the lowest HOA dues, then the lowest price per square foot. A cap rate is shown only where a provider-sourced rent was found; otherwise it is held with the reason. No rent is estimated.`,
+        ranked, wantsCapRates: true,
+        capRateNote: sourced > 0
+          ? `${sourced} of these homes ${sourced === 1 ? "has" : "have"} a cap rate from a sourced rent. ${label ?? ""}`.trim()
+          : "No home here has a sourced rent yet, so every cap rate is held with its reason. Nothing is estimated in its place.",
+        nextStep: target === null ? nextStep : { ...nextStep, href: homeHref(ranked[0]?.id) }, asks,
+      }
+    }
+
+    const heldWhy = `Cap rate not looked up: a ${strategy} is ranked on the purchase price and what you can add, not on today's rent.`
+    if (lensOf.lens === "investor_value_add") {
+      rows.sort((a, b) => nullsLast(a.ppsf, b.ppsf, 1) || nullsLast(a.built, b.built, 1) || nullsLast(a.dom, b.dom, -1) || a.l.id.localeCompare(b.l.id))
+    } else {
+      rows.sort((a, b) => nullsLast(a.dom, b.dom, -1) || (b.l.last_price_change_at ? 1 : 0) - (a.l.last_price_change_at ? 1 : 0) || nullsLast(a.ppsf, b.ppsf, 1) || a.l.id.localeCompare(b.l.id))
+    }
+    const lo = lowest()
+    const oldest = rows.reduce<number | null>((m, r) => (r.built !== null && (m === null || r.built < m) ? r.built : m), null)
     const ranked = rows.map((r) => {
       const reasons: string[] = []
-      if (r.ppsf !== null) reasons.push(`${usd0(r.ppsf)} per square foot${lowest !== null && r.ppsf === lowest ? " (the lowest here)" : ""}`)
-      else reasons.push("Price per square foot unknown (size not on file)")
-      if (valueAdd && r.built !== null) reasons.push(`Built ${r.built}: an older home leaves more room to add value`)
-      const h = hoaReason(r.hoa); if (h) reasons.push(h)
-      if (r.dom !== null && r.dom >= NEGOTIATING_ROOM_DAYS) reasons.push(`On the market ${r.dom} days, which leaves room to negotiate`)
-      if (r.l.last_price_change_at) reasons.push("The price has changed since it was listed")
-      return { id: r.l.id, reasons }
+      if (lensOf.lens === "investor_value_add") {
+        reasons.push(ppsfReason(r, lo))
+        if (r.built !== null) reasons.push(r.built === oldest ? `Built ${r.built}: the oldest here, the most room to add value` : `Built ${r.built}`)
+        if (r.dom !== null && r.dom >= NEGOTIATING_ROOM_DAYS) reasons.push(`On the market ${r.dom} days, which leaves room to negotiate`)
+      } else {
+        if (r.dom !== null) reasons.push(r.dom >= NEGOTIATING_ROOM_DAYS ? `On the market ${r.dom} days: the seller may be motivated` : `On the market ${r.dom} days`)
+        if (r.l.last_price_change_at) reasons.push("The price has changed since it was listed")
+        reasons.push(ppsfReason(r, lo))
+      }
+      return { id: r.l.id, reasons, capRate: { status: "held" as const, reason: heldWhy } }
     })
-    const orderedBy = `Ordered for an investor${c.investmentStrategy ? ` (${c.investmentStrategy})` : ""}: lowest price per square foot first, then ${valueAdd ? "the oldest construction (room to add value)" : "the lowest HOA dues"}, then the longest time on the market. No cap rate is estimated here: no rent figure is on file for these homes.`
-    const nextStep = c.targetCapRate === null
-      ? { label: "Tell us your target cap rate", why: "Without it we cannot say which of these deals clears your bar, and we will not assume one for you.", href: journeyHref }
-      : { label: `Run the numbers on the top deal against your ${c.targetCapRate}% target`, why: "The deal analyzer compares the cap rate you enter to the target you stated.", href: homeHref(ranked[0]?.id) }
-    return { lens: "investor_value", orderedBy, ranked, nextStep, asks: c.missing.map((m) => INVESTOR_CRITERIA_ASKS[m]) }
+    return {
+      lens: lensOf.lens, goal, personalized: true,
+      orderedBy: lensOf.lens === "investor_value_add"
+        ? `Ordered for your stated strategy, ${goal}: lowest price per square foot first, then the oldest construction (room to add value), then the longest time on the market.`
+        : `Ordered for your stated strategy, ${goal}: the longest time on the market first, then homes whose price has changed, then the lowest price per square foot.`,
+      ranked, wantsCapRates: false,
+      capRateNote: `No cap rate is looked up: a ${strategy} is not judged on today's rent, and none is estimated.`,
+      nextStep: target === null ? nextStep : { ...nextStep, href: homeHref(ranked[0]?.id) }, asks,
+    }
   }
 
   if (key === "first_time_buyer") {
-    const budget = num(input.budgetMax)
-    // 0 = inside the stated budget, 1 = cannot tell (no budget or no price), 2 = over it.
-    const budgetRank = (p: number | null) => (budget === null || p === null ? 1 : p <= budget ? 0 : 2)
-    rows.sort((a, b) =>
-      budgetRank(a.price) - budgetRank(b.price)
-      || nullsLast(a.hoa, b.hoa, 1)
-      || nullsLast(a.price, b.price, 1)
-      || nullsLast(a.built, b.built, -1)
-      || a.l.id.localeCompare(b.l.id))
+    const budget = num(input.budgetMax), minBeds = num(input.statedMinBeds), minBaths = num(input.statedMinBaths)
+    // STATED CONSTRAINTS ONLY, each a partition: 0 = meets it, 1 = cannot tell (not on the listing), 2 = does not.
+    const meets = (v: number | null, floor: number | null, ceiling = false) => (floor === null ? 0 : v === null ? 1 : (ceiling ? v <= floor : v >= floor) ? 0 : 2)
+    const misses = (r: Row) => Math.max(meets(r.price, budget, true), meets(r.beds, minBeds), meets(r.baths, minBaths))
+    rows.sort((a, b) => misses(a) - misses(b) || newestFirst(a, b))
     const ranked = rows.map((r) => {
       const reasons: string[] = []
       if (budget !== null && r.price !== null) reasons.push(r.price <= budget ? `${usd0(budget - r.price)} under your ${usd0(budget)} budget` : `Over your ${usd0(budget)} budget by ${usd0(r.price - budget)}`)
+      const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
+      if (minBeds !== null) reasons.push(r.beds === null ? "Bedrooms not on file" : r.beds >= minBeds ? `${count(r.beds, "bedroom")} (you asked for at least ${minBeds})` : `Only ${count(r.beds, "bedroom")} (you asked for at least ${minBeds})`)
+      if (minBaths !== null) reasons.push(r.baths === null ? "Bathrooms not on file" : r.baths >= minBaths ? `${count(r.baths, "bathroom")} (you asked for at least ${minBaths})` : `Only ${count(r.baths, "bathroom")} (you asked for at least ${minBaths})`)
       const h = hoaReason(r.hoa); if (h) reasons.push(h)
-      if (r.built !== null) reasons.push(`Built ${r.built}${r.built >= 2000 ? ": newer homes tend to need fewer early repairs" : ""}`)
-      return { id: r.l.id, reasons }
+      return { id: r.l.id, reasons, capRate: null }
     })
-    const orderedBy = budget !== null
-      ? "Ordered for a first-time buyer: homes inside your budget first, then the lowest HOA dues, then the lowest price, then the newest construction."
-      : "Ordered for a first-time buyer: the lowest HOA dues first, then the lowest price, then the newest construction. Your budget is not on file, so nothing was filtered by it."
+    const stated = [budget !== null ? "your budget" : null, minBeds !== null ? "your minimum bedrooms" : null, minBaths !== null ? "your minimum bathrooms" : null].filter((x): x is string => !!x)
+    const orderedBy = stated.length > 0
+      ? `Homes that meet what you told us (${stated.join(", ")}) first, then the newest listings. Nothing else was assumed about what you want.`
+      : "Newest listings first. You have not told us your budget yet, so these homes are not checked against one, and nothing else was assumed about what you want."
     const nextStep = budget === null
-      ? { label: "Get pre-approved so we know your buying power", why: "A pre-approval sets your budget; until then these homes are not checked against one.", href: journeyHref }
-      : { label: "Schedule a tour of the top home", why: "It is inside your budget and leads on monthly cost.", href: homeHref(ranked[0]?.id) }
-    return { lens: "first_home_fit", orderedBy, ranked, nextStep, asks: budget === null ? ["What is the most you want to spend? A lender pre-approval answers this."] : [] }
+      ? { label: "Tell us your budget", why: "Your budget decides which homes fit; until you tell us, none are checked against one. What you say in Search is saved as your own criteria.", href: searchHref }
+      : { label: "Schedule a tour of the top home", why: "It meets what you told us and is the newest listing that does.", href: homeHref(ranked[0]?.id) }
+    return { lens: "first_home_fit", goal: null, personalized: stated.length > 0, orderedBy, ranked, wantsCapRates: false, capRateNote: null, nextStep, asks: budget === null ? ["What is the most you want to spend? A lender pre-approval answers this."] : [] }
   }
 
-  rows.sort((a, b) => String(b.l.created_at ?? "").localeCompare(String(a.l.created_at ?? "")) || a.l.id.localeCompare(b.l.id))
+  rows.sort(newestFirst)
   const first = getPersonaJourneyStages(key)[0]?.tasks?.[0]
   return {
-    lens: "newest_first",
+    lens: "newest_first", goal: null, personalized: false,
     orderedBy: "Newest listings first.",
-    ranked: rows.map((r) => ({ id: r.l.id, reasons: [] })),
+    ranked: rows.map((r) => ({ id: r.l.id, reasons: [], capRate: null })),
+    wantsCapRates: false, capRateNote: null,
     nextStep: first ? { label: first.title, why: "It is the first step of your journey.", href: journeyHref } : { label: "Tell your agent what matters most to you", why: "Nothing on file yet changes the order.", href: null },
     asks: [],
   }

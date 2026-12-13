@@ -142,7 +142,8 @@ function world(opts: WorldOpts = {}): MemClient {
     for (let i = 0; i < book.stale; i++) contacts.push({ id: u("4", ++k), contact_id: u("5", k), brokerage_id: brokerage, agent_id: agentId, first_name: "Cold", last_name: `Contact ${i}`, nurture_status: "active", last_contacted_at: "2026-05-01T00:00:00.000Z", deleted_at: null, tags: [`stale_of:${name}`] })
   }
   const showings = opts.showingsOpen ? [1, 2].map((n) => ({ id: u("8", n), brokerage_id: B1, agent_id: AG.ann, status: "scheduled", scheduled_at: "2026-11-01T15:00:00.000Z", completed_at: null, feedback: null, rating: null, buyer_interest_level: null })) : []
-  const listing = (n: number, price: number, sqft: number, hoa: number, built: number, golive: string, brokerage = B1) => ({ id: u("9", n), brokerage_id: brokerage, status: "active", address: `${n} Fixture Way`, city: "Fixture Bay", state: "FL", zip_code: "32583", list_price: price, sqft, hoa_dues: hoa, year_built: built, bedrooms: 3, go_live_date: golive, created_at: `2026-11-${String(10 + n).padStart(2, "0")}T00:00:00.000Z` })
+  // `zip` is the live listings column (scripts/schema-snapshot.ts); beds / baths vary so the rent lookups group (gate PF).
+  const listing = (n: number, price: number, sqft: number, hoa: number, built: number, golive: string, brokerage = B1, beds = 3, baths = 2) => ({ id: u("9", n), brokerage_id: brokerage, status: "active", address: `${n} Fixture Way`, city: "Fixture Bay", state: "FL", zip: "32583", property_type: "Single Family", list_price: price, sqft, hoa_dues: hoa, year_built: built, bedrooms: beds, bathrooms: baths, go_live_date: golive, created_at: `2026-11-${String(10 + n).padStart(2, "0")}T00:00:00.000Z` })
   return memSupabase({
     brokerages: [{ id: B1, name: "Fixture Realty", plan_tier: "brokerage", billing_metadata: opts.ownerOfRecord === false ? {} : { provisioning: { owner_user_id: U.bo } } }, { id: B2, name: "Other Realty", plan_tier: "brokerage" }, { id: B3, name: "Solo Fixture", plan_tier: "solo_agent" }, { id: B4, name: "New Fixture", plan_tier: "brokerage" }],
     users: [
@@ -166,8 +167,8 @@ function world(opts: WorldOpts = {}): MemClient {
       ...contacts,
     ],
     listings: [
-      listing(1, 300000, 2000, 0, 1975, "2026-10-03"), listing(2, 350000, 1400, 250, 2019, "2026-11-22"), listing(3, 280000, 1600, 50, 1990, "2026-11-12"), listing(4, 450000, 3000, 0, 2005, "2026-11-27"),
-      listing(5, 100000, 2000, 0, 1960, "2026-10-01", B2),
+      listing(1, 300000, 2000, 0, 1975, "2026-10-03"), listing(2, 350000, 1400, 250, 2019, "2026-11-22", B1, 2, 1), listing(3, 280000, 1600, 50, 1990, "2026-11-12"), listing(4, 450000, 3000, 0, 2005, "2026-11-27", B1, 4, 3),
+      listing(5, 100000, 2000, 0, 1960, "2026-10-01", B2), listing(6, 260000, 1300, 300, 1985, "2026-11-05", B1, 5, 1),
     ],
     tours, offers, calendar_events: cal, transactions: [], buyer_fatigue_scores: [], agent_retention_scores: [],
     learning_modules: opts.courses === false ? [] : [
@@ -192,6 +193,7 @@ function world(opts: WorldOpts = {}): MemClient {
 const G = globalThis as any
 G.__ZD3 = {
   mem: null as MemClient | null, seat: null as string | null, model: 0, mail: 0, net: 0, journeyEvents: 0, foreign: new Set<string>(),
+  rentals: {} as Record<string, number[]>, rentEligibility: null as Row | null, rentCalls: [] as Row[],
   sess: () => Object.assign(G.__ZD3.mem, {
     auth: { getUser: async () => ({ data: { user: G.__ZD3.seat ? { id: G.__ZD3.seat, email: `${G.__ZD3.seat.slice(0, 8)}@example.test`, user_metadata: {} } : null }, error: null }) },
     rpc: async (name: string, args: Row) => {
@@ -220,7 +222,12 @@ const BY_URL: Record<string, string> = {
   "lib/providers/dispatch.ts": "export async function dispatchEmail(){ globalThis.__ZD3.mail++; return { ok: true, sent: true, success: true } }; export async function dispatchSms(){ globalThis.__ZD3.mail++; return { ok: true, sent: true, success: true } }",
   "lib/education/skill-freshness-radar.ts": "export async function loadAgentCompetency(){ return { gaps: [] } }",
   "lib/portal/journey-milestone-events.ts": "export async function emitJourneyCompletionEvents(){ globalThis.__ZD3.journeyEvents++; return { emitted: [], errors: [] } }",
+  // Gate PF: the PROVIDER edge of the one rent reader (lib/property/rent-estimate.ts) — counted, fed by the fixture's rental
+  // rows, never a network call. The reader's own median / floor / reasons run for real above it.
+  "lib/property/rentcast.ts": "export async function searchRentcastRentalListings(p){ const z = globalThis.__ZD3; const f = (p && p.filters) || {}; z.rentCalls.push({ zip: f.zipCode ?? null, beds: f.bedroomsMin ?? null, systemSource: p && p.systemSource || null, brokerageId: p && p.brokerageId || null, contactId: p && p.contactId || null }); const rents = z.rentals[String(f.zipCode) + '|' + String(f.bedroomsMin)] || []; return { success: true, listings: rents.map((r, i) => ({ externalId: 'comp-' + i, address: i + ' Comp Street', city: null, state: null, zip: null, price: r, bedrooms: f.bedroomsMin ?? null, bathrooms: null, squareFeet: null, yearBuilt: null, propertyType: null, daysOnMarket: null, status: 'Active', photoUrl: null, mlsNumber: null, mlsName: null, source: 'rentcast' })) } }",
 }
+/** Gate PF: the eligibility gate runs FOR REAL (no platform key in this proof → the lane is dark) unless a fixture opens it. */
+const ELIGIBILITY_URL = "lib/property/rentcast-eligibility.ts"
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
@@ -235,6 +242,7 @@ registerHooks({
     // The tree under test must be the tree that LOADS: an "@/" import resolves through the tsconfig of the working directory,
     // so a run pointed at another tree from this one would test this tree's modules under that tree's name. Counted, and judged.
     if (path.startsWith("file:") && !path.includes("/node_modules/") && /\/(app|lib|components|hooks)\//.test(path) && !path.startsWith(ROOT_URL)) G.__ZD3.foreign.add(path)
+    if (path === realUrl(ELIGIBILITY_URL)) return { url: `data:text/javascript,${encodeURIComponent(`import * as __real from ${JSON.stringify(realUrl(ELIGIBILITY_URL))}; export * from ${JSON.stringify(realUrl(ELIGIBILITY_URL))}; export async function resolveRentcastEligibility(a){ const f = globalThis.__ZD3.rentEligibility; return f ? f : __real.resolveRentcastEligibility(a) }`)}`, shortCircuit: true }
     const key = Object.keys(BY_URL).find((k) => path === realUrl(k))
     if (!key) return r
     return { url: `data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(realUrl(key))}; ${BY_URL[key]}`)}`, shortCircuit: true }
@@ -248,6 +256,7 @@ process.env.SECRETS_ENCRYPTION_KEY = "zd3-guard-test-key-not-a-secret-0123456789
 const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { console.log(`    (could not load ${p}: ${(e as Error).message.slice(0, 160)})`); return {} } }
 function fresh(seat: string | null, opts: WorldOpts = {}): MemClient {
   G.__ZD3.mem = world(opts); G.__ZD3.seat = seat; G.__ZD3.model = 0; G.__ZD3.mail = 0; G.__ZD3.net = 0; G.__ZD3.journeyEvents = 0
+  G.__ZD3.rentals = {}; G.__ZD3.rentEligibility = null; G.__ZD3.rentCalls = []
   return G.__ZD3.sess() as MemClient
 }
 const sit = (seat: string | null) => { G.__ZD3.seat = seat }
@@ -255,29 +264,36 @@ const rows = (t: string): Row[] => (G.__ZD3.mem.tables[t] ?? []) as Row[]
 const svc = () => G.__ZD3.sess() as MemClient
 const fn = (mod: any, name: string): ((...a: any[]) => Promise<any>) => (typeof mod?.[name] === "function" ? mod[name] : async () => { throw new Error(`${name} does not exist at this tree`) })
 const hasFn = (mod: any, name: string) => typeof mod?.[name] === "function"
+/** A door that is a module-internal helper (not exported, so it adds no orphan export): present when the comment-stripped
+ *  source DECLARES it. Only a door detector — every assertion drives the public entry points. */
+const declares = (file: string, name: string) => new RegExp(`(^|[^A-Za-z0-9_$.])function\\s+${name}\\s*[(<]`).test(stripComments(raw(file)))
 /** A person never reads a stored key: snake_case words or a uuid in rendered text is a leak. */
 const ENUM_OR_UUID = /\b[a-z]+_[a-z_]+\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function main() {
   console.log(`wave159-zd3 guard — tree under test: ${ROOT}`)
-  const AC = await load("lib/kernel/agent-coaching.ts")
+  const ACF = "lib/kernel/agent-coaching.ts", WQF = "lib/customer-intelligence/website-question-topics.ts"
+  const AC = await load(ACF)
   const MS = await load("app/actions/onboarding/mentor-session.ts")
   const PC = await load("lib/portal/persona-config.ts")
   const WQ = await load("lib/customer-intelligence/website-question-topics.ts")
   const SP = await load("lib/transactions/cda-signing-policy.ts")
-  DOORS.Z21 = hasFn(AC, "coachingHelpLadder") && hasFn(AC, "revokeMentorClientContext") && hasFn(MS, "revokeClientShareAction") && hasFn(AC, "peerContextFor")
-  DOORS.RA11 = hasFn(WQ, "draftFaqArticle")
-  DOORS.RA14 = hasFn(AC, "peerContextFor") && hasFn(WQ, "draftFaqArticle") && hasFn(AC, "coachingHelpLadder")
+  DOORS.Z21 = declares(ACF, "coachingHelpLadder") && hasFn(AC, "revokeMentorClientContext") && hasFn(MS, "revokeClientShareAction") && declares(ACF, "peerContextFor")
+  DOORS.RA11 = declares(WQF, "draftFaqArticle")
+  DOORS.RA14 = declares(ACF, "peerContextFor") && declares(WQF, "draftFaqArticle") && declares(ACF, "coachingHelpLadder")
   // P7's rule moved to the obligation module in phase 2 (one rule for contact AND lead threads); either home is the door.
   DOORS.P7 = /function inboxThreadOutcome\(/.test(stripComments(raw("app/actions/ai-communication-hub.ts")) + stripComments(raw("lib/kernel/completion-tracking.ts")))
   DOORS.P11 = hasFn(PC, "planPersonaRecommendations") && hasFn(PC, "statedInvestorCriteriaFromForm")
   DOORS.CDA = hasFn(SP, "explainCdaRefusal") && hasFn(SP, "cdaMissingDocWords")
-  DOORS.CL = hasFn(AC, "learnedNextPlan")
-  DOORS.FQ = hasFn(WQ, "faqAnswerVerdict") && hasFn(WQ, "measureFaqAnswers")
+  DOORS.CL = declares(ACF, "learnedNextPlan")
+  DOORS.FQ = declares(WQF, "faqAnswerVerdict") && declares(WQF, "measureFaqAnswers")
   const ARB = await load("lib/ai-isa/followup-arbiter.ts"), CTK = await load("lib/kernel/completion-tracking.ts")
   DOORS.LT = hasFn(ARB, "proposeLeadThreadNextAction") && hasFn(CTK, "inboxThreadOutcome")
+  const RE = await load("lib/property/rent-estimate.ts")
+  DOORS.PF = hasFn(PC, "planPersonaRecommendations") && hasFn(RE, "capRateFromProviderRent")
   console.log(`  doors present: ${Object.entries(DOORS).map(([g, v]) => `${g}=${v ? "yes" : "no"}`).join(" ")}`)
+  check("door detector positive control: a declared function is seen, a name only in a comment or a longer name is not", declares(ACF, "runAgentCoachingForAgent") && !declares(ACF, "zd3NoSuchDoor") && !declares(ACF, "learnedNextPla") && !new RegExp(`function\\s+zd3Commented\\s*\\(`).test(stripComments("// function zd3Commented() {}\nconst x = 1")))
 
   await z21Weekly(AC)
   await z21Ladder(AC)
@@ -290,6 +306,7 @@ async function main() {
   await p7()
   await ltLeads(ARB)
   await p11(PC)
+  await pfFit(PC, RE)
   await s6()
   await cdaWords(SP)
 
@@ -383,9 +400,15 @@ async function z21Ladder(AC: any) {
   const bea = await planFor(U.bea, {})
   check("Z21 NEGATIVE Bea has no mentor relationship: the mentor never leads her plan (no mentor is borrowed from Ann)", !!bea.plan && bea.plan.lead !== "mentor" && bea.plan.mentor === null, bea.plan && { lead: bea.plan.lead, mentor: bea.plan.mentor })
   check("Z21 NEGATIVE another tenant's course and template (rated higher) are never offered", full.plan?.course?.moduleId !== COURSE_OTHER_TENANT && full.plan?.template?.id !== TPL_OTHER_TENANT && noMentor.plan?.course?.moduleId !== COURSE_OTHER_TENANT)
-  const ladder = (h: any) => { try { return AC.coachingHelpLadder(h) } catch { return null } }
-  const passed = ladder({ kindLabel: "Price objection", mentorName: null, course: { title: "Answering a price objection", alreadyCompleted: true }, templateName: null })
-  check("Z21 NEGATIVE a course the agent already passed is never the lead (the same course twice is not new help)", passed?.lead === "ask" && /already passed/.test(passed?.leadReason ?? ""), passed)
+  // Driven through the door (route, then list), not by calling the ladder helper: Ann has no mentor and no template here,
+  // and her record says she already PASSED the one course that teaches this. The course must not lead, and the reason says so.
+  fresh(null, { mentor: false, templates: false })
+  rows("learning_assignments").push({ id: u("9", 951), brokerage_id: B1, module_id: COURSE, agent_user_id: U.ann, status: "completed", completed_at: "2026-11-01T00:00:00.000Z", quiz_score: 95 })
+  await drive(() => route(svc(), { brokerageId: B1, agentUserId: U.ann, kind: "pricing_objection", now: T0 }))
+  const passed = ((await drive(() => list(svc(), { brokerageId: B1, userId: U.ann }))).r as any[] | undefined)?.[0]
+  check("Z21 NEGATIVE a course the agent already passed is never the lead (the same course twice is not new help)", !!passed && passed.lead === "ask" && /already passed/.test(passed.leadReason ?? ""), passed && { lead: passed.lead, reason: passed.leadReason, course: passed.course })
+  const notPassed = await planFor(U.ann, { mentor: false, templates: false })
+  check("Z21 positive control: the same world WITHOUT her pass leads with that course (so the pass is what moved it)", notPassed.plan?.lead === "course" && notPassed.plan?.course?.moduleId === COURSE, notPassed.plan && { lead: notPassed.plan.lead, course: notPassed.plan.course?.moduleId })
 }
 
 // ── Z21 · the revoke door on a mentor share ─────────────────────────────────────────────────────────────────────────
@@ -911,8 +934,14 @@ async function p11(PC: any) {
   const ftb = (await drive(() => recommend({ contactId: C.finn, limit: 6 }))).r as any
   const ids = (r: any) => (r?.properties ?? []).map((p: any) => p.id).join(",")
   DUMP.investor = inv; DUMP.firstTimeBuyer = ftb
-  check("P11 POSITIVE the investor's homes are ordered by price per square foot, the first-time buyer's by budget and HOA (different order)", inv?.plan?.lens === "investor_value" && ftb?.plan?.lens === "first_home_fit" && ids(inv) !== ids(ftb) && ids(inv).length > 0 && ids(ftb).length > 0, { inv: ids(inv), ftb: ids(ftb) })
-  check("P11 POSITIVE their next steps differ: the investor is asked her target cap rate, the first-time buyer is sent to tour the top home", /target cap rate/i.test(inv?.plan?.nextStep?.label ?? "") && /tour/i.test(ftb?.plan?.nextStep?.label ?? ""), { inv: inv?.plan?.nextStep, ftb: ftb?.plan?.nextStep })
+  // PHASE 2 (gate PF) RE-RULED these two phase-1 checks: phase 1 ranked the investor who stated NOTHING by price per square
+  // foot — a goal chosen for her. The owner's rule is "ranked by the STATED goals; ask when unknown; never a default goal",
+  // so the unstated investor now gets NO goal's order (newest first, said) and is asked her strategy first. The investor /
+  // first-time-buyer contrast is kept, with a STATED investor, in pfFit below.
+  const newest = (r: any) => ids(r) === [...(r?.properties ?? [])].sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))).map((p: any) => p.id).join(",")
+  check("PF POSITIVE the investor who stated no strategy is NOT ranked for a goal: newest first, and the plan says why", inv?.plan?.lens === "awaiting_goal" && inv?.plan?.goal === null && newest(inv) && ids(inv).split(",").length === 5 && /have not told us your strategy/.test(inv?.plan?.orderedBy ?? ""), { lens: inv?.plan?.lens, ids: ids(inv), o: inv?.plan?.orderedBy })
+  check("PF POSITIVE her next step is to state her strategy, and it is the first thing asked (the cap rate and portfolio after it)", inv?.plan?.nextStep?.label === "Tell us your investment strategy" && (inv?.plan?.asks ?? [])[0] === PC.INVESTOR_CRITERIA_ASKS?.investmentStrategy && (inv?.plan?.asks ?? []).length === 3 && /tour/i.test(ftb?.plan?.nextStep?.label ?? ""), { inv: inv?.plan?.nextStep, asks: inv?.plan?.asks, ftb: ftb?.plan?.nextStep })
+  check("PF NEGATIVE an unstated investor costs nothing: no rent lookup was made for her and no home carries a cap rate figure", G.__ZD3.rentCalls.length === 0 && (inv?.properties ?? []).length > 0 && (inv?.properties ?? []).every((p: any) => p.cap_rate?.status === "held" && p.cap_rate?.percent === undefined), { calls: G.__ZD3.rentCalls.length, caps: (inv?.properties ?? []).map((p: any) => p.cap_rate) })
   const invText = JSON.stringify({ p: (inv?.properties ?? []).map((p: any) => p.match_reason), s: inv?.plan?.nextStep, o: inv?.plan?.orderedBy })
   check("P11 NEGATIVE nothing shown to the unstated investor asserts a cap rate figure or a strategy she never gave", !/\d+(\.\d+)?%/.test(invText) && !/Buy and Hold/.test(invText) && (inv?.plan?.asks ?? []).includes(PC.INVESTOR_CRITERIA_ASKS?.targetCapRate), invText)
   check("P11 NEGATIVE another tenant's listing never reaches either client", !(inv?.properties ?? []).concat(ftb?.properties ?? []).some((p: any) => p.id === u("9", 5)))
@@ -933,6 +962,97 @@ async function p11(PC: any) {
   fresh(U.finn)
   const notHers = (await drive(() => complete({ contactId: C.ivy, taskId: "criteria", taskName: "Investment criteria", taskType: "investment_criteria", formData: { target_cap_rate: "9" } }))).r as any
   check("P11 NEGATIVE another client cannot write her criteria (the contact gate refuses)", notHers?.success === false && Object.keys(rows("contacts").find((c) => c.id === C.ivy)?.metadata ?? {}).length === 0, notHers)
+}
+
+// ── PF · persona portal fit: the STATED goal orders, a stated constraint partitions, a cap rate only from a sourced rent ──
+async function pfFit(PC: any, RE: any) {
+  const ACP = await load("app/actions/ai-client-portal.ts")
+  const recommend = fn(ACP, "getRecommendedProperties")
+  const L = (n: number) => u("9", n)
+  const idsOf = (r: any) => (r?.properties ?? []).map((p: any) => p.id)
+  const asInvestor = async (meta: Row, opts: { rents?: boolean } = {}) => {
+    fresh(U.ivy)
+    const c = rows("contacts").find((x) => x.id === C.ivy)!
+    c.metadata = meta
+    if (opts.rents) {
+      G.__ZD3.rentEligibility = { eligible: true, reason: "eligible" }
+      // 3 beds: three asking rents (median $2,100); 2 beds: two ($1,900 / $2,000 → $1,950); 4 beds: ONE (too few for a median).
+      G.__ZD3.rentals = { "32583|3": [2000, 2100, 2200], "32583|2": [1900, 2000], "32583|4": [3000] }
+    }
+    return (await drive(() => recommend({ contactId: C.ivy, limit: 6 }))).r as any
+  }
+
+  section("PF POSITIVE · the same homes, three STATED strategies → three orders, each naming the goal it serves")
+  const hold = await asInvestor({ investment_strategy: "Buy and Hold", target_cap_rate: 4.8, portfolio_size: 1 }, { rents: true })
+  const holdCalls = [...G.__ZD3.rentCalls]
+  DUMP.pfHold = hold
+  const flip = await asInvestor({ investment_strategy: "Fix and Flip", target_cap_rate: 4.8, portfolio_size: 1 }, { rents: true })
+  const flipCalls = G.__ZD3.rentCalls.length
+  DUMP.pfFlip = flip
+  const whole = await asInvestor({ investment_strategy: "Wholesale", portfolio_size: 1 }, { rents: true })
+  const wholeCalls = G.__ZD3.rentCalls.length
+  check("PF POSITIVE Buy and Hold (target 4.8%): the home that clears the target first, then the homes that cannot be checked, then the ones below it", hold?.plan?.lens === "investor_income" && idsOf(hold).join(",") === [L(3), L(4), L(6), L(1), L(2)].join(",") && /^Ordered for your stated strategy, Buy and Hold \(rental income\): homes that clear your 4\.8% target first/.test(hold?.plan?.orderedBy ?? ""), { ids: idsOf(hold), o: hold?.plan?.orderedBy })
+  check("PF POSITIVE Fix and Flip: lowest price per square foot first, then the oldest construction (a different order)", flip?.plan?.lens === "investor_value_add" && idsOf(flip).join(",") === [L(1), L(4), L(3), L(6), L(2)].join(",") && /Fix and Flip \(buying below value and adding value\)/.test(flip?.plan?.orderedBy ?? ""), { ids: idsOf(flip), o: flip?.plan?.orderedBy })
+  check("PF POSITIVE Wholesale: the longest time on the market first (a third order, read from each listing's go-live date)", whole?.plan?.lens === "investor_wholesale" && idsOf(whole).join(",") === [L(1), L(6), L(3), L(2), L(4)].join(",") && idsOf(whole).join(",") !== idsOf(flip).join(",") && idsOf(whole).join(",") !== idsOf(hold).join(","), { ids: idsOf(whole) })
+
+  section("PF POSITIVE · a cap rate only from a SOURCED rent, through the one rent reader, labelled, with its arithmetic shown")
+  const byId = (r: any, n: number) => (r?.properties ?? []).find((p: any) => p.id === L(n))
+  const expected = (median: number, price: number) => Number((((median * 12 - Math.round(median * 12 * 0.45)) / price) * 100).toFixed(2))
+  check("PF POSITIVE the 3-bedroom homes share ONE lookup: 4.95% at $280,000 and 4.62% at $300,000, from the $2,100 median of 3 asking rents less the standing 45% operating-cost assumption", byId(hold, 3)?.cap_rate?.status === "sourced" && byId(hold, 3).cap_rate.percent === expected(2100, 280000) && byId(hold, 1)?.cap_rate?.percent === expected(2100, 300000) && /median asking rent of 3 comparable rental listings nearby \(\$2,100 a month\), less the standing 45% operating-cost assumption/.test(byId(hold, 3).cap_rate.basis ?? "") && byId(hold, 3).cap_rate.label === RE.PROVIDER_RENT_LABEL, { l3: byId(hold, 3)?.cap_rate, l1: byId(hold, 1)?.cap_rate?.percent, want: [expected(2100, 280000), expected(2100, 300000)] })
+  check("PF POSITIVE the stated target is a constraint each home is checked against, in words", /Clears your 4\.8% target/.test(byId(hold, 3)?.match_reason ?? "") && /Below your 4\.8% target/.test(byId(hold, 1)?.match_reason ?? "") && /cannot be checked without a sourced rent/.test(byId(hold, 4)?.match_reason ?? ""), { l3: byId(hold, 3)?.match_reason, l1: byId(hold, 1)?.match_reason, l4: byId(hold, 4)?.match_reason })
+  check("PF POSITIVE a rent the reader will not stand behind is HELD with the reader's own reason (one asking rent is not a market)", byId(hold, 4)?.cap_rate?.status === "held" && /^Cap rate held\. Only 1 comparable rental listing was published/.test(byId(hold, 4).cap_rate.reason ?? ""), byId(hold, 4)?.cap_rate)
+  check("PF POSITIVE spend is bounded: 3 lookups for 4 rent queries — the fourth home is HELD and says it was not looked up, never estimated", holdCalls.length === 3 && byId(hold, 6)?.cap_rate?.status === "held" && /At most 3 rent lookups are made for one view/.test(byId(hold, 6).cap_rate.reason ?? ""), { calls: holdCalls.length, l6: byId(hold, 6)?.cap_rate })
+  check("PF POSITIVE every lookup is the tenant's, on the portal's investment lane, attributed to this client (and there were lookups: an empty list proves nothing)", holdCalls.length > 0 && holdCalls.every((c) => c.brokerageId === B1 && c.systemSource === "portal_investment_snapshot" && c.contactId === C.ivy), holdCalls)
+  check("PF POSITIVE the plan says how its cap rates were sourced, with the provider label a rent must carry", /^3 of these homes have a cap rate from a sourced rent\./.test(hold?.plan?.capRateNote ?? "") && (hold?.plan?.capRateNote ?? "").includes(RE.PROVIDER_RENT_LABEL ?? "∅"), hold?.plan?.capRateNote)
+
+  section("PF NEGATIVE · no invented rent, no spend where the goal is not income, no inferred constraint")
+  const dark = await asInvestor({ investment_strategy: "Buy and Hold", target_cap_rate: 4.8, portfolio_size: 1 })
+  const darkCalls = G.__ZD3.rentCalls.length
+  DUMP.pfDark = dark
+  const readerSays = await (async () => { try { return await RE.estimateMonthlyRentFromComps({ brokerageId: B1, city: "Fixture Bay", state: "FL", zip: "32583", bedrooms: 3, systemSource: "portal_investment_snapshot" }) } catch { return null } })()
+  const note = String(readerSays?.unavailableNote ?? "∅")
+  check("PF NEGATIVE with the rent lane dark (no platform key here) every cap rate is HELD with the reader's own sentence; nothing is sourced, no provider is asked", (dark?.properties ?? []).length === 5 && (dark?.properties ?? []).filter((p: any) => p.id !== L(6)).every((p: any) => p.cap_rate?.status === "held" && (p.cap_rate.reason ?? "").includes(note.slice(1, 60))) && darkCalls === 0 && readerSays?.available === false && /^No home here has a sourced rent yet/.test(dark?.plan?.capRateNote ?? ""), { calls: darkCalls, note: note.slice(0, 120), caps: (dark?.properties ?? []).map((p: any) => p.cap_rate?.reason?.slice(0, 80)) })
+  check("PF positive control: the same world with the lane open DOES source a cap rate (so the dark lane, not the fixture, held them)", byId(hold, 3)?.cap_rate?.status === "sourced")
+  check("PF NEGATIVE a Fix and Flip and a Wholesale ask no rent and show no cap rate figure (today's rent is not their measure)", flipCalls === 0 && wholeCalls === 0 && [...(flip?.properties ?? []), ...(whole?.properties ?? [])].every((p: any) => p.cap_rate?.status === "held" && p.cap_rate?.percent === undefined) && /^Cap rate not looked up: a Fix and Flip/.test(byId(flip, 1)?.cap_rate?.reason ?? ""), { flipCalls, wholeCalls })
+  const odd = await asInvestor({ investment_strategy: "Timeshare" }, { rents: true })
+  check("PF NEGATIVE a strategy outside the list is not ranked for (no guessed goal): newest first, it is named back, and the strategy is asked", odd?.plan?.lens === "awaiting_goal" && /You told us "Timeshare", which is not one of the strategies we rank for/.test(odd?.plan?.orderedBy ?? "") && (odd?.plan?.asks ?? [])[0] === PC.INVESTOR_CRITERIA_ASKS?.investmentStrategy && G.__ZD3.rentCalls.length === 0, { o: odd?.plan?.orderedBy, asks: odd?.plan?.asks })
+
+  const unstated = await asInvestor({}, { rents: true })
+  check("PF NEGATIVE with the rent lane OPEN, an investor who stated no strategy still costs nothing: no lookup, no figure", G.__ZD3.rentCalls.length === 0 && (unstated?.properties ?? []).every((p: any) => p.cap_rate?.percent === undefined), G.__ZD3.rentCalls.length)
+
+  section("PF · the first-time buyer: a STATED minimum partitions; an inferred one does not; no budget → asked, nothing assumed")
+  const ftbWith = async (prefs: Row | null, budget: number | null) => {
+    fresh(U.finn)
+    const c = rows("contacts").find((x) => x.id === C.finn)!
+    c.budget_max = budget
+    if (prefs) rows("property_preferences").push({ id: u("8", 700), contact_id: C.finn, brokerage_id: B1, ...prefs })
+    return (await drive(() => recommend({ contactId: C.finn, limit: 6 }))).r as any
+  }
+  const saidBaths = await ftbWith({ inferred_baths_min: 2, criteria_provenance: { minBaths: { source: "said", value: 2, evidence: "at least two bathrooms", channel: "portal", at: "2026-11-30T00:00:00.000Z", reason: null } } }, 400000)
+  DUMP.pfFtbSaid = saidBaths
+  const inferredBaths = await ftbWith({ inferred_baths_min: 2 }, 400000)
+  check("PF POSITIVE a minimum the buyer SAID (two bathrooms) puts the homes that meet it first, and says why the others fall", idsOf(saidBaths).join(",") === [L(3), L(1), L(6), L(2)].join(",") && /^\$120,000 under your \$400,000 budget · 2 bathrooms \(you asked for at least 2\)/.test(byId(saidBaths, 3)?.match_reason ?? "") && /Only 1 bathroom \(you asked for at least 2\)/.test(byId(saidBaths, 6)?.match_reason ?? "") && /\(your budget, your minimum bathrooms\)/.test(saidBaths?.plan?.orderedBy ?? ""), { ids: idsOf(saidBaths), r3: byId(saidBaths, 3)?.match_reason, o: saidBaths?.plan?.orderedBy })
+  check("PF NEGATIVE the same minimum only INFERRED does not constrain: newest first within the budget, and no bathroom claim", idsOf(inferredBaths).join(",") === [L(6), L(3), L(2), L(1)].join(",") && !(inferredBaths?.properties ?? []).some((p: any) => /bathrooms/.test(p.match_reason ?? "")), { ids: idsOf(inferredBaths) })
+  const inferredBudget = await ftbWith({ inferred_max_price: 300000 }, null)
+  DUMP.pfFtbNoBudget = inferredBudget
+  check("PF NEGATIVE an inferred budget never filters: a buyer who stated none sees every active home, newest first, and is ASKED her budget (in Search, where what she says is saved)", idsOf(inferredBudget).join(",") === [L(6), L(4), L(3), L(2), L(1)].join(",") && inferredBudget?.plan?.nextStep?.label === "Tell us your budget" && inferredBudget?.plan?.nextStep?.href === `/portal/${C.finn}/search` && (inferredBudget?.plan?.asks ?? []).length === 1 && /have not told us your budget/.test(inferredBudget?.plan?.orderedBy ?? ""), { ids: idsOf(inferredBudget), next: inferredBudget?.plan?.nextStep })
+  check("PF positive control: the inferred value IS on her record (so the reader saw it and declined it, not missed it)", rows("property_preferences").some((r) => r.contact_id === C.finn && r.inferred_max_price === 300000))
+  check("PF POSITIVE the stated investor and the first-time buyer in one ZIP get different homes in a different order and different next steps", idsOf(hold).join(",") !== idsOf(saidBaths).join(",") && hold?.plan?.lens !== saidBaths?.plan?.lens && hold?.plan?.nextStep?.label !== saidBaths?.plan?.nextStep?.label, { hold: idsOf(hold), ftb: idsOf(saidBaths) })
+
+  check("PF NEGATIVE a list nothing stated shaped is never labelled personalized (the unstated investor, the buyer with no stated budget, an unknown strategy); a stated one is", unstated?.plan?.personalized === false && odd?.plan?.personalized === false && inferredBudget?.plan?.personalized === false && hold?.plan?.personalized === true && saidBaths?.plan?.personalized === true && flip?.plan?.personalized === true, { unstated: unstated?.plan?.personalized, odd: odd?.plan?.personalized, nob: inferredBudget?.plan?.personalized, hold: hold?.plan?.personalized, ftb: saidBaths?.plan?.personalized })
+  section("PF NEGATIVE · what a person reads")
+  const said = [hold, flip, whole, dark, odd, saidBaths, inferredBudget].flatMap((r: any) => [r?.plan?.orderedBy, r?.plan?.capRateNote, r?.plan?.goal, r?.plan?.nextStep?.label, r?.plan?.nextStep?.why, ...(r?.plan?.asks ?? []), ...(r?.properties ?? []).flatMap((p: any) => [p.match_reason, p.cap_rate?.reason, p.cap_rate?.basis])]).filter((x): x is string => typeof x === "string" && x.length > 0)
+  check("PF NEGATIVE no plan text, reason, held reason or basis carries a stored key or an id", said.length > 40 && !said.some((t) => ENUM_OR_UUID.test(t)), said.filter((t) => ENUM_OR_UUID.test(t)).slice(0, 4))
+  const dash = stripComments(raw("app/components/portal/PersonaPropertiesDashboard.tsx"))
+  check("PF POSITIVE the picked-for-you block renders the asks, the cap-rate note and each home's cap rate (sourced with its basis, or held with its reason)", /recommendationPlan\.asks\.map/.test(dash) && /recommendationPlan\.capRateNote/.test(dash) && /prop\.cap_rate\?\.status === "sourced"/.test(dash) && /prop\.cap_rate\.basis/.test(dash) && /prop\.cap_rate\.reason/.test(dash))
+  // The investor layout has no Saved tab: before phase 2 the block lived only there, so the investor's ranking reached no
+  // screen. The block must be called INSIDE the investor's Deal Flow tab (between its TabsContent and the next one).
+  const deals = dash.indexOf('<TabsContent value="deals"'), nextTab = dash.indexOf("<TabsContent", deals + 1), call = dash.indexOf("renderPickedForYou()", deals)
+  check("PF POSITIVE the investor's Deal Flow tab renders the picked-for-you block (her layout has no Saved tab)", deals > 0 && call > deals && call < nextTab, { deals, call, nextTab })
+  // One order for one set of questions: the criteria card above the block and the plan's asks both come from the one
+  // helper, strategy first (before this the card asked the cap rate first while the plan asked the strategy first).
+  const allMissing = ["targetCapRate", "investmentStrategy", "portfolioSize"]
+  check("PF POSITIVE the criteria card and the plan ask in ONE order, strategy first: both read investorCriteriaAsks", hasFn(PC, "investorCriteriaAsks") && /investorCriteriaAsks\(investorMissing\)/.test(dash) && JSON.stringify(PC.investorCriteriaAsks?.(allMissing)) === JSON.stringify(unstated?.plan?.asks) && PC.investorCriteriaAsks?.(allMissing)?.[0] === PC.INVESTOR_CRITERIA_ASKS?.investmentStrategy, { helper: hasFn(PC, "investorCriteriaAsks") ? PC.investorCriteriaAsks(allMissing) : null, plan: unstated?.plan?.asks })
 }
 
 // ── S6 · the getBuyerCoaching pair: one function, two layers, one path ──────────────────────────────────────────────

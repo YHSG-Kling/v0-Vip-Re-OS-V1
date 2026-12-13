@@ -179,7 +179,7 @@ type FaqDraftOutcome =
   | { status: "refused"; reason: string }
 
 /** The gap tag one FAQ draft carries, per lexicon topic — the idempotency key (one draft per tenant per question). */
-export function faqDraftTag(topic: string): string { return `faq:${topic}` }
+function faqDraftTag(topic: string): string { return `faq:${topic}` }
 
 interface CustomerQuestionDeps {
   /** The tenant's customer questions in the window. Default: chat_messages ⋈ chat_sessions (tenant + website / portal). */
@@ -221,7 +221,7 @@ export interface FaqAnswerMeasurement {
 export type FaqAnswerReview = FaqAnswerMeasurement & { action: { kind: "none" } | { kind: "repair_task"; taskId: string | null; deduped: boolean } | { kind: "not_routed"; reason: string } }
 
 /** PURE — the verdict for a closed comparison, said with its sample. */
-export function faqAnswerVerdict(c: { before: number; after: number }): { verdict: Exclude<FaqVerdict, "too_early">; explanation: string } {
+function faqAnswerVerdict(c: { before: number; after: number }): { verdict: Exclude<FaqVerdict, "too_early">; explanation: string } {
   const W = FAQ_MEASURE.windowDays
   const sample = `${c.before} different customer${c.before === 1 ? "" : "s"} asked in the ${W} days before it was published, ${c.after} in the ${W} days after`
   if (c.before < FAQ_MEASURE.minBaselineAskers) return { verdict: "no_claim", explanation: `No claim: ${sample}. At least ${FAQ_MEASURE.minBaselineAskers} before are needed to judge the answer.` }
@@ -275,7 +275,7 @@ async function publishedFaqArticles(db: Db, brokerageId: string, topic?: string)
 }
 
 /** PER TENANT — every published FAQ answer, measured (the results reader; no writes). */
-export async function measureFaqAnswers(db: Db, a: { brokerageId: string; now?: Date }, deps: Pick<CustomerQuestionDeps, "readQuestions"> = {}): Promise<{ answers: FaqAnswerMeasurement[]; errors: string[] }> {
+async function measureFaqAnswers(db: Db, a: { brokerageId: string; now?: Date }, deps: Pick<CustomerQuestionDeps, "readQuestions"> = {}): Promise<{ answers: FaqAnswerMeasurement[]; errors: string[] }> {
   const now = a.now ?? new Date()
   const list = await publishedFaqArticles(db, a.brokerageId)
   if ("error" in list) return { answers: [], errors: [`FAQ answers not read (${list.error})`] }
@@ -333,7 +333,7 @@ async function reviewFaqAnswerOnQuestion(db: Db, a: { brokerageId: string; topic
  *   · no asker's words, session or identity is stored — the count and the window only, the same discipline as the topic.
  * A refused read or insert drafts nothing and says so; the topic is still submitted (one failure never hides the other).
  */
-export async function draftFaqArticle(db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date }): Promise<FaqDraftOutcome> {
+async function draftFaqArticle(db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date }): Promise<FaqDraftOutcome> {
   const tag = faqDraftTag(a.topic)
   const { data: found, error: readErr } = await db.from("learning_modules").select("id, status").eq("brokerage_id", a.brokerageId).contains("gap_tags", [tag]).limit(1)
   if (readErr) return { status: "refused", reason: `knowledge drafts read refused (${readErr.message}) — no draft written` }

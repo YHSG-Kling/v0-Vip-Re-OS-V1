@@ -291,8 +291,8 @@ function playKind(leak: CoachingLeakKey, play: CoachingPlay): CoachingPlayKind {
 }
 const PLAY_KIND_WORDS: Record<CoachingPlayKind, string> = { self: "Working on it on your own", mentor: "Time with your mentor", course: "An Academy course" }
 const PLAY_KIND_MID: Record<CoachingPlayKind, string> = { self: "working on it on your own", mentor: "time with your mentor", course: "an Academy course" }
-/** The course words a stalled focus searches the Academy with (exported for the proofs; absent = no course play for that leak). */
-export function leakCourseTerms(leak: CoachingLeakKey): readonly string[] { return SWITCH_PLAYS[leak].courseTerms ?? [] }
+// TOMBSTONE (orphan doctrine §1.3): an exported leakCourseTerms accessor stood here and nothing called it. The course words
+// are read where the Academy is searched, learningFor (this file, `const terms = SWITCH_PLAYS[leak].courseTerms`).
 
 /**
  * PURE. The next approach for a focus that did not move, picked from THIS agent's measured record (wave 159 round Z phase 2, lane
@@ -303,7 +303,7 @@ export function leakCourseTerms(leak: CoachingLeakKey): readonly string[] { retu
  * that worked, an approach they have not tried wins ("untried"); with no record, the default order decides and SAYS so
  * ("standard"); a record that could not be read is never "no record". Never an invented resource.
  */
-export function learnedNextPlan(leak: CoachingLeakKey, stalled: CoachingPlay, learning: CoachingContext["learning"]): NextCoachingPlan {
+function learnedNextPlan(leak: CoachingLeakKey, stalled: CoachingPlay, learning: CoachingContext["learning"]): NextCoachingPlan {
   const spec = SWITCH_PLAYS[leak]
   const mentorName = learning?.mentorName ?? null, courseTitle = learning?.courseTitle ?? null
   const textOf = (p: CoachingPlay): string | null =>
@@ -347,7 +347,7 @@ export function learnedNextPlan(leak: CoachingLeakKey, stalled: CoachingPlay, le
 }
 
 /** PURE. The value of a leak metric in a stats row, or null when it has no sample (the same gates the brief uses). */
-export function leakMetricValue(stats: AgentCoachingStats, key: CoachingLeakKey): number | null {
+function leakMetricValue(stats: AgentCoachingStats, key: CoachingLeakKey): number | null {
   switch (key) {
     case "no_shows": return stats.appointments >= MIN_SAMPLE ? stats.noShows / stats.appointments : null
     case "tour_offer": return stats.tours >= MIN_SAMPLE ? stats.offers / stats.tours : null
@@ -362,7 +362,7 @@ export function leakMetricValue(stats: AgentCoachingStats, key: CoachingLeakKey)
 const fmtLeak = (key: CoachingLeakKey, v: number) => (key === "no_shows" || key === "tour_offer" ? pct(v) : key === "deal_health" || key === "competency_gap" ? `${v}/100` : key === "education" ? `${v}%` : String(v))
 
 /** PURE. Did a metric move the better way, the worse way, or not at all (within its tolerance)? */
-export function leakVerdict(key: CoachingLeakKey, before: number, after: number | null): PriorFocusOutcome["verdict"] {
+function leakVerdict(key: CoachingLeakKey, before: number, after: number | null): PriorFocusOutcome["verdict"] {
   if (after === null) return "not_measurable"
   const { worse, tolerance } = LEAK_METRIC[key]
   const better = worse === "higher" ? before - after : after - before
@@ -373,7 +373,7 @@ export function leakVerdict(key: CoachingLeakKey, before: number, after: number 
  * PURE. The peer medians for one agent: the agent's own OFFICE (agents.location_id) when PEER_MIN_COHORT other agents there
  * carry the metric, else the BROKERAGE's other agents, else nothing. The agent's own value is never in its cohort.
  */
-export function peerContextFor(stats: AgentCoachingStats, all: readonly AgentCoachingStats[]): NonNullable<CoachingContext["peers"]> {
+function peerContextFor(stats: AgentCoachingStats, all: readonly AgentCoachingStats[]): NonNullable<CoachingContext["peers"]> {
   const out: NonNullable<CoachingContext["peers"]> = {}
   const others = all.filter((s) => s.agentId !== stats.agentId)
   const office = stats.officeId ? others.filter((s) => s.officeId === stats.officeId) : []
@@ -1335,7 +1335,7 @@ export interface MomentPlan {
  * passed; else a proven, editable template; else it ASKS what would help — it never fills the gap with an invented resource.
  * A course the agent already passed is never the lead (the same course twice is not new help).
  */
-export function coachingHelpLadder(h: { kindLabel: string; mentorName: string | null; course: { title: string; alreadyCompleted: boolean } | null; templateName: string | null }): { lead: MomentPlan["lead"]; leadReason: string; ask: string | null } {
+function coachingHelpLadder(h: { kindLabel: string; mentorName: string | null; course: { title: string; alreadyCompleted: boolean } | null; templateName: string | null }): { lead: MomentPlan["lead"]; leadReason: string; ask: string | null } {
   const courseOpen = h.course && !h.course.alreadyCompleted ? h.course : null
   if (h.mentorName) return { lead: "mentor", leadReason: `${h.mentorName} is your assigned mentor, so a conversation with them comes first${courseOpen ? `; "${courseOpen.title}" backs it up` : h.templateName ? `; "${h.templateName}" backs it up` : ""}.`, ask: null }
   if (courseOpen) return { lead: "course", leadReason: `No mentor is assigned to you, so the course "${courseOpen.title}" leads.`, ask: null }
