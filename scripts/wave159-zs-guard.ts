@@ -17,6 +17,10 @@
  *
  * SIMULATED: in-memory database and storage; every network request is counted and refused; the brands, people, listings and photos
  * are invented here (none is a real tenant).
+ *
+ * The document every check edits is the GUARD'S OWN (fixtureDoc), never a gallery template reached by layer id — the gallery is
+ * redesigned freely by other lanes. It enters a design through the real doors (createDesign from any gallery template of the same
+ * piece type, then saveDesign), and revision numbers are derived from where it stands, never written as literals.
  */
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
@@ -141,6 +145,57 @@ async function world() {
   })
   return { db, deps, stored }
 }
+// ── THE GUARD'S OWN DOCUMENT ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Every check runs on THIS document, never on a gallery template. The gallery is redesigned freely (lane ZT, later gallery lanes),
+// and a proof that reaches into a template by layer id breaks the day the template improves — while proving nothing about the
+// editor. It is a letter flyer laid out as the round-S feature flyer was (the layout these checks' coordinates were written
+// against), with the ids the checks name. Nothing about it is taken from a template except, by KIND, the disclaimer set the studio
+// itself prints on a flyer's imprint. It enters a design through the real doors (fixtureDesign below).
+const FIX_TYPE = "flyer"
+/** A gallery template of the fixture's piece type and page size — chosen by TYPE, so any letter flyer serves. */
+function fixtureTemplate(D: any): any {
+  const tpl = (D.DESIGN_TEMPLATES as any[]).find((t) => t.artifactType === FIX_TYPE && t.size === "letter")
+  if (!tpl) throw new Error(`no gallery template makes a letter ${FIX_TYPE}`)
+  return tpl
+}
+function fixtureDoc(D: any): any {
+  const base = fixtureTemplate(D).build()
+  const imprint = base.pages[0].layers.find((l: any) => l.kind === "imprint")
+  if (!imprint) throw new Error("the gallery's flyer has no compliance imprint to take the disclaimer set from")
+  const fld = (idv: string, name: string, field: string, x: number, y: number, w: number, h: number, fontSize: number, color: string, more: Record<string, unknown> = {}) => ({ kind: "field", id: idv, name, field, x, y, w, h, fontSize, color, align: "left", ...more })
+  return {
+    ...base, title: "Guard flyer", bindings: { listingId: null },
+    pages: [{ id: "zsp1", name: "Front", background: "white", layers: [
+      { kind: "image", id: "p1", name: "Hero photo", role: "photo", assetRef: null, src: null, x: 0, y: 0, w: 612, h: 400, fit: "cover", zoom: 1, focusX: 0.5, focusY: 0.5, mask: "rect", alt: "Hero photo" },
+      { kind: "shape", id: "s2", name: "Brand band", shape: "band", x: 0, y: 330, w: 612, h: 120, fill: "brand:primary" },
+      { kind: "text", id: "t3", name: "Section label", text: "Now available", x: 36, y: 372, w: 300, h: 15.4, fontSize: 11, color: "white", align: "left", bold: true, caps: true },
+      fld("f4", "Address", "listing.address", 36, 392, 540, 34, 26, "white", { bold: true }),
+      fld("f5", "City", "listing.city_state", 36, 462, 300, 20, 13, "muted"),
+      fld("f6", "Price", "listing.price", 376, 456, 200, 32, 24, "brand:primary", { align: "right", bold: true }),
+      fld("f8", "Beds", "listing.beds", 64, 503, 110, 18, 12, "ink"),
+      fld("fa", "Baths", "listing.baths", 214, 503, 110, 18, 12, "ink"),
+      fld("fc", "Square feet", "listing.sqft", 364, 503, 140, 18, 12, "ink"),
+      { kind: "text", id: "te", name: "Description", text: "Describe what makes this home worth a visit — the light, the layout, the street. Keep it to what a buyer can see and verify.", x: 36, y: 548, w: 330, h: 96, fontSize: 11, color: "ink", align: "left", lineHeight: 1.4 },
+      fld("ff", "Agent name", "agent.name", 390, 548, 186, 16, 13.5, "brand:primary", { bold: true }),
+      fld("fi", "Phone", "agent.phone", 407, 583, 169, 13, 10, "ink"),
+      { kind: "qr", id: "ql", name: "QR code", x: 486, y: 642, w: 72, h: 72, destinationUrl: null, scanUrl: null, qrCodeId: null, slug: null },
+      { kind: "image", id: "lm", name: "Brand logo", role: "logo", assetRef: null, src: "brand:logo", x: 36, y: 652, w: 140, h: 48, fit: "contain", alt: "Brand logo" },
+      { kind: "imprint", id: "mn", name: "Compliance imprint", locked: true, disclaimers: [...imprint.disclaimers], x: 18, y: 740.2, w: 576, h: 33.8, fontSize: 6.5, color: "ink" },
+    ] }],
+  }
+}
+/** A design holding the guard's own document, through the REAL doors the editor uses: created from a gallery template of the same
+ *  piece type (a design keeps its piece type), then the guard's document saved over it by saveDesign — and read back. */
+async function fixtureDesign(S: any, D: any, A: any, deps: any, mutate?: (d: any) => void): Promise<any> {
+  const c = await S.createDesign(A, { templateId: fixtureTemplate(D).id }, deps)
+  if (!c.ok) return c
+  const r = await S.readDesign(A, c.id, deps)
+  const doc = fixtureDoc(D); mutate?.(doc)
+  const s = await S.saveDesign(A, { id: c.id, doc, baseRevision: r.revision }, deps)
+  if (!s.ok) throw new Error(`the save refused the guard's own document: ${s.error}`)
+  const back = await S.readDesign(A, c.id, deps)
+  return { ok: back.ok, id: c.id, revision: back.revision, doc: back.doc }
+}
 const rowOf = (db: MemClient, idv: string) => db.tables.marketing_assets.find((r: any) => r.id === idv) as any
 const designUpdates = (db: MemClient) => db.writes.filter((w) => w.table === "marketing_assets" && w.op === "update" && w.matched > 0).length
 const ledger = (db: MemClient) => ((db.tables.agent_action_ledger ?? []) as any[]).map((r) => String(r.action))
@@ -166,7 +221,7 @@ async function sectionManipulation() {
     const a = r(c, { x: 10, y: 0 }, { x: 0, y: 10 }, 0), b = r(c, { x: 10, y: 0 }, { x: 10, y: 3 }, 0, { step: true }), s44 = r(c, { x: 10, y: 0 }, { x: Math.cos((44 * Math.PI) / 180) * 10, y: Math.sin((44 * Math.PI) / 180) * 10 }, 0)
     return [a === 90 && b === 15 && s44 === 45, { a, b, s44 }]
   })
-  const doc = D.designTemplateById("fp-flyer-feature").build()
+  const doc = fixtureDoc(D)
   const pg = () => doc.pages[0]
   await t("Z03 POSITIVE · arrow nudge moves 1 pt, Shift+arrow 10 pt", () => {
     const n = fn(D, "nudgeLayers"), l0 = pg().layers.find((l: any) => l.id === "f6")
@@ -211,7 +266,7 @@ async function sectionManipulation() {
 async function sectionLayers() {
   section("L · Z03 layer tree: rename, drag reorder, hide/show, lock/unlock, group/ungroup")
   const { D } = await modules()
-  const doc = D.designTemplateById("fp-flyer-feature").build()
+  const doc = fixtureDoc(D)
   const ids = (d: any) => d.pages[0].layers.map((l: any) => l.id)
   let g: any = null
   await t("Z03 POSITIVE · grouping three layers makes ONE contiguous run at the topmost member's place, named, with a group id", () => {
@@ -254,7 +309,7 @@ async function sectionLayers() {
 async function sectionText() {
   section("T · Z03 inline rich text: per-run bold, italic, size, colour, letter-spacing; line height; alignment; text-fit warnings")
   const { D } = await modules()
-  const doc = D.designTemplateById("fp-flyer-feature").build()
+  const doc = fixtureDoc(D)
   const te = doc.pages[0].layers.find((l: any) => l.id === "te")
   te.text = "Wake to water light in every room. A four-bedroom coastal modern."
   const at = te.text.indexOf("four-bedroom")
@@ -348,7 +403,7 @@ async function sectionDrawing() {
   const { D, S } = await modules()
   const w = await world()
   const A = actor(U_AG1, BA)
-  const c = await S.createDesign(A, { templateId: "fp-flyer-feature" }, w.deps())
+  const c = await fixtureDesign(S, D, A, w.deps())
   const r = await S.readDesign(A, c.id, w.deps())
   const doc = featureDoc(D, r.doc)
   doc.bindings = { ...(doc.bindings ?? {}), listingId: LST }
@@ -389,13 +444,13 @@ async function sectionDrawing() {
     const f = await pdfFacts(pdf.bytes)
     return [f.types.includes(2) && f.types.includes(3) && f.bms.includes("/Multiply") && f.alphas.some((a) => close(a, 0.8, 1e-3)), f]
   })
-  await t("POSITIVE CONTROL · the same finder reports NO shading and NO blend on the plain template's PDF", async () => {
+  await t("POSITIVE CONTROL · the same finder reports NO shading and NO blend on the plain fixture's PDF", async () => {
     // the SAME design without the round-Z features: the same photo in a rectangle, the same listing and code
-    const c2 = await S.createDesign(A, { templateId: "fp-flyer-feature" }, w.deps())
+    const c2 = await fixtureDesign(S, D, A, w.deps())
     const plain = clone((await S.readDesign(A, c2.id, w.deps())).doc)
     plain.bindings = { ...(plain.bindings ?? {}), listingId: LST }
     plain.pages[0].layers.find((l: any) => l.id === "p1").assetRef = { table: "marketing_assets", id: PHOTO1 }
-    const sp = await S.saveDesign(A, { id: c2.id, doc: plain, baseRevision: 1 }, w.deps())
+    const sp = await S.saveDesign(A, { id: c2.id, doc: plain, baseRevision: c2.revision }, w.deps())
     if (!sp.ok) return [false, sp]
     const q2 = await placeQr(c2.id, sp.doc)
     const p2 = await S.exportDesign(A, { id: c2.id, format: "pdf", expectRevision: q2.revision }, w.deps())
@@ -423,30 +478,31 @@ async function sectionConflict() {
   const { D, S, AA } = await modules()
   const w = await world()
   const A = actor(U_AG1, BA)
-  const c = await S.createDesign(A, { templateId: "fp-flyer-feature" }, w.deps())
+  const c = await fixtureDesign(S, D, A, w.deps())
   const r1 = await S.readDesign(A, c.id, w.deps())
+  const R = Number(r1.revision) // where both tabs start
   const tabA = clone(r1.doc), tabB = clone(r1.doc)
   tabA.pages[0].layers.find((l: any) => l.id === "f6").x += 20
   tabB.pages[0].layers.find((l: any) => l.id === "te").text = "Saved first, from the other tab."
   const sB = await S.saveDesign(A, { id: c.id, doc: tabB, baseRevision: r1.revision }, w.deps())
   const before = JSON.stringify(rowOf(w.db, c.id)), writes = designUpdates(w.db)
   const sA = await S.saveDesign(A, { id: c.id, doc: tabA, baseRevision: r1.revision }, w.deps())
-  await t("Z03 POSITIVE · the first tab's save lands (revision 2)", () => [sB.ok === true && sB.revision === 2, sB])
+  await t("Z03 POSITIVE · the first tab's save lands (the next revision, R+1)", () => [sB.ok === true && sB.revision === R + 1, { sB, R }])
   await t("Z03 NEGATIVE · RACE: the second tab's save from the same revision is REFUSED as a conflict that hands back the WINNING save (revision + document) for merge/reload — and writes nothing", () =>
-    [sA.ok === false && sA.conflict === true && sA.current?.revision === 2 && sA.current?.doc?.pages?.[0]?.layers?.find((l: any) => l.id === "te")?.text === "Saved first, from the other tab." && JSON.stringify(rowOf(w.db, c.id)) === before && designUpdates(w.db) === writes, { ok: sA.ok, conflict: sA.conflict, current: sA.current ? { revision: sA.current.revision } : null }])
+    [sA.ok === false && sA.conflict === true && sA.current?.revision === R + 1 && sA.current?.doc?.pages?.[0]?.layers?.find((l: any) => l.id === "te")?.text === "Saved first, from the other tab." && JSON.stringify(rowOf(w.db, c.id)) === before && designUpdates(w.db) === writes, { ok: sA.ok, conflict: sA.conflict, current: sA.current ? { revision: sA.current.revision } : null }])
   let merged: any = null
-  await t("Z03 POSITIVE · MERGE: both edits survive the three-way merge with no conflict, and the merge saves as revision 3 with its record", async () => {
+  await t("Z03 POSITIVE · MERGE: both edits survive the three-way merge with no conflict, and the merge saves as the next revision (R+2) with its record", async () => {
     const m = fn(D, "mergeDesignDocuments")(r1.doc, tabA, sA.current.doc)
-    merged = await S.saveDesign(A, { id: c.id, doc: m.doc, baseRevision: 2, merge: { mode: "merge", startedFrom: 1, theirsRevision: 2, conflicts: 0, choseMine: 0 } }, w.deps())
+    merged = await S.saveDesign(A, { id: c.id, doc: m.doc, baseRevision: R + 1, merge: { mode: "merge", startedFrom: R, theirsRevision: R + 1, conflicts: 0, choseMine: 0 } }, w.deps())
     const row = rowOf(w.db, c.id).metadata.design
     const L = row.doc.pages[0].layers
-    return [m.clean && merged.ok && merged.revision === 3 && L.find((l: any) => l.id === "f6").x === tabA.pages[0].layers.find((l: any) => l.id === "f6").x && L.find((l: any) => l.id === "te").text === "Saved first, from the other tab." && row.last_merge?.mode === "merge" && row.last_merge?.theirs_revision === 2, { merged, last: row.last_merge }]
+    return [m.clean && merged.ok && merged.revision === R + 2 && L.find((l: any) => l.id === "f6").x === tabA.pages[0].layers.find((l: any) => l.id === "f6").x && L.find((l: any) => l.id === "te").text === "Saved first, from the other tab." && row.last_merge?.mode === "merge" && row.last_merge?.theirs_revision === R + 1, { merged, last: row.last_merge }]
   })
   await t("Z03 POSITIVE · the merge is evidenced in the action ledger (law 5)", () => [ledger(w.db).includes("marketing.design.merge_save"), ledger(w.db)])
   await t("Z03 NEGATIVE · a merge built on a revision that has since moved is refused as a merge conflict and writes nothing", async () => {
     const b4 = JSON.stringify(rowOf(w.db, c.id))
-    const r = await S.saveDesign(A, { id: c.id, doc: tabA, baseRevision: 3, merge: { mode: "merge", startedFrom: 1, theirsRevision: 2, conflicts: 0, choseMine: 0 } }, w.deps())
-    return [r.ok === false && r.conflict === true && /This merge was built on revision 2/.test(r.error) && JSON.stringify(rowOf(w.db, c.id)) === b4, r]
+    const r = await S.saveDesign(A, { id: c.id, doc: tabA, baseRevision: R + 2, merge: { mode: "merge", startedFrom: R, theirsRevision: R + 1, conflicts: 0, choseMine: 0 } }, w.deps())
+    return [r.ok === false && r.conflict === true && new RegExp(`This merge was built on revision ${R + 1}\\b`).test(r.error) && JSON.stringify(rowOf(w.db, c.id)) === b4, r]
   })
   await t("Z03 POSITIVE · a property BOTH tabs changed is a named conflict the person chooses; the default keeps what is already saved", () => {
     const base = r1.doc, mine = clone(base), theirs = clone(base)
@@ -490,7 +546,7 @@ async function sectionConflict() {
   })
   await t("Z03 NEGATIVE · a restore from a stale revision is refused with the current revision handed back, and writes nothing", async () => {
     const b4 = JSON.stringify(rowOf(w.db, c.id))
-    const r = await fn(S, "restoreDesignVersion")(A, { id: c.id, n: v1.n, baseRevision: 1 }, w.deps())
+    const r = await fn(S, "restoreDesignVersion")(A, { id: c.id, n: v1.n, baseRevision: R }, w.deps())
     return [r.ok === false && r.conflict === true && r.current?.revision === restored?.revision && JSON.stringify(rowOf(w.db, c.id)) === b4, r]
   })
   // approval workflow kept: request → (approve stamp, as approveAsset writes it) → a restore RE-OPENS it
@@ -515,7 +571,7 @@ async function sectionBrandData() {
   const { D, S } = await modules()
   const w = await world()
   const A = actor(U_AG1, BA)
-  const c = await S.createDesign(A, { templateId: "fp-flyer-feature" }, w.deps())
+  const c = await fixtureDesign(S, D, A, w.deps())
   const r = await S.readDesign(A, c.id, w.deps())
   await t("Z03 POSITIVE · the brand kit the editor shows is the tenant's record (name, colours, License lines), read by the store", () => [r.ok && r.brand?.primary === BRAND.primary && r.brand?.licenseLine === BRAND.licenseLine && r.brand?.displayName === BRAND.displayName, r.brand])
   await t("Z03 POSITIVE · applying the brand kit turns every literal colour (gradient stops and styled runs too) into the brand's tokens", () => {
@@ -583,11 +639,11 @@ async function sectionEditor() {
 // ═══ §Z Z09 — asset permissions, approver boundaries, wrong-office refusal ════════════════════════════════════════════════
 async function sectionRights() {
   section("Z · Z09 studio rights on a TWO-OFFICE tenant: the canonical oversight (assertOverseesAgentWork) and approver (requireMarketingApprover) rules")
-  const { S, AA } = await modules()
+  const { D, S, AA } = await modules()
   const w = await world()
   const AGENT1 = actor(U_AG1, BA), AGENT2 = actor(U_AG2, BA), BRK1 = actor(U_BRK1, BA, "broker"), OWN = actor(U_OWN, BA, "broker_owner"), OTHER = actor(U_OWNB, BB, "broker_owner")
-  const d1 = await quiet(() => S.createDesign(AGENT1, { templateId: "fp-flyer-feature" }, w.deps()))
-  const d2 = await quiet(() => S.createDesign(AGENT2, { templateId: "fp-flyer-feature" }, w.deps()))
+  const d1 = await quiet(() => fixtureDesign(S, D, AGENT1, w.deps()))
+  const d2 = await quiet(() => fixtureDesign(S, D, AGENT2, w.deps()))
   await t("Z09 [setup] · each agent creates a design in their own office", () => [d1.ok && d2.ok, { d1, d2 }])
   await t("Z09 POSITIVE · office 1's broker opens AND saves an office-1 agent's design (the canonical oversight admits it)", async () => {
     const r = await quiet(() => S.readDesign(BRK1, d1.id, w.deps()))
@@ -600,9 +656,10 @@ async function sectionRights() {
     const b4 = JSON.stringify(rowOf(w.db, d2.id)), n = designUpdates(w.db)
     const r = await quiet(() => S.readDesign(BRK1, d2.id, w.deps()))
     const ownerDoc = (await quiet(() => S.readDesign(AGENT2, d2.id, w.deps()))).doc
-    const s = await quiet(() => S.saveDesign(BRK1, { id: d2.id, doc: ownerDoc, baseRevision: 1 }, w.deps()))
+    // the CURRENT revision, so the office is the only thing that can refuse these
+    const s = await quiet(() => S.saveDesign(BRK1, { id: d2.id, doc: ownerDoc, baseRevision: d2.revision }, w.deps()))
     const v = await quiet(() => S.saveDesignVersion(BRK1, { id: d2.id, name: "Not mine" }, w.deps()))
-    const rs = await quiet(() => fn(S, "restoreDesignVersion")(BRK1, { id: d2.id, n: 1, baseRevision: 1 }, w.deps()))
+    const rs = await quiet(() => fn(S, "restoreDesignVersion")(BRK1, { id: d2.id, n: 1, baseRevision: d2.revision }, w.deps()))
     return [!r.ok && !s.ok && !v.ok && !rs.ok && /office|another agent|team/i.test(String(r.error)) && rs.conflict !== true && JSON.stringify(rowOf(w.db, d2.id)) === b4 && designUpdates(w.db) === n, { r: r.error, s: s.error, v: v.error, rs: rs.error }]
   })
   await t("Z09 [kept] · another agent in the same tenant is refused a colleague's design; another tenant's owner cannot even see it (existing authority, unchanged)", async () => {
