@@ -189,7 +189,7 @@ export async function detectInventoryFriction(db: Db, scope: TenantScope, deps: 
 //     bedrooms when the contact's bedroom count is known;
 //   · and MARKETING CONSENT on record: answerConsentQuestion(consentScopeFor(...), { email, real_estate_services }) — a narrow
 //     grant (a home-value request, market updates) does not cover a listing conversation; an unreadable scope is "no".
-// BLIND SPOTS: team membership is read from team_members only (public.agent_team_id() also reads users.team_id / agents.team_id);
+// BLIND SPOTS: team membership follows the precedence rule (resolveTenantAgentTeams, the app twin of public.agent_team_id());
 // /crm has no id-list filter, so the task names each person's own page (at most OWNER_LINKS_MAX) beside the full count.
 
 const OWNER_LINKS_MAX = 10
@@ -211,13 +211,17 @@ async function shortageAreaOwners(
     if (agErr) return none(`agent read refused: ${agErr.message}`)
     const userId = (ag as { user_id?: string | null } | null)?.user_id ?? null
     if (userId) {
-      const { resolveLedTeamId } = await import("@/lib/kernel/resolve-user-team")
+      const { resolveLedTeamId, resolveTenantAgentTeams } = await import("@/lib/kernel/resolve-user-team")
       const led = await resolveLedTeamId(db as never, userId)
       if (!led.ok) return none(`led team unreadable: ${led.error}`)
       if (led.teamId) {
-        const { data: mem, error: memErr } = await db.from("team_members").select("agent_id").eq("team_id", led.teamId).eq("brokerage_id", a.brokerageId).eq("is_active", true)
-        if (memErr) return none(`team members unreadable: ${memErr.message}`)
-        for (const m of (mem ?? []) as Array<{ agent_id: string | null }>) if (m.agent_id) visibleAgents.add(m.agent_id)
+        // The led team's agents NOW, by the ONE precedence rule (wave 159, round Z, lane ZA2 — team transfer). This read was
+        // team_members alone, so a stale ACTIVE membership kept a transferred agent's owners in the old lead's task and an
+        // agent moved in by users.team_id / agents.team_id never appeared. resolveTenantAgentTeams is the roster the team
+        // lead's contact reach reads (lib/auth/lead-visibility.ts readLedTeamRoster); pinned to the task's tenant.
+        const roster = await resolveTenantAgentTeams(db as never, a.brokerageId)
+        if (!roster.ok) return none(`team roster unreadable: ${roster.error}`)
+        for (const m of roster.agents) if (m.teamId === led.teamId) visibleAgents.add(m.agentId)
       }
     }
     const { data, error } = await db.from("contacts").select("id, first_name, last_name, agent_id, zip_code, city, beds, home_owner_status")
