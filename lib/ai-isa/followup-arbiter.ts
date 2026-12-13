@@ -659,7 +659,7 @@ export interface ArbiterDecision {
   /** WAVE 150 (lane 150QTV, C38 — lane 150JNAD Outside-lane 1): the screened briefs the WRITER receives for the chosen option —
    *  the opportunity mode's brief and the chosen readiness play's brief, side by side. Present only when a movement reading
    *  shaped the decision and an eligible brief exists. Never the evidence itself. */
-  writerBrief?: { mode: string | null; modeBrief: string | null; play: string | null; playBrief: string | null }
+  writerBrief?: { mode: string | null; modeBrief: string | null; play: string | null; playBrief: string | null; recommended?: { play: string; artifact: string | null; cadence: string; handoff: "agent" | null; why: string[] } | null }
   /** WAVE 153 (lane 153F): how long the decision took, measured (wall clock, ms) — the model's answer, or the moment its latency
    *  budget expired. Absent when no model was asked (a lock, the fast path, a single option). Evidence, never a target. */
   latencyMs?: number | null
@@ -1488,8 +1488,13 @@ async function arbitrateExperiencePlan(
   // moving-moments screen them at their source); nothing here composes words.
   if (facts.opportunity && a.opportunity) {
     const mode = a.opportunity.menu.options.find((o) => o.experience === decision.kind && o.status !== "not_eligible") ?? null
-    const play = mode ? a.opportunity.plays?.options.find((p) => p.mode === mode.mode && p.status !== "not_eligible" && !!p.brief) ?? null : null
-    if (mode?.brief || play?.brief) decision.writerBrief = { mode: mode?.mode ?? null, modeBrief: mode?.brief ?? null, play: play?.play ?? null, playBrief: play?.brief ?? null }
+    // WAVE 159 (ZD2, RA03): the play THIS person's context points to (moving-moments recommendReadinessPlay) is preferred when it
+    // rides the chosen mode — so two people on the same mode get the help that fits each (a right-sizing plan vs a first-home
+    // roadmap), each with its them-first why. Otherwise the first eligible play of the mode, as before.
+    const rec = a.opportunity.plays?.recommended ?? null
+    const recOpt = mode && rec ? a.opportunity.plays?.options.find((p) => p.play === rec.play && p.mode === mode.mode && p.status !== "not_eligible" && !!p.brief) ?? null : null
+    const play = recOpt ?? (mode ? a.opportunity.plays?.options.find((p) => p.mode === mode.mode && p.status !== "not_eligible" && !!p.brief) ?? null : null)
+    if (mode?.brief || play?.brief) decision.writerBrief = { mode: mode?.mode ?? null, modeBrief: mode?.brief ?? null, play: play?.play ?? null, playBrief: recOpt && rec?.brief ? rec.brief : play?.brief ?? null, recommended: recOpt && rec ? { play: rec.play, artifact: rec.artifact, cadence: rec.cadence, handoff: rec.handoff, why: rec.why } : null }
   }
   if (decision.kind === a.plan.chosen.kind && decision.waitHours === null) return { plan: a.plan, decision, frame }
   let found: RankedExperience | undefined = a.plan.ranked.find((r) => r.kind === decision.kind)
@@ -1526,7 +1531,7 @@ export function arbitrationLedgerDetail(d: ArbiterDecision, policyRef: string | 
     ...(extra.blindSpots && extra.blindSpots.length > 0 ? { channel_blind_spots: [...extra.blindSpots] } : {}),
     // Wave 148 (148F, ruling 17 — LAW 5): the life-event mode chosen and the rules of the words, for every downstream writer and audit.
     // Wave 150 (C38): which mode / play the writer was briefed with (names only — the briefs are screened copy guidance).
-    ...(d.writerBrief ? { writer_brief: { mode: d.writerBrief.mode, play: d.writerBrief.play } } : {}),
+    ...(d.writerBrief ? { writer_brief: { mode: d.writerBrief.mode, play: d.writerBrief.play, ...(d.writerBrief.recommended ? { recommended: { play: d.writerBrief.recommended.play, artifact: d.writerBrief.recommended.artifact, cadence: d.writerBrief.recommended.cadence, handoff: d.writerBrief.recommended.handoff, why: d.writerBrief.recommended.why.slice(0, 8) } } : {}) } } : {}),
     ...(d.lifeEvent ? { life_event: { mode: d.lifeEvent.mode, canonical: d.lifeEvent.canonical, sensitivity: d.lifeEvent.sensitivity, automated_help_offered: d.lifeEvent.automatedHelpOffered, never_mention: d.lifeEvent.neverMention, tone: d.lifeEvent.tone } } : {}),
   }
 }
@@ -2430,7 +2435,7 @@ interface ArbiterOpportunityInput {
     probability: { rate: number; validated: number } | null
   } | null
   /** WAVE 150 (C38 — lib/intent/moving-moments.ts readinessPlays): the plays the policy left open, each with its screened brief. */
-  plays?: { options: ReadonlyArray<{ play: string; mode: string; status: string; why: string; brief: string | null }>; floor: string; holdout: boolean } | null
+  plays?: { options: ReadonlyArray<{ play: string; mode: string; status: string; why: string; brief: string | null }>; floor: string; holdout: boolean; recommended?: { play: string; artifact: string | null; brief: string | null; cadence: string; handoff: "agent" | null; why: string[] } | null } | null
 }
 type MovementSignalConsumer = (svc: { from: (t: string) => any }, a: { brokerageId: string; contactId: string; now: Date; sinceIso: string; autonomy?: "autonomous" | "supervised" | "unknown"; paidResearchAffordable?: boolean | null }) =>
   Promise<LifeChangeSignal[] | { signals: LifeChangeSignal[]; blindSpot?: string | null; helpers?: ReadonlyArray<ArbiterMovementHelper> | null; opportunity?: ArbiterOpportunityInput | null }>

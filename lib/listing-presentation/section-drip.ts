@@ -26,7 +26,8 @@ import { createHash } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
   redactPriceAmounts, scrubSuggestedPriceKeys, containsPriceAmount, buildSellerSafeCma,
-  type PresentationLike,
+  sellerPrivateFiguresOf, findSellerPrivateFigures,
+  type PresentationLike, type SellerPrivateFigure,
 } from "@/lib/cma/customer-facing-guard"
 import { videoThumbnailEmbed } from "@/lib/video/video-thumbnail-embed"
 import { AVATAR_WORDS_PER_MINUTE } from "@/lib/video/duration-model"
@@ -2147,6 +2148,8 @@ interface PresentationContext {
   /** WAVE 157 (157M.3): the presentation's agent (agents.id and users.id) — a reel must be THIS agent's; the alternate notice goes to them. */
   agentId:         string | null
   agentUserId:     string | null
+  /** WAVE 159 (ZD2, P5): THIS seller's private figures (value range + net-sheet money fields) — read to SCREEN, never rendered. */
+  privateFigures:  SellerPrivateFigure[]
 }
 
 /**
@@ -3150,7 +3153,7 @@ export interface TranscriptReceipt { included: boolean; reason: string | null; c
  * (ai_video_projects.script_content, with its captions flag) or a section render's narration (remotion_composition_renders
  * input_props.narrationScript, else the caption script it burns in). Null text = none could be read, with the reason.
  */
-async function readTouchTranscript(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, reel: SectionReel): Promise<{ text: string | null; receipt: TranscriptReceipt }> {
+async function readTouchTranscript(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, reel: SectionReel): Promise<{ text: string | null; screen?: string[]; receipt: TranscriptReceipt }> {
   const miss = (reason: string): { text: null; receipt: TranscriptReceipt } => ({ text: null, receipt: { included: false, reason, captions: null, source: null } })
   if (reel.state !== "ready") return miss("no video rode this touch")
   if (reel.source === "ai_video_project") {
@@ -3169,7 +3172,9 @@ async function readTouchTranscript(supabase: ReturnType<typeof createServiceClie
   const narration = typeof props.narrationScript === "string" && props.narrationScript.trim() ? props.narrationScript : null
   const caption = typeof props.captionScript === "string" && props.captionScript.trim() ? props.captionScript : null
   if (!narration && !caption) return miss("the render has no narration or caption script")
-  return { text: (narration ?? caption)!, receipt: { included: true, reason: null, captions: Array.isArray(props.captionsCues) ? (props.captionsCues as unknown[]).length > 0 : caption !== null, source: narration ? "narration_script" : "caption_script" } }
+  // WAVE 159 (ZD2, P5): the burned-in subtitles are screened too — the caption script AND the timed cue texts the frame shows.
+  const cueText = Array.isArray(props.captionsCues) ? (props.captionsCues as Array<{ text?: unknown }>).map((c) => (typeof c?.text === "string" ? c.text : "")).join(" \n ") : ""
+  return { text: (narration ?? caption)!, screen: [caption ?? "", cueText, Array.isArray(props.bullets) ? (props.bullets as unknown[]).filter((b) => typeof b === "string").join(" \n ") : ""].filter(Boolean), receipt: { included: true, reason: null, captions: Array.isArray(props.captionsCues) ? (props.captionsCues as unknown[]).length > 0 : caption !== null, source: narration ? "narration_script" : "caption_script" } }
 }
 
 /** What the receipt names as the presentation's next step after this part. */
@@ -3196,7 +3201,7 @@ async function loadPresentationContext(
 ): Promise<PresentationContext | null> {
   const { data: pres, error } = await supabase
     .from("listing_presentations")
-    .select("id, brokerage_id, agent_id, agent_user_id, property_address, presentation_type")
+    .select("id, brokerage_id, agent_id, agent_user_id, property_address, presentation_type, cma_low_value, cma_mid_value, cma_high_value, net_sheet")
     .eq("id", presentationId)
     .maybeSingle()
   if (error) { console.error(`[section-drip] presentation ${presentationId} unreadable: ${error.message}`); return null }
@@ -3235,6 +3240,7 @@ async function loadPresentationContext(
     presentationType: (pres as { presentation_type?: string | null }).presentation_type ?? null,
     agentId:         (pres as { agent_id?: string | null }).agent_id ?? null,
     agentUserId:     pres.agent_user_id ?? null,
+    privateFigures:  sellerPrivateFiguresOf(pres as Parameters<typeof sellerPrivateFiguresOf>[0]),
   }
 }
 
@@ -3351,6 +3357,15 @@ async function sendSectionEmail(
     // The composer REFUSED (a price amount survived redaction). Recorded on the
     // row by the caller as a failed send — never retried into the seller's inbox.
     return { ok: false, to, error: e instanceof Error ? e.message : String(e) }
+  }
+  // WAVE 159 (ZD2 — P5): THE SELLER'S OWN FIGURES, BY VALUE, ACROSS EVERYTHING THIS TOUCH CARRIES. The composer's check is
+  // currency-SHAPED; a bare "432,500" in the clip's audio script (spoken even when the transcript is too short to print), its
+  // burned-in subtitles or the message itself passes it. Each is screened against THIS seller's figures; a hit HOLDS the touch —
+  // nothing is sent — and the recorded reason names which figure and where, never the amount.
+  {
+    const pieces: Array<[string, string | null | undefined]> = [["subject", email.subject], ["message", email.text], ["html", email.html], ["clip audio script", tr.text], ...(tr.screen ?? []).map((t): [string, string] => ["clip subtitles", t])]
+    const hits = pieces.flatMap(([where, v]) => findSellerPrivateFigures(v, ctx.privateFigures).map((label) => `${label} in the ${where}`))
+    if (hits.length) return { ok: false, to, error: `held — a private seller figure reached this touch (${[...new Set(hits)].join("; ")}); nothing was sent (the seller's figures are reviewed in person only)` }
   }
 
   try {

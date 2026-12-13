@@ -41,6 +41,29 @@ async function complianceDesk(ctx: { userId?: string | null; brokerageId?: strin
   return { ok: true }
 }
 
+/**
+ * WAVE 159 · ROUND Z · LANE ZA2 (punch list P3): IS THE SESSION'S PERSON AN AGENT ON THIS DEAL? Their agents.id values in the
+ * session tenant (agents.user_id — never users.id, CLAUDE.md §3) against the ONE definition of the deal's agents
+ * (lib/transactions/role-guard.ts agentsOnDeal: agent_id, buyer_agent_id, seller_agent_id). Asked only before a row that holds
+ * the closing is cleared. FAIL CLOSED: a read that is refused answers `ok: false` and the door changes nothing. Not exported.
+ */
+async function sessionAgentOnDeal(
+  svc: ReturnType<typeof createServiceClient>,
+  ctx: { userId: string; brokerageId: string },
+  transactionId: string,
+): Promise<{ ok: true; onDeal: boolean } | { ok: false }> {
+  const { data: deal, error: dealErr } = await svc.from("transactions").select("agent_id, buyer_agent_id, seller_agent_id")
+    .eq("id", transactionId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (dealErr || !deal) return { ok: false }
+  const { agentsOnDeal } = await import("@/lib/transactions/role-guard")
+  const onDeal = agentsOnDeal(deal as { agent_id?: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null })
+  if (onDeal.length === 0) return { ok: true, onDeal: false }
+  const { data: own, error: ownErr } = await svc.from("agents").select("id").eq("user_id", ctx.userId).eq("brokerage_id", ctx.brokerageId)
+  if (ownErr) return { ok: false }
+  const mine = new Set(((own ?? []) as Array<{ id: string }>).map((a) => a.id))
+  return { ok: true, onDeal: onDeal.some((agentId) => mine.has(agentId)) }
+}
+
 /** The row version a compliance officer edits (OC-4): the check's last change, or its creation when it was never changed. */
 const checkVersionOf = (row: { updated_at?: string | null; created_at?: string | null }): string | null => row.updated_at ?? row.created_at ?? null
 
@@ -229,11 +252,46 @@ export async function updateComplianceCheck(params: {
   // WAVE 152 (lane 152E — "only an authorized, reasoned, audited human override; no approve all; never falsely certify"): a check the
   // closing comparison COMPUTES is cleared only by the comparison; a WAIVER of it — or of any blocking check — is an override that
   // needs the override authority and a written reason, and leaves evidence. The rule is pure (decideComplianceCheckChange).
+  // WAVE 159 · ROUND Z · LANE ZA2 (P3): clearing a row that holds the closing asks whether the session's person is an agent on this
+  // deal (their earnings ride the close — the self-approval shape N09 refuses). Only asked where it can matter; a refused read
+  // changes nothing (fail closed).
+  const clears = params.status === STATUS_PASS || params.status === STATUS_WAIVED
+  let actorIsDealAgent = false
+  if (clears) {
+    const own = await sessionAgentOnDeal(supabase, { userId: String(user.id ?? ""), brokerageId }, params.transactionId)
+    if (!own.ok) return { success: false, error: "Nothing was changed: we could not confirm whether you are an agent on this deal right now. Try again in a moment." }
+    actorIsDealAgent = own.onDeal
+  }
   const decision = decideComplianceCheckChange({
     checkType: String(check.check_type ?? ""), isBlocking: check.is_blocking === true, toStatus: params.status,
     actorMayOverride: COMPLIANCE_OVERRIDE_USER_TYPES.has(String(ctx.userType ?? "").toLowerCase()), reason: params.resolutionNotes ?? null,
+    actorIsDealAgent,
   })
-  if (!decision.ok) return { success: false, error: `Nothing was changed: ${decision.reason}.` }
+  if (!decision.ok) {
+    // LAW 5: a refused attempt to clear one's own deal's blocking row is evidence — who tried, which check, from → to, and the rule
+    // that refused it (plane "closing", verdict "blocked" → DENY). The row is the attempt's only write; the check is untouched.
+    if (decision.code === "deal_agent_self_clear") {
+      const { recordNonAction, governanceRecord } = await import("@/lib/kernel/action-ledger")
+      const rec = await recordNonAction({
+        brokerageId, domain: "compliance", decision: "do_nothing",
+        actor: { type: "user", userId: user.id },
+        subject: { type: "transaction", id: params.transactionId, ref: String(check.check_type ?? params.checkId) },
+        reasonCode: "HUMAN_REQUESTED", riskClass: "LEGAL", systemSource: "compliance_self_clear_refused",
+        reasonDetail: `refused: an agent on this deal asked to mark the blocking check "${String(check.check_label ?? check.check_type ?? "")}" ${params.status}`.slice(0, 500),
+        detail: {
+          check_id: params.checkId, check_type: check.check_type, check_label: check.check_label, from: check.status, to: params.status, user_type: ctx.userType, blocking: check.is_blocking,
+          governance: governanceRecord({
+            plane: "closing", verdict: "blocked", scope: { brokerageId, userId: user.id }, actor: { type: "user", id: user.id },
+            entity: { type: "transaction_compliance_log", id: params.checkId, version: checkVersionOf(check as { updated_at?: string | null; created_at?: string | null }) },
+            objective: `compliance.check.${params.status}`, policyConstraints: ["decideComplianceCheckChange: a deal's own agent never clears its blocking compliance check"],
+            rationale: decision.reason, trustClass: "authorized_human",
+          }),
+        },
+      }, { client: supabase as never })
+      if (!rec.recorded) console.error("[transaction-compliance] the refused self-clear was not recorded on the action ledger:", rec.error ?? "unknown")
+    }
+    return { success: false, error: `Nothing was changed: ${decision.reason}.` }
+  }
 
   const previousStatus = check.status
 

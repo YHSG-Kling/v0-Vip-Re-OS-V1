@@ -72,6 +72,28 @@ async function runRetentionSweep(svc: ReturnType<typeof createServiceClient>, po
   return { basis: policy.basis, retention_days: policy.retentionDays, topics_retired: topicsRetired, rows_deleted: rows.deleted, deletion_due_by: policy.deletionDueBy, deletion_overdue: overdue, errors }
 }
 
+/**
+ * P20 (wave 159 round Z, lane ZD1) — THE MEASURED YIELD of each topic source kind over 60 days: topics filed (content_topic_bank, every
+ * owner — counts only, no row leaves this function) and how many of them seeded a piece (content_topic_uses). Delivery is not read here
+ * (it is per channel — topic-intelligence.ts deliveredTopicAssets), so `delivered` stays null and the ranking says "delivery not measured".
+ * A refused read is said and the ladder's static order stands.
+ */
+async function measureTopicSourceKindYields(svc: ReturnType<typeof createServiceClient>, now: Date): Promise<{ kinds: Array<{ kind: string; filed: number; used: number; delivered: null }> | null; note: string }> {
+  const since = new Date(now.getTime() - 60 * 86_400_000).toISOString()
+  const { data: filed, error: fErr } = await svc.from("content_topic_bank").select("id, raw_data").gte("scraped_at", since).limit(2000)
+  if (fErr) return { kinds: null, note: `yield unread: ${fErr.message}` }
+  const rows = (filed ?? []) as Array<Record<string, unknown>>
+  if (!rows.length) return { kinds: null, note: "no topic filed in 60 days to compare" }
+  const kindOf = new Map<string, string>()
+  for (const r of rows) { const k = (r.raw_data as { intake?: { source_kind?: unknown } } | null | undefined)?.intake?.source_kind; if (typeof r.id === "string" && typeof k === "string") kindOf.set(r.id, k) }
+  const { data: uses, error: uErr } = await svc.from("content_topic_uses").select("topic_id").gte("used_at", since).in("topic_id", [...kindOf.keys()].slice(0, 1000))
+  if (uErr) return { kinds: null, note: `yield unread: ${uErr.message}` }
+  const usedIds = new Set(((uses ?? []) as Array<{ topic_id: string | null }>).map((u) => u.topic_id).filter((x): x is string => !!x))
+  const by = new Map<string, { kind: string; filed: number; used: number; delivered: null }>()
+  for (const [id, k] of kindOf) { const e = by.get(k) ?? { kind: k, filed: 0, used: 0, delivered: null }; e.filed++; if (usedIds.has(id)) e.used++; by.set(k, e) }
+  return { kinds: [...by.values()], note: `${kindOf.size} topic(s) filed in 60 days` }
+}
+
 export async function GET(req: NextRequest) {
   const denied = verifyCronAuth(req)
   if (denied) return denied
@@ -84,14 +106,18 @@ export async function GET(req: NextRequest) {
   const license = await loadRedditLicenseState(svc)
   const platformGate = decideRedditAccess(license, { now: runStartedAt, endpoint: "subreddit_top_listing", purpose: "topic_research", subreddit: null })
   if (!platformGate.allowed) {
-    const { nextLegalTopicSource } = await import("@/lib/content-intel/topic-themes")
-    const next = nextLegalTopicSource("reddit_public")
+    const { nextLegalTopicSource, topicSourceYieldsFromKinds, rankTopicSourcesByYield } = await import("@/lib/content-intel/topic-themes")
+    // P20 (wave 159 round Z, lane ZD1): the source that runs instead is chosen by MEASURED yield (topics each running source filed in
+    // 60 days, and how many seeded a piece) — counts only, platform-wide; too few to compare = the ladder's static order. Zero Reddit requests.
+    const yields = await measureTopicSourceKindYields(svc, runStartedAt)
+    const next = nextLegalTopicSource("reddit_public", yields.kinds ? topicSourceYieldsFromKinds(yields.kinds) : null)
+    const yieldRank = yields.kinds ? rankTopicSourcesByYield(topicSourceYieldsFromKinds(yields.kinds)) : null
     // B5: collection is refused, DELETION is not - a revoked or expired agreement is when the sweep matters most.
     const retention = await runRetentionSweep(svc, redditRetentionPolicy(license, runStartedAt), runStartedAt)
     return NextResponse.json({
       success: true, held: true, requests: 0, sources_processed: 0, retention,
       authorization: { code: platformGate.code, reason: platformGate.reason },
-      runs_instead: next ? { source: next.label, cron: next.cron } : { source: platformGate.alternate, cron: null },
+      runs_instead: next ? { source: next.label, cron: next.cron, chosen_by: yieldRank?.choice?.key === next.key ? yieldRank.choice.why : `the ladder's order (${yields.note})` } : { source: platformGate.alternate, cron: null },
     })
   }
   const { data: sources, error } = await svc

@@ -238,7 +238,7 @@ export function personalDataProblem(text: string | null | undefined): string | n
 /** Brief keys that would carry a person or the source's own wording — stripped before storage, counted. */
 const STRIP_KEYS = /^(?:author\w*|user\w*|profile\w*|member\w*|commenter\w*|comments?|top_?comments|email\w*|phone\w*|contact\w*|name|full_?name|handle|avatar\w*|text|post_?text|source_?text|caption|body|quote\w*|selftext|summary|ad_?copy|ad_?headline|snippet|html)$/i
 /** raw_data keys this intake owns — a caller's brief may not overwrite them. */
-const RESERVED_KEYS = new Set(["intake", "dedup_key", "evidence", "popularity_evidence_type", "provenance", "independent_observations", "creative_brief", "source_removals", "pool_card"])
+const RESERVED_KEYS = new Set(["intake", "dedup_key", "evidence", "popularity_evidence_type", "provenance", "independent_observations", "creative_brief", "source_removals", "pool_card", "trend_signal"])
 const CREATIVE_BRIEF_FIELDS = [
   "consumer_question", "topic_concept", "hook_pattern", "format_pattern", "emotional_need", "market_relevance", "proof_needed",
   "localization_opportunity", "suggested_original_formats", "source_observed_at", "popularity_evidence_type", "source_rights", "expires_at", "exclusion_reason",
@@ -296,6 +296,177 @@ export function refurbishTriggerKindForTopicSource(kind: string | null | undefin
   return kind && Object.prototype.hasOwnProperty.call(REFURBISH_TRIGGER_BY_TOPIC_SOURCE, kind) ? REFURBISH_TRIGGER_BY_TOPIC_SOURCE[kind] : null
 }
 function topicWindowFor(kind: string): { expiresDays: number; maxSourceAgeDays: number } { return KIND_WINDOWS[kind] ?? DEFAULT_WINDOW }
+
+// ══ WAVE 159 ROUND Z (lane ZD1, directive §13.1) — THE PURPOSE-SPECIFIC RIGHTS GATE ════════════════════════════════════════════════
+// A source may be fine to LEARN A PATTERN from and forbidden to QUOTE, and forbidden outright for CONTACTING anyone. One topic row,
+// three purposes, answered here from what the row itself records — its rights class, its status, its source removals, its expiry, the
+// Reddit agreement it rode on (and that agreement's retention), and WHOSE pool it sits in:
+//   ideation     — learn the pattern / question and write something wholly original (the pool's ordinary use);
+//   reproduction — reuse or quote the source's own words or artwork (only the tenant's own or licensed material);
+//   outreach     — contact a person because of the topic: ALWAYS refused — a trend never creates a personal lead.
+// Every pool consumer asks it: the ONE picker (topic-bank.ts pickTopics, ideation), the Refurbish starter (refurbish-run.ts, ideation),
+// and the brief's routes. PURE — no read, no clock but the one passed in.
+
+export const TOPIC_USE_PURPOSES = ["ideation", "reproduction", "outreach"] as const
+export type TopicUsePurpose = (typeof TOPIC_USE_PURPOSES)[number]
+
+/** What each rights class permits, per purpose (owner rule: no content-licensing cost — ideation never needs a paid license). */
+export const TOPIC_RIGHTS_PURPOSES: Readonly<Record<TopicRights, Readonly<Record<TopicUsePurpose, boolean>> & { label: string }>> = Object.freeze({
+  own_content: { ideation: true, reproduction: true, outreach: false, label: "Your own content — reuse it freely; never a reason to contact anyone" },
+  licensed: { ideation: true, reproduction: true, outreach: false, label: "Licensed — reuse within the license; never a contact list" },
+  first_party: { ideation: true, reproduction: false, outreach: false, label: "Your own records — counted themes only, never quoted, never a person" },
+  public_citation: { ideation: true, reproduction: false, outreach: false, label: "Public source — learn from it and credit it; no reuse of its words beyond a credited headline" },
+  public_read_reworded: { ideation: true, reproduction: false, outreach: false, label: "Public page — learn the idea, write your own; never quoted, never a contact" },
+  unknown: { ideation: false, reproduction: false, outreach: false, label: "Rights unknown — not used" },
+})
+
+export interface TopicUseRow { brokerage_id?: string | null; status?: string | null; expires_at?: string | null; topic_title?: string | null; raw_data?: Record<string, any> | null }
+export interface TopicUseDecision { allowed: boolean; purpose: TopicUsePurpose; rights: TopicRights; reason: string; code: string }
+
+/** The rights a stored row carries: the intake stamp, else the creative brief, else the first observation — never upgraded. A theme
+ *  counted from Reddit threads carries the threads' class (public, reworded) whatever its stamp says. */
+export function topicRightsOf(row: TopicUseRow): TopicRights {
+  const rd = row.raw_data ?? {}
+  const known = (v: unknown): v is TopicRights => typeof v === "string" && Object.prototype.hasOwnProperty.call(TOPIC_RIGHTS_PURPOSES, v)
+  if (String(rd.topic_evidence?.theme_key ?? "").startsWith("reddit_trend:")) return "public_read_reworded"
+  const stamped = rd.intake?.rights ?? rd.creative_brief?.source_rights ?? (Array.isArray(rd.provenance) ? rd.provenance[0]?.rights : null)
+  return known(stamped) ? stamped : "unknown"
+}
+
+export function decideTopicUse(row: TopicUseRow, q: { purpose: TopicUsePurpose; tenantId: string | null; now: Date }): TopicUseDecision {
+  const rights = topicRightsOf(row)
+  const no = (code: string, reason: string): TopicUseDecision => ({ allowed: false, purpose: q.purpose, rights, reason, code })
+  if (!(TOPIC_USE_PURPOSES as readonly string[]).includes(q.purpose)) return no("unknown_purpose", "No such use — refused (fail closed).")
+  if (q.purpose === "outreach") return no("trend_never_a_lead", "A topic is never a contact list: no person is contacted, scored or created as a lead because of a trend.")
+  const rd = row.raw_data ?? {}
+  // TENANCY: a tenant's own topic, or the platform's shared pool — never another workspace's private copy.
+  if (row.brokerage_id && row.brokerage_id !== q.tenantId) return no("other_tenant", "This topic belongs to another workspace — it is never copied across workspaces.")
+  if (row.status === "rejected") return no("source_deleted", "Every source behind this topic was deleted or retired — it is not used.")
+  if (row.status === "stale") return no("superseded", "This topic was superseded — it is not used.")
+  const prov = Array.isArray(rd.provenance) ? rd.provenance : []
+  if (Array.isArray(rd.source_removals) && rd.source_removals.length > 0 && prov.length === 0) return no("source_deleted", "Every source behind this topic was removed — dependent content must not start.")
+  const exp = Date.parse(String(row.expires_at ?? ""))
+  if (!Number.isFinite(exp) || exp <= q.now.getTime()) return no("expired", "The topic's time limit has passed — it is not used.")
+  // A REDDIT-DERIVED row stands on the agreement it rode on: a thread filed without one has no reuse basis, and nothing outlives the
+  // agreement's retention (counted from the first observation).
+  if (String(rd.intake?.source_kind ?? "") === "reddit_thread") {
+    const lic = rd.data_license
+    if (!lic || typeof lic !== "object" || !lic.license_id) return no("no_recorded_agreement", "This Reddit topic was filed without a recorded Reddit agreement — it is not used.")
+    const first = Date.parse(String(rd.intake?.first_observed_at ?? ""))
+    const days = Number(lic.retention_days)
+    if (Number.isFinite(first) && Number.isFinite(days) && days > 0 && first + days * DAY_MS <= q.now.getTime()) return no("past_retention", "This Reddit topic is past the agreement's retention — it is not used.")
+  }
+  // ANONYMISATION: a title that carries a person's details is never used, whatever its rights.
+  if (personalDataProblem(row.topic_title ?? null)) return no("personal_data", "The topic text carries personal details — it is not used.")
+  // A row filed BEFORE the intake stamped rights (no stamp anywhere — not an explicit "unknown", which the intake never stores) has
+  // always fed ideation; it keeps that one use, labelled, and nothing more: never quoted, never a contact. A stamped "unknown" refuses.
+  const stamp = rd.intake?.rights ?? rd.creative_brief?.source_rights ?? (prov.length ? prov[0]?.rights : undefined)
+  if (rights === "unknown" && stamp == null && q.purpose === "ideation") {
+    return { allowed: true, purpose: q.purpose, rights, reason: "Filed before source rights were recorded — learn the idea and write it fresh; nothing is quoted and no one is contacted", code: "allowed_unstamped" }
+  }
+  if (!TOPIC_RIGHTS_PURPOSES[rights][q.purpose]) {
+    return no(q.purpose === "reproduction" ? "learn_only" : "rights_unknown", q.purpose === "reproduction"
+      ? `${TOPIC_RIGHTS_PURPOSES[rights].label}. Its words or artwork are not reproduced — an original piece only.`
+      : TOPIC_RIGHTS_PURPOSES[rights].label)
+  }
+  return { allowed: true, purpose: q.purpose, rights, reason: TOPIC_RIGHTS_PURPOSES[rights].label, code: "allowed" }
+}
+
+/**
+ * PURE (ZD1, PUNCHLIST P12 "check every pool consumer") — may a CONSUMER WRITER (newsletter, podcast, farm mail, video, social cadence,
+ * lead magnet, book) take this row from the pool? It must pass the ideation gate above, and a TREND row must be actionable: a weak
+ * sample, a stale trend or a company named in the conversation stays exploratory — filed and visible, never handed to a writer. A
+ * caller that explicitly asks for competitor intelligence (`categoriesAny` names it) still never receives an exploratory trend.
+ */
+export function topicServesConsumerPool(row: TopicUseRow & { categories?: string[] | null }, q: { tenantId: string | null; now: Date; categoriesAny?: readonly string[] | null }): { ok: boolean; reason: string } {
+  const use = decideTopicUse(row, { purpose: "ideation", tenantId: q.tenantId, now: q.now })
+  if (!use.allowed) return { ok: false, reason: use.reason }
+  const sig = (row.raw_data ?? {}).trend_signal as { claims_trend?: unknown; tier?: unknown; consumer_pool?: unknown; audience_relevance?: unknown } | undefined
+  if (sig && sig.claims_trend === true) {
+    if (sig.tier !== "actionable") return { ok: false, reason: `an ${String(sig.tier ?? "unassessed")} trend — not strong enough for a writer yet` }
+    const askedCompetitor = (q.categoriesAny ?? []).includes("competitor_intel")
+    if (sig.consumer_pool !== true && !(askedCompetitor && sig.audience_relevance === "competitor_intelligence")) return { ok: false, reason: "competitor intelligence, not a consumer topic" }
+  }
+  return { ok: true, reason: use.reason }
+}
+
+// ══ ZD1 (RA05 / RA06 / Z12) — TREND → WHAT IT TEACHES → AN ORIGINAL CAMPAIGN, WITH ITS TRIGGER AND ITS READBACK (PURE) ═══════════════
+// The brief a route starts from. Built ONLY from what the pool row stores (the reworded question, the theme's facts, the signal) — the
+// source's words and artwork never appear, no engagement is invented (an inferred figure is labelled, an absent one says "none"), and
+// the readback names the metric, window, baseline and denominator BEFORE anything ships, so a winner can only ever be claimed from a
+// measured result against the tenant's own baseline. No financial return is assumed anywhere in it.
+// Standards applied (marketing:campaign-plan — objective, audience, message, channels, measurement set before launch; ads-creative —
+// the creative answers one audience question in the brand's own voice and is judged on the platform's own measured response).
+
+type CampaignRoute = "refurbish" | "omnipresence" | "newsletter" | "flyer" | "educational_video" | "portal_article"
+const CAMPAIGN_ARTIFACTS: Readonly<Record<CampaignRoute, { family: string[]; metric: string; windowDays: number; baseline: string; denominator: string }>> = Object.freeze({
+  refurbish: { family: ["Original article", "Social post in your own voice"], metric: "engagement rate (engagements ÷ impressions)", windowDays: 28, baseline: "your own 28-day baseline for that platform and post type", denominator: "impressions the platform reported" },
+  omnipresence: { family: ["One approved master", "A native version per connected platform"], metric: "engagement rate per platform", windowDays: 28, baseline: "your own 28-day baseline per platform", denominator: "impressions each platform reported" },
+  newsletter: { family: ["Newsletter module"], metric: "click rate on the module", windowDays: 14, baseline: "your own recent newsletter click rate", denominator: "delivered emails" },
+  flyer: { family: ["Flyer / print piece"], metric: "QR scans by distinct scanners", windowDays: 30, baseline: "your own recent print pieces", denominator: "pieces delivered" },
+  educational_video: { family: ["Video script (fair housing written in)", "Short video"], metric: "views and completion rate", windowDays: 28, baseline: "your own recent education videos", denominator: "impressions the platform reported" },
+  portal_article: { family: ["Article", "FAQ answer"], metric: "visits and questions answered on the page", windowDays: 28, baseline: "your own recent articles", denominator: "page sessions" },
+})
+
+export interface TrendCampaignBrief {
+  version: 1
+  topic_id: string
+  objective: { stage: "awareness" | "consideration"; goal: string; not: string }
+  audience: string
+  teaches: string
+  original_angle: string
+  proof_needed: string
+  artifact: { route: CampaignRoute; family: string[] }
+  trigger: { kind: "actionable_trend" | "topic_route"; tier: string | null; sample: number | null; independent_sources: number | null; evidence_label: string; why: string }
+  readback: { metric: string; window_days: number; baseline: string; denominator: string; claim_rule: string }
+  guardrails: string[]
+}
+
+export function composeTrendCampaignBrief(row: { id: string; title: string | null; raw_data: Record<string, any> | null; categories?: string[] | null; geo_relevance?: { cities?: string[]; states?: string[] } | null }, route: { route: string; why: string }): TrendCampaignBrief | null {
+  if (!Object.prototype.hasOwnProperty.call(CAMPAIGN_ARTIFACTS, route.route)) return null
+  const r = route.route as CampaignRoute
+  const rd = row.raw_data ?? {}
+  const sig = rd.trend_signal && rd.trend_signal.claims_trend === true ? rd.trend_signal : null
+  const question = typeof rd.creative_brief?.consumer_question === "string" && rd.creative_brief.consumer_question.trim() ? rd.creative_brief.consumer_question.trim() : null
+  const place = row.geo_relevance?.cities?.[0] ?? row.geo_relevance?.states?.[0] ?? null
+  const subject = String(question ?? row.title ?? "this question").replace(/^Rising on Reddit:\s*/i, "").slice(0, 200)
+  const proof = typeof rd.creative_brief?.proof_needed === "string" && rd.creative_brief.proof_needed.trim() ? rd.creative_brief.proof_needed.trim() : "verified local facts with their source and date"
+  const art = CAMPAIGN_ARTIFACTS[r]
+  const competitor = sig?.audience_relevance === "competitor_intelligence"
+  return {
+    version: 1, topic_id: row.id,
+    objective: {
+      stage: competitor ? "awareness" : "consideration",
+      goal: `Help people ${place ? `around ${place} ` : ""}understand ${subject.replace(/ in the conversation.*$/i, "")} — judged by ${art.metric} over ${art.windowDays} days against ${art.baseline}.`,
+      not: "Not lead generation: nobody is contacted, scored or filed as a lead because they took part in the conversation.",
+    },
+    audience: competitor
+      ? `People ${place ? `around ${place} ` : ""}weighing how to sell who are asking about ${subject.replace(/ in the conversation.*$/i, "")}`
+      : `People ${place ? `in and around ${place} ` : "in your market "}who are asking about ${subject}`,
+    teaches: sig ? `People ${place ? `around ${place} ` : ""}are asking about ${subject} more than before (${sig.velocity?.basis ?? "counts on record"}) — the questions show what they need explained, not what to copy.` : `People keep asking about ${subject} — the question shows what they need explained.`,
+    original_angle: competitor
+      ? `Answer, in your own words, the questions people raise about ${subject.replace(/ in the conversation.*$/i, "")} — compare only what you can document; never disparage, misstate or mock any company.`
+      : `A wholly original, ${place ? `${place}-specific ` : ""}answer to "${subject}" in your own voice and branding — your facts, your examples, your design; no source wording, no source artwork.`,
+    proof_needed: proof,
+    artifact: { route: r, family: art.family },
+    trigger: { kind: sig ? "actionable_trend" : "topic_route", tier: sig ? String(sig.tier) : null, sample: sig ? Number(sig.velocity?.current ?? 0) : null, independent_sources: sig ? Number(sig.corroboration?.independent_sources ?? 0) : null, evidence_label: sig ? String(sig.engagement?.label ?? "none") : String(rd.evidence?.kind ?? rd.popularity_evidence_type ?? "unknown"), why: String(route.why ?? "").slice(0, 400) },
+    readback: { metric: art.metric, window_days: art.windowDays, baseline: art.baseline, denominator: art.denominator, claim_rule: "a winner is claimed only from a measured result against your own baseline with its sample size; nothing is estimated and no financial return is assumed" },
+    guardrails: [
+      "Original only: no copied text, no copied artwork, no borrowed metrics.",
+      "No engagement is invented: figures shown are measured or labelled as not measured.",
+      "Fair housing is written into the draft, not only checked after it.",
+      "No person is named, contacted or created as a lead because of this topic.",
+    ],
+  }
+}
+
+/** The trend signal a theme carried into the intake (topic-themes.ts assessTrendSignal), validated — or null (not a trend). */
+function trendSignalOf(p: { idea: TopicIdea; extra: Record<string, unknown> }): Record<string, unknown> | null {
+  if (p.idea.sourceKind !== "topic_intelligence") return null
+  const sig = (p.extra.topic_evidence as { signal?: Record<string, unknown> } | undefined)?.signal
+  if (!sig || typeof sig !== "object" || sig.claims_trend !== true) return null
+  return ["actionable", "exploratory", "held"].includes(String(sig.tier)) ? { ...sig } : null
+}
 
 /** The system writer a source kind files under when the caller names no source row (the tenant's own off switch). */
 function systemWriterFor(kind: string): SystemTopicWriter {
@@ -675,6 +846,8 @@ export async function intakeTopicIdeas(db: Db, args: { brokerageId: string | nul
             intake: { ...(prior.raw_data?.intake ?? {}), version: 1, last_observed_at: p.observedAt, freshness: freshnessOf(p, now.toISOString(), prov.length, firstSeen, best.kind) },
             creative_brief: mergedBrief,
             pool_card: topicPoolCard({ ...p, expiresAt: expires }, mergedBrief, prov, best, firstSeen, mergedCategories),
+            // ZD1: a re-observed trend carries its NEW signal (a trend that cooled drops back to exploratory on the next pass).
+            ...(trendSignalOf(p) ? { trend_signal: trendSignalOf(p) } : {}),
           },
         }
         const score = columnScore(best)
@@ -710,6 +883,7 @@ export async function intakeTopicIdeas(db: Db, args: { brokerageId: string | nul
           intake: { version: 1, source_kind: p.idea.sourceKind, rights: p.idea.rights, first_observed_at: p.observedAt, last_observed_at: p.observedAt, refurbish_trigger_kind: refurbishTriggerKindForTopicSource(p.idea.sourceKind), freshness: freshnessOf(p, now.toISOString(), 1, null, ev.kind) },
           creative_brief: brief,
           pool_card: topicPoolCard(p, brief, [entry], ev, null, p.idea.categories ?? []),
+          ...(trendSignalOf(p) ? { trend_signal: trendSignalOf(p) } : {}),
         },
       }).select("id")
       const row = ((ins ?? []) as Array<{ id: string }>)[0]

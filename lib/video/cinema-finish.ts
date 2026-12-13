@@ -792,6 +792,47 @@ export function cinemaSlideFooterStack(width: number, height: number, disclosure
   }
 }
 
+/** WAVE 159 (lane ZD2 — Z14): the portrait arrangement's brand band height (the presenter circle and chapter number live in it). */
+export function deckBandHeight(height: number, isCard: boolean): number {
+  return Math.round(height * (isCard ? 0.36 : 0.31))
+}
+
+/**
+ * WAVE 159 (lane ZD2 — Z14). THE PORTRAIT FIT: the content under the band must END above the caption band, with nothing hidden.
+ * Measured, not hoped: each block's height is estimated from its own type size and the column width (an average glyph of
+ * 0.5 em for the body face, 0.46 em for the italic display face — conservative for both), and the whole type set scales down
+ * by ONE factor until it fits. `fits` is false only below the floor scale (0.6), and then the slide drops its last point
+ * rather than clip it. Pure — the guard drives it.
+ */
+export function deckPortraitFit(a: { width: number; height: number; isCard: boolean; title: string; subtitle?: string | null; points: string[]; eyebrow?: boolean; logo?: boolean; disclosure?: string | null }): { scale: number; needed: number; available: number; fits: boolean; points: string[] } {
+  const { safe, type } = cinemaFrame(a.width, a.height)
+  const u = type.body / 40
+  const bandH = deckBandHeight(a.height, a.isCard)
+  const available = Math.max(0, a.height - cinemaSlideFooterStack(a.width, a.height, a.disclosure ?? null).bodyBottom - (bandH + Math.round(48 * u)))
+  const colW = Math.max(1, a.width - safe.left - safe.right)
+  const lines = (text: string, fs: number, em: number) => Math.max(1, Math.ceil((text.length * fs * em) / colW))
+  const need = (k: number, pts: string[]) => {
+    const tfs = (a.isCard ? 84 : 68) * u * k, pfs = 36 * u * k
+    // Single-line blocks at the browser's normal line height (1.25 em, conservative for both faces).
+    let h = (a.logo ? 60 : 26 * 1.25) * u * k
+    if (a.eyebrow) h += (24 * 1.25 + 16) * u * k
+    h += lines(a.title, tfs, 0.46) * tfs * 1.08
+    h += (5 + 52) * u * k
+    if (a.subtitle) h += lines(a.subtitle, 32 * u * k, 0.5) * 32 * 1.25 * u * k + 12 * u * k
+    for (const p of pts) h += lines(p, pfs, 0.5) * pfs * 1.35 + 12 * u * k
+    return Math.ceil(h)
+  }
+  let pts = a.points.slice()
+  for (;;) {
+    for (let k = 1; k >= 0.6 - 1e-9; k -= 0.05) {
+      const needed = need(k, pts)
+      if (needed <= available) return { scale: Math.round(k * 100) / 100, needed, available, fits: true, points: pts }
+    }
+    if (pts.length === 0) return { scale: 0.6, needed: need(0.6, pts), available, fits: false, points: pts }
+    pts = pts.slice(0, -1)
+  }
+}
+
 // ── § AUDIO — fades derived from the composition, loudness from the master ──
 
 // TOMBSTONE (orphan doctrine §1.3 — wave 159, lane 159P): cinemaMusicFades MOVED to its survivor,

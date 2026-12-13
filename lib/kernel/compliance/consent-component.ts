@@ -390,11 +390,11 @@ export function consentGrantsFor(sub: ConsentComponentSubmission, wording: Conse
   const voiceGiven = wording.boxA !== null ? boxB && sub.marketing.voice : sub.marketing.voice
   // c15:2026-12-09 — BOX A: service and appointment messages about the request, by email / call / text. A SERVICE record: it never
   // covers marketing or an artificial voice (require-contact-consent.ts decidePromotionalContact), and it is optional.
-  // It is written FIRST (wave 159, lane Y9, gate N23). The ledger's newest row naming a channel answers every question about that
-  // channel (answerConsentQuestion), and the grants persist in this order on strictly later stamps — so a Box A row written after
-  // Box B answered "may we text a marketing message?" with "not covered" for a person who had just ticked both boxes. Written
-  // first, Box B's rows are the newest; their purposes include the broad real_estate_services grant, which also covers the reply
-  // about the request, so a service question is still answered yes. With Box B unticked those rows write nothing and Box A decides.
+  // It is written FIRST (wave 159, lane Y9, gate N23): then Box B's rows are the newest, and their purposes include the broad
+  // real_estate_services grant, which also covers the reply about the request. Since wave 159 lane ZA2 the reader no longer depends
+  // on this order: answerConsentQuestion reads each row's consent_box, a box answers only its own question, and a newer row of a
+  // DIFFERENT box is read past — so a later Box-A-only submission no longer shadows an earlier Box B. The order stays because it is
+  // still what a reader without the box stamp (a legacy or door row) would see as "newest decides".
   if (wording.boxA !== null) {
     const boxA = sub.service_updates === true
     if (provided.email) out.push({ family: 'email', slot: 'service_updates', given: boxA, text: wording.boxA, textVersion: v, purposes: service, channels: ['email'] })

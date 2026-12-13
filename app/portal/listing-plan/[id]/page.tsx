@@ -127,7 +127,7 @@ import { PortalPersonaGuide } from "@/app/components/portal/milestone-education-
 // TOMBSTONE (CLAUDE.md §1 case 3): the 159K3 "Your private estimate" link to the approved seller_net_sheet file was removed from
 // this page. The seller's figures now live in the agent's meeting copy of the deck (lib/documents/presentation-deck.ts
 // deckForAudience, audience agent_meeting) and in the staff-only appendix (readStaffMeetingAppendix → StaffAppendix below).
-import { SELLER_CMA_EXPLANATION, sellerNetSheetConcept, sellerCostCategoriesFor, readStaffMeetingAppendix, type StaffMeetingAppendix } from "@/lib/documents/presentation-deck"
+import { SELLER_CMA_EXPLANATION, sellerNetSheetConcept, sellerCostCategoriesFor, readStaffMeetingAppendix, screenSellerPlanPieces, type StaffMeetingAppendix } from "@/lib/documents/presentation-deck"
 
 export const dynamic = "force-dynamic"
 
@@ -180,6 +180,11 @@ function StaffAppendix({ appendix }: { appendix: StaffMeetingAppendix }) {
         {appendix.rows.map((r) => (
           <li key={r.label}>{r.label}: list {money(r.listPrice)} · closing costs {money(r.closingCosts)} · commission {r.commission == null ? r.commissionBasis ?? "not on file" : money(r.commission)} · estimated proceeds {money(r.proceeds)}</li>
         ))}
+      </ul>
+      {/* WAVE 159 (ZD2 — P5): the figures never print without their account — version, assumptions, dates, variable fees. */}
+      <h3 className="mt-4 text-sm font-semibold text-slate-900 dark:text-slate-100">{appendix.provenance.heading}</h3>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-slate-700 dark:text-slate-300">
+        {appendix.provenance.lines.map((l, i) => <li key={i}>{l}</li>)}
       </ul>
     </section>
   )
@@ -356,8 +361,28 @@ export default async function ListingPlanPage({ params, searchParams }: PageProp
     }
   }
 
+  // WAVE 159 (ZD2 — P5): THE SELLER'S OWN FIGURES, BY VALUE, ON THE QR-SERVED PAGE. Everything the page would show for a part —
+  // its note, its narrative, the clip's on-screen bullets and its transcript — is screened against THIS seller's figures by the deck
+  // module (this route still names no financial column). A part that carries one is withheld; an unscreenable plan is not served.
+  const screened = await screenSellerPlanPieces(supabase as never, {
+    brokerageId: String(pres.brokerage_id), presentationId: id,
+    pieces: sections.map((s) => {
+      const props = (s.render_id ? renderById.get(s.render_id)?.input_props : null) as { bullets?: unknown; captionScript?: unknown; narrationScript?: unknown } | null | undefined
+      return { key: s.id, texts: [JSON.stringify(s.body ?? {}), s.title, Array.isArray(props?.bullets) ? (props!.bullets as unknown[]).join(" \n ") : null, typeof props?.captionScript === "string" ? props.captionScript : null, s.render_id ? videoByRender.get(s.render_id)?.transcript ?? null : null] }
+    }),
+  })
+  if (!screened.ok) {
+    console.error("[listing-plan] figure screen could not run — the plan is not served unscreened", screened.reason)
+    return <Unavailable note={HOLD_COPY} />
+  }
   let leakedBodies = 0
   const segments: PlanSegment[] = sections.map((s) => {
+    const figureHit = screened.withheld.get(s.id)
+    if (figureHit) {
+      leakedBodies++
+      console.error(`[listing-plan] section ${s.section_key} withheld — a private seller figure (${figureHit.join("; ")})`)
+      return { key: s.section_key, title: "Part of your plan", note: "Your agent is finishing this part — it is walked through in person at our meeting.", narrative: null, bullets: [], videoUrl: null, playerUrl: null, thumbnailUrl: null, transcript: null }
+    }
     // Defense in depth — the canonical customer-facing guard, applied again at
     // the last chokepoint. A body that leaks a subject valuation is dropped.
     const leaks = s.body ? findSuggestedPriceLeaks(s.body) : []

@@ -1470,11 +1470,11 @@ export async function closeTransactionCommand(params: {
       const fin = await finalizeCommissionAtClose(supabase, { transactionId: params.transactionId, brokerageId: params.brokerageId, actorUserId: params.agentId })
       const rec = (fin as { reconciliation?: CloseCommissionOutcome | null } | undefined)?.reconciliation ?? null
       commissionAtClose = rec
-        ? { state: rec.state, label: rec.label, findings: rec.findings, frozen: rec.frozen }
-        : { state: "UNRECONCILED", label: "CLOSED — PAYOUT REVIEW", findings: ["The commission at this close could not be reconciled — finance must confirm it before any payout."], frozen: true }
+        ? { state: rec.state, label: rec.label, findings: rec.findings, frozen: rec.frozen, listedForFinanceReview: rec.listedForFinanceReview === true, message: rec.message ?? UNRECONCILED_CLOSE.message }
+        : UNRECONCILED_CLOSE
     } catch (e) {
       console.error(`[transactions] commission reconciliation at close threw for ${params.transactionId}: ${e instanceof Error ? e.message : String(e)}`)
-      commissionAtClose = { state: "UNRECONCILED", label: "CLOSED — PAYOUT REVIEW", findings: ["The commission at this close could not be reconciled — finance must confirm it before any payout."], frozen: true }
+      commissionAtClose = UNRECONCILED_CLOSE
     }
 
     // 4. TOMBSTONE (wave 142, lane 142C): the lifetime-customer touchpoint schedule (3-day, 30-day,
@@ -1547,6 +1547,17 @@ interface CloseCommissionOutcome {
   label: string
   findings: string[]
   frozen: boolean
+  /** Wave 159 round Z, lane ZA2 (P6 / Z20 / RA12): the exception is in finance's payout review on this same request. */
+  listedForFinanceReview: boolean
+  /** Wave 159 round Z, lane ZA2: the close-result message the close button shows (lib/commission/reconcile-tracking.ts). */
+  message: string
+}
+
+/** The close whose commission could not be reconciled at all: held, and NOT claimed to be in finance's queue (nobody confirmed it). */
+const UNRECONCILED_CLOSE: CloseCommissionOutcome = {
+  state: "UNRECONCILED", label: "CLOSED — PAYOUT REVIEW", frozen: true, listedForFinanceReview: false,
+  findings: ["The commission at this close could not be reconciled — finance must confirm it before any payout."],
+  message: "Transaction closed — CLOSED — PAYOUT REVIEW. The commission at this close could not be reconciled, and it could not be confirmed in finance's payout review — tell the brokerage's finance admin. Every payout on this deal is held. No commission amount was filled in.",
 }
 
 // ─── reopenTransactionCommand ─────────────────────────────────────────────────

@@ -888,13 +888,18 @@ async function main() {
     const fay = contactRow(id(), B1, { phone: "+13055550166", email: "fay@example.test", first_name: "Fay", state: "FL" })
     mem.tables.contacts.push(fay)
     const nia = contactBy(mem, "Nia"), tex = contactBy(mem, "Tex")
+    // Since wave 159 lane ZA2 (P4) the door no longer stamps the legacy flag from the reply notice alone — held here, and then the
+    // flag is PLANTED true as a pre-ZA2 legacy row (OC-C56) carries it, so the reader below is still judged against a true flag.
+    const niaDoorFlag = nia?.tcpa_consent
+    check("I3 POSITIVE (ZA2 P4) the notice alone no longer stamps the legacy flag: the door leaves Nia's contacts.tcpa_consent false", niaDoorFlag === false, { flag: niaDoorFlag })
+    if (nia) nia.tcpa_consent = true
     freshen(nia); freshen(tex); freshen(fay)
     const sends = () => (G.__E1.smsSends ?? []).length
     const rcc = await tryLoad("lib/kernel/compliance/require-contact-consent.ts")
     const ev = async (c: Row | undefined) => (await drive(() => rcc.phoneConsentEvidenceFor(mem, { brokerageId: B1, contactId: c?.id, phone: c?.phone ?? null }))).r
     const [evFay, evNia, evTex] = [await ev(fay), await ev(nia), await ev(tex)]
     check("I3 NEGATIVE (driven) flag true + no consent record → the evidence-backed answer is NO for texts and for an automated call", fay.tcpa_consent === true && evFay?.sms === false && evFay?.voice === false, evFay)
-    check("I3 NEGATIVE (driven) flag true + only the notice's call-back record → NO automated text, NO automated call", nia?.tcpa_consent === true && evNia?.sms === false && evNia?.voice === false, { flag: nia?.tcpa_consent, evNia })
+    check("I3 NEGATIVE (driven) flag true (a legacy row) + only the notice's call-back record → NO automated text, NO automated call", nia?.tcpa_consent === true && evNia?.sms === false && evNia?.voice === false, { flag: nia?.tcpa_consent, evNia })
     check("I3 POSITIVE CONTROL the person who ticked the text and call boxes → YES for both", evTex?.sms === true && evTex?.voice === true, evTex)
 
     // ── the pure planners: each is handed the flag alone (refused) and then the evidence (allowed) ──
