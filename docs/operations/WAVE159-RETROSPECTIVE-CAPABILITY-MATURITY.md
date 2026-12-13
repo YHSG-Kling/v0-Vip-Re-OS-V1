@@ -191,14 +191,14 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE146 final report: unavailable (not in tree or git history) — traced from open-loop inventory excerpts (146R-*) and current source.
 - Registry ids: `md:ui_capability_surface`, `md:capability_closure`, `md:reaper_net`, `md:os_coverage_ledger`. Proofs (derived): `test:ui-capability-surface`, `test:capability-closure`, `test:reaper-net`, `test:os-coverage-ledger`.
 - Chain: scripts/os-coverage-ledger.ts (static census) + reaperCoverage (runtime) → /dashboard/admin/manager-trust.
-- Evidence (re-read every run): `lib/intelligence/reaper-net.ts:390` defines `reaperCoverage`; `app/dashboard/admin/manager-trust/page.tsx:95` calls `reaperCoverage`.
+- Evidence (re-read every run): `lib/intelligence/reaper-net.ts:393` defines `reaperCoverage`; `app/dashboard/admin/manager-trust/page.tsx:95` calls `reaperCoverage`.
 - Verdict: **INTENDED** (M2 today, M2 intended). An audit is a census, not an agent. It is honest only with its blind spots published (OS-ARBITRATION-COVERAGE.md). This document is the §11 extension of it.
 
 **`consented_intake`** — Consented intake through one door: every capture records purpose-bound consent with provenance; phone is not consent.
 - Requirement source: WAVE147 final report: unavailable — traced from open-loop inventory excerpts (147*) and current source.
 - Registry ids: `md:consented_intake`, `md:one_door_consent`, `olk:147A-SO-01`, `acc:W159-48`, `acc:OC-C55`. Proofs (derived): `test:consented-intake`, `test:one-door-consent`.
 - Chain: public form / ad lead / open house → captureConsentedContact → captureContact (one door) → consent rows → suppression gates at dispatch.
-- Evidence (re-read every run): `lib/contact-pipeline/contact-capture.ts:1196` defines `captureConsentedContact`; `lib/ads/ad-lead-intake.ts:90` calls `captureConsentedContact`; `lib/contact-pipeline/contact-capture.ts:416` defines `captureContact`; `app/actions/seller-open-house.ts:893` calls `captureContact`.
+- Evidence (re-read every run): `lib/contact-pipeline/contact-capture.ts:1205` defines `captureConsentedContact`; `lib/ads/ad-lead-intake.ts:90` calls `captureConsentedContact`; `lib/contact-pipeline/contact-capture.ts:416` defines `captureContact`; `app/actions/seller-open-house.ts:893` calls `captureContact`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Consent must stay deterministic (M2 complete). 147A-SO-01 (a duplicated upsert half) is the open-loop item this door absorbed.
 
 **`movement_intelligence`** — Movement intelligence: real-world signals (moves, permits, life events) advance or safely hold a journey, incl. incomplete or reversed signals.
@@ -343,7 +343,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE153 final report: unavailable — DIRECTIVE §11.1 row 153 quoted; traced from MAINTENANCE_DOMAINS prose and current source.
 - Registry ids: `md:send_crash_recovery`, `md:render_queue_recovery`, `md:two_way_channels`. Proofs (derived): `test:send-recovery`, `test:render-queue-recovery`, `test:two-way-channels`.
 - Chain: provider webhook → ingestProviderTruth → reconciliation ledger → notifyFailedSend; dispatcher → withSendIntent / isOutcomePendingRecovery.
-- Evidence (re-read every run): `lib/outcomes/reconciliation-ledger.ts:149` defines `ingestProviderTruth`; `app/api/webhooks/lob-events/route.ts:75` calls `ingestProviderTruth`; `lib/kernel/completion-tracking.ts:897` defines `notifyFailedSend`; `lib/outcomes/reconciliation-ledger.ts:275` calls `notifyFailedSend`.
+- Evidence (re-read every run): `lib/outcomes/reconciliation-ledger.ts:150` defines `ingestProviderTruth`; `app/api/webhooks/lob-events/route.ts:75` calls `ingestProviderTruth`; `lib/kernel/completion-tracking.ts:897` defines `notifyFailedSend`; `lib/outcomes/reconciliation-ledger.ts:275` calls `notifyFailedSend`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Deterministic recovery; the five unbound recovery rows are tracked under recovery_bindings.
 
 **`campaign_follow_ons`** — Marketing follow-ons: a campaign bundle's next step fires on the response or the delivery failure, and stale follow-ons are recovered.
@@ -512,7 +512,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE157-FINAL-REPORT.md + owner sheet + DIRECTIVE §11.1 row 157 + docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (A0/A0b/F) + security seat census.
 - Registry ids: `md:seat_gate_census_session_and_tenant_is_not_a_seat`, `md:people_doors_contact_lead_buyer_reach`, `acc:W159-07`, `acc:W159-09`, `acc:G159-02`. Proofs (derived): `test:seat-gate-census`, `test:wave159-a3`.
 - Chain: every door → session → assertCanActOnContact / authorizeContactEdit → service client only after the gate.
-- Evidence (re-read every run): `lib/auth/contact-access.ts:115` defines `assertCanActOnContact`; `lib/portal/require-contact-access.ts:210` calls `assertCanActOnContact`; `lib/auth/contact-access.ts:293` defines `authorizeContactEdit`; `app/actions/contacts.ts:438` calls `authorizeContactEdit`.
+- Evidence (re-read every run): `lib/auth/contact-access.ts:115` defines `assertCanActOnContact`; `lib/portal/require-contact-access.ts:210` calls `assertCanActOnContact`; `lib/auth/contact-access.ts:302` defines `authorizeContactEdit`; `app/actions/contacts.ts:438` calls `authorizeContactEdit`.
 - Verdict: **INTENDED IN CODE, OWNER-HELD PROOF** (M2 today, M2 intended). Code-side gates are driven; G159-02 / G159-R2 remain FAIL / owner-held until live readback. Security is deterministic; M2 is the target.
 
 ### Waves 158–159
@@ -549,7 +549,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (S, K) + acceptance OC-C47 / OC-C48 / G159-11.
 - Registry ids: `md:design_studio_in_the_one_command_center`, `md:content_studio`, `acc:OC-C47`, `acc:OC-C48`, `acc:G159-11`. Proofs (derived): `test:wave159-s`, `test:content-studio`.
 - Chain: editor → validateDesignStructure / reorderLayer / snapBox / applyBrandKit → designWriteLock (revision) → design store → pageSvg → export.
-- Evidence (re-read every run): `lib/design-studio/design-store.ts:164` defines `designWriteLock`; `app/actions/marketing-studio.ts:773` calls `designWriteLock`; `lib/design-studio/design-document.ts:743` defines `reorderLayer`; `lib/design-studio/design-store.ts:873` calls `pageSvg`.
+- Evidence (re-read every run): `lib/design-studio/design-store.ts:170` defines `designWriteLock`; `app/actions/marketing-studio.ts:773` calls `designWriteLock`; `lib/design-studio/design-document.ts:1673` defines `reorderLayer`; `lib/design-studio/design-store.ts:1090` calls `pageSvg`.
 - Verdict: **BASIC** (M2 today, M3 intended). A basic layer editor: no rotate, no gradient, crop only via fit/zoom (editor source census). Premium quality bar (DIRECTIVE §6) is ZS's.
 
 **`meeting_kit`** — MeetingKit: actual meeting materials specific to this seller (deck, booklet, box kit), private figures only in the agent copy.
@@ -563,7 +563,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (R6 custom-llm voice-only) + DIRECTIVE §5.
 - Registry ids: `md:live_avatar_widget`, `md:digital_twin_grant_ledger_and_stock_voices`, `md:cloned_voice_consent`, `acc:OC-C29`, `acc:G159-N15`. Proofs (derived): `test:did-integration`, `test:wave159-y8`, `test:wave158-g`.
 - Chain: D-ID custom LLM turn → decideLiveAgentSpeech (voice grant per turn) → speech route → reply; clone → gateClonedVoice → readVoiceConsent.
-- Evidence (re-read every run): `lib/did/speech-route.ts:557` defines `decideLiveAgentSpeech`; `app/api/did/custom-llm/route.ts:664` calls `decideLiveAgentSpeech`; `lib/did/speech-route.ts:658` defines `gateClonedVoice`; `app/actions/phone-provisioning.ts:96` calls `gateClonedVoice`.
+- Evidence (re-read every run): `lib/did/speech-route.ts:557` defines `decideLiveAgentSpeech`; `app/api/did/custom-llm/route.ts:620` calls `decideLiveAgentSpeech`; `lib/did/speech-route.ts:684` defines `gateClonedVoice`; `app/actions/phone-provisioning.ts:96` calls `gateClonedVoice`.
 - Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). R6: the per-turn check covers the VOICE only — a revoked LIKENESS keeps speaking until the session ends. A safety/consent defect, deterministic fix (ZB).
 
 **`video_pipeline`** — Two real video production modes with playable output (Remotion + avatar circle + allowed narration).
@@ -591,7 +591,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (R6 OI-Y11-2: unbound autonomous rows 203 → 5) + DIRECTIVE §11.1 row 159 + §14 RA13.
 - Registry ids: `md:kernel_reaction_replay`, `md:reaper_net`, `md:coverage_ledger_counts_owned_live_capabilities`, `acc:OC-C60`, `acc:G159-20`. Proofs (derived): `test:kernel-reaction-replay`, `test:reaper-net`, `test:wave159-y11`.
 - Chain: reaper net cron → runReaperNet → replayFailedKernelReactions → reactor re-run (non-acting claims skipped) → operator escalation.
-- Evidence (re-read every run): `lib/intelligence/reaper-net.ts:315` defines `runReaperNet`; `app/api/cron/proactive-intelligence/route.ts:153` calls `runReaperNet`; `lib/kernel/kernel-reaction-replay.ts:173` defines `replayFailedKernelReactions`; `lib/intelligence/reaper-net.ts:264` calls `replayFailedKernelReactions`.
+- Evidence (re-read every run): `lib/intelligence/reaper-net.ts:318` defines `runReaperNet`; `app/api/cron/proactive-intelligence/route.ts:153` calls `runReaperNet`; `lib/kernel/kernel-reaction-replay.ts:173` defines `replayFailedKernelReactions`; `lib/intelligence/reaper-net.ts:264` calls `replayFailedKernelReactions`.
 - Verdict: **BASIC** (M2 today, M3 intended). R6 (OI-Y11-2): the kernel reaction replay is built and unbound autonomous rows fell 203 → 5 (3 orchestrator_event, 2 webhook — published as residual); /api/errors/collect has no provable caller (unresolved). Still open (WAVE159-FINAL-REPORT.md:397): whether the reactor's downstream steps (kernel dispatch, sequence enrollment, portal cards) are safe to repeat, and whether they honour a person's pause or do-not-contact inside the 48-hour replay window. RA13's fault injection is not driven by this lane. Bounded recovery that re-plans (M3) follows once every row is bound.
 
 **`net_sheet_provenance`** — Net-sheet provenance: every seller figure carries its source; county estimates cited; the private net sheet never leaks to seller-facing artifacts.
@@ -640,7 +640,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (Y5, T) + CLAUDE.md §5 + acceptance OC-C18 / OC-C19 / G159-N11.
 - Registry ids: `md:zip_territories_and_coordinator_pools`, `md:lead_assignment_method`, `md:contact_taxonomy_lead_is_not_contact_and_auto_enrich_once`, `acc:OC-C18`, `acc:OC-C19`, `acc:G159-N11`. Proofs (derived): `test:wave159-y5`, `test:assignment-method`, `test:wave159-t`.
 - Chain: lead → evaluateCanonicalLeadEligibility → ISA qualification → autoAssignLead (tier / territory) → resolveAgentForContact → contact; TC → applyTcAssignmentPools.
-- Evidence (re-read every run): `lib/lead-assignment/tier-routing.ts:530` defines `autoAssignLead`; `app/actions/lead-assignment/assign-lead.ts:148` calls `autoAssignLead`; `lib/lead-assignment/contact-assignment.ts:94` defines `resolveAgentForContact`; `lib/contact-pipeline/contact-capture.ts:541` calls `resolveAgentForContact`; `lib/transactions/tc-pool.ts:566` defines `applyTcAssignmentPools`.
+- Evidence (re-read every run): `lib/lead-assignment/tier-routing.ts:562` defines `autoAssignLead`; `app/actions/lead-assignment/assign-lead.ts:148` calls `autoAssignLead`; `lib/lead-assignment/contact-assignment.ts:103` defines `resolveAgentForContact`; `lib/contact-pipeline/contact-capture.ts:541` calls `resolveAgentForContact`; `lib/transactions/tc-pool.ts:566` defines `applyTcAssignmentPools`.
 - Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Assignment is (and should stay) deterministic. R6 Y5: leads carry no office column, so multi-office routing is by territory only.
 
 **`buyer_shopping_handoff`** — Buyer shopping handoff: preferences and external listings yield matches and a tour plan; a tour recap and the buyer's search story follow; handoff to Deal Coordinator at contract (RA10).
@@ -654,14 +654,14 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (S, Y2) + acceptance W159-69 / OC-C48.
 - Registry ids: `md:printed_templates_render_with_their_qr`, `acc:W159-69`, `acc:OC-C48`. Proofs (derived): `test:wave159-y2`.
 - Chain: template → pageSvg (folds) → renderPrintPiecePdf → print vendor.
-- Evidence (re-read every run): `lib/design-studio/design-document.ts:53` defines `trifold_letter`; `lib/design-studio/design-document.ts:546` defines `pageSvg`; `lib/documents/artifact-pdf.ts:1181` defines `renderPrintPiecePdf`; `lib/buyer-consultation/consultation-render.ts:761` calls `renderPrintPiecePdf`.
+- Evidence (re-read every run): `lib/design-studio/design-document.ts:78` defines `trifold_letter`; `lib/design-studio/design-document.ts:1006` defines `pageSvg`; `lib/documents/artifact-pdf.ts:1185` defines `renderPrintPiecePdf`; `lib/buyer-consultation/consultation-render.ts:761` calls `renderPrintPiecePdf`.
 - Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). The workflow is real (template → pageSvg → renderPrintPiecePdf, live callers), so the grade is M2; the GEOMETRY is wrong: the tri-fold size has three EQUAL panels (folds at 264 / 528 of 792 pt — baseline B5, both first-party tri-folds, rendered and looked at), so the inside tuck panel is not narrower and a folded piece buckles. Panel order and content are sound (outside: tuck flap · back with contact and QR · front cover). Print geometry is deterministic: done is M2 with correct folds.
 
 **`command_center`** — One Command Center by role: exceptions first, each manager's decision and its explanation visible (§11.2 M4 needs the explanation here).
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (K1) + DIRECTIVE §11.2.
 - Registry ids: `md:one_shell_seven_journeys_command_center_by_role`, `md:command_center_surface`, `acc:OC-C58`. Proofs (derived): `test:wave159-k1`, `test:command-center-surface`.
 - Chain: sidebar → groupNavigationByJourney; Command Center → commandCenterRoleShape → exceptions-first panel.
-- Evidence (re-read every run): `app/config/navigation-config.ts:1554` defines `groupNavigationByJourney`; `app/components/layout/sidebar.tsx:60` calls `groupNavigationByJourney`; `app/dashboard/admin/command-center/exceptions-first-panel.tsx:39` defines `commandCenterRoleShape`; `app/dashboard/admin/command-center/page.tsx:398` calls `commandCenterRoleShape`.
+- Evidence (re-read every run): `app/config/navigation-config.ts:1554` defines `groupNavigationByJourney`; `app/components/layout/sidebar.tsx:60` calls `groupNavigationByJourney`; `app/dashboard/admin/command-center/exceptions-first-panel.tsx:52` defines `commandCenterRoleShape`; `app/dashboard/admin/command-center/page.tsx:401` calls `commandCenterRoleShape`.
 - Verdict: **BASIC** (M2 today, M3 intended). Role shape and exceptions exist; the per-decision rationale (governance block) is not rendered as a decision rail.
 
 ## 5. RA02 — the nine governance planes
