@@ -837,3 +837,84 @@ export function honestPromptForVoice(prompt: string, a: { mayPresentAsAgent: boo
   const kept = prompt.split("\n").filter((line) => !presentsAsAgent(line, null))
   return `${kept.join("\n")}\n\n${stockVoiceHonestyLines(a.agentName)}`
 }
+
+// ─── WAVE 159 (lane ZD2 — gate Z15): ONE receipt plan per avatar path ────────────────────────────────────────────────
+
+/**
+ * The three ways an agent's twin speaks — each leaves its OWN receipt, and the voice is billed once at most:
+ *   did_personal_video     — a one-to-one avatar video (lib/did/index.ts, `video.did.render`). The route (chooseSpeechRoute)
+ *                            decides the voice: integrated / cached audio → no separate voice charge; an IVC clone through our
+ *                            key → ONE ElevenLabs charge booked by D-ID's render (voice_tts_via_did); a hosted narration file →
+ *                            ONE direct ElevenLabs synthesis (voice.tts.synthesize) and the render reuses it.
+ *   slide_narrated_chapter — a presentation chapter (section-narration-orchestrator): with an avatar the avatar CARRIES the
+ *                            speech ("ONE VOICE, NOT TWO" — no separate synthesis); voice-only → one cached synthesis
+ *                            (voice.tts.synthesize, the brokerage/voice/script-hash cache) and the slide composition plays it.
+ *   live_avatar_did_agent  — a live D-ID Agent session (`live_avatar_sessions` meter); a clone through our key books each spoken
+ *                            reply once (voice.live_agent.speak); a premade voice is D-ID's own and books no voice charge.
+ *   live_avatar_simli      — the Simli face backup (video.simli_session.open + streaming minutes); Simli is a FACE only, so the
+ *                            reply is synthesized once by our own voice door (voice.tts.synthesize) — never also booked as a
+ *                            D-ID turn (custom-llm `speech_leg: "self_tts"`, wave 159M).
+ * PURE. The voice-source label is vendor-neutral (Settings never names a vendor).
+ */
+export type AvatarSpeechPath = "did_personal_video" | "slide_narrated_chapter" | "live_avatar_did_agent" | "live_avatar_simli"
+
+export interface SpeechReceipt {
+  /** The receipt's action key, exactly as the booking door writes it. */
+  action: string
+  vendor: "did" | "elevenlabs" | "simli"
+  what: string
+}
+
+export interface SpeechReceiptPlan {
+  path: AvatarSpeechPath
+  receipts: SpeechReceipt[]
+  /** Who produces the speech. */
+  voiceProvider: "video_provider_builtin" | "elevenlabs_via_video_provider" | "elevenlabs_direct" | "reused_narration"
+  /** Separately billed voice charges for ONE render / ONE spoken turn — never more than one. */
+  voiceCharges: number
+  /** For Settings: where the voice comes from, in plain words — no vendor name. */
+  voiceSourceLabel: string
+  why: string
+}
+
+const R_DID_RENDER: SpeechReceipt = { action: "video.did.render", vendor: "did", what: "the avatar video render" }
+const R_EL_VIA_DID: SpeechReceipt = { action: "video.did.render", vendor: "elevenlabs", what: "the voice characters D-ID spoke with our key (voice_tts_via_did, on the render's receipt)" }
+const R_TTS: SpeechReceipt = { action: "voice.tts.synthesize", vendor: "elevenlabs", what: "one narration synthesis (cached by voice and script)" }
+const R_LIVE_SPEAK: SpeechReceipt = { action: "voice.live_agent.speak", vendor: "elevenlabs", what: "the spoken reply's characters, once per turn" }
+const R_SIMLI: SpeechReceipt = { action: "video.simli_session.open", vendor: "simli", what: "the live face session (streaming minutes)" }
+
+export function speechReceiptPlan(path: AvatarSpeechPath, a: { route?: SpeechRoute | null; ownVoice?: boolean; avatar?: boolean; cachedNarration?: boolean } = {}): SpeechReceiptPlan {
+  const own = a.ownVoice === true
+  if (path === "did_personal_video") {
+    const route: SpeechRoute = a.route ?? (own ? "did_external_key" : "did_integrated")
+    if (route === "did_integrated") return { path, receipts: [R_DID_RENDER], voiceProvider: "video_provider_builtin", voiceCharges: 0, voiceSourceLabel: "A standard voice built into the video — speech is included in the render, with no separate voice charge", why: "speech is bundled in the render — no ElevenLabs charge is booked" }
+    if (route === "cached_audio_then_did") return { path, receipts: [R_DID_RENDER], voiceProvider: "reused_narration", voiceCharges: 0, voiceSourceLabel: "Your own voice, from narration already recorded for this script — reused, not bought again", why: "the narration was already bought — the render reuses it" }
+    if (route === "standalone_tts_then_did") return { path, receipts: [R_TTS, R_DID_RENDER], voiceProvider: "elevenlabs_direct", voiceCharges: 1, voiceSourceLabel: "Your own voice, recorded once as a narration file and then given to the video", why: "one direct synthesis; the render reuses the file" }
+    return { path, receipts: [R_DID_RENDER, R_EL_VIA_DID], voiceProvider: "elevenlabs_via_video_provider", voiceCharges: 1, voiceSourceLabel: "Your own voice, spoken inside the video render — one voice charge, on the render", why: "the clone is spoken by the video provider with our key — booked once, on the render's receipt; we never synthesize it ourselves too" }
+  }
+  if (path === "slide_narrated_chapter") {
+    if (a.avatar) {
+      const inner = speechReceiptPlan("did_personal_video", { route: a.route ?? (own ? "did_external_key" : "did_integrated"), ownVoice: own })
+      return { ...inner, path, why: `the chapter's avatar carries the speech (one voice, not two) — ${inner.why}` }
+    }
+    if (a.cachedNarration) return { path, receipts: [], voiceProvider: "reused_narration", voiceCharges: 0, voiceSourceLabel: "Your chapter narration, already recorded for this script — reused", why: "the (voice, script) narration cache already holds it — nothing is bought" }
+    return { path, receipts: [R_TTS], voiceProvider: "elevenlabs_direct", voiceCharges: 1, voiceSourceLabel: own ? "Your own voice, recorded once for each chapter's script and played over the slides" : "A standard voice, recorded once for each chapter's script and played over the slides", why: "voice-only chapter: one cached synthesis; the slide composition plays it (no avatar render)" }
+  }
+  if (path === "live_avatar_did_agent") {
+    return own
+      ? { path, receipts: [R_LIVE_SPEAK], voiceProvider: "elevenlabs_via_video_provider", voiceCharges: 1, voiceSourceLabel: "Your own voice, spoken live by your twin — each reply counted once", why: "the live agent speaks the clone through our key — each spoken reply booked once (voice.live_agent.speak); the session itself is metered as live_avatar_sessions" }
+      : { path, receipts: [], voiceProvider: "video_provider_builtin", voiceCharges: 0, voiceSourceLabel: "A standard voice built into the live conversation — included, with no separate voice charge; it says it is an AI assistant", why: "a premade voice is the live provider's own — no voice charge; the session is metered as live_avatar_sessions" }
+  }
+  return { path, receipts: [R_SIMLI, R_TTS], voiceProvider: "elevenlabs_direct", voiceCharges: 1, voiceSourceLabel: own ? "Your own voice, recorded for each reply while the backup face is on — each reply counted once" : "A standard voice, recorded for each reply while the backup face is on — each reply counted once", why: "the backup face carries no voice — our own voice door synthesizes each reply once; the D-ID turn booking is skipped on this leg" }
+}
+
+/** PURE. The Settings rows: where the twin's voice comes from on each path, for this agent's state — no vendor names. */
+export function voiceSourceRows(a: { ownVoice: boolean; backupFaceOn: boolean }): Array<{ key: AvatarSpeechPath; title: string; label: string }> {
+  const rows: Array<{ key: AvatarSpeechPath; title: string; label: string }> = [
+    { key: "did_personal_video", title: "Personal videos", label: speechReceiptPlan("did_personal_video", { ownVoice: a.ownVoice }).voiceSourceLabel },
+    { key: "slide_narrated_chapter", title: "Presentation chapters", label: speechReceiptPlan("slide_narrated_chapter", { ownVoice: a.ownVoice, avatar: false }).voiceSourceLabel },
+    { key: "live_avatar_did_agent", title: "Live conversations", label: speechReceiptPlan("live_avatar_did_agent", { ownVoice: a.ownVoice }).voiceSourceLabel },
+  ]
+  if (a.backupFaceOn) rows.push({ key: "live_avatar_simli", title: "Live conversations on the backup face", label: speechReceiptPlan("live_avatar_simli", { ownVoice: a.ownVoice }).voiceSourceLabel })
+  return rows
+}
