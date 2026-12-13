@@ -8,7 +8,7 @@ import Link from "next/link"
 import { computeManagerTrust } from "@/lib/kernel/outcome-learning"
 import { loadDealPlayLift } from "@/lib/kernel/deal-play-outcomes"
 import { createServiceClient } from "@/lib/supabase/service"
-import { CommandCenterClient } from "./command-center-client"
+import { CommandCenterClient, DecisionQueueProvider, DecisionRail } from "./command-center-client"
 import { TrustMeter } from "./trust-meter"
 import { EarnedAutonomyPanel } from "./earned-autonomy-panel"
 import { AutonomyAccuracyCard } from "./autonomy-accuracy-card"
@@ -29,7 +29,10 @@ import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-rost
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel, commandCenterRoleShape, commandCenterScopeOptions } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, workspaceSignals } from "./exceptions-first-panel"
+import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
+import { toCanonicalRoles } from "@/lib/security/types"
+import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
 import { AllocationCard } from "./allocation-card"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { MISSION_TYPES } from "@/lib/kernel/missions"
@@ -403,12 +406,23 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     leadsTeam: userType === "team_lead" || baseScope?.kind === "team",
   })
 
+  // THE DECISION RAIL AND THE WORKSPACES (wave 159 round Z, lane ZC — Z01 / Z02). Both are decided HERE, from the SESSION's seat:
+  // the rail holds only decisions this seat may act on — cards with Approve / Edit / Reject for the roster the decision door
+  // itself admits, and COUNTS for a seat that may not decide (and for platform staff), never a draft (decisionRailFor); the
+  // workspaces are the pages already in this seat's own menu, never a page the menu withholds (commandCenterWorkspaces over
+  // getNavigationForRole), each with the live count the loader already read for this seat's scope (counts, not content).
+  const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin })
+  const workspaceLinks = commandCenterWorkspaces(getNavigationForRole(toCanonicalRoles([userType])), { leadDesk: LEAD_DESK_USER_TYPES.has(userType), platform: isSuperadmin })
+  const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
+  const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
+  const decisionRail = <DecisionRail authority={rail.authority} heldSendTotals={isSuperadmin ? null : (data.heldSendTotals ?? null)} autoHandled={handledAutomaticallyFor(data.exceptionsFirst)} />
+
   return (
-    <>
+    <DecisionQueueProvider initial={rail.actions} live={rail.authority.mode === "decide"}>
       {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list (wave 159: always rendered, so a
           view the loader could not build is SAID, never a missing card). */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} />
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} />
       </div>
       {tenantHalt?.halted && (
         <div className="mx-6 mt-4">
@@ -503,14 +517,16 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           {scopeRefusal && <p role="status" className="mt-1 text-red-700">{scopeRefusal}</p>}
         </section>
       )}
+      {/* The board reads the rail's queue: only a seat that may decide receives items (review seats and platform staff: rail.actions
+          is empty, so no draft they may not act on reaches the browser). */}
       <CommandCenterClient
-        data={data}
+        data={{ ...data, pendingActions: rail.actions }}
         scope={isSuperadmin ? "platform" : "brokerage"}
         scopeLabel={scopeLabel}
         canSwitch={canSwitch}
         scopeOptions={scopeOptions}
         currentView={currentView}
       />
-    </>
+    </DecisionQueueProvider>
   )
 }

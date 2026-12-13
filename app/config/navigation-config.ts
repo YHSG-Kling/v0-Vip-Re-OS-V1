@@ -1693,6 +1693,59 @@ export function shellPageContext(
   return { crumbs, section, decisions, primary, help }
 }
 
+// ─── THE COMMAND CENTER'S WORKSPACES (wave 159 round Z, lane ZC — DIRECTIVE §2A) ──────────────────────────────────────
+//
+// OWNER, 2026-12-12: "a unified Command Center with role-dependent workflow focus; clear tabs for Leads/ISA (only
+// authorized), Contacts, Listings, Shopping, Deals, Marketing Studio, Academy, Financials, Support and Settings. Preserve
+// existing information architecture behind a carefully tested nav consolidation; no dead controls."
+//
+// Not a second navigation: each workspace is a LENS over the menu above. Its tile links to the first of its candidate pages
+// that is IN THIS SEAT'S OWN MENU (every list of the role's NavigationConfig, nested groups included), so a tile can only
+// open a page the seat's own sidebar already offers — never a page the seat cannot use, never a duplicate page. A workspace
+// with no candidate in the menu is ABSENT and named as absent (never a disabled control). Leads & ISA additionally needs the
+// lead-desk seat (lib/auth/lead-visibility.ts LEAD_DESK_USER_TYPES — leads belong to the brokerage, CLAUDE.md §5), which the
+// caller resolves from the session. Platform staff get no tenant workspace at all: they enter a tenant through audited act-as.
+
+export type CommandCenterWorkspaceKey = 'leads' | 'contacts' | 'listings' | 'shopping' | 'deals' | 'marketing' | 'academy' | 'financials' | 'support' | 'settings'
+
+/** The ten workspaces, in the owner's order. `candidates` are existing pages, most specific first. */
+export const COMMAND_CENTER_WORKSPACES: ReadonlyArray<{ key: CommandCenterWorkspaceKey; label: string; blurb: string; candidates: readonly string[]; leadDesk?: true }> = [
+  { key: 'leads', label: 'Leads & ISA', blurb: 'The lead desk and the AI ISA’s qualification work', candidates: ['/leads', '/dashboard/isa', '/dashboard/admin/lead-intake'], leadDesk: true },
+  { key: 'contacts', label: 'Contacts', blurb: 'Assigned clients and their next step', candidates: ['/crm', '/lifetime-customers', '/crm/portal-clients'] },
+  { key: 'listings', label: 'Listings', blurb: 'Sellers, listing health and launches', candidates: ['/dashboard/listings'] },
+  { key: 'shopping', label: 'Shopping', blurb: 'Buyers, showings and offers', candidates: ['/dashboard/showings/prep', '/offers', '/dashboard/offers'] },
+  { key: 'deals', label: 'Deals', blurb: 'Signed contracts through closing', candidates: ['/dashboard/transactions', '/transaction/deals'] },
+  { key: 'marketing', label: 'Marketing Studio', blurb: 'Designs, campaigns and their approvals', candidates: ['/dashboard/marketing/studio'] },
+  { key: 'academy', label: 'Academy', blurb: 'Training, coaching and courses', candidates: ['/academy', '/dashboard/education', '/dashboard/admin/education'] },
+  { key: 'financials', label: 'Financials', blurb: 'The figures your role may see', candidates: ['/dashboard/financials/brokerage', '/dashboard/financials/team', '/dashboard/financials/agent'] },
+  { key: 'support', label: 'Support', blurb: 'Help, answers and tickets', candidates: ['/dashboard/help', '/dashboard/admin/support-tickets'] },
+  { key: 'settings', label: 'Settings', blurb: 'Your account, offices and connections', candidates: ['/dashboard/settings/general', '/settings', '/transaction/settings', '/compliance/settings'] },
+]
+
+export interface CommandCenterWorkspaceLink { key: CommandCenterWorkspaceKey; label: string; blurb: string; href: string; destination: string }
+
+/** PURE — the workspaces this seat may open from the Command Center, and the ones it may not (by label). `nav` is the seat's
+ *  OWN navigation (getNavigationForRole over its canonical roles); `leadDesk` is the session's lead-desk answer; `platform`
+ *  is platform staff (no tenant workspace — act-as only). FAIL CLOSED: an empty or unreadable menu offers nothing. */
+export function commandCenterWorkspaces(nav: NavigationConfig | null | undefined, opts: { leadDesk: boolean; platform: boolean }): { offered: CommandCenterWorkspaceLink[]; absent: string[] } {
+  if (opts.platform || !nav) return { offered: [], absent: COMMAND_CENTER_WORKSPACES.map((w) => w.label) }
+  const lists = [nav.sidebarItems, nav.topNavItems, nav.mobileBottomNav, nav.commandPaletteItems]
+  const offered: CommandCenterWorkspaceLink[] = []
+  const absent: string[] = []
+  for (const w of COMMAND_CENTER_WORKSPACES) {
+    let hit: NavItem | null = null
+    if (!w.leadDesk || opts.leadDesk) {
+      for (const c of w.candidates) {
+        for (const list of lists) { hit = findNavItem(list, (i) => !!i.href && pathOf(i.href) === c); if (hit) break }
+        if (hit) break
+      }
+    }
+    if (hit?.href) offered.push({ key: w.key, label: w.label, blurb: w.blurb, href: pathOf(hit.href), destination: hit.label ?? w.label })
+    else absent.push(w.label)
+  }
+  return { offered, absent }
+}
+
 // TOMBSTONE (orphan burn-down, lane E): `filterNavItemsByPermissions` DELETED.
 //
 // It filtered nav items on `NavItem.requiredPermissions`. MEASURED: not one item

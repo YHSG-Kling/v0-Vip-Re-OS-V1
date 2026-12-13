@@ -222,7 +222,14 @@ function resolveImport(fromAbs: string, spec: string): string | null {
 }
 const isUseServer = (code: string) => /^\s*(?:["']use server["'])/.test(code)
 const HONEST_PARTIAL = /not available yet|isn['’]t available yet|not yet available|not configured|isn['’]t configured|awaiting (?:configuration|credentials)|waiting on (?:the )?(?:provider|credentials)|coming soon to your/i
-export function reachOf(pageAbs: string, maxDepth = 6): Reach {
+/** The navigation TABLE (`NAVIGATION_BY_ROLE`) is where a level's surfaces COME FROM (navItems below) — it is not a screen,
+ *  and its hrefs are not links a screen draws. WAVE 159 round Z (lane ZC): the Command Center page imports it to offer the
+ *  seat's own menu as workspaces (commandCenterWorkspaces); walking into it made every href of every role a one-hop surface
+ *  of the Command Center for every level that has the Command Center — measured at the change: 884 → 1,459 role-surfaces,
+ *  an over-claim of reach (platform staff, team leads and agents "reaching" pages their menus never offer). The walk stops
+ *  at the table, exactly as it stops at a ui primitive; X8 holds the control (walked, the table WOULD add its hrefs). */
+const NAV_TABLE = "app/config/navigation-config.ts"
+export function reachOf(pageAbs: string, maxDepth = 6, walkNavTable = false): Reach {
   const r: Reach = { actions: new Map(), apis: new Set(), serverRead: false, dataLibs: new Set(), interactive: false, honestPartial: null, redirectTo: null, visited: 0, links: new Set() }
   const seen = new Set<string>([pageAbs])
   let frontier = [pageAbs]
@@ -272,7 +279,7 @@ export function reachOf(pageAbs: string, maxDepth = 6): Reach {
           if (isUseServer(lc) || /\.from\(\s*["'`]/.test(lc)) r.dataLibs.add(t)
           continue
         }
-        if (!t.startsWith("app/") || t.startsWith("app/components/ui/") || t.startsWith("app/api/")) continue
+        if (!t.startsWith("app/") || t.startsWith("app/components/ui/") || t.startsWith("app/api/") || (t === NAV_TABLE && !walkNavTable)) continue
         if (!seen.has(target)) { seen.add(target); next.push(target) }
       }
     }
@@ -702,6 +709,14 @@ async function main() {
   const known = reachForPage("app/dashboard/transactions/[id]/page.tsx")
   check("X6 the walk finds the action behind a known BUILT screen (the deal page reaches app/actions/**)", known.actions.size > 0, behind(known))
   check("X7 the redirect-only /portal entry reads REDIRECT-or-BUILT (it resolves a contact first), never MISSING", ["REDIRECT", "BUILT"].includes(verdictOf(reachForPage("app/portal/page.tsx"))))
+  // X8 — the navigation table is a SOURCE of surfaces, never a screen's links. Control: the Command Center page imports it;
+  // walked, the table would hand that page every role's hrefs (the defect); stopped, the page keeps only its own links.
+  const ccPage = "app/dashboard/admin/command-center/page.tsx"
+  const ccImportsNav = /from\s+["']@\/app\/config\/navigation-config["']/.test(readCode(join(ROOT, ccPage)))
+  const ccOwn = reachForPage(ccPage).links, ccWalked = reachOf(join(ROOT, ccPage), 6, true).links
+  const inherited = [...ccWalked].filter((l) => !ccOwn.has(l))
+  check(`X8 a page that imports the navigation table does not inherit its hrefs as links (control: walked, the table adds ${inherited.length} hrefs to the Command Center)`,
+    !ccImportsNav || (inherited.length > 50 && inherited.every((l) => !ccOwn.has(l))), `imports=${ccImportsNav} own=${ccOwn.size} walked=${ccWalked.size}`)
 
   // ── A · the derivation ──────────────────────────────────────────────────────
   console.log("\n[A · roles → surfaces → actions]")
