@@ -45,7 +45,7 @@ import {
 // The inputs were already here — app/portal/[contactId]/properties/page.tsx has
 // been computing `customFields` off contacts.metadata and passing it in beside
 // `personaConfig` for exactly this. Only the render site was missing.
-import { getPersonaWidgets, formatWidgetValue, getInvestorCriteria } from "@/lib/portal/persona-config"
+import { getPersonaWidgets, formatWidgetValue, getInvestorCriteria, INVESTOR_CRITERIA_ASKS } from "@/lib/portal/persona-config"
 
 interface PersonaPropertiesDashboardProps {
   contact: any
@@ -85,6 +85,9 @@ interface PersonaPropertiesDashboardProps {
     sqft: number | null
     status: string | null
   }>
+  /** The persona's order for recommendedProperties and its ONE next step (lib/portal/persona-config.ts
+   *  planPersonaRecommendations — wave 159 round Z, lane ZD3, P11). null when there were no recommendations. */
+  recommendationPlan?: { lens: string; orderedBy: string; nextStep: { label: string; why: string; href: string | null }; asks: string[] } | null
   portalView?: string
   buyerSmartSearches?: Array<{
     id: string
@@ -306,6 +309,7 @@ export default function PersonaPropertiesDashboard({
   contactId,
   comingSoonListings = [],
   recommendedProperties = [],
+  recommendationPlan = null,
   portalView,
   buyerSmartSearches = [],
   buyerInferredPrefs = null,
@@ -455,7 +459,10 @@ export default function PersonaPropertiesDashboard({
   // so the widget strip and the cap-rate arithmetic below can never read
   // different keys. The arithmetic itself (meetsTarget etc.) stays HERE — it
   // was never a duplicate of the display strip.
-  const { targetCapRate, investmentStrategy, portfolioSize } = getInvestorCriteria(customFields)
+  // WAVE 159 round Z (lane ZD3, P11): a criterion the investor has not stated is null and ASKED — never shown as a
+  // defaulted 7% / "Buy and Hold" goal of theirs. The ask goes to the journey's investment-criteria form.
+  const { targetCapRate, investmentStrategy, portfolioSize, missing: investorMissing } = getInvestorCriteria(customFields)
+  const investorAskHref = `/portal/${contactId}/journey`
 
   // AI Smart Search handler
   // `spokenQuery` lets the voice control run the search with the transcript it
@@ -1258,7 +1265,7 @@ export default function PersonaPropertiesDashboard({
           <h1 className="text-2xl font-bold">{personaConfig.propertySearchTitle || "Property Search"}</h1>
           <p className="text-muted-foreground">{personaConfig.propertySearchDescription || "Find your perfect property with AI-powered matches"}</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Badge variant="outline" className="py-2 px-3">
             <Heart className="w-4 h-4 mr-2 text-red-500" />
             {visibleSavedProperties.length} Saved
@@ -1270,7 +1277,7 @@ export default function PersonaPropertiesDashboard({
           {persona === "investor" && (
             <Badge variant="outline" className="py-2 px-3">
               <Target className="w-4 h-4 mr-2 text-green-500" />
-              {targetCapRate}% Target Cap
+              {targetCapRate !== null ? `${targetCapRate}% Target Cap` : "Target cap rate not stated"}
             </Badge>
           )}
         </div>
@@ -1523,7 +1530,7 @@ export default function PersonaPropertiesDashboard({
             {/* Investment Criteria Summary */}
             <Card className="bg-gradient-to-r from-green-50 to-emerald-50 border-green-200">
               <CardContent className="p-4 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-4">
                     <div className="p-3 rounded-xl bg-white shadow-md">
                       <Target className="w-6 h-6 text-green-600" />
@@ -1531,8 +1538,17 @@ export default function PersonaPropertiesDashboard({
                     <div>
                       <h3 className="font-semibold">Investment Criteria</h3>
                       <p className="text-sm text-muted-foreground">
-                        Strategy: {investmentStrategy} | Target Cap Rate: {targetCapRate}% | Portfolio: {portfolioSize} properties
+                        Strategy: {investmentStrategy ?? "not stated"} | Target Cap Rate: {targetCapRate !== null ? `${targetCapRate}%` : "not stated"} | Portfolio: {portfolioSize !== null ? `${portfolioSize} properties` : "not stated"}
                       </p>
+                      {investorMissing.length > 0 && (
+                        <div className="mt-2 text-xs text-muted-foreground">
+                          <p>We will not assume these for you:</p>
+                          <ul className="list-disc pl-4">
+                            {investorMissing.map((m) => (<li key={m}>{INVESTOR_CRITERIA_ASKS[m]}</li>))}
+                          </ul>
+                          <Link href={investorAskHref} className="text-green-700 underline font-medium">Tell us your criteria</Link>
+                        </div>
+                      )}
                       {investorAlert && (
                         <p className="text-xs text-muted-foreground mt-1">
                           Deal alerts: {investorAlert.alert_name || "Saved search"}
@@ -1574,9 +1590,11 @@ export default function PersonaPropertiesDashboard({
                     <BarChart3 className="w-16 h-16 mx-auto text-muted-foreground mb-4" />
                     <h3 className="text-xl font-semibold mb-2">Start Building Your Deal Pipeline</h3>
                     <p className="text-muted-foreground mb-4">
-                      Use AI search above to find investment properties matching your {targetCapRate}% cap rate target.
+                      {targetCapRate !== null
+                        ? `Use AI search above to find investment properties matching your ${targetCapRate}% cap rate target.`
+                        : "Use AI search above to find investment properties. Tell us your target cap rate and we will screen deals against it."}
                     </p>
-                    <Button onClick={() => setNaturalQuery("Investment property with 7% cap rate")}>
+                    <Button onClick={() => setNaturalQuery(targetCapRate !== null ? `Investment property with ${targetCapRate}% cap rate` : "Investment property")}>
                       <Search className="w-4 h-4 mr-2" /> Find Investment Deals
                     </Button>
                   </CardContent>
@@ -1633,9 +1651,11 @@ export default function PersonaPropertiesDashboard({
                     </p>
                     {dealMetrics?.cap_rate != null ? (
                       <p className="text-xs text-green-700 mt-1">
-                        {Number(dealMetrics.cap_rate) >= Number(targetCapRate)
-                          ? `At or above your ${targetCapRate}% target.`
-                          : `Below your ${targetCapRate}% target.`}
+                        {targetCapRate === null
+                          ? "No target cap rate stated yet, so this is not compared to one."
+                          : Number(dealMetrics.cap_rate) >= targetCapRate
+                            ? `At or above your ${targetCapRate}% target.`
+                            : `Below your ${targetCapRate}% target.`}
                       </p>
                     ) : (
                       <p className="text-xs text-green-700/80 mt-1">
@@ -1922,16 +1942,29 @@ export default function PersonaPropertiesDashboard({
         {tabConfig.tabs.includes("saved") && (
           <TabsContent value="saved" className="space-y-6">
 
-            {/* AI Picks for You — shown above saved list when recommendations exist */}
+            {/* Picked for you — shown above saved list when recommendations exist. The order is the persona's rule
+                (planPersonaRecommendations), not a model's choice, so the heading no longer says "AI" (wave 159 round Z, ZD3). */}
             {recommendedProperties.length > 0 && (
               <section className="mb-2">
                 <div className="flex items-center gap-2 mb-4">
                   <Sparkles className="h-5 w-5 text-primary" />
-                  <h2 className="text-base font-semibold">AI Picks for You</h2>
+                  <h2 className="text-base font-semibold">Picked for you</h2>
                   <Badge className="bg-primary/10 text-primary text-xs border-0">Personalized</Badge>
                 </div>
+                {recommendationPlan && (
+                  <div className="mb-4 rounded-lg border border-border bg-muted/40 p-3 text-sm">
+                    <p className="text-muted-foreground">{recommendationPlan.orderedBy}</p>
+                    <p className="mt-2 font-medium">
+                      Your next step:{" "}
+                      {recommendationPlan.nextStep.href
+                        ? <Link href={recommendationPlan.nextStep.href} className="text-primary underline">{recommendationPlan.nextStep.label}</Link>
+                        : recommendationPlan.nextStep.label}
+                    </p>
+                    <p className="text-xs text-muted-foreground">{recommendationPlan.nextStep.why}</p>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {recommendedProperties.map((prop: any) => (
+                  {recommendedProperties.map((prop: any, i: number) => (
                     <div key={prop.id} className="rounded-xl border border-border overflow-hidden hover:shadow-md transition-shadow bg-card">
                       <div className="aspect-[4/3] bg-muted relative">
                         {prop.primary_image_url ? (
@@ -1942,7 +1975,8 @@ export default function PersonaPropertiesDashboard({
                           </div>
                         )}
                         <div className="absolute top-2 left-2">
-                          <Badge className="bg-primary text-primary-foreground text-xs">AI Pick</Badge>
+                          {/* The rank comes from the persona's ordering rule above, so the badge names the rank, not a model. */}
+                          <Badge className="bg-primary text-primary-foreground text-xs">{i === 0 ? "Top pick" : `Pick ${i + 1}`}</Badge>
                         </div>
                       </div>
                       <div className="p-4">

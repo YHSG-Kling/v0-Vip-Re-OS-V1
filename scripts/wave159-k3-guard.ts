@@ -690,12 +690,16 @@ async function main() {
       check("§T IDEMPOTENT — replaying the same evaluation twice merges into the SAME topic (still one row)", replay.status === "submitted" && replay2.status === "submitted" && T.content_topic_bank.length === 1, { replay, rows: T.content_topic_bank.length })
       const after = Object.fromEntries(Object.entries(T).map(([k, v]) => [k, (v as Row[]).length]))
       const grown = Object.keys(after).filter((k) => (after[k] ?? 0) > (JSON.parse(before)[k] ?? 0) && !["chat_sessions", "chat_messages"].includes(k))
-      check("§T NOTHING PUBLISHED — the topic waits as `fresh` in the pool; the only tables written are the pool and its source record (no content, no post, no send)",
-        bank[0]?.status === "fresh" && grown.length >= 1 && grown.every((k) => k === "content_topic_bank" || k === "content_topic_sources"), { status: bank[0]?.status, grown })
+      // WAVE 159 round Z (lane ZD3, P15): the same crossing now also opens ONE knowledge-article DRAFT for a person to answer
+      // (website-question-topics.ts draftFaqArticle). A draft is not published, so the rule below is unchanged — nothing
+      // published, no post, no send: the only other table that may grow is learning_modules, by one row, in status draft.
+      const drafts = T.learning_modules ?? []
+      check("§T NOTHING PUBLISHED — the topic waits as `fresh` in the pool; the only tables written are the pool, its source record and one unpublished FAQ draft (no content published, no post, no send)",
+        bank[0]?.status === "fresh" && grown.length >= 1 && grown.every((k) => k === "content_topic_bank" || k === "content_topic_sources" || k === "learning_modules") && drafts.length <= 1 && drafts.every((d) => d.status === "draft"), { status: bank[0]?.status, grown, drafts: drafts.map((d) => d.status) })
       const IDENT = new RegExp(`${C1}|${C2}|${C3}|"s-\\d+"|"m-\\d+"|usually put down`)
       check("§T POSITIVE CONTROL — the identity finder sees a contact id, a session id and the asked words", IDENT.test(`{"c":"${C2}"}`) && IDENT.test('{"session":"s-4"}') && IDENT.test("do buyers usually put down"))
-      check("§T — the proposal (pool row and its source record) carries no asker identity or words (no contact id, no session id, not the asked sentence)",
-        !IDENT.test(JSON.stringify([bank[0] ?? {}, T.content_topic_sources ?? []])), JSON.stringify([bank[0] ?? {}, T.content_topic_sources ?? []]).slice(0, 600))
+      check("§T — the proposal (pool row, its source record and the FAQ draft) carries no asker identity or words (no contact id, no session id, not the asked sentence)",
+        !IDENT.test(JSON.stringify([bank[0] ?? {}, T.content_topic_sources ?? [], drafts])), JSON.stringify([bank[0] ?? {}, T.content_topic_sources ?? [], drafts]).slice(0, 600))
     } else check("§T — considerCustomerQuestion loads", false)
   }
 

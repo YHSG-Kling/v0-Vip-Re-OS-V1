@@ -2,7 +2,13 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { CoachingDashboardClient } from "./coaching-dashboard-client"
-import { getBuyerCoaching } from "@/lib/intelligence/coaching-engine"
+// WAVE 159 round Z (lane ZD3, punch list P14 — the CLAUDE.md §6 same-name pair). Two exports are called getBuyerCoaching: the
+// survivor engine (lib/intelligence/coaching-engine.ts:53, positional stage/persona/brokerage) and the session DOOR in front of it
+// (app/actions/buyer-coaching.ts:36, a contact id). They are one function in two layers, and this page was the only app/ caller that
+// skipped the door: it reached the engine directly, so a cache miss paid for a model call with no staff gate, no requesting user on
+// the AI cost row, and no receipt. TOMBSTONE: the direct engine import that stood here is removed; the page now goes through the
+// door (gate → receipt → survivor), the same path the CRM contact card takes. The engine is the survivor and keeps its name.
+import { getBuyerCoaching } from "@/app/actions/buyer-coaching"
 // Weekly Report card is now fed by the OUTCOME-BASED agent-coaching loop (single source
 // of truth). getAgentWeeklyReport returns the exact dashboard shape the retired
 // getLatestWeeklyReport did ({overall_score, headline, wins, gaps, ...id, created_at}).
@@ -91,13 +97,26 @@ export default async function CoachingPage() {
   const suggestions = [...(suggestionsResult.data || [])].sort(byPriorityDesc).slice(0, 5)
 
   // Fetch coaching content for each buyer and seller
+  // Through the session door (see the tombstone at the import): the tenant, the staff gate and the receipt are the door's. A card the
+  // door refuses is left off and counted, never filled with a stand-in.
   const buyerCoachingPromises = buyerContacts.map(async (contact) => {
-    const coaching = await getBuyerCoaching(
-      contact.buyer_stage ?? "",
-      contact.contact_persona as any,
-      brokerageId
-    )
-    return { contact, coaching }
+    const r = await getBuyerCoaching({ contactId: contact.id })
+    if (!r.success || !r.coaching) {
+      console.error("[coaching] buyer card not loaded:", r.error ?? "no coaching returned")
+      return null
+    }
+    const c = r.coaching
+    return {
+      contact,
+      coaching: {
+        coaching_headline: c.coaching_headline,
+        suggested_talking_points: c.suggested_talking_points,
+        common_objections: c.common_objections,
+        next_action_prompt: c.next_action_prompt ?? "",
+        success_signals: c.success_signals,
+        risk_signals: c.risk_signals,
+      },
+    }
   })
 
   const sellerCoachingPromises = activeListings.map(async (listing) => {
@@ -138,10 +157,13 @@ export default async function CoachingPage() {
   }
   const ownContacts = ownContactRows.map((c) => ({ id: c.id, name: [c.first_name, c.last_name].filter(Boolean).join(" ") || "Client" }))
   const shareable = moments.filter((m) => m.state === "accepted" && m.mentor).map((m) => ({ momentId: m.momentId, label: m.label, mentorName: m.mentor!.name }))
+  // WAVE 159 round Z (ZD3, P14): the shares that are LIVE right now, so the agent who opened a look can close it early.
+  const contactName = new Map(ownContacts.map((c) => [c.id, c.name]))
+  const liveShares = moments.flatMap((m) => (m.sharedClients ?? []).map((g) => ({ momentId: m.momentId, contactId: g.contactId, contactName: contactName.get(g.contactId) ?? "A client", mentorName: m.mentor?.name ?? "your mentor", expiresAt: g.expiresAt })))
   const myArticles = myArticleRows.map((a) => ({ id: a.id, title: a.title, summary: a.summary, body: a.body, status: a.status, teamScoped: !!a.team_id }))
 
   const [buyerCoachingResults, sellerCoachingResults] = await Promise.all([
-    Promise.all(buyerCoachingPromises),
+    Promise.all(buyerCoachingPromises).then((rows) => rows.filter((r): r is NonNullable<typeof r> => r !== null)),
     Promise.all(sellerCoachingPromises),
   ])
 
@@ -160,7 +182,7 @@ export default async function CoachingPage() {
       moments={moments}
     />
     <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 pb-10">
-      <MentorSharePanel moments={shareable} contacts={ownContacts} />
+      <MentorSharePanel moments={shareable} contacts={ownContacts} liveShares={liveShares} />
       <SharedWithMePanel items={sharedWithMe} />
       <MyArticlesPanel articles={myArticles} />
     </div>

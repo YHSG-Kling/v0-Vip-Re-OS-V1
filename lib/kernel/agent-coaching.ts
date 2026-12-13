@@ -45,6 +45,8 @@ import { DEFAULT_STALE_DAYS } from "@/lib/ai-isa/stale-contact-detector"
 import { usd } from "@/lib/format/money"
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import { derivedSigningKeys } from "@/lib/security/secret-crypto"
+// The ONE competency gap line (skill-freshness.ts — already in this module's graph through skill-freshness-radar; a pure module).
+import { COMPETENCY_GAP_SCORE } from "@/lib/education/skill-freshness"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -122,6 +124,9 @@ export interface AgentCoachingStats {
    *  focus at it. Optional: absent when the read was refused or the stats row predates wave 103 —
    *  absent is not "no gaps". */
   competencyGaps?: Array<{ skill: string; label: string; score: number; evidence: string }>
+  /** WAVE 159 round Z (lane ZD3): the agent's office (agents.location_id) — the peer cohort is the office first
+   *  (peerContextFor). Absent/null = no office on file; the brokerage is the cohort then. */
+  officeId?: string | null
 }
 
 export interface CoachingBrief {
@@ -132,10 +137,129 @@ export interface CoachingBrief {
   focusThisWeek: string
   /** True when NO metric cleared its sample gate — the agent is too new to coach yet. */
   notEnoughData: boolean
+  /** WAVE 159 round Z (lane ZD3, P14): the leaks RANKED for THIS agent (see composeCoachingBrief), each with its evidence. */
+  ranked?: RankedLeak[]
+  /** Why the focus is this leak and not the runner-up — one sentence; null with fewer than two leaks. */
+  whyThisFocus?: string | null
+  /** Last cycle's focus, re-measured against today's stats. null when there was no prior focus on record. */
+  priorOutcome?: PriorFocusOutcome | null
+  /** "switched" when last cycle's focus is again the top leak and did not move — the advice changes approach. */
+  approach?: "standard" | "switched"
+  /** The focus leak and its value — recorded with the brief so next cycle can measure whether it moved. */
+  focusKey?: CoachingLeakKey | null
+  focusValue?: number | null
+}
+
+/** The leaks the brief can raise — one key per measured signal (person-facing labels live in LEAK_LABEL). */
+export const COACHING_LEAK_KEYS = ["no_shows", "tour_offer", "cold_book", "fatigued_book", "deal_health", "education", "competency_gap"] as const
+export type CoachingLeakKey = (typeof COACHING_LEAK_KEYS)[number]
+
+export interface RankedLeak {
+  key: CoachingLeakKey
+  label: string
+  /** The measured value (a rate 0..1, a count, or a 0-100 score) and the line it crossed. */
+  value: number
+  line: number
+  /** How far past its own line, adjusted for sample size, peers and the last cycle (1.0 = exactly at the line). */
+  severity: number
+  /** The facts behind it, one per line, each naming where it came from. */
+  evidence: string[]
+  text: string
+  focus: string
+}
+
+export interface PriorFocusOutcome {
+  key: CoachingLeakKey
+  label: string
+  week: string
+  before: number
+  after: number | null
+  verdict: "improved" | "unchanged" | "worse" | "not_measurable"
+}
+
+/**
+ * What the brief knows BEYOND the agent's own week (all optional; absent = not known, never assumed):
+ *   · peers — the median of each leak metric across the agent's cohort (their own office first, else the brokerage), only
+ *     when PEER_MIN_COHORT other agents carry a sample of it; built by peerContextFor;
+ *   · priorFocus — last cycle's focus as it was RECORDED with that brief (its leak and its value then).
+ */
+export interface CoachingContext {
+  peers?: Partial<Record<CoachingLeakKey, { median: number; cohort: number; scope: "office" | "brokerage" }>>
+  priorFocus?: { key: CoachingLeakKey; value: number; week: string } | null
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`
 // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usd
+
+/** Other agents (with a sample) a peer median needs before it is quoted — fewer is an anecdote, not a norm. */
+export const PEER_MIN_COHORT = 3
+/** A leak no worse than the cohort median is a TEAM pattern: it still shows, but ranks below the agent's own leaks. */
+const PEER_SHARED_FACTOR = 0.75
+/** Last cycle's focus that moved the right way gives way to the next leak; one that did not keeps the top and changes approach. */
+const PRIOR_IMPROVED_FACTOR = 0.8
+const PRIOR_STUCK_FACTOR = 1.2
+
+const LEAK_LABEL: Record<CoachingLeakKey, string> = {
+  no_shows: "No-shows", tour_offer: "Tour to offer", cold_book: "Cold book", fatigued_book: "Fatigued book",
+  deal_health: "Deal health", education: "Assigned training", competency_gap: "Competency gap",
+}
+/** Which way is worse, and how much movement counts as movement (a rate moves in points, a count in contacts). */
+const LEAK_METRIC: Record<CoachingLeakKey, { worse: "higher" | "lower"; tolerance: number }> = {
+  no_shows: { worse: "higher", tolerance: 0.05 }, tour_offer: { worse: "lower", tolerance: 0.05 }, cold_book: { worse: "higher", tolerance: 1 },
+  fatigued_book: { worse: "higher", tolerance: 1 }, deal_health: { worse: "lower", tolerance: 5 }, education: { worse: "lower", tolerance: 5 },
+  competency_gap: { worse: "lower", tolerance: 5 },
+}
+/** The SECOND approach, used when the same focus did not move last cycle (a different lever, never "try harder"). */
+const ALTERNATE_APPROACH: Record<CoachingLeakKey, string> = {
+  no_shows: "switch from reminders to a two-way confirmation: ask each client to reply to confirm, and rebook anyone who does not.",
+  tour_offer: "stop adding tours for a week and review your last three with your mentor: the next step you asked each buyer for.",
+  cold_book: "do not work the whole list. Pick the five warmest cold contacts and give each one personal, useful touch.",
+  fatigued_book: "pause every automated cadence on these contacts for two weeks and replace it with one personal call each.",
+  deal_health: "walk your at-risk deals line by line with your transaction coordinator instead of alone.",
+  education: "put one fixed hour on your calendar for the next module instead of fitting it between appointments.",
+  competency_gap: "practise this skill live with your mentor (a role-play) instead of another module.",
+}
+
+/** PURE. The value of a leak metric in a stats row, or null when it has no sample (the same gates the brief uses). */
+export function leakMetricValue(stats: AgentCoachingStats, key: CoachingLeakKey): number | null {
+  switch (key) {
+    case "no_shows": return stats.appointments >= MIN_SAMPLE ? stats.noShows / stats.appointments : null
+    case "tour_offer": return stats.tours >= MIN_SAMPLE ? stats.offers / stats.tours : null
+    case "cold_book": return stats.staleContacts
+    case "fatigued_book": return stats.fatiguedContacts ?? null
+    case "deal_health": return stats.activeDeals > 0 && stats.avgHealthScore != null ? stats.avgHealthScore : null
+    case "education": return stats.lessonsAssigned > 0 && stats.educationCompletionPct != null ? stats.educationCompletionPct : null
+    case "competency_gap": return stats.competencyGaps && stats.competencyGaps.length > 0 ? stats.competencyGaps[0].score : null
+  }
+}
+
+const fmtLeak = (key: CoachingLeakKey, v: number) => (key === "no_shows" || key === "tour_offer" ? pct(v) : key === "deal_health" || key === "competency_gap" ? `${v}/100` : key === "education" ? `${v}%` : String(v))
+
+/** PURE. Did a metric move the better way, the worse way, or not at all (within its tolerance)? */
+export function leakVerdict(key: CoachingLeakKey, before: number, after: number | null): PriorFocusOutcome["verdict"] {
+  if (after === null) return "not_measurable"
+  const { worse, tolerance } = LEAK_METRIC[key]
+  const better = worse === "higher" ? before - after : after - before
+  return better > tolerance ? "improved" : better < -tolerance ? "worse" : "unchanged"
+}
+
+/**
+ * PURE. The peer medians for one agent: the agent's own OFFICE (agents.location_id) when PEER_MIN_COHORT other agents there
+ * carry the metric, else the BROKERAGE's other agents, else nothing. The agent's own value is never in its cohort.
+ */
+export function peerContextFor(stats: AgentCoachingStats, all: readonly AgentCoachingStats[]): NonNullable<CoachingContext["peers"]> {
+  const out: NonNullable<CoachingContext["peers"]> = {}
+  const others = all.filter((s) => s.agentId !== stats.agentId)
+  const office = stats.officeId ? others.filter((s) => s.officeId === stats.officeId) : []
+  const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
+  for (const key of COACHING_LEAK_KEYS) {
+    const vals = (rows: readonly AgentCoachingStats[]) => rows.map((s) => leakMetricValue(s, key)).filter((v): v is number => v !== null)
+    const o = vals(office), b = vals(others)
+    if (o.length >= PEER_MIN_COHORT) out[key] = { median: median(o), cohort: o.length, scope: "office" }
+    else if (b.length >= PEER_MIN_COHORT) out[key] = { median: median(b), cohort: b.length, scope: "brokerage" }
+  }
+  return out
+}
 
 /**
  * PURE + deterministic. Compose a coaching brief from REAL agent stats.
@@ -145,23 +269,29 @@ const pct = (n: number) => `${Math.round(n * 100)}%`
  * is silently absent, never a fabricated criticism. When NO signal clears its gate the
  * brief is an honest minimal "not enough data yet" — encouragement, no invented numbers.
  *
- * focusThisWeek is the highest-leverage leak (ordered most-expensive-first: no-shows
- * leak booked deals, then tour→offer, then cold book, then deal health, then education);
- * when there are leaks none, it celebrates the top strength or, failing that, the volume
- * the agent is putting up.
+ * WAVE 159 round Z (lane ZD3, punch-list P14) — THE ORDER IS THIS AGENT'S, NOT A FIXED LIST. The focus used to be the first
+ * leak in a fixed order (no-shows, then tour to offer, then cold book…), so two agents with different numbers but the same
+ * leaks got the same sentence and the same focus (measured: the B2 baseline). Each leak now carries its SEVERITY — how far
+ * past its own flag point it is (1.0 at the line; a higher-is-worse metric at twice its line and a lower-is-worse one at
+ * zero both read 2.0) — discounted for a small sample (below three times the sample gate), and adjusted by what the brief
+ * knows beyond the week (CoachingContext): a leak no worse than the agent's cohort median is a team pattern and ranks below
+ * the agent's own; last cycle's focus that moved gives way, and one that did NOT move keeps the top and CHANGES APPROACH
+ * (ALTERNATE_APPROACH) instead of repeating itself. Every ranked leak names its evidence, and the brief says why its focus
+ * beat the runner-up. Still pure: the same stats and context always give the same brief.
  */
-export function composeCoachingBrief(stats: AgentCoachingStats): CoachingBrief {
+export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingContext = {}): CoachingBrief {
   const strengths: string[] = []
-  const leaks: string[] = []
-  // Ordered leaks (most expensive first) so focusThisWeek picks the right one.
-  const leakFocus: string[] = []
+  type Candidate = { key: CoachingLeakKey; value: number; line: number; sample: number | null; text: string; focus: string; evidence: string[] }
+  const candidates: Candidate[] = []
 
-  // ── No-shows (most expensive: a no-show is a booked deal walking out the door) ──
+  // ── No-shows (a no-show is a booked appointment walking out the door) ──
   if (stats.appointments >= MIN_SAMPLE) {
     const rate = stats.noShows / stats.appointments
     if (rate >= HIGH_NOSHOW_RATE) {
-      leaks.push(`${pct(rate)} of your appointments are no-shows (${stats.noShows} of ${stats.appointments}). Confirm-the-day-before and a value reminder cut this fast.`)
-      leakFocus.push(`Tighten your appointment confirmation routine — ${pct(rate)} no-show rate is leaking booked business.`)
+      candidates.push({ key: "no_shows", value: rate, line: HIGH_NOSHOW_RATE, sample: stats.appointments,
+        text: `${pct(rate)} of your appointments are no-shows (${stats.noShows} of ${stats.appointments}). Confirm-the-day-before and a value reminder cut this fast.`,
+        focus: `Tighten your appointment confirmation routine — ${pct(rate)} no-show rate is leaking booked business.`,
+        evidence: [`Calendar: ${stats.noShows} no-shows of ${stats.appointments} appointments in the last 90 days.`] })
     } else if (stats.noShows === 0) {
       strengths.push(`Zero no-shows across ${stats.appointments} appointments — your clients show up, which means your pre-meeting touch is working.`)
     }
@@ -173,15 +303,19 @@ export function composeCoachingBrief(stats: AgentCoachingStats): CoachingBrief {
     if (conv >= STRONG_TOUR_OFFER) {
       strengths.push(`Strong tour→offer conversion (${pct(conv)} — ${stats.offers} offers from ${stats.tours} tours). You're touring the right homes with ready buyers.`)
     } else if (conv <= WEAK_TOUR_OFFER) {
-      leaks.push(`Low tour→offer conversion (${pct(conv)} — only ${stats.offers} offers from ${stats.tours} tours). Are you touring buyers who are truly ready, and asking for the offer?`)
-      leakFocus.push(`Pre-qualify buyers harder before touring and ask for the offer — ${pct(conv)} of tours are converting to offers.`)
+      candidates.push({ key: "tour_offer", value: conv, line: WEAK_TOUR_OFFER, sample: stats.tours,
+        text: `Low tour→offer conversion (${pct(conv)} — only ${stats.offers} offer${stats.offers === 1 ? "" : "s"} from ${stats.tours} tours). Are you touring buyers who are truly ready, and asking for the offer?`,
+        focus: `Pre-qualify buyers harder before touring and ask for the offer — ${pct(conv)} of tours are converting to offers.`,
+        evidence: [`Tours and offers: ${stats.offers} offer${stats.offers === 1 ? "" : "s"} written from ${stats.tours} tours in the last 90 days.`] })
     }
   }
 
   // ── Cold book (stale contacts the agent owns and hasn't touched in 2+ weeks) ──
   if (stats.staleContacts >= STALE_LEAK_COUNT) {
-    leaks.push(`${stats.staleContacts} contacts have gone cold (no touch in ${DEFAULT_STALE_DAYS}+ days). Cold leads go stale — block time to re-engage your warmest ones first.`)
-    leakFocus.push(`Re-engage your ${stats.staleContacts} cold contacts — leads going stale is lost pipeline you already paid for.`)
+    candidates.push({ key: "cold_book", value: stats.staleContacts, line: STALE_LEAK_COUNT, sample: null,
+      text: `${stats.staleContacts} contacts have gone cold (no touch in ${DEFAULT_STALE_DAYS}+ days). Cold leads go stale — block time to re-engage your warmest ones first.`,
+      focus: `Re-engage your ${stats.staleContacts} cold contacts — leads going stale is lost pipeline you already paid for.`,
+      evidence: [`Contacts: ${stats.staleContacts} on your book with no touch in ${DEFAULT_STALE_DAYS} or more days.`] })
   }
 
   // ── Fatigued book (wave 88, lane 88A — "Need fatigue also for agents") ──
@@ -190,8 +324,10 @@ export function composeCoachingBrief(stats: AgentCoachingStats): CoachingBrief {
   // people not answering (or being over-touched, or missing appointments) — the coaching differs.
   const fatigued = stats.fatiguedContacts ?? 0
   if (fatigued >= FATIGUED_LEAK_COUNT) {
-    leaks.push(`${fatigued} contacts on your book are showing high fatigue — unanswered follow-up, missed appointments or a quiet unsigned seller. More touches will not fix it; change the approach.`)
-    leakFocus.push(`Work your ${fatigued} fatigued contacts differently — pause the cadence, then one personal, useful touch each (the contact card shows what is driving it).`)
+    candidates.push({ key: "fatigued_book", value: fatigued, line: FATIGUED_LEAK_COUNT, sample: null,
+      text: `${fatigued} contacts on your book are showing high fatigue — unanswered follow-up, missed appointments or a quiet unsigned seller. More touches will not fix it; change the approach.`,
+      focus: `Work your ${fatigued} fatigued contacts differently — pause the cadence, then one personal, useful touch each (the contact card shows what is driving it).`,
+      evidence: [`Fatigue scores: ${fatigued} contacts on your book scored high or critical.`] })
   }
 
   // ── Deal health (active deals trending healthy vs at-risk) ──
@@ -199,8 +335,10 @@ export function composeCoachingBrief(stats: AgentCoachingStats): CoachingBrief {
     if (stats.avgHealthScore >= STRONG_HEALTH) {
       strengths.push(`Your ${stats.activeDeals} active deal${stats.activeDeals === 1 ? "" : "s"} are healthy (avg health ${stats.avgHealthScore}/100) — you're staying on top of your pipeline.`)
     } else if (stats.avgHealthScore <= WEAK_HEALTH) {
-      leaks.push(`Your active deals are running at-risk (avg health ${stats.avgHealthScore}/100). At-risk deals fall apart quietly — a deadline + contingency sweep this week protects them.`)
-      leakFocus.push(`Sweep your ${stats.activeDeals} active deal${stats.activeDeals === 1 ? "" : "s"} for slipping deadlines — avg health ${stats.avgHealthScore}/100 is in the danger zone.`)
+      candidates.push({ key: "deal_health", value: stats.avgHealthScore, line: WEAK_HEALTH, sample: stats.activeDeals,
+        text: `Your active deals are running at-risk (avg health ${stats.avgHealthScore}/100). At-risk deals fall apart quietly — a deadline + contingency sweep this week protects them.`,
+        focus: `Sweep your ${stats.activeDeals} active deal${stats.activeDeals === 1 ? "" : "s"} for slipping deadlines — avg health ${stats.avgHealthScore}/100 is in the danger zone.`,
+        evidence: [`Deal health: average ${stats.avgHealthScore}/100 across ${stats.activeDeals} active deal${stats.activeDeals === 1 ? "" : "s"}.`] })
     }
   }
 
@@ -209,8 +347,10 @@ export function composeCoachingBrief(stats: AgentCoachingStats): CoachingBrief {
     if (stats.educationCompletionPct >= STRONG_EDUCATION_PCT) {
       strengths.push(`You've completed ${stats.educationCompletionPct}% of your assigned training — you're investing in your craft.`)
     } else if (stats.educationCompletionPct <= WEAK_EDUCATION_PCT) {
-      leaks.push(`Only ${stats.educationCompletionPct}% of your assigned training is complete (${stats.lessonsCompleted} of ${stats.lessonsAssigned}). The skills you're skipping are the deals you're not closing.`)
-      leakFocus.push(`Finish your assigned training — you're at ${stats.educationCompletionPct}% (${stats.lessonsCompleted} of ${stats.lessonsAssigned}).`)
+      candidates.push({ key: "education", value: stats.educationCompletionPct, line: WEAK_EDUCATION_PCT, sample: stats.lessonsAssigned,
+        text: `Only ${stats.educationCompletionPct}% of your assigned training is complete (${stats.lessonsCompleted} of ${stats.lessonsAssigned}). The skills you're skipping are the deals you're not closing.`,
+        focus: `Finish your assigned training — you're at ${stats.educationCompletionPct}% (${stats.lessonsCompleted} of ${stats.lessonsAssigned}).`,
+        evidence: [`Training: ${stats.lessonsCompleted} of ${stats.lessonsAssigned} assigned lessons complete.`] })
     }
   }
 
@@ -221,8 +361,10 @@ export function composeCoachingBrief(stats: AgentCoachingStats): CoachingBrief {
   if (gaps.length > 0) {
     const g = gaps[0]
     const others = gaps.slice(1, 3).map((x) => `${x.label} ${x.score}/100`)
-    leaks.push(`Competency gap: ${g.label} scores ${g.score}/100 — ${g.evidence}.${others.length ? ` Also below the line: ${others.join(", ")}.` : ""} A module for this gap is queued in the Academy.`)
-    leakFocus.push(`Close the ${g.label.toLowerCase()} gap (${g.score}/100) — the Academy module assigned for it is the week's one rep.`)
+    candidates.push({ key: "competency_gap", value: g.score, line: COMPETENCY_GAP_SCORE, sample: null,
+      text: `Competency gap: ${g.label} scores ${g.score}/100 — ${g.evidence}.${others.length ? ` Also below the line: ${others.join(", ")}.` : ""} A module for this gap is queued in the Academy.`,
+      focus: `Close the ${g.label.toLowerCase()} gap (${g.score}/100) — the Academy module assigned for it is the week's one rep.`,
+      evidence: [`Competency model: ${g.label} ${g.score}/100 (${g.evidence}).`] })
   }
 
   // ── Production (a genuine, earned strength — only when real GCI/closings exist) ──
@@ -247,21 +389,72 @@ export function composeCoachingBrief(stats: AgentCoachingStats): CoachingBrief {
       leaks: [],
       focusThisWeek: `Not enough activity on the board yet to coach on — let's get reps in. Book showings, log your conversations, and we'll have real numbers to work with next week.`,
       notEnoughData: true,
+      ranked: [], whyThisFocus: null, priorOutcome: null, approach: "standard", focusKey: null, focusValue: null,
     }
   }
 
-  // focusThisWeek = the most expensive leak; else celebrate the top strength; else the
-  // honest "keep the volume up" when there's signal but neither a clear leak nor strength.
+  // ── Last cycle's focus, re-measured (the outcome half of the loop) ──
+  let priorOutcome: PriorFocusOutcome | null = null
+  if (ctx.priorFocus && (COACHING_LEAK_KEYS as readonly string[]).includes(ctx.priorFocus.key)) {
+    const pf = ctx.priorFocus
+    const after = leakMetricValue(stats, pf.key)
+    priorOutcome = { key: pf.key, label: LEAK_LABEL[pf.key], week: pf.week, before: pf.value, after, verdict: leakVerdict(pf.key, pf.value, after) }
+    if (priorOutcome.verdict === "improved" && after !== null) {
+      strengths.push(`Last focus is moving: ${LEAK_LABEL[pf.key].toLowerCase()} went from ${fmtLeak(pf.key, pf.value)} to ${fmtLeak(pf.key, after)}.`)
+    }
+  }
+
+  // ── Rank: severity past the line × sample confidence × peer and prior adjustments ──
+  const ranked: RankedLeak[] = candidates.map((c) => {
+    const { worse } = LEAK_METRIC[c.key]
+    let severity = worse === "higher" ? c.value / c.line : 1 + (c.line - c.value) / c.line
+    const evidence = [...c.evidence]
+    if (c.sample !== null && c.sample < 3 * MIN_SAMPLE) {
+      severity *= c.sample / (3 * MIN_SAMPLE)
+      evidence.push(`Small sample (${c.sample}), so this ranks lower until there is more to go on.`)
+    }
+    const peer = ctx.peers?.[c.key]
+    if (peer) {
+      const shared = worse === "higher" ? c.value <= peer.median : c.value >= peer.median
+      if (shared) severity *= PEER_SHARED_FACTOR
+      evidence.push(`Your ${peer.scope === "office" ? "office's" : "brokerage's"} median is ${fmtLeak(c.key, peer.median)} across ${peer.cohort} other agents${shared ? ": a team-wide pattern, not yours alone." : "."}`)
+    }
+    if (priorOutcome && priorOutcome.key === c.key) {
+      if (priorOutcome.verdict === "improved") severity *= PRIOR_IMPROVED_FACTOR
+      else if (priorOutcome.verdict === "unchanged" || priorOutcome.verdict === "worse") severity *= PRIOR_STUCK_FACTOR
+      evidence.push(`Last focus (week ${priorOutcome.week}): ${fmtLeak(c.key, priorOutcome.before)} then, ${priorOutcome.after === null ? "not measurable now" : `${fmtLeak(c.key, priorOutcome.after)} now`} (${priorOutcome.verdict.replace("_", " ")}).`)
+    }
+    return { key: c.key, label: LEAK_LABEL[c.key], value: c.value, line: c.line, severity: Math.round(severity * 1000) / 1000, evidence, text: c.text, focus: c.focus }
+  })
+  ranked.sort((a, b) => b.severity - a.severity || COACHING_LEAK_KEYS.indexOf(a.key) - COACHING_LEAK_KEYS.indexOf(b.key))
+  const leaks = ranked.map((r) => r.text)
+
+  // focusThisWeek = the top-ranked leak; else celebrate the top strength; else the honest
+  // "keep the volume up" when there's signal but neither a clear leak nor strength.
   let focusThisWeek: string
-  if (leakFocus.length > 0) {
-    focusThisWeek = leakFocus[0]
+  let approach: "standard" | "switched" = "standard"
+  let whyThisFocus: string | null = null
+  if (ranked.length > 0) {
+    const top = ranked[0]
+    const stuck = priorOutcome && priorOutcome.key === top.key && (priorOutcome.verdict === "unchanged" || priorOutcome.verdict === "worse")
+    if (stuck && priorOutcome) {
+      approach = "switched"
+      focusThisWeek = `${top.label} was last focus too and did not move (${fmtLeak(top.key, priorOutcome.before)} then, ${fmtLeak(top.key, top.value)} now), so change the approach: ${ALTERNATE_APPROACH[top.key]}`
+    } else {
+      focusThisWeek = top.focus
+    }
+    if (ranked.length > 1) {
+      const r = ranked[1]
+      // The severity score ranks the leaks; the sentence carries the agent's own numbers, not the score.
+      whyThisFocus = `${top.label} first: ${fmtLeak(top.key, top.value)} against a flag point of ${fmtLeak(top.key, top.line)} is further past its line than ${r.label.toLowerCase()} (${fmtLeak(r.key, r.value)} against ${fmtLeak(r.key, r.line)}).`
+    }
   } else if (strengths.length > 0) {
     focusThisWeek = `No leaks this week — keep doing what's working: ${strengths[0]}`
   } else {
     focusThisWeek = `You're putting up activity with no red flags — keep the volume up and the numbers will follow.`
   }
 
-  return { strengths, leaks, focusThisWeek, notEnoughData: false }
+  return { strengths, leaks, focusThisWeek, notEnoughData: false, ranked, whyThisFocus, priorOutcome, approach, focusKey: ranked[0]?.key ?? null, focusValue: ranked[0]?.value ?? null }
 }
 
 /** PURE. Render the brief into the manager-facing message {subject, body}. */
@@ -282,6 +475,11 @@ function renderCoachingMessage(stats: AgentCoachingStats, brief: CoachingBrief):
     for (const l of brief.leaks) lines.push(`• ${l}`)
   }
   lines.push(`\n🎯 Focus this week: ${brief.focusThisWeek}`)
+  // WAVE 159 round Z (lane ZD3): why THIS focus, on what evidence, and whether last cycle's focus moved.
+  if (brief.whyThisFocus) lines.push(`Why this one: ${brief.whyThisFocus}`)
+  const top = brief.ranked?.[0]
+  if (top) for (const e of top.evidence) lines.push(`  · ${e}`)
+  if (brief.priorOutcome && brief.priorOutcome.verdict !== "improved") lines.push(`Last focus (${brief.priorOutcome.label.toLowerCase()}, week ${brief.priorOutcome.week}): ${brief.priorOutcome.verdict.replace("_", " ")}.`)
   // WAVE 89 (lane 89C) — the broker's read of the AGENT's fatigue (the retention radar's signals) beside
   // the coaching of the agent's book. This section exists ONLY in the manager-facing message.
   const rs = stats.retentionSupport
@@ -322,6 +520,9 @@ export interface WeeklyCoachingReport {
   top_recommendation: string
   recommended_actions: string[]
   deal_focus: string
+  /** WAVE 159 round Z (lane ZD3): why the top recommendation beat the runner-up, and the evidence behind it. */
+  why_this_focus?: string | null
+  focus_evidence?: string[]
 }
 
 /** PURE + deterministic. A 0-100 coaching score from the brief — never a fabricated number:
@@ -362,7 +563,36 @@ function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): W
     top_recommendation: brief.focusThisWeek,
     recommended_actions: actions,
     deal_focus: brief.focusThisWeek,
+    why_this_focus: brief.whyThisFocus ?? null,
+    focus_evidence: brief.ranked?.[0]?.evidence ?? [],
   }
+}
+
+// ── The context beyond the week (wave 159 round Z, lane ZD3 — P14) ─────────────────────────────────────────────────────
+// Last cycle's focus is RECORDED on the brief itself: the gated message's rationale carries `focus:<leak>=<value>` beside the
+// week tag it already carries for idempotency (no new table). Reading it back is how the loop measures whether the focus
+// moved — and a refused read is "no prior on record", never "it did not move".
+const FOCUS_TOKEN = /focus:([a-z_]+)=(-?\d+(?:\.\d+)?)/
+function focusToken(brief: CoachingBrief): string {
+  return brief.focusKey && brief.focusValue != null ? ` — focus:${brief.focusKey}=${Math.round(brief.focusValue * 1000) / 1000}` : ""
+}
+async function priorFocusFor(supabase: Svc, brokerageId: string, agentId: string, weekTag: string): Promise<CoachingContext["priorFocus"]> {
+  const { data, error } = await supabase.from("agent_client_messages").select("rationale, created_at")
+    .eq("brokerage_id", brokerageId).eq("agent_kind", "recruiting_manager").eq("entity_type", "agent").eq("entity_id", agentId)
+    .ilike("rationale", "AGENT COACHING %").order("created_at", { ascending: false }).limit(5)
+  if (error) { console.error(`[agent-coaching] prior focus for agent ${agentId} could not be read (${error.message}) — composed without it`); return null }
+  for (const r of (data ?? []) as Array<{ rationale: string | null }>) {
+    const text = String(r.rationale ?? "")
+    const week = text.match(/^AGENT COACHING (\S+)/)?.[1]
+    if (!week || week === weekTag) continue // this week's own brief is not last cycle's
+    const f = text.match(FOCUS_TOKEN)
+    if (f && (COACHING_LEAK_KEYS as readonly string[]).includes(f[1]) && Number.isFinite(Number(f[2]))) return { key: f[1] as CoachingLeakKey, value: Number(f[2]), week }
+    return null // the latest earlier brief recorded no focus leak
+  }
+  return null
+}
+async function contextFor(supabase: Svc, brokerageId: string, stats: AgentCoachingStats, all: readonly AgentCoachingStats[], weekTag: string): Promise<CoachingContext> {
+  return { peers: peerContextFor(stats, all), priorFocus: await priorFocusFor(supabase, brokerageId, stats.agentId, weekTag) }
 }
 
 /** Resolve the brokerage for an agent id (the dashboard's getLatestWeeklyReport only has the
@@ -388,7 +618,7 @@ export async function getAgentWeeklyReport(
   const statsList = await buildCoachingStats(brokerageId, { now }, supabase)
   const stats = statsList.find((s) => s.agentId === agentId)
   if (!stats) return null
-  const brief = composeCoachingBrief(stats)
+  const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, isoWeekTag(now)))
   return {
     ...briefToWeeklyReport(stats, brief),
     id: `${agentId}:${isoWeekTag(now)}`,
@@ -420,8 +650,8 @@ async function buildCoachingStats(
 
   // Roster (active agents only) — id + user_id (calendar is keyed by agent_user_id).
   const { data: agentRows } = await supabase
-    .from("agents").select("id, user_id").eq("brokerage_id", brokerageId).eq("is_active", true).limit(2000)
-  const agents = (agentRows ?? []) as Array<{ id: string; user_id: string | null }>
+    .from("agents").select("id, user_id, location_id").eq("brokerage_id", brokerageId).eq("is_active", true).limit(2000)
+  const agents = (agentRows ?? []) as Array<{ id: string; user_id: string | null; location_id?: string | null }>
   if (agents.length === 0) return []
   const agentIds = agents.map((a) => a.id)
   const userIds = agents.map((a) => a.user_id).filter(Boolean) as string[]
@@ -530,6 +760,7 @@ async function buildCoachingStats(
     const card = cardById.get(a.id)
     return {
       competencyGaps: competencyByAgent.get(a.id),
+      officeId: a.location_id ?? null,
       agentId: a.id,
       name: card?.name ?? "Agent",
       ytdGci: card?.ytdGci ?? 0,
@@ -606,13 +837,13 @@ export async function runAgentCoaching(
         .ilike("rationale", `AGENT COACHING ${weekTag}%agent:${stats.agentId}%`).limit(1).maybeSingle()
       if (already) continue
 
-      const brief = composeCoachingBrief(stats)
+      const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, weekTag))
       const { subject, body } = renderCoachingMessage(stats, brief)
 
       const res = await proposeClientMessage({
         brokerageId, agentKind: "recruiting_manager", entityType: "agent", entityId: stats.agentId,
         audience: "agent", subject, body,
-        rationale: `AGENT COACHING ${weekTag} — agent:${stats.agentId} — strengths ${brief.strengths.length}, leaks ${brief.leaks.length}${brief.notEnoughData ? ", not-enough-data" : ""}; gated manager-facing coaching brief.`,
+        rationale: `AGENT COACHING ${weekTag} — agent:${stats.agentId} — strengths ${brief.strengths.length}, leaks ${brief.leaks.length}${brief.notEnoughData ? ", not-enough-data" : ""}; gated manager-facing coaching brief.${focusToken(brief)}`,
         channel: "portal",
       }, supabase)
 
@@ -659,7 +890,7 @@ export async function runAgentCoachingForAgent(
   const stats = statsList.find((s) => s.agentId === agentId)
   if (!stats) return null
 
-  const brief = composeCoachingBrief(stats)
+  const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, weekTag))
 
   // Idempotency — one coaching brief per agent per ISO week (mirrors runAgentCoaching's key).
   const { data: already, error: alreadyErr } = await supabase.from("agent_client_messages").select("id")
@@ -682,12 +913,12 @@ export async function runAgentCoachingForAgent(
         actor: opts.actorUserId ? { type: "user", userId: opts.actorUserId } : { type: "system", userId: null },
         subject: { type: "agent", id: agentId }, reasonCode: opts.actorUserId ? "HUMAN_REQUESTED" : null,
         riskClass: "LOW_RISK_WRITE", systemSource: "agent_coaching",
-        detail: { week: weekTag, strengths: brief.strengths.length, leaks: brief.leaks.length, not_enough_data: !!brief.notEnoughData, gated: true },
+        detail: { week: weekTag, strengths: brief.strengths.length, leaks: brief.leaks.length, not_enough_data: !!brief.notEnoughData, gated: true, focus: brief.focusKey ?? null, focus_value: brief.focusValue ?? null, approach: brief.approach ?? "standard", prior_outcome: brief.priorOutcome?.verdict ?? null },
       },
       () => proposeClientMessage({
         brokerageId, agentKind: "recruiting_manager", entityType: "agent", entityId: agentId,
         audience: "agent", subject, body,
-        rationale: `AGENT COACHING ${weekTag} — agent:${agentId} — strengths ${brief.strengths.length}, leaks ${brief.leaks.length}${brief.notEnoughData ? ", not-enough-data" : ""}; gated manager-facing coaching brief.`,
+        rationale: `AGENT COACHING ${weekTag} — agent:${agentId} — strengths ${brief.strengths.length}, leaks ${brief.leaks.length}${brief.notEnoughData ? ", not-enough-data" : ""}; gated manager-facing coaching brief.${focusToken(brief)}`,
         channel: "portal",
       }, supabase),
       {
@@ -861,6 +1092,44 @@ export interface MomentPlan {
   courseDraftId: string | null
   state: "shown" | "viewed" | "accepted" | "ignored" | "completed"
   clientDataShared: false
+  /** WAVE 159 round Z (lane ZD3, Z21): which help LEADS, by the safe-failure ladder (coachingHelpLadder): the assigned mentor →
+   *  a course with a quiz the agent has not already passed → a proven template → ASK. Never an invented resource. */
+  lead: "mentor" | "course" | "template" | "ask"
+  /** One sentence: why that help leads, naming what was not available. */
+  leadReason: string
+  /** When nothing fits: the question asked instead (null otherwise). */
+  ask: string | null
+  /** The facts that raised the moment — from the agent's OWN record, person-facing, never a client's detail. */
+  evidence: string[]
+  /** The agent's own live shares on this moment (contact ids only — the agent's own record; names are resolved by the page). */
+  sharedClients: Array<{ contactId: string; expiresAt: string }>
+  /** The outcome measured after completion, person-facing (null until measured). */
+  outcome: string | null
+}
+
+/**
+ * PURE. THE SAFE-FAILURE LADDER (wave 159 round Z, lane ZD3 — Z21). A recommendation leads with the most personal help that
+ * actually exists for this agent: their ASSIGNED, active mentor; else an Academy course with a quiz they have not already
+ * passed; else a proven, editable template; else it ASKS what would help — it never fills the gap with an invented resource.
+ * A course the agent already passed is never the lead (the same course twice is not new help).
+ */
+export function coachingHelpLadder(h: { kindLabel: string; mentorName: string | null; course: { title: string; alreadyCompleted: boolean } | null; templateName: string | null }): { lead: MomentPlan["lead"]; leadReason: string; ask: string | null } {
+  const courseOpen = h.course && !h.course.alreadyCompleted ? h.course : null
+  if (h.mentorName) return { lead: "mentor", leadReason: `${h.mentorName} is your assigned mentor, so a conversation with them comes first${courseOpen ? `; "${courseOpen.title}" backs it up` : h.templateName ? `; "${h.templateName}" backs it up` : ""}.`, ask: null }
+  if (courseOpen) return { lead: "course", leadReason: `No mentor is assigned to you, so the course "${courseOpen.title}" leads.`, ask: null }
+  if (h.templateName) return { lead: "template", leadReason: h.course?.alreadyCompleted ? `You already passed "${h.course.title}" and no mentor is assigned, so the proven template "${h.templateName}" leads.` : `No mentor is assigned and no course with a quiz teaches this yet, so the proven template "${h.templateName}" leads.`, ask: null }
+  return {
+    lead: "ask",
+    leadReason: h.course?.alreadyCompleted ? `You already passed "${h.course.title}", no mentor is assigned and no proven template fits, so we are asking rather than repeating it.` : "No mentor is assigned, and nothing in your Academy or template library teaches this yet.",
+    ask: `What would help most with ${h.kindLabel.toLowerCase()}: a mentor, a short course, or a template? Tell your broker, and it will be routed to the person who builds it.`,
+  }
+}
+
+/** Where a moment's evidence came from, in words (the source id itself is never shown). */
+const MOMENT_SOURCE_LABEL: Record<TeachableMomentKind, string> = {
+  pricing_objection: "a call you had", seller_expectations: "a call you had", difficult_negotiation: "a call you had",
+  delayed_showing: "a showing on your calendar", missed_document: "a deal's document checklist", expired_consent: "a contact's consent record",
+  low_conversion: "your tours and offers",
 }
 
 type MomentRow = { id: string; description: string | null; status: string | null; created_at?: string | null }
@@ -954,7 +1223,18 @@ function planFromState(row: MomentRow, s: MomentState, extra: { mentorName: stri
   if (extra.courseTitle) why.push(`"${extra.courseTitle}" is in your Academy and ends with a ${extra.courseQuestions}-question quiz (pass mark ${extra.coursePassing}).`)
   if (extra.mentorName) why.push(`${extra.mentorName} is your assigned mentor.`)
   if (extra.templateName) why.push(`"${extra.templateName}" is rated ${extra.templateRating.toFixed(1)} and used ${extra.templateUses} times.`)
+  const ladder = coachingHelpLadder({ kindLabel: spec.label, mentorName: extra.mentorName, course: s.courseId && extra.courseTitle ? { title: extra.courseTitle, alreadyCompleted: extra.completed } : null, templateName: s.templateId ? extra.templateName : null })
+  const evidence: string[] = []
+  if (s.baseline && s.baseline.value != null) {
+    const om = OUTCOME_METRICS[s.baseline.metric]
+    if (om) evidence.push(`${om.label} was ${om.format(s.baseline.value)} when this was raised.`)
+  }
+  evidence.push(`Raised from ${MOMENT_SOURCE_LABEL[s.kind]}. It stays on your own record and is not shared with anyone.`)
+  const now = Date.now()
+  const sharedClients = s.grants.filter((g) => !g.revokedAt && Date.parse(g.expiresAt) > now).map((g) => ({ contactId: g.contactId, expiresAt: g.expiresAt }))
+  const outcome = s.outcome ? describeMomentOutcome(s.outcome) : null
   return {
+    lead: ladder.lead, leadReason: ladder.leadReason, ask: ladder.ask, evidence, sharedClients, outcome,
     momentId: row.id, kind: s.kind, label: spec.label, why, nextAction: spec.nextAction,
     mentor: extra.mentorName ? { name: extra.mentorName, link: MENTORSHIP_LINK } : null,
     course: s.courseId && extra.courseTitle ? { moduleId: s.courseId, title: extra.courseTitle, link: coursePath(s.courseId), passingScore: extra.coursePassing, questions: extra.courseQuestions, completion: `Complete the lesson, then pass the quiz (${extra.coursePassing}% or better). Viewing it does not complete it.`, enrolled: extra.enrolled, alreadyCompleted: extra.completed } : null,
@@ -1214,26 +1494,64 @@ async function settleMomentProgress(svc: Svc, input: { brokerageId: string; mome
  * THE NEXT BUSINESS OUTCOME. After the agent has completed the course and OUTCOME_DELAY_DAYS have passed, compare the metric the
  * moment was raised on with today's. Only a measured, sample-gated metric earns a verdict; a kind with no wired metric says
  * "not measured" — it is never reported as improved.
+ *
+ * WAVE 159 round Z (lane ZD3, P14): BEYOND TOUR-TO-OFFER. The metric is looked up in OUTCOME_METRICS — the brief's own stats
+ * (tour to offer, no-show rate, cold and fatigued contacts, deal health, training completion) and the three evidence detectors'
+ * own counts (showings past their time with no feedback, overdue documents, lapsed consent — the count for THIS agent when the
+ * moment was raised, against the count the same detector reads today). A detector that could not read today is "not enough
+ * data", never "improved". The pricing / expectations / negotiation moments a call raises still have no metric: "not measured".
  */
 const OUTCOME_DELAY_DAYS = 14
-async function measureMomentOutcome(svc: Svc, input: { brokerageId: string; momentId: string; stats: AgentCoachingStats | null; now?: Date }): Promise<{ measured: boolean }> {
+type EvidenceCounts = { counts: ReadonlyMap<string, number>; readKinds: ReadonlySet<string> }
+interface OutcomeMetric { label: string; worse: "higher" | "lower"; tolerance: number; format: (v: number) => string; read: (stats: AgentCoachingStats | null, ev: EvidenceCounts | null, agentUserId: string) => number | null }
+const evidenceCount = (kind: TeachableMomentKind) => (_s: AgentCoachingStats | null, ev: EvidenceCounts | null, agentUserId: string) =>
+  ev && ev.readKinds.has(kind) ? (ev.counts.get(`${agentUserId}:${kind}`) ?? 0) : null
+const OUTCOME_METRICS: Record<string, OutcomeMetric> = {
+  tour_offer_rate: { label: "Tour to offer", worse: "lower", tolerance: 0.05, format: pct, read: (st) => (st && st.tours >= MIN_SAMPLE ? st.offers / st.tours : null) },
+  noshow_rate: { label: "No-show rate", worse: "higher", tolerance: 0.05, format: pct, read: (st) => (st && st.appointments >= MIN_SAMPLE ? st.noShows / st.appointments : null) },
+  stale_contacts: { label: "Cold contacts", worse: "higher", tolerance: 1, format: String, read: (st) => (st ? st.staleContacts : null) },
+  fatigued_contacts: { label: "Fatigued contacts", worse: "higher", tolerance: 1, format: String, read: (st) => (st ? st.fatiguedContacts ?? null : null) },
+  avg_health: { label: "Average deal health", worse: "lower", tolerance: 5, format: (v) => `${v}/100`, read: (st) => (st && st.activeDeals > 0 ? st.avgHealthScore : null) },
+  education_pct: { label: "Assigned training complete", worse: "lower", tolerance: 5, format: (v) => `${v}%`, read: (st) => (st && st.lessonsAssigned > 0 ? st.educationCompletionPct : null) },
+  open_delayed_showing: { label: "Showings past their time with no feedback", worse: "higher", tolerance: 0, format: String, read: evidenceCount("delayed_showing") },
+  open_missed_document: { label: "Overdue deal documents", worse: "higher", tolerance: 0, format: String, read: evidenceCount("missed_document") },
+  open_expired_consent: { label: "Worked contacts whose consent lapsed", worse: "higher", tolerance: 0, format: String, read: evidenceCount("expired_consent") },
+}
+/** The metrics a moment can be measured on (exported for the proofs). */
+export const MOMENT_OUTCOME_METRICS: readonly string[] = Object.keys(OUTCOME_METRICS)
+
+/** PURE. The outcome verdict for one metric. */
+function outcomeVerdict(m: OutcomeMetric, before: number, after: number): "improved" | "unchanged" | "worse" {
+  const better = m.worse === "higher" ? before - after : after - before
+  return better > m.tolerance ? "improved" : better < -m.tolerance ? "worse" : "unchanged"
+}
+function describeMomentOutcome(o: NonNullable<MomentState["outcome"]>): string {
+  const m = o.metric ? OUTCOME_METRICS[o.metric] : undefined
+  if (o.verdict === "not_measured" || !m) return "Not measured: this kind of moment has no metric to compare yet."
+  if (o.verdict === "not_enough_data" || o.after == null || o.before == null) return `${m.label}: not enough data to compare yet.`
+  return `${m.label}: ${m.format(o.before)} before, ${m.format(o.after)} after (${o.verdict}).`
+}
+
+async function measureMomentOutcome(svc: Svc, input: { brokerageId: string; momentId: string; stats: AgentCoachingStats | null; evidence?: EvidenceCounts | null; now?: Date }): Promise<{ measured: boolean }> {
   const now = input.now ?? new Date()
   const m = await loadMoment(svc, input.brokerageId, input.momentId)
   if (!m || !m.s.completedAt || m.s.outcome) return { measured: false }
   if (now.getTime() - Date.parse(m.s.completedAt) < OUTCOME_DELAY_DAYS * 86_400_000) return { measured: false }
   const { row, s } = m
   let outcome: NonNullable<MomentState["outcome"]>
-  if (s.baseline?.metric === "tour_offer_rate" && input.stats && input.stats.tours >= MIN_SAMPLE && s.baseline.value != null) {
-    const after = input.stats.offers / input.stats.tours
-    const before = s.baseline.value
-    outcome = { verdict: after > before + 0.05 ? "improved" : after < before - 0.05 ? "worse" : "unchanged", metric: "tour_offer_rate", before, after, measuredAt: now.toISOString() }
-  } else if (s.baseline?.metric === "tour_offer_rate") {
-    outcome = { verdict: "not_enough_data", metric: "tour_offer_rate", before: s.baseline.value, after: null, measuredAt: now.toISOString() }
+  const metric = s.baseline?.metric ? OUTCOME_METRICS[s.baseline.metric] : undefined
+  if (metric && s.baseline && s.baseline.value != null) {
+    const after = metric.read(input.stats, input.evidence ?? null, s.agentUserId)
+    outcome = after === null
+      ? { verdict: "not_enough_data", metric: s.baseline.metric, before: s.baseline.value, after: null, measuredAt: now.toISOString() }
+      : { verdict: outcomeVerdict(metric, s.baseline.value, after), metric: s.baseline.metric, before: s.baseline.value, after, measuredAt: now.toISOString() }
+  } else if (metric && s.baseline) {
+    outcome = { verdict: "not_enough_data", metric: s.baseline.metric, before: s.baseline.value, after: null, measuredAt: now.toISOString() }
   } else {
     outcome = { verdict: "not_measured", metric: null, before: null, after: null, measuredAt: now.toISOString() }
   }
   s.outcome = outcome
-  return { measured: await saveMoment(svc, input.brokerageId, row.id, s) }
+  return { measured: await saveMoment(svc, input.brokerageId, row.id, s, undefined, row.description ?? undefined) }
 }
 
 /** The agent's own moments, newest first (their own record — tenant and agent from the session). */
@@ -1274,6 +1592,28 @@ export async function grantMentorClientContext(svc: Svc, input: { brokerageId: s
   m.s.grants = [...m.s.grants.filter((g) => !(g.contactId === input.contactId && g.mentorUserId === mentor.userId)), { contactId: input.contactId, mentorUserId: mentor.userId, grantedAt: now.toISOString(), expiresAt, revokedAt: null }]
   if (!(await saveMoment(svc, input.brokerageId, m.row.id, m.s))) return { ok: false, error: "The grant was not saved, so nothing was shared." }
   return { ok: true, expiresAt }
+}
+
+/**
+ * THE REVOKE DOOR (wave 159 round Z, lane ZD3 — P14). The agent who GAVE a share ends it, at once, before it expires: every live
+ * grant for that contact on that moment is stamped revokedAt, and readMentorClientContext / listClientsSharedWithMe already
+ * refuse a revoked grant. Only the moment's own agent may revoke (tenant and person from the session at the action in front of
+ * this); a mentor cannot extend or keep one. Saved with a compare-and-set, so a share saved at the same instant is not
+ * silently undone or resurrected. A share that already ended (revoked or expired) is reported as ended, with nothing written.
+ */
+export async function revokeMentorClientContext(svc: Svc, input: { brokerageId: string; userId: string; momentId: string; contactId: string; now?: Date }): Promise<{ ok: true; revokedAt: string | null; alreadyEnded: boolean } | { ok: false; error: string }> {
+  const now = input.now ?? new Date()
+  const m = await loadMoment(svc, input.brokerageId, input.momentId)
+  if (!m || m.s.agentUserId !== input.userId) return { ok: false, error: "Coaching moment not found." }
+  const mine = m.s.grants.filter((g) => g.contactId === input.contactId)
+  if (mine.length === 0) return { ok: false, error: "You have not shared this client on this coaching moment." }
+  const live = mine.filter((g) => !g.revokedAt && Date.parse(g.expiresAt) > now.getTime())
+  if (live.length === 0) return { ok: true, revokedAt: null, alreadyEnded: true }
+  const iso = now.toISOString()
+  const expected = m.row.description ?? undefined
+  m.s.grants = m.s.grants.map((g) => (g.contactId === input.contactId && !g.revokedAt ? { ...g, revokedAt: iso } : g))
+  if (!(await saveMoment(svc, input.brokerageId, m.row.id, m.s, undefined, expected))) return { ok: false, error: "The share was not ended: it changed while you were ending it, or it could not be saved. Try again." }
+  return { ok: true, revokedAt: iso, alreadyEnded: false }
 }
 
 /**
@@ -1338,8 +1678,14 @@ async function runMomentSweep(svc: Svc, brokerageId: string, statsList: AgentCoa
       try { const r = await routeTeachableMoment(svc, { brokerageId, agentUserId: userId, kind: mo.kind, baseline: mo.baseline, now }); if (r.ok && !r.deduped) out.raised++; else if (!r.ok) out.errors.push(r.error) } catch (e) { out.errors.push((e as Error).message) }
     }
   }
-  for (const ev of await detectEvidenceMoments(svc, brokerageId, now, out.errors)) {
-    try { const r = await routeTeachableMoment(svc, { brokerageId, agentUserId: ev.agentUserId, kind: ev.kind, sourceRef: ev.sourceRef, now }); if (r.ok && !r.deduped) out.raised++; else if (!r.ok) out.errors.push(r.error) } catch (e) { out.errors.push((e as Error).message) }
+  // WAVE 159 round Z (lane ZD3): each evidence moment carries its BASELINE — how many open items of that kind THIS agent had when it
+  // was raised — so the outcome can be measured later against the same detector's count (OUTCOME_METRICS open_<kind>).
+  const readKinds = new Set<string>()
+  const evidenceFound = await detectEvidenceMoments(svc, brokerageId, now, out.errors, readKinds)
+  const evidenceCounts = new Map<string, number>()
+  for (const ev of evidenceFound) evidenceCounts.set(`${ev.agentUserId}:${ev.kind}`, (evidenceCounts.get(`${ev.agentUserId}:${ev.kind}`) ?? 0) + 1)
+  for (const ev of evidenceFound) {
+    try { const r = await routeTeachableMoment(svc, { brokerageId, agentUserId: ev.agentUserId, kind: ev.kind, sourceRef: ev.sourceRef, baseline: { metric: `open_${ev.kind}`, value: evidenceCounts.get(`${ev.agentUserId}:${ev.kind}`) ?? 1 }, now }); if (r.ok && !r.deduped) out.raised++; else if (!r.ok) out.errors.push(r.error) } catch (e) { out.errors.push((e as Error).message) }
   }
   const { data: open } = await svc.from("tasks").select("id, description, assigned_to_agent_id").eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).in("status", ["pending", "completed"]).limit(500)
   for (const r of (open ?? []) as Array<{ id: string; description: string | null; assigned_to_agent_id: string | null }>) {
@@ -1347,7 +1693,7 @@ async function runMomentSweep(svc: Svc, brokerageId: string, statsList: AgentCoa
       const s = decodeMoment(r.description, r.id)
       if (!s) continue
       if (!s.completedAt) { const x = await settleMomentProgress(svc, { brokerageId, momentId: r.id, now }); if (x.completed) out.settled++ }
-      const mm = await measureMomentOutcome(svc, { brokerageId, momentId: r.id, stats: byAgent.get(s.agentId) ?? null, now })
+      const mm = await measureMomentOutcome(svc, { brokerageId, momentId: r.id, stats: byAgent.get(s.agentId) ?? null, evidence: { counts: evidenceCounts, readKinds }, now })
       if (mm.measured) out.measured++
     } catch (e) { out.errors.push((e as Error).message) }
   }
@@ -1394,7 +1740,7 @@ const DOCUMENT_STILL_OWED = new Set(["missing", "requested", "rejected"])
 
 interface EvidenceMoment { agentUserId: string; kind: TeachableMomentKind; sourceRef: string }
 
-async function detectEvidenceMoments(svc: Svc, brokerageId: string, now: Date, errors: string[]): Promise<EvidenceMoment[]> {
+async function detectEvidenceMoments(svc: Svc, brokerageId: string, now: Date, errors: string[], readKinds?: Set<string>): Promise<EvidenceMoment[]> {
   const found: EvidenceMoment[] = []
   const { data: ag, error: agErr } = await svc.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).limit(2000)
   if (agErr) { errors.push(`evidence detectors skipped — roster read refused: ${agErr.message}`); return found }
@@ -1414,6 +1760,7 @@ async function detectEvidenceMoments(svc: Svc, brokerageId: string, now: Date, e
       else {
         const answered = new Set(((fb ?? []) as Array<{ showing_id: string }>).map((f) => f.showing_id))
         for (const s of open) { const u = userOf.get(s.agent_id as string); if (u && !answered.has(s.id)) found.push({ agentUserId: u, kind: "delayed_showing", sourceRef: s.id }) }
+        readKinds?.add("delayed_showing")
       }
     }
   }
@@ -1425,6 +1772,7 @@ async function detectEvidenceMoments(svc: Svc, brokerageId: string, now: Date, e
     else {
       const late = ((data ?? []) as Array<{ id: string; transaction_id: string; deadline_date: string | null; extension_date: string | null; status: string; source_document_id: string | null }>)
         .filter((d) => { const due = (d.status === "extended" && d.extension_date ? d.extension_date : d.deadline_date) ?? ""; return due !== "" && due.slice(0, 10) < today })
+      if (late.length === 0) readKinds?.add("missed_document")
       if (late.length > 0) {
         const txIds = [...new Set(late.map((d) => d.transaction_id))]
         const [tx, docs] = await Promise.all([
@@ -1443,6 +1791,7 @@ async function detectEvidenceMoments(svc: Svc, brokerageId: string, now: Date, e
             const u = agentId ? userOf.get(agentId) : undefined
             if (owed && u) found.push({ agentUserId: u, kind: "missed_document", sourceRef: d.id })
           }
+          readKinds?.add("missed_document")
         }
       }
     }
@@ -1455,14 +1804,17 @@ async function detectEvidenceMoments(svc: Svc, brokerageId: string, now: Date, e
     if (error) errors.push(`expired_consent skipped — contacts read refused: ${error.message}`)
     else {
       const { consentScopeFor, answerConsentQuestion } = await import("@/lib/kernel/compliance/require-contact-consent")
+      let allRead = true
       for (const c of (data ?? []) as Array<{ id: string; agent_id: string | null }>) {
         const u = c.agent_id ? userOf.get(c.agent_id) : undefined
         if (!u) continue
         const scope = await consentScopeFor(svc as never, { brokerageId, contactId: c.id })
-        if (scope.error) { errors.push(`expired_consent skipped for one contact — the consent record could not be read: ${scope.error}`); continue }
+        if (scope.error) { allRead = false; errors.push(`expired_consent skipped for one contact — the consent record could not be read: ${scope.error}`); continue }
         const lapsed = (["sms", "voice", "email"] as const).some((channel) => { const b = answerConsentQuestion(scope, { channel, purpose: "real_estate_services" }).basis; return b === "withdrawn" || b === "channel_opt_out" })
         if (lapsed) found.push({ agentUserId: u, kind: "expired_consent", sourceRef: c.id })
       }
+      // A count with one unreadable consent record is not a count: the outcome reads "not enough data" rather than a guess.
+      if (allRead) readKinds?.add("expired_consent")
     }
   }
   return found

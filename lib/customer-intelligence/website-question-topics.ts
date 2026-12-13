@@ -163,8 +163,21 @@ type CustomerQuestionOutcome =
   | { status: "individual"; reason: string }
   | { status: "below_floor"; topic: string; askers: number }
   | { status: "held_for_repair"; topic: string; askers: number; repairTaskId: string }
-  | { status: "submitted"; topic: string; askers: number; inserted: number; merged: number; excluded: number }
+  | { status: "submitted"; topic: string; askers: number; inserted: number; merged: number; excluded: number; faqDraft: FaqDraftOutcome }
   | { status: "refused"; reason: string }
+
+/**
+ * WAVE 159 round Z (lane ZD3, punch list P15 / gate RA11) — what became of the FAQ DRAFT for a theme that crossed the floor.
+ * `created` = drafted now; `existing` = the tenant already has the draft (or a later state of it — idempotent per tenant + topic);
+ * `refused` = the draft was not written and the reason is said (the topic itself is still submitted).
+ */
+type FaqDraftOutcome =
+  | { status: "created"; id: string }
+  | { status: "existing"; id: string; articleStatus: string | null }
+  | { status: "refused"; reason: string }
+
+/** The gap tag one FAQ draft carries, per lexicon topic — the idempotency key (one draft per tenant per question). */
+export function faqDraftTag(topic: string): string { return `faq:${topic}` }
 
 interface CustomerQuestionDeps {
   /** The tenant's customer questions in the window. Default: chat_messages ⋈ chat_sessions (tenant + website / portal). */
@@ -173,6 +186,42 @@ interface CustomerQuestionDeps {
   intake?: (db: Db, a: { brokerageId: string; ideas: TopicIdea[]; now?: Date }) => Promise<Pick<TopicIntakeResult, "ok" | "inserted" | "merged" | "excluded">>
   /** The F3 hold. Default: the open knowledge-repair task for the theme in this tenant (tasks). */
   openRepair?: (db: Db, brokerageId: string, topic: string) => Promise<{ id: string } | { error: string } | null>
+  /** The FAQ draft (P15). Default: draftFaqArticle — one learning_modules draft per tenant + topic. */
+  draftFaq?: (db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date }) => Promise<FaqDraftOutcome>
+}
+
+/**
+ * WAVE 159 round Z (lane ZD3, P15 / RA11) — A RECURRING QUESTION BECOMES A KNOWLEDGE-ARTICLE DRAFT, NOT AN ANSWER.
+ *
+ * Before this, a theme several customers asked about became a content TOPIC (content_topic_bank) and nothing on the knowledge
+ * rail: nobody was handed "write the answer to this". Now the same crossing also drafts ONE customer-audience article on the
+ * existing learning_modules rail (the same table the Academy and client education read), idempotent per tenant + topic:
+ *   · status 'draft' — never published, never assigned; the education admin's module list shows it, a person writes the answer
+ *     and submits it, and an allowed publisher reviews it (lib/knowledge/article-publication.ts reviewRefusal);
+ *   · the ANSWER IS NOT WRITTEN HERE — the body is the authored consumer question and a blank answer section. Nothing is invented,
+ *     no model is called, authored_by is null (a system draft), is_ai_generated false;
+ *   · no asker's words, session or identity is stored — the count and the window only, the same discipline as the topic.
+ * A refused read or insert drafts nothing and says so; the topic is still submitted (one failure never hides the other).
+ */
+export async function draftFaqArticle(db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date }): Promise<FaqDraftOutcome> {
+  const tag = faqDraftTag(a.topic)
+  const { data: found, error: readErr } = await db.from("learning_modules").select("id, status").eq("brokerage_id", a.brokerageId).contains("gap_tags", [tag]).limit(1)
+  if (readErr) return { status: "refused", reason: `knowledge drafts read refused (${readErr.message}) — no draft written` }
+  const prior = ((found ?? []) as Array<{ id: string; status: string | null }>)[0]
+  if (prior) return { status: "existing", id: prior.id, articleStatus: prior.status ?? null }
+  const body = [
+    `# ${a.title}`, "",
+    `_FAQ draft — the answer is not written yet. Drafted ${a.now.toISOString().slice(0, 10)} because ${a.askers} different customers asked this within ${QUESTION_TOPIC_FLOOR.windowDays} days. No customer's words or identity are kept. Nothing here is published until a person writes the answer and a reviewer approves it._`, "",
+    "## The answer", "_Write the answer in plain language, for your market. Answer about the home and the process — never about who lives in a neighborhood._", "",
+    "## Where the answer comes from", "_Name the source: the contract form, the state rule, the lender or the title company._",
+  ].join("\n")
+  const { data, error } = await db.from("learning_modules").insert({
+    brokerage_id: a.brokerageId, title: a.title, summary: `A question ${a.askers} of your customers asked. Write the answer, then submit it for review.`, body,
+    status: "draft", is_ai_generated: false, authored_by: null, required: false, audience_roles: ["customer"], channels: ["portal"],
+    gap_tags: [tag, "source:customer_questions"],
+  }).select("id").single()
+  if (error || !data) return { status: "refused", reason: `knowledge draft not written (${error?.message ?? "no row returned"})` }
+  return { status: "created", id: (data as { id: string }).id }
 }
 
 /**
@@ -268,7 +317,12 @@ export async function considerCustomerQuestion(db: Db, a: { brokerageId: string 
     const intake = deps.intake ?? defaultIntake
     const r = await intake(db, { brokerageId: a.brokerageId, ideas: [idea], now })
     if (!r.ok && r.inserted === 0 && r.merged === 0 && r.excluded.length === 0) return { status: "refused", reason: "the topic intake stored nothing" }
-    return { status: "submitted", topic: cls.topic, askers, inserted: r.inserted, merged: r.merged, excluded: r.excluded.length }
+    // P15 / RA11 (wave 159 ZD3): the same crossing hands a person the article to write (draft only; see draftFaqArticle).
+    let faqDraft: FaqDraftOutcome
+    try { faqDraft = await (deps.draftFaq ?? draftFaqArticle)(db, { brokerageId: a.brokerageId, topic: cls.topic, title: CONSUMER_FAQ_TITLES[cls.topic], askers, now }) }
+    catch (e) { faqDraft = { status: "refused", reason: e instanceof Error ? e.message : String(e) } }
+    if (faqDraft.status === "refused") console.error(`[website-question-topics] FAQ draft not written for ${cls.topic}: ${faqDraft.reason}`)
+    return { status: "submitted", topic: cls.topic, askers, inserted: r.inserted, merged: r.merged, excluded: r.excluded.length, faqDraft }
   } catch (e) {
     return { status: "refused", reason: e instanceof Error ? e.message : String(e) }
   }
