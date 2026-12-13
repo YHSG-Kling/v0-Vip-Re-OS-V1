@@ -40,7 +40,7 @@
 import {
   DESIGN_SCHEMA, DESIGN_SIZES, DESIGN_ARTIFACT_TYPES, DESIGN_TEMPLATES, ICON_PATHS, PRINT_PPI_REFUSE, PRINT_PPI_WARN, designTemplateById, validateDesignStructure,
   designWords, designDigest, resolveField, imageRect, effectivePpi, shapePath, imprintLines, ehoMarkPath, placeLines, layoutText, resolveColor, pageSvg, bleedExtend,
-  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS,
+  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS, expandDesignLayers,
   // round Z (lane ZS): the professional editor's model, drawn in the PDF exactly as pageSvg draws it
   isRichText, layoutRichText, layerAlpha, maskOutline, gradientGeometry, dashPattern, normAngle, ITALIC_SLANT_DEG, IMAGE_MASKS, DESIGN_BLEND_MODES,
   type DesignDocument, type DesignBrand, type DesignListingFacts, type DesignImageRights, type ImageLayer, type DesignLayer, type DesignArtifactType,
@@ -819,7 +819,7 @@ export async function placeDesignQr(actor: DesignActor, input: { id: string; pag
 interface ResolvedImage { bytes: Uint8Array; kind: "png" | "jpg"; width: number; height: number }
 interface DesignRenderContext { brand: DesignBrand; listing: DesignListingFacts | null; facts?: DesignBoundFacts | null; images: Record<string, ResolvedImage>; font?: Uint8Array | null; displayFont?: Uint8Array | null; createdAt?: Date | null }
 /** ZT2 — does any visible text or field on the design set a line in the display face? */
-const usesDisplayFace = (doc: DesignDocument) => doc.pages.some((p) => p.layers.some((l) => (l.kind === "text" || l.kind === "field") && !l.hidden && l.face === "display"))
+const usesDisplayFace = (doc: DesignDocument) => doc.pages.some((p) => p.layers.some((l) => (l.kind === "text" || l.kind === "field") && !l.hidden && (l.face === "display" || (l.kind === "field" && (l.field === "cma.sales" || l.field === "issue.spotlight")))))
 
 /** Image bytes → a PNG or JPEG the PDF and SVG can carry, with its pixel size (sharp re-encodes anything else to PNG). */
 async function normaliseImage(bytes: Uint8Array): Promise<ResolvedImage | null> {
@@ -875,6 +875,23 @@ async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, for
     const hit = is.items.find((x) => x.id === doc.bindings.issueId)
     facts.issue = hit ? { id: hit.id, label: hit.label } : null
   }
+  // ROUND 2 (ZT2): THE ISSUE'S VERIFIED MODULES — the editorial record lane ZN's newsletter writer stored on the bound issue
+  // (newsletter_campaigns.content → section-planner.ts parseStoredIssue / editorialFromStoredIssue): its verified event and listing
+  // spotlight, and every module it HELD with the sentence a reader sees. Read only for an issue the list above already admitted
+  // (this tenant; the brokerage's own issue or the seat's own), pinned again by brokerage; a refused read refuses the export.
+  if ((bound.has("issue.event") || bound.has("issue.spotlight")) && facts.issue) {
+    const { data: issueRows, error: issueErr } = await deps.client.from("newsletter_campaigns").select("content").eq("id", facts.issue.id).eq("brokerage_id", actor.brokerageId).limit(1)
+    if (issueErr) return { ok: false, error: `This issue's verified sections could not be read (${issueErr.message}). Nothing is produced until they can be.` }
+    const planner = await import("@/lib/kernel/newsletter/section-planner")
+    const rec = planner.editorialFromStoredIssue(planner.parseStoredIssue(((issueRows ?? []) as Row[])[0]?.content).sections)
+    const str = (x: unknown) => (typeof x === "string" ? x : "")
+    facts.editorial = rec ? {
+      event: rec.event ? { title: str(rec.event.title), date: str(rec.event.date), endDate: rec.event.endDate ? str(rec.event.endDate) : null, place: str(rec.event.place), sourceName: str(rec.event.sourceName) } : null,
+      spotlight: rec.spotlight ? { listingId: str(rec.spotlight.listingId), address: str(rec.spotlight.address), cityLine: str(rec.spotlight.cityLine), price: str(rec.spotlight.price), specs: str(rec.spotlight.specs), representation: str(rec.spotlight.representation) } : null,
+      held: (rec.held ?? []).map((h) => ({ module: str(h.module), label: str(h.label), sentence: str(h.sentence) })),
+    } : null
+    if (!rec) warnings.push("This issue carries no verified sections from the newsletter writer, so its event and listing sections print their held lines.")
+  }
   if ([...bound].some((f) => f.startsWith("market.")) && listing?.zip && /^\d{5}$/.test(listing.zip)) {
     const twin = await (deps.marketTwin ?? defaultMarketTwin)(deps.client, { brokerageId: actor.brokerageId, zip: listing.zip }).catch(() => null)
     facts.market = marketFactsFrom(twin?.zips?.find((z) => String(z.zip) === listing!.zip))
@@ -885,7 +902,7 @@ async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, for
     const cm = await cmaFactsOf(deps.client, actor.brokerageId, listing.id)
     if (!cm.ok) return { ok: false, error: `The recent sales could not be read (${cm.error}). Nothing is produced until they can be.` }
     facts.cma = cm.cma
-    if (!cm.cma) warnings.push("No recent sale with a recorded price, date and source is on file for this listing's analysis, so the sales table prints empty and says so.")
+    if (!cm.cma) warnings.push("No recent sale with a recorded price, date and source is on file for this listing's analysis, so the sales panel prints its held state and says so.")
   }
   if (bound.has("agent.bio")) {
     const bio = await agentBioOf(deps.client, actor.brokerageId, String(row.agent_user_id))
@@ -1015,7 +1032,8 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
     if (b) { page.setTrimBox(b, b, size.width, size.height); page.setBleedBox(0, 0, W, H) }
     const X = (x: number) => x + b, Y = (y: number) => H - (y + b)
     page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: col(resolveColor(pg.background, ctx.brand)) ?? rgb(1, 1, 1) })
-    for (const raw of pg.layers) {
+    // ROUND 2 (ZT2): a record-shaped field draws its record — the same expansion pageSvg and the print check read
+    for (const raw of expandDesignLayers(pg.layers, ctx.brand, ctx.listing, ctx.facts ?? null, size.print)) {
       const l = bleedExtend(raw, size, b)
       if (l.hidden && l.kind !== "imprint") continue
       // the layer's own transform: rotate about its centre (clockwise on the page = negative in PDF's y-up space), then opacity/blend

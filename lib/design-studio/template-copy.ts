@@ -215,8 +215,10 @@ export const AGENT_TEAM = Object.freeze({
 //
 // Which sections print, and in what order, is NOT decided here: it is lib/kernel/newsletter/section-types.ts
 // NEWSLETTER_SECTION_TYPES (the canonical taxonomy every newsletter generator writes), read by the gallery template. This holds
-// only the WORDS a reader sees in a section's slot before the agent fills it. The market figures' labels are the market twin's
-// own (lib/market-reports/market-twin.ts), carried by the studio's data fields — never typed here.
+// only the WORDS that frame a section: its reader label, and — round Z, lane ZT2 — the HELD sentence a section prints when no
+// verified module for it is on file (it never prints the words it would ask the agent for). The issue's verified event and listing
+// come from the stored issue (lib/kernel/newsletter/section-planner.ts). The market figures' labels are the market twin's own
+// (lib/market-reports/market-twin.ts), carried by the studio's data fields — never typed here.
 
 export const NEWSLETTER_COPY = Object.freeze({
   mastheadLine: "Home and market notes",
@@ -224,16 +226,25 @@ export const NEWSLETTER_COPY = Object.freeze({
   snapshotSub: "Figures come from the market reading named under them, with its date. A figure with no source is left blank.",
   /** What a reader sees above a section, where the section model's own label is a working name (it is otherwise the label). */
   readerLabels: Object.freeze({ agent_intro: "A note from your agent", tips: "Real estate, explained", cta: "Your next step" } as Record<string, string>),
-  /** What each slot asks the agent for, before it is filled. A section model key with no line here shows its own description. */
-  slots: Object.freeze({
-    // TOMBSTONE (lane ZT2): the agent_intro slot ("Your opening note: …", a line asking the agent to type) is gone — the section now
-    // binds the agent's own bio (the "Agent bio" field in design-document.ts's newsletter agent_intro block, DESIGN_HELD_FIELDS).
-    new_listings: "Each new listing from its record: the address, the price and one fact. A home that is no longer active comes out before sending.",
-    local_news: "One local news item in your own words, with its public source named.",
-    neighborhood_spotlight: "One neighborhood's parks, shops, roads or new building, from public sources. Describe places, never the people who live there.",
-    mortgage_rates: "A current rate from a named lender source, with its date. A rate shown here is not an offer of credit; a licensed loan officer quotes terms.",
-    testimonial: "A past client's own words, quoted with their written permission, and their name only if they agree to it.",
-    community_eats: "A local café or restaurant you like, with its street and hours from its own listing.",
+  // TOMBSTONE (lane ZT2, round 2): `slots` — the words each section printed BEFORE the agent filled it ("One local news item in
+  // your own words, with its public source named.", "A current rate from a named lender source…") — is gone: a printed issue
+  // never shows a line written to the agent (integrator review, round 2). Its survivor is `held` below: a section with a verified
+  // module prints that module (design-document.ts expandDesignLayers — the issue's event and listing card, read from the issue
+  // lane ZN's writer stored), and a section without one prints its HELD sentence, said to the reader, as ZN's email edition does.
+  // TOMBSTONE (same): `eventsSub`, `eventLine` ("Event name · day and time · place") and `eventSource` — three placeholder event
+  // rows — are gone; the event is the issue's verified event card (the `issue.event` field) or its held sentence.
+  /** THE HELD STATE of a section with nothing verified behind it: what a READER sees (never an instruction to the agent). A
+   *  section with no line here is held in words built from its own label (heldSentenceFor in design-document.ts). */
+  held: Object.freeze({
+    tag: "Held for this issue",
+    new_listings: "No listing of yours with a current price and its representation stated is on file for this issue, so none is featured here.",
+    spotlightShown: "This issue's listing is the featured property in this newsletter, so it is not shown twice.",
+    local_news: "No local news item with its public source named is on file for this issue, so none is printed. Nothing takes its place.",
+    local_event: "No upcoming event with a confirmed date, place and public notice is on file for this issue, so none is listed.",
+    neighborhood_spotlight: "No neighborhood write-up from public sources is on file for this issue, so none is printed here.",
+    mortgage_rates: "No current rate from a named lender source is on file for this issue, so no rate is printed. A licensed loan officer quotes terms.",
+    testimonial: "No client's words, quoted with their written permission, are on file for this issue, so none are printed.",
+    community_eats: "No local business with its street and hours from its own listing is on file for this issue, so none is named.",
   } as Record<string, string>),
   // REAL-ESTATE EDUCATION, not home maintenance (owner, 2026-12-11: "the objects are seasonal maintenance so these sections don't
   // correlate to what the newsletter was supposed to be"). An agent's newsletter teaches how buying, selling and the market work.
@@ -245,9 +256,6 @@ export const NEWSLETTER_COPY = Object.freeze({
     { title: "Inspect before you list", text: "A pre-listing inspection finds surprises early, while there is still time to fix them or disclose them." },
     { title: "Plan both moves", text: "Selling and buying at once? Line up the timing, the financing and a backup plan before the sign goes up." },
   ] as TemplateCard[]),
-  eventsSub: "Listed from each organizer's own public notice. Check times with the organizer before you go.",
-  eventLine: "Event name · day and time · place",
-  eventSource: "From the organizer's public notice",
   cta: "Thinking about a move, or curious what your home could sell for? Ask for a review of your options. There is no obligation.",
   ctaQr: "Scan to ask for your review",
   /** The email edition carries the one-click unsubscribe link (lib/kernel/communications/assemble-email.ts); the printed edition
@@ -371,6 +379,46 @@ export const PREP_TRIFOLD_COPY = Object.freeze({
   planQr: "Scan to open your digital plan",
 })
 
+/** The home-description booklet (artifact type home_description_brochure; round Z, lane ZT2). Its facts and paragraph are the listing
+ *  record's; these words only frame them. The two viewing guides are general things a buyer looks at in ANY home — they claim
+ *  nothing about this one — with ruled space for the reader's own notes. No structured record of the seller's updates reaches the
+ *  studio, so the updates panel is a HELD state that says so to the reader; it never prints the words it would ask the seller for. */
+export const HOME_DESCRIPTION_COPY = Object.freeze({
+  coverEyebrow: "About this home",
+  presentedBy: "Presented by",
+  rooms: { label: "The rooms", title: "How the home lives" },
+  facts: { label: "The facts", title: "The home at a glance", cells: Object.freeze(["Offered at", "Bedrooms", "Bathrooms", "Living area"]) },
+  updates: { label: "Updates · held", title: "What has been done", line: "No update with its date is on record for this home yet, so none is listed here. Ask for the seller's record of work and the year of each." },
+  pictures: { label: "In pictures", title: "The home in pictures" },
+  inside: { label: "Inside the home", title: "Room by room", intro: "What to look at as you walk through, with room for your own notes." },
+  insideGuide: Object.freeze([
+    { title: "Kitchen and dining", text: "Open a cabinet, run the tap and ask the age of each appliance." },
+    { title: "Primary bedroom and bath", text: "Check the closet depth, the water pressure and the light at the hour you would use the room." },
+    { title: "Other bedrooms and baths", text: "Picture each room in use, as a guest room, an office or a studio, and measure what must fit." },
+    { title: "Floors and finishes", text: "Ask which surfaces are original and which were replaced, and when." },
+  ] as TemplateCard[]),
+  outside: { label: "Outdoor living", title: "Beyond the back door", intro: "Outside matters as much as in. What to look at, with room for your notes." },
+  outsideGuide: Object.freeze([
+    { title: "Lot and landscaping", text: "Walk the boundary, and look at where water runs after rain." },
+    { title: "Porch, patio or pool", text: "Notice the sun and shade at the time of day you would sit out." },
+    { title: "Parking and storage", text: "Count the spaces, and look for room for bikes, tools and seasonal things." },
+    { title: "Other improvements", text: "Ask for the permit and the receipt behind any addition." },
+  ] as TemplateCard[]),
+  area: { label: "The area", title: "Around the home", text: "Walk the routes you would use every day, at the hours you would use them: to work, to errands and to the places you visit most.", qr: "Scan for photos and details" },
+  notes: { label: "Your notes", title: "For your walk-through", prompts: Object.freeze(["Favorite features", "Questions about the property", "Information to request"]) },
+})
+
+/** The seller discovery questionnaire (artifact type seller_discovery; round Z, lane ZT2): the cover and each page's chapter title.
+ *  The questions themselves are the template's (lib/design-studio/design-document.ts); the seller writes the answers. */
+export const SELLER_DISCOVERY_COPY = Object.freeze({
+  title: "Getting to know your home and your goals",
+  intro: "Six short pages, in the order we will talk them through. Answer what you know; leave the rest for our meeting.",
+  preparedBy: "Prepared by",
+  yourName: "Your name",
+  online: "Prefer to answer online? Scan the code. Your answers update your plan.",
+  of: "of",
+})
+
 /** The listing tri-fold (artifact type brochure). Bound facts and the listing's own description come from the listing record; these
  *  words only frame them (lane ZT2: no line asks the agent to "replace" or "describe" anything — a printed instruction is a defect). */
 export const LISTING_TRIFOLD_COPY = Object.freeze({
@@ -384,6 +432,7 @@ export const LISTING_TRIFOLD_COPY = Object.freeze({
   homeEyebrow: "The home",
   homeTitle: "A closer look",
   galleryEyebrow: "Inside",
+  galleryTitle: "Room by room",
   areaEyebrow: "The area",
   areaTitle: "Around the corner",
   areaBody: "The drive times, the errands and the routes that matter differ for every buyer. Ask, and they are mapped from this front door.",
@@ -418,6 +467,18 @@ export const FAMILY_COPY = Object.freeze({
     cmaTitleEyebrow: "Market analysis",
     cmaSalesEyebrow: "Recent nearby sales",
     cmaSalesTitle: "Sales like yours",
+    // ROUND 2 (ZT2): the record-shaped sales panel (design-document.ts cmaSalesLayers) — a list that is exactly as long as the
+    // record, the strip that places each sale by its recorded price, and the held panel when no sale is on record
+    cmaHeadSale: "Recorded sale",
+    cmaHeadPrice: "Sale price",
+    cmaStripEyebrow: "Where the sales fall",
+    cmaStripCaption: "Each numbered dot is the sale on the same line, placed by its recorded price.",
+    cmaStripLow: "Lower price",
+    cmaStripHigh: "Higher price",
+    cmaOneEyebrow: "The recorded sale",
+    cmaOneCaption: "A spread appears once two or more sales are on record.",
+    cmaHeldEyebrow: "Recent sales · held",
+    cmaHeldTitle: "Shown once a sale is on record",
     cmaEyebrow: "How to read it",
     cmaReadTitle: "A range to discuss together",
     cmaMethod: Object.freeze([
