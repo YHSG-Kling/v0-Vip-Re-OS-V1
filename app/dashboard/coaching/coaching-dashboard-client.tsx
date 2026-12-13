@@ -55,6 +55,8 @@ interface WeeklyReport {
   /** Why the top recommendation beat the runner-up, and its evidence (lib/kernel/agent-coaching.ts — wave 159 ZD3). */
   why_this_focus?: string | null
   focus_evidence?: string[]
+  /** When last week's focus did not move: how the next approach was picked, and the agent's own record behind it. */
+  next_plan?: { basis: "learned" | "untried" | "standard" | "ask"; label: string; evidence: string[] } | null
 }
 
 interface BuyerCoachingItem {
@@ -600,6 +602,16 @@ export function CoachingDashboardClient({
                       <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
                         {weeklyReport.focus_evidence!.map((e, i) => (<li key={i}>{e}</li>))}
                       </ul>
+                    )}
+                    {weeklyReport.next_plan && (
+                      <div className={`mt-2 border-l-2 pl-2 ${weeklyReport.next_plan.basis === "learned" ? "border-emerald-500" : "border-amber-500"}`}>
+                        <p className="text-xs font-medium text-foreground">Next approach: {weeklyReport.next_plan.label}</p>
+                        {weeklyReport.next_plan.evidence.length > 0 && (
+                          <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                            {weeklyReport.next_plan.evidence.map((e, i) => (<li key={i}>{e}</li>))}
+                          </ul>
+                        )}
+                      </div>
                     )}
                   </div>
 

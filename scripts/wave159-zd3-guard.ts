@@ -53,9 +53,9 @@ const ROOT = process.env.W159ZD3_ROOT ? resolve(process.env.W159ZD3_ROOT) : proc
 let passed = 0, failed = 0
 const fails: string[] = []
 /** A NEGATIVE proves nothing where the door it judges does not exist (it would pass by absence): held red until the doors exist. */
-const DOORS: Record<string, boolean> = { Z21: false, RA11: false, RA14: false, P7: false, P11: false, CDA: false }
+const DOORS: Record<string, boolean> = { Z21: false, RA11: false, RA14: false, P7: false, P11: false, CDA: false, CL: false, FQ: false, LT: false, PF: false }
 function check(name: string, ok: boolean, detail?: unknown) {
-  const gate = /^(Z21|RA11|RA14|P7|P11|CDA) NEGATIVE/.exec(name)?.[1]
+  const gate = /^(Z21|RA11|RA14|P7|P11|CDA|CL|FQ|LT|PF) NEGATIVE/.exec(name)?.[1]
   if (gate && !DOORS[gate]) { detail = `HELD: the ${gate} doors do not exist at this tree, so this absence is not evidence (${ok ? "it would have passed by absence" : "it also fails on its own reading"})`; ok = false }
   if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 420)}`}`) }
 }
@@ -256,12 +256,14 @@ async function main() {
   DOORS.P7 = /function inboxThreadOutcome\(/.test(stripComments(raw("app/actions/ai-communication-hub.ts")))
   DOORS.P11 = hasFn(PC, "planPersonaRecommendations") && hasFn(PC, "statedInvestorCriteriaFromForm")
   DOORS.CDA = hasFn(SP, "explainCdaRefusal") && hasFn(SP, "cdaMissingDocWords")
+  DOORS.CL = hasFn(AC, "learnedNextPlan")
   console.log(`  doors present: ${Object.entries(DOORS).map(([g, v]) => `${g}=${v ? "yes" : "no"}`).join(" ")}`)
 
   await z21Weekly(AC)
   await z21Ladder(AC)
   await z21Revoke(AC, MS)
   await z21Outcome(AC)
+  await clLearns(AC)
   await ra11(WQ)
   await ra14(AC, WQ)
   await p7()
@@ -428,6 +430,9 @@ async function z21Outcome(AC: any) {
   const ok = await journey(false)
   check("Z21 POSITIVE the weekly run raised a delayed-showing moment with its baseline (two showings past their time)", !!ok.m && (ok.m.evidence ?? []).some((e: string) => /Showings past their time with no feedback was 2 when this was raised/.test(e)), ok.m && ok.m.evidence)
   check("Z21 POSITIVE 15 days after the passing quiz, the same detector re-counts: 2 before, 0 after (improved)", /Showings past their time with no feedback: 2 before, 0 after \(improved\)/.test(ok.final?.outcome ?? ""), ok.final?.outcome)
+  // Phase 2: that measured moment is now on the record a stalled focus learns from (Ann's cold book stalled since week 49).
+  const fed = (await drive(() => fn(AC, "getAgentWeeklyReport")(AG.ann, { now: at(18) }, svc()))).r as any
+  check("CL POSITIVE a measured coaching moment is on the record a stalled focus learns from (a course with a mentor check-in, improved)", (fed?.next_plan?.evidence ?? []).some((e: string) => /^An Academy course with a mentor check-in on showing requests that wait too long: showings past their time with no feedback 2 before, 0 after \(improved\)/.test(e)) && fed?.next_plan?.basis === "learned", fed?.next_plan ?? fed?.top_recommendation)
   const blind = await journey(true)
   check("Z21 NEGATIVE a refused showings read at measurement time is 'not enough data' — never 'improved'", !!blind.final && /not enough data to compare yet/.test(blind.final.outcome ?? "") && !/improved/.test(blind.final.outcome ?? ""), blind.final?.outcome)
   check("Z21 POSITIVE the metrics a moment can be measured on reach beyond tour-to-offer (no-shows, cold book, the three detectors)", Array.isArray(AC.MOMENT_OUTCOME_METRICS) && ["noshow_rate", "stale_contacts", "open_delayed_showing", "open_missed_document", "open_expired_consent"].every((k) => AC.MOMENT_OUTCOME_METRICS.includes(k)), AC.MOMENT_OUTCOME_METRICS)
@@ -437,6 +442,88 @@ function refusing(m: MemClient, table: string): MemClient {
   const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
   const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(refusal) : k === "maybeSingle" || k === "single" ? async () => refusal : () => chain), apply: () => chain })
   return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? chain : t.from(tb)) : t[k]) })
+}
+
+// ── CL · coaching LEARNS from this agent's own outcomes (phase 2): a stalled focus switches to what moved THEIR numbers ──
+const COURSE_COLD = u("d", 5)
+/** A brief as the door records it (lib/kernel/agent-coaching.ts focusToken): week tag, focus, the approach (`via:`) and every
+ *  measured leak (`m:`). The round-trip check below proves the door writes exactly this and reads its own writing back. */
+let briefSeq = 0
+function recordedBrief(agentId: string, brokerage: string, week: string, createdAt: string, focus: string, play: string, snap: string): Row {
+  return { id: u("5", 7000 + ++briefSeq), brokerage_id: brokerage, agent_kind: "recruiting_manager", entity_type: "agent", entity_id: agentId, audience: "agent", status: "pending_approval", subject: "Coaching brief", body: "Weekly coaching brief.", channel: "portal",
+    rationale: `AGENT COACHING ${week} — agent:${agentId} — strengths 0, leaks 2; gated manager-facing coaching brief. — focus:${focus} — via:${play} — m:${snap}`, created_at: createdAt }
+}
+/** Ann's record: a course on no-shows did NOT move them; time with her mentor DID move tour to offer; last week's cold book stalled. */
+const annRecord = (b = B1) => [
+  recordedBrief(AG.ann, b, "2026-W46", "2026-11-11T09:00:00.000Z", "no_shows=0.4", "course", "no_shows=0.4,tour_offer=0.05,cold_book=12"),
+  recordedBrief(AG.ann, b, "2026-W47", "2026-11-18T09:00:00.000Z", "tour_offer=0.05", "mentor", "no_shows=0.4,tour_offer=0.05,cold_book=12"),
+  recordedBrief(AG.ann, b, "2026-W48", "2026-11-25T09:00:00.000Z", "cold_book=12", "standard", "no_shows=0.4,tour_offer=0.3,cold_book=12"),
+]
+/** Bea's record is the mirror: time with her mentor did NOT move no-shows; a course DID move tour to offer; the same stall. */
+const beaRecord = () => [
+  recordedBrief(AG.bea, B1, "2026-W46", "2026-11-11T09:00:00.000Z", "no_shows=0.4", "mentor", "no_shows=0.4,tour_offer=0.05,cold_book=9"),
+  recordedBrief(AG.bea, B1, "2026-W47", "2026-11-18T09:00:00.000Z", "tour_offer=0.05", "course", "no_shows=0.4,tour_offer=0.05,cold_book=9"),
+  recordedBrief(AG.bea, B1, "2026-W48", "2026-11-25T09:00:00.000Z", "cold_book=9", "standard", "no_shows=0.4,tour_offer=0.3,cold_book=9"),
+]
+/** The same help for both: Mina mentors Ann AND Bea, a cold-book course with a quiz exists, and Bea's tours convert (cold book is her top leak too). */
+function sameHelpForBoth(opts: { beaPassedCourse?: boolean } = {}) {
+  rows("agent_mentor_relationships").push({ id: u("9", 901), brokerage_id: B1, mentor_agent_id: AG.mina, mentee_agent_id: AG.bea, status: "active", end_date: null })
+  rows("learning_modules").push({ id: COURSE_COLD, brokerage_id: B1, team_id: null, title: "Re-engaging a cold contact", summary: "Follow-up that brings a cold contact back.", body: CLEAN_BODY, status: "published", gap_tags: ["leak:cold_book"], stage_tags: [], audience_roles: ["agent"], quiz_questions: QUIZ, authored_by: U.bo, required: false, display_priority: 5, view_count: 0 })
+  for (let i = 0; i < 3; i++) rows("offers").push({ id: u("2", 9100 + i), agent_id: AG.bea, brokerage_id: B1, created_at: "2026-11-20T15:00:00.000Z" })
+  if (opts.beaPassedCourse) rows("learning_assignments").push({ id: u("9", 950), brokerage_id: B1, module_id: COURSE_COLD, agent_user_id: U.bea, status: "completed", completed_at: "2026-11-01T00:00:00.000Z", quiz_score: 100 })
+}
+async function clLearns(AC: any) {
+  const report = fn(AC, "getAgentWeeklyReport"), runOne = fn(AC, "runAgentCoachingForAgent")
+  section("CL POSITIVE · two agents, the SAME stalled leak and the same help on offer, different records → different next plans")
+  fresh(null)
+  sameHelpForBoth()
+  rows("agent_client_messages").push(...annRecord(), ...beaRecord())
+  const a = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  const b = (await drive(() => report(AG.bea, { now: T0 }, svc()))).r as any
+  DUMP.weeklyLearnedAnn = a; DUMP.weeklyLearnedBea = b
+  check("CL POSITIVE both agents' cold book stalled, so both briefs change approach (the same starting point)", /^Cold book was last focus too and did not move/.test(a?.top_recommendation ?? "") && /^Cold book was last focus too and did not move/.test(b?.top_recommendation ?? ""), { a: a?.top_recommendation, b: b?.top_recommendation })
+  check("CL POSITIVE Ann's next approach is time with her mentor, because her own record shows the mentor moved her numbers", /with Mina Fixture, your mentor/.test(a?.top_recommendation ?? "") && a?.next_plan?.basis === "learned" && /time with your mentor has moved your numbers before/.test(a?.next_plan?.label ?? ""), { top: a?.top_recommendation, plan: a?.next_plan })
+  check("CL POSITIVE Ann's plan cites her record: tour to offer 5% → 30% with her mentor, and the course that did not move her no-shows", (a?.next_plan?.evidence ?? []).some((e: string) => /^Time with your mentor on tour to offer: 5% at your week 2026-W47 brief, 30% at week 2026-W48 \(improved\)/.test(e)) && (a?.next_plan?.evidence ?? []).some((e: string) => /^An Academy course on no-shows: 40% .*\(unchanged\)/.test(e)), a?.next_plan?.evidence)
+  check("CL POSITIVE Bea's next approach is the cold-book course, because HER record shows a course moved her numbers", /"Re-engaging a cold contact"/.test(b?.top_recommendation ?? "") && b?.next_plan?.basis === "learned" && /an Academy course has moved your numbers before/.test(b?.next_plan?.label ?? ""), { top: b?.top_recommendation, plan: b?.next_plan })
+  check("CL POSITIVE Bea's plan cites her record: the course that moved tour to offer, and the mentor time that did not move no-shows", (b?.next_plan?.evidence ?? []).some((e: string) => /^An Academy course on tour to offer: 5% .*30% .*\(improved\)/.test(e)) && (b?.next_plan?.evidence ?? []).some((e: string) => /^Time with your mentor on no-shows: .*\(unchanged\)/.test(e)), b?.next_plan?.evidence)
+  check("CL POSITIVE the two next plans differ (the fixed table gave both the same sentence for the same leak)", !!a?.top_recommendation && a.top_recommendation !== b?.top_recommendation, { a: a?.top_recommendation, b: b?.top_recommendation })
+  check("CL POSITIVE the plan and its evidence never show a stored key (no snake_case, no record id)", [a?.top_recommendation, a?.next_plan?.label, ...(a?.next_plan?.evidence ?? []), b?.top_recommendation, b?.next_plan?.label, ...(b?.next_plan?.evidence ?? [])].every((t: unknown) => typeof t === "string" && !ENUM_OR_UUID.test(t)), { a: a?.next_plan, b: b?.next_plan })
+
+  section("CL POSITIVE · with no record, the standard next step is LABELLED as such")
+  fresh(null)
+  rows("agent_client_messages").push(annRecord()[2])
+  const none = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  DUMP.weeklyStandardAnn = none
+  check("CL POSITIVE no record but last week's stall: the usual second approach, and the label says it was NOT picked for her", none?.next_plan?.basis === "standard" && /there is no record yet of what has moved your own numbers/.test(none?.next_plan?.label ?? "") && /not one picked for you/.test(none?.next_plan?.label ?? "") && /five warmest cold contacts/.test(none?.top_recommendation ?? ""), none?.next_plan ?? none)
+
+  section("CL POSITIVE · the door writes the record it learns from (round trip through runAgentCoachingForAgent)")
+  fresh(null)
+  rows("agent_client_messages").push(annRecord()[2])
+  await drive(() => runOne(AG.ann, B1, { now: T0 }, svc()))
+  const written = rows("agent_client_messages").find((m) => m.entity_id === AG.ann && /^AGENT COACHING 2026-W49/.test(String(m.rationale ?? "")))
+  check("CL POSITIVE this week's brief records its approach and every measured leak beside the focus", /focus:cold_book=12 — via:self_alt — m:[a-z_=0-9.,]*cold_book=12/.test(String(written?.rationale ?? "")), written?.rationale)
+  const next = (await drive(() => report(AG.ann, { now: at(7) }, svc()))).r as any
+  check("CL POSITIVE a week later, still stalled: the routine she ran alone is on her record as 'did not move', and she is offered what she has NOT tried", next?.next_plan?.basis === "untried" && (next?.next_plan?.evidence ?? []).some((e: string) => /^Working on it on your own on cold book: 12 at your week 2026-W48 brief, 12 at week 2026-W49 \(unchanged\)/.test(e)) && !/five warmest cold contacts\. *$/.test(next?.top_recommendation ?? "") && /Mina Fixture/.test(next?.top_recommendation ?? ""), next?.next_plan ?? next)
+
+  section("CL NEGATIVE · no invented help, no borrowed record, and an unread record is never 'no record'")
+  fresh(null, { mentor: false })
+  rows("agent_client_messages").push(...annRecord())
+  const noMentor = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  check("CL NEGATIVE Ann's record favours a mentor, but none is assigned: the plan never sends her to 'your mentor'", !!noMentor?.next_plan && noMentor.next_plan.basis !== "learned" && !/your mentor/.test(noMentor?.top_recommendation ?? "") && noMentor?.next_plan?.play !== "mentor", noMentor?.next_plan ?? noMentor)
+  fresh(null)
+  sameHelpForBoth({ beaPassedCourse: true })
+  rows("agent_client_messages").push(...beaRecord())
+  const passed = (await drive(() => report(AG.bea, { now: T0 }, svc()))).r as any
+  check("CL NEGATIVE Bea already passed the cold-book course: it is never offered again, even though courses work for her", !!passed?.next_plan && !/Re-engaging a cold contact/.test(passed?.top_recommendation ?? "") && passed?.next_plan?.play !== "course", passed?.next_plan ?? passed)
+  fresh(null)
+  rows("agent_client_messages").push(annRecord()[2], ...annRecord(B2).slice(0, 2).map((r) => ({ ...r, created_at: String(r.created_at).replace("T09", "T10") })))
+  const borrowed = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  check("CL NEGATIVE another tenant's rows under her agent id are not her record: still the labelled standard step", borrowed?.next_plan?.basis === "standard" && (borrowed?.next_plan?.evidence ?? []).length === 0, borrowed?.next_plan ?? borrowed)
+  fresh(null, { refuse: { tasks: "permission denied (fixture)" } })
+  rows("agent_client_messages").push(...annRecord())
+  const unread = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  check("CL NEGATIVE a refused read of her coaching moments: the record is 'could not be read', never 'no record' and never 'picked from your record'", unread?.next_plan?.basis === "standard" && /could not be read this time/.test(unread?.next_plan?.label ?? "") && !/no record yet/.test(unread?.next_plan?.label ?? ""), unread?.next_plan ?? unread)
+  check("CL positive control: the same world without the refusal DOES learn from that record (so the refusal, not the fixture, made it standard)", a?.next_plan?.basis === "learned")
 }
 
 // ── RA11 · a recurring portal question → a knowledge-article draft → review → Academy → quiz → award ──────────────────
