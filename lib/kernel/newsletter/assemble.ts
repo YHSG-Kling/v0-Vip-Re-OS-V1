@@ -251,9 +251,10 @@ export async function resolveEditionAudience(svc: FrameDb, c: FrameCampaign): Pr
   return { ok: true, edition: "brokerage", scope: { kind: scope.scope.kind, locationIds: [...scope.scope.locationIds], teamIds: [...scope.scope.teamIds], basis: [...scope.scope.basis] }, actorUserId: c.created_by, actorRole }
 }
 
-/** The session pressing SEND NOW: its users id, its agents id (null for a seat with no agents row), whether it is tenant staff
- *  (the §4 roster, TENANT_ADMIN_USER_TYPES) and, for staff, its record scope (resolveRecordGateScope). */
-export type SendNowSession = { userId: string; agentId: string | null; tenantStaff: boolean; staffScope: { kind: string; locationIds: readonly string[]; teamIds: readonly string[] } | null }
+/** The session pressing SEND NOW: its users id, its agents id (null for a seat with no agents row) and — when the edition is
+ *  not its own — its REACH over the edition's agent, as the one oversight rule answered it (lib/auth/agent-work-oversight.ts
+ *  assertOverseesAgentWork with `{ agentId }`, or `{ agentId: null }` for a brokerage edition). Null: not asked (own edition). */
+export type SendNowSession = { userId: string; agentId: string | null; reach: { ok: boolean; complianceReview?: boolean; unreadable?: boolean } | null }
 export type SendNowDecision =
   | { send: true; edition: "agent" | "brokerage"; actorUserId: string; held: Array<{ module: string; label: string; sentence: string }> }
   | { send: false; reason: string; words: string; hold: boolean }
@@ -262,9 +263,17 @@ export type SendNowDecision =
  * PURE — WAVE 159 (ZN follow-up): may this session send this issue NOW, as whom, and what does the agent read? Decided in this
  * order, and the first "no" wins:
  *  1. the edition's audience and actor must resolve (resolveEditionAudience — a wrong-class id refuses there);
- *  2. AUTHORITY — an agent edition goes out from its own agent, or from tenant staff whose record scope includes that agent's
- *     office or team (tenant-wide staff: every agent); a brokerage edition from its creator or tenant-wide staff. Nobody else —
- *     send-now used to mail the SESSION agent's own list whatever edition it was handed;
+ *  2. AUTHORITY — an agent edition goes out from its own agent; a brokerage edition from its creating seat. Anyone else needs
+ *     REACH over the edition's agent by the one oversight rule (assertOverseesAgentWork): an owner-of-record seat (broker,
+ *     broker owner, broker admin, admin) whose offices include the agent; a team lead only for an agent on a team they lead. A
+ *     compliance officer's reach is a REVIEW reach (`complianceReview`) — they approve a newsletter in the recorded approval
+ *     queue and it goes out from its own agent; they never press send for it here (wave 159 round Z, ZRB A2). A brokerage
+ *     edition compliance created is likewise approved, not sent, from this door. A reach that could not be READ refuses (fail
+ *     closed), and says so.
+ *     TOMBSTONE (wave 159 round Z, ZRB A2): "any TENANT_ADMIN_USER_TYPES seat whose resolveRecordGateScope is tenant-wide" —
+ *     that resolver answers tenant-wide for EVERY viewer of a single-office brokerage, so a team lead of any team, or the
+ *     compliance officer, sent another agent's edition AS that agent. SURVIVOR: lib/auth/agent-work-oversight.ts
+ *     assertOverseesAgentWork (:96), called by app/actions/ai-newsletter.ts sendNewsletter, answered into `session.reach`;
  *  3. a BLOCKED editorial review refuses and HOLDS the issue (hold: true — the caller records it, back to review).
  * A "yes" names the actor the dispatcher signs as (a users id, never the session's when the session is not the sender) and the
  * modules this issue holds, so the agent is told what readers will see in their place.
@@ -277,11 +286,13 @@ export function decideNewsletterSendNow(a: {
 }): SendNowDecision {
   const refuse = (reason: string, hold = false, words?: string): SendNowDecision => ({ send: false, reason, hold, words: `Not sent. ${words ?? newsletterHoldInWords(reason) ?? ""}`.trim() })
   if (!a.audience.ok) return refuse(a.audience.reason)
-  const s = a.session, scope = s.tenantStaff ? s.staffScope : null
-  const allowed = a.audience.edition === "agent"
-    ? s.agentId === a.audience.agentId || (!!scope && (scope.kind === "tenant" || (!!a.audience.agentLocationId && scope.locationIds.includes(a.audience.agentLocationId)) || (!!a.audience.agentTeamId && scope.teamIds.includes(a.audience.agentTeamId))))
-    : s.userId === a.audience.actorUserId || scope?.kind === "tenant"
-  if (!allowed) return refuse("send_now:not_your_edition")
+  const s = a.session
+  const own = a.audience.edition === "agent" ? !!s.agentId && s.agentId === a.audience.agentId : s.userId === a.audience.actorUserId
+  if (own && a.audience.edition === "brokerage" && a.audience.actorRole === "compliance_officer") return refuse("send_now:compliance_approves")
+  if (!own) {
+    if (s.reach?.complianceReview) return refuse("send_now:compliance_approves")
+    if (!s.reach?.ok) return refuse(s.reach?.unreadable ? "send_now:reach_unreadable" : "send_now:not_your_edition")
+  }
   if (a.review?.blocked) return refuse(a.review.holdReason, true, `The editorial review held this issue, and it is back in review. ${editorialReviewInWords(a.review.critical).join(" ")}`)
   return { send: true, edition: a.audience.edition, actorUserId: a.audience.actorUserId, held: a.held.map((h) => ({ module: h.module, label: h.label, sentence: h.sentence })) }
 }

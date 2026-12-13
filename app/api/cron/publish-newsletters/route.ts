@@ -489,6 +489,10 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
   // newsletter's audience_segment AND the contact's lifecycle_state mapping
   // (so a "lifetime_customer" segment maps to contacts with that state).
   let subs: SubscriberRow[] = []
+  // WAVE 159 round Z (ZRB B3): WHY the list could not be read, when it could not. Null = the read SUCCEEDED (zero rows is then a
+  // real empty audience). A refused / errored / thrown read used to leave `subs = []` and fall into the empty branch below,
+  // which stamped the edition SENT to nobody (outcome sent_empty, errors 0) — an issue silently lost.
+  let subsUnread: string | null = null
   try {
     let q = svc
       .from("newsletter_subscribers")
@@ -507,17 +511,41 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
       // Surface so the team sees degradation instead of silently sending
       // un-localized newsletters.
       console.error(`[publish-newsletters] subscriber join failed for campaign ${c.id}:`, error.message)
-    }
-    subs = (data ?? []) as unknown as SubscriberRow[]
-    if (audience.edition === "brokerage") {
-      const narrowed = await narrowToEditionScope(svc, c.brokerage_id, subs, audience.scope)
-      if (!narrowed.ok) {
-        console.error(`[publish-newsletters] brokerage edition ${c.id} not narrowed to its scope — mailing nobody: ${narrowed.reason}`)
-        subs = []
-      } else subs = narrowed.subs
+      subsUnread = `subscribers_unreadable:${error.message ?? "refused"}`
+    } else {
+      subs = (data ?? []) as unknown as SubscriberRow[]
+      if (audience.edition === "brokerage") {
+        const narrowed = await narrowToEditionScope(svc, c.brokerage_id, subs, audience.scope)
+        if (!narrowed.ok) {
+          console.error(`[publish-newsletters] brokerage edition ${c.id} not narrowed to its scope — mailing nobody: ${narrowed.reason}`)
+          subs = []
+          subsUnread = narrowed.reason
+        } else subs = narrowed.subs
+      }
     }
   } catch (e) {
     console.error(`[publish-newsletters] subscriber query threw for campaign ${c.id}:`, (e as Error).message)
+    subs = []
+    subsUnread = `subscribers_unreadable:${(e as Error).message ?? "threw"}`
+  }
+
+  // The claim is RELEASED (sending → scheduled, only while this tick still holds it) with the reason, and the failure is
+  // COUNTED: nothing was mailed, nothing is marked sent, and the next tick tries again — the same treatment as a delegated
+  // newsletter whose check could not be read (held for the next tick). The release reads its rows back (CLAUDE.md §3: a
+  // zero-row update resolves like one that worked).
+  if (subsUnread) {
+    const reason = subsUnread.slice(0, 300)
+    const { data: released, error: releaseErr } = await svc.from("newsletter_campaigns")
+      .update({ status: "scheduled", defer_reason: reason })
+      .eq("id", c.id).eq("status", "sending")
+      .select("id")
+    const releasedOk = !releaseErr && (released ?? []).length === 1
+    if (!releasedOk) console.error(`[publish-newsletters] claim on ${c.id} NOT released after an unreadable audience: ${releaseErr?.message ?? "matched no row"}`)
+    return {
+      campaign_id: c.id, brokerage_id: c.brokerage_id, agent_id: c.agent_id,
+      outcome: "held_unread_audience", recipients: 0, sent: 0, suppressed: 0, errors: 1,
+      reason: releasedOk ? reason : `${reason} — and the claim could not be released (${releaseErr?.message ?? "matched no row"}); the issue is left in 'sending' and needs a person`,
+    }
   }
 
   if (subs.length === 0) {

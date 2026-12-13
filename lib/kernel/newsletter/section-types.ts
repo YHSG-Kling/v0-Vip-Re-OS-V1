@@ -428,7 +428,12 @@ export function newsletterHoldInWords(reason: string | null | undefined): string
     case "sender_unset": return "Newsletter sending is not set up yet (there is no sending address). Ask your administrator to finish email setup."
     case "seo_score_low": return `The issue scored ${tail || "below 70"} out of 100 on the readability and search check, under the 70 it needs to send. Improve it, then schedule it again.`
     case "broadcast_cap": return "Sending now would go over the brokerage's broadcast limit, so the issue was held. It can be scheduled for later."
-    case "send_now": return tail === "not_your_edition" ? "Only the agent this issue is signed by, or a broker whose offices include that agent, can send it now." : "This issue cannot be sent from your account."
+    case "send_now":
+      if (tail === "not_your_edition") return "Only the agent this issue is signed by, or a broker whose offices include that agent, can send it now. A team lead can send the issues of agents on a team they lead."
+      if (tail === "compliance_approves") return "A compliance officer approves a newsletter in the approval queue, where the decision is recorded, and it then goes out from its own sender on its schedule. It is not sent from a compliance account."
+      if (tail === "reach_unreadable") return "Who may send this issue could not be confirmed just now, so nothing was mailed. Try again shortly."
+      return "This issue cannot be sent from your account."
+    case "subscribers_unreadable": return "The subscriber list could not be read when the issue was due, so nothing was mailed. It stays scheduled and is tried again on the next send run."
     default: return head.startsWith("video_") ? "The video in this issue was not ready when it was due to send. Schedule it again once the video is ready." : "This issue was held before sending. Open it to review what needs to change."
   }
 }

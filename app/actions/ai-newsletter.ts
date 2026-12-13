@@ -582,14 +582,18 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     const issue = planner.parseStoredIssue((newsletter as { content?: unknown }).content)
     const provenance = await planner.verifyIssueProvenance(supabase as never, sessionBrokerageId, issue.provenance)
     if (!provenance.ok) {
+      // WAVE 159 round Z (ZRB C5): the answer says whether the issue was HELD (back to review) and why — it returned neither, so
+      // the caller read a hold as a plain failure. `held` is true only when the hold was RECORDED (one row matched).
+      let heldRecorded = false
       if (provenance.hold) {
         const { data: held, error: holdErr } = await supabase.from("newsletter_campaigns")
           .update({ status: "deferred", approval_status: "pending_review", defer_reason: provenance.reason })
           .eq("id", params.newsletterId).eq("brokerage_id", sessionBrokerageId).select("id")
-        if (holdErr || (held ?? []).length !== 1) console.error(`[ai-newsletter] provenance hold not recorded for ${params.newsletterId}: ${holdErr?.message ?? "matched no row"}`)
+        heldRecorded = !holdErr && (held ?? []).length === 1
+        if (!heldRecorded) console.error(`[ai-newsletter] provenance hold not recorded for ${params.newsletterId}: ${holdErr?.message ?? "matched no row"}`)
       }
       const what = provenance.invalid.map((i) => i.reason.replace(/_/g, " ")).join(", ") || "a fact could not be re-checked"
-      return { success: false, error: `Not sent: ${what}. The newsletter states something that is no longer true — revise it and send it again.` }
+      return { success: false, error: `Not sent: ${what}. The newsletter states something that is no longer true — revise it and send it again.`, held: heldRecorded, reason: provenance.reason }
     }
 
     // WAVE 159 (ZN, Z07 / Z09 / Z17): THE EDITORIAL REVIEW, the same as the scheduled sender's — an issue written under the
@@ -607,10 +611,14 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     const svc = (await import("@/lib/supabase/service")).createServiceClient()
     const campaignFrame = { brokerage_id: sessionBrokerageId, agent_id: nlRow.agent_id ?? null, created_by: nlRow.created_by ?? null }
     const audience = await assembly.resolveEditionAudience(svc, campaignFrame)
-    const [{ TENANT_ADMIN_USER_TYPES }, { resolveRecordGateScope }] = await Promise.all([import("@/lib/auth/resolve-user-role"), import("@/lib/kernel/resolve-user-office")])
-    const tenantStaff = TENANT_ADMIN_USER_TYPES.has(String(ctx.userType ?? ""))
-    // Fail closed: a staff scope that cannot be resolved grants no reach beyond the session's own edition.
-    const staffScope = tenantStaff ? await resolveRecordGateScope(svc as never, { userId: sessionUserId, brokerageId: sessionBrokerageId }) : null
+    // WAVE 159 round Z (ZRB A2): REACH over another seat's edition is the ONE oversight rule's answer (assertOverseesAgentWork —
+    // owner-of-record seats by office, a team lead by the teams they lead, the compliance officer as a review reach), asked only
+    // when the edition is not the session's own. TOMBSTONE: "tenant staff whose resolveRecordGateScope is tenant-wide" — tenant-
+    // wide for every viewer of a single-office brokerage. SURVIVOR: lib/auth/agent-work-oversight.ts assertOverseesAgentWork (:96).
+    const ownEdition = audience.ok && (audience.edition === "agent" ? !!sessionAgentId && sessionAgentId === audience.agentId : sessionUserId === audience.actorUserId)
+    const reach = audience.ok && !ownEdition
+      ? await (await import("@/lib/auth/agent-work-oversight")).assertOverseesAgentWork(svc as never, { userId: sessionUserId, brokerageId: sessionBrokerageId, userType: ctx.userType }, { agentId: audience.edition === "agent" ? audience.agentId : null }, "newsletter")
+      : null
     let frame: import("@/lib/kernel/newsletter/section-types").NewsletterBrandFrame | null = null
     let review: ReturnType<typeof planner.scoreEditorialIssue> | null = null
     if (editorial && audience.ok) {
@@ -620,19 +628,21 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
       review = planner.scoreEditorialIssue({ sections: (issue.sections ?? []) as never, editorial, stage: "send", tenantId: sessionBrokerageId, frame })
     }
     const decision = assembly.decideNewsletterSendNow({
-      session: { userId: sessionUserId, agentId: sessionAgentId ?? null, tenantStaff, staffScope: staffScope?.ok ? staffScope.scope : null },
+      session: { userId: sessionUserId, agentId: sessionAgentId ?? null, reach },
       audience,
       review: review ? { blocked: review.blocked, critical: review.critical, holdReason: planner.editorialBlockReason(review) } : null,
       held: editorial?.held ?? [],
     })
     if (!decision.send) {
+      let heldRecorded = false
       if (decision.hold) {
         const { data: held, error: holdErr } = await supabase.from("newsletter_campaigns")
           .update({ status: "deferred", approval_status: "pending_review", defer_reason: decision.reason })
           .eq("id", params.newsletterId).eq("brokerage_id", sessionBrokerageId).select("id")
-        if (holdErr || (held ?? []).length !== 1) console.error(`[ai-newsletter] editorial hold not recorded for ${params.newsletterId}: ${holdErr?.message ?? "matched no row"}`)
+        heldRecorded = !holdErr && (held ?? []).length === 1
+        if (!heldRecorded) console.error(`[ai-newsletter] editorial hold not recorded for ${params.newsletterId}: ${holdErr?.message ?? "matched no row"}`)
       }
-      return { success: false, error: decision.words, held: decision.hold }
+      return { success: false, error: decision.words, held: heldRecorded, reason: decision.reason }
     }
 
     // Kernel: Brand compliance check before send

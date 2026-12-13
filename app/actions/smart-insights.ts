@@ -37,11 +37,11 @@ interface ContactPreferences {
     publicPrivate?: "public" | "private" | "either"
     minRating?: number
   }
-  investmentGoals?: {
-    strategy?: "appreciation" | "cashflow" | "both"
-    holdPeriod?: string
-    targetCapRate?: number
-  }
+  // TOMBSTONE (wave 159 round Z, ZRB — CLAUDE.md §6, one vocabulary per function): `investmentGoals` ({ strategy:
+  // appreciation | cashflow | both, holdPeriod, targetCapRate }) was a SECOND investor-goal store, read only here and written by
+  // NOBODY (the one caller, the portal property page, passes commute destinations only), and its `|| 6` stood in a target the
+  // investor never stated. SURVIVOR: the investor's own stated criteria on contacts.metadata, read through the one accessor
+  // lib/portal/persona-config.ts getInvestorCriteria (:172, keys INVESTOR_CRITERIA_KEYS :113) — read below from the contact row.
   mustHaves?: string[]
   dealBreakers?: string[]
 }
@@ -82,16 +82,20 @@ export async function generateSmartInsights(
   // RentCast budget.
   const { data: contactRow, error: contactErr } = await supabase
     .from("contacts")
-    .select("brokerage_id")
+    .select("brokerage_id, metadata")
     .eq("id", contactId)
     .maybeSingle()
   if (contactErr) {
     console.error("[v0] smart-insights: could not read contact brokerage:", contactErr.message)
   }
   const brokerageId = (contactRow as { brokerage_id: string | null } | null)?.brokerage_id ?? null
+  // The investor's STATED criteria — the one store and the one accessor the portal's investor dashboard reads. An unreadable
+  // contact row states nothing (and the cap-rate verdict below then says no target is stated), never an assumed target.
+  const { getInvestorCriteria, INVESTOR_CRITERIA_ASKS } = await import("@/lib/portal/persona-config")
+  const criteria = getInvestorCriteria(contactErr ? null : ((contactRow as { metadata?: Record<string, any> | null } | null)?.metadata ?? null))
 
   // Generate investment insights
-  const investmentInsights = await generateInvestmentInsights(propertyData, preferences?.investmentGoals, {
+  const investmentInsights = await generateInvestmentInsights(propertyData, { targetCapRate: criteria.targetCapRate, readFailed: !!contactErr, ask: INVESTOR_CRITERIA_ASKS.targetCapRate }, {
     brokerageId,
     contactId,
   })
@@ -306,7 +310,8 @@ Return this exact JSON structure:
  */
 async function generateInvestmentInsights(
   propertyData: Record<string, any>,
-  goals: ContactPreferences["investmentGoals"] | undefined,
+  /** The investor's stated cap-rate target (lib/portal/persona-config.ts getInvestorCriteria) — null = not stated. */
+  goals: { targetCapRate: number | null; readFailed: boolean; ask: string },
   tenant: { brokerageId: string | null; contactId: string | null },
 ): Promise<Record<string, any>> {
   const rawPrice = propertyData.price ?? propertyData.listPrice ?? null
@@ -383,6 +388,7 @@ async function generateInvestmentInsights(
       returns: null,
       appreciation,
       meetsGoals: null,
+      goalsNote: null,
       recommendation: null,
       unavailableNote: `No return figures (cap rate, cash-on-cash, cash flow) are shown for this property: ${missing.join("; and ")}. Nothing was estimated in their place.`,
     }
@@ -409,8 +415,13 @@ async function generateInvestmentInsights(
       annualCashFlow: Math.round(cashFlow),
     },
     appreciation,
-    meetsGoals:
-      goals?.strategy === "cashflow" ? cashOnCash >= (goals?.targetCapRate || 6) : capRate >= 5,
+    // The cap rate against the cap rate the investor STATED (never cash-on-cash against a cap-rate target, never an assumed one).
+    meetsGoals: goals.targetCapRate != null ? capRate >= goals.targetCapRate : null,
+    goalsNote: goals.targetCapRate != null
+      ? `Measured against your stated target cap rate of ${goals.targetCapRate}%.`
+      : goals.readFailed
+        ? "Your investment criteria could not be read just now, so this is not measured against a target."
+        : `No target cap rate is stated yet, so this is not measured against a target. ${goals.ask}`,
     recommendation:
       capRate >= 6
         ? "Strong investment potential"

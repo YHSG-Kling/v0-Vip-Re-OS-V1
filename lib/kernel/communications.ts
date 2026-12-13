@@ -500,6 +500,8 @@ export async function loadUniversalInbox(
       (!!input.leadId || channel === "all" || channel === "ai" || channel === "email" || channel === "voice")
     const leadMap = new Map<string, { name: string; state: string | null; row: LeadLaneRow }>()
     let leadLaneBlocked: string | null = null
+    /** A lead-lane read that was refused: said, never dropped (a thread missing its rows must not read as complete). */
+    const laneBlind = (what: string) => { leadLaneBlocked = leadLaneBlocked ? `${leadLaneBlocked}; ${what}` : what }
     if (fetchLeadLane) {
       // WAVE 159 round Z (ZD3 phase 2) — WHO SEES A LEAD THREAD (CLAUDE.md §5: leads belong to the BROKERAGE; an agent sees a lead
       // only once it was qualified or showed positive intent). MEASURED AT BASE 7a93ed824: an agent saw every lead whose agent_id
@@ -542,7 +544,8 @@ export async function loadUniversalInbox(
             .order("created_at", { ascending: false })
             .limit(limit)
           if (channel === "email") q = q.eq("channel", "email")
-          const { data: sends } = await q
+          const { data: sends, error: sendsErr } = await q
+          if (sendsErr) laneBlind(`the AI assistant's messages to these leads could not be read (${sendsErr.message})`)
           for (const s of sends ?? []) {
             results.push({
               id: s.id,
@@ -565,7 +568,7 @@ export async function loadUniversalInbox(
         // (outcome 'replied'; the inbound-email handler writes them lead-keyed
         // because leads are NOT contacts and messages is contact-FK'd).
         if (channel !== "voice") {
-          const { data: replies } = await supabase
+          const { data: replies, error: repliesErr } = await supabase
             .from("ai_isa_activities")
             .select("id, lead_id, channel, summary, created_at")
             .eq("brokerage_id", actorContext.brokerageId)
@@ -573,6 +576,7 @@ export async function loadUniversalInbox(
             .eq("outcome", "replied")
             .order("created_at", { ascending: false })
             .limit(limit)
+          if (repliesErr) laneBlind(`the leads' email replies could not be read (${repliesErr.message})`)
           for (const r of replies ?? []) {
             results.push({
               id: r.id,
@@ -582,7 +586,7 @@ export async function loadUniversalInbox(
               direction: "inbound",
               body: r.summary ?? "Lead replied",
               created_at: r.created_at,
-              read: true,
+              read: false, // decided below: answered (an outbound to this lead after it) or not
               source_table: "ai_isa_activities",
               party: "lead",
               lead_id: r.lead_id,
@@ -591,13 +595,14 @@ export async function loadUniversalInbox(
         }
         // Lead call-ins (and ISA lead calls) — voice_calls keyed by lead_id.
         if (channel === "all" || channel === "ai" || channel === "voice" || !!input.leadId) {
-          const { data: leadCalls } = await supabase
+          const { data: leadCalls, error: leadCallsErr } = await supabase
             .from("voice_calls")
             .select("id, lead_id, direction, summary, transcription, created_at, status")
             .eq("brokerage_id", actorContext.brokerageId)
             .in("lead_id", leadIds)
             .order("created_at", { ascending: false })
             .limit(limit)
+          if (leadCallsErr) laneBlind(`the leads' calls could not be read (${leadCallsErr.message})`)
           for (const v of leadCalls ?? []) {
             results.push({
               id: v.id,
@@ -621,7 +626,7 @@ export async function loadUniversalInbox(
         // and its thread could not say whether that text was answered. A row the email echo already shows (same lead, channel and
         // minute) is not listed twice.
         if (channel === "all" || channel === "ai" || channel === "email" || channel === "voice" || channel === "sms" || !!input.leadId) {
-          const { data: heard } = await supabase
+          const { data: heard, error: heardErr } = await supabase
             .from("lead_conversation_history")
             .select("id, lead_id, channel, message_content, occurred_at, created_at")
             .eq("brokerage_id", actorContext.brokerageId)
@@ -629,6 +634,10 @@ export async function loadUniversalInbox(
             .eq("direction", "inbound")
             .order("created_at", { ascending: false })
             .limit(limit)
+          // WAVE 159 round Z (ZRB B6): the read's error is READ. It was dropped, so a refused history showed a lead's thread
+          // WITHOUT the lead's own texts and emails — read as complete. Now the lane says what could not be read
+          // (leadLaneBlocked: the lane notice, and a single lead conversation refuses rather than show half of it).
+          if (heardErr) laneBlind(`the leads' own texts, emails and calls could not be read (${heardErr.message})`)
           const echoed = new Set(results.filter((m) => m.source_table === "ai_isa_activities").map((m) => `${m.lead_id}|${m.channel}|${String(m.created_at).slice(0, 16)}`))
           for (const h of heard ?? []) {
             const at = h.occurred_at ?? h.created_at
@@ -643,13 +652,34 @@ export async function loadUniversalInbox(
               direction: "inbound",
               body: String(h.message_content ?? "").slice(0, 500) || "The lead wrote in",
               created_at: at,
-              read: true,
+              read: false, // decided below: answered (an outbound to this lead after it) or not
               source_table: "lead_conversation_history",
               party: "lead",
               lead_id: h.lead_id,
             })
           }
         }
+      }
+    }
+
+    // WAVE 159 round Z (ZRB B6): an inbound lead MESSAGE (a text or email reply, the lead door's record or the email echo) is
+    // READ once it was ANSWERED — an outbound to the same lead after it, among the rows this lane read. There is no read marker
+    // on lead_conversation_history (scripts/schema-snapshot.ts), and every lead reply was stamped `read: true`, so a lead's
+    // unanswered text never counted as unread and never raised the thread's count. A lead call-in keeps its own stamp (a call is
+    // answered or missed on the call, not by a later message). BLIND SPOT: an answer this lane did not read (the voice-only view
+    // reads no outbound messages) leaves the reply unread — the safe side.
+    if (fetchLeadLane) {
+      const lastOut = new Map<string, number>()
+      for (const m of results) {
+        if (m.party !== "lead" || !m.lead_id || m.direction !== "outbound") continue
+        const t = Date.parse(String(m.created_at))
+        if (Number.isFinite(t) && t > (lastOut.get(m.lead_id) ?? -Infinity)) lastOut.set(m.lead_id, t)
+      }
+      for (const m of results) {
+        if (m.party !== "lead" || !m.lead_id || m.direction !== "inbound") continue
+        if (m.source_table !== "lead_conversation_history" && m.source_table !== "ai_isa_activities") continue
+        const t = Date.parse(String(m.created_at))
+        m.read = Number.isFinite(t) && (lastOut.get(m.lead_id) ?? -Infinity) > t
       }
     }
 

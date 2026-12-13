@@ -943,27 +943,42 @@ export function hookAngleOfText(hook: string): "curiosity" | "social_proof" | "u
   return "value"
 }
 
-/** PURE. Score format × hook-angle cells from first-party rows, every metric with its basis. */
+/**
+ * PURE. Score format × hook-angle cells from first-party rows, every metric with its basis.
+ * WAVE 159 round Z (ZRB B4): each measured ratio is taken over ONLY the rows that reported its numerator — its own
+ * denominator. The video counts are nullable (a platform that did not report them, a campaign synced before m1471), so summing
+ * plays over the rows that have them and dividing by impressions over EVERY row printed a hook rate diluted by campaigns that
+ * never measured it, still labelled "measured". A metric no row measured (denominator 0) is not_measured.
+ */
 export function scoreVideoAdOutcomes(rows: VideoAdOutcomeRow[]): VideoAdScore[] {
-  const cells = new Map<string, { format: string; hookAngle: string; impressions: number; clicks: number; spend: number; leads: number; plays3s: number | null; thruplays: number | null; linkClicks: number | null }>()
-  const add = (a: number | null, b: number | null) => (b == null ? a : (a ?? 0) + b)
+  type Cell = { format: string; hookAngle: string; impressions: number; clicks: number; spend: number; leads: number
+    /** hook rate: plays over the impressions of the rows that reported plays */
+    plays3s: number; playsImpressions: number
+    /** hold rate: thruplays over plays, on the rows that reported BOTH */
+    thruplays: number; thruPlaysBase: number
+    /** link CTR: link clicks over the impressions of the rows that reported link clicks */
+    linkClicks: number; linkImpressions: number }
+  const cells = new Map<string, Cell>()
+  const n0 = (x: unknown) => Math.max(0, Number(x) || 0)
   for (const r of rows) {
     const key = `${r.format}|${r.hookAngle}`
-    const c = cells.get(key) ?? { format: r.format, hookAngle: r.hookAngle, impressions: 0, clicks: 0, spend: 0, leads: 0, plays3s: null, thruplays: null, linkClicks: null }
-    c.impressions += Math.max(0, Number(r.impressions) || 0)
-    c.clicks += Math.max(0, Number(r.clicks) || 0)
-    c.spend += Math.max(0, Number(r.spend) || 0)
-    c.leads += Math.max(0, Number(r.leads) || 0)
-    c.plays3s = add(c.plays3s, r.plays3s)
-    c.thruplays = add(c.thruplays, r.thruplays)
-    c.linkClicks = add(c.linkClicks, r.linkClicks)
+    const c = cells.get(key) ?? { format: r.format, hookAngle: r.hookAngle, impressions: 0, clicks: 0, spend: 0, leads: 0, plays3s: 0, playsImpressions: 0, thruplays: 0, thruPlaysBase: 0, linkClicks: 0, linkImpressions: 0 }
+    const imp = n0(r.impressions)
+    c.impressions += imp
+    c.clicks += n0(r.clicks)
+    c.spend += n0(r.spend)
+    c.leads += n0(r.leads)
+    if (r.plays3s != null) { c.plays3s += n0(r.plays3s); c.playsImpressions += imp }
+    if (r.plays3s != null && r.thruplays != null) { c.thruplays += n0(r.thruplays); c.thruPlaysBase += n0(r.plays3s) }
+    if (r.linkClicks != null) { c.linkClicks += n0(r.linkClicks); c.linkImpressions += imp }
     cells.set(key, c)
   }
-  const ratio = (n: number | null, d: number): number | null => (n == null || d <= 0 ? null : n / d)
+  const measured = (n: number, d: number): VideoAdMetric => (d > 0 ? { value: n / d, basis: "measured" } : { value: null, basis: "not_measured" })
   return [...cells.values()].map((c) => {
-    const hookRate: VideoAdMetric = c.plays3s == null ? { value: null, basis: "not_measured" } : { value: ratio(c.plays3s, c.impressions), basis: "measured" }
-    const holdRate: VideoAdMetric = c.thruplays == null || c.plays3s == null ? { value: null, basis: "not_measured" } : { value: ratio(c.thruplays, c.plays3s), basis: "measured" }
-    const linkCtr: VideoAdMetric = c.linkClicks != null ? { value: ratio(c.linkClicks, c.impressions), basis: "measured" } : c.impressions > 0 ? { value: ratio(c.clicks, c.impressions), basis: "inferred" } : { value: null, basis: "not_measured" }
+    const hookRate: VideoAdMetric = measured(c.plays3s, c.playsImpressions)
+    const holdRate: VideoAdMetric = measured(c.thruplays, c.thruPlaysBase)
+    // Link CTR measured where link clicks were reported; otherwise inferred from all clicks over all impressions — said so.
+    const linkCtr: VideoAdMetric = c.linkImpressions > 0 ? measured(c.linkClicks, c.linkImpressions) : c.impressions > 0 ? { value: c.clicks / c.impressions, basis: "inferred" } : { value: null, basis: "not_measured" }
     const cpl: VideoAdMetric = c.leads > 0 ? { value: c.spend / c.leads, basis: "measured" } : { value: null, basis: "not_measured" }
     const score = (linkCtr.value ?? 0) * (1 + (hookRate.value ?? 0))
     return { format: c.format, hookAngle: c.hookAngle, impressions: c.impressions, leads: c.leads, hookRate, holdRate, linkCtr, cpl, score, sampled: c.impressions >= MIN_VIDEO_AD_IMPRESSIONS }
@@ -1036,18 +1051,41 @@ export async function loadVideoAdOutcomes(svc: { from: (t: string) => any }, bro
   }
   if (offVocabulary > 0) notes.push(`${offVocabulary} packaged creative${offVocabulary === 1 ? " names a format" : "s name formats"} outside the seven video-ad formats and ${offVocabulary === 1 ? "is" : "are"} not scored`)
   if (campaignToAd.size === 0) return { ok: true, rows: [], notes: [...notes, "no approved creative is a packaged video ad"] }
-  const base = "ad_campaign_id, impressions, clicks, spend, leads"
-  let perf = await svc.from("ad_performance").select(`${base}, video_plays_3s, video_thruplays, link_clicks`).eq("brokerage_id", brokerageId).in("ad_campaign_id", [...campaignToAd.keys()])
+  // WAVE 159 round Z (ZRB B1): ONE reading per campaign — its NEWEST. Every ad_performance row is a rolling 30-day SNAPSHOT
+  // written on each sync (lib/ads/ad-performance-ingest.ts), so summing every row counted the same impressions once per sync:
+  // 300 real impressions over ten daily syncs scored as 3,000 and cleared MIN_VIDEO_AD_IMPRESSIONS. Newest first (as
+  // lib/ads/ad-manager.ts reads the same table), the first row seen per campaign is kept, paged until every campaign has its
+  // reading or the table is exhausted; a campaign whose newest reading is not reached within the read ceiling is said, not
+  // guessed from an older one.
+  const base = "ad_campaign_id, captured_at, impressions, clicks, spend, leads"
+  const campaignIds = [...campaignToAd.keys()]
+  const PERF_PAGE = 500, PERF_PAGES = 20
+  const page = (cols: string, from: number) => svc.from("ad_performance").select(cols).eq("brokerage_id", brokerageId).in("ad_campaign_id", campaignIds)
+    .order("captured_at", { ascending: false, nullsFirst: false }).range(from, from + PERF_PAGE - 1)
   let videoCounts = true
-  if (perf.error && notSwitchedOn(perf.error)) {
-    videoCounts = false
-    notes.push("hook rate, hold rate and link clicks are not measured yet — the video columns are not switched on (owner packet m1471); ranking on all-click CTR, labelled inferred")
-    perf = await svc.from("ad_performance").select(base).eq("brokerage_id", brokerageId).in("ad_campaign_id", [...campaignToAd.keys()])
+  let cols = `${base}, video_plays_3s, video_thruplays, link_clicks`
+  const newest = new Map<string, Record<string, unknown>>()
+  let exhausted = false
+  for (let p = 0; p < PERF_PAGES && newest.size < campaignIds.length; p++) {
+    let perf = await page(cols, p * PERF_PAGE)
+    if (p === 0 && perf.error && notSwitchedOn(perf.error)) {
+      videoCounts = false
+      notes.push("hook rate, hold rate and link clicks are not measured yet — the video columns are not switched on (owner packet m1471); ranking on all-click CTR, labelled inferred")
+      cols = base
+      perf = await page(cols, 0)
+    }
+    if (perf.error) return { ok: false, rows: [], notes, error: `ad performance unreadable: ${perf.error.message}` }
+    const got = (perf.data ?? []) as Array<Record<string, unknown>>
+    for (const r of got) { const k = String(r.ad_campaign_id); if (!newest.has(k)) newest.set(k, r) }
+    if (got.length < PERF_PAGE) { exhausted = true; break }
   }
-  if (perf.error) return { ok: false, rows: [], notes, error: `ad performance unreadable: ${perf.error.message}` }
+  if (!exhausted && newest.size < campaignIds.length) {
+    const missing = campaignIds.filter((id) => !newest.has(id)).length
+    notes.push(`${missing} campaign${missing === 1 ? "'s" : "s'"} newest reading was not reached within ${(PERF_PAGE * PERF_PAGES).toLocaleString("en-US")} readings and ${missing === 1 ? "is" : "are"} not scored`)
+  }
   const num = (x: unknown) => (x == null || x === "" ? null : Number.isFinite(Number(x)) ? Number(x) : null)
   const rows: VideoAdOutcomeRow[] = []
-  for (const r of (perf.data ?? []) as Array<Record<string, unknown>>) {
+  for (const r of newest.values()) {
     const ad = campaignToAd.get(String(r.ad_campaign_id))
     if (!ad) continue
     rows.push({
