@@ -7,16 +7,16 @@
  *        arbiter's decisions as cards that say why (labelled as the manager's reasoning, never as a checked fact), how fresh,
  *        the manager's own confidence, the next step, the owner and the deadline; Approve / Edit / Reject call the ONE existing
  *        door (app/actions/command-center.ts); every workspace tile opens a page that already exists; no control is dead.
- *   Z02  each seat sees its own scope: the rail offers decisions only to the seats the door admits (driven: the door is CALLED
- *        for every seat and must agree with the rail), platform staff receive counts and never a tenant's draft, the workspaces
- *        are the seat's own menu (TC and compliance get no Financials; the lead desk only for its roster), and the loader's
- *        queue for an office broker holds that office's work and no other tenant's.
+ *   Z02  each seat sees its own scope: the rail holds only decisions the seat may act on — cards for the seats the door admits
+ *        (driven: the door is CALLED for every seat and must agree with the rail), counts and never a draft for review seats
+ *        and platform staff — the workspaces are the seat's own menu (TC and compliance get no Financials; the lead desk only
+ *        for its roster), and the loader's queue for an office broker holds that office's work and no other tenant's.
  *   Z22  keyboard access (a focus style on every control, no positive tabindex), real empty / pending / error states, no
  *        horizontal clipping by construction (the numbers and the ranked table size to their own column), no dead control.
  *
  * DRIVEN over the in-memory database (scripts/in-memory-supabase.ts); the session seat is a fixture. Seams, installed before
  * any product module loads: server-only, next/cache, next/headers, next/link, next/navigation; lib/supabase/{server,service}
- * (the in-memory client); the model, the dispatcher, the action-ledger reservation and the compliance ledger (counted, never
+ * (the in-memory client); lib/teams/team-scope (the team-lead answer read from the fixture's teams); the model, the dispatcher, the action-ledger reservation and the compliance ledger (counted, never
  * reached for real); approveClientMessage / rejectClientMessage (counted); every OTHER server-action module the client file
  * imports is an inert stub (the door under test, app/actions/command-center.ts, is the real one). SIMULATED: no live database,
  * no row security. Fixed instants only — nothing reads the wall clock — and nothing is written to disk.
