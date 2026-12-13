@@ -1007,11 +1007,12 @@ export async function readDesignAction(designId: string) {
   return readDesign(door.actor, designId, door.deps)
 }
 
-export async function saveDesignAction(designId: string, doc: unknown, baseRevision: number) {
+/** `merge` (round Z, lane ZS) is sent only by the save that resolves a conflict — the store checks its shape and ledgers it. */
+export async function saveDesignAction(designId: string, doc: unknown, baseRevision: number, merge?: unknown) {
   const door = await designDoor()
   if (!door.ok) return { ok: false as const, error: door.error }
   const { saveDesign } = await import("@/lib/design-studio/design-store")
-  return saveDesign(door.actor, { id: designId, doc, baseRevision }, door.deps)
+  return saveDesign(door.actor, { id: designId, doc, baseRevision, merge }, door.deps)
 }
 
 export async function saveDesignVersionAction(designId: string, name: string) {
@@ -1026,6 +1027,14 @@ export async function readDesignVersionAction(designId: string, n: number) {
   if (!door.ok) return { ok: false as const, error: door.error }
   const { readDesignVersion } = await import("@/lib/design-studio/design-store")
   return readDesignVersion(door.actor, { id: designId, n }, door.deps)
+}
+
+/** Restore a named version as a new revision (round Z, lane ZS) — the replaced document is kept as a version in the same write. */
+export async function restoreDesignVersionAction(designId: string, n: number, baseRevision: number) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { restoreDesignVersion } = await import("@/lib/design-studio/design-store")
+  return restoreDesignVersion(door.actor, { id: designId, n, baseRevision }, door.deps)
 }
 
 export async function requestDesignApprovalAction(designId: string, note?: string) {

@@ -41,6 +41,8 @@ import {
   DESIGN_SCHEMA, DESIGN_SIZES, DESIGN_ARTIFACT_TYPES, DESIGN_TEMPLATES, ICON_PATHS, PRINT_PPI_REFUSE, PRINT_PPI_WARN, designTemplateById, validateDesignStructure,
   designWords, designDigest, resolveField, imageRect, effectivePpi, shapePath, imprintLines, ehoMarkPath, placeLines, layoutText, resolveColor, pageSvg, bleedExtend,
   DESIGN_SOURCED_FIELDS, sellerQrProblems,
+  // round Z (lane ZS): the professional editor's model, drawn in the PDF exactly as pageSvg draws it
+  isRichText, layoutRichText, layerAlpha, maskOutline, gradientGeometry, dashPattern, normAngle, ITALIC_SLANT_DEG, IMAGE_MASKS, DESIGN_BLEND_MODES,
   type DesignDocument, type DesignBrand, type DesignListingFacts, type DesignImageRights, type ImageLayer, type DesignLayer, type DesignArtifactType,
   type DesignBoundFacts, type DesignMarketFacts, type DesignFieldKey,
 } from "./design-document"
@@ -68,7 +70,11 @@ export interface DesignDeps {
    *  reads what the tenant already holds and never spends a metered call). */
   marketTwin?: (svc: Db, a: { brokerageId: string; zip: string }) => Promise<{ zips: Array<Record<string, any>> } | null>
 }
-type Fail = { ok: false; error: string; errors?: string[]; conflict?: boolean }
+/** What the server holds when a save is refused as a conflict (round Z, lane ZS): the saved document and its revision, so the editor
+ *  can MERGE the two edits or let the person choose — instead of throwing the refused edit away. `savedByYou` says whether the other
+ *  save was this same seat (another tab); a person's id is never shown. */
+export interface DesignConflictCurrent { revision: number; doc: DesignDocument; savedAt: string | null; savedByYou: boolean }
+type Fail = { ok: false; error: string; errors?: string[]; conflict?: boolean; current?: DesignConflictCurrent }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ASSET_COLUMNS = "id, brokerage_id, agent_user_id, created_by, team_id, visibility_scope, asset_type, asset_name, asset_url, thumbnail_url, preview_text, approval_status, metadata, variants, rights, brand, listing_id, created_at, updated_at"
@@ -425,7 +431,10 @@ export async function readDesign(actor: DesignActor, id: string, deps: DesignDep
   const { marketingApprovalReopened } = await import("@/lib/kernel/approval-authority")
   return {
     ok: true as const, id, doc: d.doc as DesignDocument, revision: Number(d.revision ?? 0), savedAt: d.saved_at ?? null,
-    versions: ((d.versions ?? []) as Row[]).map((v) => ({ n: Number(v.n), name: String(v.name), at: String(v.at), revision: Number(v.revision) })),
+    versions: ((d.versions ?? []) as Row[]).map((v) => ({ n: Number(v.n), name: String(v.name), at: String(v.at), revision: Number(v.revision), auto: v.auto === true, byYou: v.by === actor.userId })),
+    // round Z (lane ZS): what the last restore and the last merge recorded on the row (null = never) — the editor's history reads them
+    restoredFrom: d.restored_from ? { n: Number(d.restored_from.n), name: String(d.restored_from.name ?? ""), revision: Number(d.restored_from.revision ?? 0), at: String(d.restored_from.at ?? ""), byYou: d.restored_from.by === actor.userId } : null,
+    lastMerge: d.last_merge ? { mode: String(d.last_merge.mode) === "keep_mine" ? "keep_mine" as const : "merge" as const, revision: Number(d.last_merge.revision ?? 0), theirsRevision: Number(d.last_merge.theirs_revision ?? 0), conflicts: Number(d.last_merge.conflicts ?? 0), at: String(d.last_merge.at ?? ""), byYou: d.last_merge.by === actor.userId } : null,
     exports: ((d.exports ?? []) as Row[]).map((x) => ({ format: String(x.format), revision: Number(x.revision), sha256: String(x.sha256), at: String(x.at), byteSize: Number(x.byte_size) })),
     approval: approvalOf(o.row, (x) => marketingApprovalReopened(x, actor.brokerageId).reopened), approvalRequest: d.approval_request ?? null,
     brand, media: media.items, listings: listings.items, issues: issues.items,
@@ -477,14 +486,58 @@ async function stampFacts(actor: DesignActor, doc: DesignDocument, deps: DesignD
   return errors.length ? { ok: false, error: errors[0], errors } : { ok: true, doc: stamped, images }
 }
 
+/** How a save MERGES two tabs' edits (round Z, lane ZS). The editor sends it on the save that follows a conflict: `merge` = the
+ *  three-way merge of both edits (design-document.ts mergeDesignDocuments) with the person's choice on each conflict; `keep_mine`
+ *  = this tab's edit replaces the other one, which is first kept as a named version in the same write. `theirsRevision` is the
+ *  revision the conflict handed back — the save must start from it, so a third save in between refuses again. */
+export interface DesignMergeInput { mode: "merge" | "keep_mine"; startedFrom: number; theirsRevision: number; conflicts: number; choseMine: number }
+function mergeInputOf(m: unknown): DesignMergeInput | null {
+  if (!m || typeof m !== "object") return null
+  const r = m as Row
+  const int = (x: unknown) => (Number.isInteger(Number(x)) && Number(x) >= 0 ? Number(x) : null)
+  const mode = r.mode === "keep_mine" ? "keep_mine" : r.mode === "merge" ? "merge" : null
+  const startedFrom = int(r.startedFrom), theirsRevision = int(r.theirsRevision), conflicts = int(r.conflicts), choseMine = int(r.choseMine)
+  if (!mode || startedFrom == null || theirsRevision == null || conflicts == null || choseMine == null || choseMine > conflicts || startedFrom >= theirsRevision) return null
+  return { mode, startedFrom, theirsRevision, conflicts, choseMine }
+}
+/** PURE — the server's current design for a conflict refusal (so the refused edit can be merged, never silently lost). */
+function conflictCurrent(row: Row | null | undefined, actor: DesignActor): DesignConflictCurrent | undefined {
+  const d = designOf(row)
+  if (!d?.doc) return undefined
+  return { revision: Number(d.revision ?? 0), doc: d.doc as DesignDocument, savedAt: d.saved_at ?? null, savedByYou: d.saved_by === actor.userId }
+}
+
 /** Save (autosave and explicit save are the same door): validate → stamp the server's facts → write, only on the revision the
- *  client started from. Nothing is written on any refusal. */
-export async function saveDesign(actor: DesignActor, input: { id: string; doc: unknown; baseRevision: number }, deps: DesignDeps): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> {
-  return commitDesignSave(actor, input, deps, "edit_session")
+ *  client started from. Nothing is written on any refusal. A save refused because another save landed first carries `current` —
+ *  the saved document — so the editor can merge instead of discarding (round Z). A save that RESOLVES such a conflict carries
+ *  `merge`: it is its own evidence row (`marketing.design.merge_save`, never folded into an editing session) and records
+ *  `last_merge` on the row in the same write. */
+export async function saveDesign(actor: DesignActor, input: { id: string; doc: unknown; baseRevision: number; merge?: unknown }, deps: DesignDeps): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument; snapshot?: number | null } | Fail> {
+  if (input?.merge == null) return commitDesignSave(actor, input, deps, "edit_session")
+  const m = mergeInputOf(input.merge)
+  if (!m) return { ok: false, error: "The merge did not say which two saves it combines. Reload the design and try again — nothing was changed." }
+  if (Number(input.baseRevision) !== m.theirsRevision) return { ok: false, conflict: true, error: `This merge was built on revision ${m.theirsRevision}, but it is being saved onto revision ${Number(input.baseRevision)}. Merge again — nothing was overwritten.` }
+  const now = (deps.now ?? new Date()).toISOString()
+  let snapshot: number | null = null
+  const designPatch = (fresh: Row): Row => {
+    const last_merge = { mode: m.mode, revision: Number(fresh.revision ?? 0) + 1, theirs_revision: m.theirsRevision, started_from: m.startedFrom, conflicts: m.conflicts, chose_mine: m.choseMine, at: now, by: actor.userId }
+    if (m.mode !== "keep_mine") return { last_merge }
+    // KEEP MINE: the other tab's saved document is kept as a named version first, in this same write — nothing saved is lost
+    const vs = ((fresh.versions ?? []) as Row[])
+    snapshot = vs.reduce((mx, v) => Math.max(mx, Number(v.n) || 0), 0) + 1
+    const kept = { n: snapshot, name: `The other save (revision ${Number(fresh.revision ?? 0)}), kept before yours replaced it`.slice(0, 80), at: now, by: actor.userId, revision: Number(fresh.revision ?? 0), digest: designDigest(fresh.doc), doc: fresh.doc, auto: true }
+    return { last_merge, versions: [...vs, kept].slice(-MAX_VERSIONS) }
+  }
+  const run = async () => { const r = await commitDesignSave(actor, input, deps, "covered", designPatch); return r.ok ? { ...r, snapshot } : r }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.merge_save", id: input.id, cycle: `merge:r${m.theirsRevision}:${m.mode}`, reasonDetail: `${m.mode === "keep_mine" ? "kept this edit over" : "merged this edit with"} the save at revision ${m.theirsRevision} (started from revision ${m.startedFrom}; ${m.conflicts} conflict${m.conflicts === 1 ? "" : "s"}, ${m.choseMine} resolved to this edit)`, detail: { design_id: input.id, mode: m.mode, started_from: m.startedFrom, theirs_revision: m.theirsRevision, conflicts: m.conflicts, chose_mine: m.choseMine } },
+    run, (r) => ({ outcome: m.mode === "keep_mine" ? "design_kept_mine_over_conflict" : "design_merged", ref: r.ok ? `r${r.revision}` : null }), refusedByLedger)
 }
 /** The save itself. `evidence` "edit_session" = the autosave rule above; "covered" = the caller's own act already holds the
- *  ledger row for this write (a QR placement), so the save opens no session of its own. */
-async function commitDesignSave(actor: DesignActor, input: { id: string; doc: unknown; baseRevision: number }, deps: DesignDeps, evidence: "edit_session" | "covered"): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> {
+ *  ledger row for this write (a QR placement, a merge, a version restore), so the save opens no session of its own. `designPatch`
+ *  (round Z) adds fields to metadata.design computed from the row AS IT IS when written — a restore's snapshot, a merge's record —
+ *  so they land in the same single locked write as the document. */
+async function commitDesignSave(actor: DesignActor, input: { id: string; doc: unknown; baseRevision: number }, deps: DesignDeps, evidence: "edit_session" | "covered", designPatch?: (fresh: Row) => Row): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> {
   const o = await openDesignRow(actor, input?.id, deps, "write")
   if (!o.ok) return o
   const d = designOf(o.row)!
@@ -494,7 +547,7 @@ async function commitDesignSave(actor: DesignActor, input: { id: string; doc: un
   const v = validateDesignStructure(input?.doc, brand)
   if (!v.ok || !v.doc) return { ok: false, error: v.errors[0] ?? "The design is not valid.", errors: v.errors }
   const current = Number(d.revision ?? 0)
-  if (Number(input.baseRevision) !== current) return { ok: false, conflict: true, error: `This design changed elsewhere (now revision ${current}, you started from ${Number(input.baseRevision)}). Reload it before saving — nothing was overwritten.` }
+  if (Number(input.baseRevision) !== current) return { ok: false, conflict: true, current: conflictCurrent(o.row, actor), error: `This design changed elsewhere (now revision ${current}, you started from ${Number(input.baseRevision)}). Nothing was overwritten — merge your edit with it, keep yours, or reload theirs.` }
   const stamped = await stampFacts(actor, v.doc, deps, brand)
   if (!stamped.ok) return stamped
   const doc = stamped.doc
@@ -518,7 +571,7 @@ async function commitDesignSave(actor: DesignActor, input: { id: string; doc: un
       const fresh = designOf(row)
       if (!fresh || Number(fresh.revision ?? 0) !== current) break
       const storedRevision = fresh.revision === undefined || fresh.revision === null ? null : String(fresh.revision)
-      const lock = designWriteLock(row.metadata, { ...(row.metadata ?? {}), design: { ...fresh, doc, revision, saved_at: now, saved_by: actor.userId, digest: designDigest(doc), edit_session: session } })
+      const lock = designWriteLock(row.metadata, { ...(row.metadata ?? {}), design: { ...fresh, ...(designPatch ? designPatch(fresh) : {}), doc, revision, saved_at: now, saved_by: actor.userId, digest: designDigest(doc), edit_session: session } })
       const { data, error } = await deps.client.from("marketing_assets").update({
         asset_name: doc.title, asset_type: designAssetType(doc.artifactType), preview_text: designWords(doc).slice(0, 4000), listing_id: doc.bindings?.listingId ?? null,
         variants: { ...(row.variants ?? {}), design: { revision, digest: designDigest(doc) } },
@@ -533,7 +586,9 @@ async function commitDesignSave(actor: DesignActor, input: { id: string; doc: un
       if (!again.ok) break
       row = again.row
     }
-    return { ok: false, conflict: true, error: `This design changed while you were saving (another save reached revision ${revision} first), or it is no longer in your workspace. Reload it before saving — nothing was overwritten.` }
+    // the row as last read carries the save that won — handed back so this edit can be merged with it, never thrown away
+    const won = designOf(row) && Number(designOf(row)!.revision ?? 0) !== current ? conflictCurrent(row, actor) : undefined
+    return { ok: false, conflict: true, current: won, error: `This design changed while you were saving (another save reached revision ${revision} first), or it is no longer in your workspace. Nothing was overwritten — merge your edit with it, keep yours, or reload theirs.` }
   }
   if (!opens) return write()
   return ledgeredDesignAct(actor, deps,
@@ -592,6 +647,38 @@ export async function readDesignVersion(actor: DesignActor, input: { id: string;
   if (!o.ok) return o
   const v = ((designOf(o.row)!.versions ?? []) as Row[]).find((x) => Number(x.n) === Number(input?.n))
   return v ? { ok: true, doc: v.doc as DesignDocument, name: String(v.name) } : { ok: false, error: "That version is not on this design." }
+}
+/**
+ * RESTORE A NAMED VERSION (round Z, lane ZS) — the version becomes the current design as a NEW revision; nothing is overwritten:
+ * the document it replaces is kept first as a version ("Before restoring version n") in the same single locked write. The restored
+ * document passes the whole save again — the structure rules against today's brand, and the server's facts re-read today: a photo
+ * whose right was withdrawn since the version was named, a QR code no longer this tenant's, a listing out of scope — so a restore
+ * can never bring back what the rules have since refused. Like any edit, the new revision re-opens an approval given to the old one.
+ * Its own evidence row (`marketing.design.version_restore`).
+ */
+export async function restoreDesignVersion(actor: DesignActor, input: { id: string; n: number; baseRevision: number }, deps: DesignDeps): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument; snapshot: number } | Fail> {
+  const o = await openDesignRow(actor, input?.id, deps, "write")
+  if (!o.ok) return o
+  const d = designOf(o.row)!
+  const v = ((d.versions ?? []) as Row[]).find((x) => Number(x.n) === Number(input?.n))
+  if (!v || !v.doc) return { ok: false, error: "That version is not on this design." }
+  const current = Number(d.revision ?? 0)
+  if (Number(input.baseRevision) !== current) return { ok: false, conflict: true, current: conflictCurrent(o.row, actor), error: `This design changed elsewhere (now revision ${current}, you started from ${Number(input.baseRevision)}). Nothing was restored — look at the latest first.` }
+  const now = (deps.now ?? new Date()).toISOString()
+  let snapshot = 0
+  const designPatch = (fresh: Row): Row => {
+    const vs = ((fresh.versions ?? []) as Row[])
+    snapshot = vs.reduce((mx, x) => Math.max(mx, Number(x.n) || 0), 0) + 1
+    const kept = { n: snapshot, name: `Before restoring version ${Number(v.n)}`.slice(0, 80), at: now, by: actor.userId, revision: Number(fresh.revision ?? 0), digest: designDigest(fresh.doc), doc: fresh.doc, auto: true }
+    return { versions: [...vs, kept].slice(-MAX_VERSIONS), restored_from: { n: Number(v.n), name: String(v.name ?? ""), revision: Number(v.revision ?? 0), from_revision: Number(fresh.revision ?? 0), at: now, by: actor.userId } }
+  }
+  const run = async (): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument; snapshot: number } | Fail> => {
+    const r = await commitDesignSave(actor, { id: input.id, doc: v.doc, baseRevision: current }, deps, "covered", designPatch)
+    return r.ok ? { ...r, snapshot } : r
+  }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.version_restore", id: input.id, cycle: `restore:v${Number(v.n)}:r${current}`, reasonDetail: `version ${Number(v.n)} "${String(v.name ?? "")}" (revision ${Number(v.revision ?? 0)}) restored over revision ${current}`, detail: { design_id: input.id, version: Number(v.n), version_name: String(v.name ?? ""), version_revision: Number(v.revision ?? 0), replaced_revision: current, replaced_digest: designDigest(d.doc) } },
+    run, (r) => ({ outcome: "design_version_restored", ref: r.ok ? `r${r.revision}` : null }), refusedByLedger)
 }
 
 /** REQUEST APPROVAL of the saved revision: the row reads awaiting approval in the Command Center, where the EXISTING approval
@@ -784,7 +871,7 @@ async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, for
 /** PURE-ish (pdf-lib, no I/O) — THE PDF of a design, drawn on the artifact-pdf kit: every page with the print bleed (trim and
  *  bleed boxes set), every layer in z-order, text on the shared line breaker, the imprint with its fair-housing mark. */
 async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
-  const { PDFDocument, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath, moveTo, appendBezierCurve, closePath } = await import("pdf-lib")
+  const { PDFDocument, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, clipEvenOdd, endPath, moveTo, lineTo, appendBezierCurve, closePath, concatTransformationMatrix, setGraphicsState, setCharacterSpacing, PDFName, PDFDict, PDFOperator, PDFOperatorNames, LineCapStyle } = await import("pdf-lib")
   const { makeKit, text, drawQr, finish, loadPrintFont, imageRightsProblem, ArtifactRenderRefused } = await import("@/lib/documents/artifact-pdf")
   const { hexToRgb } = await import("@/lib/documents/client-pdf")
   const size = DESIGN_SIZES[doc.size]
@@ -796,6 +883,63 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
   const col = (c: string | null) => (c ? hexToRgb(c) : undefined)
   const credits: string[] = []
   const embedded = new Map<string, any>()
+  // ROUND Z (lane ZS) — the PDF draws the editor's model the way pageSvg draws it: the same rotation about the box centre, the same
+  // opacity on fill and outline separately, the same blend (ExtGState /BM), the same frame outline as the clip, the same gradient
+  // axis and stops (an axial or radial shading; stop opacity through a luminosity soft mask), the same styled runs at the same x.
+  const BM: Record<string, string> = { multiply: "Multiply", screen: "Screen", overlay: "Overlay", darken: "Darken", lighten: "Lighten" }
+  /** An absolute M/L/C/Z outline (y down, page units) → PDF path operators. */
+  const pathOps = (d: string, X: (x: number) => number, Y: (y: number) => number) => {
+    const t = d.match(/[MLCZ]|-?\d*\.?\d+(?:e-?\d+)?/gi) ?? []
+    const ops: any[] = []
+    let i = 0
+    const n = () => Number(t[i++])
+    while (i < t.length) {
+      const c = t[i++]
+      if (c === "M") { const x = n(), y = n(); ops.push(moveTo(X(x), Y(y))) }
+      else if (c === "L") { const x = n(), y = n(); ops.push(lineTo(X(x), Y(y))) }
+      else if (c === "C") { const a = [n(), n(), n(), n(), n(), n()]; ops.push(appendBezierCurve(X(a[0]), Y(a[1]), X(a[2]), Y(a[3]), X(a[4]), Y(a[5]))) }
+      else if (c === "Z" || c === "z") ops.push(closePath())
+    }
+    return ops
+  }
+  const resources = (page: any) => page.node.normalizedEntries().Resources as InstanceType<typeof PDFDict>
+  const shadingKey = (page: any, ref: any) => {
+    const res = resources(page)
+    let sh = res.lookupMaybe(PDFName.of("Shading"), PDFDict)
+    if (!sh) { sh = pdf.context.obj({}) as InstanceType<typeof PDFDict>; res.set(PDFName.of("Shading"), sh) }
+    const key = sh.uniqueKey("Sh")
+    sh.set(key, ref)
+    return key
+  }
+  /** A PDF function from 0..1 to colours (or greys) through the stops: one exponential segment per pair, stitched, padded flat. */
+  const stopFunction = (stops: Array<{ at: number; c: number[] }>) => {
+    const pts = [...stops]
+    if (pts[0].at > 0) pts.unshift({ at: 0, c: pts[0].c })
+    if (pts[pts.length - 1].at < 1) pts.push({ at: 1, c: pts[pts.length - 1].c })
+    const seg = (a: number[], z: number[]) => pdf.context.obj({ FunctionType: 2, Domain: [0, 1], C0: a, C1: z, N: 1 })
+    if (pts.length === 2) return seg(pts[0].c, pts[1].c)
+    const fns: any[] = [], bounds: number[] = [], encode: number[] = []
+    let last = 0
+    for (let i = 0; i + 1 < pts.length; i++) {
+      fns.push(seg(pts[i].c, pts[i + 1].c)); encode.push(0, 1)
+      if (i + 1 < pts.length - 1) { last = Math.max(last + 1e-6, Math.min(1 - 1e-6, pts[i + 1].at)); bounds.push(last) }
+    }
+    return pdf.context.obj({ FunctionType: 3, Domain: [0, 1], Functions: fns, Bounds: bounds, Encode: encode })
+  }
+  /** Paint a gradient inside the current clip (page units: the box at its page position — the numbers pageSvg used). */
+  const paintGradient = (page: any, g: ReturnType<typeof gradientGeometry>, X: (x: number) => number, Y: (y: number) => number, bbox: number[]) => {
+    const coords = g.type === "linear" ? [X(g.x1), Y(g.y1), X(g.x2), Y(g.y2)] : [X(g.cx), Y(g.cy), 0, X(g.cx), Y(g.cy), g.r]
+    const shading = (cs: string, stops: Array<{ at: number; c: number[] }>) => pdf.context.register(pdf.context.obj({ ShadingType: g.type === "linear" ? 2 : 3, ColorSpace: cs, Coords: coords, Function: stopFunction(stops), Extend: [true, true] }))
+    const rgbStops = g.stops.map((st) => { const c = hexToRgb(st.color) as unknown as { red: number; green: number; blue: number }; return { at: st.at, c: [c.red, c.green, c.blue] } })
+    if (g.stops.some((st) => st.opacity < 1)) {
+      // stop opacity: a luminosity soft mask whose grey is each stop's opacity, on the same axis
+      const grey = shading("DeviceGray", g.stops.map((st) => ({ at: st.at, c: [st.opacity] })))
+      const form = pdf.context.register(pdf.context.formXObject([PDFOperator.of(PDFOperatorNames.ShadingFill, [PDFName.of("Sh0")])], { BBox: bbox, Group: { S: "Transparency", CS: "DeviceGray" }, Resources: { Shading: { Sh0: grey } } }))
+      const gs = page.node.newExtGState("GZ", pdf.context.obj({ Type: "ExtGState", SMask: { Type: "Mask", S: "Luminosity", G: form } }))
+      page.pushOperators(setGraphicsState(gs))
+    }
+    page.pushOperators(PDFOperator.of(PDFOperatorNames.ShadingFill, [shadingKey(page, shading("DeviceRGB", rgbStops))]))
+  }
   for (const [pi, pg] of doc.pages.entries()) {
     const page = pdf.addPage([W, H])
     if (b) { page.setTrimBox(b, b, size.width, size.height); page.setBleedBox(0, 0, W, H) }
@@ -804,9 +948,45 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
     for (const raw of pg.layers) {
       const l = bleedExtend(raw, size, b)
       if (l.hidden && l.kind !== "imprint") continue
+      // the layer's own transform: rotate about its centre (clockwise on the page = negative in PDF's y-up space), then opacity/blend
+      const upright = l.kind === "qr" || l.kind === "imprint"
+      const rot = upright ? 0 : normAngle(l.rotation ?? 0)
+      const alpha = layerAlpha(l)
+      // a shape carries its opacity on each paint (fill and outline), exactly as it always carried its fill opacity — so a shape that
+      // was faded before round Z writes the same bytes; every other layer takes it from the wrapping graphics state
+      const outerAlpha = l.kind === "shape" ? 1 : alpha
+      const blend = !upright && l.blend && l.blend !== "normal" && (DESIGN_BLEND_MODES as readonly string[]).includes(l.blend) ? BM[l.blend] : null
+      const wrapped = !!rot || outerAlpha < 1 || !!blend
+      if (wrapped) {
+        page.pushOperators(pushGraphicsState())
+        if (rot) {
+          const phi = (-rot * Math.PI) / 180, c = Math.cos(phi), s = Math.sin(phi)
+          const px = X(l.x + l.w / 2), py = Y(l.y + l.h / 2)
+          page.pushOperators(concatTransformationMatrix(c, s, -s, c, px - px * c + py * s, py - px * s - py * c))
+        }
+        if (outerAlpha < 1 || blend) page.pushOperators(setGraphicsState(page.node.newExtGState("GZ", pdf.context.obj({ Type: "ExtGState", ...(outerAlpha < 1 ? { ca: outerAlpha, CA: outerAlpha } : {}), ...(blend ? { BM: blend } : {}) }))))
+      }
       switch (l.kind) {
         case "text": case "field": {
           const s = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : `${l.prefix ?? ""}${resolveField(l.field, ctx.brand, ctx.listing, ctx.facts ?? null) ?? ""}`
+          if (isRichText(l)) {
+            // styled runs: each segment at its measured x — italic is the same 12° slant about the baseline, tracking the character spacing
+            const lines = layoutRichText(l.kind === "text" ? l : { ...l, text: s, lineHeight: 1.2 })
+            const tan = Math.tan((ITALIC_SLANT_DEG * Math.PI) / 180)
+            for (const ln of lines) for (const sg of ln.segments) {
+              if (!sg.text.trim()) continue
+              const color = col(resolveColor(sg.color, ctx.brand)) ?? rgb(0, 0, 0)
+              const styled = sg.italic || !!sg.tracking
+              if (styled) {
+                page.pushOperators(pushGraphicsState())
+                if (sg.italic) page.pushOperators(concatTransformationMatrix(1, 0, tan, 1, -tan * Y(ln.baseline), 0))
+                if (sg.tracking) page.pushOperators(setCharacterSpacing((sg.tracking * sg.size) / 1000))
+              }
+              text(k, page, sg.text, X(sg.x), Y(ln.baseline), sg.size, { bold: sg.bold, color })
+              if (styled) page.pushOperators(popGraphicsState())
+            }
+            break
+          }
           const lines = placeLines(layoutText(s, l.fontSize, l.w), l, l.fontSize, l.align, l.kind === "text" ? l.lineHeight ?? 1.25 : 1.2, !!l.bold)
           const color = col(resolveColor(l.color, ctx.brand)) ?? rgb(0, 0, 0)
           for (const ln of lines) if (ln.text) text(k, page, ln.text, X(ln.x), Y(ln.baseline), ln.size, { bold: ln.bold, color })
@@ -816,10 +996,45 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
           const fill = col(resolveColor(l.fill, ctx.brand)), stroke = col(resolveColor(l.stroke ?? null, ctx.brand))
           if (l.shape === "icon") {
             const s = Math.min(l.w, l.h) / 24
-            page.drawSvgPath(ICON_PATHS[l.icon ?? "home"], { x: X(l.x + (l.w - 24 * s) / 2), y: Y(l.y + (l.h - 24 * s) / 2), scale: s, borderColor: stroke ?? fill ?? rgb(0, 0, 0), borderWidth: l.strokeWidth ?? 1.6, borderLineCap: 1 as never })
-          } else {
-            page.drawSvgPath(shapePath(l), { x: X(l.x), y: Y(l.y), color: fill, opacity: l.opacity ?? 1, borderColor: stroke, borderWidth: stroke ? l.strokeWidth ?? 1 : 0 })
+            page.drawSvgPath(ICON_PATHS[l.icon ?? "home"], { x: X(l.x + (l.w - 24 * s) / 2), y: Y(l.y + (l.h - 24 * s) / 2), scale: s, borderColor: stroke ?? fill ?? rgb(0, 0, 0), borderWidth: l.strokeWidth ?? 1.6, borderLineCap: 1 as never, ...(alpha < 1 ? { borderOpacity: alpha } : {}) })
+            break
           }
+          const fo = Math.max(0, Math.min(1, l.opacity ?? 1))
+          const edgeAlpha = stroke && alpha < 1 ? { borderOpacity: alpha } : {}
+          const sw = l.strokeWidth ?? 1
+          const dash = stroke || l.shape === "line" ? dashPattern(l.dash, sw) : null
+          const lineCap = l.shape === "line" || l.dash === "dotted" ? LineCapStyle.Round : undefined
+          if (l.shape === "line") {
+            page.drawSvgPath(shapePath(l), { x: X(l.x), y: Y(l.y), borderColor: stroke ?? fill ?? rgb(0, 0, 0), borderWidth: sw, borderLineCap: lineCap, borderDashArray: dash ?? undefined, ...(alpha < 1 ? { borderOpacity: alpha } : {}) })
+            break
+          }
+          const hasGradient = !!(l.gradient && Array.isArray(l.gradient.stops) && l.gradient.stops.length >= 2)
+          if (hasGradient) {
+            // the shape's outline is the clip; the shading fills it (frames clip even-odd — the ring)
+            const g = gradientGeometry(l.gradient!, l, ctx.brand)
+            // the outline is in the layer's own coordinates: clip to it at the layer's page position
+            page.pushOperators(pushGraphicsState(), ...pathOps(shapePath(l), (x) => X(l.x + x), (y) => Y(l.y + y)), l.shape === "frame" ? clipEvenOdd() : clip(), endPath())
+            if (alpha < 1) page.pushOperators(setGraphicsState(page.node.newExtGState("GZ", pdf.context.obj({ Type: "ExtGState", ca: alpha }))))
+            paintGradient(page, g, X, Y, [X(l.x) - 1, Y(l.y + l.h) - 1, X(l.x + l.w) + 1, Y(l.y) + 1])
+            page.pushOperators(popGraphicsState())
+            if (stroke) page.drawSvgPath(shapePath(l), { x: X(l.x), y: Y(l.y), borderColor: stroke, borderWidth: sw, borderDashArray: dash ?? undefined, borderLineCap: lineCap, ...edgeAlpha })
+            break
+          }
+          if (l.shape === "frame") {
+            // the ring between the two rules (even-odd), then both rules
+            if (fill) {
+              page.pushOperators(pushGraphicsState(), ...pathOps(shapePath(l), (x) => X(l.x + x), (y) => Y(l.y + y)), clipEvenOdd(), endPath())
+              page.drawRectangle({ x: X(l.x), y: Y(l.y + l.h), width: l.w, height: l.h, color: fill, ...(fo < 1 ? { opacity: fo } : {}) })
+              page.pushOperators(popGraphicsState())
+            }
+            if (stroke) page.drawSvgPath(shapePath(l), { x: X(l.x), y: Y(l.y), borderColor: stroke, borderWidth: sw, borderDashArray: dash ?? undefined, borderLineCap: lineCap, ...edgeAlpha })
+            break
+          }
+          if (dash) {
+            page.drawSvgPath(shapePath(l), { x: X(l.x), y: Y(l.y), color: fill, opacity: fo, borderColor: stroke, borderWidth: stroke ? sw : 0, borderDashArray: dash, borderLineCap: lineCap, ...edgeAlpha })
+            break
+          }
+          page.drawSvgPath(shapePath(l), { x: X(l.x), y: Y(l.y), color: fill, opacity: l.opacity ?? 1, borderColor: stroke, borderWidth: stroke ? l.strokeWidth ?? 1 : 0, ...edgeAlpha })
           break
         }
         case "image": {
@@ -836,6 +1051,7 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
           const r = imageRect(l, img.width, img.height)
           const clipOps = l.mask === "circle"
             ? (() => { const cx = X(l.x + l.w / 2), cy = Y(l.y + l.h / 2), rr = Math.min(l.w, l.h) / 2, c = rr * 0.5523; return [moveTo(cx - rr, cy), appendBezierCurve(cx - rr, cy + c, cx - c, cy + rr, cx, cy + rr), appendBezierCurve(cx + c, cy + rr, cx + rr, cy + c, cx + rr, cy), appendBezierCurve(cx + rr, cy - c, cx + c, cy - rr, cx, cy - rr), appendBezierCurve(cx - c, cy - rr, cx - rr, cy - c, cx - rr, cy), closePath()] })()
+            : l.mask && l.mask !== "rect" && (IMAGE_MASKS as readonly string[]).includes(l.mask) ? pathOps(maskOutline(l), X, Y)
             : [rectangle(X(l.x), Y(l.y + l.h), l.w, l.h)]
           page.pushOperators(pushGraphicsState(), ...clipOps, clip(), endPath())
           page.drawImage(emb, { x: X(r.x), y: Y(r.y + r.h), width: r.w, height: r.h })
@@ -855,6 +1071,7 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
           break
         }
       }
+      if (wrapped) page.pushOperators(popGraphicsState())
     }
     void pi
   }

@@ -17,6 +17,14 @@
  * and what the server rasterises for PNG (lib/design-studio/design-store.ts); the PDF is drawn by the store on the artifact-pdf
  * kit from the same layer list and the same text layout.
  *
+ * ROUND Z (lane ZS) — THE PROFESSIONAL EDITOR'S MODEL, added, never replacing: rotation, opacity and blend on every layer; groups;
+ * styled text runs (bold, italic, size, colour, letter spacing per run) with a text-fit check; photo frames (rounded, ellipse, arch)
+ * with the existing crop and focal point; linear and radial gradients with brand-token stops; triangle, polygon, star, arch, line
+ * and frame shapes with dashed or dotted outlines. Each draws the same in pageSvg and in the store's PDF. A layer that uses none of
+ * them draws byte-for-byte as before. The pure operations the editor runs (resize and rotate in a rotated frame, snapping with
+ * equal-spacing hints, align and distribute, group and ungroup, the coalescing undo history, the three-way merge two tabs need,
+ * the plain-words compare a named version shows) live here too, so the guard drives the editor's own arithmetic.
+ *
  * TEMPLATES are first-party originals written for this product (origin first-party; author lane 159S, and lane 159Y2 for the
  * round-Y additions and upgrades — the box inserts, the seller and buyer guides, the buyer consultation worksheet, the market
  * newsletter, and the fuller box pieces, whose explanatory words come from the ONE shared copy lib/design-studio/template-copy.ts
@@ -202,9 +210,26 @@ export interface DesignListingFacts { id: string; address: string | null; city: 
 
 // ─── Layers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-interface LayerBase { id: string; name: string; x: number; y: number; w: number; h: number; locked?: boolean; hidden?: boolean }
-interface TextLayer extends LayerBase { kind: "text"; text: string; fontSize: number; bold?: boolean; color: DesignColor; align?: "left" | "center" | "right"; lineHeight?: number; caps?: boolean }
-interface FieldLayer extends LayerBase { kind: "field"; field: DesignFieldKey; prefix?: string; fontSize: number; bold?: boolean; color: DesignColor; align?: "left" | "center" | "right" }
+/** Blend modes a layer may use — exactly the ones BOTH renderers draw the same way (SVG mix-blend-mode, which the editor's browser
+ *  and the PNG rasteriser honour, and the PDF ExtGState /BM). Round Z, lane ZS. */
+export const DESIGN_BLEND_MODES = ["normal", "multiply", "screen", "overlay", "darken", "lighten"] as const
+export type DesignBlend = (typeof DESIGN_BLEND_MODES)[number]
+export const BLEND_LABEL: Record<DesignBlend, string> = { normal: "Normal", multiply: "Multiply", screen: "Screen", overlay: "Overlay", darken: "Darken", lighten: "Lighten" }
+/**
+ * Round Z (lane ZS) — every layer can be ROTATED (degrees clockwise about its box centre), faded (`opacity`, the whole layer — for a
+ * shape, its fill and its outline, which is what a shape's long-standing `opacity` already did to an outline-less shape), blended,
+ * and GROUPED (layers sharing a `groupId` select, move, resize and rotate as one; the page's `groups` list names them). The
+ * compliance imprint stays upright, full strength, unblended and ungrouped; a QR code stays upright, full strength and unblended
+ * (it may travel in a group) — the save refuses otherwise.
+ */
+interface LayerBase { id: string; name: string; x: number; y: number; w: number; h: number; locked?: boolean; hidden?: boolean; rotation?: number; opacity?: number; blend?: DesignBlend; groupId?: string }
+/** One styled run of a text layer's words (round Z, lane ZS). Unset properties take the layer's. The runs' words joined are
+ *  EXACTLY the layer's `text` (the save refuses a mismatch), so every reader of `text` — the fair-housing gate, the preview, the
+ *  approval's content gate — reads the same words a person sees. */
+export interface TextRun { text: string; bold?: boolean; italic?: boolean; size?: number; color?: DesignColor; tracking?: number }
+/** `italic` is the print face slanted (12°) the same way on every surface; `tracking` is extra space after each letter in 1/1000 em. */
+interface TextLayer extends LayerBase { kind: "text"; text: string; fontSize: number; bold?: boolean; italic?: boolean; tracking?: number; color: DesignColor; align?: "left" | "center" | "right"; lineHeight?: number; caps?: boolean; runs?: TextRun[] }
+interface FieldLayer extends LayerBase { kind: "field"; field: DesignFieldKey; prefix?: string; fontSize: number; bold?: boolean; italic?: boolean; tracking?: number; color: DesignColor; align?: "left" | "center" | "right" }
 /** Rights as the SERVER stamped them from the media record (the client never supplies them). */
 export interface DesignImageRights { basis: string; holder: string; credit?: string | null; licenseRef?: string | null; source: "marketing_assets" | "listing_media" | "brand_kit" }
 export interface ImageLayer extends LayerBase {
@@ -222,20 +247,32 @@ export interface ImageLayer extends LayerBase {
   /** cover only: the focal point (0..1) the crop keeps. */
   focusX?: number
   focusY?: number
-  mask?: "rect" | "circle"
+  /** The frame the photo is cut to (round Z: + rounded corners, ellipse, arch). `maskRadius` is the rounded frame's corner. */
+  mask?: DesignMask
+  maskRadius?: number
   rights?: DesignImageRights | null
   alt?: string
 }
-const SHAPE_KINDS = ["rect", "ellipse", "band", "rule", "icon"] as const
+export const IMAGE_MASKS = ["rect", "rounded", "circle", "ellipse", "arch"] as const
+export type DesignMask = (typeof IMAGE_MASKS)[number]
+export const MASK_LABEL: Record<DesignMask, string> = { rect: "Rectangle", rounded: "Rounded", circle: "Circle", ellipse: "Ellipse", arch: "Arch" }
+/** Round Z (lane ZS): + triangle, polygon (3–12 sides), star / burst (4–24 points), arch, line and the double-rule frame. */
+const SHAPE_KINDS = ["rect", "ellipse", "band", "rule", "icon", "triangle", "polygon", "star", "arch", "line", "frame"] as const
+export type DesignShapeKind = (typeof SHAPE_KINDS)[number]
+export const SHAPE_LABEL: Record<DesignShapeKind, string> = { rect: "Rectangle", ellipse: "Ellipse", band: "Curved band", rule: "Rule", icon: "Icon", triangle: "Triangle", polygon: "Polygon", star: "Star", arch: "Arch", line: "Line", frame: "Frame" }
+/** A gradient fill (round Z, lane ZS): linear at an angle (0° = left to right, 90° = top to bottom) or radial from a centre (0..1 of
+ *  the box) with a radius (a multiple of the half diagonal). Stops are brand tokens or #rrggbb, each with its own opacity — so a
+ *  photo scrim (brand colour → clear) is one shape. Drawn the same in SVG and in the PDF (an axial / radial shading). */
+export interface DesignGradient { type: "linear" | "radial"; angle?: number; cx?: number; cy?: number; r?: number; stops: Array<{ at: number; color: DesignColor; opacity?: number }> }
 export const DESIGN_ICONS = ["home", "check", "camera", "phone", "mail", "globe", "key", "calendar", "star", "tag", "sparkle", "tools", "box", "pin"] as const
 export type DesignIcon = (typeof DESIGN_ICONS)[number]
-interface ShapeLayer extends LayerBase { kind: "shape"; shape: (typeof SHAPE_KINDS)[number]; fill: DesignColor | null; stroke?: DesignColor | null; strokeWidth?: number; radius?: number; opacity?: number; flip?: boolean; icon?: DesignIcon }
+interface ShapeLayer extends LayerBase { kind: "shape"; shape: DesignShapeKind; fill: DesignColor | null; stroke?: DesignColor | null; strokeWidth?: number; radius?: number; opacity?: number; flip?: boolean; icon?: DesignIcon; gradient?: DesignGradient | null; sides?: number; points?: number; inner?: number; dash?: "solid" | "dashed" | "dotted" }
 interface QrLayer extends LayerBase { kind: "qr"; destinationUrl: string | null; scanUrl: string | null; qrCodeId: string | null; slug: string | null }
 interface ImprintLayer extends LayerBase { kind: "imprint"; locked: true; disclaimers: DesignDisclaimerKey[]; fontSize: number; color: DesignColor; align?: "left" | "center" }
 export type DesignLayer = TextLayer | FieldLayer | ImageLayer | ShapeLayer | QrLayer | ImprintLayer
 type DesignLayerKind = DesignLayer["kind"]
 
-interface DesignPage { id: string; name: string; background: DesignColor; layers: DesignLayer[] }
+interface DesignPage { id: string; name: string; background: DesignColor; layers: DesignLayer[]; groups?: Array<{ id: string; name: string }> }
 export interface DesignDocument {
   schema: typeof DESIGN_SCHEMA
   artifactType: DesignArtifactType
@@ -248,7 +285,7 @@ export interface DesignDocument {
   template: { id: string; origin: "first-party" | "tenant"; author: string; label: string } | null
 }
 
-export const DESIGN_LIMITS = { pages: 24, layersPerPage: 120, textChars: 2000, title: 120 } as const
+export const DESIGN_LIMITS = { pages: 24, layersPerPage: 120, textChars: 2000, title: 120, runs: 200, groupsPerPage: 40, gradientStops: 6 } as const
 
 // ─── Text layout on the print face's metrics ─────────────────────────────────────────────────────────────────────────────────
 
@@ -313,6 +350,198 @@ export function placeLines(lines: string[], box: { x: number; y: number; w: numb
     const x = align === "center" ? box.x + (box.w - tw) / 2 : align === "right" ? box.x + box.w - tw : box.x
     return { text: t, x, baseline: box.y + size * PRINT_FACE_ASCENT + i * lineAdvance(size, lh), size, bold }
   })
+}
+
+// ─── Rich text (round Z, lane ZS): styled runs on the same face, the same breaker rule, every surface ───────────────────────
+//
+// A text layer with RUNS (or a layer-wide italic or letter-spacing) is laid out here, character by character, on the print face's
+// advance widths plus each character's tracking. The rule is layoutText's — greedy on words, an explicit newline breaks, a word
+// wider than the box breaks by characters — and a line takes the height of its largest run. A layer with none of these styles never
+// reaches this path: it keeps layoutText / placeLines exactly, so every existing design draws byte-for-byte as before.
+
+/** Synthetic italic: the one face slanted this many degrees — SVG skewX, PDF text-space skew — so screen and print slant alike. */
+export const ITALIC_SLANT_DEG = 12
+type RichStyle = { bold: boolean; italic: boolean; size: number; color: DesignColor; tracking: number }
+type StyledChar = RichStyle & { ch: string }
+/** One styled stretch of a laid-out line (absolute page x; `width` includes its letters' tracking). */
+export interface RichSegment extends RichStyle { text: string; x: number; width: number }
+export interface RichLine { segments: RichSegment[]; baseline: number; size: number; width: number; text: string }
+type RichSource = Pick<TextLayer, "text" | "fontSize" | "color" | "x" | "y" | "w"> & { runs?: TextRun[]; bold?: boolean; italic?: boolean; tracking?: number; caps?: boolean; align?: "left" | "center" | "right"; lineHeight?: number }
+const clampTracking = (t: unknown) => (typeof t === "number" && Number.isFinite(t) ? Math.max(-200, Math.min(1000, t)) : 0)
+/** PURE — does this text or field layer need the rich path (runs, italic or tracking)? */
+export function isRichText(l: DesignLayer): boolean {
+  if (l.kind === "text") return !!(l.runs && l.runs.length) || !!l.italic || clampTracking(l.tracking) !== 0
+  if (l.kind === "field") return !!l.italic || clampTracking(l.tracking) !== 0
+  return false
+}
+/** PURE — a text layer's runs (a plain layer is one run carrying no overrides). */
+export function textRunsOf(l: Pick<TextLayer, "text" | "runs">): TextRun[] {
+  return l.runs && l.runs.length ? l.runs : [{ text: l.text }]
+}
+function styledChars(l: RichSource): StyledChar[] {
+  const out: StyledChar[] = []
+  for (const r of l.runs && l.runs.length ? l.runs : [{ text: l.text }]) {
+    const st: RichStyle = { bold: r.bold ?? !!l.bold, italic: r.italic ?? !!l.italic, size: typeof r.size === "number" && r.size > 0 ? r.size : l.fontSize, color: r.color ?? l.color, tracking: clampTracking(r.tracking ?? l.tracking) }
+    const t = printableDesignText(l.caps ? String(r.text ?? "").toUpperCase() : String(r.text ?? ""))
+    for (const ch of t) out.push({ ...st, ch })
+  }
+  return out
+}
+const charW = (c: StyledChar) => ((advance1000(c.ch) + c.tracking) * c.size) / 1000
+const sameStyle = (a: RichStyle, b: RichStyle) => a.bold === b.bold && a.italic === b.italic && a.size === b.size && a.color === b.color && a.tracking === b.tracking
+/** PURE — THE rich line breaker and placer. Uniform styles give layoutText's lines; baselines step by each line's own size. */
+export function layoutRichText(l: RichSource): RichLine[] {
+  const chars = styledChars(l)
+  const lh = l.lineHeight ?? 1.25
+  const paras: StyledChar[][] = [[]]
+  const breaks: StyledChar[] = []
+  for (const c of chars) { if (c.ch === "\n") { breaks.push(c); paras.push([]) } else paras[paras.length - 1].push(c) }
+  const lines: Array<{ chars: StyledChar[]; empty: RichStyle | null }> = []
+  const base: RichStyle = { bold: !!l.bold, italic: !!l.italic, size: l.fontSize, color: l.color, tracking: clampTracking(l.tracking) }
+  const width = (cs: StyledChar[]) => cs.reduce((s, c) => s + charW(c), 0)
+  paras.forEach((para, pi) => {
+    // words, each with the space that follows it (that space's style joins the next word on the same line)
+    const words: Array<{ cs: StyledChar[]; sep: StyledChar | null }> = []
+    let cur: StyledChar[] = []
+    for (const c of para) {
+      if (c.ch === " ") { if (cur.length) { words.push({ cs: cur, sep: c }); cur = [] } else if (words.length && !words[words.length - 1].sep) words[words.length - 1].sep = c }
+      else cur.push(c)
+    }
+    if (cur.length) words.push({ cs: cur, sep: null })
+    if (!words.length) { lines.push({ chars: [], empty: breaks[pi - 1] ?? para[0] ?? base }); return }
+    let line: StyledChar[] = []
+    let lastSep: StyledChar | null = null
+    for (const wd of words) {
+      const join = line.length ? [lastSep ?? { ...wd.cs[0], ch: " " }] : []
+      if (width([...line, ...join, ...wd.cs]) <= l.w) { line = [...line, ...join, ...wd.cs]; lastSep = wd.sep; continue }
+      if (line.length) lines.push({ chars: line, empty: null })
+      line = []
+      if (width(wd.cs) <= l.w) { line = [...wd.cs]; lastSep = wd.sep; continue }
+      let piece: StyledChar[] = []
+      for (const c of wd.cs) {
+        if (width([...piece, c]) > l.w && piece.length) { lines.push({ chars: piece, empty: null }); piece = [c] } else piece.push(c)
+      }
+      line = piece
+      lastSep = wd.sep
+    }
+    lines.push({ chars: line, empty: null })
+  })
+  const out: RichLine[] = []
+  let top = l.y
+  for (const ln of lines) {
+    const size = ln.chars.length ? Math.max(...ln.chars.map((c) => c.size)) : (ln.empty ?? base).size
+    const lineW = ln.chars.length ? width(ln.chars) - (ln.chars[ln.chars.length - 1].tracking * ln.chars[ln.chars.length - 1].size) / 1000 : 0
+    const align = l.align ?? "left"
+    let x = align === "center" ? l.x + (l.w - lineW) / 2 : align === "right" ? l.x + l.w - lineW : l.x
+    const segments: RichSegment[] = []
+    for (const c of ln.chars) {
+      const last = segments[segments.length - 1]
+      const w = charW(c)
+      if (last && sameStyle(last, c)) { last.text += c.ch; last.width += w } else segments.push({ text: c.ch, x, width: w, bold: c.bold, italic: c.italic, size: c.size, color: c.color, tracking: c.tracking })
+      x += w
+    }
+    out.push({ segments, baseline: top + size * PRINT_FACE_ASCENT, size, width: lineW, text: ln.chars.map((c) => c.ch).join("") })
+    top += size * lh
+  }
+  return out
+}
+/** Descender of the print face (1/1000 em ≈ 242): what hangs below the last baseline. */
+const PRINT_FACE_DESCENT = 0.242
+/** PURE — where a text layer's words end: the last line's baseline (from the box top) and that line's size. */
+function textExtent(l: TextLayer): { lastBaseline: number; lastSize: number; lines: number } {
+  if (isRichText(l)) {
+    const lines = layoutRichText(l)
+    if (!lines.length) return { lastBaseline: 0, lastSize: l.fontSize, lines: 0 }
+    const last = lines[lines.length - 1]
+    return { lastBaseline: last.baseline - l.y, lastSize: last.size, lines: lines.length }
+  }
+  const lines = layoutText(l.caps ? l.text.toUpperCase() : l.text, l.fontSize, l.w)
+  return { lastBaseline: lines.length ? l.fontSize * PRINT_FACE_ASCENT + (lines.length - 1) * lineAdvance(l.fontSize, l.lineHeight ?? 1.25) : 0, lastSize: l.fontSize, lines: lines.length }
+}
+/** PURE — the height a text layer's words need at its width (top of the box to the last line's descender). */
+function textNeededHeight(l: TextLayer): number {
+  const e = textExtent(l)
+  return e.lines ? e.lastBaseline + e.lastSize * PRINT_FACE_DESCENT : 0
+}
+/**
+ * PURE — TEXT FIT: does the box hold its words? A LINE that sits below the box's bottom edge does not fit (the words have wrapped
+ * past the box a person drew and run over whatever is under it). Descenders hanging just past a tight box are how type is set and
+ * are not flagged. `over` is how far the last baseline sits past the bottom (0 = it fits).
+ */
+export function textFit(l: TextLayer): { needed: number; over: number; fits: boolean; lines: number } {
+  const e = textExtent(l)
+  const over = Math.max(0, e.lastBaseline - l.h)
+  return { needed: textNeededHeight(l), over, fits: over <= 0.5, lines: e.lines }
+}
+/** PURE — "Fit text": the largest scale (≤ 1, in half-point steps of the base size) at which the words fit the box. Every run's size
+ *  scales with the layer's, so the hierarchy a person set is kept. Returns the layer unchanged when it already fits. */
+export function fitTextToBox(l: TextLayer): TextLayer {
+  if (textFit(l).fits) return l
+  const scaled = (fs: number): TextLayer => {
+    const f = fs / l.fontSize
+    return { ...l, fontSize: fs, runs: l.runs?.map((r) => (typeof r.size === "number" ? { ...r, size: Math.max(4, Math.round(r.size * f * 2) / 2) } : r)) }
+  }
+  for (let fs = Math.floor(l.fontSize * 2) / 2 - 0.5; fs >= 4; fs -= 0.5) {
+    const c = scaled(fs)
+    if (textFit(c).fits) return c
+  }
+  return scaled(4)
+}
+/** PURE — STYLE A RANGE of a text layer's characters [start, end) (bold, italic, size, colour, tracking; `null` clears an override).
+ *  Runs split at the range ends, adjacent runs that end up alike merge, and a layer whose runs all carry no override is plain again.
+ *  The words never change, so `text` stays the runs' words joined. */
+export function styleTextRange(l: TextLayer, start: number, end: number, style: { bold?: boolean | null; italic?: boolean | null; size?: number | null; color?: DesignColor | null; tracking?: number | null }): TextLayer {
+  const a = Math.max(0, Math.min(start, end)), b = Math.min(l.text.length, Math.max(start, end))
+  if (b <= a) return l
+  const pieces: TextRun[] = []
+  let at = 0
+  for (const r of textRunsOf(l)) {
+    const t = String(r.text ?? "")
+    const s = at, e = at + t.length
+    at = e
+    const cuts = [s, Math.max(s, Math.min(e, a)), Math.max(s, Math.min(e, b)), e]
+    for (let i = 0; i < 3; i++) {
+      if (cuts[i + 1] <= cuts[i]) continue
+      const piece: TextRun = { ...r, text: t.slice(cuts[i] - s, cuts[i + 1] - s) }
+      if (i === 1) for (const [key, v] of Object.entries(style) as Array<[keyof TextRun, unknown]>) { if (v === undefined) continue; if (v === null) delete (piece as Record<string, unknown>)[key]; else (piece as Record<string, unknown>)[key] = v }
+      pieces.push(piece)
+    }
+  }
+  return withRuns(l, pieces)
+}
+/** PURE — normalise runs onto a layer: merge alike neighbours, drop empty runs, and go plain when no run carries an override. */
+function withRuns(l: TextLayer, runs: TextRun[]): TextLayer {
+  const keyOf = (r: TextRun) => JSON.stringify([r.bold ?? null, r.italic ?? null, r.size ?? null, r.color ?? null, r.tracking ?? null])
+  const merged: TextRun[] = []
+  for (const r of runs) {
+    if (!r.text) continue
+    const last = merged[merged.length - 1]
+    if (last && keyOf(last) === keyOf(r)) last.text += r.text
+    else merged.push({ ...r })
+  }
+  const text = merged.map((r) => r.text).join("")
+  const plain = merged.every((r) => keyOf(r) === keyOf({ text: "" }))
+  const { runs: _drop, ...rest } = l
+  void _drop
+  return plain ? { ...rest, text } : { ...rest, text, runs: merged }
+}
+/** PURE — RE-WORD a styled layer, keeping every run's style: the words a person kept keep their runs, and typed words take the
+ *  style of the character before them (or after, at the very start). */
+export function retextRuns(l: TextLayer, next: string): TextLayer {
+  const old = l.text
+  if (next === old) return l
+  if (!l.runs || !l.runs.length) return { ...l, text: next }
+  let p = 0
+  while (p < old.length && p < next.length && old[p] === next[p]) p++
+  let s = 0
+  while (s < old.length - p && s < next.length - p && old[old.length - 1 - s] === next[next.length - 1 - s]) s++
+  const styleAt = (i: number): TextRun => { let at = 0; for (const r of l.runs!) { if (i < at + r.text.length) return r; at += r.text.length } return l.runs![l.runs!.length - 1] }
+  const chars: TextRun[] = []
+  for (let i = 0; i < p; i++) chars.push({ ...styleAt(i), text: old[i] })
+  const insStyle = p > 0 ? styleAt(p - 1) : styleAt(old.length - s)
+  for (const ch of next.slice(p, next.length - s)) chars.push({ ...insStyle, text: ch })
+  for (let i = old.length - s; i < old.length; i++) chars.push({ ...styleAt(i), text: old[i] })
+  return withRuns(l, chars)
 }
 
 // ─── Resolution: colours, fields, imprint ───────────────────────────────────────────────────────────────────────────────────
@@ -404,17 +633,121 @@ export function effectivePpi(l: Pick<ImageLayer, "x" | "y" | "w" | "h" | "fit" |
 export const PRINT_PPI_REFUSE = 150
 export const PRINT_PPI_WARN = 240
 
+// ─── Transform geometry (round Z, lane ZS): rotation is degrees CLOCKWISE about the box centre, y downward ────────────────────
+
+type Box = { x: number; y: number; w: number; h: number }
+/** PURE — an angle in degrees folded into (-180, 180]. */
+export function normAngle(deg: number): number {
+  let a = (((Number(deg) || 0) % 360) + 360) % 360
+  if (a > 180) a -= 360
+  return Math.abs(a) < 1e-9 ? 0 : Math.round(a * 1e6) / 1e6
+}
+/** PURE — the four corners of a (possibly rotated) layer in page coordinates: top-left, top-right, bottom-right, bottom-left. */
+function layerCorners(l: Box & { rotation?: number }): Array<{ x: number; y: number }> {
+  const cx = l.x + l.w / 2, cy = l.y + l.h / 2
+  const t = (normAngle(l.rotation ?? 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t)
+  return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([u, v]) => { const dx = (u * l.w) / 2, dy = (v * l.h) / 2; return { x: cx + dx * c - dy * s, y: cy + dx * s + dy * c } })
+}
+/** PURE — the page box a layer actually covers (its rotated corners' bounds). An upright layer returns its own box exactly. */
+export function layerBounds(l: Box & { rotation?: number }): Box {
+  if (!normAngle(l.rotation ?? 0)) return { x: l.x, y: l.y, w: l.w, h: l.h }
+  const pts = layerCorners(l)
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y)
+  const x = Math.min(...xs), y = Math.min(...ys)
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
+}
+/** PURE — the bounds of many layers (a multi-selection or a group). */
+export function boundsOf(ls: Array<Box & { rotation?: number }>): Box | null {
+  if (!ls.length) return null
+  const bs = ls.map(layerBounds)
+  const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y))
+  return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y }
+}
+export type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w"
+const HANDLE_SIGN: Record<ResizeHandle, [number, number]> = { nw: [-1, -1], n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0] }
+/**
+ * PURE — RESIZE a (possibly rotated) box by one of its eight handles to a pointer in page coordinates. The handle opposite the one
+ * dragged stays where it is ON THE PAGE (worked in the box's own rotated frame), so a rotated box grows the way it is facing.
+ * `lockAspect` keeps the width:height ratio (Shift, or always for a photo's frame); `fromCenter` grows both sides at once (Alt).
+ * A box never collapses below `min`.
+ */
+export function resizeBox(box: Box, rotation: number, handle: ResizeHandle, pointer: { x: number; y: number }, opts: { lockAspect?: boolean; fromCenter?: boolean; min?: number } = {}): Box {
+  const [hx, hy] = HANDLE_SIGN[handle]
+  const min = opts.min ?? 4
+  const t = (normAngle(rotation) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t)
+  const ux = { x: c, y: s }, vy = { x: -s, y: c }
+  const cx = box.x + box.w / 2, cy = box.y + box.h / 2
+  // the fixed point: the opposite handle (or the centre)
+  const ax = opts.fromCenter ? cx : cx + (-hx * box.w) / 2 * ux.x + (-hy * box.h) / 2 * vy.x
+  const ay = opts.fromCenter ? cy : cy + (-hx * box.w) / 2 * ux.y + (-hy * box.h) / 2 * vy.y
+  const dx = pointer.x - ax, dy = pointer.y - ay
+  const du = dx * ux.x + dy * ux.y, dv = dx * vy.x + dy * vy.y
+  const k2 = opts.fromCenter ? 2 : 1
+  let w = hx ? Math.max(min, hx * du * k2) : box.w
+  let h = hy ? Math.max(min, hy * dv * k2) : box.h
+  if (opts.lockAspect && box.w > 0 && box.h > 0) {
+    const ratio = box.w / box.h
+    if (hx && hy) { const sc = Math.max(w / box.w, h / box.h); w = Math.max(min, box.w * sc); h = Math.max(min, box.h * sc) }
+    else if (hx) h = Math.max(min, w / ratio)
+    else w = Math.max(min, h * ratio)
+  }
+  let ncx = cx, ncy = cy
+  if (!opts.fromCenter) {
+    const ou = hx ? (hx * w) / 2 : 0, ov = hy ? (hy * h) / 2 : 0
+    ncx = ax + ou * ux.x + ov * vy.x
+    ncy = ay + ou * ux.y + ov * vy.y
+    // an edge handle with the aspect locked keeps the box centred on the opposite edge's mid-line (ax/ay sit on it already)
+  }
+  return { x: ncx - w / 2, y: ncy - h / 2, w, h }
+}
+/** PURE — ROTATE by dragging the rotate handle: the angle swept about `center` from where the drag began, added to the starting
+ *  rotation. Shift steps by 15°; otherwise the angle settles onto a multiple of 45° when within 2° of it. */
+export function rotateByPointer(center: { x: number; y: number }, from: { x: number; y: number }, to: { x: number; y: number }, startRotation: number, opts: { step?: boolean } = {}): number {
+  const a0 = Math.atan2(from.y - center.y, from.x - center.x), a1 = Math.atan2(to.y - center.y, to.x - center.x)
+  let deg = startRotation + ((a1 - a0) * 180) / Math.PI
+  if (opts.step) deg = Math.round(deg / 15) * 15
+  else { const near = Math.round(deg / 45) * 45; if (Math.abs(deg - near) <= 2) deg = near }
+  return normAngle(deg)
+}
+
 const k = 0.5523
 /** A circle as four cubic curves (no arcs — the PDF path parser and the SVG renderer read the same string). */
 function circlePath(cx: number, cy: number, r: number): string {
   const c = r * k
   return `M ${cx - r} ${cy} C ${cx - r} ${cy - c} ${cx - c} ${cy - r} ${cx} ${cy - r} C ${cx + c} ${cy - r} ${cx + r} ${cy - c} ${cx + r} ${cy} C ${cx + r} ${cy + c} ${cx + c} ${cy + r} ${cx} ${cy + r} C ${cx - c} ${cy + r} ${cx - r} ${cy + c} ${cx - r} ${cy} Z`
 }
-/** PURE — a shape's outline in LOCAL coordinates (0,0 = the layer's top-left), y downward. */
-export function shapePath(l: Pick<ShapeLayer, "shape" | "w" | "h" | "radius" | "flip">): string {
+/** PURE — a shape's outline in LOCAL coordinates (0,0 = the layer's top-left), y downward. Round Z (lane ZS) adds the triangle,
+ *  the regular polygon, the star, the arch, the line (an open stroke) and the double-rule frame — all M/L/C/Z only, so the PDF draws
+ *  the same string. */
+export function shapePath(l: Pick<ShapeLayer, "shape" | "w" | "h" | "radius" | "flip"> & Partial<Pick<ShapeLayer, "sides" | "points" | "inner" | "strokeWidth">>): string {
   const { w, h } = l
   const f = (y: number) => (l.flip ? h - y : y)
+  const n2 = (v: number) => num(v)
+  const ring = (count: number, rx: (i: number) => number, ry: (i: number) => number) => {
+    let d = ""
+    for (let i = 0; i < count; i++) {
+      const a = -Math.PI / 2 + (i * 2 * Math.PI) / count
+      d += `${i ? "L" : "M"} ${n2(w / 2 + rx(i) * Math.cos(a))} ${n2(f(h / 2 + ry(i) * Math.sin(a)))} `
+    }
+    return `${d}Z`
+  }
   switch (l.shape) {
+    case "triangle": return `M ${n2(w / 2)} ${n2(f(0))} L ${n2(w)} ${n2(f(h))} L 0 ${n2(f(h))} Z`
+    case "polygon": { const n = Math.max(3, Math.min(12, Math.round(l.sides ?? 6))); return ring(n, () => w / 2, () => h / 2) }
+    case "star": {
+      const n = Math.max(4, Math.min(24, Math.round(l.points ?? 5))), inner = Math.max(0.1, Math.min(0.95, l.inner ?? 0.45))
+      return ring(n * 2, (i) => (i % 2 ? (inner * w) / 2 : w / 2), (i) => (i % 2 ? (inner * h) / 2 : h / 2))
+    }
+    case "arch": {
+      // a rectangle whose top is a half-ellipse (flip = the arch hangs from the top)
+      const ry = Math.min(h, w / 2), rx = w / 2
+      return `M 0 ${n2(f(h))} L 0 ${n2(f(ry))} C 0 ${n2(f(ry - ry * k))} ${n2(rx - rx * k)} ${n2(f(0))} ${n2(rx)} ${n2(f(0))} C ${n2(rx + rx * k)} ${n2(f(0))} ${n2(w)} ${n2(f(ry - ry * k))} ${n2(w)} ${n2(f(ry))} L ${n2(w)} ${n2(f(h))} Z`
+    }
+    case "line": return `M 0 ${n2(h / 2)} L ${n2(w)} ${n2(h / 2)}`
+    case "frame": {
+      const g = Math.max((l.strokeWidth ?? 1) * 3, Math.min(w, h) * 0.04)
+      return `M 0 0 L ${n2(w)} 0 L ${n2(w)} ${n2(h)} L 0 ${n2(h)} Z M ${n2(g)} ${n2(g)} L ${n2(w - g)} ${n2(g)} L ${n2(w - g)} ${n2(h - g)} L ${n2(g)} ${n2(h - g)} Z`
+    }
     case "ellipse": {
       const rx = w / 2, ry = h / 2, cx = rx, cy = ry
       return `M 0 ${cy} C 0 ${cy - ry * k} ${cx - rx * k} 0 ${cx} 0 C ${cx + rx * k} 0 ${w} ${cy - ry * k} ${w} ${cy} C ${w} ${cy + ry * k} ${cx + rx * k} ${h} ${cx} ${h} C ${cx - rx * k} ${h} 0 ${cy + ry * k} 0 ${cy} Z`
@@ -429,6 +762,43 @@ export function shapePath(l: Pick<ShapeLayer, "shape" | "w" | "h" | "radius" | "
       return `M ${r} 0 L ${w - r} 0 C ${w - c} 0 ${w} ${c} ${w} ${r} L ${w} ${h - r} C ${w} ${h - c} ${w - c} ${h} ${w - r} ${h} L ${r} ${h} C ${c} ${h} 0 ${h - c} 0 ${h - r} L 0 ${r} C 0 ${c} ${c} 0 ${r} 0 Z`
     }
   }
+}
+/** PURE — a photo's FRAME (mask) as an absolute outline (M/L/C/Z): rectangle, rounded rectangle, circle, ellipse or arch. The SVG
+ *  clip path and the PDF clip read this same string (round Z, lane ZS). */
+export function maskOutline(l: Pick<ImageLayer, "x" | "y" | "w" | "h" | "mask" | "maskRadius">): string {
+  const { x, y, w, h } = l
+  const n2 = (v: number) => num(v)
+  switch (l.mask ?? "rect") {
+    case "circle": return circlePath(x + w / 2, y + h / 2, Math.min(w, h) / 2)
+    case "ellipse": {
+      const rx = w / 2, ry = h / 2, cx = x + rx, cy = y + ry
+      return `M ${n2(x)} ${n2(cy)} C ${n2(x)} ${n2(cy - ry * k)} ${n2(cx - rx * k)} ${n2(y)} ${n2(cx)} ${n2(y)} C ${n2(cx + rx * k)} ${n2(y)} ${n2(x + w)} ${n2(cy - ry * k)} ${n2(x + w)} ${n2(cy)} C ${n2(x + w)} ${n2(cy + ry * k)} ${n2(cx + rx * k)} ${n2(y + h)} ${n2(cx)} ${n2(y + h)} C ${n2(cx - rx * k)} ${n2(y + h)} ${n2(x)} ${n2(cy + ry * k)} ${n2(x)} ${n2(cy)} Z`
+    }
+    case "arch": {
+      const ry = Math.min(h, w / 2), rx = w / 2
+      return `M ${n2(x)} ${n2(y + h)} L ${n2(x)} ${n2(y + ry)} C ${n2(x)} ${n2(y + ry - ry * k)} ${n2(x + rx - rx * k)} ${n2(y)} ${n2(x + rx)} ${n2(y)} C ${n2(x + rx + rx * k)} ${n2(y)} ${n2(x + w)} ${n2(y + ry - ry * k)} ${n2(x + w)} ${n2(y + ry)} L ${n2(x + w)} ${n2(y + h)} Z`
+    }
+    case "rounded": {
+      const r = Math.max(0, Math.min(l.maskRadius ?? Math.min(w, h) * 0.12, w / 2, h / 2)), c = r * (1 - k)
+      return `M ${n2(x + r)} ${n2(y)} L ${n2(x + w - r)} ${n2(y)} C ${n2(x + w - c)} ${n2(y)} ${n2(x + w)} ${n2(y + c)} ${n2(x + w)} ${n2(y + r)} L ${n2(x + w)} ${n2(y + h - r)} C ${n2(x + w)} ${n2(y + h - c)} ${n2(x + w - c)} ${n2(y + h)} ${n2(x + w - r)} ${n2(y + h)} L ${n2(x + r)} ${n2(y + h)} C ${n2(x + c)} ${n2(y + h)} ${n2(x)} ${n2(y + h - c)} ${n2(x)} ${n2(y + h - r)} L ${n2(x)} ${n2(y + r)} C ${n2(x)} ${n2(y + c)} ${n2(x + c)} ${n2(y)} ${n2(x + r)} ${n2(y)} Z`
+    }
+    case "rect": default: return `M ${n2(x)} ${n2(y)} L ${n2(x + w)} ${n2(y)} L ${n2(x + w)} ${n2(y + h)} L ${n2(x)} ${n2(y + h)} Z`
+  }
+}
+/** PURE — a gradient's geometry in PAGE coordinates (y down) for a box: the axis of a linear gradient (through the centre, long
+ *  enough that the end stops reach the far corners, as CSS does) or the centre and radius of a radial one, with the stops sorted,
+ *  clamped and resolved to colours. The SVG gradient and the PDF shading are both built from this one answer. */
+export function gradientGeometry(g: DesignGradient, box: { x: number; y: number; w: number; h: number }, brand: Pick<DesignBrand, "primary" | "secondary" | "accent">):
+  { type: "linear"; x1: number; y1: number; x2: number; y2: number; stops: Array<{ at: number; color: string; opacity: number }> } | { type: "radial"; cx: number; cy: number; r: number; stops: Array<{ at: number; color: string; opacity: number }> } {
+  const stops = [...(g.stops ?? [])].map((s) => ({ at: Math.max(0, Math.min(1, Number(s.at) || 0)), color: resolveColor(s.color, brand) ?? "#000000", opacity: Math.max(0, Math.min(1, s.opacity ?? 1)) })).sort((a, b) => a.at - b.at)
+  if (g.type === "radial") {
+    const r = Math.max(0.05, Math.min(4, g.r ?? 1)) * (Math.hypot(box.w, box.h) / 2)
+    return { type: "radial", cx: box.x + Math.max(0, Math.min(1, g.cx ?? 0.5)) * box.w, cy: box.y + Math.max(0, Math.min(1, g.cy ?? 0.5)) * box.h, r, stops }
+  }
+  const a = ((g.angle ?? 90) * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a)
+  const half = (Math.abs(box.w * dx) + Math.abs(box.h * dy)) / 2
+  const cx = box.x + box.w / 2, cy = box.y + box.h / 2
+  return { type: "linear", x1: cx - dx * half, y1: cy - dy * half, x2: cx + dx * half, y2: cy + dy * half, stops }
 }
 /** First-party line icons on a 24-unit grid (stroked, no fill). Drawn for this product; no third-party icon set. */
 export const ICON_PATHS: Record<DesignIcon, string> = {
@@ -473,8 +843,38 @@ interface SvgContext {
   mode: "editor" | "export"
 }
 
-function textSvg(lines: PlacedLine[], color: string): string {
-  return lines.map((ln) => ln.text ? `<text x="${num(ln.x)}" y="${num(ln.baseline)}" font-family="Inter, sans-serif" font-size="${num(ln.size)}" fill="${color}"${ln.bold ? ` stroke="${color}" stroke-width="${num(Math.max(0.25, ln.size * 0.035))}" stroke-linejoin="round"` : ""} xml:space="preserve">${esc(ln.text)}</text>` : "").join("")
+/** `alpha` (round Z) is the layer's opacity, set on the fill and the outline separately — exactly how the PDF composites them. */
+function textSvg(lines: PlacedLine[], color: string, alpha = 1): string {
+  const a = alpha < 1 ? ` fill-opacity="${num(alpha)}"` : ""
+  return lines.map((ln) => ln.text ? `<text x="${num(ln.x)}" y="${num(ln.baseline)}" font-family="Inter, sans-serif" font-size="${num(ln.size)}" fill="${color}"${a}${ln.bold ? ` stroke="${color}" stroke-width="${num(Math.max(0.25, ln.size * 0.035))}" stroke-linejoin="round"${alpha < 1 ? ` stroke-opacity="${num(alpha)}"` : ""}` : ""} xml:space="preserve">${esc(ln.text)}</text>` : "").join("")
+}
+/** Rich lines as SVG: one <text> per styled segment at its measured x — italic is the same slant about the baseline the PDF uses,
+ *  letter-spacing is the run's tracking in page units (the PDF's character spacing). */
+function richTextSvg(lines: RichLine[], resolve: (c: DesignColor) => string, alpha = 1): string {
+  const skew = num(-ITALIC_SLANT_DEG)
+  return lines.map((ln) => ln.segments.map((sg) => {
+    if (!sg.text.trim()) return ""
+    const color = resolve(sg.color)
+    const tr = sg.tracking ? ` letter-spacing="${num((sg.tracking * sg.size) / 1000)}"` : ""
+    const it = sg.italic ? ` transform="translate(${num(sg.x)} ${num(ln.baseline)}) skewX(${skew}) translate(${num(-sg.x)} ${num(-ln.baseline)})"` : ""
+    const bold = sg.bold ? ` stroke="${color}" stroke-width="${num(Math.max(0.25, sg.size * 0.035))}" stroke-linejoin="round"${alpha < 1 ? ` stroke-opacity="${num(alpha)}"` : ""}` : ""
+    return `<text x="${num(sg.x)}" y="${num(ln.baseline)}" font-family="Inter, sans-serif" font-size="${num(sg.size)}" fill="${color}"${alpha < 1 ? ` fill-opacity="${num(alpha)}"` : ""}${bold}${tr}${it} xml:space="preserve">${esc(sg.text)}</text>`
+  }).join("")).join("")
+}
+/** SVG <defs> for a gradient fill (userSpaceOnUse, page coordinates — the PDF shading uses the same numbers). */
+function gradientSvg(id: string, g: ReturnType<typeof gradientGeometry>): string {
+  const stops = g.stops.map((s) => `<stop offset="${num(s.at)}" stop-color="${s.color}"${s.opacity < 1 ? ` stop-opacity="${num(s.opacity)}"` : ""}/>`).join("")
+  return g.type === "linear"
+    ? `<defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${num(g.x1)}" y1="${num(g.y1)}" x2="${num(g.x2)}" y2="${num(g.y2)}">${stops}</linearGradient></defs>`
+    : `<defs><radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${num(g.cx)}" cy="${num(g.cy)}" r="${num(g.r)}" fx="${num(g.cx)}" fy="${num(g.cy)}">${stops}</radialGradient></defs>`
+}
+/** PURE — a layer's own opacity (0..1; a shape's `opacity` is the whole shape's — its fill and its outline). */
+export const layerAlpha = (l: DesignLayer) => (l.kind === "qr" || l.kind === "imprint" ? 1 : Math.max(0, Math.min(1, typeof l.opacity === "number" && Number.isFinite(l.opacity) ? l.opacity : 1)))
+/** The SVG dash pattern for a shape's outline (the PDF uses the same numbers). */
+export function dashPattern(dash: ShapeLayer["dash"], sw: number): number[] | null {
+  if (dash === "dashed") return [sw * 3, sw * 2]
+  if (dash === "dotted") return [0, sw * 2]
+  return null
 }
 /** The fair-housing mark: a house outline with an equals sign, drawn first-party (the shape the EHO logo describes). */
 export function ehoMarkPath(x: number, y: number, s: number): string {
@@ -484,27 +884,55 @@ export function ehoMarkPath(x: number, y: number, s: number): string {
 }
 
 /** PURE — ONE layer as SVG markup (absolute page coordinates). Every string is escaped; an image href must be https or a data
- *  image; anything else draws the placeholder. */
+ *  image; anything else draws the placeholder. Round Z (lane ZS): a rotated or blended layer is wrapped in one group that rotates
+ *  it about its centre and blends it; with neither, the markup is exactly what it always was. */
 function layerSvg(l: DesignLayer, ctx: SvgContext): string {
   if (l.hidden && l.kind !== "imprint") return ""
+  const body = layerBodySvg(l, ctx)
+  if (!body) return ""
+  const r = l.kind === "qr" || l.kind === "imprint" ? 0 : normAngle(l.rotation ?? 0)
+  const blend = l.kind === "qr" || l.kind === "imprint" || !l.blend || l.blend === "normal" || !(DESIGN_BLEND_MODES as readonly string[]).includes(l.blend) ? null : l.blend
+  if (!r && !blend) return body
+  return `<g${r ? ` transform="rotate(${num(r)} ${num(l.x + l.w / 2)} ${num(l.y + l.h / 2)})"` : ""}${blend ? ` style="mix-blend-mode:${blend}"` : ""}>${body}</g>`
+}
+function layerBodySvg(l: DesignLayer, ctx: SvgContext): string {
   const col = (c: DesignColor | null | undefined) => resolveColor(c ?? null, ctx.brand)
+  const alpha = layerAlpha(l)
   switch (l.kind) {
     case "text": {
+      if (isRichText(l)) return richTextSvg(layoutRichText(l), (c) => col(c) ?? "#12223a", alpha)
       const t = l.caps ? l.text.toUpperCase() : l.text
-      return textSvg(placeLines(layoutText(t, l.fontSize, l.w), l, l.fontSize, l.align, l.lineHeight ?? 1.25, !!l.bold), col(l.color) ?? "#12223a")
+      return textSvg(placeLines(layoutText(t, l.fontSize, l.w), l, l.fontSize, l.align, l.lineHeight ?? 1.25, !!l.bold), col(l.color) ?? "#12223a", alpha)
     }
     case "field": {
       const v = resolveField(l.field, ctx.brand, ctx.listing, ctx.facts ?? null)
       const shown = v ? `${l.prefix ?? ""}${v}` : ctx.mode === "editor" ? `[${DESIGN_FIELDS[l.field]}]` : ""
-      return textSvg(placeLines(layoutText(shown, l.fontSize, l.w), l, l.fontSize, l.align, 1.2, !!l.bold), v ? col(l.color) ?? "#12223a" : "#9aa3b2")
+      if (isRichText(l)) return richTextSvg(layoutRichText({ ...l, text: shown, lineHeight: 1.2, color: v ? l.color : "#9aa3b2" }), (c) => col(c) ?? "#12223a", alpha)
+      return textSvg(placeLines(layoutText(shown, l.fontSize, l.w), l, l.fontSize, l.align, 1.2, !!l.bold), v ? col(l.color) ?? "#12223a" : "#9aa3b2", alpha)
     }
     case "shape": {
       const fill = col(l.fill), stroke = col(l.stroke ?? null)
       const op = l.opacity != null && l.opacity < 1 ? ` fill-opacity="${num(Math.max(0, l.opacity))}"` : ""
+      const sop = stroke && alpha < 1 ? ` stroke-opacity="${num(alpha)}"` : ""
       if (l.shape === "icon") {
         const p = ICON_PATHS[l.icon ?? "home"]
         const s = Math.min(l.w, l.h) / 24
-        return `<g transform="translate(${num(l.x + (l.w - 24 * s) / 2)} ${num(l.y + (l.h - 24 * s) / 2)}) scale(${num(s)})"><path d="${p}" fill="none" stroke="${stroke ?? fill ?? "#12223a"}" stroke-width="${num(l.strokeWidth ?? 1.6)}" stroke-linecap="round" stroke-linejoin="round"/></g>`
+        return `<g transform="translate(${num(l.x + (l.w - 24 * s) / 2)} ${num(l.y + (l.h - 24 * s) / 2)}) scale(${num(s)})"><path d="${p}" fill="none" stroke="${stroke ?? fill ?? "#12223a"}" stroke-width="${num(l.strokeWidth ?? 1.6)}" stroke-linecap="round" stroke-linejoin="round"${alpha < 1 ? ` stroke-opacity="${num(alpha)}"` : ""}/></g>`
+      }
+      const sw = l.strokeWidth ?? 1
+      const dash = stroke ? dashPattern(l.dash, sw) : null
+      const strokeAttrs = stroke ? ` stroke="${stroke}" stroke-width="${num(sw)}"${sop}${dash ? ` stroke-dasharray="${dash.map(num).join(" ")}"${l.dash === "dotted" ? ` stroke-linecap="round"` : ""}` : ""}` : ""
+      if (l.shape === "line") return `<path transform="translate(${num(l.x)} ${num(l.y)})" d="${shapePath(l)}" fill="none" stroke="${stroke ?? fill ?? "#12223a"}" stroke-width="${num(sw)}"${alpha < 1 ? ` stroke-opacity="${num(alpha)}"` : ""}${dash ? ` stroke-dasharray="${dash.map(num).join(" ")}"` : ""} stroke-linecap="round"/>`
+      if (l.gradient && Array.isArray(l.gradient.stops) && l.gradient.stops.length >= 2) {
+        // userSpaceOnUse is the path's own (translated) space, so the gradient is built on the box at the origin; the PDF builds it
+        // on the box at its page position from the same function — the same axis, the same stops.
+        const gid = `g-${esc(l.id)}`
+        const g = gradientGeometry(l.gradient, { x: 0, y: 0, w: l.w, h: l.h }, ctx.brand)
+        return `${gradientSvg(gid, g)}<path transform="translate(${num(l.x)} ${num(l.y)})" d="${shapePath(l)}" fill="url(#${gid})"${alpha < 1 ? ` fill-opacity="${num(alpha)}"` : ""}${l.shape === "frame" ? ` fill-rule="evenodd"` : ""}${strokeAttrs}/>`
+      }
+      if ((alpha < 1 && stroke) || l.shape === "frame" || dash) {
+        const fo = Math.max(0, Math.min(1, (l.opacity ?? 1)))
+        return `<path transform="translate(${num(l.x)} ${num(l.y)})" d="${shapePath(l)}" fill="${fill ?? "none"}"${fill && fo < 1 ? ` fill-opacity="${num(fo)}"` : ""}${l.shape === "frame" ? ` fill-rule="evenodd"` : ""}${strokeAttrs}/>`
       }
       return `<path transform="translate(${num(l.x)} ${num(l.y)})" d="${shapePath(l)}" fill="${fill ?? "none"}"${op}${stroke ? ` stroke="${stroke}" stroke-width="${num(l.strokeWidth ?? 1)}"` : ""}/>`
     }
@@ -514,12 +942,15 @@ function layerSvg(l: DesignLayer, ctx: SvgContext): string {
       if (!href || !SAFE_HREF.test(href)) {
         if (ctx.mode !== "editor") return ""
         const label = l.role === "logo" ? (ctx.brand.logoUrl ? "Brand logo" : "No logo in your brand kit") : "Choose a photo"
-        return `<g><rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="#e7eaf0" stroke="#9aa3b2" stroke-dasharray="6 4"/>${textSvg(placeLines(layoutText(label, Math.max(10, Math.min(28, l.h / 6)), l.w - 8), { x: l.x + 4, y: l.y + l.h / 2 - Math.min(28, l.h / 6) / 2, w: l.w - 8 }, Math.max(10, Math.min(28, l.h / 6)), "center"), "#5b6474")}</g>`
+        const framed = l.role === "photo" && l.mask && l.mask !== "rect" && (IMAGE_MASKS as readonly string[]).includes(l.mask)
+        return `<g>${framed ? `<path d="${maskOutline(l)}" fill="#e7eaf0" stroke="#9aa3b2" stroke-dasharray="6 4"/>` : `<rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="#e7eaf0" stroke="#9aa3b2" stroke-dasharray="6 4"/>`}${textSvg(placeLines(layoutText(label, Math.max(10, Math.min(28, l.h / 6)), l.w - 8), { x: l.x + 4, y: l.y + l.h / 2 - Math.min(28, l.h / 6) / 2, w: l.w - 8 }, Math.max(10, Math.min(28, l.h / 6)), "center"), "#5b6474")}</g>`
       }
       const nw = img?.width ?? l.naturalWidth ?? l.w, nh = img?.height ?? l.naturalHeight ?? l.h
       const r = imageRect(l, nw, nh)
-      const clip = l.mask === "circle" ? `<path d="${circlePath(l.x + l.w / 2, l.y + l.h / 2, Math.min(l.w, l.h) / 2)}"/>` : `<rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}"/>`
-      return `<g><clipPath id="c-${esc(l.id)}">${clip}</clipPath><image clip-path="url(#c-${esc(l.id)})" href="${esc(href)}" x="${num(r.x)}" y="${num(r.y)}" width="${num(r.w)}" height="${num(r.h)}" preserveAspectRatio="none"/></g>`
+      const clip = l.mask === "circle" ? `<path d="${circlePath(l.x + l.w / 2, l.y + l.h / 2, Math.min(l.w, l.h) / 2)}"/>`
+        : l.mask && l.mask !== "rect" && (IMAGE_MASKS as readonly string[]).includes(l.mask) ? `<path d="${maskOutline(l)}"/>`
+        : `<rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}"/>`
+      return `<g><clipPath id="c-${esc(l.id)}">${clip}</clipPath><image clip-path="url(#c-${esc(l.id)})" href="${esc(href)}" x="${num(r.x)}" y="${num(r.y)}" width="${num(r.w)}" height="${num(r.h)}" preserveAspectRatio="none"${alpha < 1 ? ` opacity="${num(alpha)}"` : ""}/></g>`
     }
     case "qr": {
       const side = Math.min(l.w, l.h)
@@ -570,6 +1001,9 @@ export function bleedExtend<T extends DesignLayer>(l: T, size: DesignSize, b: nu
 
 const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+/** PURE — a layer drawn over another that paints NOTHING there: a shape with no outline whose fill is absent, fully clear, or a
+ *  gradient whose every stop is clear. Everything else covers (a gradient scrim over the fine print covers it). */
+const paintsNothing = (o: DesignLayer) => o.kind === "shape" && !o.stroke && ((o.opacity ?? 1) === 0 || (o.gradient && Array.isArray(o.gradient.stops) && o.gradient.stops.length >= 2 ? o.gradient.stops.every((s) => (s.opacity ?? 1) === 0) : o.fill == null))
 /** PURE — the imprint's needed height for its words at its width. */
 function imprintNeededHeight(l: ImprintLayer, brand: DesignBrand): number {
   const lines = imprintLines(l, brand)
@@ -577,6 +1011,24 @@ function imprintNeededHeight(l: ImprintLayer, brand: DesignBrand): number {
 }
 const MIN_IMPRINT_PT = 6
 const MIN_IMPRINT_PX = 14
+/** Round Z: a text or field layer's slant and letter spacing. */
+function textStyleErrors(l: TextLayer | FieldLayer, name: string, errors: string[]): void {
+  if (l.italic != null && typeof l.italic !== "boolean") errors.push(`${name}: italic is on or off.`)
+  if (l.tracking != null && !(typeof l.tracking === "number" && l.tracking >= -200 && l.tracking <= 1000)) errors.push(`${name}: letter spacing is out of range.`)
+}
+/** Round Z: a gradient fill — linear or radial, 2 to 6 stops of brand colours (or #rrggbb), each placed 0–100% with its opacity. */
+function gradientErrors(g: DesignGradient, name: string, errors: string[]): void {
+  if (!g || typeof g !== "object" || (g.type !== "linear" && g.type !== "radial")) { errors.push(`${name}: a gradient is linear or radial.`); return }
+  if (!Array.isArray(g.stops) || g.stops.length < 2 || g.stops.length > DESIGN_LIMITS.gradientStops) { errors.push(`${name}: a gradient has 2 to ${DESIGN_LIMITS.gradientStops} colour stops.`); return }
+  for (const s of g.stops) {
+    if (!s || !isDesignColor(s.color)) { errors.push(`${name}: a gradient stop's colour is not a brand colour or #rrggbb.`); return }
+    if (!(typeof s.at === "number" && s.at >= 0 && s.at <= 1)) { errors.push(`${name}: a gradient stop sits outside the shape.`); return }
+    if (s.opacity != null && !(typeof s.opacity === "number" && s.opacity >= 0 && s.opacity <= 1)) { errors.push(`${name}: a gradient stop's opacity runs from 0 to 100%.`); return }
+  }
+  if (g.angle != null && !(typeof g.angle === "number" && Number.isFinite(g.angle))) errors.push(`${name}: the gradient's angle is not an angle.`)
+  for (const kk of ["cx", "cy"] as const) if (g[kk] != null && !(typeof g[kk] === "number" && (g[kk] as number) >= 0 && (g[kk] as number) <= 1)) errors.push(`${name}: the gradient's centre must sit inside the shape.`)
+  if (g.r != null && !(typeof g.r === "number" && g.r > 0 && g.r <= 4)) errors.push(`${name}: the gradient's reach is out of range.`)
+}
 
 /**
  * PURE — THE STRUCTURE RULES every save holds (the store adds the facts it must read: media rights, tenant QR codes, the
@@ -604,6 +1056,15 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
     if (!isDesignColor(p.background)) errors.push(`${where}'s background colour is not a brand colour or a #rrggbb colour.`)
     const imprints = p.layers.filter((l) => l?.kind === "imprint") as ImprintLayer[]
     if (imprints.length !== 1) errors.push(imprints.length === 0 ? `${where} has no compliance imprint — it was removed, and a page cannot be saved without it.` : `${where} has more than one compliance imprint.`)
+    // GROUPS (round Z): a page names its groups; a layer may belong to one of them.
+    const groupIds = new Set<string>()
+    if (p.groups != null) {
+      if (!Array.isArray(p.groups) || p.groups.length > DESIGN_LIMITS.groupsPerPage) errors.push(`${where} has too many groups (at most ${DESIGN_LIMITS.groupsPerPage}).`)
+      else for (const g of p.groups) {
+        if (!g || typeof g.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(g.id) || groupIds.has(g.id) || typeof g.name !== "string" || g.name.length > 60) errors.push(`${where} has a group with a missing or repeated name.`)
+        else groupIds.add(g.id)
+      }
+    }
     p.layers.forEach((l, li) => {
       if (!l || typeof l !== "object" || !["text", "field", "image", "shape", "qr", "imprint"].includes(l.kind)) { errors.push(`${where} has a layer the studio does not know.`); return }
       const name = `${where}, "${String(l.name ?? l.kind).slice(0, 40)}"`
@@ -611,11 +1072,26 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
       ids.add(String(l.id))
       for (const kk of ["x", "y", "w", "h"] as const) if (typeof l[kk] !== "number" || !Number.isFinite(l[kk])) errors.push(`${name} has no ${kk}.`)
       if (!(l.w > 0) || !(l.h > 0)) errors.push(`${name} has no size.`)
-      if (l.x + l.w < 0 || l.y + l.h < 0 || l.x > size.width || l.y > size.height) warnings.push(`${name} sits entirely off the page.`)
+      // TRANSFORM (round Z): an angle, an opacity, a blend the renderers print, a group the page names. A QR code and the imprint
+      // stay upright, full strength and unblended — a phone must read the one, and nobody may fade or tilt the fine print.
+      if (l.rotation != null && !(typeof l.rotation === "number" && Number.isFinite(l.rotation) && Math.abs(l.rotation) <= 360)) errors.push(`${name}: the rotation is not an angle.`)
+      if (l.opacity != null && !(typeof l.opacity === "number" && l.opacity >= 0 && l.opacity <= 1)) errors.push(`${name}: opacity runs from 0 to 100%.`)
+      if (l.blend != null && !(DESIGN_BLEND_MODES as readonly string[]).includes(l.blend)) errors.push(`${name}: that blend mode is not one the studio prints.`)
+      if (l.groupId != null && (typeof l.groupId !== "string" || !groupIds.has(l.groupId))) errors.push(`${name} belongs to a group that is not on the page.`)
+      if (l.kind === "qr" || l.kind === "imprint") {
+        const what = l.kind === "qr" ? "a QR code" : "the compliance imprint"
+        if (typeof l.rotation === "number" && normAngle(l.rotation) !== 0) errors.push(`${name}: ${what} stays upright — it cannot be rotated.`)
+        if (typeof l.opacity === "number" && l.opacity !== 1) errors.push(`${name}: ${what} prints at full strength — it cannot be faded.`)
+        if (l.blend != null && l.blend !== "normal") errors.push(`${name}: ${what} cannot be blended into the art.`)
+        if (l.kind === "imprint" && l.groupId != null) errors.push(`${name}: the compliance imprint stays on its own — it cannot join a group.`)
+      }
+      const bb = layerBounds(l)
+      if (bb.x + bb.w < 0 || bb.y + bb.h < 0 || bb.x > size.width || bb.y > size.height) warnings.push(`${name} sits entirely off the page.`)
       // FOLDS (owner, 2026-12-11): on a folded size no words, no code and no fine print cross a crease — the fold would split them
-      // across two panels of the folded piece. Art (photos, bands, tints) may run across; words may not.
+      // across two panels of the folded piece. Art (photos, bands, tints) may run across; words may not. (A rotated layer is judged
+      // by the box it actually covers.)
       if (l.kind === "text" || l.kind === "field" || l.kind === "qr" || l.kind === "imprint") {
-        const fold = ((size as DesignSize).folds ?? []).find((f) => l.x < f - 0.5 && l.x + l.w > f + 0.5)
+        const fold = ((size as DesignSize).folds ?? []).find((f) => bb.x < f - 0.5 && bb.x + bb.w > f + 0.5)
         if (fold != null) errors.push(`${name} runs across a fold (${(fold / 72).toFixed(2)} in from the left edge) — the crease would split it across two panels. Keep it inside one panel.`)
       }
       switch (l.kind) {
@@ -623,17 +1099,45 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
           if (typeof l.text !== "string" || l.text.length > DESIGN_LIMITS.textChars) errors.push(`${name}: text up to ${DESIGN_LIMITS.textChars} characters.`)
           if (!(l.fontSize >= 4 && l.fontSize <= 400)) errors.push(`${name}: font size out of range.`)
           if (!isDesignColor(l.color)) errors.push(`${name}: colour is not a brand colour or #rrggbb.`)
+          textStyleErrors(l, name, errors)
+          // RUNS (round Z): the styled words ARE the box's words — every reader of `text` (the fair-housing gate, the approval's
+          // content gate, the preview) reads exactly what prints.
+          if (l.runs != null) {
+            if (!Array.isArray(l.runs) || l.runs.length > DESIGN_LIMITS.runs) errors.push(`${name}: too many text styles in one box (at most ${DESIGN_LIMITS.runs}).`)
+            else if (l.runs.some((r) => !r || typeof r.text !== "string")) errors.push(`${name}: a styled stretch of words has no words.`)
+            else {
+              if (l.runs.map((r) => r.text).join("") !== l.text) errors.push(`${name}: the styled words do not match the box's words — undo the last change and try again.`)
+              for (const r of l.runs) {
+                if (r.size != null && !(typeof r.size === "number" && r.size >= 4 && r.size <= 400)) { errors.push(`${name}: a styled word's size is out of range.`); break }
+                if (r.color != null && !isDesignColor(r.color)) { errors.push(`${name}: a styled word's colour is not a brand colour or #rrggbb.`); break }
+                if (r.tracking != null && !(typeof r.tracking === "number" && r.tracking >= -200 && r.tracking <= 1000)) { errors.push(`${name}: a styled word's letter spacing is out of range.`); break }
+                if ((r.bold != null && typeof r.bold !== "boolean") || (r.italic != null && typeof r.italic !== "boolean")) { errors.push(`${name}: a styled word's bold or italic is not on or off.`); break }
+              }
+            }
+          }
+          // TEXT FIT (round Z) — advisory: the words still print, but past the bottom of the box a person drew.
+          if (!l.hidden && typeof l.text === "string" && l.text.trim() && l.fontSize >= 4 && l.fontSize <= 400 && l.w > 0 && l.h > 0 && (!l.runs || (Array.isArray(l.runs) && l.runs.every((r) => r && typeof r.text === "string")))) {
+            const fit = textFit(l)
+            if (!fit.fits) warnings.push(`${name}: the words run ${fit.over >= 10 ? Math.round(fit.over) : fit.over.toFixed(1)} ${size.unit} past the bottom of the box — make the box taller, shorten the words, or choose Fit text.`)
+          }
           break
         case "field":
           if (!isDesignFieldKey(l.field)) errors.push(`${name}: binds to a field the studio does not know.`)
           if (!(l.fontSize >= 4 && l.fontSize <= 400)) errors.push(`${name}: font size out of range.`)
           if (!isDesignColor(l.color)) errors.push(`${name}: colour is not a brand colour or #rrggbb.`)
+          textStyleErrors(l, name, errors)
           break
         case "shape":
           if (!(SHAPE_KINDS as readonly string[]).includes(l.shape)) errors.push(`${name}: unknown shape.`)
           if (l.fill != null && !isDesignColor(l.fill)) errors.push(`${name}: fill is not a brand colour or #rrggbb.`)
           if (l.stroke != null && !isDesignColor(l.stroke)) errors.push(`${name}: outline is not a brand colour or #rrggbb.`)
           if (l.shape === "icon" && !(DESIGN_ICONS as readonly string[]).includes(String(l.icon))) errors.push(`${name}: unknown icon.`)
+          if (l.gradient != null) gradientErrors(l.gradient, name, errors)
+          if (l.sides != null && !(Number.isInteger(l.sides) && l.sides >= 3 && l.sides <= 12)) errors.push(`${name}: a polygon has 3 to 12 sides.`)
+          if (l.points != null && !(Number.isInteger(l.points) && l.points >= 4 && l.points <= 24)) errors.push(`${name}: a star has 4 to 24 points.`)
+          if (l.inner != null && !(typeof l.inner === "number" && l.inner >= 0.1 && l.inner <= 0.95)) errors.push(`${name}: a star's inner depth runs from 10% to 95%.`)
+          if (l.dash != null && !["solid", "dashed", "dotted"].includes(l.dash)) errors.push(`${name}: the outline is solid, dashed or dotted.`)
+          if (l.strokeWidth != null && !(typeof l.strokeWidth === "number" && l.strokeWidth >= 0 && l.strokeWidth <= 200)) errors.push(`${name}: the outline width is out of range.`)
           break
         case "image":
           if (l.role === "logo") {
@@ -644,6 +1148,8 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
             if (!l.assetRef && l.src) errors.push(`${name}: a photo must come from your own media library (with its rights recorded) — a pasted link cannot be saved.`)
           } else errors.push(`${name}: an image is a photo or the logo.`)
           if (!["cover", "contain"].includes(l.fit)) errors.push(`${name}: fit is cover or contain.`)
+          if (l.mask != null && !(IMAGE_MASKS as readonly string[]).includes(l.mask)) errors.push(`${name}: the frame is a rectangle, rounded rectangle, circle, ellipse or arch.`)
+          if (l.maskRadius != null && !(typeof l.maskRadius === "number" && l.maskRadius >= 0 && Number.isFinite(l.maskRadius))) errors.push(`${name}: the frame's corner is out of range.`)
           break
         case "qr":
           if (l.destinationUrl != null && !/^https:\/\/[^\s]+$/.test(l.destinationUrl)) errors.push(`${name}: the QR destination must be an https link.`)
@@ -662,11 +1168,11 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
           // UNDER (owner, 2026-12-11): the fine print is never set on top of other words, a code or the logo — it would cover them
           // or blur into them. Art behind it (a band, a tint, a photo) is how a footer is drawn; words are not.
           for (const earlier of p.layers.slice(0, li)) {
-            if (earlier && !earlier.hidden && (earlier.kind === "text" || earlier.kind === "field" || earlier.kind === "qr" || (earlier.kind === "image" && earlier.role === "logo")) && overlaps(earlier, l)) errors.push(`${name}: the fine print sits on top of "${String(earlier.name ?? earlier.kind).slice(0, 40)}" — move one so neither covers the other.`)
+            if (earlier && !earlier.hidden && (earlier.kind === "text" || earlier.kind === "field" || earlier.kind === "qr" || (earlier.kind === "image" && earlier.role === "logo")) && overlaps(layerBounds(earlier), l)) errors.push(`${name}: the fine print sits on top of "${String(earlier.name ?? earlier.kind).slice(0, 40)}" — move one so neither covers the other.`)
           }
           // COVERED: any layer drawn AFTER the imprint that overlaps it would hide it.
           for (const later of p.layers.slice(li + 1)) {
-            if (later && !later.hidden && overlaps(later, l) && !(later.kind === "shape" && (later.fill == null || (later.opacity ?? 1) === 0) && !later.stroke)) errors.push(`${name}: "${String(later.name ?? later.kind).slice(0, 40)}" is drawn over the compliance imprint — move it, or send it behind.`)
+            if (later && !later.hidden && overlaps(layerBounds(later), l) && !paintsNothing(later)) errors.push(`${name}: "${String(later.name ?? later.kind).slice(0, 40)}" is drawn over the compliance imprint — move it, or send it behind.`)
           }
           break
         }
@@ -714,7 +1220,7 @@ export function sellerQrProblems(doc: DesignDocument): string[] {
     if (!(side >= minSide)) { out.push(`${where}: the QR code is ${size.print ? `${(Math.max(0, side) / 72).toFixed(2)} in` : `${Math.round(Math.max(0, side))} px`} across — under the ${size.print ? `${QR_PLACEMENT_MINIMUMS.printMinSideIn} in` : `${Math.round(minSide)} px`} a phone can read. Make it larger.`); continue }
     const box = { x: l.x, y: l.y, w: side, h: side }
     if (box.x < inset - 0.5 || box.y < inset - 0.5 || box.x + box.w > size.width - inset + 0.5 || box.y + box.h > size.height - inset + 0.5) { out.push(`${where}: the QR code runs off the page — move it fully inside the page's safe edge.`); continue }
-    const over = p.layers.slice(li + 1).find((o) => o && !o.hidden && overlaps(o, box) && !(o.kind === "shape" && (o.fill == null || (o.opacity ?? 1) === 0) && !o.stroke))
+    const over = p.layers.slice(li + 1).find((o) => o && !o.hidden && overlaps(layerBounds(o), box) && !paintsNothing(o))
     if (over) out.push(`${where}: "${String(over.name ?? over.kind).slice(0, 40)}" is drawn over the QR code — move it, or send it behind, so the code can be scanned.`)
   }
   return out
@@ -754,34 +1260,80 @@ export function reorderLayer(doc: DesignDocument, pageIndex: number, id: string,
     }),
   }
 }
-/** Remove a layer — never the imprint (the button is not offered for it, and this refuses it too). */
-export function removeLayer(doc: DesignDocument, pageIndex: number, id: string): DesignDocument {
-  return { ...doc, pages: doc.pages.map((p, i) => (i !== pageIndex ? p : { ...p, layers: p.layers.filter((l) => l.id !== id || l.kind === "imprint") })) }
+/** Remove a layer — never the imprint (the button is not offered for it, and this refuses it too). Round Z (lane ZS): it takes the
+ *  whole multi-selection as well as one id, and keeps the page's groups whole — a group left with fewer than two members
+ *  dissolves. It is the ONE delete op: the round's multi-layer delete was folded onto it rather than written beside it. */
+export function removeLayer(doc: DesignDocument, pageIndex: number, id: string | readonly string[]): DesignDocument {
+  const set = new Set<string>(typeof id === "string" ? [id] : id)
+  return withPage(doc, pageIndex, (p) => normalizeGroups({ ...p, layers: p.layers.filter((l) => !set.has(l.id) || l.kind === "imprint") }))
 }
-/** Snap a moving box to the page edges and centre, the safe area, and the other layers' edges/centres (within `tol`). */
-export function snapBox(box: { x: number; y: number; w: number; h: number }, others: Array<{ x: number; y: number; w: number; h: number }>, size: DesignSize, tol = 6): { x: number; y: number; guides: Array<{ axis: "x" | "y"; at: number }> } {
-  const xs = [0, size.safe, size.width / 2, size.width - size.safe, size.width, ...others.flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w])]
-  const ys = [0, size.safe, size.height / 2, size.height - size.safe, size.height, ...others.flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])]
-  const pick = (pos: number, len: number, targets: number[]) => {
-    let best: { d: number; v: number; at: number } | null = null
+/** A guide the editor draws while snapping: the line (`axis` x = vertical at x=`at`), how far it runs (`from`..`to` on the other
+ *  axis — page-long for the page, its margins and centre; layer-to-layer otherwise) and what it snapped to. */
+export interface SnapGuide { axis: "x" | "y"; at: number; from?: number; to?: number; kind?: "page" | "margin" | "center" | "layer" }
+/** An EQUAL-SPACING hint: a gap of `size` from `from` to `to` along `axis`, drawn at `at` on the other axis. */
+export interface SpacingHint { axis: "x" | "y"; from: number; to: number; at: number; size: number }
+/** Snap a moving box to the page edges and centre, the safe area, and the other layers' edges/centres (within `tol`). Round Z
+ *  (lane ZS): each guide also says how far to draw it and what it met, and the box snaps to EQUAL SPACING — centred between its
+ *  neighbours on a row or column, or repeating a gap already on the page — reported as `gaps` the editor labels. The snap to edges
+ *  and centres is exactly what it was (same targets, same order, same tie rule). */
+export function snapBox(box: { x: number; y: number; w: number; h: number }, others: Array<{ x: number; y: number; w: number; h: number }>, size: DesignSize, tol = 6): { x: number; y: number; guides: SnapGuide[]; gaps: SpacingHint[] } {
+  type T = { v: number; kind: NonNullable<SnapGuide["kind"]>; span?: [number, number] }
+  const xs: T[] = [{ v: 0, kind: "page" }, { v: size.safe, kind: "margin" }, { v: size.width / 2, kind: "center" }, { v: size.width - size.safe, kind: "margin" }, { v: size.width, kind: "page" }, ...others.flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w].map((v): T => ({ v, kind: "layer", span: [o.y, o.y + o.h] })))]
+  const ys: T[] = [{ v: 0, kind: "page" }, { v: size.safe, kind: "margin" }, { v: size.height / 2, kind: "center" }, { v: size.height - size.safe, kind: "margin" }, { v: size.height, kind: "page" }, ...others.flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h].map((v): T => ({ v, kind: "layer", span: [o.x, o.x + o.w] })))]
+  const pick = (pos: number, len: number, targets: T[]) => {
+    let best: { d: number; v: number; at: number; t: T } | null = null
     for (const t of targets) for (const [off] of [[0], [len / 2], [len]] as Array<[number]>) {
-      const dd = Math.abs(pos + off - t)
-      if (dd <= tol && (!best || dd < best.d)) best = { d: dd, v: t - off, at: t }
+      const dd = Math.abs(pos + off - t.v)
+      if (dd <= tol && (!best || dd < best.d)) best = { d: dd, v: t.v - off, at: t.v, t }
     }
     return best
   }
+  // EQUAL SPACING on one axis: the neighbours that share the box's row (x) or column (y)
+  const spacing = (axis: "x" | "y") => {
+    const P = axis === "x" ? "x" : "y", L = axis === "x" ? "w" : "h", Q = axis === "x" ? "y" : "x", M = axis === "x" ? "h" : "w"
+    const row = others.filter((o) => o[Q] < box[Q] + box[M] && box[Q] < o[Q] + o[M])
+    const before = row.filter((o) => o[P] + o[L] <= box[P] + tol).sort((a, b) => b[P] + b[L] - (a[P] + a[L]))[0]
+    const after = row.filter((o) => o[P] >= box[P] + box[L] - tol).sort((a, b) => a[P] - b[P])[0]
+    const cands: Array<{ v: number; d: number; gaps: SpacingHint[] }> = []
+    const band = (a: typeof box, b: typeof box) => (Math.max(a[Q], b[Q]) + Math.min(a[Q] + a[M], b[Q] + b[M])) / 2
+    if (before && after) {
+      const v = (before[P] + before[L] + after[P] - box[L]) / 2
+      const g = v - (before[P] + before[L])
+      if (g > 0) cands.push({ v, d: Math.abs(v - box[P]), gaps: [{ axis, from: before[P] + before[L], to: v, at: band(before, box), size: g }, { axis, from: v + box[L], to: after[P], at: band(after, box), size: g }] })
+    }
+    // a gap already on the page between two neighbours in this row, repeated beside the box
+    const sorted = [...row].sort((a, b) => a[P] - b[P])
+    for (let i = 0; i + 1 < sorted.length; i++) {
+      const a = sorted[i], b = sorted[i + 1], g = b[P] - (a[P] + a[L])
+      if (!(g > 0)) continue
+      if (before && before !== a && before !== b) { const v = before[P] + before[L] + g; cands.push({ v, d: Math.abs(v - box[P]), gaps: [{ axis, from: a[P] + a[L], to: b[P], at: band(a, b), size: g }, { axis, from: before[P] + before[L], to: v, at: band(before, box), size: g }] }) }
+      if (after && after !== a && after !== b) { const v = after[P] - g - box[L]; cands.push({ v, d: Math.abs(v - box[P]), gaps: [{ axis, from: a[P] + a[L], to: b[P], at: band(a, b), size: g }, { axis, from: v + box[L], to: after[P], at: band(after, box), size: g }] }) }
+    }
+    return cands.filter((c) => c.d <= tol).sort((a, b) => a.d - b.d)[0] ?? null
+  }
   const bx = pick(box.x, box.w, xs), by = pick(box.y, box.h, ys)
-  return { x: bx ? bx.v : box.x, y: by ? by.v : box.y, guides: [...(bx ? [{ axis: "x" as const, at: bx.at }] : []), ...(by ? [{ axis: "y" as const, at: by.at }] : [])] }
+  const sx = spacing("x"), sy = spacing("y")
+  const useSx = !!sx && (!bx || sx.d < bx.d), useSy = !!sy && (!by || sy.d < by.d)
+  const x = useSx ? sx!.v : bx ? bx.v : box.x
+  const y = useSy ? sy!.v : by ? by.v : box.y
+  const guides: SnapGuide[] = []
+  if (bx && !useSx) guides.push({ axis: "x", at: bx.at, kind: bx.t.kind, from: bx.t.span ? Math.min(bx.t.span[0], y) : 0, to: bx.t.span ? Math.max(bx.t.span[1], y + box.h) : size.height })
+  if (by && !useSy) guides.push({ axis: "y", at: by.at, kind: by.t.kind, from: by.t.span ? Math.min(by.t.span[0], x) : 0, to: by.t.span ? Math.max(by.t.span[1], x + box.w) : size.width })
+  return { x, y, guides, gaps: [...(useSx ? sx!.gaps : []), ...(useSy ? sy!.gaps : [])] }
 }
-/** Align a layer to the page (left/centre/right/top/middle/bottom), inside the safe area for the edges. */
-export function alignToPage(l: DesignLayer, size: DesignSize, how: "left" | "center" | "right" | "top" | "middle" | "bottom"): DesignLayer {
+/** Align a layer to the page (left/centre/right/top/middle/bottom), inside the safe area for the edges. Round Z (lane ZS): it
+ *  aligns the box the layer actually COVERS, so a turned layer's corners land on the safe line rather than its unturned frame (an
+ *  upright layer moves exactly as before — its covering box is its own box, and the offset added is 0). It is the ONE page-align
+ *  rule: `alignLayers` below calls it for a lone group, the editor for a lone layer. */
+export function alignToPage<L extends Box & { rotation?: number }>(l: L, size: DesignSize, how: AlignHow): L {
+  const b = layerBounds(l)
   switch (how) {
-    case "left": return { ...l, x: size.safe }
-    case "center": return { ...l, x: (size.width - l.w) / 2 }
-    case "right": return { ...l, x: size.width - size.safe - l.w }
-    case "top": return { ...l, y: size.safe }
-    case "middle": return { ...l, y: (size.height - l.h) / 2 }
-    case "bottom": return { ...l, y: size.height - size.safe - l.h }
+    case "left": return { ...l, x: size.safe + (l.x - b.x) }
+    case "center": return { ...l, x: (size.width - b.w) / 2 + (l.x - b.x) }
+    case "right": return { ...l, x: size.width - size.safe - b.w + (l.x - b.x) }
+    case "top": return { ...l, y: size.safe + (l.y - b.y) }
+    case "middle": return { ...l, y: (size.height - b.h) / 2 + (l.y - b.y) }
+    case "bottom": return { ...l, y: size.height - size.safe - b.h + (l.y - b.y) }
   }
 }
 /** "Apply my brand kit": every literal colour becomes its brand token by role (fills → primary, accents → accent, text → ink
@@ -792,13 +1344,449 @@ export function applyBrandKit(doc: DesignDocument): DesignDocument {
     ...doc, pages: doc.pages.map((p) => ({
       ...p, background: tok(p.background, "white") ?? "white",
       layers: p.layers.map((l): DesignLayer => {
-        if (l.kind === "shape") return { ...l, fill: tok(l.fill, l.shape === "rule" || l.shape === "icon" ? "brand:accent" : "brand:primary"), stroke: tok(l.stroke ?? null, "brand:accent") }
-        if (l.kind === "text" || l.kind === "field") return { ...l, color: tok(l.color, "ink") ?? "ink" }
+        if (l.kind === "shape") {
+          const s: ShapeLayer = { ...l, fill: tok(l.fill, l.shape === "rule" || l.shape === "icon" || l.shape === "line" ? "brand:accent" : "brand:primary"), stroke: tok(l.stroke ?? null, "brand:accent") }
+          // round Z: a gradient's stops become the brand's — primary into secondary, the last stop accent
+          if (l.gradient && Array.isArray(l.gradient.stops)) {
+            const n = l.gradient.stops.length
+            s.gradient = { ...l.gradient, stops: l.gradient.stops.map((st, i) => ({ ...st, color: tok(st.color, i === 0 ? "brand:primary" : i === n - 1 ? "brand:accent" : "brand:secondary") ?? "brand:primary" })) }
+          }
+          return s
+        }
+        if (l.kind === "text") return { ...l, color: tok(l.color, "ink") ?? "ink", ...(l.runs ? { runs: l.runs.map((r) => (r.color != null ? { ...r, color: tok(r.color, "brand:primary") ?? "brand:primary" } : r)) } : {}) }
+        if (l.kind === "field") return { ...l, color: tok(l.color, "ink") ?? "ink" }
         if (l.kind === "imprint") return { ...l, color: tok(l.color, "ink") ?? "ink" }
         return l
       }),
     })),
   }
+}
+
+// ─── Round Z (lane ZS): the professional editor's operations — PURE, client-safe, each one a whole new document ──────────────
+//
+// The editor never edits a document in place: every gesture is one of these, its result is one undo step (drags coalesce), and the
+// SAME functions are what scripts/wave159-zs-guard.ts drives — the guard proves the editor's arithmetic, not a copy of it.
+
+type Page = DesignPage
+const pageAt = (doc: DesignDocument, pi: number): Page | null => doc.pages[pi] ?? null
+const withPage = (doc: DesignDocument, pi: number, f: (p: Page) => Page): DesignDocument => ({ ...doc, pages: doc.pages.map((p, i) => (i === pi ? f(p) : p)) })
+/** PURE — the ids of a layer's group (every member, in z-order), or just the layer when it is in none. */
+function groupMembers(page: Page, id: string): string[] {
+  const l = page.layers.find((x) => x.id === id)
+  if (!l?.groupId) return l ? [id] : []
+  return page.layers.filter((x) => x.groupId === l.groupId).map((x) => x.id)
+}
+/** PURE — expand a selection so a grouped layer brings its whole group (a group selects, moves, resizes and rotates as one). */
+export function expandToGroups(page: Page, ids: string[]): string[] {
+  const out = new Set<string>()
+  for (const id of ids) for (const m of groupMembers(page, id)) out.add(m)
+  return page.layers.filter((l) => out.has(l.id)).map((l) => l.id)
+}
+/** PURE — tidy a page's groups: a group is its members' contiguous run in z-order; a member cut off from its run leaves the group,
+ *  a group left with fewer than two members dissolves, and every listed group has members. */
+function normalizeGroups(page: Page): Page {
+  let layers = page.layers
+  const groups = page.groups ?? []
+  for (const g of groups) {
+    const at = layers.map((l, i) => (l.groupId === g.id ? i : -1)).filter((i) => i >= 0)
+    if (!at.length) continue
+    // the largest contiguous run keeps the group
+    let best: number[] = [], cur: number[] = []
+    for (const i of at) { if (cur.length && i !== cur[cur.length - 1] + 1) { if (cur.length > best.length) best = cur; cur = [] } cur.push(i) }
+    if (cur.length > best.length) best = cur
+    const keep = new Set(best.length >= 2 ? best : [])
+    layers = layers.map((l, i) => (l.groupId === g.id && !keep.has(i) ? stripGroup(l) : l))
+  }
+  const live = new Set(layers.map((l) => l.groupId).filter(Boolean) as string[])
+  layers = layers.map((l) => (l.groupId && !groups.some((g) => g.id === l.groupId) ? stripGroup(l) : l))
+  const nextGroups = groups.filter((g) => live.has(g.id))
+  const out: Page = { ...page, layers }
+  if (nextGroups.length) out.groups = nextGroups
+  else delete out.groups
+  return out
+}
+function stripGroup<T extends DesignLayer>(l: T): T { const { groupId: _g, ...rest } = l; void _g; return rest as T }
+/** PURE — GROUP layers (two or more; never the compliance imprint). The members become one contiguous run at the topmost member's
+ *  place, keeping their order, and leave any group they were in. Returns the new group's id, or a refusal in plain words. */
+export function groupLayers(doc: DesignDocument, pi: number, ids: string[], name?: string): { ok: true; doc: DesignDocument; groupId: string } | { ok: false; error: string } {
+  const p = pageAt(doc, pi)
+  if (!p) return { ok: false, error: "That page is not in the design." }
+  const set = new Set(ids)
+  const members = p.layers.filter((l) => set.has(l.id))
+  if (members.some((l) => l.kind === "imprint")) return { ok: false, error: "The compliance imprint stays on its own — it cannot join a group." }
+  if (members.length < 2) return { ok: false, error: "Select two or more layers to group." }
+  const used = new Set([...(p.groups ?? []).map((g) => g.id), ...p.layers.map((l) => l.id)])
+  let n = (p.groups ?? []).length + 1, gid = `grp${n}`
+  while (used.has(gid)) gid = `grp${++n}`
+  const top = Math.max(...p.layers.map((l, i) => (set.has(l.id) ? i : -1)))
+  const rest = p.layers.filter((l) => !set.has(l.id))
+  const insertAt = rest.findIndex((l) => p.layers.indexOf(l) > top)
+  const grouped = members.map((l) => ({ ...l, groupId: gid }))
+  const layers = insertAt < 0 ? [...rest, ...grouped] : [...rest.slice(0, insertAt), ...grouped, ...rest.slice(insertAt)]
+  const label = String(name ?? "").trim().slice(0, 60) || `Group ${n}`
+  const next = normalizeGroups({ ...p, layers, groups: [...(p.groups ?? []), { id: gid, name: label }] })
+  return { ok: true, doc: withPage(doc, pi, () => next), groupId: gid }
+}
+/** PURE — UNGROUP: the members stay exactly where they are and become separate layers again. */
+export function ungroupLayers(doc: DesignDocument, pi: number, groupId: string): DesignDocument {
+  return withPage(doc, pi, (p) => normalizeGroups({ ...p, layers: p.layers.map((l) => (l.groupId === groupId ? stripGroup(l) : l)), groups: (p.groups ?? []).filter((g) => g.id !== groupId) }))
+}
+/** PURE — rename a layer or a group (the layer tree's double-click). */
+export function renameLayer(doc: DesignDocument, pi: number, id: string, name: string): DesignDocument {
+  const nm = String(name ?? "").trim().slice(0, 60)
+  if (!nm) return doc
+  return withPage(doc, pi, (p) => (p.groups?.some((g) => g.id === id) ? { ...p, groups: p.groups.map((g) => (g.id === id ? { ...g, name: nm } : g)) } : { ...p, layers: p.layers.map((l) => (l.id === id ? { ...l, name: nm } : l)) }))
+}
+/** PURE — DRAG-REORDER in the layer tree: move layers (a group moves as its block) so the block's bottom lands at `toIndex` of the
+ *  page's remaining layers (0 = the very back). A member dragged out of its group's run leaves the group. */
+export function moveLayersTo(doc: DesignDocument, pi: number, ids: string[], toIndex: number): DesignDocument {
+  return withPage(doc, pi, (p) => {
+    const set = new Set(ids)
+    const moving = p.layers.filter((l) => set.has(l.id))
+    if (!moving.length) return p
+    const rest = p.layers.filter((l) => !set.has(l.id))
+    const at = Math.max(0, Math.min(rest.length, Math.round(toIndex)))
+    return normalizeGroups({ ...p, layers: [...rest.slice(0, at), ...moving, ...rest.slice(at)] })
+  })
+}
+/** PURE — MOVE layers by (dx, dy). */
+export function moveLayers(doc: DesignDocument, pi: number, ids: string[], dx: number, dy: number): DesignDocument {
+  if (!dx && !dy) return doc
+  const set = new Set(ids)
+  return withPage(doc, pi, (p) => ({ ...p, layers: p.layers.map((l) => (set.has(l.id) ? { ...l, x: l.x + dx, y: l.y + dy } : l)) }))
+}
+/** PURE — NUDGE: the arrow keys move the selection 1 unit (Shift: 10). */
+export function nudgeLayers(doc: DesignDocument, pi: number, ids: string[], key: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown", shift: boolean): DesignDocument {
+  const d = shift ? 10 : 1
+  return moveLayers(doc, pi, ids, key === "ArrowLeft" ? -d : key === "ArrowRight" ? d : 0, key === "ArrowUp" ? -d : key === "ArrowDown" ? d : 0)
+}
+/**
+ * PURE — RESIZE A SELECTION OR A GROUP AS ONE: every member is mapped from the selection's old box to its new one (its centre and
+ * its size scale with the box). `scaleText` scales type and outlines with it (a group, and a single box resized from a corner with
+ * Shift); otherwise a text box reflows. A member turned a quarter turn scales with the axes swapped; one at another angle scales
+ * uniformly (the box it covers grows exactly as the selection does).
+ */
+export function transformLayers(doc: DesignDocument, pi: number, ids: string[], from: Box, to: Box, opts: { scaleText?: boolean } = {}): DesignDocument {
+  if (!(from.w > 0) || !(from.h > 0)) return doc
+  const sx = to.w / from.w, sy = to.h / from.h, su = Math.sqrt(Math.abs(sx * sy))
+  const set = new Set(ids)
+  return withPage(doc, pi, (p) => ({
+    ...p, layers: p.layers.map((l): DesignLayer => {
+      if (!set.has(l.id)) return l
+      const r = Math.abs(normAngle(l.rotation ?? 0))
+      const [kx, ky] = r < 0.01 || Math.abs(r - 180) < 0.01 ? [sx, sy] : Math.abs(r - 90) < 0.01 ? [sy, sx] : [su, su]
+      const cx = to.x + (l.x + l.w / 2 - from.x) * sx, cy = to.y + (l.y + l.h / 2 - from.y) * sy
+      const w = Math.max(1, l.w * kx), h = Math.max(1, l.h * ky)
+      let next: DesignLayer = { ...l, x: cx - w / 2, y: cy - h / 2, w, h }
+      if (l.kind === "qr") { const s = Math.min(w, h); next = { ...next, w: s, h: s, x: cx - s / 2, y: cy - s / 2 } }
+      if (opts.scaleText) {
+        const f = Math.min(kx, ky) > 0 ? Math.sqrt(kx * ky) : 1
+        if (next.kind === "text") next = { ...next, fontSize: Math.max(4, Math.min(400, Math.round(next.fontSize * f * 10) / 10)), runs: next.runs?.map((rn) => (typeof rn.size === "number" ? { ...rn, size: Math.max(4, Math.min(400, Math.round(rn.size * f * 10) / 10)) } : rn)) }
+        else if (next.kind === "field") next = { ...next, fontSize: Math.max(4, Math.min(400, Math.round(next.fontSize * f * 10) / 10)) }
+        else if (next.kind === "shape" && next.strokeWidth != null) next = { ...next, strokeWidth: Math.round(next.strokeWidth * f * 100) / 100 }
+      }
+      return next
+    }),
+  }))
+}
+/** PURE — ROTATE layers by `delta` degrees about `pivot` (a group turns about its own centre). A QR code and the imprint travel with
+ *  the turn but stay upright. */
+export function rotateLayers(doc: DesignDocument, pi: number, ids: string[], delta: number, pivot: { x: number; y: number }): DesignDocument {
+  if (!delta) return doc
+  const set = new Set(ids)
+  const t = (delta * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t)
+  return withPage(doc, pi, (p) => ({
+    ...p, layers: p.layers.map((l): DesignLayer => {
+      if (!set.has(l.id)) return l
+      const cx = l.x + l.w / 2 - pivot.x, cy = l.y + l.h / 2 - pivot.y
+      const nx = pivot.x + cx * c - cy * s, ny = pivot.y + cx * s + cy * c
+      const moved = { ...l, x: nx - l.w / 2, y: ny - l.h / 2 }
+      if (l.kind === "qr" || l.kind === "imprint") return moved
+      const r = normAngle((l.rotation ?? 0) + delta)
+      if (r) return { ...moved, rotation: r }
+      const { rotation: _r, ...rest } = moved
+      void _r
+      return rest as DesignLayer
+    }),
+  }))
+}
+/** PURE — set one layer's rotation outright (the inspector's angle field), never a QR code's or the imprint's. */
+export function setRotation(doc: DesignDocument, pi: number, id: string, deg: number): DesignDocument {
+  return mapLayer(doc, pi, id, (l) => {
+    if (l.kind === "qr" || l.kind === "imprint") return l
+    const r = normAngle(deg)
+    if (r) return { ...l, rotation: r }
+    const { rotation: _r, ...rest } = l
+    void _r
+    return rest as DesignLayer
+  })
+}
+export type AlignHow = "left" | "center" | "right" | "top" | "middle" | "bottom"
+/** PURE — ALIGN: two or more layers align to the selection's own edges or centre (each by the box it actually covers); a single
+ *  layer aligns to the page's safe area. A group aligns as one block. */
+export function alignLayers(doc: DesignDocument, pi: number, ids: string[], how: AlignHow): DesignDocument {
+  const p = pageAt(doc, pi)
+  if (!p) return doc
+  const size = DESIGN_SIZES[doc.size] as DesignSize
+  const units = selectionUnits(p, ids)
+  if (!units.length) return doc
+  if (units.length === 1) {
+    // a lone layer or group goes to the page by the ONE page-align rule, moved as a block by the box it covers
+    const b = boundsOf(units[0].layers)!
+    const to = alignToPage(b, size, how)
+    return moveLayers(doc, pi, units[0].layers.map((l) => l.id), to.x - b.x, to.y - b.y)
+  }
+  const target: Box = boundsOf(units.flatMap((u) => u.layers))!
+  let out = doc
+  for (const u of units) {
+    const b = boundsOf(u.layers)!
+    const dx = how === "left" ? target.x - b.x : how === "center" ? target.x + target.w / 2 - (b.x + b.w / 2) : how === "right" ? target.x + target.w - (b.x + b.w) : 0
+    const dy = how === "top" ? target.y - b.y : how === "middle" ? target.y + target.h / 2 - (b.y + b.h / 2) : how === "bottom" ? target.y + target.h - (b.y + b.h) : 0
+    out = moveLayers(out, pi, u.layers.map((l) => l.id), dx, dy)
+  }
+  return out
+}
+/** PURE — DISTRIBUTE three or more layers (or groups) so the gaps between them are equal, the first and last staying put. */
+export function distributeLayers(doc: DesignDocument, pi: number, ids: string[], axis: "x" | "y"): DesignDocument {
+  const p = pageAt(doc, pi)
+  if (!p) return doc
+  const units = selectionUnits(p, ids).map((u) => ({ ...u, b: boundsOf(u.layers)! }))
+  if (units.length < 3) return doc
+  const P = axis === "x" ? "x" : "y", L = axis === "x" ? "w" : "h"
+  units.sort((a, b) => a.b[P] - b.b[P])
+  const first = units[0].b, last = units[units.length - 1].b
+  const total = units.reduce((s, u) => s + u.b[L], 0)
+  const gap = (last[P] + last[L] - first[P] - total) / (units.length - 1)
+  let at = first[P] + first[L] + gap
+  let out = doc
+  for (const u of units.slice(1, -1)) {
+    const d = at - u.b[P]
+    out = moveLayers(out, pi, u.layers.map((l) => l.id), axis === "x" ? d : 0, axis === "y" ? d : 0)
+    at += u.b[L] + gap
+  }
+  return out
+}
+/** The selection as units: each group once (all its members), each loose layer on its own. */
+function selectionUnits(p: Page, ids: string[]): Array<{ key: string; layers: DesignLayer[] }> {
+  const set = new Set(expandToGroups(p, ids))
+  const units = new Map<string, DesignLayer[]>()
+  for (const l of p.layers) if (set.has(l.id)) { const key = l.groupId ? `g:${l.groupId}` : `l:${l.id}`; units.set(key, [...(units.get(key) ?? []), l]) }
+  return [...units.entries()].map(([key, layers]) => ({ key, layers }))
+}
+/** PURE — DUPLICATE layers (never the imprint), offset so the copy is visible; a duplicated QR code is a new slot to place again
+ *  (each code is minted for its own layer). A wholly duplicated group comes back as a new group. Returns the copies' ids. */
+export function duplicateLayers(doc: DesignDocument, pi: number, ids: string[], offset = 12): { doc: DesignDocument; ids: string[] } {
+  const p = pageAt(doc, pi)
+  if (!p) return { doc, ids: [] }
+  const set = new Set(ids)
+  const taken = new Set(doc.pages.flatMap((pg) => pg.layers.map((l) => l.id)))
+  const fresh = (base: string) => { let n = 2, id = `${base.slice(0, 34)}c`; while (taken.has(id)) id = `${base.slice(0, 34)}c${n++}`; taken.add(id); return id }
+  const groupsCopied = new Map<string, string>()
+  const newGroups: Array<{ id: string; name: string }> = []
+  for (const g of p.groups ?? []) {
+    const members = p.layers.filter((l) => l.groupId === g.id)
+    if (members.length && members.every((l) => set.has(l.id))) {
+      let gid = `${g.id.slice(0, 34)}c`, n = 2
+      while ((p.groups ?? []).some((x) => x.id === gid) || newGroups.some((x) => x.id === gid) || taken.has(gid)) gid = `${g.id.slice(0, 34)}c${n++}`
+      groupsCopied.set(g.id, gid)
+      newGroups.push({ id: gid, name: `${g.name} copy`.slice(0, 60) })
+    }
+  }
+  const copies: DesignLayer[] = []
+  for (const l of p.layers) {
+    if (!set.has(l.id) || l.kind === "imprint") continue
+    let c: DesignLayer = { ...l, id: fresh(l.id), name: `${l.name} copy`.slice(0, 60), x: l.x + offset, y: l.y + offset }
+    if (c.kind === "qr") c = { ...c, destinationUrl: null, scanUrl: null, qrCodeId: null, slug: null }
+    c = c.groupId && groupsCopied.has(c.groupId) ? { ...c, groupId: groupsCopied.get(c.groupId)! } : stripGroup(c)
+    copies.push(c)
+  }
+  if (!copies.length) return { doc, ids: [] }
+  const top = Math.max(...p.layers.map((l, i) => (set.has(l.id) ? i : -1)))
+  const layers = [...p.layers.slice(0, top + 1), ...copies, ...p.layers.slice(top + 1)]
+  const next = normalizeGroups({ ...p, layers, groups: [...(p.groups ?? []), ...newGroups] })
+  return { doc: withPage(doc, pi, () => next), ids: copies.map((c) => c.id) }
+}
+/** PURE — show / hide and lock / unlock (the layer tree's eye and padlock). The imprint can be neither hidden nor unlocked. */
+export function toggleLayerFlag(doc: DesignDocument, pi: number, id: string, flag: "hidden" | "locked"): DesignDocument {
+  return mapLayer(doc, pi, id, (l) => {
+    if (l.kind === "imprint") return l
+    const on = !l[flag]
+    if (on) return { ...l, [flag]: true }
+    const { [flag]: _f, ...rest } = l
+    void _f
+    return rest as DesignLayer
+  })
+}
+
+// ─── History: undo / redo with coalesced gestures ────────────────────────────────────────────────────────────────────────────
+
+/** The editor's history: whole documents (every op above returns a new one), newest last. A gesture (one drag, one burst of typing
+ *  in one box) is ONE undo step: pushes that carry the same key inside the window coalesce into the first. */
+export interface DesignHistory<T = DesignDocument> { past: T[]; future: T[]; key: string | null; at: number }
+export const HISTORY_MAX = 100
+export const HISTORY_COALESCE_MS = 900
+export function historyInit<T = DesignDocument>(): DesignHistory<T> { return { past: [], future: [], key: null, at: 0 } }
+/** PURE — record `before` (the document as it was before a change) as an undo step, unless the change continues the same gesture
+ *  (same non-null key within `windowMs` of the last push — pass Infinity for a pointer gesture, which is one step however long). */
+export function historyPush<T>(h: DesignHistory<T>, before: T, key: string | null, now: number, windowMs = HISTORY_COALESCE_MS): DesignHistory<T> {
+  if (key !== null && key === h.key && now - h.at <= windowMs) return { ...h, at: now }
+  return { past: [...h.past, before].slice(-HISTORY_MAX), future: [], key, at: now }
+}
+export function historyUndo<T>(h: DesignHistory<T>, current: T): { h: DesignHistory<T>; doc: T } | null {
+  if (!h.past.length) return null
+  const doc = h.past[h.past.length - 1]
+  return { h: { past: h.past.slice(0, -1), future: [...h.future, current], key: null, at: 0 }, doc }
+}
+export function historyRedo<T>(h: DesignHistory<T>, current: T): { h: DesignHistory<T>; doc: T } | null {
+  if (!h.future.length) return null
+  const doc = h.future[h.future.length - 1]
+  return { h: { past: [...h.past, current].slice(-HISTORY_MAX), future: h.future.slice(0, -1), key: null, at: 0 }, doc }
+}
+
+// ─── Merge and compare: two tabs, one design ─────────────────────────────────────────────────────────────────────────────────
+
+/** Canonical JSON (keys sorted) — two documents are equal when their canonical text is. */
+function canon(v: unknown): string {
+  if (v === undefined) return "undefined"
+  if (v === null || typeof v !== "object") return JSON.stringify(v)
+  if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`
+  return `{${Object.keys(v as Record<string, unknown>).filter((kk) => (v as Record<string, unknown>)[kk] !== undefined).sort().map((kk) => `${JSON.stringify(kk)}:${canon((v as Record<string, unknown>)[kk])}`).join(",")}}`
+}
+const same = (a: unknown, b: unknown) => canon(a) === canon(b)
+/** One thing both tabs changed differently. `key` names it for a choice; `label` says it in plain words. */
+export interface MergeConflict { key: string; label: string; mine: unknown; theirs: unknown }
+type Choose = (c: MergeConflict) => "mine" | "theirs"
+/** Three-way pick of one value. */
+function pick3<T>(base: T, mine: T, theirs: T, conflict: () => MergeConflict, out: MergeConflict[], choose: Choose): T {
+  if (same(mine, base)) return theirs
+  if (same(theirs, base) || same(mine, theirs)) return mine
+  const c = conflict()
+  out.push(c)
+  return choose(c) === "mine" ? mine : theirs
+}
+/** Three-way merge of an id-keyed list (pages, layers, groups): changes on each side survive; a thing deleted on one side and
+ *  changed on the other is a conflict; the order is theirs unless only mine re-ordered. `mergeItem` merges one thing kept by both. */
+function mergeList<T extends { id: string }>(base: T[], mine: T[], theirs: T[], what: (id: string, side: T) => string, mergeItem: (b: T, m: T, t: T) => T, out: MergeConflict[], choose: Choose, keyPrefix: string): T[] {
+  const byId = (xs: T[]) => new Map(xs.map((x) => [x.id, x]))
+  const B = byId(base), M = byId(mine), Tm = byId(theirs)
+  const kept = new Map<string, T>()
+  for (const [id, b] of B) {
+    const m = M.get(id), t = Tm.get(id)
+    if (m && t) { kept.set(id, mergeItem(b, m, t)); continue }
+    if (!m && !t) continue
+    const survivor = (m ?? t)!
+    const changed = !same(survivor, b)
+    if (!changed) continue // deleted on one side, untouched on the other: deleted
+    const c: MergeConflict = { key: `${keyPrefix}${id}:exists`, label: `${what(id, survivor)}: ${m ? "you changed it; the other tab deleted it" : "you deleted it; the other tab changed it"}`, mine: m ? "kept" : "deleted", theirs: t ? "kept" : "deleted" }
+    out.push(c)
+    const keep = choose(c) === "mine" ? !!m : !!t
+    if (keep) kept.set(id, survivor)
+  }
+  for (const [id, m] of M) if (!B.has(id)) kept.set(id, m)
+  for (const [id, t] of Tm) if (!B.has(id) && !kept.has(id)) kept.set(id, t)
+  // order: theirs, unless only mine re-ordered the things all three share
+  const shared = (xs: T[]) => xs.filter((x) => B.has(x.id) && M.has(x.id) && Tm.has(x.id)).map((x) => x.id).join("|")
+  const mineReordered = shared(mine) !== shared(base), theirsReordered = shared(theirs) !== shared(base)
+  const primary = mineReordered && !theirsReordered ? mine : theirs, secondary = primary === mine ? theirs : mine
+  const order: string[] = primary.map((x) => x.id).filter((id) => kept.has(id))
+  for (const x of secondary) {
+    if (!kept.has(x.id) || order.includes(x.id)) continue
+    const i = secondary.indexOf(x)
+    const prev = secondary.slice(0, i).reverse().find((y) => order.includes(y.id))
+    order.splice(prev ? order.indexOf(prev.id) + 1 : 0, 0, x.id)
+  }
+  for (const id of kept.keys()) if (!order.includes(id)) order.push(id)
+  return order.map((id) => kept.get(id)!)
+}
+/**
+ * PURE — MERGE what two tabs saved from the same revision: `base` (what both started from), `mine` (this tab's edit, refused as a
+ * conflict) and `theirs` (what the other tab saved). Every change only one side made survives; a property both sides set
+ * differently is a CONFLICT the person chooses (default theirs — what is already saved is never silently reverted). A text box's
+ * words and their styles merge as one value. The result still has to pass the save like any other edit.
+ */
+export function mergeDesignDocuments(base: DesignDocument, mine: DesignDocument, theirs: DesignDocument, choose: Choose = () => "theirs"): { doc: DesignDocument; conflicts: MergeConflict[]; clean: boolean } {
+  const out: MergeConflict[] = []
+  const top = <K extends keyof DesignDocument>(key: K, label: string) => pick3(base[key], mine[key], theirs[key], () => ({ key: `doc:${String(key)}`, label, mine: mine[key], theirs: theirs[key] }), out, choose)
+  const pageName = (id: string, p: Page) => `Page "${String(p.name ?? id).slice(0, 40)}"`
+  const pages = mergeList(base.pages, mine.pages, theirs.pages, pageName, (b, m, t) => {
+    const where = pageName(b.id, t)
+    const name = pick3(b.name, m.name, t.name, () => ({ key: `page:${b.id}:name`, label: `${where}: its name`, mine: m.name, theirs: t.name }), out, choose)
+    const background = pick3(b.background, m.background, t.background, () => ({ key: `page:${b.id}:background`, label: `${where}: its background`, mine: m.background, theirs: t.background }), out, choose)
+    const groups = mergeList(b.groups ?? [], m.groups ?? [], t.groups ?? [], (id, g) => `${where}, group "${g.name ?? id}"`, (gb, gm, gt) => ({ ...gt, name: pick3(gb.name, gm.name, gt.name, () => ({ key: `group:${b.id}:${gb.id}:name`, label: `${where}, group "${gt.name}": its name`, mine: gm.name, theirs: gt.name }), out, choose) }), out, choose, `group:${b.id}:`)
+    const layers = mergeList(b.layers, m.layers, t.layers, (id, l) => `${where}, "${String(l.name ?? id).slice(0, 40)}"`, (lb, lm, lt) => mergeLayer(lb, lm, lt, `${where}, "${String(lt.name ?? lt.id).slice(0, 40)}"`, `layer:${b.id}:${lb.id}`, out, choose), out, choose, `layer:${b.id}:`)
+    const merged: Page = { ...t, name, background, layers }
+    if (groups.length) merged.groups = groups
+    else delete merged.groups
+    return normalizeGroups(merged)
+  }, out, choose, "page:")
+  const doc: DesignDocument = { ...theirs, title: top("title", "The design's title"), size: top("size", "The page size"), bindings: top("bindings", "The listing or issue it is bound to"), template: theirs.template, artifactType: theirs.artifactType, pages }
+  return { doc, conflicts: out, clean: out.length === 0 }
+}
+const LAYER_PROP_LABEL: Record<string, string> = { text: "its words and styles", x: "its position", y: "its position", w: "its size", h: "its size", rotation: "its rotation", fontSize: "its type size", color: "its colour", fill: "its fill", stroke: "its outline", gradient: "its gradient", opacity: "its opacity", blend: "its blend", hidden: "shown or hidden", locked: "locked or unlocked", name: "its name", groupId: "its group", align: "its alignment", field: "the data it shows", mask: "its frame", assetRef: "its photo", zoom: "its crop", focusX: "its focal point", focusY: "its focal point", fit: "fit or fill", disclaimers: "its disclaimers" }
+function mergeLayer(b: DesignLayer, m: DesignLayer, t: DesignLayer, where: string, keyBase: string, out: MergeConflict[], choose: Choose): DesignLayer {
+  if (b.kind !== m.kind || b.kind !== t.kind) return pick3(b, m, t, () => ({ key: `${keyBase}:kind`, label: `${where}: what kind of layer it is`, mine: m.kind, theirs: t.kind }), out, choose)
+  const unit = (l: DesignLayer) => { const r = { ...(l as Record<string, unknown>) }; if (l.kind === "text") { r.text = { text: l.text, runs: l.runs ?? null }; delete r.runs } if (l.kind === "image") { r.assetRef = { assetRef: l.assetRef, src: l.src, rights: l.rights ?? null, naturalWidth: l.naturalWidth ?? null, naturalHeight: l.naturalHeight ?? null }; delete r.src; delete r.rights; delete r.naturalWidth; delete r.naturalHeight } if (l.kind === "qr") { r.destinationUrl = { destinationUrl: l.destinationUrl, scanUrl: l.scanUrl, qrCodeId: l.qrCodeId, slug: l.slug }; delete r.scanUrl; delete r.qrCodeId; delete r.slug } return r }
+  const B = unit(b), M = unit(m), T = unit(t)
+  const keys = [...new Set([...Object.keys(B), ...Object.keys(M), ...Object.keys(T)])]
+  const res: Record<string, unknown> = {}
+  for (const kk of keys) {
+    const label = LAYER_PROP_LABEL[kk] ?? "a setting"
+    const v = pick3(B[kk], M[kk], T[kk], () => ({ key: `${keyBase}:${kk}`, label: `${where}: ${label}`, mine: M[kk], theirs: T[kk] }), out, choose)
+    if (v !== undefined) res[kk] = v
+  }
+  // unfold the merged units back into the layer's own fields
+  if (b.kind === "text" && res.text && typeof res.text === "object") { const u = res.text as { text: string; runs: TextRun[] | null }; res.text = u.text; if (u.runs) res.runs = u.runs; else delete res.runs }
+  if (b.kind === "image" && res.assetRef && typeof res.assetRef === "object" && "src" in (res.assetRef as object)) { const u = res.assetRef as Record<string, unknown>; res.assetRef = u.assetRef; res.src = u.src; if (u.rights != null) res.rights = u.rights; if (u.naturalWidth != null) res.naturalWidth = u.naturalWidth; if (u.naturalHeight != null) res.naturalHeight = u.naturalHeight }
+  if (b.kind === "qr" && res.destinationUrl && typeof res.destinationUrl === "object") { const u = res.destinationUrl as Record<string, unknown>; res.destinationUrl = u.destinationUrl; res.scanUrl = u.scanUrl; res.qrCodeId = u.qrCodeId; res.slug = u.slug }
+  return res as unknown as DesignLayer
+}
+/**
+ * PURE — COMPARE two versions in plain words (the version compare and the conflict dialog): pages added, removed or renamed, layers
+ * added, removed, moved, resized, rotated, re-worded, re-coloured, re-styled, hidden or shown, and the order changed. At most `max`
+ * lines, then a count of the rest.
+ */
+export function diffDesignDocuments(a: DesignDocument, b: DesignDocument, max = 40): string[] {
+  const lines: string[] = []
+  if (a.title !== b.title) lines.push(`The title changed from “${a.title}” to “${b.title}”.`)
+  if (!same(a.bindings, b.bindings)) lines.push("It is bound to a different listing or issue.")
+  if (a.size !== b.size) lines.push("The page size changed.")
+  const A = new Map(a.pages.map((p, i) => [p.id, { p, i }])), Bm = new Map(b.pages.map((p, i) => [p.id, { p, i }]))
+  for (const [id, { p, i }] of Bm) if (!A.has(id)) lines.push(`Page ${i + 1} (“${p.name}”) was added.`)
+  for (const [id, { p, i }] of A) if (!Bm.has(id)) lines.push(`Page ${i + 1} (“${p.name}”) was removed.`)
+  if (a.pages.filter((p) => Bm.has(p.id)).map((p) => p.id).join() !== b.pages.filter((p) => A.has(p.id)).map((p) => p.id).join()) lines.push("The pages were re-ordered.")
+  for (const [id, { p: pb, i }] of Bm) {
+    const hit = A.get(id)
+    if (!hit) continue
+    const pa = hit.p
+    const where = `Page ${i + 1}`
+    if (pa.name !== pb.name) lines.push(`${where} was renamed “${pb.name}”.`)
+    if (!same(pa.background, pb.background)) lines.push(`${where}: the background colour changed.`)
+    const LA = new Map(pa.layers.map((l) => [l.id, l])), LB = new Map(pb.layers.map((l) => [l.id, l]))
+    for (const l of pb.layers) if (!LA.has(l.id)) lines.push(`${where}: “${l.name}” was added.`)
+    for (const l of pa.layers) if (!LB.has(l.id)) lines.push(`${where}: “${l.name}” was removed.`)
+    for (const lb of pb.layers) {
+      const la = LA.get(lb.id)
+      if (!la || same(la, lb)) continue
+      const what: string[] = []
+      if (la.x !== lb.x || la.y !== lb.y) what.push("moved")
+      if (la.w !== lb.w || la.h !== lb.h) what.push("resized")
+      if (normAngle(la.rotation ?? 0) !== normAngle(lb.rotation ?? 0)) what.push("rotated")
+      if (la.kind === "text" && lb.kind === "text") { if (la.text !== lb.text) what.push("re-worded"); else if (!same(la.runs ?? null, lb.runs ?? null) || la.bold !== lb.bold || la.italic !== lb.italic || la.fontSize !== lb.fontSize || la.tracking !== lb.tracking) what.push("re-styled") }
+      const colours = (l: DesignLayer) => canon([(l as { color?: unknown }).color, (l as { fill?: unknown }).fill, (l as { stroke?: unknown }).stroke, (l as { gradient?: unknown }).gradient])
+      if (colours(la) !== colours(lb)) what.push("re-coloured")
+      if (!!la.hidden !== !!lb.hidden) what.push(lb.hidden ? "hidden" : "shown")
+      if (!!la.locked !== !!lb.locked && la.kind !== "imprint") what.push(lb.locked ? "locked" : "unlocked")
+      if ((la.opacity ?? 1) !== (lb.opacity ?? 1) || (la.blend ?? "normal") !== (lb.blend ?? "normal")) what.push("faded or blended differently")
+      if (la.kind === "image" && lb.kind === "image" && !same(la.assetRef, lb.assetRef)) what.push("given a different photo")
+      if (la.kind === "image" && lb.kind === "image" && ((la.mask ?? "rect") !== (lb.mask ?? "rect") || la.zoom !== lb.zoom || la.focusX !== lb.focusX || la.focusY !== lb.focusY)) what.push("re-cropped")
+      if ((la.groupId ?? null) !== (lb.groupId ?? null)) what.push(lb.groupId ? "grouped" : "ungrouped")
+      if (la.name !== lb.name) what.push(`renamed “${lb.name}”`)
+      lines.push(`${where}: “${la.name}” ${what.length ? what.join(", ") : "changed"}.`)
+    }
+    const order = (pg: Page, other: Map<string, DesignLayer>) => pg.layers.filter((l) => other.has(l.id)).map((l) => l.id).join()
+    if (order(pa, LB) !== order(pb, LA)) lines.push(`${where}: the layer order changed.`)
+  }
+  return lines.length > max ? [...lines.slice(0, max), `…and ${lines.length - max} more change${lines.length - max === 1 ? "" : "s"}.`] : lines
 }
 
 // ═══ THE TEMPLATE GALLERY (first-party originals) ═══════════════════════════════════════════════════════════════════════════
@@ -1442,8 +2430,10 @@ export const DESIGN_TEMPLATES: readonly DesignTemplate[] = TEMPLATE_DEFS.map((d)
 })
 export const designTemplateById = (id: string) => DESIGN_TEMPLATES.find((t) => t.id === id) ?? null
 
+/** The kinds the editor's "Add" menu offers (round Z adds the vector shapes, the frame, the line and the brand gradient scrim). */
+export type NewLayerKind = "text" | "field" | "photo" | "shape" | "band" | "ellipse" | "icon" | "qr" | "triangle" | "polygon" | "star" | "arch" | "line" | "frame" | "gradient" | "heading"
 /** A fresh empty layer of a kind, centred on the page (the editor's "Add" menu). */
-export function newLayer(kind: "text" | "field" | "photo" | "shape" | "band" | "ellipse" | "icon" | "qr", size: DesignSize, existing: Set<string>): DesignLayer {
+export function newLayer(kind: NewLayerKind, size: DesignSize, existing: Set<string>): DesignLayer {
   let id = ""
   do { id = `${kind.slice(0, 2)}${Math.random().toString(36).slice(2, 8)}` } while (existing.has(id))
   const w = size.width * 0.4, h = size.height * 0.12, x = (size.width - w) / 2, y = (size.height - h) / 2
@@ -1457,5 +2447,13 @@ export function newLayer(kind: "text" | "field" | "photo" | "shape" | "band" | "
     case "band": return { kind: "shape", id, name: "Curved band", shape: "band", x: 0, y: size.height * 0.7, w: size.width, h: size.height * 0.15, fill: "brand:primary" }
     case "icon": return { kind: "shape", id, name: "Icon", shape: "icon", icon: "home", x, y, w: fs * 3, h: fs * 3, fill: null, stroke: "brand:accent", strokeWidth: 1.6 }
     case "qr": { const s = size.print ? 90 : Math.round(size.width / 5); return { kind: "qr", id, name: "QR code", x, y, w: s, h: s, destinationUrl: null, scanUrl: null, qrCodeId: null, slug: null } }
+    case "heading": return { kind: "text", id, name: "Heading", text: "A headline worth reading", x: size.safe, y: y - h, w: size.width - 2 * size.safe, h: fs * 3.2, fontSize: fs * 2.6, bold: true, color: "brand:primary", align: "left", lineHeight: 1.1 }
+    case "triangle": { const s = Math.min(w, h * 2); return { kind: "shape", id, name: "Triangle", shape: "triangle", x: (size.width - s) / 2, y: (size.height - s) / 2, w: s, h: s, fill: "brand:accent" } }
+    case "polygon": { const s = Math.min(w, h * 2); return { kind: "shape", id, name: "Polygon", shape: "polygon", sides: 6, x: (size.width - s) / 2, y: (size.height - s) / 2, w: s, h: s, fill: "brand:secondary" } }
+    case "star": { const s = Math.min(w, h * 2); return { kind: "shape", id, name: "Star", shape: "star", points: 5, inner: 0.45, x: (size.width - s) / 2, y: (size.height - s) / 2, w: s, h: s, fill: "brand:accent" } }
+    case "arch": { const aw = Math.min(w, h * 2) * 0.8; return { kind: "shape", id, name: "Arch", shape: "arch", x: (size.width - aw) / 2, y: (size.height - aw * 1.3) / 2, w: aw, h: aw * 1.3, fill: "brand:primary" } }
+    case "line": return { kind: "shape", id, name: "Line", shape: "line", x, y: size.height / 2 - 6, w, h: 12, fill: null, stroke: "brand:accent", strokeWidth: size.print ? 1.5 : 4 }
+    case "frame": return { kind: "shape", id, name: "Frame", shape: "frame", x: size.safe, y: size.safe, w: size.width - 2 * size.safe, h: size.height - 2 * size.safe, fill: null, stroke: "brand:accent", strokeWidth: size.print ? 0.75 : 2 }
+    case "gradient": return { kind: "shape", id, name: "Brand gradient", shape: "rect", x: 0, y: size.height * 0.45, w: size.width, h: size.height * 0.55, fill: null, gradient: { type: "linear", angle: 90, stops: [{ at: 0, color: "brand:primary", opacity: 0 }, { at: 1, color: "brand:primary", opacity: 0.92 }] } }
   }
 }

@@ -1304,6 +1304,7 @@
     "test:wave159-y1b": "tsx --conditions=react-server scripts/wave159-y1b-guard.ts",
     "test:wave159-y8": "tsx scripts/wave159-y8-guard.ts",
     "test:wave159-y2": "tsx scripts/wave159-y2-guard.ts",
+    "test:wave159-zs": "tsx scripts/wave159-zs-guard.ts",
     "test:wave159-y7b": "tsx scripts/wave159-y7b-guard.ts",
     "test:wave159-y5": "node --import tsx scripts/wave159-y5-guard.ts",
     "test:wave159-y6": "tsx --conditions=react-server scripts/wave159-y6-guard.ts",
