@@ -115,6 +115,9 @@ interface Cap {
   priority?: number
   /** A capability that used to work and now does not. */
   degraded?: boolean
+  /** A Batch 2 lane's RESULT, recorded beside the audit (`before` stays the pre-round grade): the grade its driven proof shows,
+   *  the lane, the package script that proves it (red at base), and what that proof drives. Validated in annotationDefects. */
+  reached?: { grade: Grade; lane: Lane; proof: string; evidence: string }
   ev: Ev[]
   note: string
 }
@@ -241,7 +244,7 @@ const CAPS: Cap[] = [
     src: SRC_EARLY("143–149"), keys: ["md:followup_arbiter", "md:arbiter_timing", "md:inbound_sms_arbiter"], covers: ["z_kernel_arbiter_router_managers", "r147_sms_arbitration", "r148_persona_cadence"],
     chain: "planner (lead-action-plan / nurture / ghost / saved-home / sequences / sphere) → arbitratePlannedTouch → lawful options → model chooses among them (generateObjectRouted) or halts → recordArbitration (ledger) → dispatch",
     status: "PARTIAL", before: "M3", intended: "M4", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 15,
-    ev: [["lib/ai-isa/followup-arbiter.ts", 1892, "arbitratePlannedTouch", "d"], ["lib/ai-isa/lead-action-plan.ts", 999, "arbitratePlannedTouch", "c"], ["lib/ai-isa/lead-nurture.ts", 197, "arbitratePlannedTouch", "c"], ["lib/ai-isa/followup-arbiter.ts", 1620, "arbitrateCadence", "d"], ["lib/ai-isa/ghost-reengagement.ts", 340, "arbitrateCadence", "c"]],
+    ev: [["lib/ai-isa/followup-arbiter.ts", 1897, "arbitratePlannedTouch", "d"], ["lib/ai-isa/lead-action-plan.ts", 999, "arbitratePlannedTouch", "c"], ["lib/ai-isa/lead-nurture.ts", 197, "arbitratePlannedTouch", "c"], ["lib/ai-isa/followup-arbiter.ts", 1625, "arbitrateCadence", "d"], ["lib/ai-isa/ghost-reengagement.ts", 340, "arbitrateCadence", "c"]],
     note: "The strongest agentic survivor: a model chooses among LAWFUL options, an outage degrades to the deterministic planner, protected-class memory never reaches the model (test:intent-driven-followup). M4 needs the measured strategy adjustment to be live-verified (self-optimization exists — see bounded_learning) and the explanation in the Command Center." },
   { id: "immediate_enrichment", wave: 142, band: "137–145", req: "A new contact is enriched immediately, once, within budget (no waiting for a nightly batch).",
     src: SRC_EARLY("142"), keys: ["md:immediate_enrichment", "md:automatic_contact_enrichment", "acc:OC-C20", "acc:OC-C21"], covers: ["z_waterfall_enrichment_dedup"],
@@ -253,7 +256,7 @@ const CAPS: Cap[] = [
     src: SRC_EARLY("145"), keys: ["md:enrichment_fact_watcher"], covers: ["z_earlier_kernel", "r146_intent_watcher"],
     chain: "enrichment cron → watchEnrichmentFactChanges → publishNewIntentFacts → intentSignalsFromContact (read by the follow-up arbiter)",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "none",
-    ev: [["lib/enrichment/intent-signal-sources.ts", 417, "watchEnrichmentFactChanges", "d"], ["app/api/cron/enrichment-processor/route.ts", 146, "watchEnrichmentFactChanges", "c"], ["lib/ai-isa/followup-arbiter.ts", 2390, "intentSignalsFromContact", "c"]],
+    ev: [["lib/enrichment/intent-signal-sources.ts", 417, "watchEnrichmentFactChanges", "d"], ["app/api/cron/enrichment-processor/route.ts", 146, "watchEnrichmentFactChanges", "c"], ["lib/ai-isa/followup-arbiter.ts", 2394, "intentSignalsFromContact", "c"]],
     note: "A detector, deterministic; the response to the signal is the arbiter's (graded there)." },
 
   // ── 146–149: kernel, arbiter, capability router, managers; the Wave 146–149 subscriber journeys ─────────────
@@ -309,7 +312,7 @@ const CAPS: Cap[] = [
     src: SRC_147, keys: ["md:moving_moments", "md:movement_outcome_learning", "olk:147B-SO-01", "olk:147B-SO-04"], covers: ["r147_movement", "r150_early_opportunity"],
     chain: "signal sources → movement-signals → buildMovingMoment → readinessPlays → arbiter; outcomes → runStrategyLearning (experiments)",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 16,
-    ev: [["lib/intent/moving-moments.ts", 319, "buildMovingMoment", "d"], ["lib/intent/movement-signals.ts", 1288, "buildMovingMoment", "c"], ["lib/intent/moving-moments.ts", 551, "readinessPlays", "d"], ["lib/intelligence/strategy-learning.ts", 454, "runStrategyLearning", "d"], ["app/api/cron/network-intelligence/route.ts", 42, "runStrategyLearning", "c"]],
+    ev: [["lib/intent/moving-moments.ts", 322, "buildMovingMoment", "d"], ["lib/intent/movement-signals.ts", 1298, "buildMovingMoment", "c"], ["lib/intent/moving-moments.ts", 576, "readinessPlays", "d"], ["lib/intelligence/strategy-learning.ts", 454, "runStrategyLearning", "d"], ["app/api/cron/network-intelligence/route.ts", 42, "runStrategyLearning", "c"]],
     note: "Scored combinations with fixed strength points (147B-BS-04) and a human disposition door still open (147B-SO-04). RA03's contrast pair (same event, different goal/consent → different action; reversed signal → hold) is not yet driven end-to-end." },
   { id: "buyer_experience", wave: 147, band: "146–149", req: "Buyer experience: conversational search captures stated criteria, explains matches with evidence, never overwrites what the buyer said.",
     src: SRC_147, keys: ["md:conversational_buyer_search", "md:buyer_explanation_evidence", "md:saved_home_alerts", "olk:147C-OL-02"], covers: ["r147_buyer_experience", "r148_comm_preference"],
@@ -372,7 +375,7 @@ const CAPS: Cap[] = [
     chain: "lead-scraping cron → resolveSourceDoor → withTerritoryBudget → runPooledBatchDataLane / Datafiniti / Exa → RawData → pipeline → dedup → Lead",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M2", verify: "driven test", lane: "ZD1", owner: "provider contracts and paid-pull caps (W159-60)", priority: 17,
     ev: [["lib/lead-pipeline/source-discovery-planner.ts", 514, "resolveSourceDoor", "d"], ["app/api/cron/lead-scraping/route.ts", 372, "resolveSourceDoor", "c"], ["lib/lead-pipeline/pooled-pull.ts", 478, "runPooledBatchDataLane", "d"], ["app/api/cron/lead-scraping/route.ts", 2028, "runPooledBatchDataLane", "c"]],
-    note: "Wave 150 §7: provider behaviour proven with injected transports, never live. The design (early opportunity, relevance) is static per territory; adapting source choice to measured usable-record yield is the M3 gap." },
+    note: "Wave 150 §7: provider behaviour proven with injected transports, never live. The design (early opportunity, relevance) is static per territory; adapting source choice to measured usable-record yield is the M3 gap. Round Z (ZD1, P20): NOT upgraded — the measured-yield choice was built for the TOPIC source ladder (nextLegalTopicSource picks the alternate when a platform is held), not for this lead waterfall; the lead half of P20 stays open." },
   { id: "dedup_first_enrichment", wave: 150, band: "150–151", req: "Dedup-first field waterfall: never pay for a field already known and fresh; never silently overwrite what a person stated.",
     src: SRC_148_155(150), keys: ["md:identity_dedup", "md:provider_dedup_no_silent_overwrite", "md:enrichment_conservation", "md:pre_pull_chooser_and_measured_winner"], covers: ["z_waterfall_enrichment_dedup", "r150_waterfall"],
     chain: "enrichment cron → processEnrichmentQueue → decidePrePull (fresh? cheaper adequate?) → protectStatedValues → mergeSourceFacts → contact",
@@ -389,7 +392,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(151), keys: ["md:readiness_dimensions", "md:decision_window_forecaster"], covers: ["r151_readiness"],
     chain: "signals → buildMovingMoment → readinessPlays → arbiter",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 16,
-    ev: [["lib/intent/moving-moments.ts", 551, "readinessPlays", "d"], ["lib/intent/movement-signals.ts", 1291, "readinessPlays", "c"]],
+    ev: [["lib/intent/moving-moments.ts", 576, "readinessPlays", "d"], ["lib/intent/movement-signals.ts", 1301, "readinessPlays", "c"]],
     note: "Dimensions are scored independently; the play chosen per dimension is a fixed table." },
   { id: "provider_economics", wave: 156, band: "156–157", req: "Provider economics and usable-record economics: a paid pull only under an owner cap, at a documented price, with measured yield.",
     src: SRC_156 + " (156G)", keys: ["md:provider_spend_discipline", "md:provider_scorecard", "md:spend_backpressure", "md:provider_gap_matrix", "acc:W159-60", "acc:W159-63"], covers: ["r151_record_economics", "z_economics_prelisting_presell"],
@@ -409,14 +412,14 @@ const CAPS: Cap[] = [
     src: SRC_148_155(152), keys: ["md:commission_tracking", "md:receipt_to_books", "md:settlement_reconciliation", "md:commission_term_change"], covers: ["r152_finance", "z_finance_visibility_payouts"],
     chain: "close → finalizeCommissionAtClose → reconcileCommissionDisbursement → settlement ledger → books (receipt rules)",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "QuickBooks production app (owner)",
-    ev: [["lib/commission/reconcile-tracking.ts", 77, "finalizeCommissionAtClose", "d"], ["lib/kernel/transactions.ts", 1470, "finalizeCommissionAtClose", "c"], ["lib/commission/reconcile-tracking.ts", 210, "reconcileCommissionDisbursement", "d"], ["lib/kernel/financial.ts", 1512, "reconcileCommissionDisbursement", "c"], ["lib/commission/commission-term-change.ts", 351, "plane: \"approval\"", "l"]],
+    ev: [["lib/commission/reconcile-tracking.ts", 77, "finalizeCommissionAtClose", "d"], ["lib/kernel/transactions.ts", 1470, "finalizeCommissionAtClose", "c"], ["lib/commission/reconcile-tracking.ts", 237, "reconcileCommissionDisbursement", "d"], ["lib/kernel/financial.ts", 1512, "reconcileCommissionDisbursement", "c"], ["lib/commission/commission-term-change.ts", 351, "plane: \"approval\"", "l"]],
     note: "Money is deterministic; M2 is the correct target." },
   { id: "missing_commission_close", wave: 159, band: "158–159", req: "RA12: a closed deal with a missing commission is an immediately visible, actionable exception; reconciles only from authorized documents; zero-fee only with signed evidence.",
     src: SRC_159 + " (Y3) + DIRECTIVE §14 RA12", keys: ["md:closed_deal_commission_accounted_for", "md:commission_leak_reaper", "acc:G159-N08", "acc:G159-N09"], covers: ["j_missing_commission", "r159_finance_coaching_knowledge"],
     chain: "close → reconcileClosedDealCommission → commissionExceptionHold → listOpenCommissionExceptions (finance screen) → attestZeroFeeClose / reconcile; sweep → reapCommissionLeaks (reaper net)",
     status: "OPEN ENGINEERING", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "ZD3", owner: "none", priority: 5,
-    ev: [["lib/finance/commission-leak-reaper.ts", 377, "reconcileClosedDealCommission", "d"], ["lib/commission/reconcile-tracking.ts", 97, "reconcileClosedDealCommission", "c"], ["lib/finance/commission-leak-reaper.ts", 542, "listOpenCommissionExceptions", "d"], ["app/actions/financial-kernel.ts", 639, "listOpenCommissionExceptions", "c"]],
-    note: "Most of the loop is real and driven (baseline B4 = test:wave159-y3, 70 checks: a durable exception at close, payout frozen, task re-opened, one escalation past the deadline, no amount in any alert). R6 open: a deal with no open exception task is not listed in the finance panel until the reaper's next sweep (RA12 says IMMEDIATELY visible); the close-result toast was not recorded as done; commission_settlement_payments is absent from the schema snapshot and the reconciler does not read it. Deterministic: M2 is complete once these close." },
+    ev: [["lib/finance/commission-leak-reaper.ts", 377, "reconcileClosedDealCommission", "d"], ["lib/commission/reconcile-tracking.ts", 97, "reconcileClosedDealCommission", "c"], ["lib/finance/commission-leak-reaper.ts", 550, "listOpenCommissionExceptions", "d"], ["app/actions/financial-kernel.ts", 639, "listOpenCommissionExceptions", "c"]],
+    note: "Most of the loop is real and driven (baseline B4 = test:wave159-y3, 70 checks: a durable exception at close, payout frozen, task re-opened, one escalation past the deadline, no amount in any alert). ZA2 closed two R6 items (test:wave159-za2 P6/Z20/RA12, SIMULATED): the finance panel now lists a raised, unresolved exception on the SAME request even with no open task (its task closed by hand, or its task write refused) — it reads the exception's own ledger record, so no reaper tick is needed, and an unreadable record refuses the whole queue; and the close result says it in words (listed in finance's payout review now; no commission amount was filled in), shown as the close toast. Still open: commission_settlement_payments is absent from the schema snapshot and the reconciler does not read it. Deterministic: M2 is complete once that closes." },
   { id: "payouts", wave: 156, band: "156–157", req: "Payouts: a lost provider answer is reconciled before any re-send; earnings stay reserved while unknown.",
     src: SRC_156 + " (156N)", keys: ["md:payout_reconcile_before_resend", "md:vendor_payout_completion", "md:referral_payout_posting"], covers: ["z_finance_visibility_payouts", "r153_late_results"],
     chain: "payout button → initiateVendorPayout → findTransferForPayout (reconcile first) → createTransfer (idempotency key) → webhook applier → ledger",
@@ -433,7 +436,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(153), keys: ["md:campaign_bundle_follow_on", "md:next_action_follow_on"], covers: ["r153_crash_recovery", "r155_roi_follow_ons"],
     chain: "queue-drain cron → executeBundleFollowOnTask → dispatch; recoverStaleBundleFollowOns",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 15,
-    ev: [["lib/direct-mail/orchestrate-bundle-send.ts", 564, "executeBundleFollowOnTask", "d"], ["app/api/cron/queue-drain/route.ts", 464, "executeBundleFollowOnTask", "c"], ["lib/direct-mail/orchestrate-bundle-send.ts", 841, "recoverStaleBundleFollowOns", "d"]],
+    ev: [["lib/direct-mail/orchestrate-bundle-send.ts", 639, "executeBundleFollowOnTask", "d"], ["app/api/cron/queue-drain/route.ts", 464, "executeBundleFollowOnTask", "c"], ["lib/direct-mail/orchestrate-bundle-send.ts", 924, "recoverStaleBundleFollowOns", "d"]],
     note: "RA08 asks for an ALTERNATE follow-on chosen after a response or failure; today the next step is the bundle's fixed order." },
 
   // ── 154–155: marketing, campaigns, studio, newsletter ───────────────────────────────────────────────────────
@@ -441,7 +444,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(154), keys: ["md:artifact_production", "md:asset_producer"], covers: ["r154_media_paths"],
     chain: "situation → chooseSituationArtifact → produceArtifact (versioned) → approval → delivery",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 14,
-    ev: [["lib/video/situation-artifact-choice.ts", 80, "chooseSituationArtifact", "d"], ["lib/portal/question-answer-decision.ts", 535, "chooseSituationArtifact", "c"], ["lib/documents/artifact-producer.ts", 272, "produceArtifact", "d"], ["lib/documents/presentation-deck.ts", 541, "produceArtifact", "c"]],
+    ev: [["lib/video/situation-artifact-choice.ts", 80, "chooseSituationArtifact", "d"], ["lib/portal/question-answer-decision.ts", 535, "chooseSituationArtifact", "c"], ["lib/documents/artifact-producer.ts", 272, "produceArtifact", "d"], ["lib/documents/presentation-deck.ts", 594, "produceArtifact", "c"]],
     note: "Wave 154 §14 named these missing; the survivor exists and is reached. The choice is a rule table by situation kind." },
   { id: "marketing_attribution", wave: 154, band: "154–155", req: "Topic/campaign attribution: a result traces to the topic, campaign and QR that produced it.",
     src: SRC_148_155(154), keys: ["md:marketing_attribution_lineage", "md:qr_everywhere", "md:roi_outcome_ledger"], covers: ["r154_attribution", "r155_qr_approvers", "r155_roi_follow_ons"],
@@ -502,9 +505,9 @@ const CAPS: Cap[] = [
   { id: "nine_governance_planes", wave: 156, band: "156–157", req: "Nine governance planes driven through real entrypoint, scoped decision, sink, receipt, reader and re-arbitration (RA02).",
     src: SRC_156 + " + DIRECTIVE §14 RA02", keys: ["md:wave156_arbiter_contract", "md:os_planes_canaries", "md:arbitration_sinks", "md:cross_domain_conflicts_decided_once"], covers: ["r156_nine_planes", "z_kernel_arbiter_router_managers"],
     chain: "see the nine-plane map below: each plane's call site → governanceRecord → sink → agent_action_ledger → flight recorder",
-    status: "PARTIAL", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "ZC", owner: "none", priority: 6,
-    ev: [["lib/kernel/action-ledger.ts", 1003, "governanceRecord", "d"], ["app/actions/cda-portal.ts", 985, "governanceRecord", "c"], ["lib/ads/launch-assembler.ts", 274, "governanceRecord", "c"], ["lib/kernel/action-ledger.ts", 1546, "refuseCarriedDecision", "d"], ["lib/kernel/action-ledger.ts", 662, "refuseCarriedDecision", "c"]],
-    note: "Governance is deterministic (M2 is complete when every plane is driven). Wave 156 drove one of nine; today eight have a driven guard, the closing plane is structural only (see RA02 gaps). Finding (driven by this guard): a carried-decision refusal at the GENERIC door is recorded on plane tool_boundary, because refuseCarriedDecision reuses refuseAtSink." },
+    status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "ZC", owner: "none", priority: 6,
+    ev: [["lib/kernel/action-ledger.ts", 1006, "governanceRecord", "d"], ["app/actions/cda-portal.ts", 985, "governanceRecord", "c"], ["lib/ads/launch-assembler.ts", 274, "governanceRecord", "c"], ["lib/kernel/action-ledger.ts", 1554, "refuseCarriedDecision", "d"], ["lib/kernel/action-ledger.ts", 662, "refuseCarriedDecision", "c"]],
+    note: "Governance is deterministic (M2 is complete when every plane is driven). Wave 156 drove one of nine; ZA found eight driven with the closing plane structural only and a carried-decision refusal at the GENERIC door recorded on plane tool_boundary. ZA2 (PARTIAL → COMPLETE WITH PROOF, M2 → M2, SIMULATED): test:wave159-za2 drives approveCdaAction approved and refused, so all nine planes now have a driven guard at a product or function door; and refuseCarriedDecision records on plane action_sink (P19), counted by a by-plane reader. Residuals stay on their plane rows (the voice route behind tool_boundary; the approval-queue screen, ZC); live verification is owner-held as for every row." },
   { id: "trust_provenance", wave: 156, band: "156–157", req: "Source trust and provenance stamped at ingress; autonomous call sites state their trust class.",
     src: SRC_156 + " (156I / 156M)", keys: ["md:signal_evidence_provenance", "md:evidence_signal_scope"], covers: ["r156_trust_provenance"],
     chain: "ingress (permits, scraped records, documents) → classify / stamp provenance → evidence rows → sink rule reads trust class",
@@ -514,14 +517,15 @@ const CAPS: Cap[] = [
   { id: "refurbish_measured_winner", wave: 157, band: "156–157", req: "A real measured winner triggers an original refresh with attribution; absent evidence, no winner claim (RA07).",
     src: SRC_157 + " (157K) + DIRECTIVE §14 RA07", keys: ["md:pre_pull_chooser_and_measured_winner", "md:refurbish_original", "md:topic_video_persona_learning"], covers: ["r156_measured_winner"],
     chain: "daily sweep → produceOwnContentWinnerTopics (own baseline) → intakeTopicIdeas → refurbishCompetitorIdea / assessOriginality → Command Center approval",
-    status: "PARTIAL", before: "M2", intended: "M4", target: "M3", verify: "driven test", lane: "ZD1", owner: "none", priority: 10,
-    ev: [["lib/repurpose/refurbish-run.ts", 646, "produceOwnContentWinnerTopics", "d"], ["lib/repurpose/refurbish-run.ts", 537, "produceOwnContentWinnerTopics", "c"], ["lib/repurpose/refurbish-idea.ts", 88, "assessOriginality", "d"], ["lib/repurpose/actions.ts", 913, "refurbishCompetitorIdea", "d"], ["app/api/marketing/content-command/route.ts", 36, "refurbishCompetitorIdea", "c"]],
-    note: "The measured-winner input Wave 156 found missing now exists (157K). The loop does not yet ADJUST strategy from the refreshed piece's outcome (M4)." },
+    status: "PARTIAL", before: "M2", intended: "M4", target: "M3", verify: "driven test", lane: "ZD1", owner: "opt-in cross-office sharing of a winner (owner decision; not built)", priority: 10,
+    ev: [["lib/repurpose/refurbish-run.ts", 682, "produceOwnContentWinnerTopics", "d"], ["lib/repurpose/refurbish-run.ts", 558, "produceOwnContentWinnerTopics", "c"], ["lib/repurpose/refurbish-run.ts", 679, "REFRESH_OUTCOME_POLICY", "d"], ["lib/repurpose/refurbish-run.ts", 767, "REFRESH_OUTCOME_POLICY", "c"], ["lib/repurpose/refurbish-idea.ts", 88, "assessOriginality", "d"], ["lib/repurpose/actions.ts", 913, "refurbishCompetitorIdea", "d"], ["app/api/marketing/content-command/route.ts", 36, "refurbishCompetitorIdea", "c"]],
+    reached: { grade: "M3", lane: "ZD1", proof: "test:wave159-zd1", evidence: "The refreshed piece's OWN measured outcome now decides what happens next, on the campaign orchestrator's ledger: won on a real sample (rate against the tenant's own baseline, impressions as the denominator) → recorded with attribution and ONE generation-2 variant that keeps the angle and moves channel; lost on a real sample → the angle is retired, the source winner is not refreshed again; unmeasured → inconclusive, no winner claim; generation 2 is the cap (a bounded loop); unreadable earlier outcomes → fail closed. Short of M4: one variable adjusts (channel), the adjustment is a rule (no model re-plans), opt-in cross-office sharing is not built, and every proof is SIMULATED." },
+    note: "The measured-winner input Wave 156 found missing now exists (157K). Before round Z the loop did not ADJUST strategy from the refreshed piece's outcome (M4)." },
   { id: "prelisting_presell", wave: 157, band: "156–157", req: "Pre-listing and presell: a seven-day personalised programme, chapters from the approved deck, released only when the artifact is approved.",
     src: SRC_157 + " + " + SRC_158 + " + acceptance W159-32..W159-41", keys: ["md:prelisting_seven_day_scheduling", "md:prelisting_presell_send_and_release", "md:presell_chapters_from_the_approved_deck", "md:seller_intake_and_presell_chapters", "acc:G159-N04", "acc:G159-N05", "acc:G159-N06"], covers: ["z_economics_prelisting_presell", "j_seller_presell"],
     chain: "booking → planPresentationSections → presentation-section-drip cron → sweepPrelistingDeliveryGate → deliverDueSections → decideArtifactRelease → section email / portal",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "D-ID / ElevenLabs production render (owner)", priority: 14,
-    ev: [["lib/listing-presentation/section-drip.ts", 2181, "deliverDueSections", "d"], ["app/api/cron/presentation-section-drip/route.ts", 40, "deliverDueSections", "c"], ["lib/listing-presentation/prelisting-delivery.ts", 440, "sweepPrelistingDeliveryGate", "d"], ["app/api/cron/presentation-section-drip/route.ts", 39, "sweepPrelistingDeliveryGate", "c"], ["lib/listing-presentation/prelisting-delivery.ts", 501, "decideArtifactRelease", "c"]],
+    ev: [["lib/listing-presentation/section-drip.ts", 2184, "deliverDueSections", "d"], ["app/api/cron/presentation-section-drip/route.ts", 40, "deliverDueSections", "c"], ["lib/listing-presentation/prelisting-delivery.ts", 440, "sweepPrelistingDeliveryGate", "d"], ["app/api/cron/presentation-section-drip/route.ts", 39, "sweepPrelistingDeliveryGate", "c"], ["lib/listing-presentation/prelisting-delivery.ts", 501, "decideArtifactRelease", "c"]],
     note: "Timing and release are correct and driven; the chapters' CONTENT is the deck's sections in order (contextual to the seller's facts, not to the seller's goal — RA09 contrast pair is ZD2's)." },
   { id: "tenant_continuity", wave: 157, band: "156–157", req: "Tenant continuity: a departing agent or cancelled sponsor keeps earned commission; self-pay conversion offered.",
     src: SRC_157 + " (157E)", keys: ["md:earned_commission_survives_a_tenant_change", "md:sponsor_cancel_self_pay_conversion", "md:departing_agent_deal_mobility"], covers: ["r157_tenant_continuity"],
@@ -545,15 +549,15 @@ const CAPS: Cap[] = [
     src: SRC_157 + " + " + SRC_159 + " (A0/A0b/F) + security seat census", keys: ["md:seat_gate_census_session_and_tenant_is_not_a_seat", "md:people_doors_contact_lead_buyer_reach", "acc:W159-07", "acc:W159-09", "acc:G159-02"], covers: ["r157_scoped_access", "r159_consent_domain_security"],
     chain: "every door → session → assertCanActOnContact / authorizeContactEdit → service client only after the gate",
     status: "OWNER HELD", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "ZL", owner: "live RLS readback + two-tenant probes (G159-R2, G159-N28)",
-    ev: [["lib/auth/contact-access.ts", 115, "assertCanActOnContact", "d"], ["lib/portal/require-contact-access.ts", 210, "assertCanActOnContact", "c"], ["lib/auth/contact-access.ts", 302, "authorizeContactEdit", "d"], ["app/actions/contacts.ts", 438, "authorizeContactEdit", "c"]],
-    note: "Code-side gates are driven; G159-02 / G159-R2 remain FAIL / owner-held until live readback. Security is deterministic; M2 is the target." },
+    ev: [["lib/auth/contact-access.ts", 115, "assertCanActOnContact", "d"], ["lib/portal/require-contact-access.ts", 210, "assertCanActOnContact", "c"], ["lib/auth/contact-access.ts", 312, "authorizeContactEdit", "d"], ["app/actions/contacts.ts", 438, "authorizeContactEdit", "c"]],
+    note: "Code-side gates are driven; G159-02 / G159-R2 remain FAIL / owner-held until live readback. ZA2 (ZL CROSS-LANE 6): the team-lead branch of assertCanActOnContact now reads the agent's CURRENT team, so after a team transfer the old lead loses reach and the new lead has it, and an unreadable team holds access (test:wave159-za2 TEAM). Still open (CROSS-LANE): the team lead's list / search filter (teamContactOrFilter) still reads the contact's stamped team. Security is deterministic; M2 is the target." },
 
   // ── 158–159: MeetingKit, voice/avatar, trend topic pool, portals, recovery ──────────────────────────────────
   { id: "meeting_kit", wave: 158, band: "158–159", req: "MeetingKit: actual meeting materials specific to this seller (deck, booklet, box kit), private figures only in the agent copy.",
     src: SRC_158 + " (158H) + " + SRC_159 + " (Y1A)", keys: ["md:meeting_kit_is_specific_to_this_seller", "md:prelisting_meeting_kit_print_view", "md:seller_box_kit_and_deck_versions_round_y", "acc:G159-N01", "acc:G159-N02"], covers: ["r157_meeting_materials", "z_meetingkit_voice_trend_portals_recovery"],
     chain: "appointment prep chain → loadMeetingKitFacts → sellerPrepRecommendations → assembleSellerBoxKit → print / digital twin (one QR)",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "rendered", lane: "ZD2", owner: "none", priority: 14,
-    ev: [["lib/listing-presentation/meeting-kit.ts", 181, "loadMeetingKitFacts", "d"], ["lib/listing-presentation/box-kit-pieces.ts", 562, "loadMeetingKitFacts", "c"], ["lib/listing-presentation/box-kit-pieces.ts", 550, "assembleSellerBoxKit", "d"], ["lib/workflow-orchestrator/chains/listing-appt-prep.ts", 1052, "assembleSellerBoxKit", "c"]],
+    ev: [["lib/listing-presentation/meeting-kit.ts", 181, "loadMeetingKitFacts", "d"], ["lib/listing-presentation/box-kit-pieces.ts", 564, "loadMeetingKitFacts", "c"], ["lib/listing-presentation/box-kit-pieces.ts", 552, "assembleSellerBoxKit", "d"], ["lib/workflow-orchestrator/chains/listing-appt-prep.ts", 1052, "assembleSellerBoxKit", "c"]],
     note: "Specific to the seller's facts (good); recommendations are a fixed prep list keyed by answers. RA09 asks substantively different presentations for different sellers — a contrast pair is not yet rendered." },
   { id: "live_voice_avatar", wave: 159, band: "158–159", req: "Voice and avatar: a live session speaks with an authorized voice and face; a revoked grant stops the next turn; cloned voice needs consent.",
     src: SRC_159 + " (R6 custom-llm voice-only) + DIRECTIVE §5", keys: ["md:live_avatar_widget", "md:digital_twin_grant_ledger_and_stock_voices", "md:cloned_voice_consent", "acc:OC-C29", "acc:G159-N15"], covers: ["z_meetingkit_voice_trend_portals_recovery", "r159_visual_audio"],
@@ -569,15 +573,17 @@ const CAPS: Cap[] = [
     note: "R6: clips are SIMULATED MP4s; real rendered/audio proof incomplete. Production is deterministic plumbing; the gap is evidence, not intelligence." },
   { id: "trend_topic_pool", wave: 159, band: "158–159", req: "Trend → campaign: source-permitted topics feed one pool; enough evidence routes to an original local campaign/artifact; weak or stale trends stay exploratory (RA05/RA06).",
     src: SRC_159 + " (G, Y10) + DIRECTIVE §14 RA05 / RA06", keys: ["md:topic_pool", "md:topic_intake", "md:lawful_community_trend_and_local_market_intelligence", "md:reddit_authorization_is_platform_level", "acc:W159-54", "acc:W159-55", "acc:G159-N20"], covers: ["z_meetingkit_voice_trend_portals_recovery", "j_trend_campaign"],
-    chain: "source crons → intakeTopicIdeas (one pool) → runTopicIntelligencePass → redditTrendThemes / competitorPostThemes → routeTopicEvidence (fixed table by source kind) → buildTerritoryIntelligenceBrief → executor",
-    status: "OPEN ENGINEERING", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD1", owner: "Reddit commercial licence (platform-level, owner)", priority: 10,
-    ev: [["lib/content-intel/topic-intake.ts", 585, "intakeTopicIdeas", "d"], ["lib/newsletter/local-events.ts", 328, "intakeTopicIdeas", "c"], ["lib/content-intel/topic-themes.ts", 830, "redditTrendThemes", "d"], ["lib/content-intel/topic-intelligence.ts", 212, "redditTrendThemes", "c"], ["lib/content-intel/topic-intelligence.ts", 444, "routeTopicEvidence", "d"], ["lib/content-intel/topic-intelligence.ts", 555, "routeTopicEvidence", "c"]],
-    note: "Lawful intake, rising-theme thresholds and a route table that holds expired topics (good — baseline B3: a 4-thread theme rises, 1-thread themes are dropped, an expired topic routes to no_action). The route is chosen by SOURCE KIND (public question → educational video; competitor post → refurbish; 9 measured website observations → omnipresence), not by the topic's fit to this territory's audience or goal. A competitor key with 2 threads becomes the pool theme 'For sale by owner in the conversation' (B3); the newsletter planner keeps competitor themes out, the pool itself does not — RA06's exclusion must be checked on every consumer (ZD1). R6 Y10: the Reddit rate window is per process." },
+    chain: "source crons → intakeTopicIdeas (one pool) → runTopicIntelligencePass (decideTopicUse: stored, licensed, in-retention threads only) → redditTrendThemes (assessTrendSignal) / competitorPostThemes → corroborateTrendThemes → routeTopicEvidence (source-kind table re-ranked by measureTopicAudience) → pickTopics (topicServesConsumerPool) / startTopicRefurbish (composeTrendCampaignBrief) → executor",
+    status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD1", owner: "Reddit commercial licence (platform-level, owner)", priority: 10,
+    ev: [["lib/content-intel/topic-intake.ts", 756, "intakeTopicIdeas", "d"], ["lib/newsletter/local-events.ts", 328, "intakeTopicIdeas", "c"], ["lib/content-intel/topic-themes.ts", 879, "redditTrendThemes", "d"], ["lib/content-intel/topic-intelligence.ts", 228, "redditTrendThemes", "c"], ["lib/content-intel/topic-intelligence.ts", 545, "routeTopicEvidence", "d"], ["lib/content-intel/topic-intelligence.ts", 672, "routeTopicEvidence", "c"],
+      ["lib/content-intel/topic-intake.ts", 336, "decideTopicUse", "d"], ["lib/content-intel/topic-intelligence.ts", 224, "decideTopicUse", "c"], ["lib/content-intel/topic-bank.ts", 186, "topicServesConsumerPool", "c"], ["lib/content-intel/topic-themes.ts", 1030, "assessTrendSignal", "d"], ["lib/content-intel/topic-intelligence.ts", 233, "corroborateTrendThemes", "c"], ["lib/content-intel/topic-intelligence.ts", 712, "measureTopicAudience", "c"], ["lib/repurpose/refurbish-run.ts", 252, "composeTrendCampaignBrief", "c"], ["lib/content-intel/reddit-scraper.ts", 383, "takeRedditRateSlot", "c"]],
+    reached: { grade: "M3", lane: "ZD1", proof: "test:wave159-zd1", evidence: "One purpose gate (ideation / reproduction / outreach; deleted, superseded, expired, other-tenant, unlicensed, past-retention and personal-data rows refused) feeds every pool consumer; a trend carries velocity with its sample, question share, engagement measured against the read's own baseline or labelled, territory match, freshness and corroboration across two independent source families, and only an ACTIONABLE trend reaches a writer or starts Refurbish → Omnipresence with an objective, audience, what it teaches, an original angle, an explicit trigger and a readback set before launch; the 2-thread FSBO key is competitor intelligence, never a consumer theme; routes are re-ranked by THIS tenant's measured response per channel; the Reddit rate window holds across processes in the license's own store; with no agreement there are zero Reddit requests and the alternate is chosen by measured yield. Short: the policy is deterministic (no model plans the route), the brief's teaching and angle lines are templated, the civic / chamber / permit / newsletter rungs are modelled without producers, and every proof is SIMULATED." },
+    note: "Before round Z: lawful intake, rising-theme thresholds and a route table that holds expired topics (good — baseline B3: a 4-thread theme rises, 1-thread themes are dropped, an expired topic routes to no_action). The route is chosen by SOURCE KIND (public question → educational video; competitor post → refurbish; 9 measured website observations → omnipresence), not by the topic's fit to this territory's audience or goal. A competitor key with 2 threads becomes the pool theme 'For sale by owner in the conversation' (B3); the newsletter planner keeps competitor themes out, the pool itself does not — RA06's exclusion must be checked on every consumer (ZD1). R6 Y10: the Reddit rate window is per process." },
   { id: "persona_portals", wave: 159, band: "158–159", req: "Persona portals: each client's portal is shaped by their persona, stage and goals (seller plan, buyer, investor, relocation).",
     src: SRC_159 + " (K3) + acceptance OC-C15 / W159-72", keys: ["md:contact_portal_by_kernel_persona_and_seller_plan_door", "md:client_portal_capabilities", "md:persona_widget_render", "acc:OC-C15", "acc:W159-72"], covers: ["z_meetingkit_voice_trend_portals_recovery", "r_public_entry"],
     chain: "portal route → resolvePortalExperience → getPersonaConfig (static PERSONA_CONFIGS) → widgets (getInvestorCriteria …)",
     status: "OPEN ENGINEERING", before: "M1", intended: "M3", target: "M2", verify: "source inspection", lane: "ZD3", owner: "none", priority: 10,
-    ev: [["lib/portal/persona-config.ts", 2636, "resolvePortalExperience", "d"], ["app/portal/listing-plan/[id]/page.tsx", 283, "resolvePortalExperience", "c"], ["lib/portal/persona-config.ts", 2275, "getPersonaConfig", "d"], ["app/portal/[contactId]/properties/page.tsx", 25, "getPersonaConfig", "c"], ["lib/portal/persona-config.ts", 123, "getInvestorCriteria", "d"]],
+    ev: [["lib/portal/persona-config.ts", 2636, "resolvePortalExperience", "d"], ["app/portal/listing-plan/[id]/page.tsx", 288, "resolvePortalExperience", "c"], ["lib/portal/persona-config.ts", 2275, "getPersonaConfig", "d"], ["app/portal/[contactId]/properties/page.tsx", 25, "getPersonaConfig", "c"], ["lib/portal/persona-config.ts", 123, "getInvestorCriteria", "d"]],
     note: "Static configuration per persona: the investor dashboard assumes a 7% target cap rate when the client never stated one (baseline B6) — an invented number shown as the client's goal. M1 for the business function." },
   { id: "recovery_bindings", wave: 159, band: "158–159", req: "Recovery: the five remaining recovery bindings connected; failed reactions replayed without stale or duplicate side effects (RA13).",
     src: SRC_159 + " (R6 OI-Y11-2: unbound autonomous rows 203 → 5) + DIRECTIVE §11.1 row 159 + §14 RA13", keys: ["md:kernel_reaction_replay", "md:reaper_net", "md:coverage_ledger_counts_owned_live_capabilities", "acc:OC-C60", "acc:G159-20"], covers: ["r159_recovery_bindings", "z_meetingkit_voice_trend_portals_recovery", "r146_self_healing"],
@@ -595,7 +601,7 @@ const CAPS: Cap[] = [
     src: SRC_159 + " (R6) + acceptance W159-43 / G159-N07", keys: ["md:seller_box_kit_and_deck_versions_round_y", "acc:W159-43", "acc:G159-N07"], covers: ["r159_private_artifacts"],
     chain: "box kit / reel → sellerWordsWithheld / artifactCarriesLikeness → release decision",
     status: "OPEN ENGINEERING", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "ZD2", owner: "none", priority: 4,
-    ev: [["lib/listing-presentation/meeting-kit.ts", 518, "sellerWordsWithheld", "d"], ["lib/listing-presentation/box-kit-pieces.ts", 139, "sellerWordsWithheld", "c"], ["lib/listing-presentation/presell-policy.ts", 138, "artifactCarriesLikeness", "d"], ["lib/listing-presentation/prelisting-delivery.ts", 253, "artifactCarriesLikeness", "c"]],
+    ev: [["lib/listing-presentation/meeting-kit.ts", 518, "sellerWordsWithheld", "d"], ["lib/listing-presentation/box-kit-pieces.ts", 141, "sellerWordsWithheld", "c"], ["lib/listing-presentation/presell-policy.ts", 138, "artifactCarriesLikeness", "d"], ["lib/listing-presentation/prelisting-delivery.ts", 253, "artifactCarriesLikeness", "c"]],
     note: "R6: the leak scan does not yet cover clip audio, subtitles, inserts or QR files. Privacy is deterministic; M2 once scanned." },
   { id: "coaching", wave: 159, band: "158–159", req: "Coaching recommendation: a coaching moment draws on this agent's evidence, links an authorized mentor, a relevant course and a proven template, and follows up the outcome.",
     src: SRC_159 + " (Y4) + acceptance G159-N10", keys: ["md:coaching_moments_by_the_agents_grant", "md:agent_coaching_loop", "md:round_y_review_coaching_and_knowledge", "acc:G159-N10"], covers: ["j_coaching", "r159_finance_coaching_knowledge"],
@@ -614,7 +620,7 @@ const CAPS: Cap[] = [
     chain: "consent boxes → legalReceiptVersionKey → receipts; send → enforceTCPACompliance → refuse / allow",
     status: "OPEN ENGINEERING", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "ZD3", owner: "counsel-signed texts (G159-R3); legacy tcpa_consent rows (OC-C56)", priority: 4,
     ev: [["lib/communication/tcpa-gate.ts", 144, "enforceTCPACompliance", "d"], ["lib/voicedrop/orchestrate-voicedrop-send.ts", 156, "enforceTCPACompliance", "c"], ["lib/legal/subscription-agreement.ts", 561, "legalReceiptVersionKey", "d"], ["app/actions/public/tos-acceptance.ts", 257, "legalReceiptVersionKey", "c"]],
-    note: "R6 Y9: the consent reader (answerConsentQuestion) lets a later Box-A-only submission shadow an earlier Box B for marketing questions — it fails closed but withdraws a consent nobody withdrew; the proposed fix is written, not made; a phone-only submission still sets legacy contacts.tcpa_consent true. Deterministic fix (ZD3); counsel sign-off is owner-held." },
+    note: "R6 Y9 found the consent reader (answerConsentQuestion) letting a later Box-A-only submission shadow an earlier Box B for marketing questions (failing closed, but withdrawing a consent nobody withdrew), and a phone-only submission setting legacy contacts.tcpa_consent true. ZA2 fixed both readers, without touching any consent text (test:wave159-za2 P4, SIMULATED): a box answers only its own question, so an unticked Box A no longer shadows Box B; an explicit Box B 'no' still withdraws; a door's single consent keeps 'newest decides' (147A); and the reply notice alone no longer stamps the legacy TCPA flag. Still open: counsel-signed texts (G159-R3, owner) and legacy tcpa_consent rows (OC-C56)." },
   { id: "domain_sso", wave: 159, band: "158–159", req: "Domains and SSO: DNS TXT proof, exact FQDN, authorized SSO; numbers and domains granted only under verified ownership.",
     src: SRC_159 + " (Y7A, Y7B)", keys: ["md:sso_domain_proof_by_dns_txt", "md:websites_numbers_and_domains_granted_under_proof", "acc:G159-N17", "acc:G159-N26"], covers: ["r159_consent_domain_security", "r_public_entry"],
     chain: "tenant SSO → writeSsoDomainProof → provenSsoDomains → login; custom domain → ownershipIsLive → embed",
@@ -669,10 +675,10 @@ const PLANES: Plane[] = [
     gap: "The voice route that calls ledgerToolCall is not itself driven; the door it calls is (and by this guard, below)." },
   { plane: "delegation", ev: ["lib/kernel/manager-delegation.ts", 196, "plane: \"delegation\"", "l"], guard: "test:manager-delegation",
     pos: "A5 requestDelegation → REQUESTED", neg: "B1 a capability the assignee does NOT own", door: "product door", gap: "none found" },
-  { plane: "contact_engagement", ev: ["lib/ai-isa/followup-arbiter.ts", 2136, "plane: \"contact_engagement\"", "l"], guard: "test:intent-driven-followup",
+  { plane: "contact_engagement", ev: ["lib/ai-isa/followup-arbiter.ts", 2141, "plane: \"contact_engagement\"", "l"], guard: "test:intent-driven-followup",
     pos: "a valid model choice becomes the plan's chosen experience", neg: "PROTECTED-CLASS-ADJACENT memory never reaches the model", door: "product door",
     gap: "The model is an injected seam (SIMULATED); no live model run." },
-  { plane: "ledger_decision", ev: ["lib/kernel/action-ledger.ts", 1565, "\"ledger_decision\" : \"action_sink\"", "l"], guard: "test:wave156-m",
+  { plane: "ledger_decision", ev: ["lib/kernel/action-ledger.ts", 1573, "\"ledger_decision\" : \"action_sink\"", "l"], guard: "test:wave156-m",
     pos: "a WAIT decision (recordNonAction) reads RESCHEDULE", neg: "GENERIC DOOR · withActionLedger refuses a carried decision of another tenant BEFORE the claim", door: "product door", gap: "none found" },
   { plane: "dispatch", ev: ["lib/providers/dispatch.ts", 247, "plane: \"dispatch\"", "l"], guard: "test:wave156-m",
     pos: "POSITIVE CONTROL · the same send with a valid decision reaches the dispatcher's own gates", neg: "ZERO seams, ONE decision row, typed sink_rule_gate result", door: "product door",
@@ -682,14 +688,15 @@ const PLANES: Plane[] = [
     gap: "Wave 156: no approval-queue SCREEN calls approveHeldSend / releaseApprovedSend — re-check in ZC." },
   { plane: "resource", ev: ["lib/lead-pipeline/pooled-pull.ts", 374, "plane: \"resource\"", "l"], guard: "test:spend-backpressure",
     pos: "positive control: $5 of $10 → proceed", neg: "a spent approval → defer, zero records, escalate", door: "product door", gap: "none found" },
-  { plane: "closing", ev: ["app/actions/cda-portal.ts", 985, "action: \"closing.cda.approve\"", "l"], guard: "test:arbitration-sinks",
-    pos: "cda_release · F · STRUCTURAL: approveCdaAction resolves the SESSION", neg: "NEGATIVE CONTROL · a caller's OWN record is kept (plane closing / rationale)", door: "structural",
-    gap: "GAP: no guard DRIVES approveCdaAction (the closing plane's real door) over an in-memory client with a refused and an approved case; the evidence is a source scan plus the shared ledger door. Owner for the repair: ZD3 (closing compliance) with the integrator." },
-  { plane: "action_sink", ev: ["lib/kernel/action-ledger.ts", 1565, "\"ledger_decision\" : \"action_sink\"", "l"], guard: "test:wave156-m",
-    pos: "POSITIVE CONTROL · the same call carrying this tenant's valid decision runs once", neg: "PAYOUT · an autonomous payout on tenant policy + a deterministic check, NO decision → HOLD", door: "product door", gap: "A carried-decision refusal at the generic door is recorded on plane tool_boundary, not action_sink (refuseCarriedDecision → refuseAtSink, lib/kernel/action-ledger.ts:1546) — a plane-vocabulary finding for ZC / the kernel owner; driven below." },
+  { plane: "closing", ev: ["app/actions/cda-portal.ts", 985, "action: \"closing.cda.approve\"", "l"], guard: "test:wave159-za2",
+    pos: "RA02 POSITIVE the compliance officer approves a submitted, agent-signed CDA", neg: "RA02 NEGATIVE the deal's own agent (on the deal desk) cannot approve their CDA", door: "product door",
+    gap: "ZA2: structural → product door. test:wave159-za2 DRIVES approveCdaAction (the closing plane's real door, called by the CDA review screens) over the in-memory client — approved (one executed closing.cda.approve row reading ALLOW on plane closing) and refused (the deal's own agent, an unsigned CDA, another tenant: the CDA untouched, the refused row settled failed). The compliance-check self-clear refusal (decideComplianceCheckChange) also records on plane closing as DENY. Still open (CROSS-LANE, ZD3): the refusal reaches people as a code (\"forbidden\", \"agent_signoff_required\") — the review screens toast res.error. Earlier structural evidence: test:arbitration-sinks / test:wave156-m." },
+  { plane: "action_sink", ev: ["lib/kernel/action-ledger.ts", 1573, "\"ledger_decision\" : \"action_sink\"", "l"], guard: "test:wave156-m",
+    pos: "POSITIVE CONTROL · the same call carrying this tenant's valid decision runs once", neg: "PAYOUT · an autonomous payout on tenant policy + a deterministic check, NO decision → HOLD", door: "product door", gap: "none found — P19 closed by ZA2: a carried-decision refusal at the generic door is recorded on plane action_sink (refuseCarriedDecision passes its plane to refuseAtSink, lib/kernel/action-ledger.ts:1554); before ZA2 it read tool_boundary. test:wave159-za2 counts refusals by plane (tool_boundary HOLD 1, action_sink DENY 1) and this guard drives it below." },
 ]
-/** The guard whose literals hold the pos / neg assertion for the closing plane's negative lives in wave156-m, not arbitration-sinks. */
-const PLANE_NEG_GUARD: Record<string, string> = { closing: "test:wave156-m" }
+/** A plane whose negative assertion lives in a different guard from its positive. Since ZA2 every plane's pair lives in one guard
+ *  (the closing plane's earlier negative, "a caller's OWN record is kept", still stands in test:wave156-m). */
+const PLANE_NEG_GUARD: Record<string, string> = {}
 
 /** Wave 156's journey census P1–P9 (docs/operations/WAVE156-CODE-PROOFS.md, 156M round 2) — cross-reference only. */
 const W156_JOURNEYS: Array<{ p: string; journey: string; then: string; now: string; caps: string[] }> = [
@@ -699,7 +706,7 @@ const W156_JOURNEYS: Array<{ p: string; journey: string; then: string; now: stri
   { p: "P4", journey: "topic / intent → channel and artifact → asset approval → response → follow-on", then: "PARTIAL", now: "PARTIAL — route table + follow-on worker; alternate follow-on not driven (RA08)", caps: ["trend_topic_pool", "campaign_follow_ons"] },
   { p: "P5", journey: "durable ding task; saved homes, sharing, notification requests", then: "PARTIAL", now: "PARTIAL — dings filed (test:portal-answer); loop to learning not closed (RA11)", caps: ["portal_questions_learning"] },
   { p: "P6", journey: "forms → activation / transaction creation → milestones", then: "PARTIAL", now: "PARTIAL — not re-driven by ZA", caps: ["booking_events"] },
-  { p: "P7", journey: "CD / CDA → terms → closing compliance → payout terms", then: "PARTIAL", now: "PARTIAL — the closing plane's door is structural only (RA02 gap); R6 deal-agent self-pass", caps: ["missing_commission_close", "nine_governance_planes"] },
+  { p: "P7", journey: "CD / CDA → terms → closing compliance → payout terms", then: "PARTIAL", now: "PARTIAL — ZA2 drives the closing plane's door (approveCdaAction, approved and refused) and refuses the R6 deal-agent self-pass of a blocking compliance check (test:wave159-za2); the CD → terms → payout journey is still not one end-to-end proof", caps: ["missing_commission_close", "nine_governance_planes"] },
   { p: "P8", journey: "closing → review → anniversary / referral → Sphere → gamification", then: "PARTIAL", now: "PARTIAL — not re-driven by ZA", caps: ["courses_points"] },
   { p: "P9", journey: "outage / expired credential / dead webhook → status → operator escalation", then: "PARTIAL", now: "PARTIAL — five recovery rows unbound (R6)", caps: ["recovery_bindings", "provider_adapter_self_heal"] },
 ]
@@ -713,7 +720,7 @@ const BASELINE: Array<{ id: string; journey: string; driver: string; guard: stri
   { id: "B3", journey: "trend → campaign", driver: "redditTrendThemes + routeTopicEvidence (pure)", guard: "test:wave159-g (B12, 180 passed)", file: "B3-trend.json", observed: "partly contextual",
     summary: "A 4-thread theme (1 the week before) rises with counts and a 0.6 confidence; 1-thread themes are dropped; a 2-thread FSBO competitor key becomes 'For sale by owner in the conversation'. Routes by source kind: public question → educational_video (alternates portal_article, newsletter); competitor post → refurbish; expired → no_action; 9 measured website observations → omnipresence.", cap: "trend_topic_pool" },
   { id: "B4", journey: "missing-commission close", driver: "existing journey guard (transcript)", guard: "test:wave159-y3 (70 passed)", file: "B4-missing-commission.txt", observed: "rule-driven, driven by its guard",
-    summary: "At close a missing or conflicting commission becomes ONE durable exception (no amount anywhere), the payout freezes, the task re-opens with the original deadline, one escalation past it. Not driven here: the 'listed only after the next reaper sweep' gap (R6).", cap: "missing_commission_close" },
+    summary: "At close a missing or conflicting commission becomes ONE durable exception (no amount anywhere), the payout freezes, the task re-opens with the original deadline, one escalation past it. Not driven by this baseline: the 'listed only after the next reaper sweep' gap (R6) — closed afterwards by ZA2 (test:wave159-za2 P6: listed on the same request from the exception's own record).", cap: "missing_commission_close" },
   { id: "B5", journey: "design → print", driver: "pageSvg over the two first-party tri-folds (pure) → PNG", guard: "test:wave159-y2", file: "B5-trifold.json + B5-trifold-*.svg; renders/ZA/*.png", observed: "geometry defect",
     summary: "Both tri-folds: folds at 264 / 528 of 792 pt → panels 264 / 264 / 264 (equalPanels: true). Rendered and looked at: clean layout, correct panel order, placeholders in editor mode — but no narrower tuck panel.", cap: "design_to_print" },
   { id: "B6", journey: "persona portal (investor)", driver: "getInvestorCriteria (pure)", guard: "test:wave159-k3", file: "B6-persona.json", observed: "invented default",
@@ -731,9 +738,58 @@ const BLIND_SPOTS = [
   "Grades are a judgement from sampled call sites and the existing driven guards; this guard proves the cited sites EXIST and carry the symbol in code, not that the grade is right. A reviewer other than the author should re-grade.",
   "Every driven proof here is SIMULATED (in-memory client, injected seams). No live database, provider or model was touched. Live verification is owner-held (release states 2–5).",
   "The trust-class census (Wave 156: 52 unstated autonomous sites) was NOT re-counted — a whole-tree scan is outside this lane's budget.",
-  "RA02: eight planes have a driven guard at a product or function door; the closing plane is structural only. ZA itself drives the shared sink (tool_boundary + action_sink + ledger_decision rows) and the decision vocabulary of all nine.",
+  "RA02: all nine planes have a driven guard at a product or function door (the closing plane since ZA2 — test:wave159-za2 drives approveCdaAction; before it the plane was structural only). ZA itself drives the shared sink (tool_boundary + action_sink + ledger_decision rows) and the decision vocabulary of all nine. Every one of those drives is SIMULATED.",
   "The REQUIRED list's phrases are checked against THE DIRECTIVE and Z-LANES only when those files are on the machine (they are not in CI); elsewhere the frozen list stands.",
   "The generated doc embeds live registry counts: after another lane adds a maintenance domain or acceptance row, run --write again (a stale doc fails this guard by design).",
+]
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// LANE UPGRADES — Z-LANES-B2: "add annotation rows for the capabilities you upgrade, keyed by existing ids, with before→after
+// grades and evidence". The CAPS grades above are the BASELINE and are never rewritten; a lane records what it moved here.
+// Each row names an existing CAPS id; `before` / `statusBefore` must equal that row's baseline; `after` may not exceed the
+// row's intended grade nor fall below its baseline (a regression is a CAPS `degraded` flag, not an upgrade); the evidence is
+// judged exactly like every other citation; the guard must be a package script. A row whose grade did not move says so —
+// better evidence at the same grade is recorded, never inflated. `note` says what changed AND what is still short.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+interface Upgrade {
+  /** An existing CAPS id. */
+  id: string
+  lane: Lane
+  /** The gate(s) and punch-list item(s) that moved it. */
+  gate: string
+  before: Grade
+  after: Grade
+  statusBefore: Status
+  statusAfter: Status
+  verify: Verify
+  /** The package script that proves the after-state (red at the base tree). */
+  guard: string
+  ev: Ev[]
+  note: string
+}
+const UPGRADES: Upgrade[] = [
+  // ── ZD2 (them-first seller / buyer / campaign intelligence and video paths) ──────────────────────────────────
+  { id: "readiness_dimensions", lane: "ZD2", gate: "RA03 · P18", before: "M2", after: "M3", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/intent/moving-moments.ts", 634, "recommendReadinessPlay", "d"], ["lib/intent/moving-moments.ts", 606, "recommendReadinessPlay", "c"], ["lib/intent/movement-signals.ts", 1278, "recommended: plays?.recommended", "l"], ["lib/ai-isa/followup-arbiter.ts", 1496, "recOpt", "c"]],
+    note: "Was: one fixed play per dimension. Now the door chooses ONE play per person from every dimension together with their persona, their timeline bucket (1-3 / 3-6 / 6-12) and their consent — artifact, writer brief, cadence and a them-first why — persisted on the moment summary; the arbiter's writer prefers it when it rides the chosen mode. Driven: a downsizing seller (1-3) is invited to a conversation, a first-time buyer (6-12) is educated; an opt-out stays quiet, their own 'staying put' is watched, no evidence sends nothing; no dollar figure in any brief. Still short: the choice is a deterministic rule over context, not learned or measured; the movement-signals → arbiter → send leg is proven by stripped source, not driven end to end; the cadence is a per-bucket table." },
+  { id: "movement_intelligence", lane: "ZD2", gate: "RA03", before: "M2", after: "M2", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/intent/moving-moments.ts", 576, "readinessPlays", "d"], ["lib/intent/movement-signals.ts", 1588, "readinessPlays", "c"]],
+    note: "GRADE UNCHANGED. RA03's contrast pair is now driven at the door (same door, different context → a different play, artifact, brief and cadence; contradicting words → watch; an opt-out → quiet). It is still not driven end to end from a real signal through the arbiter to a send, which is what this row's baseline names as missing." },
+  { id: "campaign_follow_ons", lane: "ZD2", gate: "RA08 · P17", before: "M2", after: "M3", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/direct-mail/orchestrate-bundle-send.ts", 463, "chooseNextBundleItem", "d"], ["lib/direct-mail/orchestrate-bundle-send.ts", 498, "chooseNextBundleItem", "c"], ["lib/direct-mail/orchestrate-bundle-send.ts", 703, "persistNextFollowOn", "c"], ["lib/direct-mail/orchestrate-bundle-send.ts", 818, "stopChain", "c"]],
+    note: "Was: the bundle's fixed order (the gap this row's baseline names). Now the next piece is chosen from what just happened: a refusal closes that channel family and the next piece goes by another channel; a provider failure moves off the failing channel; a send keeps the author's order with timing left to the arbiter; a reply records its choice and stops the chain. Every passed-over piece leaves a cancelled task with its why and the chosen piece carries the decision record. Driven through orchestrateBundleSend over the in-memory database with a refusing send seam (exactly one send attempted). Still short: the chooser is a channel-family rule, not a plan — it does not weigh the contact's stated channel preference or measured response (M4); surfacing the decision record in the Command Center is lane ZC's." },
+  { id: "private_artifact_scan", lane: "ZD2", gate: "P5 (SECURITY) · RA09 privacy negatives", before: "M2", after: "M2", statusBefore: "OPEN ENGINEERING", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/cma/customer-facing-guard.ts", 195, "findSellerPrivateFigures", "d"], ["lib/listing-presentation/section-render.ts", 440, "findSellerPrivateFigures", "c"], ["lib/listing-presentation/section-drip.ts", 3367, "findSellerPrivateFigures", "c"], ["lib/listing-presentation/box-kit-pieces.ts", 601, "findSellerPrivateFigures", "c"], ["lib/documents/presentation-deck.ts", 463, "screenSellerPlanPieces", "d"], ["app/portal/listing-plan/[id]/page.tsx", 367, "screenSellerPlanPieces", "c"]],
+    note: "Was: the leak scan missed clip audio, subtitles, inserts and the QR-served page. Now THIS seller's figures (estimate range, proceeds, payoff, list price) are screened by value before a clip is staged (narration, captions, bullets, title, share card), before each chapter touch is sent, before an insert is printed, and on the QR-served plan page, which fails closed when the screen cannot run; a hit names a label, never the amount. Driven: the plan-page screen over the in-memory database (withheld, tenant-pinned, fail-closed). Still short: figures written out in words are not caught; the clip-staging and chapter-send call sites are proven by stripped source only (their own guard needs database credentials); the QR image encodes only a link and is not itself scanned." },
+  { id: "net_sheet_provenance", lane: "ZD2", gate: "P5 · RA09 private net sheet", before: "M2", after: "M2", statusBefore: "OPEN ENGINEERING", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/offers/net-sheet-calc.ts", 1787, "netSheetProvenance", "d"], ["lib/documents/presentation-deck.ts", 438, "netSheetProvenanceFor", "d"], ["lib/documents/presentation-deck.ts", 497, "netSheetProvenanceFor", "c"], ["lib/documents/presentation-deck.ts", 590, "netSheetProvenanceFor", "c"]],
+    note: "Was: no provenance block. Now the agent-only net sheet carries how its figures were made — version, assumptions, dates and the variable fees the agent confirms — on the staff appendix and as a slide in the agent's meeting deck; with no stored net sheet it says so instead of inventing figures. Driven over the in-memory database. Still short: the deck slide and the appendix are proven by stripped source, not a rendered page; the 'never leaks' half of this requirement is private_artifact_scan, itself PARTIAL." },
+  { id: "video_pipeline", lane: "ZD2", gate: "Z14 · RA09", before: "M2", after: "M2", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "rendered", guard: "test:wave159-zd2",
+    ev: [["lib/video/cinema-finish.ts", 807, "deckPortraitFit", "d"], ["remotion/ListingPresentationSlide.tsx", 346, "deckPortraitFit", "c"]],
+    note: "GRADE UNCHANGED (the gap is evidence, not intelligence). Z14: the deck layout was landscape-only — on 9:16 the presenter column squeezed the content and the captions sat over the last bullet. Now a portrait frame gets a brand band with the circular presenter inside it, content full width ending above the caption band, type scaled rather than clipped (deckPortraitFit); landscape content also ends above the caption stack. Rendered and inspected as stills at 16:9 and 9:16 (market chapter and title card). Still short: no 9:16 ListingSectionReel is registered (a composition row is integrator / owner work); stills only, no motion or audio render; real avatar and Lambda output is owner-held." },
+  { id: "live_voice_avatar", lane: "ZD2", gate: "Z15", before: "M2", after: "M2", statusBefore: "OPEN ENGINEERING", statusAfter: "OPEN ENGINEERING", verify: "driven test", guard: "test:wave159-zd2",
+    ev: [["lib/did/speech-route.ts", 886, "speechReceiptPlan", "d"], ["lib/did/speech-route.ts", 912, "voiceSourceRows", "d"], ["app/dashboard/settings/twin-studio/page.tsx", 105, "voiceSourceRows", "c"]],
+    note: "GRADE AND STATUS UNCHANGED. Z15: the personal video, the slide-narrated chapter, the live agent and the backup face now have one receipt plan each — four distinct receipt sets, the voice billed once at most (bundled speech books no voice charge; a clone through our key is one charge, on the render) — and Twin Studio shows where the twin's voice comes from in vendor-neutral words. Still short: the plan is a statement the Settings page reads and that is checked against the router for one case; the booking doors (render, live-agent turn, backup-face session) are not driven against it. The per-turn face-and-voice re-check that this row's baseline names is ZB's (Batch 1, merged before this lane; built on, not redone) — the status change belongs to ZB's record, not this one." },
 ]
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -815,6 +871,43 @@ function annotationDefects(caps: readonly Cap[]): string[] {
     if (!c.keys.some((k) => k.startsWith("md:") || k.startsWith("cron:") || k.startsWith("table:"))) out.push(`${c.id}: no registry key that names an accountable manager`)
     if (!c.ev.some((e) => e[3] === "c" || e[3] === "l")) out.push(`${c.id}: no sampled live call site`)
     for (const e of c.ev) if (!/^(app|lib|workflows)\//.test(e[0])) out.push(`${c.id}: evidence ${e[0]} is not product code`)
+    if (c.reached) {
+      const r = c.reached
+      if (!(GRADES as readonly string[]).includes(r.grade)) out.push(`${c.id}: reached grade outside M0–M4`)
+      else if (g(r.grade) < g(c.before)) out.push(`${c.id}: reached ${r.grade} below before ${c.before}`)
+      else if (g(r.grade) > g(c.intended)) out.push(`${c.id}: reached ${r.grade} above intended ${c.intended}`)
+      if (!(LANES as readonly string[]).includes(r.lane) || r.lane === "—" || r.lane === "OWNER") out.push(`${c.id}: reached by ${r.lane} (not a lane)`)
+      if (!/^test:[a-z0-9:-]+$/.test(r.proof)) out.push(`${c.id}: reached without a package-script proof`)
+      if (!r.evidence.trim()) out.push(`${c.id}: reached without saying what the proof drives`)
+    }
+  }
+  return out
+}
+
+/** The lane-upgrade rule: keyed by an existing row, before = that row's baseline, baseline ≤ after ≤ intended, a proof
+ *  for COMPLETE WITH PROOF, a package-script guard, a live call site in product code. Pure; evidence drift is judged apart. */
+function upgradeDefects(ups: readonly Upgrade[], caps: readonly Cap[], pkg: ReadonlySet<string>): string[] {
+  const out: string[] = []
+  const byId = new Map(caps.map((c) => [c.id, c]))
+  const seen = new Set<string>()
+  for (const u of ups) {
+    const at = `${u.id} (${u.lane})`
+    if (seen.has(at)) out.push(`${at}: duplicate upgrade row`); seen.add(at)
+    const c = byId.get(u.id)
+    if (!c) { out.push(`${at}: no such capability row`); continue }
+    if (!(LANES as readonly string[]).includes(u.lane) || u.lane === "—" || u.lane === "OWNER") out.push(`${at}: lane ${u.lane} is not a repairing lane`)
+    if (![u.before, u.after].every((x) => (GRADES as readonly string[]).includes(x))) out.push(`${at}: grade outside M0–M4`)
+    if (![u.statusBefore, u.statusAfter].every((x) => (STATUSES as readonly string[]).includes(x))) out.push(`${at}: status outside the vocabulary`)
+    if (!(VERIFY as readonly string[]).includes(u.verify)) out.push(`${at}: verification ${u.verify}`)
+    if (u.before !== c.before) out.push(`${at}: before ${u.before} but the baseline row says ${c.before}`)
+    if (u.statusBefore !== c.status) out.push(`${at}: statusBefore ${u.statusBefore} but the baseline row says ${c.status}`)
+    if (g(u.after) < g(u.before)) out.push(`${at}: after ${u.after} is below the baseline — a regression is a degraded flag, not an upgrade`)
+    if (g(u.after) > g(c.intended)) out.push(`${at}: after ${u.after} is above the intended ${c.intended}`)
+    if (u.statusAfter === "COMPLETE WITH PROOF" && (g(u.after) < g(c.intended) || u.verify === "owner-held")) out.push(`${at}: COMPLETE WITH PROOF below the intended grade or without proof`)
+    if (!pkg.has(u.guard)) out.push(`${at}: guard ${u.guard} is not a package script`)
+    if (!u.ev.some((e) => e[3] === "c" || e[3] === "l")) out.push(`${at}: no live call site`)
+    for (const e of u.ev) if (!/^(app|lib|workflows|remotion)\//.test(e[0])) out.push(`${at}: evidence ${e[0]} is not product code`)
+    if (!u.note.trim()) out.push(`${at}: no note`)
   }
   return out
 }
@@ -954,7 +1047,7 @@ function renderDoc(reg: Registries, ctx: { codePlanes: { planes: string[]; verbs
     P("|---|---:|---|---|---|---|---|---|")
     for (const c of rows) {
       const m = managerOf(c, reg)
-      P(`| \`${c.id}\` | ${c.wave} | ${m.manager}${m.co.length ? ` (+ ${m.co.join(", ")})` : ""} | ${c.status} | ${c.before} → ${c.target} (${c.intended}) | ${c.verify} | ${c.lane} | ${esc(c.owner)} |`)
+      P(`| \`${c.id}\` | ${c.wave} | ${m.manager}${m.co.length ? ` (+ ${m.co.join(", ")})` : ""} | ${c.status} | ${c.before} → ${c.target} (${c.intended})${c.reached ? ` · reached ${c.reached.grade} (${c.reached.lane})` : ""} | ${c.verify} | ${c.lane} | ${esc(c.owner)} |`)
     }
     P()
     for (const c of rows) {
@@ -966,6 +1059,7 @@ function renderDoc(reg: Registries, ctx: { codePlanes: { planes: string[]; verbs
       P(`- Chain: ${c.chain}.`)
       P(`- Evidence (re-read every run): ${c.ev.map((e) => `\`${e[0]}:${e[1]}\` ${e[3] === "l" ? "carries" : e[3] === "d" ? "defines" : "calls"} \`${e[2]}\``).join("; ")}.`)
       P(`- Verdict: **${verdict}** (${c.before} today, ${c.intended} intended). ${c.note}`)
+      if (c.reached) P(`- Round Z result: **${c.before} → ${c.reached.grade}** (${c.reached.lane}; proof \`${c.reached.proof}\`, red at base). ${c.reached.evidence}`)
       P()
     }
   }
@@ -982,7 +1076,7 @@ function renderDoc(reg: Registries, ctx: { codePlanes: { planes: string[]; verbs
   P()
   for (const d of ctx.driven) P(`- ${d}`)
   P()
-  P("**Gaps:** the `closing` plane's real door (`approveCdaAction`) is not driven by any guard (structural scan + the shared door only); the voice tool route is not driven (its door is); every model and provider is a seam. No live verification.")
+  P("**Gaps:** the voice tool route is not driven (its door is); every model and provider is a seam; the `closing` plane's real door (`approveCdaAction`) is driven since ZA2 (`test:wave159-za2`, SIMULATED), but its refusals still reach people as codes (CROSS-LANE, ZD3). No live verification.")
   P()
   P("**Wave 156 journey census (P1–P9) — then and now:**")
   P()
@@ -1024,6 +1118,14 @@ function renderDoc(reg: Registries, ctx: { codePlanes: { planes: string[]; verbs
   P("## 10. Blind spots")
   P()
   for (const b of BLIND_SPOTS) P(`- ${b}`)
+  P()
+  P("## 11. Lane upgrades — before → after (keyed by the rows above; the baseline grades are never rewritten)")
+  P()
+  P("A grade that did not move is recorded as unchanged, with what the lane proved; the note says what is still short.")
+  P()
+  P("| Row | Lane · gate | Grade | Status | Verification · guard | Evidence | What changed, and what is still short |")
+  P("|---|---|---|---|---|---|---|")
+  for (const u of UPGRADES) P(`| \`${u.id}\` | ${u.lane} · ${esc(u.gate)} | ${u.before} → ${u.after}${u.after === u.before ? " (unchanged)" : ""} | ${u.statusBefore} → ${u.statusAfter} | ${u.verify} · \`${u.guard}\` | ${u.ev.map((e) => `${e[0]}:${e[1]} \`${esc(e[2])}\``).join("<br>")} | ${esc(u.note)} |`)
   P()
   return L.join("\n")
 }
@@ -1158,6 +1260,10 @@ async function main(): Promise<void> {
   check("every annotation is in the §11.2 vocabulary, the punch-list rule holds (≤ M2 where M3–M4 is intended ⇒ a lane or OWNER and a priority), and every row cites a live call site in product code", ann.length === 0, ann.join("; "))
   const plantedAnn = annotationDefects([{ ...CAPS[0], id: "za_control_unrepaired", before: "M1", intended: "M4", target: "M1", lane: "—", priority: undefined, ev: [["scripts/x.ts", 1, "x", "d"]] }])
   check("…POSITIVE CONTROL · an M1 row where M4 is intended with no lane, no priority and only script evidence is caught (3 defects)", plantedAnn.length >= 3, plantedAnn.join("; "))
+  const reachedBad = CAPS.filter((c) => c.reached && !reg.pkg.has(c.reached.proof)).map((c) => `${c.id} → ${c.reached!.proof}`)
+  check(`every lane result (${CAPS.filter((c) => c.reached).length} recorded) names a proof that is a package script`, reachedBad.length === 0, reachedBad.join("; "))
+  const plantedReached = annotationDefects([{ ...CAPS[0], id: "za_control_reached", before: "M2", intended: "M3", target: "M3", reached: { grade: "M4", lane: "—", proof: "a guard", evidence: "" } }])
+  check("…POSITIVE CONTROL · a lane result above the intended grade, from no lane, with no package-script proof and no evidence is caught (4 defects)", plantedReached.filter((d) => /reached/.test(d)).length >= 4, plantedReached.join("; "))
 
   const drift: string[] = []
   let evCount = 0
@@ -1310,12 +1416,29 @@ async function main(): Promise<void> {
     const foreign = await L.withActionLedger(ctx({ cycle: "za-foreign-1", action: "finance.residual.release", riskClass: "FINANCIAL", actor: { type: "manager", managerKey: "finance_manager" }, subject: { type: "residual", id: C }, sink: { decision: { id: "d-za", brokerageId: B2, decider: "finance_manager" } } }) as never,
       async () => { runs++; return { ok: true } }, { settle: () => ({ status: "executed", outcome: "done" }), replay: (c: Row) => ({ ok: false, refused: c.kind }) } as never, { client: w5 as never }) as Row
     const fRows = w5.tables.agent_action_ledger ?? []
-    check("RA02 NEGATIVE · action_sink: withActionLedger refuses a carried decision of ANOTHER TENANT before the claim — run never called, one do_nothing decision row (recorded DENY on plane tool_boundary — see the finding)",
-      runs === 0 && foreign?.ok === false && foreign?.refused === "refused" && fRows.length === 1 && /\.decision\.do_nothing$/.test(String(fRows[0].action)) && (fRows[0].detail as Row)?.governance?.plane === "tool_boundary" && (fRows[0].detail as Row)?.governance?.decision === "DENY", JSON.stringify(fRows.map((r) => ({ a: r.action, p: (r.detail as Row)?.governance?.plane, d: (r.detail as Row)?.governance?.decision }))))
-    driven.push("withActionLedger with another tenant's carried decision: refused before the claim, one `*.decision.do_nothing` row. FINDING: that row reads DENY on plane `tool_boundary` although the door is the generic one (a finance action, not a tool call) — `refuseCarriedDecision` (lib/kernel/action-ledger.ts:1546) reuses `refuseAtSink`, which always records `tool_boundary`; a reader counting refusals by plane attributes generic-door refusals to the tool boundary.")
+    check("RA02 NEGATIVE · action_sink: withActionLedger refuses a carried decision of ANOTHER TENANT before the claim — run never called, one do_nothing decision row recorded DENY on plane action_sink (the generic door's own plane, P19 — never tool_boundary)",
+      runs === 0 && foreign?.ok === false && foreign?.refused === "refused" && fRows.length === 1 && /\.decision\.do_nothing$/.test(String(fRows[0].action)) && (fRows[0].detail as Row)?.governance?.plane === "action_sink" && (fRows[0].detail as Row)?.governance?.decision === "DENY", JSON.stringify(fRows.map((r) => ({ a: r.action, p: (r.detail as Row)?.governance?.plane, d: (r.detail as Row)?.governance?.decision }))))
+    driven.push("withActionLedger with another tenant's carried decision: refused before the claim, one `*.decision.do_nothing` row reading DENY on plane `action_sink`. P19 (closed by ZA2): `refuseCarriedDecision` (lib/kernel/action-ledger.ts:1554) still reuses `refuseAtSink` but names its own plane, so a reader counting refusals by plane no longer attributes generic-door refusals to the tool boundary (test:wave159-za2 counts both planes; before ZA2 this row read `tool_boundary`).")
   } catch (e) {
     check("RA02 · the ledger doors load and run over the in-memory client", false, (e as Error).stack?.split("\n").slice(0, 3).join(" | "))
   }
+
+  // ── lane upgrades (Z-LANES-B2) ──
+  section("LANE UPGRADES · before → after, keyed by existing rows, each with live evidence and a red-at-base guard")
+  const upd = upgradeDefects(UPGRADES, CAPS, reg.pkg)
+  check(`every one of ${UPGRADES.length} lane-upgrade rows names an existing capability, starts from its baseline, stays within its intended grade and names a package-script guard`, upd.length === 0, upd.join("; "))
+  const base0 = CAPS.find((c) => g(c.intended) < 4) ?? CAPS[0]
+  const plantedUp = upgradeDefects([
+    { id: "za_control_no_such_row", lane: "ZD2", gate: "control", before: "M2", after: "M2", statusBefore: "PARTIAL", statusAfter: "PARTIAL", verify: "driven test", guard: "test:wave159-za", ev: [["lib/x.ts", 1, "x", "c"]], note: "control" },
+    { id: base0.id, lane: "ZD2", gate: "control", before: GRADES[(g(base0.before) + 1) % GRADES.length], after: "M4", statusBefore: base0.status, statusAfter: "PARTIAL", verify: "driven test", guard: "test:no-such-guard", ev: [["scripts/x.ts", 1, "x", "d"]], note: "control" },
+  ], CAPS, reg.pkg)
+  check("…POSITIVE CONTROL · an invented row id, a before that is not the baseline, an after above the intended grade, a guard that is no script and script-only evidence are each caught",
+    ["no such capability row", "but the baseline row says", "a package script", "no live call site", "not product code"].every((s) => plantedUp.some((d) => d.includes(s))) && plantedUp.some((d) => d.includes("above the intended")), plantedUp.join("; "))
+  const upDrift: string[] = []
+  for (const u of UPGRADES) for (const e of u.ev) { const d = evidenceDefect(ROOT, e); if (d) upDrift.push(`${u.id}: ${d}`) }
+  check(`every one of the ${UPGRADES.reduce((n, u) => n + u.ev.length, 0)} upgrade citations still exists and carries its symbol IN CODE (comments stripped, strings blanked)`, upDrift.length === 0, upDrift.join("; "))
+  const moved = UPGRADES[0] ? evidenceDefect(ROOT, [UPGRADES[0].ev[0][0], UPGRADES[0].ev[0][1] + 1, UPGRADES[0].ev[0][2], UPGRADES[0].ev[0][3]]) : "none"
+  check("…POSITIVE CONTROL · the same citation moved one line is caught", moved !== null, String(moved))
 
   // ── the generated doc ──
   section("DOC · docs/operations/WAVE159-RETROSPECTIVE-CAPABILITY-MATURITY.md is what the registries generate")

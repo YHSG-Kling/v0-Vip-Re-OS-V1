@@ -462,6 +462,36 @@ async function readLedTeamRoster(
   return { ok: true, teamIds, allTeamIds, agentIds }
 }
 
+/**
+ * The teams an agent is on NOW — by the SAME two membership sources readLedTeamRoster reads (agents.team_id and the active
+ * team_members rows), tenant-pinned, so "member of a team" is spelled once in this file.
+ *
+ * Wave 159, round Z, lane ZA2 (team transfer; ZL's CROSS-LANE 6): the contact gate's TEAM-LEAD branch
+ * (lib/auth/contact-access.ts assertCanActOnContact) judges an ASSIGNED contact by the team its agent works on NOW, not by the
+ * team_id stamped on the contact at conversion. An agent on some team that the lead does not lead is another team's; only an
+ * agent on NO team hands the decision back to the stamp. A refused read is `{ ok: false }` — never "on no team", which would
+ * quietly hand the decision back to the stale stamp (§3, fail closed).
+ */
+export async function readAgentCurrentTeams(
+  supabase: AnySupabase,
+  brokerageId: string,
+  agentId: string,
+): Promise<{ ok: true; teamIds: string[] } | { ok: false; reason: string }> {
+  if (!brokerageId || !agentId) return { ok: false, reason: "No tenant or agent to read" }
+  const [byAgent, byMembers] = await Promise.all([
+    supabase.from("agents").select("team_id").eq("brokerage_id", brokerageId).eq("id", agentId).maybeSingle(),
+    supabase.from("team_members").select("team_id").eq("brokerage_id", brokerageId).eq("agent_id", agentId).eq("is_active", true),
+  ])
+  if (byAgent.error || byMembers.error) return { ok: false, reason: "Could not resolve the agent's current team" }
+  const teamIds = [
+    ...new Set([
+      ((byAgent.data ?? null) as { team_id?: string | null } | null)?.team_id ?? "",
+      ...((byMembers.data ?? []) as Array<{ team_id: string | null }>).map((r) => r.team_id ?? ""),
+    ]),
+  ].filter(Boolean)
+  return { ok: true, teamIds }
+}
+
 async function resolveTeamLeadScope(
   supabase: AnySupabase,
   userId: string,

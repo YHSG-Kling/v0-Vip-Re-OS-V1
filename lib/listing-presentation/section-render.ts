@@ -30,6 +30,8 @@ import { companionCard, seoHintFromNarration, VIDEO_COVER_THUMB } from "@/lib/ge
 import type { CmaComp } from "@/lib/charts/cma-reel-data"
 import { listingAttributionLine, type ListingAttributionSource } from "@/lib/listings/attribution"
 import { isBuyerConsultationType } from "@/lib/listing-presentation/presell-policy"
+// PURE — the seller's private figures by VALUE (wave 159, ZD2 — P5); already in the graph through section-narration.
+import { sellerPrivateFiguresOf, findSellerPrivateFigures } from "@/lib/cma/customer-facing-guard"
 
 /**
  * The meeting reel's receipt (wave 158, lane 158E follow-up). `reused: true` means a reel for this presentation was already
@@ -232,12 +234,16 @@ export async function renderSectionsForPresentation(
   let skipped = 0
   let refused = 0
   const refusals: string[] = []
-  const { data: pres } = await supabase
+  // WAVE 159 (ZD2, P5): the row's own figures are read HERE (never rendered) so every clip's words can be screened against them
+  // below. A refused read FAILS CLOSED — nothing is staged, and the refusal is counted, never silent (CLAUDE.md §3).
+  const { data: pres, error: presErr } = await supabase
     .from("listing_presentations")
-    .select("brokerage_id, agent_user_id, property_address, contact_id, presentation_type")
+    .select("brokerage_id, agent_user_id, property_address, contact_id, presentation_type, cma_low_value, cma_mid_value, cma_high_value, net_sheet")
     .eq("id", presentationId)
     .maybeSingle()
+  if (presErr) return { rendered, skipped, refused: 1, refusals: [`the presentation could not be read (${presErr.message}) — no clip was staged`] }
   if (!pres?.brokerage_id) return { rendered, skipped, refused, refusals }
+  const privateFigures = sellerPrivateFiguresOf(pres as Parameters<typeof sellerPrivateFiguresOf>[0])
   // WAVE 159 (159D, acceptance 45): the seller producer never renders a buyer consultation's sections (its own producer does).
   if (isBuyerConsultationType((pres as { presentation_type?: string | null }).presentation_type)) return { rendered, skipped, refused: 1, refusals: ["a buyer consultation is rendered by its own producer, never the listing section reels"] }
   const market = await premeetingMarketFacts(presentationId, supabase)
@@ -426,6 +432,18 @@ export async function renderSectionsForPresentation(
     // cancelled render_id to the section — so the drip delivered nothing and
     // the section looked handled. Refused by NAME and counted instead; the
     // section keeps render_id null and drips as a card, which is honest.
+    // THE SELLER'S OWN FIGURES NEVER RIDE A CLIP (wave 159, ZD2 — P5). The narration is what the voice SPEAKS, the caption script
+    // is what is BURNED IN as subtitles, the bullets and the share card are what the frame SHOWS — each is screened by VALUE against
+    // this seller's private figures (a bare "432,500" passes a currency-shape check). A hit refuses the clip by name; the reason
+    // names which figure, never its amount.
+    const clipWords: Array<[string, unknown]> = [["narration (the spoken audio script)", inputProps.narrationScript], ["captions (the burned-in subtitles)", inputProps.captionScript], ["on-screen bullets", (inputProps.bullets as string[]).join(" \n ")], ["title", inputProps.title], ["share card", JSON.stringify(inputProps.thumbnail_props ?? null)]]
+    const figureHits = clipWords.flatMap(([where, v]) => findSellerPrivateFigures(typeof v === "string" ? v : null, privateFigures).map((label) => `${label} in the ${where}`))
+    if (figureHits.length > 0) {
+      const reason = `a private seller figure reached the clip — ${figureHits.join("; ")} — not staged (the seller's figures are reviewed in person only)`
+      console.warn(`[section-render] ${presentationId} section ${s.section_key} refused — ${reason}`)
+      skipped++; refused++; refusals.push(`${s.section_key}: ${reason}`)
+      continue
+    }
     const missing = missingContentProps("ListingSectionReel", inputProps)
     if (missing.length > 0) {
       const reason = describeMissingContent("ListingSectionReel", missing)

@@ -167,6 +167,8 @@ export interface RedditPlatformLicense {
 }
 
 export interface RedditLicenseState { licenses: RedditPlatformLicense[]; readError: string | null }
+/** ZD1: the store a state was read from (a non-enumerable key — never serialized, never compared). */
+const STATE_STORE: unique symbol = Symbol("reddit_license_store")
 
 const SUBREDDIT_RE = /^[a-z0-9_]{2,40}$/
 
@@ -267,7 +269,8 @@ export async function loadRedditLicenseState(client?: { from: (t: string) => any
       .order("created_at", { ascending: false })
       .limit(REDDIT_LICENSE_EVENT_LIMIT)
     if (error) return { licenses: [], readError: error.message ?? "the license record could not be read" }
-    return { licenses: foldRedditLicenseEvents((data ?? []) as AuditRow[]), readError: null }
+    // ZD1: the state remembers WHERE it was read (non-enumerable — never serialized), so the rate window is taken in the same store.
+    return Object.defineProperty({ licenses: foldRedditLicenseEvents((data ?? []) as AuditRow[]), readError: null }, STATE_STORE, { value: db, enumerable: false }) as RedditLicenseState
   } catch (e) {
     return { licenses: [], readError: (e as Error)?.message ?? String(e) }
   }
@@ -324,31 +327,61 @@ export function decideRedditAccess(state: RedditLicenseState, q: { now: Date; en
   return { allowed: true, licenseId: lic.licenseId, agreementReference: lic.agreement.reference, rateLimitPerMinute: lic.rateLimitPerMinute, retentionDays: lic.retentionDays, deletionPropagationHours: lic.deletionPropagationHours, aiUse: lic.aiUse }
 }
 
-/** Per-license request times in this process (the license's rate limit, enforced before each call). BLIND SPOT: per instance —
- *  two concurrent serverless instances each hold their own window. */
-const REQUEST_TIMES = new Map<string, number[]>()
-/** Take one request slot under the license's per-minute limit; false = the limit is reached (the call is not made). */
-function takeRedditRateSlot(licenseId: string, perMinute: number, nowMs: number): boolean {
-  const times = (REQUEST_TIMES.get(licenseId) ?? []).filter((t) => nowMs - t < 60_000)
-  if (times.length >= perMinute) { REQUEST_TIMES.set(licenseId, times); return false }
-  times.push(nowMs)
-  REQUEST_TIMES.set(licenseId, times)
-  return true
+// ══ THE LICENSE'S RATE LIMIT, ACROSS EVERY PROCESS (wave 159 round Z, lane ZD1 — PUNCHLIST P12 / Y10 R6) ══════════════════════════════
+// TOMBSTONE: an in-process window (a module-level Map of request times, takeRedditRateSlot) lived here — "BLIND SPOT: per instance — two
+// concurrent serverless instances each hold their own window", so N instances could make N × the agreement's per-minute limit.
+// SURVIVOR: the window now lives in the store the license itself lives in — superadmin_audit_log (the license's own record; a system
+// row, actor_email 'system:…', is admitted by m681's CHECK). Each request INSERTS its slot claim first, then reads the minute's claims
+// for that license; it is admitted only when fewer than the limit OTHER claims sit in that minute (whatever their order — every
+// process sees the same rows), so at most `rateLimitPerMinute` requests are admitted per minute however many processes ask. A claim that could
+// not be written, or a window that could not be read, REFUSES (fail closed). A refused claim still counts against the minute
+// (conservative: it can only under-admit). The license fold reads only record / co-sign / revoke rows, so slot rows never touch it.
+export const REDDIT_RATE_SLOT_ACTION = "platform.data_license.reddit.request_slot"
+const RATE_SLOT_ACTOR = "system:reddit_rate_window"
+type SlotStore = { from: (t: string) => any }
+
+/** Take one request slot under the license's per-minute limit in the SHARED store; refused = the call is not made. */
+async function takeRedditRateSlot(store: SlotStore | null, a: { licenseId: string; perMinute: number; now: Date; endpoint: RedditEndpoint; purpose: RedditPurpose; subreddit: string | null }): Promise<{ ok: true } | { ok: false; code: "rate_limited" | "unreadable"; reason: string }> {
+  const refuse = (code: "rate_limited" | "unreadable", reason: string) => ({ ok: false as const, code, reason })
+  try {
+    const db = store ?? (await import("@/lib/supabase/service")).createServiceClient()
+    const at = a.now.toISOString()
+    const { data: mine, error } = await db.from("superadmin_audit_log").insert({
+      action: REDDIT_RATE_SLOT_ACTION, actor_user_id: null, actor_email: RATE_SLOT_ACTOR, target_type: REDDIT_LICENSE_TARGET_TYPE, target_id: a.licenseId, created_at: at,
+      details: { license_id: a.licenseId, endpoint: a.endpoint, purpose: a.purpose, subreddit: a.subreddit },
+    }).select("id, created_at")
+    const own = ((mine ?? []) as Array<{ id: string; created_at: string | null }>)[0]
+    if (error || !own) return refuse("unreadable", `The shared Reddit request window could not be recorded (${error?.message ?? "no row returned"}), so this request is not made.`)
+    const cap = a.perMinute * 4 + 50
+    const { data: win, error: wErr } = await db.from("superadmin_audit_log").select("id, created_at")
+      .eq("action", REDDIT_RATE_SLOT_ACTION).eq("target_id", a.licenseId).gte("created_at", new Date(a.now.getTime() - 60_000).toISOString())
+      .order("created_at", { ascending: true }).limit(cap)
+    if (wErr) return refuse("unreadable", `The shared Reddit request window could not be read (${wErr.message}), so this request is not made.`)
+    const rows = (win ?? []) as Array<{ id: string; created_at: string | null }>
+    if (rows.length >= cap) return refuse("rate_limited", `The Reddit agreement allows ${a.perMinute} requests a minute; that limit is reached, so this request waits for the next run.`)
+    // Every OTHER claim this minute counts, whatever its order: the admitted request whose read came last saw every other admitted
+    // claim (each was written before its own read), so at most `perMinute` are ever admitted. Concurrent claims can both be refused.
+    const others = rows.filter((r) => String(r.id) !== String(own.id)).length
+    return others < a.perMinute ? { ok: true } : refuse("rate_limited", `The Reddit agreement allows ${a.perMinute} requests a minute; that limit is reached, so this request waits for the next run.`)
+  } catch (e) {
+    return refuse("unreadable", `The shared Reddit request window could not be reached (${(e as Error)?.message ?? String(e)}), so this request is not made.`)
+  }
 }
 
 /**
  * Decide AND take a rate slot — what every automated Reddit caller asks before its one request (the Apify post search in the
  * lead, recruiting and prospect sourcers included). Loads the record when `state` is not given. Refused = the caller makes ZERO
- * calls.
+ * calls. The slot is taken in the store the license was read from (the caller's client, else the state's own store, else the
+ * service client) — one window for every process.
  */
 export async function authorizeRedditCall(q: { endpoint: RedditEndpoint; purpose: RedditPurpose; subreddit: string | null; moderatorPermission?: boolean; state?: RedditLicenseState; client?: { from: (t: string) => any }; now?: Date }): Promise<RedditAccessDecision> {
   const now = q.now ?? new Date()
   const state = q.state ?? await loadRedditLicenseState(q.client)
   const d = decideRedditAccess(state, { now, endpoint: q.endpoint, purpose: q.purpose, subreddit: q.subreddit, moderatorPermission: q.moderatorPermission })
   if (!d.allowed) return d
-  if (!takeRedditRateSlot(d.licenseId, d.rateLimitPerMinute, now.getTime())) {
-    return { allowed: false, code: "rate_limited", reason: `The Reddit agreement allows ${d.rateLimitPerMinute} requests a minute; that limit is reached, so this request waits for the next run.`, alternate: REDDIT_ALTERNATE_SOURCE }
-  }
+  const store = q.client ?? (state as { [STATE_STORE]?: SlotStore })[STATE_STORE] ?? null
+  const slot = await takeRedditRateSlot(store, { licenseId: d.licenseId, perMinute: d.rateLimitPerMinute, now, endpoint: q.endpoint, purpose: q.purpose, subreddit: q.subreddit })
+  if (!slot.ok) return { allowed: false, code: slot.code, reason: slot.reason, alternate: REDDIT_ALTERNATE_SOURCE }
   return d
 }
 
