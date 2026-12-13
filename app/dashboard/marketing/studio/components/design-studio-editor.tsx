@@ -60,7 +60,9 @@ type SaveState = "saved" | "unsaved" | "saving" | "refused" | "conflict"
 /** The server's saved design a conflict refusal carries (design-store.ts DesignConflictCurrent, restated here so this client
  *  module imports nothing from the server store). */
 type ConflictCurrent = { revision: number; doc: DesignDocument; savedAt: string | null; savedByYou: boolean }
-type ConflictState = { current: ConflictCurrent | null; base: DesignDocument | null; startedFrom: number; choices: Record<string, "mine" | "theirs">; message: string }
+/** `restore` is set when the refused write was a version RESTORE (a restore is not a merge: it has no edit of this tab's to combine). */
+type ConflictState = { current: ConflictCurrent | null; base: DesignDocument | null; startedFrom: number; choices: Record<string, "mine" | "theirs">; message: string; restore?: { n: number; name: string } | null }
+type ConflictChoice = "reload" | "keep_mine" | "merge" | "latest" | "latest_then_restore"
 type Box = { x: number; y: number; w: number; h: number }
 type Pt = { x: number; y: number }
 type TextL = Extract<DesignLayer, { kind: "text" }>
@@ -145,6 +147,48 @@ function runsHtml(l: TextL, brand: DesignBrand, scale: number): string {
     return `<span style="font-size:${size}px;color:${color};font-weight:${(r.bold ?? l.bold) ? 700 : 400};font-style:${(r.italic ?? l.italic) ? "italic" : "normal"};letter-spacing:${(r.tracking ?? l.tracking ?? 0) / 1000}em">${esc(String(r.text ?? ""))}</span>`
   }).join("")
 }
+// ── the conflict rules (PURE: the dialog previews and the save sends the SAME merge — test:wave159-zrc drives them) ─────────────
+/** PURE — the three-way merge a conflict resolves to: base = the common ancestor this tab's edit started from, mine = this tab's
+ *  edit (still unsaved), theirs = the newest save. A conflict the person has not chosen keeps theirs. */
+function mergeForConflict(c: ConflictState, mine: DesignDocument): { doc: DesignDocument; conflicts: MergeConflict[]; choseMine: number } | null {
+  if (!c.current) return null
+  const choose = (x: MergeConflict) => c.choices[x.key] ?? "theirs"
+  const m = mergeDesignDocuments(c.base ?? c.current.doc, mine, c.current.doc, choose)
+  return { doc: m.doc, conflicts: m.conflicts, choseMine: m.conflicts.filter((x) => choose(x) === "mine").length }
+}
+/** PURE — the conflict left when a merge or keep-mine save is refused because ANOTHER save landed first. Only "theirs" moves to the
+ *  newest save; the BASE stays the common ancestor (and startedFrom its revision). Nothing of this tab's edit was saved, so the
+ *  previous "theirs" is not its ancestor: taken as the base (round Z review, finding C2), every change the other tab made in the
+ *  first round read as one this tab had reverted, and the next merge silently dropped it. */
+function conflictAfterRefusal(c: ConflictState, current: ConflictCurrent, message: string): ConflictState {
+  return { ...c, current, message }
+}
+/** PURE — the conflict a version RESTORE meets when the design moved after this tab loaded it. It carries the version, and no base:
+ *  there is nothing of this tab's to merge, only a version to put back on top of what is saved now. */
+function restoreConflict(n: number, name: string, startedFrom: number, current: ConflictCurrent | null, message: string): ConflictState {
+  return { current, base: null, startedFrom, choices: {}, message, restore: { n, name } }
+}
+/** PURE — the choices a conflict offers, in order (the last of several is the primary). A restore offers "load the latest" and "load
+ *  the latest, then restore" — never merge or keep-mine, which would save this tab's PRE-restore copy over the other save and
+ *  restore nothing (round Z review, finding C4). */
+function conflictChoices(c: Pick<ConflictState, "current" | "restore">): ConflictChoice[] {
+  if (c.restore) return ["latest", "latest_then_restore"]
+  return c.current ? ["reload", "keep_mine", "merge"] : ["reload"]
+}
+const CHOICE_LABEL: Record<ConflictChoice, string> = { reload: "Reload theirs", keep_mine: "Keep mine", merge: "Merge and save", latest: "Load the latest save", latest_then_restore: "Load latest, then restore" }
+/** The ARIA radio-group keys — the pattern app/components/ui/radio-group.tsx gets from Radix, written here because this editor adds
+ *  no module to the app's import graph: ONE tab stop per group (rovingStop: the checked option, else the first), and the arrow keys
+ *  (and Home / End) move to AND choose the next option, wrapping at the ends. The key stops here, so an arrow on a control never also
+ *  nudges the selected layer through the canvas's own keys (round Z review, finding C8). True when it handled the key. */
+function radioKeyDown(e: ReactKeyboardEvent<HTMLElement>, i: number, n: number, choose: (j: number) => void): boolean {
+  const j = n < 1 ? -1 : e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % n : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1
+  if (j < 0) return false
+  e.preventDefault(); e.stopPropagation()
+  choose(j)
+  e.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]')[j]?.focus()
+  return true
+}
+const rovingStop = (checked: number, i: number) => (i === (checked < 0 ? 0 : checked) ? 0 : -1)
 function caretOffsets(el: HTMLElement): { start: number; end: number } | null {
   const s = window.getSelection()
   if (!s || !s.rangeCount) return null
@@ -254,6 +298,9 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     revisionRef.current = o.revision
     savedJsonRef.current = JSON.stringify(o.doc)
     baseDocRef.current = o.doc
+    // the ref moves NOW, not at the next render: a step awaited right after this load (load the latest, then restore) must save
+    // from the design just loaded, never from the copy it replaced
+    docRef.current = o.doc
     conflictRef.current = false
     const h = historyInit()
     histRef.current = h
@@ -362,26 +409,36 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
   }
 
   // ── a conflict: merge, keep mine (theirs is kept as a version), or reload theirs — never a silent overwrite ──────────────
-  const resolveConflict = async (mode: "merge" | "keep_mine" | "reload") => {
+  // A RESTORE that met a newer save is not a merge: load the latest, and (if asked) restore the version on top of it.
+  const resolveConflict = async (mode: ConflictChoice) => {
     const c = conflict
     if (!c || !opened) return
-    if (mode === "reload" || !c.current) {
+    if (c.restore) {
+      const { n, name } = c.restore
+      conflictRef.current = false; setConflict(null)
+      await openDesign(opened.id)
+      if (mode === "latest_then_restore") { await doRestore(n); return }
+      setMessage(`Loaded the latest save. Version ${n} (“${name}”) was not restored — restore it from Versions when you are ready.`)
+      return
+    }
+    if ((mode !== "merge" && mode !== "keep_mine") || !c.current) {
       conflictRef.current = false; setConflict(null)
       await openDesign(opened.id)
       setMessage("Reloaded the saved design. Your unsaved edits were set aside; undo is cleared.")
       return
     }
     const cur = docRef.current
-    if (!cur) return
+    const m = cur ? mergeForConflict(c, cur) : null
+    if (!cur || !m) return
     const theirs = c.current
-    const m = mergeDesignDocuments(c.base ?? theirs.doc, cur, theirs.doc, (x) => c.choices[x.key] ?? "theirs")
     const toSave = mode === "merge" ? m.doc : cur
-    const choseMine = mode === "merge" ? m.conflicts.filter((x) => (c.choices[x.key] ?? "theirs") === "mine").length : m.conflicts.length
+    const choseMine = mode === "merge" ? m.choseMine : m.conflicts.length
     setBusy("merge")
     const r = await saveDesignAction(opened.id, toSave, theirs.revision, { mode, startedFrom: c.startedFrom, theirsRevision: theirs.revision, conflicts: m.conflicts.length, choseMine })
     setBusy(null)
     if (!r.ok) {
-      if (r.conflict && r.current) { setConflict({ ...c, current: r.current, base: theirs.doc, startedFrom: theirs.revision, message: r.error }); return }
+      // another save landed while this one was in flight: only "theirs" moves — the merge base stays this edit's common ancestor
+      if (r.conflict && r.current) { setConflict(conflictAfterRefusal(c, r.current, r.error)); return }
       setConflict({ ...c, message: r.errors?.length ? r.errors.join(" ") : r.error })
       return
     }
@@ -819,7 +876,9 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     const r = await restoreDesignVersionAction(opened.id, n, before)
     setBusy(null)
     if (!r.ok) {
-      if (r.conflict) { conflictRef.current = true; setConflict({ current: r.current ?? null, base: baseDocRef.current, startedFrom: before, choices: {}, message: r.error }); setSaveState("conflict"); return }
+      // the design moved since this tab loaded it: nothing was restored, and nothing of this tab's is unsaved (flush ran above) —
+      // the dialog offers "load the latest, then restore", never a merge over a restore
+      if (r.conflict) { conflictRef.current = true; setConflict(restoreConflict(n, opened.versions.find((x) => x.n === n)?.name ?? `Version ${n}`, before, r.current ?? null, r.error)); return }
       setServerErrors(r.errors?.length ? r.errors : [r.error]); setMessage(`Version ${n} was not restored.`); return
     }
     revisionRef.current = r.revision
@@ -935,23 +994,48 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     conflict: { dot: "bg-vip-caution", text: "Changed elsewhere — choose a merge" },
   }
   const fieldSource = (f: DesignFieldKey): string => f.startsWith("listing.") ? (listing ? "Listing record" : "Listing record · none chosen") : f === "issue.label" ? "Newsletter issue record" : DESIGN_SOURCED_FIELDS.has(f) ? "Market reading for the ZIP" : f === "brokerage.postal_address" ? "Brokerage record" : f.startsWith("agent.") ? "Agent and License record" : "Brand kit"
-  const conflictView = conflict ? (() => {
+  const conflictView = conflict && !conflict.restore ? (() => {
     const theirs = conflict.current
     const cur = docRef.current
-    if (!theirs || !cur) return { theirs, merged: null as null | { doc: DesignDocument; conflicts: MergeConflict[] }, diff: [] as string[] }
-    const merged = mergeDesignDocuments(conflict.base ?? theirs.doc, cur, theirs.doc, (x) => conflict.choices[x.key] ?? "theirs")
-    return { theirs, merged, diff: diffDesignDocuments(conflict.base ?? theirs.doc, theirs.doc, 8) }
+    const merged = theirs && cur ? mergeForConflict(conflict, cur) : null
+    return { theirs, merged, diff: theirs && merged ? diffDesignDocuments(conflict.base ?? theirs.doc, theirs.doc, 8) : [] as string[] }
   })() : null
+  const restoring = conflict?.restore ?? null
+  const choiceIcon: Partial<Record<ConflictChoice, ReactNode>> = {
+    reload: <RefreshCw className="h-4 w-4" aria-hidden />, latest: <RefreshCw className="h-4 w-4" aria-hidden />,
+    merge: busy === "merge" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <GitMerge className="h-4 w-4" aria-hidden />,
+    latest_then_restore: <History className="h-4 w-4" aria-hidden />,
+  }
 
   const conflictDialog = conflict ? (
-    <Modal label="Resolve a save conflict" onClose={() => undefined} size="lg" focusFirst={false}>
+    <Modal label={restoring ? "A restore met a newer save" : "Resolve a save conflict"} onClose={() => undefined} size="lg" focusFirst={false}>
       <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-vip-caution/20 text-vip-champagne"><GitMerge className="h-4 w-4" aria-hidden /></span>
+        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-vip-caution/20 text-vip-champagne">{restoring ? <History className="h-4 w-4" aria-hidden /> : <GitMerge className="h-4 w-4" aria-hidden />}</span>
         <div className="min-w-0">
-          <h2 className="font-display text-xl text-vip-porcelain">This design was saved somewhere else first</h2>
-          <p className="mt-1 text-sm text-white/70">{conflict.current ? `Revision ${conflict.current.revision} was saved ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} at ${clock(conflict.current.savedAt)}, after you started from revision ${conflict.startedFrom}. Nothing was overwritten — choose how to combine the two.` : conflict.message}</p>
+          <h2 className="font-display text-xl text-vip-porcelain">{restoring ? "Nothing was restored — the design changed first" : "This design was saved somewhere else first"}</h2>
+          <p className="mt-1 text-sm text-white/70">{restoring
+            ? (conflict.current ? `Revision ${conflict.current.revision} was saved ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} at ${clock(conflict.current.savedAt)}, after you opened revision ${conflict.startedFrom}. Restoring version ${restoring.n} (“${restoring.name}”) now would replace a save you have not seen.` : conflict.message)
+            : conflict.current ? `Revision ${conflict.current.revision} was saved ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} at ${clock(conflict.current.savedAt)}, after you started from revision ${conflict.startedFrom}. Nothing was overwritten — choose how to combine the two.` : conflict.message}</p>
         </div>
       </div>
+      {restoring ? (
+        <div className="mt-5 grid gap-3 sm:grid-cols-[220px_1fr]">
+          {conflict.current ? (
+            <figure className="rounded-lg border border-white/10 bg-black/25 p-2">
+              <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: svgOf(conflict.current.doc, Math.min(pageIndex, conflict.current.doc.pages.length - 1), 220, "rs-") }} />
+              <figcaption className="mt-2 text-xs font-medium text-white/75">The latest save · revision {conflict.current.revision}</figcaption>
+            </figure>
+          ) : null}
+          <div className="rounded-lg border border-vip-champagne/25 bg-vip-champagne/[0.06] p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-vip-champagne">A restore is not a merge</p>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-sm text-white/80">
+              <li>Load the latest save{conflict.current ? ` (revision ${conflict.current.revision})` : ""}, so you see what is there now.</li>
+              <li>Version {restoring.n} (“{restoring.name}”) then goes back on top as a new revision.</li>
+              <li>What is there now is kept as a version first, and undo brings it back.</li>
+            </ol>
+          </div>
+        </div>
+      ) : null}
       {conflictView?.theirs && conflictView.merged ? (
         <>
           <div className="mt-5 grid grid-cols-3 gap-3">
@@ -988,9 +1072,11 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
       ) : null}
       {conflict.current && conflict.message && !/changed elsewhere/i.test(conflict.message) ? <p role="alert" className="mt-3 rounded-md border border-red-400/30 bg-red-400/10 p-2 text-xs text-red-200">{conflict.message}</p> : null}
       <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
-        <button type="button" onClick={() => void resolveConflict("reload")} disabled={busy === "merge"} className={btnGhost}><RefreshCw className="h-4 w-4" aria-hidden />Reload theirs</button>
-        {conflict.current ? <button type="button" onClick={() => void resolveConflict("keep_mine")} disabled={busy === "merge"} className={btnGhost}>Keep mine <span className="text-white/50">(theirs kept as a version)</span></button> : null}
-        {conflict.current ? <button type="button" onClick={() => void resolveConflict("merge")} disabled={busy === "merge"} className={btnPrimary}>{busy === "merge" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <GitMerge className="h-4 w-4" aria-hidden />}Merge and save</button> : null}
+        {conflictChoices(conflict).map((choice, i, all) => (
+          <button key={choice} type="button" onClick={() => void resolveConflict(choice)} disabled={!!busy} className={all.length > 1 && i === all.length - 1 ? btnPrimary : btnGhost}>
+            {choiceIcon[choice] ?? null}{CHOICE_LABEL[choice]}{choice === "keep_mine" ? <span className="text-white/50">(theirs kept as a version)</span> : null}
+          </button>
+        ))}
       </div>
     </Modal>
   ) : null
@@ -1486,10 +1572,11 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
       </PanelSection>
       <PanelSection title="Blend">
         <div role="radiogroup" aria-label="Blend mode" className="grid grid-cols-3 gap-1.5">
-          {DESIGN_BLEND_MODES.map((b) => {
+          {DESIGN_BLEND_MODES.map((b, i, all) => {
             const on = (fadeable[0].blend ?? "normal") === b
+            const blendTo = (nb: DesignBlend) => patchSel((l) => { if (l.kind === "qr" || l.kind === "imprint") return l; if (nb === "normal") { const { blend: _b, ...rest } = l; void _b; return rest as DesignLayer } return { ...l, blend: nb } })
             return (
-              <button key={b} type="button" role="radio" aria-checked={on} onClick={() => { patchSel((l) => { if (l.kind === "qr" || l.kind === "imprint") return l; if (b === "normal") { const { blend: _b, ...rest } = l; void _b; return rest as DesignLayer } return { ...l, blend: b } }) }} className={`rounded-lg border p-1.5 text-left ${on ? "border-vip-champagne/70 bg-vip-champagne/10" : "border-white/10 bg-white/[0.02] hover:border-white/25"} ${ringCls}`}>
+              <button key={b} type="button" role="radio" aria-checked={on} tabIndex={rovingStop(all.indexOf(fadeable[0].blend ?? "normal"), i)} onKeyDown={(e) => radioKeyDown(e, i, all.length, (j) => blendTo(all[j]))} onClick={() => blendTo(b)} className={`rounded-lg border p-1.5 text-left ${on ? "border-vip-champagne/70 bg-vip-champagne/10" : "border-white/10 bg-white/[0.02] hover:border-white/25"} ${ringCls}`}>
                 <span aria-hidden className="relative block h-10 overflow-hidden rounded-md" style={{ background: `linear-gradient(135deg, ${resolveColor("brand:secondary", brand) ?? "#c2a060"} 0%, ${resolveColor("brand:primary", brand) ?? "#0b3d5c"} 100%)` }}>
                   <span className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ background: resolveColor("brand:accent", brand) ?? "#2f8f83", mixBlendMode: b === "normal" ? undefined : b }} />
                 </span>
@@ -1721,7 +1808,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
                     onInput={onEditInput}
                     onKeyDown={onEditKey}
                     onBlur={(e) => { if (!(e.relatedTarget as HTMLElement | null)?.closest("[data-chrome],[data-inspector]")) endEdit() }}
-                    className="absolute z-10 whitespace-pre-wrap break-words outline outline-2 outline-offset-2 outline-vip-champagne [caret-color:#C7A66B]"
+                    className="absolute z-10 whitespace-pre-wrap break-words outline outline-2 outline-offset-2 outline-vip-champagne caret-vip-champagne"
                     style={{ left: editLayer.x * scale, top: editLayer.y * scale, width: editLayer.w * scale, minHeight: editLayer.h * scale, fontFamily: faceFamily(editLayer.face), fontSize: editLayer.fontSize * scale, lineHeight: editLayer.lineHeight ?? 1.25, textAlign: editLayer.align ?? "left", textTransform: editLayer.caps ? "uppercase" : undefined, transform: editLayer.rotation ? `rotate(${editLayer.rotation}deg)` : undefined, background: "rgba(199,166,107,0.06)" }}
                   />
                 ) : null}
@@ -1890,10 +1977,12 @@ function PanelSection({ title, children }: { title: string; children: ReactNode 
     </section>
   )
 }
+/** A segmented choice — an ARIA radio group: one tab stop, the arrow keys move and choose (radioKeyDown). */
 function Seg({ label, value, options, onChange }: { label: string; value: string; options: Array<[string, ReactNode]>; onChange: (v: string) => void }) {
+  const at = options.findIndex(([v]) => v === value)
   return (
     <div role="radiogroup" aria-label={label} className="flex rounded-md border border-white/10 bg-black/25 p-0.5">
-      {options.map(([v, node]) => <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)} className={`flex h-7 flex-1 items-center justify-center rounded px-2 text-xs font-medium ${value === v ? "bg-white/[0.12] text-vip-porcelain shadow" : "text-white/60 hover:text-vip-porcelain"} ${ringCls}`}>{node}</button>)}
+      {options.map(([v, node], i) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={rovingStop(at, i)} onKeyDown={(e) => radioKeyDown(e, i, options.length, (j) => onChange(options[j][0]))} onClick={() => onChange(v)} className={`flex h-7 flex-1 items-center justify-center rounded px-2 text-xs font-medium ${value === v ? "bg-white/[0.12] text-vip-porcelain shadow" : "text-white/60 hover:text-vip-porcelain"} ${ringCls}`}>{node}</button>)}
     </div>
   )
 }
@@ -1910,20 +1999,25 @@ function Slider({ label, value, min, max, step, unit, onChange }: { label: strin
   return (
     <label className="block">
       <span className="flex items-center justify-between text-xs text-white/65"><span>{label}</span><span className="tabular-nums text-white/85">{Math.round(value * 100) / 100}{unit}</span></span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="mt-1.5 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-[#C7A66B]" />
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="mt-1.5 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-vip-champagne" />
     </label>
   )
 }
 function Swatches({ label, value, brand, allowNone, onChange }: { label: string; value: DesignColor | null; brand: DesignBrand; allowNone?: boolean; onChange: (c: DesignColor | null) => void }) {
   const [hex, setHex] = useState("")
   const custom = value && !(BRAND_COLOR_TOKENS as readonly string[]).includes(value) ? value : null
+  // the radio order on screen: None (when allowed), the brand tokens, then the custom colour in use — one tab stop for the group
+  const opts: Array<DesignColor | null> = [...(allowNone ? [null] : []), ...BRAND_COLOR_TOKENS, ...(custom ? [custom] : [])]
+  const at = opts.indexOf(value)
+  const keys = (i: number) => (e: ReactKeyboardEvent<HTMLElement>) => radioKeyDown(e, i, opts.length, (j) => onChange(opts[j]))
+  const off = allowNone ? 1 : 0
   return (
     <div>
       <p className="mb-1.5 text-xs text-white/65">{label}{value ? <span className="ml-1 text-white/60">· {(BRAND_COLOR_TOKENS as readonly string[]).includes(value) ? COLOR_TOKEN_LABEL[value as (typeof BRAND_COLOR_TOKENS)[number]] : value.toUpperCase()}</span> : null}</p>
       <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-1.5">
-        {allowNone ? <button type="button" role="radio" aria-checked={value === null} aria-label="None" onClick={() => onChange(null)} className={`relative h-6 w-6 overflow-hidden rounded-full border border-white/25 bg-transparent ${value === null ? "outline outline-2 outline-offset-2 outline-vip-champagne" : ""} ${ringCls}`}><span className="absolute left-1/2 top-[-2px] h-7 w-px -translate-x-1/2 rotate-45 bg-red-400" aria-hidden /></button> : null}
-        {BRAND_COLOR_TOKENS.map((t) => <button key={t} type="button" role="radio" aria-checked={value === t} aria-label={COLOR_TOKEN_LABEL[t]} title={COLOR_TOKEN_LABEL[t]} onClick={() => onChange(t)} className={`h-6 w-6 rounded-full ring-1 ring-inset ring-white/20 ${value === t ? "outline outline-2 outline-offset-2 outline-vip-champagne" : ""} ${ringCls}`} style={{ background: resolveColor(t, brand) ?? "#000" }} />)}
-        {custom ? <span role="radio" aria-checked="true" aria-label={`Custom ${custom}`} className="h-6 w-6 rounded-full outline outline-2 outline-offset-2 outline-vip-champagne" style={{ background: custom }} /> : null}
+        {allowNone ? <button type="button" role="radio" aria-checked={value === null} aria-label="None" tabIndex={rovingStop(at, 0)} onKeyDown={keys(0)} onClick={() => onChange(null)} className={`relative h-6 w-6 overflow-hidden rounded-full border border-white/25 bg-transparent ${value === null ? "outline outline-2 outline-offset-2 outline-vip-champagne" : ""} ${ringCls}`}><span className="absolute left-1/2 top-[-2px] h-7 w-px -translate-x-1/2 rotate-45 bg-red-400" aria-hidden /></button> : null}
+        {BRAND_COLOR_TOKENS.map((t, k) => <button key={t} type="button" role="radio" aria-checked={value === t} aria-label={COLOR_TOKEN_LABEL[t]} title={COLOR_TOKEN_LABEL[t]} tabIndex={rovingStop(at, k + off)} onKeyDown={keys(k + off)} onClick={() => onChange(t)} className={`h-6 w-6 rounded-full ring-1 ring-inset ring-white/20 ${value === t ? "outline outline-2 outline-offset-2 outline-vip-champagne" : ""} ${ringCls}`} style={{ background: resolveColor(t, brand) ?? "#000" }} />)}
+        {custom ? <span role="radio" aria-checked="true" aria-label={`Custom ${custom}`} tabIndex={rovingStop(at, opts.length - 1)} onKeyDown={keys(opts.length - 1)} className={`h-6 w-6 rounded-full outline outline-2 outline-offset-2 outline-vip-champagne ${ringCls}`} style={{ background: custom }} /> : null}
       </div>
       <div className="mt-1.5 flex gap-1">
         <input value={hex} onChange={(e) => setHex(e.target.value)} placeholder="#1a2b3c" aria-label={`${label}: custom colour (hex)`} className={`${inputCls} h-7 font-mono text-xs`} />
@@ -1957,7 +2051,7 @@ function ShapeControls({ l, brand, set }: { l: ShapeL; brand: DesignBrand; set: 
       {l.shape === "icon" ? (
         <PanelSection title="Icon">
           <div role="radiogroup" aria-label="Icon" className="grid grid-cols-7 gap-1">
-            {DESIGN_ICONS.map((i) => <button key={i} type="button" role="radio" aria-checked={(l.icon ?? "home") === i} aria-label={i} title={i} onClick={() => set((x) => ({ ...x, icon: i as DesignIcon }))} className={`${btnToggle} h-8 w-full text-[10px] capitalize ${(l.icon ?? "home") === i ? toggleOn : ""}`}>{i.slice(0, 4)}</button>)}
+            {DESIGN_ICONS.map((i, k) => <button key={i} type="button" role="radio" aria-checked={(l.icon ?? "home") === i} aria-label={i} title={i} tabIndex={rovingStop(DESIGN_ICONS.indexOf(l.icon ?? "home"), k)} onKeyDown={(e) => radioKeyDown(e, k, DESIGN_ICONS.length, (j) => set((x) => ({ ...x, icon: DESIGN_ICONS[j] as DesignIcon })))} onClick={() => set((x) => ({ ...x, icon: i as DesignIcon }))} className={`${btnToggle} h-8 w-full text-[10px] capitalize ${(l.icon ?? "home") === i ? toggleOn : ""}`}>{i.slice(0, 4)}</button>)}
           </div>
         </PanelSection>
       ) : null}
@@ -2089,3 +2183,8 @@ function TemplateGrid({ items, brand, busy, onPick }: { items: Array<{ id: strin
     </ul>
   )
 }
+
+// ── the round Z review repairs, driven by their guard (C2 merge base, C4 restore conflict, C8 radio keys, C7 slider token) ──────
+/** The conflict rules and two controls this editor renders, handed to scripts/wave159-zrc-guard.ts so it drives the SAME code.
+ *  @proofSeam test:wave159-zrc (wave 159 round Z review repair) drives designStudioEditorProofSeam directly on fixture inputs; its production caller is in this file. */
+export const designStudioEditorProofSeam = { mergeForConflict, conflictAfterRefusal, restoreConflict, conflictChoices, CHOICE_LABEL, radioKeyDown, rovingStop, Seg, Slider, Swatches }

@@ -1225,14 +1225,17 @@ function PodcastPreview({ input }: { input: Record<string, unknown> }) {
 // server-side (exceptions-first-panel.tsx decisionRailFor, the door's own roster), so a seat the door refuses is never handed a
 // button: review seats read the cards, platform staff read totals and act through audited act-as.
 
-type DecisionVerdict = "approved" | "edited" | "rejected"
+/** `held` — approved, but the step did not go ahead (the door answered "skipped": the item was no longer waiting, or what it acts
+ *  on was gone), so nothing went out. It leaves the queue like a decision, and never reads as a plain "Approved". */
+type DecisionVerdict = "approved" | "edited" | "rejected" | "held"
+type DecidedEntry = { id: string; title: string; verdict: DecisionVerdict; note?: string | null }
 interface DecisionQueue {
   actions: CommandCenterAction[]
   setActions: Dispatch<SetStateAction<CommandCenterAction[]>>
   /** The rail's count drives the board's "Pending approvals" stat — false for platform staff, whose rail holds no items. */
   live: boolean
-  decided: Array<{ id: string; title: string; verdict: DecisionVerdict }>
-  record: (entry: { id: string; title: string; verdict: DecisionVerdict }) => void
+  decided: DecidedEntry[]
+  record: (entry: DecidedEntry) => void
 }
 const DecisionQueueContext = createContext<DecisionQueue | null>(null)
 
@@ -1250,7 +1253,8 @@ export function DecisionQueueProvider({ initial, live = true, children }: { init
 const RAIL_FIRST = 3
 const RAIL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
 const CONTENT_QUEUE_KEYS = new Set(["marketing", "asset", "ads", "social", "newsletter", "direct_mail", "ad_creative"])
-const VERDICT_WORDS: Record<DecisionVerdict, string> = { approved: "Approved", edited: "Edited and approved", rejected: "Rejected" }
+const VERDICT_WORDS: Record<DecisionVerdict, string> = { approved: "Approved", edited: "Edited and approved", rejected: "Rejected", held: "Approved — did not go ahead" }
+const VERDICT_CHIP: Record<DecisionVerdict, string> = { approved: "bg-vip-success text-white", edited: "bg-vip-success text-white", rejected: "bg-vip-sand text-vip-ink", held: "bg-vip-caution text-white" }
 
 const textOf = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
 
@@ -1262,6 +1266,47 @@ function hoursWords(h: number): string {
 }
 
 const capFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+
+/** A door's or an executor's reason, in plain words: the raw tokens the decision paths answer with ("Action already approved",
+ *  "not found", "row not in proposed/approved state", "… or tenant mismatch") become sentences, and no id or snake_case reaches
+ *  the page. A reason that is already a sentence passes through. */
+function plainReason(raw: string | null): string | null {
+  if (!raw) return null
+  const t = raw.trim()
+  if (/^action already \w+$|not in (?:proposed|pending)|proposed\/approved state|already actioned|already released/i.test(t)) return "Someone already decided this item, so it is no longer waiting."
+  if (/^(?:action )?not found$/i.test(t)) return "This item is no longer in your queue."
+  if (/tenant mismatch/i.test(t)) return "What it acts on is not in your brokerage."
+  if (/^(?:action )?outside your brokerage$/i.test(t)) return "This item is not in your brokerage."
+  if (/^unknown queue$/i.test(t)) return "This kind of item cannot be decided here."
+  if (/^not authenticated$/i.test(t)) return "Your session has ended — sign in again."
+  if (/^(?:forbidden|unauthorized|not authorized to approve agent actions)$/i.test(t)) return "Your seat may not decide this item."
+  const s = t
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "an item")
+    .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (m) => m.replace(/_/g, " "))
+  return capFirst(/[.!?]$/.test(s) ? s : `${s}.`)
+}
+
+type DecisionOutcome =
+  | { kind: "done"; verdict: DecisionVerdict; note: string | null }
+  | { kind: "refused" | "failed"; message: string }
+/**
+ * PURE — what one decision's answer from the door MEANS, worded by its status (round Z review, finding C3). The reason is read
+ * where each path puts it — `error` (gates, reach, content, held sends) or `result.error` / `result.reason` (the client-message
+ * send and the scoped executors) — so a refusal never renders as the generic failure, and an approve the executor answered
+ * "skipped" (ok, but nothing went ahead) never renders as "Approved":
+ *   · done    — the door decided it; `held` when an approve did not go ahead (it leaves the queue, with the reason);
+ *   · failed  — status "failed": the step ran and did not finish, so nothing went out;
+ *   · refused — anything else not ok: a gate, a reach rule or a stale item refused it, so nothing was decided.
+ * @proofSeam test:wave159-zrc (wave 159 round Z review repair) drives decisionOutcomeOf directly on fixture inputs; its production caller is in this file. */
+export function decisionOutcomeOf(kind: "approve" | "reject", res: { ok?: boolean; status?: unknown; error?: unknown; result?: unknown }, edited: boolean): DecisionOutcome {
+  const r = res.result && typeof res.result === "object" ? (res.result as Record<string, unknown>) : {}
+  const reason = plainReason(textOf(res.error) ?? textOf(r.error) ?? textOf(r.reason))
+  if (kind === "approve" && res.status === "skipped") return { kind: "done", verdict: "held", note: reason ?? "It was no longer waiting, so nothing went out." }
+  if (res.ok) return { kind: "done", verdict: kind === "reject" ? "rejected" : edited ? "edited" : "approved", note: null }
+  const then = reason ? ` ${reason}` : ""
+  if (res.status === "failed") return { kind: "failed", message: `${kind === "approve" ? "The approval ran but did not finish, so nothing went out." : "The rejection did not finish, so the item is still waiting."}${then}` }
+  return { kind: "refused", message: `${kind === "approve" ? "Refused — nothing was approved or sent." : "Refused — the item was not rejected and is still waiting."}${then}` }
+}
 
 /** The loader's clock for this item (proposedAt + the age it measured) — deterministic, so a server render and the browser
  *  agree, and nothing here reads the wall clock. */
@@ -1383,13 +1428,13 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
   const [showAll, setShowAll] = useState(false)
   const visible = showAll ? actions : actions.slice(0, RAIL_FIRST)
 
-  function onResolved(a: CommandCenterAction, verdict: DecisionVerdict) {
+  function onResolved(a: CommandCenterAction, verdict: DecisionVerdict, note: string | null = null) {
     const title = titleOf(a)
     const left = actions.filter((x) => x.id !== a.id).length
     setActions((cur) => cur.filter((x) => x.id !== a.id))
-    if (shared) shared.record({ id: a.id, title, verdict })
-    else setOwnDecided((cur) => [{ id: a.id, title, verdict }, ...cur].slice(0, 5))
-    setAnnounce(`${VERDICT_WORDS[verdict]}: ${title}. ${left === 0 ? "Nothing else is waiting." : `${left} still waiting.`}`)
+    if (shared) shared.record({ id: a.id, title, verdict, note })
+    else setOwnDecided((cur) => [{ id: a.id, title, verdict, note }, ...cur].slice(0, 5))
+    setAnnounce(`${VERDICT_WORDS[verdict]}: ${title}.${note ? ` ${note}` : ""} ${left === 0 ? "Nothing else is waiting." : `${left} still waiting.`}`)
     // The card that held focus is gone — focus returns to the rail's heading so a keyboard user is not dropped onto the page.
     headingRef.current?.focus()
   }
@@ -1487,9 +1532,12 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
               <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Decided just now</h3>
               <ul className="mt-2 space-y-1.5 text-sm">
                 {decided.map((d) => (
-                  <li key={d.id} className="flex items-center justify-between gap-3">
-                    <span className="min-w-0 truncate text-foreground">{d.title}</span>
-                    <span className={d.verdict === "rejected" ? "shrink-0 rounded-full bg-vip-sand px-2.5 py-0.5 text-xs font-medium text-vip-ink" : "shrink-0 rounded-full bg-vip-success px-2.5 py-0.5 text-xs font-medium text-white"}>{VERDICT_WORDS[d.verdict]}</span>
+                  <li key={d.id} className="flex items-start justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block truncate text-foreground">{d.title}</span>
+                      {d.note ? <span className="block text-xs text-muted-foreground">{d.note}</span> : null}
+                    </span>
+                    <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${VERDICT_CHIP[d.verdict]}`}>{VERDICT_WORDS[d.verdict]}</span>
                   </li>
                 ))}
               </ul>
@@ -1502,7 +1550,7 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
 }
 
 /** One decision — the approval-queue row (formerly ActionRow), rebuilt as a decision card. Same door, same previews. */
-function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenterAction; canDecide: boolean; onResolved: (a: CommandCenterAction, verdict: DecisionVerdict) => void }) {
+function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenterAction; canDecide: boolean; onResolved: (a: CommandCenterAction, verdict: DecisionVerdict, note?: string | null) => void }) {
   const [pending, startTransition] = useTransition()
   const [running, setRunning] = useState<"approve" | "reject" | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -1554,8 +1602,9 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
         ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg || isExpiredHold ? { editedBody } : {}) })
         : await rejectAgentAction({ queue: action.queue, actionId: action.id })
       setRunning(null)
-      if (res.ok) onResolved(action, kind === "reject" ? "rejected" : edited ? "edited" : "approved")
-      else setError(res.error ?? "The decision was not recorded. Nothing was sent; try again.")
+      const out = decisionOutcomeOf(kind, res, edited)
+      if (out.kind === "done") onResolved(action, out.verdict, out.note)
+      else setError(out.message)
     })
   }
 
