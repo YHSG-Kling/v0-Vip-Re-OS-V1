@@ -254,6 +254,11 @@ export async function authorNewsletterContent(input: AuthorNewsletterContentInpu
       sectionPlan?: import("@/lib/kernel/newsletter/section-planner").SectionPlan
       /** Modules omitted for want of a verified fact, and sections the model wrote anyway that were dropped. */
       sectionsOmitted?: string[]
+      /** WAVE 159 (ZN): the issue's thesis (why, the alternatives considered, what to ask the agent) and the arbiter's rubric. */
+      thesis?: import("@/lib/kernel/newsletter/section-planner").IssueThesis
+      editorialReview?: import("@/lib/kernel/newsletter/section-planner").EditorialReview
+      /** A structural rubric failure: the draft is kept for editing, in words why, and no sender delivers it until it passes. */
+      editorialHold?: string
     }
 > {
   const { ctx } = input
@@ -388,14 +393,26 @@ export async function authorNewsletterContent(input: AuthorNewsletterContentInpu
   // Client-supplied featuredListings / marketStats are no longer stated (unverifiable); a featured listing's id only
   // PREFERS that listing when it passes the same checks. The Insider Edit keeps its own authored direction (blind spot).
   const planner = await import("@/lib/kernel/newsletter/section-planner")
-  const sectionPlan = isInsiderTemplate ? null : planner.selectNewsletterSections(
-    (await planner.gatherSectionCandidates(supabase as never, {
-      brokerageId, agentId: agentId ?? null, localFacts: localRead.error ? [] : localRead.facts, topics,
-      audienceCities: [...locationCounts.values()].map((l) => l.city),
-      preferredListingIds: (input.featuredListings ?? []).map((l: { id?: unknown }) => (typeof l?.id === "string" ? l.id : "")).filter(Boolean),
-    })).candidates,
-    { recentModules: await planner.recentPlanModules(supabase as never, { brokerageId, agentId: agentId ?? null }) },
-  )
+  // WAVE 159 (round Z, lane ZN — PUNCHLIST P10, gates Z07 / Z17): THE ISSUE THESIS. Two tenants with no local facts used to get
+  // byte-identical prompts (the month's evergreen subject), and with facts the plan was a score order with no idea holding it
+  // together. The thesis is now chosen from the audience's personas and cities, the agent's goal for this issue (the topic
+  // they typed), the last issue (its thesis and engagement), the sender's voice brief and the edition; only modules that
+  // serve it are planned, and a missing or stale reading is HELD visibly (planner.chooseIssueThesis / selectNewsletterSections).
+  const gathered = isInsiderTemplate ? null : await planner.gatherSectionCandidates(supabase as never, {
+    brokerageId, agentId: agentId ?? null, localFacts: localRead.error ? [] : localRead.facts, topics,
+    audienceCities: [...locationCounts.values()].map((l) => l.city),
+    preferredListingIds: (input.featuredListings ?? []).map((l: { id?: unknown }) => (typeof l?.id === "string" ? l.id : "")).filter(Boolean),
+  })
+  const [recentModules, prior] = await Promise.all([
+    planner.recentPlanModules(supabase as never, { brokerageId, agentId: agentId ?? null }),
+    planner.priorIssueSignal(supabase as never, { brokerageId, agentId: agentId ?? null }),
+  ])
+  const thesis = gathered ? planner.chooseIssueThesis({
+    personas: [...personaCounts.entries()].map(([persona, count]) => ({ persona, count })),
+    cities: [...locationCounts.values()], goal: input.topic, prior: { thesisKey: prior.thesisKey, openRate: prior.openRate, clickRate: prior.clickRate },
+    hasVoiceBrief: !!senderVoiceBlock, edition: agentId ? "agent" : "brokerage", candidates: gathered.candidates, held: gathered.held, now: new Date(),
+  }) : null
+  const sectionPlan = gathered && thesis ? planner.selectNewsletterSections(gathered.candidates, { recentModules, thesis, held: gathered.held }) : null
   // The planned event / resource joins the topic → asset lineage, so lib/newsletter/local-events.ts correctEvent holds this
   // draft when the event is canceled or rescheduled (content_topic_uses is the lineage it walks).
   for (const s of sectionPlan?.selected ?? []) if (s.provenance && (s.provenance.kind === "local_event" || s.provenance.kind === "topic")) allTopicIds.add(s.provenance.topicId)
@@ -568,6 +585,24 @@ ${insiderBlock}`,
     }
   }
 
+  // WAVE 159 (ZN, Z07 / Z17): THE EDITORIAL ARBITER'S RUBRIC on what was written (0–5 in eight categories). UNSAFE content —
+  // a figure the reading does not hold, a figure in the lead, a hard fair-housing flag, an identifiable consumer in the Q&A —
+  // is never STORED: the draft is refused (nothing kept, nothing counted), so no other channel can pick it up. A STRUCTURAL
+  // failure (no lead story, an off-thesis module, a maintenance dump, an image without alt text) is kept for the editor with
+  // the review recorded as blocked; both senders re-score at send with the tenant's brand frame and refuse to deliver it.
+  const editorialReview = sectionPlan?.thesis ? planner.scoreEditorialIssue({
+    sections: brandedSections as never, editorial: planner.editorialRecordFromPlan(sectionPlan), stage: "draft", tenantId: brokerageId,
+    fairHousingFlags: compliance.detectFairHousingRedFlags(plainText, "buyer"), priorThesisKey: prior.thesisKey,
+  }) : null
+  const reviewWords = (list: ReadonlyArray<{ category: string; reason: string }>) => list.map((c) => `${c.category.replace(/_/g, " ")} (${c.reason.replace(/_/g, " ")})`).join("; ")
+  const unsafe = (editorialReview?.critical ?? []).filter((c) => c.category === "source_fidelity" || c.category === "legal_compliance")
+  if (unsafe.length) {
+    return { success: false, error: `The drafted newsletter failed the editorial review and was not kept: ${reviewWords(unsafe)}` }
+  }
+  const editorialHold = editorialReview?.blocked
+    ? `Kept for editing, and it will not be sent until the editorial review passes: ${reviewWords(editorialReview.critical)}`
+    : null
+
   const usage = await incrementFeatureUsage(userId, "newsletter_engine", featureClient)
   if (!usage.success) console.error("[content-creators] newsletter_engine usage NOT counted:", usage.error)
 
@@ -611,6 +646,7 @@ ${insiderBlock}`,
         // WAVE 155 (155G2): the SERVER's record of which verified facts the issue was written from. The creator stamps
         // provenance from THIS row (by contentId), never from what the browser sends back.
         ...(sectionPlan ? { section_plan: sectionPlan, sections_omitted_unverified: enforced?.dropped ?? [] } : {}),
+        ...(editorialReview ? { editorial_review: editorialReview } : {}),
       },
     })
     .select("id")
@@ -629,6 +665,9 @@ ${insiderBlock}`,
     seedTopicIds: [...allTopicIds],
     ...(complianceWarnings.length > 0 ? { complianceWarnings } : {}),
     ...(sectionPlan ? { sectionPlan, sectionsOmitted: [...sectionPlan.omitted.map((o) => `${o.module}: ${o.reason}`), ...(enforced?.dropped ?? []).map((d) => `${d.sectionType} "${d.title}": ${d.reason}`)] } : {}),
+    ...(thesis ? { thesis } : {}),
+    ...(editorialReview ? { editorialReview } : {}),
+    ...(editorialHold ? { editorialHold } : {}),
   }
 }
 

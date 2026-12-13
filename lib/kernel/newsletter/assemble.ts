@@ -23,7 +23,10 @@
  */
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
-import { defaultOrderFor, type NewsletterSectionType } from "./section-types"
+import {
+  defaultOrderFor, normalizeSectionType, mastheadPalette, contrastRatio, type NewsletterSectionType, type IssueEditorialRecord,
+  type NewsletterBrandFrame,
+} from "./section-types"
 import { escapeHtmlBasic as escapeHtml } from "@/lib/format/html"
 
 export interface NewsletterSection {
@@ -65,9 +68,24 @@ export interface AssembledNewsletter {
 }
 
 /**
+ * WAVE 159 (ZN — PUNCHLIST P10, CLAUDE.md §3): the sections read used to take `{ data }` and never look at `error`, so a
+ * REFUSED read (RLS, a missing column, a dropped connection) resolved as an empty list and the senders mailed an issue with
+ * ZERO sections — "nobody could read it" rendered as "there was nothing to send". A refusal now THROWS this, by name, and
+ * both senders catch it: the scheduled sender defers the campaign (sections_unreadable) before it is claimed, a per-recipient
+ * refusal counts an error and mails that recipient nothing, and send-now refuses in words.
+ */
+export class NewsletterSectionsUnreadableError extends Error {
+  readonly code = "sections_unreadable"
+  constructor(readonly newsletterId: string, readonly reason: string) {
+    super(`newsletter sections for ${newsletterId} could not be read: ${reason}`)
+    this.name = "NewsletterSectionsUnreadableError"
+  }
+}
+
+/**
  * Resolve the section list for a recipient. Returns sections in order_index
  * order, filtered to those whose target_personas list is NULL or contains the
- * recipient's persona.
+ * recipient's persona. A refused read THROWS NewsletterSectionsUnreadableError (never an empty list).
  */
 export async function resolveSectionsForRecipient(args: {
   brokerageId:    string
@@ -76,11 +94,12 @@ export async function resolveSectionsForRecipient(args: {
   recipientLocation?: RecipientLocation | null
 }): Promise<NewsletterSection[]> {
   const svc = createServiceClient()
-  const { data } = await svc
+  const { data, error } = await svc
     .from("newsletter_sections")
     .select("id, newsletter_id, brokerage_id, title, content, order_index, target_personas, section_type, target_locations")
     .eq("brokerage_id", args.brokerageId)
     .eq("newsletter_id", args.newsletterId)
+  if (error) throw new NewsletterSectionsUnreadableError(args.newsletterId, String(error.message ?? error.code ?? "refused"))
 
   const all = (data ?? []) as NewsletterSection[]
   const persona = args.recipientPersona ?? null
@@ -126,6 +145,109 @@ function matchesRecipient(s: NewsletterSection, persona: string | null, loc: Rec
   return true
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// WAVE 159 (round Z, lane ZN — gate Z09): THE SEND FRAME and THE EDITION'S AUDIENCE, shared by both senders.
+// ═════════════════════════════════════════════════════════════════════════════
+
+type FrameDb = { from: (table: string) => any }
+type FrameCampaign = { brokerage_id: string; agent_id: string | null; created_by: string | null }
+
+/**
+ * The CAMPAIGN tenant's brand frame: the brand cascade (lib/branding/resolve-brand-context.ts — tenant-pinned at every
+ * tier) for the signing agent (agent edition) or the sending office (brokerage edition), and the business address by THE
+ * one rule (assemble-email.ts senderIdentityFrom — the same row and rule as the email footer, so the two cannot disagree).
+ * A default (unbranded) colour or logo is NOT used as the tenant's: the layout's neutral stands in. Every error is read; an
+ * unresolvable sender refuses, and the sender then holds an editorial issue rather than mail it unsigned.
+ */
+export async function resolveNewsletterSendFrame(svc: FrameDb, c: FrameCampaign): Promise<{ ok: true; frame: NewsletterBrandFrame } | { ok: false; reason: string }> {
+  if (!c.brokerage_id) return { ok: false, reason: "no_tenant" }
+  let agentUserId: string | null = null, teamId: string | null = null, locationId: string | null = null
+  if (c.agent_id) {
+    const { data, error } = await svc.from("agents").select("user_id, team_id, location_id").eq("id", c.agent_id).eq("brokerage_id", c.brokerage_id).limit(1)
+    if (error) return { ok: false, reason: `agent_unreadable:${error.message ?? "refused"}` }
+    const a = ((data ?? []) as Array<{ user_id: string | null; team_id: string | null; location_id: string | null }>)[0]
+    if (!a) return { ok: false, reason: "agent_not_in_tenant" }
+    agentUserId = a.user_id; teamId = a.team_id; locationId = a.location_id
+  } else if (c.created_by) {
+    const { data, error } = await svc.from("users").select("location_id").eq("id", c.created_by).eq("brokerage_id", c.brokerage_id).limit(1)
+    if (error) return { ok: false, reason: `sender_unreadable:${error.message ?? "refused"}` }
+    const u = ((data ?? []) as Array<{ location_id: string | null }>)[0]
+    if (!u) return { ok: false, reason: "sender_not_in_tenant" }
+    locationId = u.location_id
+  } else return { ok: false, reason: "no_sender" }
+  const [{ resolveBrandContext }, { senderIdentityFrom }] = await Promise.all([import("@/lib/branding/resolve-brand-context"), import("@/lib/kernel/communications/assemble-email")])
+  let brand: Awaited<ReturnType<typeof resolveBrandContext>>
+  try { brand = await resolveBrandContext({ brokerageId: c.brokerage_id, teamId, agentUserId, locationId }) }
+  catch (e) { return { ok: false, reason: `brand_unresolved:${(e as Error)?.message ?? String(e)}` } }
+  if (brand.brokerageId !== c.brokerage_id) return { ok: false, reason: "brand_tenant_mismatch" }
+  const { data: firm, error: firmErr } = await svc.from("brokerages").select("name, dba, address, address_line2, city, state, zip").eq("id", c.brokerage_id).limit(1)
+  if (firmErr) return { ok: false, reason: `brokerage_unreadable:${firmErr.message ?? "refused"}` }
+  const ident = senderIdentityFrom(((firm ?? []) as Array<Record<string, string | null>>)[0] ?? null)
+  const origin = String(process.env.NEXT_PUBLIC_APP_URL ?? "").trim().replace(/\/$/, "")
+  return {
+    ok: true,
+    frame: {
+      tenantId: brand.brokerageId,
+      brandName: brand.displayName || ident.senderName || brand.brokerageName,
+      brokerageName: ident.senderName ?? brand.brokerageName ?? null,
+      officeName: brand.officeName ?? null,
+      agentName: c.agent_id ? brand.agentName ?? null : null,
+      licenseLine: c.agent_id ? brand.display.licenseLine ?? null : null,
+      brokerageLicenseLine: brand.display.brokerageLicenseLine ?? null,
+      phone: brand.display.phone ?? null,
+      postalAddress: ident.postalAddress,
+      primaryColor: brand.source.color === "default" ? null : brand.visual.primaryColor ?? null,
+      accentColor: brand.source.color === "default" ? null : brand.visual.accentColor ?? null,
+      logoUrl: brand.source.logo === "default" ? null : brand.visual.logoUrl ?? null,
+      fairHousingShort: brand.fairHousing?.shortDisclosure ?? null,
+      origin: /^https?:\/\//.test(origin) ? origin : null,
+    },
+  }
+}
+
+export type EditionAudience =
+  | { ok: true; edition: "agent"; agentId: string }
+  | { ok: true; edition: "brokerage"; scope: { kind: string; locationIds: string[]; teamIds: string[]; basis: string[] } }
+  | { ok: false; reason: string }
+
+/**
+ * Who a campaign may reach. An AGENT edition reaches its agent's own subscribers. A BROKERAGE-SPONSORED edition (agent_id
+ * null) used to filter `.eq("agent_id", created_by)` — a users id against an agents-class column (CLAUDE.md §3: disjoint),
+ * so it matched nobody and every brokerage edition was stamped "sent" to zero people. Its creator must now be tenant staff
+ * (the §4 roster, lib/auth/resolve-user-role.ts TENANT_ADMIN_USER_TYPES), and its reach is that seat's RECORD scope
+ * (lib/kernel/resolve-user-office.ts resolveRecordGateScope): tenant-wide for an owner, the seat's own offices for an office
+ * broker — never another office's subscribers, never another tenant's. Fail closed: any refused read refuses.
+ */
+export async function resolveEditionAudience(svc: FrameDb, c: FrameCampaign): Promise<EditionAudience> {
+  if (c.agent_id) return { ok: true, edition: "agent", agentId: c.agent_id }
+  if (!c.created_by) return { ok: false, reason: "brokerage_edition:no_creator" }
+  const { data, error } = await svc.from("users").select("user_type, brokerage_id").eq("id", c.created_by).eq("brokerage_id", c.brokerage_id).limit(1)
+  if (error) return { ok: false, reason: `brokerage_edition:creator_unreadable:${error.message ?? "refused"}` }
+  const u = ((data ?? []) as Array<{ user_type: string | null }>)[0]
+  const [{ TENANT_ADMIN_USER_TYPES }, { resolveRecordGateScope }] = await Promise.all([import("@/lib/auth/resolve-user-role"), import("@/lib/kernel/resolve-user-office")])
+  if (!u || !TENANT_ADMIN_USER_TYPES.has(String(u.user_type ?? ""))) return { ok: false, reason: "brokerage_edition:creator_not_tenant_staff" }
+  const scope = await resolveRecordGateScope(svc as never, { userId: c.created_by, brokerageId: c.brokerage_id })
+  if (!scope.ok) return { ok: false, reason: `brokerage_edition:scope_unresolved:${scope.error}` }
+  if (scope.scope.kind === "own") return { ok: false, reason: "brokerage_edition:no_office_scope" }
+  return { ok: true, edition: "brokerage", scope: { kind: scope.scope.kind, locationIds: [...scope.scope.locationIds], teamIds: [...scope.scope.teamIds], basis: [...scope.scope.basis] } }
+}
+
+/** A brokerage edition's subscribers narrowed to its scope: tenant-wide keeps every tenant subscriber; an office scope keeps
+ *  the subscribers of agents in those offices / teams (a subscriber on no agent's list is the tenant's, so only a tenant-wide
+ *  edition reaches them). Duplicate addresses collapse to one send. A refused agents read refuses. */
+export async function narrowToEditionScope<T extends { email?: string | null; agent_id?: string | null }>(svc: FrameDb, brokerageId: string, subs: readonly T[], scope: { kind: string; locationIds: string[]; teamIds: string[] }): Promise<{ ok: true; subs: T[] } | { ok: false; reason: string }> {
+  let keep: readonly T[] = subs
+  if (scope.kind !== "tenant") {
+    const { data, error } = await svc.from("agents").select("id, location_id, team_id").eq("brokerage_id", brokerageId)
+    if (error) return { ok: false, reason: `brokerage_edition:agents_unreadable:${error.message ?? "refused"}` }
+    const inScope = new Set(((data ?? []) as Array<{ id: string; location_id: string | null; team_id: string | null }>)
+      .filter((a) => (a.location_id && scope.locationIds.includes(a.location_id)) || (a.team_id && scope.teamIds.includes(a.team_id))).map((a) => a.id))
+    keep = subs.filter((s) => !!s.agent_id && inScope.has(s.agent_id))
+  }
+  const seen = new Set<string>()
+  return { ok: true, subs: keep.filter((s) => { const k = String(s.email ?? "").trim().toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true }) }
+}
+
 /**
  * Assemble the final HTML + plain-text body for a recipient. The campaign's own
  * body (newsletter_campaigns.content) acts as the intro / framing layer; the
@@ -138,8 +260,21 @@ export function assembleNewsletterHtml(args: {
   /** WAVE 155 (155E) — the ONE optional QR slot, resolved by lib/marketing/tracked-qr.ts resolveArtifactQrSlot (slot
    *  `email_link` for the email body, `print_footer` for the print / PDF form). Absent → nothing is added. */
   qr?:      NewsletterQrSlot | null
+  /** WAVE 159 (ZN, Z17): the issue's stored editorial record (section-planner editorialFromStoredIssue) and the CAMPAIGN
+   *  tenant's brand frame. Both present → the editorial layout; otherwise the stacked layout manual issues always had. */
+  editorial?: IssueEditorialRecord | null
+  brand?:     NewsletterBrandFrame | null
+  /** The stored issue's sections (with plan_module) — tells two sections of the same type apart (a Q&A and an explainer
+   *  are both `tips`). */
+  storedSections?: readonly unknown[] | null
+  recipientPersona?: string | null
+  /** "print" = the PDF / print form: it carries the legal imprint itself (no email footer is appended to paper). */
+  form?: "email" | "print"
+  /** YYYY-MM-DD the issue is dated (the send date). */
+  issueDate?: string | null
 }): AssembledNewsletter {
   const { context, sections } = args
+  if (args.editorial && args.brand) return renderEditorialIssue(args as EditorialArgs)
 
   const intro = (context.campaignBodyHtml ?? "").trim()
   const sectionBlocks = sections.map(s => {
@@ -169,6 +304,203 @@ export function assembleNewsletterHtml(args: {
     text,
     rendered_section_ids: sections.map(s => s.id),
   }
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════════
+// WAVE 159 (round Z, lane ZN — gate Z17): THE EDITORIAL LAYOUT. Content-driven, email-safe (presentation tables, inline
+// styles, 600 px, one media query that stacks the columns on a phone): the tenant's masthead and the lead story, the market
+// pulse band (every figure with its window and source; a chart only with a sourced axis label), a visibly HELD band for any
+// module whose reading is missing, the event card (exact date, place, source), the property spotlight (the brokerage's
+// representation, the current price, a photo only with recorded rights), the explainer, the Q&A (first-party and public
+// questions labelled distinctly), ONE restrained next step, and the sender's identity card. The email footer (unsubscribe,
+// postal address, advertisement label) is appended downstream by assembleEmail and enforced at dispatch; the PRINT form
+// carries the legal imprint itself. Tenant brand only — the masthead colour is the tenant's own, or a neutral, never a
+// platform token. Every value from a record is escaped; stored section copy is the approved issue's own HTML.
+// ═════════════════════════════════════════════════════════════════════════════
+
+type EditorialArgs = Parameters<typeof assembleNewsletterHtml>[0] & { editorial: IssueEditorialRecord; brand: NewsletterBrandFrame }
+
+const INK = "#1d2125", MUTED = "#5b6168", RULE = "#e4ded3", PAPER = "#f3f0ea", BAND = "#f8f6f1"
+const SERIF = "Georgia, 'Times New Roman', serif"
+const SANS = "-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/** The stored copy as HTML: approved HTML passes as stored (the stacked layout's rule); plain text is escaped into paragraphs. */
+function copyHtml(c: string | null | undefined): string {
+  const t = (c ?? "").trim()
+  if (!t) return ""
+  if (/<\/?(p|div|br|ul|ol|li|strong|em|a|h[1-6]|span)\b/i.test(t)) return t
+  return t.split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px 0">${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("")
+}
+const textOf = (c: string | null | undefined) => stripHtml((c ?? "").replace(/<\/p>/gi, "\n\n").replace(/<br\s*\/?>/gi, "\n"))
+const sectionKey = (type: unknown, title: unknown) => `${normalizeSectionType(String(type ?? ""))}|${String(title ?? "").trim().toLowerCase()}`
+function dateParts(ymd: string): { mon: string; day: string; long: string } {
+  const [y, m, d] = ymd.split("-").map(Number)
+  const name = MONTHS[(m || 1) - 1] ?? ""
+  return { mon: name.slice(0, 3).toUpperCase(), day: String(d || ""), long: `${name} ${d}, ${y}` }
+}
+
+/** ISO dates inside a reader-facing phrase → "Dec 9, 2026" (the phrase's words are kept). */
+function humanDates(s: string): string {
+  return String(s ?? "").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (whole, y: string, m: string, d: string) => {
+    const name = MONTHS[Number(m) - 1]
+    return name ? `${name.slice(0, 3)} ${Number(d)}, ${y}` : whole
+  })
+}
+
+function renderEditorialIssue(args: EditorialArgs): AssembledNewsletter {
+  const ed = args.editorial, b = args.brand, form = args.form ?? "email"
+  const pal = mastheadPalette(b.primaryColor)
+  const accent = [b.accentColor, b.primaryColor].find((c) => (contrastRatio(c, "#ffffff") ?? 0) >= 4.5) ?? INK
+  const moduleByKey = new Map<string, string>()
+  for (const s of args.storedSections ?? []) {
+    const r = s as { section_type?: string; type?: string; title?: string; plan_module?: unknown }
+    if (typeof r.plan_module === "string") moduleByKey.set(sectionKey(r.section_type ?? r.type, r.title), r.plan_module)
+  }
+  const persona = args.recipientPersona ?? null
+  const typed = args.sections.filter((s) => (s.content ?? "").trim()).map((s) => ({ s, type: normalizeSectionType(s.section_type), module: moduleByKey.get(sectionKey(s.section_type, s.title)) ?? null }))
+  const take = (pred: (x: (typeof typed)[number]) => boolean) => typed.filter(pred)
+  const leads = take((x) => x.type === "agent_intro")
+  const lead = leads.find((x) => persona && (x.s.target_personas ?? []).includes(persona)) ?? leads.find((x) => !(x.s.target_personas ?? []).length) ?? leads[0] ?? null
+  const variant = persona ? ed.thesis.variants.find((v) => v.persona === persona && lead && (lead.s.target_personas ?? []).includes(persona)) ?? null : null
+  const thesisTitle = variant?.title ?? ed.thesis.title, thesisAngle = variant?.angle ?? ed.thesis.angle
+  // The next step follows the lead the reader actually got: a persona variant carries its own (older records fall back).
+  const nextStep = variant?.cta ?? ed.thesis.cta
+  const market = take((x) => x.type === "market_update")
+  const event = take((x) => x.type === "local_event")
+  const news = take((x) => x.type === "local_news")
+  const listing = take((x) => x.type === "property_highlight" || x.type === "new_listings")
+  const qa = take((x) => x.module === "community_value" || (!x.module && (x.type === "neighborhood_spotlight" || x.type === "mortgage_rates")))
+  const explainer = take((x) => x.type === "tips" && x.module !== "community_value")
+  const cta = take((x) => x.type === "cta")
+  const signoff = take((x) => x.type === "custom")
+  const used = new Set([lead, ...market, ...event, ...news, ...listing, ...qa, ...explainer, ...cta, ...signoff].filter(Boolean).map((x) => x!.s.id))
+  const rest = typed.filter((x) => !used.has(x.s.id) && x.type !== "agent_intro")
+
+  const issueLabel = args.issueDate && /^\d{4}-\d{2}-\d{2}/.test(args.issueDate) ? `${MONTHS[Number(args.issueDate.slice(5, 7)) - 1]} ${args.issueDate.slice(0, 4)}` : ""
+  const editionLine = ed.edition === "agent" ? [b.agentName, b.brandName].filter(Boolean).join(" · ") : `Brokerage edition · ${b.officeName ?? b.brokerageName ?? b.brandName}`
+  const byline = ed.edition === "agent" ? `By ${escapeHtml(b.agentName ?? b.brandName)}` : `From the ${escapeHtml(b.officeName ?? b.brokerageName ?? b.brandName)} team`
+  const h2 = (t: string, extra = "") => `<h2 style="margin:0 0 12px 0;font-family:${SERIF};font-size:21px;line-height:1.25;font-weight:700;color:${INK}">${escapeHtml(t)}${extra}</h2>`
+  const kicker = (t: string, color = accent) => `<p style="margin:0 0 8px 0;font-family:${SANS};font-size:11px;letter-spacing:1.6px;text-transform:uppercase;font-weight:700;color:${color}">${escapeHtml(t)}</p>`
+  const row = (inner: string, style = "") => `<tr><td class="nl-pad" style="padding:28px 36px;${style}">${inner}</td></tr>`
+  const blocks: string[] = []
+  const text: string[] = []
+
+  // Masthead + lead story
+  const logo = b.logoUrl && /^https:\/\//i.test(b.logoUrl)
+    ? `<img src="${escapeHtml(b.logoUrl)}" alt="${escapeHtml(b.brandName)}" height="36" style="display:block;height:36px;width:auto;border:0" />`
+    : `<span style="font-family:${SERIF};font-size:22px;font-weight:700;letter-spacing:0.3px;color:${pal.ink}">${escapeHtml(b.brandName)}</span>`
+  blocks.push(`<tr><td style="background:${pal.bg};padding:18px 36px" class="nl-pad"><table role="presentation" width="100%" style="border-collapse:collapse"><tr><td class="nl-col" style="vertical-align:middle">${logo}</td><td class="nl-col" style="vertical-align:middle;text-align:right;font-family:${SANS};font-size:12px;line-height:1.4;color:${pal.ink}">${escapeHtml(issueLabel)}${issueLabel ? "<br>" : ""}${escapeHtml(editionLine)}</td></tr></table></td></tr>`)
+  if (lead) {
+    blocks.push(row(`${kicker(thesisTitle.length > 70 ? "This month" : "This month's story")}<h1 class="nl-h1" style="margin:0 0 12px 0;font-family:${SERIF};font-size:32px;line-height:1.15;font-weight:700;color:${INK}">${escapeHtml((lead.s.title ?? "").trim() || thesisTitle)}</h1><p style="margin:0 0 16px 0;font-family:${SERIF};font-size:18px;line-height:1.45;font-style:italic;color:${MUTED}">${escapeHtml(thesisAngle)}</p><p style="margin:0 0 20px 0;font-family:${SANS};font-size:12px;letter-spacing:0.4px;color:${MUTED};border-top:1px solid ${RULE};padding-top:12px">${byline}</p><div style="font-family:${SANS};font-size:16px;line-height:1.65;color:${INK}">${copyHtml(lead.s.content)}</div>`, "padding-bottom:12px"))
+    text.push(`${(lead.s.title ?? thesisTitle).trim()}\n${thesisAngle}\n${byline.replace(/&amp;/g, "&")}\n\n${textOf(lead.s.content)}`)
+  }
+
+  // Market pulse band (figures from the RECORD, never from prose) — or the held explainer. The record keeps ISO dates (the
+  // machine's form); the reader sees "Dec 9, 2026".
+  const p = ed.pulse
+  if (p && market.length) {
+    const tiles = p.figures.slice(0, 4).map((f) => `<td class="nl-col nl-tile" style="width:25%;vertical-align:top;padding:12px 10px;border-left:3px solid ${accent}"><div style="font-family:${SERIF};font-size:26px;line-height:1.1;font-weight:700;color:${INK}">${escapeHtml(f.value)}</div><div style="font-family:${SANS};font-size:13px;line-height:1.35;font-weight:600;color:${INK};margin-top:4px">${escapeHtml(f.label)}</div><div style="font-family:${SANS};font-size:11px;line-height:1.35;color:${MUTED};margin-top:2px">${escapeHtml(humanDates(f.window))}</div></td>`).join("")
+    const extra = p.figures.slice(4).map((f) => `${escapeHtml(f.label)} <strong>${escapeHtml(f.value)}</strong> <span style="color:${MUTED}">(${escapeHtml(humanDates(f.window))})</span>`).join(" · ")
+    const stance = p.stance ? `<span style="display:inline-block;margin-left:8px;padding:3px 10px;border-radius:999px;background:#ffffff;border:1px solid ${RULE};font-family:${SANS};font-size:12px;font-weight:600;color:${INK};vertical-align:middle">${escapeHtml(p.stance.label)}</span>` : ""
+    const chart = pulseChart(p, accent)
+    const unc = p.uncertainty.length ? `<ul style="margin:14px 0 0 0;padding:0 0 0 18px;font-family:${SANS};font-size:12px;line-height:1.5;color:${MUTED}">${p.uncertainty.map((u) => `<li>${escapeHtml(humanDates(u))}</li>`).join("")}</ul>` : ""
+    const src = `<p style="margin:12px 0 0 0;font-family:${SANS};font-size:12px;line-height:1.5;color:${MUTED}">Source: ${escapeHtml(p.source)} · as of ${escapeHtml(humanDates(p.asOf))}${p.updatedAt ? ` · updated ${escapeHtml(humanDates(String(p.updatedAt).slice(0, 10)))}` : ""}${p.stance ? ` · market type read from ${escapeHtml(humanDates(p.stance.basis))}` : ""}</p>`
+    blocks.push(row(`${kicker("Market pulse")}${h2(p.area, stance)}<table role="presentation" width="100%" style="border-collapse:collapse;background:#ffffff"><tr>${tiles}</tr></table>${extra ? `<p style="margin:10px 0 0 0;font-family:${SANS};font-size:13px;color:${INK}">${extra}</p>` : ""}${chart}${unc}${src}<div style="margin-top:18px;font-family:${SANS};font-size:15px;line-height:1.6;color:${INK}">${market.map((m) => copyHtml(m.s.content)).join("")}</div>`, `background:${BAND};border-top:1px solid ${RULE};border-bottom:1px solid ${RULE}`))
+    text.push(`MARKET PULSE — ${p.area}${p.stance ? ` (${p.stance.label})` : ""}\n${p.figures.map((f) => `${f.label}: ${f.value} (${humanDates(f.window)})`).join("\n")}\n${p.uncertainty.map(humanDates).join("\n")}\nSource: ${p.source}, as of ${humanDates(p.asOf)}\n\n${market.map((m) => textOf(m.s.content)).join("\n\n")}`)
+  }
+  if (ed.held.length) {
+    blocks.push(row(`${ed.held.map((h) => `<div data-held-module="${escapeHtml(h.module)}" style="margin:0 0 10px 0;padding:14px 16px;border:1px dashed #b8b0a2;background:#fbfaf7"><p style="margin:0 0 4px 0;font-family:${SANS};font-size:11px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;color:${MUTED}">Held this issue · ${escapeHtml(h.label)}</p><p style="margin:0;font-family:${SANS};font-size:14px;line-height:1.5;color:${INK}">${escapeHtml(h.sentence)}</p></div>`).join("")}`, "padding-top:20px;padding-bottom:8px"))
+    text.push(ed.held.map((h) => `HELD THIS ISSUE — ${h.label}: ${h.sentence}`).join("\n"))
+  }
+
+  // Event card + property spotlight (side by side on desktop, stacked on a phone)
+  const cards: string[] = []
+  if (ed.event && event.length) {
+    const d = dateParts(ed.event.date)
+    cards.push(`<td class="nl-col" style="width:50%;vertical-align:top;padding:0 8px 16px 0">${kicker("Around town")}<table role="presentation" style="border-collapse:collapse;margin:0 0 10px 0"><tr><td style="width:56px;text-align:center;vertical-align:top;border:1px solid ${RULE};padding:6px 0"><div style="font-family:${SANS};font-size:11px;font-weight:700;letter-spacing:1px;color:${accent}">${escapeHtml(d.mon)}</div><div style="font-family:${SERIF};font-size:24px;font-weight:700;color:${INK};line-height:1.1">${escapeHtml(d.day)}</div></td><td style="vertical-align:top;padding-left:12px"><div style="font-family:${SERIF};font-size:18px;line-height:1.25;font-weight:700;color:${INK}">${escapeHtml(ed.event.title)}</div><div style="font-family:${SANS};font-size:13px;line-height:1.45;color:${MUTED};margin-top:4px">${escapeHtml(d.long)}${ed.event.endDate ? ` to ${escapeHtml(dateParts(ed.event.endDate).long)}` : ""}<br>${escapeHtml(ed.event.place)}</div></td></tr></table><div style="font-family:${SANS};font-size:14px;line-height:1.6;color:${INK}">${event.map((e) => copyHtml(e.s.content)).join("")}</div><p style="margin:6px 0 0 0;font-family:${SANS};font-size:12px;color:${MUTED}">Source: <a href="${escapeHtml(ed.event.sourceUrl)}" style="color:${accent}">${escapeHtml(ed.event.sourceName)}</a> · details can change; check before you go</p></td>`)
+    text.push(`AROUND TOWN — ${ed.event.title}\n${d.long}${ed.event.endDate ? ` to ${dateParts(ed.event.endDate).long}` : ""} · ${ed.event.place}\n${event.map((e) => textOf(e.s.content)).join("\n")}\nSource: ${ed.event.sourceName} ${ed.event.sourceUrl}`)
+  }
+  if (ed.spotlight && listing.length) {
+    const sp = ed.spotlight
+    const href = b.origin ? `${b.origin.replace(/\/$/, "")}/listings/${encodeURIComponent(sp.listingId)}` : null
+    const visual = sp.photo
+      ? `<img class="nl-img" src="${escapeHtml(sp.photo.url)}" alt="${escapeHtml(sp.photo.alt)}" width="264" style="display:block;width:100%;max-width:264px;height:auto;border:0;margin:0 0 6px 0" /><div style="font-family:${SANS};font-size:11px;color:${MUTED};margin:0 0 10px 0">${escapeHtml(sp.photo.credit)}</div>`
+      : `<div style="background:${BAND};border:1px solid ${RULE};padding:22px 16px;margin:0 0 10px 0;text-align:center"><div style="font-family:${SERIF};font-size:19px;font-weight:700;color:${INK}">${escapeHtml(sp.address)}</div><div style="font-family:${SANS};font-size:12px;color:${MUTED};margin-top:4px">${escapeHtml(sp.cityLine)}</div></div>`
+    cards.push(`<td class="nl-col" style="width:50%;vertical-align:top;padding:0 0 16px 8px">${kicker("Property spotlight")}${visual}<div style="font-family:${SERIF};font-size:18px;font-weight:700;color:${INK}">${escapeHtml(sp.address)}</div><div style="font-family:${SANS};font-size:13px;color:${MUTED};margin:2px 0 6px 0">${escapeHtml(sp.cityLine)}${sp.specs ? ` · ${escapeHtml(sp.specs)}` : ""}</div><div style="font-family:${SANS};font-size:15px;font-weight:700;color:${INK}">Listed at ${escapeHtml(sp.price)}</div><div style="font-family:${SANS};font-size:14px;line-height:1.6;color:${INK};margin-top:8px">${listing.map((l) => copyHtml(l.s.content)).join("")}</div><p style="margin:6px 0 0 0;font-family:${SANS};font-size:12px;color:${MUTED}">${escapeHtml(sp.representation)}${sp.photoHeld ? ` · ${escapeHtml(sp.photoHeld)}` : ""}</p>${href ? `<p style="margin:8px 0 0 0;font-family:${SANS};font-size:14px"><a href="${escapeHtml(href)}" style="color:${accent};font-weight:700">View the listing for ${escapeHtml(sp.address)}</a></p>` : ""}</td>`)
+    text.push(`PROPERTY SPOTLIGHT — ${sp.address}, ${sp.cityLine}\nListed at ${sp.price}${sp.specs ? ` · ${sp.specs}` : ""}\n${listing.map((l) => textOf(l.s.content)).join("\n")}\n${sp.representation}${href ? `\n${href}` : ""}`)
+  }
+  if (cards.length) blocks.push(row(`<table role="presentation" width="100%" style="border-collapse:collapse"><tr>${cards.length === 1 ? cards[0].replace(/width:50%/, "width:100%").replace(/padding:0 (8px 16px 0|0 16px 8px)/, "padding:0 0 16px 0") : cards.join("")}</tr></table>`, "padding-bottom:12px"))
+
+  for (const n of news) {
+    blocks.push(row(`${kicker("Local news")}${h2((n.s.title ?? "").trim() || "In the news")}<div style="font-family:${SANS};font-size:15px;line-height:1.6;color:${INK}">${copyHtml(n.s.content)}</div>`, `border-top:1px solid ${RULE}`))
+    text.push(`LOCAL NEWS — ${(n.s.title ?? "").trim()}\n${textOf(n.s.content)}`)
+  }
+  for (const x of explainer) {
+    blocks.push(row(`<div style="border-left:4px solid ${accent};padding:2px 0 2px 18px">${kicker("How it works")}${h2((x.s.title ?? "").trim().replace(/^how it works\s*[:—-]\s*/i, "") || "How it works")}<div style="font-family:${SANS};font-size:15px;line-height:1.6;color:${INK}">${copyHtml(x.s.content)}</div></div>`, `border-top:1px solid ${RULE}`))
+    text.push(`HOW IT WORKS — ${(x.s.title ?? "").trim()}\n${textOf(x.s.content)}`)
+  }
+  for (const q of qa) {
+    const card = ed.qa
+    const label = card?.label ?? "Reader question"
+    const pill = card?.source === "public" ? "#eef1f4" : card?.source === "first_party" ? "#f4efe6" : "#eef3ef"
+    blocks.push(row(`<p data-qa-source="${escapeHtml(card?.source ?? "unknown")}" style="margin:0 0 10px 0"><span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${pill};font-family:${SANS};font-size:12px;font-weight:700;color:${INK}">${escapeHtml(label)}</span></p><h3 style="margin:0 0 10px 0;font-family:${SERIF};font-size:19px;line-height:1.3;color:${INK}">${escapeHtml(card?.question ?? (q.s.title ?? "").trim())}</h3><div style="font-family:${SANS};font-size:15px;line-height:1.6;color:${INK}">${copyHtml(q.s.content)}</div>${card?.sourceUrl ? `<p style="margin:6px 0 0 0;font-family:${SANS};font-size:12px;color:${MUTED}">Source: <a href="${escapeHtml(card.sourceUrl)}" style="color:${accent}">${escapeHtml(card.sourceUrl.replace(/^https?:\/\//, "").split("/")[0])}</a></p>` : ""}`, `border-top:1px solid ${RULE}`))
+    text.push(`${label.toUpperCase()} — ${card?.question ?? (q.s.title ?? "").trim()}\n${textOf(q.s.content)}`)
+  }
+  for (const r of rest) {
+    blocks.push(row(`${h2((r.s.title ?? "").trim() || "")}<div style="font-family:${SANS};font-size:15px;line-height:1.6;color:${INK}">${copyHtml(r.s.content)}</div>`, `border-top:1px solid ${RULE}`))
+    text.push(`${(r.s.title ?? "").trim()}\n${textOf(r.s.content)}`)
+  }
+
+  // ONE restrained next step: the tracked link when one was minted (a click is counted), otherwise a reply.
+  const ctaCopy = cta.find((x) => persona && (x.s.target_personas ?? []).includes(persona)) ?? cta.find((x) => !(x.s.target_personas ?? []).length) ?? cta[0] ?? null
+  const qrOk = !!args.qr && /\/api\/qr\/scan\?slug=/.test(args.qr.scanUrl)
+  const button = qrOk && form === "email"
+    ? `<table role="presentation" style="border-collapse:collapse;margin:16px 0 0 0"><tr><td style="background:${pal.bg};border-radius:4px"><a href="${escapeHtml(args.qr!.scanUrl)}" data-qr-slot="email_link" style="display:inline-block;padding:13px 22px;font-family:${SANS};font-size:15px;font-weight:700;color:${pal.ink};text-decoration:none">${escapeHtml(nextStep.label)}</a></td></tr></table>`
+    : `<p style="margin:14px 0 0 0;font-family:${SANS};font-size:15px;font-weight:700;color:${INK}">${escapeHtml(nextStep.label)}${form === "email" ? " — reply to this email" : b.phone ? ` — call ${escapeHtml(b.phone)}` : ""}</p>`
+  blocks.push(row(`${kicker("Your next step")}<div style="font-family:${SANS};font-size:15px;line-height:1.6;color:${INK}">${ctaCopy ? copyHtml(ctaCopy.s.content) : `<p style="margin:0">${escapeHtml(nextStep.outcome)}</p>`}</div>${button}${signoff.map((x) => `<p style="margin:18px 0 0 0;font-family:${SERIF};font-size:15px;font-style:italic;color:${MUTED}">${escapeHtml(textOf(x.s.content))}</p>`).join("")}`, `background:${BAND};border-top:1px solid ${RULE}`))
+  text.push(`YOUR NEXT STEP — ${nextStep.label}\n${ctaCopy ? textOf(ctaCopy.s.content) : nextStep.outcome}${qrOk && form === "email" ? `\n${args.qr!.scanUrl}` : ""}${signoff.length ? `\n${signoff.map((x) => textOf(x.s.content)).join("\n")}` : ""}`)
+
+  // The sender's identity card; the print form also carries the legal imprint (the email's is appended at dispatch).
+  const who = ed.edition === "agent"
+    ? [b.agentName, b.licenseLine, b.brokerageName ?? b.brandName, b.officeName, b.brokerageLicenseLine, b.phone]
+    : [b.brokerageName ?? b.brandName, b.officeName, b.brokerageLicenseLine, b.phone]
+  const imprint = form === "print"
+    ? `<p style="margin:12px 0 0 0;font-family:${SANS};font-size:11px;line-height:1.5;color:${MUTED}">${escapeHtml(b.postalAddress ?? "")}${b.fairHousingShort ? `<br>${escapeHtml(b.fairHousingShort)}` : ""}<br>This is an advertisement. If your home is listed with another brokerage, this is not a solicitation.</p>`
+    : ""
+  blocks.push(`<tr><td class="nl-pad" style="padding:22px 36px 28px 36px;border-top:3px solid ${pal.bg}"><p style="margin:0;font-family:${SANS};font-size:13px;line-height:1.6;color:${INK}">${who.filter((x): x is string => !!x && !!x.trim()).map((x, i) => (i === 0 ? `<strong>${escapeHtml(x)}</strong>` : escapeHtml(x))).join("<br>")}</p>${imprint}</td></tr>`)
+  text.push(who.filter((x): x is string => !!x && !!x.trim()).join("\n") + (form === "print" ? `\n${b.postalAddress ?? ""}${b.fairHousingShort ? `\n${b.fairHousingShort}` : ""}\nThis is an advertisement.` : ""))
+
+  const qrBlock = form === "print" ? newsletterQrBlock(args.qr) : { html: "", text: "" }
+  if (qrBlock.html) blocks.push(`<tr><td class="nl-pad" style="padding:0 36px 24px 36px">${qrBlock.html}</td></tr>`)
+  const intro = (args.context.campaignBodyHtml ?? "").trim()
+  const html = [
+    `<div class="nl-issue" data-editorial-thesis="${escapeHtml(ed.thesis.key)}" data-edition="${escapeHtml(ed.edition)}" style="background:${PAPER};padding:24px 0;margin:0">`,
+    `<style>@media only screen and (max-width:620px){.nl-wrap{width:100%!important}.nl-col{display:block!important;width:100%!important;padding-left:0!important;padding-right:0!important;text-align:left!important}.nl-tile{border-left:3px solid ${accent}!important;padding:10px 12px!important;margin-bottom:8px}.nl-img{width:100%!important;max-width:100%!important}.nl-pad{padding-left:20px!important;padding-right:20px!important}.nl-h1{font-size:26px!important}}${form === "print" ? "@page{size:Letter;margin:0.5in}@media print{tr,figure,ul{break-inside:avoid;page-break-inside:avoid}h1,h2,h3{break-after:avoid;page-break-after:avoid}}" : ""}</style>`,
+    `<table role="presentation" class="nl-wrap" width="600" align="center" style="width:600px;max-width:600px;margin:0 auto;background:#ffffff;border-collapse:collapse">`,
+    intro ? `<tr><td style="padding:0">${intro}</td></tr>` : "",
+    ...blocks,
+    `</table></div>`,
+  ].filter(Boolean).join("\n")
+  return {
+    subject: (args.context.campaignSubject ?? "").trim() || thesisTitle,
+    html,
+    text: [text.join("\n\n"), qrBlock.text].filter(Boolean).join("\n\n"),
+    rendered_section_ids: args.sections.map((s) => s.id),
+  }
+}
+
+/** A chart ONLY with a sourced axis label: new listings against homes sold over the SAME window (both counts, both from the
+ *  record). Anything less → no chart (never an unlabeled or unsourced picture of a number). */
+function pulseChart(p: IssueEditorialRecord["pulse"], accent: string = INK): string {
+  if (!p || !p.source.trim()) return ""
+  const fresh = p.figures.find((f) => f.key === "new_30d"), sold = p.figures.find((f) => f.key === "sold_30d")
+  if (!fresh || !sold || fresh.window !== sold.window) return ""
+  const axis = `Homes, ${humanDates(fresh.window)}`
+  const max = Math.max(fresh.raw, sold.raw, 1)
+  const bar = (label: string, v: number, color: string) => `<tr><td style="width:110px;padding:3px 8px 3px 0;font-family:${SANS};font-size:12px;color:${INK};white-space:nowrap">${escapeHtml(label)}</td><td style="padding:3px 0"><div style="height:14px;width:${Math.max(4, Math.round((v / max) * 100))}%;background:${color}"></div></td><td style="width:44px;padding:3px 0 3px 8px;font-family:${SANS};font-size:12px;font-weight:700;color:${INK};text-align:right">${v}</td></tr>`
+  return `<figure data-chart="supply_vs_sales" style="margin:16px 0 0 0"><table role="presentation" width="100%" style="border-collapse:collapse">${bar("New listings", fresh.raw, accent)}${bar("Homes sold", sold.raw, "#9aa1a8")}</table><figcaption style="font-family:${SANS};font-size:11px;color:${MUTED};margin-top:4px"><span data-axis-label>${escapeHtml(axis)}</span> · Source: ${escapeHtml(p.source)}</figcaption></figure>`
 }
 
 /**

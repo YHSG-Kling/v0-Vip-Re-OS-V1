@@ -583,6 +583,30 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
       return { success: false, error: `Not sent: ${what}. The newsletter states something that is no longer true — revise it and send it again.` }
     }
 
+    // WAVE 159 (ZN, Z07 / Z09 / Z17): THE EDITORIAL REVIEW, the same as the scheduled sender's — an issue written under the
+    // editorial contract is signed with THIS tenant's brand frame and re-scored; a critical failure holds it for review.
+    const assembly = await import("@/lib/kernel/newsletter/assemble")
+    const nlRow = newsletter as { id: string; agent_id?: string | null; created_by?: string | null; send_date?: string | null }
+    const editorial = planner.editorialFromStoredIssue(issue.sections)
+    if (!editorial && planner.editorialRecordMissing(issue.sections)) {
+      return { success: false, error: "Not sent: this issue was written under the editorial review, and the record the review needs is missing. Re-draft it, or edit it and send it for review again." }
+    }
+    let frame: import("@/lib/kernel/newsletter/section-types").NewsletterBrandFrame | null = null
+    if (editorial) {
+      const svcForFrame = (await import("@/lib/supabase/service")).createServiceClient()
+      const resolved = await assembly.resolveNewsletterSendFrame(svcForFrame, { brokerage_id: sessionBrokerageId, agent_id: nlRow.agent_id ?? null, created_by: nlRow.created_by ?? null })
+      if (!resolved.ok) return { success: false, error: "Not sent: the sender's brand and business identity could not be resolved for this newsletter. Check the brokerage address and brand settings, then send it again." }
+      frame = resolved.frame
+      const review = planner.scoreEditorialIssue({ sections: (issue.sections ?? []) as never, editorial, stage: "send", tenantId: sessionBrokerageId, frame })
+      if (review.blocked) {
+        const { data: held, error: holdErr } = await supabase.from("newsletter_campaigns")
+          .update({ status: "deferred", approval_status: "pending_review", defer_reason: planner.editorialBlockReason(review) })
+          .eq("id", params.newsletterId).eq("brokerage_id", sessionBrokerageId).select("id")
+        if (holdErr || (held ?? []).length !== 1) console.error(`[ai-newsletter] editorial hold not recorded for ${params.newsletterId}: ${holdErr?.message ?? "matched no row"}`)
+        return { success: false, error: `Not sent: the editorial review held this issue (${review.critical.map((c) => c.reason.split(":")[0].replace(/_/g, " ")).join(", ")}). It is back in review.` }
+      }
+    }
+
     // Kernel: Brand compliance check before send
     const compliance = await checkBrandCompliance({
       contentType: "newsletter",
@@ -597,13 +621,14 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     // sender; this action lets an authenticated agent fire one campaign
     // immediately. Both paths converge on the SAME dispatch + assembly
     // helpers so the De-Conflict + compliance + suppression gates fire once.
-    const { data: subscribers } = await supabase
+    const { data: subscribers, error: subscribersErr } = await supabase
       .from("newsletter_subscribers")
       .select("id, contact_id, email, first_name, last_name, status, agent_id, contact:contacts(id, email, first_name, last_name, contact_persona, city, state, zip_code)")
       .eq("brokerage_id", sessionBrokerageId)
       .eq("agent_id", sessionAgentId)
       .eq("status", "subscribed")
 
+    if (subscribersErr) return { success: false, error: "Not sent: the subscriber list could not be read. Nothing was mailed — try again shortly." }
     if (!subscribers || subscribers.length === 0) {
       return { success: false, error: "No active subscribers for this agent" }
     }
@@ -613,7 +638,7 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     const newsletterId: string = params.newsletterId
 
     const { dispatchEmail } = await import("@/lib/providers/dispatch")
-    const { resolveSectionsForRecipient, assembleNewsletterHtml } = await import("@/lib/kernel/newsletter/assemble")
+    const { resolveSectionsForRecipient, assembleNewsletterHtml } = assembly
 
     // WAVE 153 (lane 153P — 153K carried finding): no "platform.com" stand-in sender — unset is refused by name.
     const newsletterFromDomain = process.env.NEWSLETTER_FROM_DOMAIN?.trim()
@@ -627,6 +652,11 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     const nl = newsletter as { id: string; brokerage_id: string; agent_id?: string | null; created_by?: string | null; marketing_campaign_id?: string | null }
     const nlQr = await planner.resolveNewsletterEmailQr((await import("@/lib/supabase/service")).createServiceClient() as never, { id: nl.id, brokerage_id: sessionBrokerageId, agent_id: nl.agent_id ?? null, created_by: nl.created_by ?? null, marketing_campaign_id: nl.marketing_campaign_id ?? null }, issue.provenance)
 
+    // WAVE 159 (ZN — P10): a refused sections read refuses the send in words, before anyone is mailed.
+    try { await resolveSectionsForRecipient({ brokerageId: sessionBrokerageId, newsletterId, recipientPersona: null, recipientLocation: null }) }
+    catch { return { success: false, error: "Not sent: this newsletter's sections could not be read. Nothing was mailed — try again shortly." } }
+    const issueDate = String(nlRow.send_date ?? new Date().toISOString()).slice(0, 10)
+
     for (const subscriber of subscribers) {
       const contactObj = (subscriber as { contact?: { email?: string | null; contact_persona?: string | null; city?: string | null; state?: string | null; zip_code?: string | null } }).contact
       const contactEmail = (contactObj?.email ?? subscriber.email) as string | null
@@ -634,12 +664,18 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
       const recipientLocation = contactObj ? { city: contactObj.city, state: contactObj.state, zip_code: contactObj.zip_code } : null
       const persona = (contactObj?.contact_persona as string | null) ?? null
 
-      const sections = await resolveSectionsForRecipient({
-        brokerageId: sessionBrokerageId,
-        newsletterId,
-        recipientPersona:  persona,
-        recipientLocation: recipientLocation,
-      })
+      let sections: Awaited<ReturnType<typeof resolveSectionsForRecipient>>
+      try {
+        sections = await resolveSectionsForRecipient({
+          brokerageId: sessionBrokerageId,
+          newsletterId,
+          recipientPersona:  persona,
+          recipientLocation: recipientLocation,
+        })
+      } catch {
+        errors++
+        continue
+      }
 
       const assembled = assembleNewsletterHtml({
         context: {
@@ -651,6 +687,7 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
         },
         sections,
         qr: nlQr.qr,
+        editorial, brand: frame, storedSections: issue.sections, recipientPersona: persona, issueDate,
       })
 
       const result = await dispatchEmail({
