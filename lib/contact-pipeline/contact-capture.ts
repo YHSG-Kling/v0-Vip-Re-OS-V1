@@ -1236,7 +1236,16 @@ export async function captureConsentedContact(
   // 3 — REPLAY rides the action ledger's own idempotency (the claim on this key → 23505 → the winner's row → replay, never a
   //     second act). The consent writer's party-scoped key match is the second layer (an unledgered degrade still writes one
   //     consent per key), and m889's unique index the race backstop.
-  const phoneGrant = params.consents.find((g) => g.family === 'phone' && g.given) ?? null
+  // WAVE 159 · ROUND Z · LANE ZA2 (punch list P4; 159Y9 risk 2): the legacy contacts.tcpa_consent flag is stamped only from a phone
+  // BOX the person actually ticked — Box A (service texts and calls), Box B (marketing), a door's own slot-less consent box, or the
+  // c15:2026-11-01 REQUIRED service box (it named texts about the request). Since c15:2026-12-07 the component's SERVICE LINE is a
+  // NOTICE, not a box: it records a call back from a person only (consentGrantsFor: channels ['voice'], never 'sms') — the person
+  // typed a number and ticked nothing for texts — so a phone-only submission leaves the flag false. The notice is identified
+  // positively (the service slot with its channels named and no texts among them); a grant of any other shape stamps as before.
+  // The consent rows themselves are unchanged (the notice's row is still recorded as what it is); only the one Boolean a screen
+  // or an older reader might trust is narrowed. Never a backfill.
+  const isReplyNotice = (g: ConsentGrantInput) => g.slot === 'service_delivery' && Array.isArray(g.channels) && !g.channels.includes('sms')
+  const phoneGrant = params.consents.find((g) => g.family === 'phone' && g.given && !isReplyNotice(g)) ?? null
   const { withActionLedger } = await import('@/lib/kernel/action-ledger')
   const result = await withActionLedger<ConsentedIntakeResult>(
     {

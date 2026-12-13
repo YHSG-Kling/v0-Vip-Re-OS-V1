@@ -817,14 +817,17 @@ function sinkVerdictFor(ctx: ActionContext, now?: Date): SinkVerdict {
  * A refusal at the sink is a DECISION: ONE `<domain>.decision.wait` (HOLD) / `.do_nothing` (DENY) row with the typed reason, the
  * next trigger and the contract facts on detail.governance. Keyed by the call's cycle, so a replay of the same refused call adds
  * no row (23505 → already recorded). The tool never runs.
+ * WAVE 159 · ROUND Z · LANE ZA2 (punch list P19): the record names the PLANE that refused — `tool_boundary` for the model doors
+ * (ledgerToolCall / ledgerToolExecutions, the default), `action_sink` for the shared ledger door (withActionLedger refusing a
+ * carried decision). Both planes spell the verdict `deny` / `hold` (GOVERNANCE_VERB_MAP), so the verb is unchanged.
  */
-async function refuseAtSink(ctx: ActionContext, v: SinkVerdict, opts?: { client?: LedgerClient }): Promise<SinkRefusal> {
+async function refuseAtSink(ctx: ActionContext, v: SinkVerdict, opts?: { client?: LedgerClient }, plane: "tool_boundary" | "action_sink" = "tool_boundary"): Promise<SinkRefusal> {
   const domain = ctx.action.split(".")[0] || "ai"
   const key = ctx.cycle && ctx.cycle.trim()
     ? actionIdempotencyKey({ brokerageId: ctx.brokerageId, subjectType: ctx.subject.type, subjectId: ctx.subject.id ?? "-", action: `${domain}.decision.sink`, cycle: `${ctx.action}:${ctx.cycle.trim()}` })
     : null
   const governance = governanceRecord({
-    plane: "tool_boundary", verdict: v.decision === "HOLD" ? "hold" : "deny",
+    plane, verdict: v.decision === "HOLD" ? "hold" : "deny",
     scope: { brokerageId: ctx.brokerageId, userId: ctx.actor.userId ?? null }, actor: { type: ctx.actor.type, id: ctx.actor.managerKey ?? ctx.actor.userId ?? ctx.actor.agentId ?? null },
     causationId: ctx.causationId ?? null, correlationId: ctx.correlationId ?? null,
     entity: { type: ctx.subject.type, id: ctx.subject.id ?? null, version: null },
@@ -1542,9 +1545,14 @@ function carriedDecisionVerdict(ctx: ActionContext, now?: Date): SinkVerdict | n
   if (!c) return null
   return { decision: c.decision, reason: c.reason, detail: c.detail, trustClass: decisionTrustClass(ctx.trustClass), approvalBasis: null, nextTrigger: decisionNextTrigger(c.next) }
 }
-/** A carried decision refused at withActionLedger: the same ONE decision row refuseAtSink writes; the caller's replay hook gets the reason. */
+/**
+ * A carried decision refused at withActionLedger: the same ONE decision row refuseAtSink writes; the caller's replay hook gets the
+ * reason. WAVE 159 · ROUND Z · LANE ZA2 (punch list P19): recorded on the plane it belongs to — `action_sink`, the shared door's own
+ * plane (withBaseGovernance) — not `tool_boundary`, which it carried only because it reuses refuseAtSink; a reader counting refusals
+ * by plane counted this door's refusals as a model tool's.
+ */
 async function refuseCarriedDecision(ctx: ActionContext, v: SinkVerdict, opts?: { client?: LedgerClient }): Promise<string> {
-  return (await refuseAtSink(ctx, v, opts)).error
+  return (await refuseAtSink(ctx, v, opts, "action_sink")).error
 }
 
 /**

@@ -40,7 +40,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { isPlatformStaffRole } from "@/lib/platform/platform-staff-roster"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { READ_ONLY_ACTING_ERROR } from "@/lib/platform/acting-context"
-import { resolveTeamLeadContactScope } from "@/lib/auth/lead-visibility"
+import { resolveTeamLeadContactScope, readAgentCurrentTeams } from "@/lib/auth/lead-visibility"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveRecordGateScope, resolveRecordOffice, recordInScope } from "@/lib/kernel/resolve-user-office"
 import { assertAssignedWork, assignedSeatOf } from "@/lib/auth/agent-work-oversight"
@@ -192,9 +192,19 @@ export async function assertCanActOnContact(
     if (!res.ok) return { ok: false, error: "Your team could not be read — access to this contact is held until it can." }
     const scope = res.scope
     if (scope.kind === "brokerage") return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
-    if (scope.kind === "team" && ((!!c.team_id && scope.teamIds.includes(c.team_id)) || (!!c.agent_id && scope.agentIds.includes(c.agent_id)))) {
-      return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
+    if (scope.kind !== "team") return { ok: false, error: "Forbidden — this contact is worked by another team" }
+    // TEAM TRANSFER (wave 159, round Z, lane ZA2 — ZL's CROSS-LANE 6, the team twin of the Z11 office transfer below): an
+    // ASSIGNED contact belongs to the team its agent works on NOW. scope.agentIds is the led teams' CURRENT roster (both
+    // membership sources), so the new team's lead is admitted the moment the agent moves. The stamp on the row (contacts.team_id,
+    // written at conversion) is history, not reach: read first, it kept the OLD team's lead on every contact of an agent who had
+    // moved. The stamp still decides an UNASSIGNED contact, and an assigned one whose agent is on no team at all.
+    if (c.agent_id && scope.agentIds.includes(c.agent_id)) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
+    if (c.agent_id) {
+      const now = await readAgentCurrentTeams(svc, ctx.brokerageId, c.agent_id)
+      if (!now.ok) return { ok: false, error: "This contact's team could not be read — access is held until it can." }
+      if (now.teamIds.length > 0) return { ok: false, error: "Forbidden — this contact is worked by another team" }
     }
+    if (c.team_id && scope.teamIds.includes(c.team_id)) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
     return { ok: false, error: "Forbidden — this contact is worked by another team" }
   }
 
