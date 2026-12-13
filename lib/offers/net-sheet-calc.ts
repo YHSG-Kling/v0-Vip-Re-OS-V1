@@ -1804,7 +1804,7 @@ export function netSheetProvenance(input: { estimate: ClosingCostEstimate | null
     const line = `${l.label}: ${[src.retrievedOn ? `rule read ${src.retrievedOn}` : null, src.effectiveDate ? `effective ${src.effectiveDate}` : null].filter(Boolean).join(", ")}.`
     if (!seen.has(line)) { seen.add(line); dates.push(line) }
   }
-  const CATEGORY_WHY: Record<EstimateCategory, string> = { known_fixed: "", date_dependent: "moves with the closing date", rate_dependent: "moves with a rate or the price", negotiated: "set by negotiation", unavailable: "not available yet" }
+  const CATEGORY_WHY: Record<EstimateCategory, string> = { known_fixed: "", date_dependent: "moves with the closing date", rate_dependent: "moves with a rate or the price", negotiated: "set by negotiation", unavailable: "no published source to estimate it from — the agent confirms it" }
   const variableFees = (est?.lines ?? []).filter((l) => l.sides.includes("seller") && (l.category !== "known_fixed" || l.rangeWhy)).map((l) => `${l.label} — ${l.rangeWhy ?? CATEGORY_WHY[l.category]}${l.badge ? ` (${l.badge})` : ""}.`)
   return { heading: "How these figures were made", version, assumptions, dates, variableFees }
 }
