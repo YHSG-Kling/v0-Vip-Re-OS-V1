@@ -26,7 +26,7 @@ type Conversation = {
   lead_id?: string
   lead_name?: string
   /** Wave 159 round Z (ZD3, P7): the thread's outcome (getConversations) — a chip here, the explanation in the thread header. */
-  outcome?: { status: string; label: string; explanation: string }
+  outcome?: { status: string; label: string; explanation: string } | null
 }
 
 /** The outcome chip's tone — an exception (overdue / not checked) reads louder than a settled thread. */

@@ -27,6 +27,22 @@
  *   CDA   (integrator request from lane ZA2) the two CDA review screens never show a refusal CODE: every code a CDA door returns
  *         is told in words with a next step (lib/transactions/cda-signing-policy.ts explainCdaRefusal), a database message or a
  *         record id is never shown, a door's own sentence is kept, and the words decide nothing (the doors do not read them).
+ *   CL    (phase 2, item 1) a stalled focus learns from THIS agent's own measured record: two agents with the same stalled leak and
+ *         the same help on offer get different next plans, each citing its evidence; no record → the standard step, LABELLED;
+ *         an unread record is "could not be read", never "no record" (agent-coaching.ts learnedNextPlan / coachingHistoryFor).
+ *   FQ    (phase 2, item 2) a published FAQ answer is MEASURED: repeat askers on its topic in the 30 days after against the 30
+ *         days before; keep / revise / retire with the sample shown, "no claim" under the floor, "not measurable yet" when too
+ *         recent; revise and retire open a repair task for a person and never take the answer down (website-question-topics.ts
+ *         faqAnswerVerdict / measureFaqAnswers / reviewFaqAnswerOnQuestion).
+ *   LT    (phase 2, item 3) lead threads in the one inbox: a lead's message opens its obligation, settled by what the lead door
+ *         decided (lib/communications/inbound-record.ts openLeadObligation); the lead desk sees its scope and an agent only a
+ *         lead that reached her through the qualified / positive-intent gate (lib/kernel/communications.ts leadThreadReach);
+ *         every thread carries the contact threads' verified outcome (lib/kernel/completion-tracking.ts inboxThreadOutcome) and
+ *         a PROPOSED next action from the arbiter's contract (lib/ai-isa/followup-arbiter.ts proposeLeadThreadNextAction) —
+ *         the inbox acts on nothing.
+ *   PF    (phase 2, item 4) persona portal fit: results are ordered by the persona's STATED goal and constraints, with a question
+ *         when one is unknown and never a default goal; a cap rate comes only from a sourced rent figure and is otherwise HELD
+ *         with the reason (lib/portal/persona-config.ts planPersonaRecommendations).
  *
  * Stubbed (counted, never a product edit): server-only; next/cache; next/headers; lib/supabase/server + service (the in-memory
  * client, the session user is the fixture's seat); lib/ai/models + lib/ai/generate (counted — every proof expects ZERO model
@@ -253,11 +269,14 @@ async function main() {
   DOORS.Z21 = hasFn(AC, "coachingHelpLadder") && hasFn(AC, "revokeMentorClientContext") && hasFn(MS, "revokeClientShareAction") && hasFn(AC, "peerContextFor")
   DOORS.RA11 = hasFn(WQ, "draftFaqArticle")
   DOORS.RA14 = hasFn(AC, "peerContextFor") && hasFn(WQ, "draftFaqArticle") && hasFn(AC, "coachingHelpLadder")
-  DOORS.P7 = /function inboxThreadOutcome\(/.test(stripComments(raw("app/actions/ai-communication-hub.ts")))
+  // P7's rule moved to the obligation module in phase 2 (one rule for contact AND lead threads); either home is the door.
+  DOORS.P7 = /function inboxThreadOutcome\(/.test(stripComments(raw("app/actions/ai-communication-hub.ts")) + stripComments(raw("lib/kernel/completion-tracking.ts")))
   DOORS.P11 = hasFn(PC, "planPersonaRecommendations") && hasFn(PC, "statedInvestorCriteriaFromForm")
   DOORS.CDA = hasFn(SP, "explainCdaRefusal") && hasFn(SP, "cdaMissingDocWords")
   DOORS.CL = hasFn(AC, "learnedNextPlan")
   DOORS.FQ = hasFn(WQ, "faqAnswerVerdict") && hasFn(WQ, "measureFaqAnswers")
+  const ARB = await load("lib/ai-isa/followup-arbiter.ts"), CTK = await load("lib/kernel/completion-tracking.ts")
+  DOORS.LT = hasFn(ARB, "proposeLeadThreadNextAction") && hasFn(CTK, "inboxThreadOutcome")
   console.log(`  doors present: ${Object.entries(DOORS).map(([g, v]) => `${g}=${v ? "yes" : "no"}`).join(" ")}`)
 
   await z21Weekly(AC)
@@ -269,6 +288,7 @@ async function main() {
   await fqMeasures(WQ)
   await ra14(AC, WQ)
   await p7()
+  await ltLeads(ARB)
   await p11(PC)
   await s6()
   await cdaWords(SP)
@@ -295,7 +315,7 @@ async function main() {
     "Some NEGATIVES state invariants that were already true before this lane (tenant isolation, the asker floor): at a tree without this lane's doors they are HELD red — the detail line says which would have passed by absence.",
     "The mentor-share actions and the inbox reader take no clock: the share is granted and read on the wall clock alike, and the obligations' due times are 2001 and 2099, so neither outcome depends on the day this runs.",
     "The platform funnel's signup → seats → billing → first login is lane ZL's (subscriber_journeys); RA14 here drives only this lane's journeys per shape.",
-    "Lead threads (leads are not contacts) carry no inbox outcome: their obligation is the AI ISA's outreach log, not manager_completions.",
+    "Lead threads: the lead door is stubbed (it records exactly as recordInboundLeadMessage does and returns the verdict given) — its classifier and opt-out writer are other lanes' proofs. The proposal never calls the model: an inbox read is not a decision budget.",
     "The inbox outcome reads up to 500 obligations for the threads on screen; a thread with more history shows its worst open one among those.",
     "A FAQ draft is drafted, never answered: whether a person writes a good answer is not measurable here.",
     "Renders are read from source (the chip, the explanation, the moment card); no browser drove these screens in this guard.",
@@ -488,7 +508,10 @@ async function clLearns(AC: any) {
   check("CL POSITIVE Ann's plan cites her record: tour to offer 5% → 30% with her mentor, and the course that did not move her no-shows", (a?.next_plan?.evidence ?? []).some((e: string) => /^Time with your mentor on tour to offer: 5% at your week 2026-W47 brief, 30% at week 2026-W48 \(improved\)/.test(e)) && (a?.next_plan?.evidence ?? []).some((e: string) => /^An Academy course on no-shows: 40% .*\(unchanged\)/.test(e)), a?.next_plan?.evidence)
   check("CL POSITIVE Bea's next approach is the cold-book course, because HER record shows a course moved her numbers", /"Re-engaging a cold contact"/.test(b?.top_recommendation ?? "") && b?.next_plan?.basis === "learned" && /an Academy course has moved your numbers before/.test(b?.next_plan?.label ?? ""), { top: b?.top_recommendation, plan: b?.next_plan })
   check("CL POSITIVE Bea's plan cites her record: the course that moved tour to offer, and the mentor time that did not move no-shows", (b?.next_plan?.evidence ?? []).some((e: string) => /^An Academy course on tour to offer: 5% .*30% .*\(improved\)/.test(e)) && (b?.next_plan?.evidence ?? []).some((e: string) => /^Time with your mentor on no-shows: .*\(unchanged\)/.test(e)), b?.next_plan?.evidence)
-  check("CL POSITIVE the two next plans differ (the fixed table gave both the same sentence for the same leak)", !!a?.top_recommendation && a.top_recommendation !== b?.top_recommendation, { a: a?.top_recommendation, b: b?.top_recommendation })
+  // The two briefs' COUNTS differ (12 vs 9 cold contacts), so comparing the whole sentence would pass on the fixed table too (it did
+  // at base). The contrast is the APPROACH: both plans learned, their labels differ, and the sentences differ with every digit blanked.
+  const noDigits = (t: unknown) => String(t ?? "").replace(/\d+/g, "#")
+  check("CL POSITIVE the two next plans differ (the fixed table gave both the same sentence for the same leak)", a?.next_plan?.basis === "learned" && b?.next_plan?.basis === "learned" && a.next_plan.label !== b.next_plan.label && noDigits(a?.top_recommendation) !== noDigits(b?.top_recommendation), { a: a?.next_plan?.label ?? a?.top_recommendation, b: b?.next_plan?.label ?? b?.top_recommendation })
   check("CL POSITIVE the plan and its evidence never show a stored key (no snake_case, no record id)", [a?.top_recommendation, a?.next_plan?.label, ...(a?.next_plan?.evidence ?? []), b?.top_recommendation, b?.next_plan?.label, ...(b?.next_plan?.evidence ?? [])].every((t: unknown) => typeof t === "string" && !ENUM_OR_UUID.test(t)), { a: a?.next_plan, b: b?.next_plan })
 
   section("CL POSITIVE · with no record, the standard next step is LABELLED as such")
@@ -581,7 +604,9 @@ async function fqMeasures(WQ: any) {
   DUMP.questionLoop = m
   const byTitle = (t: string) => (m?.faqAnswers ?? []).find((f: any) => f.title === t)
   check("FQ POSITIVE the reader lists both published answers with their own verdicts (keep 6 → 1, revise 5 → 5)", byTitle("What closing costs should I expect?")?.verdict === "keep" && byTitle("What does a home inspection cover?")?.verdict === "revise", m?.faqAnswers)
-  check("FQ POSITIVE the reader writes nothing (a results page never opens a task)", rows("tasks").length === 0 && G.__ZD3.mem.writes.filter((w: any) => w.op !== "select").length === 0, G.__ZD3.mem.writes.filter((w: any) => w.op !== "select").map((w: any) => w.table))
+  // An ABSENCE (nothing written), so a NEGATIVE held while the FQ doors are absent; it also requires the reader to have produced its
+  // verdicts (a reader that never ran writes nothing too). Positive control: the revise case below opens a task the same log sees.
+  check("FQ NEGATIVE the reader writes nothing (a results page never opens a task)", (m?.faqAnswers ?? []).length === 2 && rows("tasks").length === 0 && G.__ZD3.mem.writes.filter((w: any) => w.op !== "select").length === 0, G.__ZD3.mem.writes.filter((w: any) => w.op !== "select").map((w: any) => w.table))
 
   section("FQ NEGATIVE · private questions, other tenants, drafts and refusals never move a verdict")
   const priv = await run(6, 1, Array.from({ length: 6 }, (_, i) => ({ askerKey: `c:${u("4", 8900 + i)}`, content: "What will my closing costs be on my $412,000 purchase at 12 Oak St?", createdAt: new Date(FAQ_PUB.getTime() + (3 + i) * DAY).toISOString(), channel: "portal" as const })))
@@ -769,6 +794,106 @@ async function p7() {
   check("P7 NEGATIVE a refused obligation read marks every thread 'Not checked' — none is shown answered", (blind?.conversations ?? []).length > 0 && (blind?.conversations ?? []).every((c: any) => c.outcome?.status === "unknown" && c.outcome?.label === "Not checked"), (blind?.conversations ?? []).map((c: any) => c.outcome?.status))
   const list = stripComments(raw("app/dashboard/communications/inbox/components/ConversationList.tsx")), inbox = stripComments(raw("app/dashboard/communications/inbox/InboxClient.tsx"))
   check("P7 POSITIVE the list renders the outcome chip (label, explanation on hover) and the thread header renders the explanation and evidence", /convo\.outcome\.label/.test(list) && /title=\{convo\.outcome\.explanation\}/.test(list) && /selectedConvo\.outcome\.explanation/.test(inbox) && /selectedConvo\.outcome\.evidence/.test(inbox))
+}
+
+// ── LT · lead threads in the one inbox: the brokerage's visibility, the verified outcome, a PROPOSED next action ───────────────
+async function ltLeads(ARB: any) {
+  const IN = await load("app/actions/inbox.ts")
+  const IR = await load("lib/communications/inbound-record.ts")
+  const threadsOf = fn(IN, "getLeadInboxThreads"), messagesOf = fn(IN, "getLeadThreadMessages"), process_ = fn(IR, "processInboundCommunication")
+  const LD = { q: u("5", 901), raw: u("5", 902), pool: u("5", 903), held: u("5", 904), stop: u("5", 905), team2: u("5", 906), other: u("5", 907) }
+  const lead = (id: string, b: string, agent: string | null, lifecycle: string, stage: string | null, first: string, extra: Row = {}) => ({ id, brokerage_id: b, agent_id: agent, contact_id: null, lifecycle_state: lifecycle, lead_stage: stage, first_name: first, last_name: "Lead", email: `${first.toLowerCase()}@example.test`, email_opt_out: false, direct_mail_opt_out: false, dnc_status: false, ai_outreach_paused: false, mailing_address_verified: false, ...extra })
+  const seedLeads = (m: MemClient) => {
+    m.tables.leads = [
+      lead(LD.q, B1, AG.ann, "isa_qualifying", "qualified", "Quinn"),            // qualified, held by Ann's seat
+      lead(LD.raw, B1, AG.ann, "raw", "new", "Rory"),                            // NOT qualified, yet carries Ann's seat (an import)
+      lead(LD.pool, B1, null, "consented", "new", "Poppy"),                       // positive intent, nobody holds it yet
+      lead(LD.held, B1, null, "raw", "new", "Hal"),
+      lead(LD.stop, B1, null, "raw", "new", "Sid"),
+      lead(LD.team2, B1, AG.bea, "assigned", "qualified", "Tara"),               // Team Two's agent holds it
+      lead(LD.other, B2, AG.yui, "assigned", "qualified", "Otto"),               // another tenant
+    ]
+    m.tables.lead_conversation_history = []; m.tables.isa_outreach_log = []; m.tables.ai_isa_activities = []; m.tables.voice_calls = []; m.tables.manager_completions = []
+    m.tables.user_role_assignments = []
+  }
+  // THE lead door is stubbed (its own classifier is another lane's proof; the real one would spend a model call on "nurtured"):
+  // it RECORDS exactly as recordInboundLeadMessage does (lead_conversation_history, direction inbound) and returns the verdict given.
+  const door = (verdict: { outcome: string; reason?: string; contactId?: string }) => async (p: any) => {
+    if (verdict.outcome !== "duplicate" && !(verdict.outcome === "skipped" && verdict.reason === "empty_body")) {
+      rows("lead_conversation_history").push({ id: u("6", 900 + rows("lead_conversation_history").length), lead_id: p.leadId, brokerage_id: p.brokerageId, channel: p.channel, direction: "inbound", message_content: p.body, metadata: { provider_ref: p.providerRef }, occurred_at: p.occurredAt, created_at: p.occurredAt })
+    }
+    return verdict
+  }
+  // The inbox reader judges "overdue" on the wall clock, so every due time here is in 2099 (received and decided then): no
+  // outcome below depends on the day this runs.
+  const LATER = new Date("2099-01-01T12:00:00.000Z")
+  const proof = { schedule: async () => ({ scheduled: false, reason: "proof — the timer is not under test" }), now: () => LATER }
+  const inbound = (b: string, leadId: string, ref: string, body: string, verdict: { outcome: string; reason?: string }, at = "2099-01-01T11:00:00.000Z") =>
+    drive(() => process_({ brokerageId: b, party: { kind: "lead", id: leadId }, channel: "sms", provider: "twilio", providerRef: ref, body, receivedAt: at }, { client: svc(), leadDoor: door(verdict), completions: proof }))
+  const leadRows = () => rows("manager_completions").filter((r) => r.subject_type === "lead")
+
+  section("LT POSITIVE · a lead's message opens its obligation, settled by what the lead door decided")
+  seedLeads(fresh(U.bo))
+  const nurt = (await inbound(B1, LD.q, "SMq1", "maybe, what are prices like near the park?", { outcome: "nurtured", reason: "none" })).r as any
+  const held = (await inbound(B1, LD.held, "SMh1", "stop maybe", { outcome: "held_for_review", reason: "possible_opt_out_sms" })).r as any
+  const stop = (await inbound(B1, LD.stop, "SMs1", "STOP", { outcome: "opted_out", reason: "channel_opt_out" })).r as any
+  await inbound(B1, LD.pool, "SMp1", "yes please call me about the listing", { outcome: "nurtured", reason: "none" })
+  const byLead = (id: string) => leadRows().find((r) => r.subject_id === id)
+  check("LT POSITIVE an ambiguous lead text opens ONE obligation owned by the AI ISA, still owed an answer (open, awaiting the decision)", nurt?.completion?.status === "open" && byLead(LD.q)?.stage === "awaiting_decision" && byLead(LD.q)?.owner_manager === "ai_isa" && byLead(LD.q)?.kind === "inbound_response" && (byLead(LD.q)?.evidence ?? []).length === 0, { completion: nurt?.completion, row: byLead(LD.q) })
+  check("LT POSITIVE a message held for review waits on a person; an opt-out is closed on the door's decision, with its reason", held?.completion?.stage === "awaiting_human" && byLead(LD.held)?.status === "open" && stop?.completion?.status === "closed" && (byLead(LD.stop)?.evidence ?? []).some((e: Row) => e.kind === "decision" && e.outcome === "opted_out" && /asked to stop/.test(e.detail?.reason ?? "")), { held: held?.completion, stop: byLead(LD.stop) })
+  const again = (await inbound(B1, LD.q, "SMq1", "maybe, what are prices like near the park?", { outcome: "duplicate", reason: "provider_ref_already_recorded" })).r as any
+  const retry = (await inbound(B1, LD.q, "SMq1", "maybe, what are prices like near the park?", { outcome: "nurtured" })).r as any
+  check("LT NEGATIVE a retried message opens no second obligation (the duplicate opens none; the same provider reference is the same obligation)", leadRows().filter((r) => r.subject_id === LD.q).length === 1 && again?.completion === null && retry?.completion?.id === byLead(LD.q)?.id, { n: leadRows().filter((r) => r.subject_id === LD.q).length, again: again?.completion })
+  const empty = (await inbound(B1, LD.held, "SMe1", "", { outcome: "skipped", reason: "empty_body" })).r as any
+  check("LT NEGATIVE nothing recorded → no obligation (an empty message)", empty?.completion === null && leadRows().length === 4, leadRows().length)
+  check("LT NEGATIVE the obligation carries ids and channel keys only — never the lead's words", leadRows().length > 0 && !leadRows().some((r) => JSON.stringify(r).includes("prices like near the park")), leadRows().map((r) => r.context))
+  check("LT positive control: the body finder sees the words where they are (the recorded message holds them)", rows("lead_conversation_history").some((r) => JSON.stringify(r).includes("prices like near the park")))
+
+  section("LT · who sees a lead thread: the lead desk sees its scope; an agent only a lead that reached them through the gate")
+  const titles = (r: any) => (r?.threads ?? []).map((t: any) => t.contact_name).sort().join(",")
+  sit(U.bo)
+  const desk = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  sit(U.ann)
+  const ann = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  sit(U.bea)
+  const bea = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  sit(U.xan)
+  const xan = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  DUMP.leadInbox = desk?.threads
+  check("LT POSITIVE contrast: the broker (lead desk) sees every lead thread with a message in the brokerage", desk?.success === true && titles(desk) === "Hal Lead,Poppy Lead,Quinn Lead,Sid Lead", { desk: titles(desk), err: desk?.error })
+  check("LT POSITIVE contrast: the agent sees ONLY the qualified lead her seat holds", ann?.success === true && titles(ann) === "Quinn Lead", { ann: titles(ann), err: ann?.error })
+  check("LT NEGATIVE an agent never sees a lead her seat holds that was not qualified and showed no positive intent, nor the brokerage's pool", !(ann?.threads ?? []).some((t: any) => [LD.raw, LD.pool, LD.held, LD.stop].includes(t.lead_id)), titles(ann))
+  rows("lead_conversation_history").push({ id: u("6", 990), lead_id: LD.raw, brokerage_id: B1, channel: "sms", direction: "inbound", message_content: "who is this", metadata: {}, occurred_at: "2026-12-01T16:00:00.000Z", created_at: "2026-12-01T16:00:00.000Z" })
+  sit(U.ann)
+  const annRaw = (await drive(() => messagesOf({ leadId: LD.raw }))).r as any
+  sit(U.bo)
+  const boRaw = (await drive(() => messagesOf({ leadId: LD.raw }))).r as any
+  check("LT NEGATIVE opening a lead by its id does not skip the scope: the agent reads nothing of the unqualified lead's thread (the broker does)", (annRaw?.messages ?? []).length === 0 && (boRaw?.messages ?? []).some((m: any) => m.body === "who is this"), { ann: (annRaw?.messages ?? []).length, bo: (boRaw?.messages ?? []).length })
+  check("LT NEGATIVE another agent and another tenant's broker see none of these lead threads", (bea?.threads ?? []).every((t: any) => t.lead_id !== LD.q) && (xan?.threads ?? []).length === 0, { bea: titles(bea), xan: titles(xan) })
+
+  section("LT POSITIVE · every lead thread carries its verified outcome (the contact threads' rule) and a PROPOSED next action")
+  const th = (id: string) => (desk?.threads ?? []).find((t: any) => t.lead_id === id)
+  check("LT POSITIVE an ambiguous text nobody answered reads 'Awaiting an answer' and says the AI ISA owes it", th(LD.q)?.outcome?.status === "open" && th(LD.q)?.outcome?.label === "Awaiting an answer" && /AI ISA owes/.test(th(LD.q)?.outcome?.explanation ?? ""), th(LD.q)?.outcome)
+  check("LT POSITIVE a held message reads 'Handed to a person'; an opt-out reads answered on the door's decision, with why", th(LD.held)?.outcome?.label === "Handed to a person" && th(LD.stop)?.outcome?.status === "verified" && /asked to stop/.test(th(LD.stop)?.outcome?.explanation ?? "") && (th(LD.stop)?.outcome?.evidence ?? []).some((e: string) => /recorded with the lead's message/.test(e)), { held: th(LD.held)?.outcome, stop: th(LD.stop)?.outcome })
+  check("LT POSITIVE proposals differ by the lead's own facts: a held lead is proposed a reply by email (texts and calls refused, with why); a lead who showed positive intent is proposed the brokerage's assignment", th(LD.q)?.proposal?.action === "Reply by email" && (th(LD.q)?.proposal?.notChosen ?? []).some((n: any) => n.option === "Reply by text message" && /not consented to texts or calls/.test(n.why)) && (th(LD.q)?.proposal?.notChosen ?? []).some((n: any) => /agent/.test(n.option) && /already holds/.test(n.why)) && th(LD.pool)?.proposal?.action === "Hand to an agent through the brokerage's assignment", { q: th(LD.q)?.proposal, pool: th(LD.pool)?.proposal?.action })
+  check("LT POSITIVE a thread with a person proposes that person decides; a settled thread proposes waiting", th(LD.held)?.proposal?.action === "A person on the lead desk reviews this thread" && /^Wait/.test(th(LD.stop)?.proposal?.action ?? ""), { held: th(LD.held)?.proposal?.action, stop: th(LD.stop)?.proposal?.action })
+  check("LT NEGATIVE the inbox ACTS on nothing: reading the threads sent nothing, called no model and wrote no row", G.__ZD3.mail === 0 && G.__ZD3.model === 0 && G.__ZD3.net === 0 && leadRows().length === 4 && rows("orchestrator_tasks").length === 0 && rows("agent_action_ledger").length === 0, { mail: G.__ZD3.mail, model: G.__ZD3.model, rows: leadRows().length })
+  const shown = (desk?.threads ?? []).flatMap((t: any) => [t.outcome?.label, t.outcome?.explanation, ...(t.outcome?.evidence ?? []), t.proposal?.action, ...(t.proposal?.why ?? []), t.proposal?.when, ...(t.proposal?.notChosen ?? []).flatMap((n: any) => [n.option, n.why])]).filter(Boolean)
+  check("LT NEGATIVE no lead-thread text a person reads carries a stored key or an id", shown.length > 10 && !shown.some((x: string) => ENUM_OR_UUID.test(x)), shown.filter((x: string) => ENUM_OR_UUID.test(x)))
+  const pure = (status: string) => (() => { try { return ARB.proposeLeadThreadNextAction({ brokerageId: B1, lead: { id: LD.q, hasEmail: false, mailingVerified: false, emailOptOut: false, directMailOptOut: false, dnc: false, outreachPaused: false, assigned: true }, handoff: { eligible: false, why: "not yet" }, outcome: { status, label: "x" }, inboundAts: [], lastInbound: null, sendWindow: { startHour: 8, endHour: 21 }, now: T0 }) } catch { return null } })()
+  check("LT NEGATIVE with no lawful channel the proposal is a person, never a text or a call; an unchecked thread proposes nothing", pure("open")?.action === "A person on the lead desk reviews this thread" && pure("unknown")?.action === "Nothing proposed" && pure("open")?.decidedBy === "deterministic", { open: pure("open")?.action, unknown: pure("unknown")?.action })
+
+  section("LT NEGATIVE · fail closed")
+  seedLeads(fresh(U.bo, { refuse: { manager_completions: "permission denied (fixture)" } }))
+  rows("lead_conversation_history").push({ id: u("6", 991), lead_id: LD.held, brokerage_id: B1, channel: "sms", direction: "inbound", message_content: "hello", metadata: {}, occurred_at: "2026-12-01T16:00:00.000Z", created_at: "2026-12-01T16:00:00.000Z" })
+  const blind = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  check("LT NEGATIVE a refused obligation read marks the lead thread 'Not checked' and proposes nothing on it", (blind?.threads ?? []).length === 1 && blind.threads[0].outcome?.status === "unknown" && blind.threads[0].proposal?.action === "Nothing proposed", blind?.threads?.[0])
+  seedLeads(fresh(U.bo, { refuse: { users: "permission denied (fixture)" } }))
+  rows("lead_conversation_history").push({ id: u("6", 992), lead_id: LD.held, brokerage_id: B1, channel: "sms", direction: "inbound", message_content: "hello", metadata: {}, occurred_at: "2026-12-01T16:00:00.000Z", created_at: "2026-12-01T16:00:00.000Z" })
+  const unver = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  check("LT NEGATIVE when the seat cannot be verified no lead thread is shown, and the lane SAYS it was not checked", (unver?.threads ?? []).length === 0 && /could not be verified|could not be checked/.test(unver?.leadLaneBlocked ?? ""), { n: (unver?.threads ?? []).length, blocked: unver?.leadLaneBlocked, err: unver?.error })
+  const pageSrc = stripComments(raw("app/dashboard/communications/inbox/InboxClient.tsx"))
+  check("LT POSITIVE the thread header renders a lead thread's outcome and the proposal (marked as a proposal); the list shows the blocked-lane notice", !/!isLeadThread && selectedConvo\.outcome/.test(pageSrc) && /selectedConvo\.proposal\.action/.test(pageSrc) && /Nothing is sent until a person acts on it/.test(pageSrc) && /leadLaneNotice/.test(pageSrc))
 }
 
 // ── P11 · persona results and the investor's stated criteria ────────────────────────────────────────────────────────

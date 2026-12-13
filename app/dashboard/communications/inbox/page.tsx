@@ -92,7 +92,12 @@ export default async function InboxPage() {
       party: "lead" as const,
       lead_id: t.lead_id as string,
       lead_name: t.contact_name,
+      // Wave 159 round Z (ZD3 phase 2): the lead thread's verified outcome (the contact threads' rule) and the arbiter's
+      // proposed next action — computed server-side in lib/kernel/communications.ts; nothing is sent by either.
+      outcome: t.outcome ?? null,
+      proposal: t.proposal ?? null,
     }))
+  const leadLaneNotice = leadThreadsResult.success ? leadThreadsResult.leadLaneBlocked ?? null : leadThreadsResult.error ?? null
   // Map template_type → channel so client components can filter by channel
   const emailTemplates = (templatesRes.data ?? []).map((t: any) => ({
     id:      t.id,
@@ -117,6 +122,7 @@ export default async function InboxPage() {
       userId={user.id}
       role={role}
       assistantName={assistantName}
+      leadLaneNotice={leadLaneNotice}
     />
   )
 }

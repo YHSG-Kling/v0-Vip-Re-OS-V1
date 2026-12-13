@@ -90,7 +90,7 @@ import { channelCarriesVideo, type CampaignChannelKey } from "@/lib/campaigns/ch
 import { routeMailFormat } from "@/lib/direct-mail/piece-type"
 import { CHANNEL_PROVIDER_MATRIX } from "@/lib/providers/channel-provider-matrix"
 import { canonicalPartyFor } from "@/lib/contact-promotion/lead-domain-boundary"
-import { LEAD_ALLOWED_CHANNELS } from "./lead-channel-policy"
+import { LEAD_ALLOWED_CHANNELS, leadStageChannelRefusal } from "./lead-channel-policy"
 import {
   LIFE_EVENT_TYPES, LIFE_EVENT_VOCAB, canonicalLifeEventType, lifeEventVocabEntry,
   type LifeEventType, type LifeEventEngagementMode, type LifeEventSensitivity,
@@ -3590,4 +3590,130 @@ export async function holdCampaignSends(
     out.errors.push(e instanceof Error ? e.message : String(e))
   }
   return out
+}
+
+// ══ WAVE 159 ROUND Z (lane ZD3 phase 2): THE ONE INBOX PROPOSES A LEAD THREAD'S NEXT ACTION — IT NEVER TAKES IT ══════════════════
+//
+// A lead thread in the one inbox (lib/kernel/communications.ts loadUniversalInbox) now carries its verified outcome (the same rule
+// as a contact thread — lib/kernel/completion-tracking.ts inboxThreadOutcome). This is the arbiter's say on WHAT SHOULD HAPPEN
+// NEXT on that thread, through the arbiter's own next-action contract: the candidates are stated, the deterministic gates screen
+// them (screenNextActionCandidates — consent on the lead roster, LEAD_ALLOWED_CHANNELS / leadStageChannelRefusal; channel
+// availability; who owns the conversation), and the record is the contract's (resolveNextActionRecord). It is a PROPOSAL:
+// decidedBy "deterministic", no model call (an inbox read must not spend a decision per thread per page load), no ledger row,
+// no follow-on task, no send. A person acts on it, or the ISA's own planned touch does — never this function. PURE.
+
+export interface LeadThreadProposalInput {
+  brokerageId: string
+  lead: {
+    id: string
+    /** A usable email on file (not bounced / opted out is judged below from the opt-out facts). */
+    hasEmail: boolean
+    mailingVerified: boolean
+    emailOptOut: boolean
+    directMailOptOut: boolean
+    dnc: boolean
+    /** leads.ai_outreach_paused — a person took the conversation over. */
+    outreachPaused: boolean
+    /** leads.agent_id is set (an agent already holds the person). */
+    assigned: boolean
+  }
+  /** THE assignment gate's verdict (lib/lead-assignment/rule-matcher.ts evaluateAssignmentEligibility), computed by the caller. */
+  handoff: { eligible: boolean; why: string }
+  /** The thread's outcome from the shared rule (status + the label a person reads). */
+  outcome: { status: string; label: string; stage?: string | null }
+  /** The lead's own inbound timestamps on this thread (for WHEN — derivePersonTiming). */
+  inboundAts: readonly string[]
+  lastInbound: { at: string; channel: string } | null
+  sendWindow: { startHour: number; endHour: number }
+  now: Date
+}
+
+export interface LeadThreadProposal {
+  /** Always true: the inbox proposes, a person (or the ISA's own planned touch) acts. */
+  proposalOnly: true
+  /** What is proposed, in words ("Reply by email"). */
+  action: string
+  why: string[]
+  when: string
+  /** The options the gates refused or the decision did not choose, each with its reason — in words. */
+  notChosen: Array<{ option: string; why: string }>
+  /** Who decides: the deterministic gates and the outcome — never a model on an inbox read. */
+  decidedBy: "deterministic"
+  record: NextActionRecord
+}
+
+const LEAD_PROPOSAL_WORDS: Record<string, string> = {
+  reply_email: "Reply by email",
+  reply_mail: "Reply by mailed letter",
+  reply_text: "Reply by text message",
+  call: "Call them",
+  hand_to_agent: "Hand to an agent through the brokerage's assignment",
+  lead_desk_review: "A person on the lead desk reviews this thread",
+  wait: "Wait — nothing is owed on this thread",
+}
+
+/** PURE. The arbiter's proposal for ONE lead thread. Never acts, never throws. */
+export function proposeLeadThreadNextAction(i: LeadThreadProposalInput): LeadThreadProposal {
+  const words = (id: string) => LEAD_PROPOSAL_WORDS[id] ?? "Review this thread"
+  const reply = (id: string, channel: ArbiterChannel, format: ArbiterFormat): NextActionCandidate => ({
+    id, verb: "send", channels: [channel], manager: "ai_isa", supporting: [], externalDeliveries: 1,
+    artifact: { format, ref: null, readiness: "composed_at_send", playableVia: [channel], why: "written at the one send door, where the brand-voice and compliance gates compose it" },
+    why: [i.lastInbound ? `the lead wrote on ${i.lastInbound.at.slice(0, 10)} and is owed an answer` : "the thread is owed an answer"],
+  })
+  const human = (id: string, verb: NextActionVerb, why: string): NextActionCandidate => ({ id, verb, channels: ["human_task"], artifact: null, manager: "ai_isa", supporting: [], externalDeliveries: 0, why: [why] })
+  const candidates: NextActionCandidate[] = [
+    human("hand_to_agent", "notify_agent", "the lead showed positive intent or was qualified — the brokerage's assignment hands the person to an agent"),
+    reply("reply_email", "email", "written_message"),
+    reply("reply_mail", "direct_mail", "printed_letter"),
+    reply("reply_text", "sms", "written_message"),
+    reply("call", "phone", "live_call"),
+    human("lead_desk_review", "escalate", "a person on the lead desk takes the thread"),
+  ]
+  const gates: NextActionGate[] = [
+    { gate: "tenant_scope", ok: true, why: "the lead and the thread are in this brokerage" },
+    // Consent on the LEAD roster: a lead consented to nothing beyond email and mail (CLAUDE.md §5; lib/ai-isa/lead-channel-policy.ts).
+    ...(["sms", "phone"] as ArbiterChannel[]).map((channel): NextActionGate => ({ gate: "consent", ok: leadStageChannelRefusal(channel) === null, why: "a lead has not consented to texts or calls — only email and mail until they become a contact", channel })),
+    { gate: "consent", ok: !(i.lead.dnc || i.lead.emailOptOut), why: i.lead.dnc ? "the lead is on do-not-contact" : "the lead opted out of email", channel: "email" },
+    { gate: "consent", ok: !(i.lead.dnc || i.lead.directMailOptOut), why: i.lead.dnc ? "the lead is on do-not-contact" : "the lead opted out of mail", channel: "direct_mail" },
+    { gate: "channel_available", ok: i.lead.hasEmail, why: "no email address on file", channel: "email" },
+    { gate: "channel_available", ok: i.lead.mailingVerified, why: "no verified mailing address on file", channel: "direct_mail" },
+    { gate: "conversation_owner", ok: !i.lead.outreachPaused, why: "automated outreach is paused on this lead — a person owns the conversation", candidate: "reply_email" },
+    { gate: "conversation_owner", ok: !i.lead.outreachPaused, why: "automated outreach is paused on this lead — a person owns the conversation", candidate: "reply_mail" },
+    { gate: "review", ok: i.handoff.eligible && !i.lead.assigned, why: i.lead.assigned ? "an agent already holds this person" : `not ready for an agent yet — ${i.handoff.why}`, candidate: "hand_to_agent" },
+  ]
+  const { eligible, refused } = screenNextActionCandidates(candidates, gates)
+  const isEligible = (id: string) => eligible.find((c) => c.id === id) ?? null
+  const status = i.outcome.status
+  let chosen: NextActionCandidate | null = null
+  let held: { waitHours: number | null; rationale: string } | null = null
+  let basis: string
+  if (status === "unknown") {
+    basis = "whether this thread was answered could not be checked, so nothing is proposed on it"
+  } else if (status === "verified" || status === "no_inbound" || status === "withdrawn") {
+    held = { waitHours: null, rationale: `${i.outcome.label}: nothing is owed on this thread, so the next touch is the nurture plan's, not a reply` }
+    basis = held.rationale
+  } else if ((status === "open" || status === "overdue") && i.outcome.stage === "awaiting_human") {
+    chosen = isEligible("lead_desk_review")
+    basis = status === "overdue" ? "the thread is with a person and is overdue — the proposal is that they decide now, not an automated reply" : "the thread is already with a person — the proposal is that they decide, not an automated reply"
+  } else {
+    // An answer is owed (open, overdue, or a message nobody recorded an obligation for). A lead ready for an agent goes to the
+    // brokerage's assignment first; otherwise the first lawful reply; otherwise a person — never silence on a waiting lead.
+    chosen = isEligible("hand_to_agent") ?? isEligible("reply_email") ?? isEligible("reply_mail") ?? isEligible("lead_desk_review")
+    basis = status === "overdue" ? "the answer is overdue" : status === "untracked" ? "a message came in and no answer was recorded for it" : "the lead is waiting for an answer"
+  }
+  const timing = derivePersonTiming({ statedTime: null, timeZone: null, inboundAts: i.inboundAts, now: i.now, sendWindow: i.sendWindow })
+  const record = resolveNextActionRecord({
+    event: { type: "inbox.lead_thread.read", eventId: null, version: null, at: i.now.toISOString(), sourceEvidence: `thread outcome: ${i.outcome.label}`, causalParent: null, brokerageId: i.brokerageId, recipient: { type: "lead", id: i.lead.id }, objective: "the lead's message is answered by the right party on a lawful channel" },
+    owner: { manager: "ai_isa", responsibleSeat: null, conversationOwner: i.lead.outreachPaused ? { owner: "human", why: "automated outreach is paused on this lead" } : { owner: "ai", why: "the AI ISA works the brokerage's leads" }, supporting: [] },
+    candidates, gates, refused, chosen, held, decidedBy: "deterministic", timing,
+    next: { kind: "no_follow_on", reason: "a proposal schedules nothing — whoever acts on it opens its own obligation" },
+  })
+  const refusedWords = (why: string[]) => why.map((w) => w.replace(/^[a-z_]+: (not verified — )?/, "")).join("; ")
+  const notChosen = [
+    ...record.refused.map((r) => ({ option: words(r.id), why: refusedWords(r.why) })),
+    ...record.deferred.map((d) => ({ option: words(d.id), why: chosen ? `${words(chosen.id)} comes first` : held ? "nothing is owed on this thread" : "nothing was proposed" })),
+  ]
+  const action = chosen ? words(chosen.id) : held ? words("wait") : "Nothing proposed"
+  const when = !chosen ? "—" : chosen.externalDeliveries === 0 ? "now — a person decides" : timing.basis === "evidence_now" ? "now, inside the legal send window (no time zone on file to do better)" : timing.reason
+  return { proposalOnly: true, action, why: [basis, ...(chosen?.why ?? [])], when, notChosen, decidedBy: "deterministic", record }
 }

@@ -452,7 +452,10 @@ export async function processInboundCommunication(
       const duplicate = r.outcome === "duplicate"
       const recorded = !duplicate && r.outcome !== "skipped"
       const party: InboundParty = r.contactId && r.outcome !== "duplicate" ? { kind: "contact", id: r.contactId } : { kind: "lead", id: input.party.id }
-      return out(emptyResult({ recorded, duplicate, store: "lead_conversation_history", party, providerRef: ref, providerRefDerived: derived, error: r.error ?? (r.outcome === "skipped" ? `lead door skipped (${r.reason ?? "no reason"})` : null) }), { lead: { outcome: r.outcome, reason: r.reason } })
+      // WAVE 159 round Z (ZD3 phase 2): the lead's message OPENS ITS OBLIGATION too (it returned here with none, so a lead thread
+      // could never say whether it was answered) — settled by what the door decided (leadDoorSettlement below).
+      const completion = await openLeadObligation(input.brokerageId, input.party.id, input.channel, input.provider ?? "", ref, derived, iso(input.receivedAt), r, deps, blindSpots)
+      return out(emptyResult({ recorded, duplicate, store: "lead_conversation_history", party, providerRef: ref, providerRefDerived: derived, error: r.error ?? (r.outcome === "skipped" ? `lead door skipped (${r.reason ?? "no reason"})` : null) }), { lead: { outcome: r.outcome, reason: r.reason }, completion })
     } catch (e) {
       return out(emptyResult({ error: `lead door threw: ${e instanceof Error ? e.message : String(e)}`, store: "lead_conversation_history", party: input.party, providerRef: ref, providerRefDerived: derived }))
     }
@@ -807,5 +810,76 @@ async function promiseContractFor(svc: Client): Promise<import("@/lib/ai-isa/fol
       const r = (await send(svc, { brokerageId: p.brokerageId, promiseId: p.promiseId })) as { ok?: boolean; status?: string; reason?: string; error?: string } | null
       return { delivered: !!(r && r.ok === true && r.status === "delivered"), status: r?.status ?? null, reason: r?.reason ?? r?.error ?? null }
     },
+  }
+}
+
+// ── WAVE 159 ROUND Z (lane ZD3 phase 2): A LEAD'S MESSAGE OPENS ITS OBLIGATION ────────────────────────────────────────────────
+//
+// MEASURED AT BASE 7a93ed824: a contact's inbound opened a manager_completions row (kind inbound_response, owner ai_isa) and the
+// inbox read its outcome from it; a LEAD's inbound went to the lead door and returned with NO obligation — so a lead's text could
+// not be shown answered, owed or overdue, and a lead nobody answered was invisible to the supervisor. The missing half, BUILT
+// (CLAUDE.md §1): the same kind, owner and due rule, subject `lead`, keyed per (lead, provider reference) — the key m488 already
+// makes unique — and settled by what the door DECIDED, never by a clock:
+//   · it acted and the person's own words settled it (opted out, converted, reopened, said no) → closed on that decision;
+//   · it held the message for a person (a possible opt-out, a do-not-contact lead, a write that failed, an existing contact) →
+//     awaiting a person;
+//   · it read the message as ambiguous and kept nurturing → still OWED an answer (nobody replied), awaiting the decision;
+//   · nothing was recorded (a retry, an empty body, no such lead) → no obligation.
+// The evidence is the door's verdict (source: the lead's recorded message); ids and channel keys only, never the body.
+
+type LeadSettlement = { kind: "closed" | "human" | "open"; why: string } | null
+
+/** PURE. What the lead door's verdict does to the obligation it opened. */
+function leadDoorSettlement(r: { outcome: string; reason?: string }): LeadSettlement {
+  switch (r.outcome) {
+    case "opted_out": return { kind: "closed", why: "the lead asked to stop — the suppression is the answer, and nothing is sent to them" }
+    case "converted": return { kind: "closed", why: "the lead's reply showed positive intent — they became a contact and were handed to an agent, whose thread carries the answer" }
+    case "reopened": return { kind: "closed", why: "an opted-out lead came back with clear positive intent — the stop was lifted on the record and they became a contact" }
+    case "halted": return { kind: "closed", why: "the lead said no — automated engagement stopped" }
+    case "held_for_review": return { kind: "human", why: "held for a person: the message may be a request to stop, or the lead is on do-not-contact" }
+    case "already_converted": return { kind: "human", why: "this person is already a contact — their agent answers on the contact's thread" }
+    case "nurtured": return { kind: "open", why: "the reply was ambiguous — the lead keeps being nurtured, and the message is still owed an answer" }
+    case "skipped":
+      if (r.reason === "empty_body" || r.reason === "lead_not_found" || r.reason === "lead_read_refused") return null
+      return { kind: "human", why: "the lead door could not finish with this message — a person checks it" }
+    default: return null // duplicate (a retry of a recorded message) and anything unrecognised: no new obligation
+  }
+}
+
+async function openLeadObligation(
+  brokerageId: string, leadId: string, channel: InboundChannel, provider: string, ref: string, derived: boolean, receivedAt: string,
+  r: { outcome: string; reason?: string }, deps: InboundProcessDeps, blindSpots: string[],
+): Promise<InboundProcessResult["completion"]> {
+  const settle = leadDoorSettlement(r)
+  if (!settle || deps.completions === false) return null
+  try {
+    const svc = deps.client ?? await defaultClient()
+    const ct = await import("@/lib/kernel/completion-tracking")
+    const cdeps = deps.completions ?? {}
+    const now = (cdeps.now ?? (() => new Date()))()
+    const sourceRef = `inbound_lead:${leadId}:${ref}`
+    const opened = await ct.openCompletion(svc, {
+      brokerageId, kind: "inbound_response", ownerManager: "ai_isa", subject: { type: "lead", id: leadId }, sourceRef,
+      what: `Answer the ${channel.replace(/_/g, " ")} the lead sent ${receivedAt.slice(0, 16).replace("T", " ")} UTC`,
+      stage: "awaiting_decision", expectedEvidence: ["decision"],
+      dueAt: new Date(Date.parse(receivedAt) + (ct.DECISION_DUE_MINUTES[channel] ?? 60) * 60_000),
+      context: { lead_id: leadId, channel, provider: provider.trim().toLowerCase(), received_at: receivedAt, provider_ref_derived: derived, lead_door: r.outcome },
+    }, cdeps)
+    if (!opened.ok) { blindSpots.push(`lead obligation not opened (${opened.reason}) — the supervisor cannot see this lead's message`); return null }
+    let row = opened.completion
+    if (!opened.duplicate && settle.kind !== "open") {
+      const w = await ct.recordCompletionEvidence(svc, {
+        brokerageId, completionId: row.id,
+        evidence: { kind: "decision", at: now.toISOString(), source: "lead_conversation_history:lead_door", ref: `lead_door:${leadId}:${ref}`, outcome: r.outcome, detail: { reason: settle.why } },
+        advanceTo: settle.kind === "human" ? { stage: "awaiting_human", expected: ["human_action"], dueAt: new Date(now.getTime() + ct.HUMAN_DUE_MINUTES * 60_000) } : null,
+        terminal: settle.kind === "closed",
+      }, cdeps)
+      if (w.ok) row = w.completion
+      else blindSpots.push(`lead obligation opened but the door's decision was not recorded on it (${w.reason})`)
+    }
+    return { id: row.id, status: row.status, stage: row.stage }
+  } catch (e) {
+    blindSpots.push(`lead obligation not opened (${e instanceof Error ? e.message : String(e)})`)
+    return null
   }
 }
