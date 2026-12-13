@@ -1566,7 +1566,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         <button type="button" onClick={onClose} aria-label="Close the Design Studio" className={btnIcon}><X className="h-5 w-5" aria-hidden /></button>
         <span className="mx-1 h-6 w-px bg-white/10" aria-hidden />
         <span className="flex items-center gap-2 pr-1">
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-vip-champagne to-[#9c7e46] text-vip-midnight shadow-inner" aria-hidden><Sparkles className="h-4 w-4" /></span>
+          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-vip-champagne to-vip-champagne/75 text-vip-midnight shadow-inner" aria-hidden><Sparkles className="h-4 w-4" /></span>
           <span className="hidden text-[11px] font-semibold uppercase tracking-[0.16em] text-vip-champagne min-[1400px]:inline">Design Studio</span>
         </span>
         <label className="sr-only" htmlFor="ds-title">Design title</label>
