@@ -19,7 +19,7 @@ Rows: **3172** — working **3052** · partial **0** · missing **59** · owner-
 | http | 126 |
 | webhook | 28 |
 | server_action | 2024 |
-| server_action (read-only, not rows) | 1212 |
+| server_action (read-only, not rows) | 1213 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
 | runtime files scanned | 5544 |
@@ -79,7 +79,7 @@ Unclassified rows (no plane matcher): 234.
 | Platform provider fabric | 246 | 240 | 0 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
 | Platform security | 391 | 379 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
 | Kernel supervisor / mission board | 160 | 152 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
-| Manager-to-manager bus | 906 | 898 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
+| Manager-to-manager bus | 907 | 899 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
 | Cron / scheduling / watchers | 285 | 282 | 0 | 3 | `cron:/api/cron/marketing-agent-weekly` @ app/api/cron/marketing-agent-weekly/route.ts:33 |
 | Natural-language and voice command | 315 | 311 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
 | Raw external research | 54 | 46 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
