@@ -58,15 +58,17 @@ export function CoverageCard({ agents, active }: { agents: CoverageAgentOption[]
         )}
         {active.length === 0 && <p className="text-xs text-muted-foreground">No one is away right now — set cover below when someone steps out.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <select value={away} onChange={(e) => setAway(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
+          {/* Each control carries its own name: the first option ("Who's away…") is a value, not a label, so a screen reader
+              announced the two selects and the date as unnamed fields (measured on the running app, wave 159 lane ZP). */}
+          <select aria-label="Who is away" value={away} onChange={(e) => setAway(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
             <option value="">Who's away…</option>
             {agents.map((a) => <option key={a.agentId} value={a.agentId}>{a.name}</option>)}
           </select>
-          <select value={covering} onChange={(e) => setCovering(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
+          <select aria-label="Covered by" value={covering} onChange={(e) => setCovering(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
             <option value="">Covered by…</option>
             {agents.filter((a) => a.agentId !== away).map((a) => <option key={a.agentId} value={a.agentId}>{a.name}</option>)}
           </select>
-          <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs" />
+          <input type="date" aria-label="Away until" value={until} onChange={(e) => setUntil(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs" />
           <Button size="sm" className="h-7 text-xs" onClick={save} disabled={pending || !away || !covering || !until}>
             {pending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} Set coverage
           </Button>

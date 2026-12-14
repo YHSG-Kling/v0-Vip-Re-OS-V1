@@ -107,7 +107,10 @@ export function ListingStatsCard({
               {listing.listing_date && (
                 <span className="flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5" />
-                  Listed {new Date(listing.listing_date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                  {/* WAVE 159 round Z (lane ZP, running app): listing_date is a DATE column. new Date("2026-11-04") is UTC midnight, so a
+                      seller in any US time zone read "Listed Nov 3" while the server (UTC) rendered "Nov 4" (a hydration mismatch, and
+                      the wrong day). Formatting in UTC prints the stored calendar day on both sides. */}
+                  Listed {new Date(listing.listing_date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}
                 </span>
               )}
               <span className="flex items-center gap-1">

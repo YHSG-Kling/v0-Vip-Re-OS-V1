@@ -54,10 +54,13 @@ function TabsContent({
   className,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.Content>) {
+  // Radix makes every tab panel a Tab stop (tabIndex 0). With `outline-none` alone that stop drew nothing: on /login the
+  // second Tab press landed on the sign-in panel and the page showed no focus at all (measured on the running app, wave 159
+  // lane ZP — 1 of the page's 7 stops). The ring is the triggers' own, shown to keyboard focus only.
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      className={cn('flex-1 outline-none', className)}
+      className={cn('flex-1 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', className)}
       {...props}
     />
   )

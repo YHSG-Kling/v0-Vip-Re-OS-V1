@@ -1000,7 +1000,8 @@ export function CoachingDashboardClient({
                 {callCoachingTips.map((tip, i) => (
                   <div key={`${tip.category}-${i}`} className="rounded-lg border bg-card p-3">
                     <div className="mb-1 flex items-start justify-between gap-2">
-                      <Badge variant="outline" className="capitalize">{tip.category}</Badge>
+                      {/* WAVE 159 round Z (lane ZP, running app): the stored insight_type ("objection_handling") showed as "Objection_handling" */}
+                      <Badge variant="outline" className="capitalize">{String(tip.category ?? "").replace(/_/g, " ")}</Badge>
                       <Badge
                         variant="outline"
                         className={tip.priority === "high"
@@ -1039,7 +1040,8 @@ export function CoachingDashboardClient({
                   >
                     <div className="mb-2 flex items-start justify-between">
                       <p className="text-sm font-medium text-foreground">{suggestion.title}</p>
-                      <Badge variant="secondary">P{suggestion.priority}</Badge>
+                      {/* WAVE 159 round Z (lane ZP, running app): priority is the word the CHECK admits (low | medium | high); "P{priority}" printed "Phigh" */}
+                      {suggestion.priority ? <Badge variant="secondary" className="capitalize">{String(suggestion.priority).replace(/_/g, " ")}</Badge> : null}
                     </div>
                     <p className="mb-3 text-xs text-muted-foreground">{suggestion.description}</p>
                     <div className="flex gap-2">

@@ -18,12 +18,14 @@ import { useEffect, useRef, useState, useCallback, FormEvent } from "react"
 import { AutomatedAssistantNotice, ConsentBoxes, useConsentBoxes, type ConsentBoxesProps } from "@/app/components/forms/ConsentBoxes"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
-import * as didSdk from "@d-id/client-sdk"
+// Fetched in the browser (loadDidSdk, lib/did/agent-presenter.ts): the SDK reads `window` while it loads, so a
+// static import 500s every page that server-renders this widget (wave 159 round Z, lane ZP).
+import type * as DidSdk from "@d-id/client-sdk"
 import { Loader2, Send, Video, MessageSquare, X, Mic, MicOff } from "lucide-react"
 import {
   usableModes, initialMode, MODE_COPY, type EmbedMode, type UsableMode,
 } from "@/lib/embed/widget-modes"
-import type { DidPresenterType } from "@/lib/did/agent-presenter"
+import { loadDidSdk, loadedDidSdk, type DidPresenterType } from "@/lib/did/agent-presenter"
 // The marker builders sit beside the regexes the custom-LLM route parses with —
 // one grammar (lib/did/context-markers.ts), so the widget cannot drift from it.
 import { contactMarker, embedSessionMarker, platformLiveSessionMarker } from "@/lib/did/context-markers"
@@ -106,7 +108,7 @@ export function EmbedWidget(props: Props) {
   const [demoStillUrl, setDemoStillUrl] = useState<string | null>(null)
 
   const videoRef = useRef<HTMLVideoElement>(null)
-  const managerRef = useRef<didSdk.AgentManager | null>(null)
+  const managerRef = useRef<DidSdk.AgentManager | null>(null)
   const sessionIdRef = useRef<string | null>(null)
   // TWO markers, sent independently the first time each becomes true — see
   // /api/did/custom-llm's header. Before this, NOTHING was sent until after
@@ -230,6 +232,8 @@ export function EmbedWidget(props: Props) {
 
         if (cancelled) return
 
+        const didSdk = await loadDidSdk()
+        if (cancelled) return
         const manager = await didSdk.createAgentManager(didAgentId, {
           auth: { type: "key", clientKey },
           // Functional carries the avatar's audio+video; TextOnly is silent. The
@@ -407,7 +411,7 @@ export function EmbedWidget(props: Props) {
     if (!target || target.unavailableReason) return
     if (next === "text") {
       await stopMic()
-      m.changeMode(didSdk.ChatMode.TextOnly)
+      m.changeMode(loadedDidSdk().ChatMode.TextOnly)
       // Leaving the burning window — the SAME accumulate-on-exit shape
       // AgentsWidget.tsx uses for the portal's live/text toggle.
       if (liveSinceRef.current !== null) {
@@ -415,7 +419,7 @@ export function EmbedWidget(props: Props) {
         liveSinceRef.current = null
       }
     } else {
-      m.changeMode(didSdk.ChatMode.Functional)
+      m.changeMode(loadedDidSdk().ChatMode.Functional)
       if (liveSinceRef.current === null) liveSinceRef.current = Date.now()
       if (next === "voice") await startMic()
       else await stopMic()

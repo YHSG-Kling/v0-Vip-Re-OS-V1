@@ -42,10 +42,13 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     .eq("contact_id", contactId)
     .order("created_at", { ascending: false })
 
-  // Fetch offers
+  // Fetch offers — THE BUYER'S OWN COLUMNS ONLY. WAVE 159 round Z (lane ZP, measured on the running app): this read was
+  // `select("*")`, and the whole row went to the browser in the page payload — the offer row also carries the SELLER's side
+  // (seller_net_estimate, seller_presentation_note, the seller's response documents), so the seller's figures reached the
+  // buyer's browser on every load. Rendered nowhere, but sent. The projection now names only what a buyer may see.
   const { data: offers } = await supabase
     .from("offers")
-    .select("*")
+    .select("id, listing_id, property_address, offer_price, offer_type, status, submitted_at, response_deadline, closing_date, created_at")
     .eq("contact_id", contactId)
     .order("created_at", { ascending: false })
 
@@ -251,7 +254,12 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
         contact={contact}
       customFields={customFields}
       persona={persona}
-      personaConfig={personaConfig}
+      // WAVE 159 round Z (lane ZP, measured on the running app): the WHOLE PersonaConfig used to cross here, and it 500ed this
+      // page for every buyer — it carries LucideIcon components (icon, quickActions, tabs…), and a component cannot be passed
+      // into a "use client" component ("Functions cannot be passed directly to Client Components … render: function House").
+      // Only plain strings cross now. The dashboard reads propertySearchTitle / propertySearchDescription, keys PersonaConfig
+      // has never had, so its header shows its own "Property Search" default either way (listed for the integrator).
+      personaConfig={{ id: personaConfig.id, label: personaConfig.label, title: personaConfig.title }}
       savedProperties={savedProperties || []}
       showings={showings}
       offers={offers || []}

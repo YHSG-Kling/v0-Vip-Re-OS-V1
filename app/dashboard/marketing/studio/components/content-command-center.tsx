@@ -277,7 +277,12 @@ export default function ContentCommandCenter() {
           </Button>
         </form>
       </section>
-      {designOpen ? <DesignStudioEditor initialDesignId={designOpen.id} onClose={() => { setDesignOpen(null); void load() }} /> : null}
+      {/* The Design Studio is a `fixed inset-0` dialog, but it sat here as a direct child of this `space-y-6` column, and
+          Tailwind v4's space-y gives every child but the last a bottom margin — so the dialog stopped 24 px short of the
+          viewport and the dashboard showed through underneath (measured on the running app, wave 159 lane ZP: box
+          (0,0)–(1440,876) of 1440×900, computed margin "0px 0px 24px"). A display:contents wrapper has no box, so the
+          margin lands nowhere and the dialog is no longer a child of the column. */}
+      {designOpen ? <div className="contents"><DesignStudioEditor initialDesignId={designOpen.id} onClose={() => { setDesignOpen(null); void load() }} /></div> : null}
 
       {platform && platform.visible ? (
         <section aria-labelledby="ccc-platform" className="rounded-2xl border border-held/30 bg-held/5 p-4">

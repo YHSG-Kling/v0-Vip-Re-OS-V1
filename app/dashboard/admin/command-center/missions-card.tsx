@@ -252,7 +252,9 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
         {!readRefused && active.length === 0 && <p className="text-xs text-muted-foreground">No missions yet — give the OS an objective below.</p>}
         <div className="space-y-1 border-t pt-2">
           <div className="flex flex-wrap items-center gap-2">
-            <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask the OS — e.g. Find out why listing appointments dropped last month · Increase listing GCI 15%" className="h-8 min-w-[260px] flex-1 rounded-md border bg-background px-2 text-xs" />
+            {/* A placeholder is not a label — it disappears on the first keystroke — and the two selects below had no name at
+                all (measured on the running app, wave 159 lane ZP). Every control here names itself. */}
+            <input aria-label="Ask the OS" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask the OS — e.g. Find out why listing appointments dropped last month · Increase listing GCI 15%" className="h-8 min-w-[260px] flex-1 rounded-md border bg-background px-2 text-xs" />
             <Button size="sm" className="h-8 text-xs" disabled={pending || !ask.trim()} onClick={submitObjective}>Give objective</Button>
           </div>
           <p className="text-[11px] text-muted-foreground">An investigation returns ranked evidence; an increase with a territory or spend cap returns a proposal that waits for your approval; a % goal is delegated to the managers as proposed child missions. Nothing runs without approval.</p>
@@ -264,11 +266,11 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t pt-2">
-          <input value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="Objective — e.g. Close 24 sides this year" className="h-8 min-w-[220px] flex-1 rounded-md border bg-background px-2 text-xs" />
-          <select value={type} onChange={(e) => setType(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
+          <input aria-label="Mission objective" value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="Objective — e.g. Close 24 sides this year" className="h-8 min-w-[220px] flex-1 rounded-md border bg-background px-2 text-xs" />
+          <select aria-label="Mission type" value={type} onChange={(e) => setType(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
             {missionTypes.map((t) => <option key={t} value={t}>{plainLabel(MISSION_TYPE_LABEL, t)}</option>)}
           </select>
-          <select value={owner} onChange={(e) => setOwner(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
+          <select aria-label="Manager who owns the mission" value={owner} onChange={(e) => setOwner(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
             {managers.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
           </select>
           <Button size="sm" className="h-8 text-xs" disabled={pending || !objective.trim() || !owner} onClick={create}>Propose mission</Button>

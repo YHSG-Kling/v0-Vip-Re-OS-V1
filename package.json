@@ -1321,6 +1321,7 @@
     "test:wave159-j": "tsx --conditions=react-server scripts/wave159-j-guard.ts",
     "test:wave159-f4": "tsx scripts/wave159-f4-guard.ts",
     "test:wave159-zc": "tsx scripts/wave159-zc-guard.ts",
+    "test:preview-harness": "tsx scripts/preview-harness-guard.ts",
     "test:wave159-zd3": "tsx scripts/wave159-zd3-guard.ts",
     "test:wave159-zrc": "tsx scripts/wave159-zrc-guard.ts",
     "test:wave159-zn": "tsx scripts/wave159-zn-guard.ts",
