@@ -697,6 +697,13 @@ export function EmbedWidget(props: Props) {
 
       {/* Transcript */}
       <div className="flex-1 overflow-y-auto px-3 py-2 space-y-2">
+        {/* A tenant need not set a welcome message, so an empty transcript says what goes here instead of a blank pane. */}
+        {messages.length === 0 && (
+          <div className="py-6 text-center text-xs text-gray-500">
+            <p className="font-medium text-gray-700">No messages yet.</p>
+            <p className="mt-1">Ask about a home, the area or a showing, and the reply appears here.</p>
+          </div>
+        )}
         {messages.map((m, i) => (
           <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
             <p className={`text-sm rounded-lg px-3 py-2 max-w-[80%] ${

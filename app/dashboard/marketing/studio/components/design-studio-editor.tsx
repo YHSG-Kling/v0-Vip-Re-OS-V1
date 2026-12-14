@@ -1040,7 +1040,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
       ) : null}
       {conflictView?.theirs && conflictView.merged ? (
         <>
-          <div className="mt-5 grid grid-cols-3 gap-3">
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
             {[{ t: "Yours (not saved)", d: docRef.current }, { t: `Theirs · revision ${conflictView.theirs.revision}`, d: conflictView.theirs.doc }, { t: "Merged result", d: conflictView.merged.doc }].map((x, i) => (
               <figure key={x.t} className="rounded-lg border border-white/10 bg-black/25 p-2">
                 <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: x.d ? svgOf(x.d, Math.min(pageIndex, x.d.pages.length - 1), 220, `cf${i}-`) : "" }} />
@@ -1225,7 +1225,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         </div>
       </PanelSection>
       <PanelSection title="Shapes and frames">
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 lg:grid-cols-3">
           {tile("Rectangle", glyph(<rect x="6" y="5" width="28" height="18" rx="2" fill={P} />), () => addLayer("shape"))}
           {tile("Ellipse", glyph(<ellipse cx="20" cy="14" rx="12" ry="9" fill={A} />), () => addLayer("ellipse"))}
           {tile("Triangle", glyph(<path d="M20 4 L33 24 H7 Z" fill={A} />), () => addLayer("triangle"))}
@@ -1239,7 +1239,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         </div>
       </PanelSection>
       <PanelSection title="Photo, code and overlay">
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 lg:grid-cols-3">
           {tile("Photo", <ImageIcon className="h-5 w-5 text-white/70" />, () => setPanel("photos"))}
           {tile("QR code", <QrCode className="h-5 w-5 text-white/70" />, () => addLayer("qr"))}
           {tile("Gradient", <span className="h-6 w-10 rounded" style={{ background: gradientCss(GRADIENT_PRESETS[1].g, brand) }} />, () => addLayer("gradient"))}
@@ -1325,7 +1325,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
           <span className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${state === "verified" ? "bg-vip-success/25 text-emerald-200" : state === "export" ? "bg-vip-blue/25 text-sky-200" : "bg-vip-caution/25 text-vip-champagne"}`}>{state === "verified" ? "Verified" : state === "export" ? "Read at export" : "Held"}</span>
         </div>
         <p className={`mt-1 text-xs ${v ? "text-white/85" : "text-white/55"}`}>{v ?? (sourced ? "Printed only from a dated, sourced reading — blank if there is none." : "No value on file. Nothing is printed in its place; the export waits until the record has it.")}</p>
-        <p className="mt-1 flex items-center gap-1 whitespace-nowrap text-[10px] text-white/50"><Link2 className="h-3 w-3 shrink-0" aria-hidden /><span className="truncate">{fieldSource(f)}</span>{v && readAt ? <><Clock className="ml-1.5 h-3 w-3 shrink-0" aria-hidden />read {clock(readAt)}</> : null}</p>
+        <p className="mt-1 flex min-w-0 items-center gap-1 truncate text-[10px] text-white/50"><Link2 className="h-3 w-3 shrink-0" aria-hidden /><span className="truncate">{fieldSource(f)}</span>{v && readAt ? <><Clock className="ml-1.5 h-3 w-3 shrink-0" aria-hidden />read {clock(readAt)}</> : null}</p>
         {insert ? <button type="button" onClick={() => addField(f)} className={`${btnSmall} mt-2`}><Plus className="h-3.5 w-3.5" aria-hidden />Place on the page</button> : null}
       </li>
     )
@@ -1499,9 +1499,9 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
               </div>
             ) : null}
             <p className="mb-1.5 mt-3 text-xs text-white/65">Frame</p>
-            <div role="group" aria-label="Frame" className="grid grid-cols-5 gap-1">
+            <div role="group" aria-label="Frame" className="flex gap-1">
               {IMAGE_MASKS.map((m) => (
-                <button key={m} type="button" aria-pressed={(single.mask ?? "rect") === m} title={MASK_LABEL[m]} aria-label={MASK_LABEL[m]} onClick={() => patch(single.id, (l) => (l.kind === "image" ? { ...l, mask: m as DesignMask } : l))} className={`${btnToggle} h-10 w-full ${(single.mask ?? "rect") === m ? toggleOn : ""}`}>
+                <button key={m} type="button" aria-pressed={(single.mask ?? "rect") === m} title={MASK_LABEL[m]} aria-label={MASK_LABEL[m]} onClick={() => patch(single.id, (l) => (l.kind === "image" ? { ...l, mask: m as DesignMask } : l))} className={`${btnToggle} h-10 min-w-0 flex-1 ${(single.mask ?? "rect") === m ? toggleOn : ""}`}>
                   <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden><path d={m === "rect" ? "M3 4h14v12H3z" : m === "rounded" ? "M7 4h6a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z" : m === "circle" ? "M10 3a7 7 0 1 1 0 14a7 7 0 1 1 0-14z" : m === "ellipse" ? "M10 5c4.4 0 8 2.2 8 5s-3.6 5-8 5s-8-2.2-8-5s3.6-5 8-5z" : "M4 17V9a6 6 0 0 1 12 0v8z"} fill="currentColor" /></svg>
                 </button>
               ))}
@@ -1536,9 +1536,9 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         </div>
       </PanelSection>
       <PanelSection title={selUnits > 1 ? "Align to the selection" : "Align to the page"}>
-        <div role="group" aria-label="Align" className="grid grid-cols-6 gap-1">
+        <div role="group" aria-label="Align" className="flex gap-1">
           {([["left", AlignStartVertical, "Align left"], ["center", AlignCenterVertical, "Align centres"], ["right", AlignEndVertical, "Align right"], ["top", AlignStartHorizontal, "Align top"], ["middle", AlignCenterHorizontal, "Align middles"], ["bottom", AlignEndHorizontal, "Align bottom"]] as const).map(([how, Icon, label]) => (
-            <button key={how} type="button" onClick={() => doAlign(how)} disabled={lockedSel} aria-label={label} title={label} className={`${btnToggle} w-full`}><Icon className="h-4 w-4" aria-hidden /></button>
+            <button key={how} type="button" onClick={() => doAlign(how)} disabled={lockedSel} aria-label={label} title={label} className={`${btnToggle} min-w-0 flex-1 max-lg:h-10`}><Icon className="h-4 w-4" aria-hidden /></button>
           ))}
         </div>
         <div className="mt-1.5 grid grid-cols-2 gap-1">
@@ -1547,11 +1547,11 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         </div>
       </PanelSection>
       <PanelSection title="Stacking">
-        <div role="group" aria-label="Arrange" className="grid grid-cols-4 gap-1">
-          <button type="button" onClick={() => doOrder("up")} aria-label="Bring forward" title="Bring forward" className={`${btnToggle} w-full`}><ChevronUp className="h-4 w-4" aria-hidden /></button>
-          <button type="button" onClick={() => doOrder("down")} aria-label="Send backward" title="Send backward" className={`${btnToggle} w-full`}><ChevronDown className="h-4 w-4" aria-hidden /></button>
-          <button type="button" onClick={() => doOrder("front")} aria-label="Bring to front" title="Bring to front" className={`${btnToggle} w-full`}><ChevronsUp className="h-4 w-4" aria-hidden /></button>
-          <button type="button" onClick={() => doOrder("back")} aria-label="Send to back" title="Send to back" className={`${btnToggle} w-full`}><ChevronsDown className="h-4 w-4" aria-hidden /></button>
+        <div role="group" aria-label="Arrange" className="flex gap-1">
+          <button type="button" onClick={() => doOrder("up")} aria-label="Bring forward" title="Bring forward" className={`${btnToggle} min-w-0 flex-1 max-lg:h-10`}><ChevronUp className="h-4 w-4" aria-hidden /></button>
+          <button type="button" onClick={() => doOrder("down")} aria-label="Send backward" title="Send backward" className={`${btnToggle} min-w-0 flex-1 max-lg:h-10`}><ChevronDown className="h-4 w-4" aria-hidden /></button>
+          <button type="button" onClick={() => doOrder("front")} aria-label="Bring to front" title="Bring to front" className={`${btnToggle} min-w-0 flex-1 max-lg:h-10`}><ChevronsUp className="h-4 w-4" aria-hidden /></button>
+          <button type="button" onClick={() => doOrder("back")} aria-label="Send to back" title="Send to back" className={`${btnToggle} min-w-0 flex-1 max-lg:h-10`}><ChevronsDown className="h-4 w-4" aria-hidden /></button>
         </div>
         <div className="mt-1.5 grid grid-cols-2 gap-1">
           <button type="button" onClick={doGroup} disabled={!selGroup && sel.length < 2} className={btnSmall}>{selGroup ? <Ungroup className="h-3.5 w-3.5" aria-hidden /> : <Group className="h-3.5 w-3.5" aria-hidden />}{selGroup ? "Ungroup" : "Group"}</button>
@@ -1664,7 +1664,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     <div role="dialog" aria-modal="true" aria-labelledby="ds-dialog-title" className="fixed inset-0 z-50 flex flex-col bg-vip-midnight text-vip-porcelain antialiased" onKeyDown={onCanvasKey}>
       <style>{INTER_FACE}</style>
       {/* top bar */}
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.08] bg-vip-ink px-3">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.08] bg-vip-ink px-3 py-2 sm:h-14 sm:flex-nowrap sm:py-0">
         <button type="button" onClick={onClose} aria-label="Close the Design Studio" className={btnIcon}><X className="h-5 w-5" aria-hidden /></button>
         <span className="mx-1 h-6 w-px bg-white/10" aria-hidden />
         <span className="flex items-center gap-2 pr-1">
@@ -1679,13 +1679,13 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         <span className="mx-1 h-6 w-px bg-white/10" aria-hidden />
         <button type="button" onClick={undo} disabled={!hist.past.length} aria-label="Undo" title="Undo (Ctrl+Z)" className={btnIcon}><Undo2 className="h-4 w-4" aria-hidden /></button>
         <button type="button" onClick={redo} disabled={!hist.future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)" className={btnIcon}><Redo2 className="h-4 w-4" aria-hidden /></button>
-        <span role="status" aria-live="polite" className="ml-1 inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-black/20 px-3 py-1 text-xs text-white/80">
+        <span role="status" aria-live="polite" className="ml-1 inline-flex max-w-full shrink-0 items-center gap-2 truncate rounded-full border border-white/10 bg-black/20 px-3 py-1 text-xs text-white/80">
           <span className={`h-2 w-2 rounded-full ${pill[saveState].dot}`} aria-hidden />{pill[saveState].text}
           {saveState === "unsaved" || saveState === "refused" ? <button type="button" onClick={() => void flush()} className="font-medium text-vip-champagne hover:underline">Save now</button> : null}
           {saveState === "conflict" && !conflict ? <button type="button" onClick={() => void openDesign(opened.id)} className="font-medium text-vip-champagne hover:underline">Reload</button> : null}
         </span>
         <span className="ml-auto flex items-center gap-1.5">
-          <span className="hidden items-center gap-1.5 whitespace-nowrap rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-white/75 min-[1400px]:inline-flex"><BadgeCheck className="h-3.5 w-3.5 text-vip-champagne" aria-hidden />{approvalWord}</span>
+          <span className="hidden items-center gap-1.5 truncate rounded-full bg-white/[0.06] px-2.5 py-1 text-xs text-white/75 min-[1400px]:inline-flex"><BadgeCheck className="h-3.5 w-3.5 text-vip-champagne" aria-hidden />{approvalWord}</span>
           <button type="button" onClick={() => setCheat(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" className={btnIcon}><Keyboard className="h-4 w-4" aria-hidden /></button>
           <button type="button" onClick={() => { setVersionsOpen(!versionsOpen); setCompare(null) }} aria-pressed={versionsOpen} className={`${btnGhost} ${versionsOpen ? "border-vip-champagne/50 text-vip-champagne" : ""}`}><History className="h-4 w-4" aria-hidden />Versions</button>
           <button type="button" onClick={() => void doApproval()} disabled={!!busy || opened.approval === "awaiting_approval"} className={btnGhost}>{busy === "approval" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}Request approval</button>
@@ -1714,9 +1714,9 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1">
-        {/* tool rail */}
-        <nav aria-label="Studio panels" className="flex w-16 shrink-0 flex-col items-center gap-1 border-r border-white/[0.08] bg-vip-ink py-3">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-visible">
+        {/* tool rail — a strip across the top below lg (the stacked touch layout), a column from lg */}
+        <nav aria-label="Studio panels" className="order-1 flex w-full shrink-0 flex-row items-center justify-around gap-1 border-b border-white/[0.08] bg-vip-ink py-1 lg:order-none lg:w-16 lg:flex-col lg:justify-start lg:border-b-0 lg:border-r lg:py-3">
           {rail.map(([id, label, icon]) => (
             <button key={id} type="button" onClick={() => setPanel(id)} aria-pressed={panel === id} className={`relative flex w-14 flex-col items-center gap-1 rounded-lg py-2 text-[10px] font-medium ${panel === id ? "bg-white/[0.08] text-vip-champagne" : "text-white/60 hover:bg-white/[0.04] hover:text-vip-porcelain"} ${ringCls}`}>
               {panel === id ? <span aria-hidden className="absolute -left-1 top-2 bottom-2 w-0.5 rounded bg-vip-champagne" /> : null}
@@ -1725,13 +1725,13 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
           ))}
         </nav>
         {/* left panel */}
-        <aside aria-label={panelTitle[panel]} className="flex w-72 shrink-0 flex-col border-r border-white/[0.08] bg-vip-ink/70">
+        <aside aria-label={panelTitle[panel]} className="order-3 flex max-h-[70vh] w-full flex-col border-t border-white/[0.08] bg-vip-ink/70 lg:order-none lg:max-h-none lg:w-72 lg:shrink-0 lg:border-r lg:border-t-0">
           <h3 className="px-4 pb-2 pt-4 font-display text-base text-vip-porcelain">{panelTitle[panel]}</h3>
           <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">{panel === "add" ? addPanel : panel === "layers" ? layersPanel : panel === "photos" ? photosPanel : panel === "data" ? dataPanel : brandPanel}</div>
         </aside>
 
         {/* canvas */}
-        <main className="relative flex min-w-0 flex-1 flex-col">
+        <main className="relative order-2 flex min-h-[60vh] min-w-0 flex-1 flex-col lg:order-none lg:min-h-0">
           <div ref={stageRef} className="relative min-h-0 flex-1 overflow-auto bg-vip-midnight [background-image:radial-gradient(rgba(255,255,255,0.07)_1px,transparent_1px)] [background-size:22px_22px]"
             onPointerDown={onStagePointerDown} onPointerMove={onStagePointerMove} onPointerUp={onStagePointerUp} onPointerCancel={onStagePointerUp} onPointerLeave={() => !gestureRef.current && setHoverId(null)} onDoubleClick={onStageDoubleClick}
             onWheel={(e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(Math.max(0.15, Math.min(4, scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1)))) } }}>
@@ -1792,7 +1792,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
                     <div className={`absolute bg-rose-500 ${g.axis === "x" ? "inset-x-0 top-1/2 h-px" : "inset-y-0 left-1/2 w-px"}`} />
                     <div className={`absolute bg-rose-500 ${g.axis === "x" ? "left-0 inset-y-0 w-px" : "top-0 inset-x-0 h-px"}`} />
                     <div className={`absolute bg-rose-500 ${g.axis === "x" ? "right-0 inset-y-0 w-px" : "bottom-0 inset-x-0 h-px"}`} />
-                    <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded bg-rose-500 px-1 text-[10px] font-semibold leading-4 text-white">{Math.round(g.size)}</span>
+                    <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded bg-rose-600 px-1 text-[10px] font-semibold leading-4 text-white">{Math.round(g.size)}</span>
                   </div>
                 ))}
                 {marquee ? <div aria-hidden className="pointer-events-none absolute border border-vip-champagne bg-vip-champagne/10" style={{ left: marquee.x * scale, top: marquee.y * scale, width: marquee.w * scale, height: marquee.h * scale }} /> : null}
@@ -1852,14 +1852,14 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         </main>
 
         {/* inspector */}
-        <aside data-inspector aria-label="Inspector" className="flex w-80 shrink-0 flex-col border-l border-white/[0.08] bg-vip-ink">
+        <aside data-inspector aria-label="Inspector" className="order-4 flex max-h-[80vh] w-full flex-col border-t border-white/[0.08] bg-vip-ink lg:order-none lg:max-h-none lg:w-80 lg:shrink-0 lg:border-l lg:border-t-0">
           {sel.length ? (
             <>
               <div className="border-b border-white/[0.08] px-4 pb-3 pt-4">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/55">{single ? (single.kind === "shape" ? SHAPE_LABEL[single.shape] : KIND_LABEL[single.kind]) : selGroup ? "Group" : "Selection"}</p>
                 <p className="truncate font-display text-lg leading-tight text-vip-porcelain">{single ? single.name : selGroup ? page.groups?.find((g) => g.id === selGroup)?.name ?? "Group" : `${sel.length} layers`}</p>
                 <div role="tablist" aria-label="Inspector sections" className={`mt-3 grid gap-1 rounded-lg bg-black/25 p-1 ${single ? "grid-cols-3" : "grid-cols-2"}`}>
-                  {inspectorTabs.map((t) => <button key={t} id={`ds-tab-${t}`} type="button" role="tab" aria-selected={shownTab === t} aria-controls="ds-tabpanel" onClick={() => setTab(t)} className={`h-7 rounded-md text-xs font-medium capitalize ${shownTab === t ? "bg-white/[0.1] text-vip-porcelain shadow" : "text-white/60 hover:text-vip-porcelain"} ${ringCls}`}>{t}</button>)}
+                  {inspectorTabs.map((t) => <button key={t} id={`ds-tab-${t}`} type="button" role="tab" aria-selected={shownTab === t} aria-controls="ds-tabpanel" onClick={() => setTab(t)} className={`h-10 rounded-md text-xs font-medium capitalize lg:h-7 ${shownTab === t ? "bg-white/[0.1] text-vip-porcelain shadow" : "text-white/60 hover:text-vip-porcelain"} ${ringCls}`}>{t}</button>)}
                 </div>
               </div>
               <div id="ds-tabpanel" role="tabpanel" aria-labelledby={`ds-tab-${shownTab}`} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">{shownTab === "design" ? designTab : shownTab === "arrange" ? arrangeTab : effectsTab}</div>
@@ -1877,7 +1877,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
 
         {/* versions drawer */}
         {versionsOpen ? (
-          <aside aria-label="Versions" className="absolute bottom-0 right-0 top-14 z-30 flex w-[420px] flex-col border-l border-white/10 bg-vip-ink shadow-[-30px_0_60px_-20px_rgba(0,0,0,0.6)]">
+          <aside aria-label="Versions" className="absolute bottom-0 right-0 top-0 z-30 flex w-full flex-col sm:top-14 sm:w-[420px] border-l border-white/10 bg-vip-ink shadow-[-30px_0_60px_-20px_rgba(0,0,0,0.6)]">
             <div className="flex items-center gap-2 border-b border-white/[0.08] px-4 py-3">
               <History className="h-4 w-4 text-vip-champagne" aria-hidden />
               <h3 className="font-display text-lg">Versions</h3>
@@ -1935,7 +1935,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
       {cheat ? (
         <Modal label="Keyboard shortcuts" onClose={() => setCheat(false)} size="xl">
           <div className="flex items-center gap-2"><Keyboard className="h-5 w-5 text-vip-champagne" aria-hidden /><h2 className="font-display text-xl">Keyboard shortcuts</h2><button type="button" onClick={() => setCheat(false)} aria-label="Close" className={`${btnIcon} ml-auto`}><X className="h-4 w-4" aria-hidden /></button></div>
-          <div className="mt-5 grid grid-cols-3 gap-x-8">
+          <div className="mt-5 grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-3 sm:gap-y-0">
             {SHORTCUTS.map(([group, rows]) => (
               <section key={group} aria-label={group}>
                 <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-vip-champagne">{group}</h3>
@@ -1984,7 +1984,7 @@ function Seg({ label, value, options, onChange }: { label: string; value: string
   const at = options.findIndex(([v]) => v === value)
   return (
     <div role="radiogroup" aria-label={label} className="flex rounded-md border border-white/10 bg-black/25 p-0.5">
-      {options.map(([v, node], i) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={rovingStop(at, i)} onKeyDown={(e) => radioKeyDown(e, i, options.length, (j) => onChange(options[j][0]))} onClick={() => onChange(v)} className={`flex h-7 flex-1 items-center justify-center rounded px-2 text-xs font-medium ${value === v ? "bg-white/[0.12] text-vip-porcelain shadow" : "text-white/60 hover:text-vip-porcelain"} ${ringCls}`}>{node}</button>)}
+      {options.map(([v, node], i) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={rovingStop(at, i)} onKeyDown={(e) => radioKeyDown(e, i, options.length, (j) => onChange(options[j][0]))} onClick={() => onChange(v)} className={`flex h-10 flex-1 items-center justify-center rounded px-2 text-xs font-medium lg:h-7 ${value === v ? "bg-white/[0.12] text-vip-porcelain shadow" : "text-white/60 hover:text-vip-porcelain"} ${ringCls}`}>{node}</button>)}
     </div>
   )
 }
@@ -2017,13 +2017,13 @@ function Swatches({ label, value, brand, allowNone, onChange }: { label: string;
     <div>
       <p className="mb-1.5 text-xs text-white/65">{label}{value ? <span className="ml-1 text-white/60">· {(BRAND_COLOR_TOKENS as readonly string[]).includes(value) ? COLOR_TOKEN_LABEL[value as (typeof BRAND_COLOR_TOKENS)[number]] : value.toUpperCase()}</span> : null}</p>
       <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-1.5">
-        {allowNone ? <button type="button" role="radio" aria-checked={value === null} aria-label="None" tabIndex={rovingStop(at, 0)} onKeyDown={keys(0)} onClick={() => onChange(null)} className={`relative h-6 w-6 overflow-hidden rounded-full border border-white/25 bg-transparent ${value === null ? "outline outline-2 outline-offset-2 outline-vip-champagne" : ""} ${ringCls}`}><span className="absolute left-1/2 top-[-2px] h-7 w-px -translate-x-1/2 rotate-45 bg-red-400" aria-hidden /></button> : null}
-        {BRAND_COLOR_TOKENS.map((t, k) => <button key={t} type="button" role="radio" aria-checked={value === t} aria-label={COLOR_TOKEN_LABEL[t]} title={COLOR_TOKEN_LABEL[t]} tabIndex={rovingStop(at, k + off)} onKeyDown={keys(k + off)} onClick={() => onChange(t)} className={`h-6 w-6 rounded-full ring-1 ring-inset ring-white/20 ${value === t ? "outline outline-2 outline-offset-2 outline-vip-champagne" : ""} ${ringCls}`} style={{ background: resolveColor(t, brand) ?? "#000" }} />)}
+        {allowNone ? <button type="button" role="radio" aria-checked={value === null} aria-label="None" tabIndex={rovingStop(at, 0)} onKeyDown={keys(0)} onClick={() => onChange(null)} className={`relative h-9 w-9 overflow-hidden rounded-full border border-white/25 bg-transparent lg:h-6 lg:w-6 ${value === null ? "outline outline-2 outline-offset-2 outline-vip-champagne" : ""} ${ringCls}`}><span className="absolute left-1/2 top-[-2px] h-10 w-px -translate-x-1/2 rotate-45 bg-red-400 lg:h-7" aria-hidden /></button> : null}
+        {BRAND_COLOR_TOKENS.map((t, k) => <button key={t} type="button" role="radio" aria-checked={value === t} aria-label={COLOR_TOKEN_LABEL[t]} title={COLOR_TOKEN_LABEL[t]} tabIndex={rovingStop(at, k + off)} onKeyDown={keys(k + off)} onClick={() => onChange(t)} className={`h-9 w-9 rounded-full ring-1 ring-inset ring-white/20 lg:h-6 lg:w-6 ${value === t ? "outline outline-2 outline-offset-2 outline-vip-champagne" : ""} ${ringCls}`} style={{ background: resolveColor(t, brand) ?? "#000" }} />)}
         {custom ? <span role="radio" aria-checked="true" aria-label={`Custom ${custom}`} tabIndex={rovingStop(at, opts.length - 1)} onKeyDown={keys(opts.length - 1)} className={`h-6 w-6 rounded-full outline outline-2 outline-offset-2 outline-vip-champagne ${ringCls}`} style={{ background: custom }} /> : null}
       </div>
       <div className="mt-1.5 flex gap-1">
         <input value={hex} onChange={(e) => setHex(e.target.value)} placeholder="#1a2b3c" aria-label={`${label}: custom colour (hex)`} className={`${inputCls} h-7 font-mono text-xs`} />
-        <button type="button" disabled={!isDesignColor(hex.trim())} onClick={() => onChange(hex.trim().toLowerCase() as DesignColor)} className={`${btnSmall} h-7`}>Use</button>
+        <button type="button" disabled={!isDesignColor(hex.trim())} onClick={() => onChange(hex.trim().toLowerCase() as DesignColor)} className={`${btnSmall} max-lg:h-10`}>Use</button>
       </div>
     </div>
   )
@@ -2052,7 +2052,7 @@ function ShapeControls({ l, brand, set }: { l: ShapeL; brand: DesignBrand; set: 
     <div className="space-y-5">
       {l.shape === "icon" ? (
         <PanelSection title="Icon">
-          <div role="radiogroup" aria-label="Icon" className="grid grid-cols-7 gap-1">
+          <div role="radiogroup" aria-label="Icon" className="grid grid-cols-8 gap-1 sm:grid-cols-12 lg:grid-cols-7">
             {DESIGN_ICONS.map((i, k) => <button key={i} type="button" role="radio" aria-checked={(l.icon ?? "home") === i} aria-label={i} title={i} tabIndex={rovingStop(DESIGN_ICONS.indexOf(l.icon ?? "home"), k)} onKeyDown={(e) => radioKeyDown(e, k, DESIGN_ICONS.length, (j) => set((x) => ({ ...x, icon: DESIGN_ICONS[j] as DesignIcon })))} onClick={() => set((x) => ({ ...x, icon: i as DesignIcon }))} className={`${btnToggle} h-8 w-full text-[10px] capitalize ${(l.icon ?? "home") === i ? toggleOn : ""}`}>{i.slice(0, 4)}</button>)}
           </div>
         </PanelSection>
@@ -2111,14 +2111,14 @@ function GradientStops({ g, brand, onChange }: { g: DesignGradient; brand: Desig
             onPointerDown={(e) => { e.stopPropagation(); setActive(j); e.currentTarget.setPointerCapture(e.pointerId) }}
             onPointerMove={(e) => { if (e.buttons === 1) setStop(j, { at: posOf(e) }, `stop-at:${j}`) }}
             onKeyDown={(e) => { const d = (e.shiftKey ? 0.1 : 0.01) * (e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0); if (d) { e.preventDefault(); e.stopPropagation(); setStop(j, { at: Math.max(0, Math.min(1, Math.round((x.at + d) * 100) / 100)) }, `stop-at:${j}`) } }}
-            className={`absolute top-1/2 h-7 w-4 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-[5px] border-2 shadow-[0_1px_4px_rgba(0,0,0,0.6)] ${j === i ? "z-10 border-vip-champagne" : "border-white"} ${ringCls}`}
+            className={`absolute top-1/2 h-9 w-6 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize lg:h-7 lg:w-4 rounded-[5px] border-2 shadow-[0_1px_4px_rgba(0,0,0,0.6)] ${j === i ? "z-10 border-vip-champagne" : "border-white"} ${ringCls}`}
             style={{ left: `${x.at * 100}%`, background: rgba(resolveColor(x.color, brand) ?? "#000000", x.opacity ?? 1) }} />
         ))}
       </div>
       <p className="mt-1.5 text-[11px] text-white/50">Drag a stop to move it · click the bar to add one</p>
       {s ? (
         <div className="mt-3 space-y-3 rounded-lg border border-white/10 bg-black/20 p-2.5">
-          <div className="flex items-center justify-between text-xs"><span className="font-medium text-vip-porcelain">Stop {i + 1} · {Math.round(s.at * 100)}%</span>{g.stops.length > 2 ? <button type="button" onClick={() => { onChange({ ...g, stops: g.stops.filter((_, k) => k !== i) }); setActive(0) }} className={`${btnSmall} h-7`}><Trash2 className="h-3.5 w-3.5" aria-hidden />Remove</button> : null}</div>
+          <div className="flex items-center justify-between text-xs"><span className="font-medium text-vip-porcelain">Stop {i + 1} · {Math.round(s.at * 100)}%</span>{g.stops.length > 2 ? <button type="button" onClick={() => { onChange({ ...g, stops: g.stops.filter((_, k) => k !== i) }); setActive(0) }} className={`${btnSmall} max-lg:h-10`}><Trash2 className="h-3.5 w-3.5" aria-hidden />Remove</button> : null}</div>
           <Swatches label={`Stop ${i + 1} colour`} value={s.color} brand={brand} onChange={(c) => { if (c) setStop(i, { color: c }) }} />
           <Slider label="Strength" value={Math.round((s.opacity ?? 1) * 100)} min={0} max={100} step={1} unit="%" onChange={(v) => setStop(i, { opacity: v / 100 }, `stop-op:${i}`)} />
         </div>

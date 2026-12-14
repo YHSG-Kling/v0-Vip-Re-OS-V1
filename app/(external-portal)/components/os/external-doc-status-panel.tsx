@@ -232,18 +232,21 @@ export function ExternalDocStatusPanel({
             {completedCount}/{documents.length} Complete
           </span>
         </div>
-        <div className="mt-2">
-          <Progress value={progressPercent} className="h-2" />
-          <p className="text-xs text-muted-foreground mt-1">
-            {progressPercent}% of required documents uploaded
-          </p>
-        </div>
+        {/* With nothing requested, a full bar and "100% uploaded" would claim a check that never ran. */}
+        {documents.length > 0 && (
+          <div className="mt-2">
+            <Progress value={progressPercent} className="h-2" />
+            <p className="text-xs text-muted-foreground mt-1">
+              {progressPercent}% of required documents uploaded
+            </p>
+          </div>
+        )}
       </CardHeader>
       <CardContent>
         {documents.length === 0 ? (
           <div className="text-center py-6 text-muted-foreground">
             <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">No documents required</p>
+            <p className="text-sm">No documents have been requested on this file yet.</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -270,7 +273,7 @@ export function ExternalDocStatusPanel({
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7"
+                          className="h-9 md:h-7"
                           onClick={(e) => {
                             e.stopPropagation()
                             if (onUpload) { onUpload(doc.type, { partnerId, partnerType }); return }
@@ -287,7 +290,7 @@ export function ExternalDocStatusPanel({
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-7 w-7 p-0"
+                            className="h-9 w-9 p-0 md:h-7 md:w-7"
                             onClick={(e) => {
                               e.stopPropagation()
                               // onView is void-returning (see its own JSDoc) — when a
@@ -309,7 +312,7 @@ export function ExternalDocStatusPanel({
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-7 w-7 p-0"
+                            className="h-9 w-9 p-0 md:h-7 md:w-7"
                             onClick={(e) => {
                               e.stopPropagation()
                               void handleDownload(doc)

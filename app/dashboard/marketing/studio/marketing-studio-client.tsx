@@ -1872,7 +1872,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
             <>
               {isEmpty && (
                 <div className="rounded-xl border-2 border-dashed border-violet-200 dark:border-violet-800 bg-violet-50/50 dark:bg-violet-950/10 p-8 text-center space-y-3">
-                  <Rocket className="h-10 w-10 text-violet-400 mx-auto" />
+                  <Rocket className="h-10 w-10 text-violet-500 mx-auto" />
                   <h3 className="font-semibold text-lg text-foreground">Your studio is ready for launch</h3>
                   <p className="text-muted-foreground text-sm max-w-sm mx-auto">
                     Create your first campaign and upload assets to start tracking performance here.
@@ -1911,7 +1911,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         <p className="text-2xl font-bold">{pendingApproval}</p>
                       </div>
                       <div className="h-12 w-12 rounded-lg bg-yellow-100 dark:bg-yellow-900/30 flex items-center justify-center">
-                        <Clock className="h-6 w-6 text-yellow-600" />
+                        <Clock className="h-6 w-6 text-yellow-700" />
                       </div>
                     </div>
                   </CardContent>
@@ -3195,7 +3195,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                   <CardContent>
                     <div className="flex items-center gap-2">
                       <span className="text-3xl font-bold">{subscriberCount.toLocaleString()}</span>
-                      <Badge variant="outline" className="text-green-600">Active</Badge>
+                      <Badge variant="outline" className="text-green-700">Active</Badge>
                     </div>
                   </CardContent>
                 </Card>
@@ -4739,7 +4739,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                 </div>
               ))}
               {qrLinkError && (
-                <p className="text-sm text-red-600 bg-red-50 rounded-md p-2">{qrLinkError}</p>
+                <p className="text-sm text-red-700 bg-red-50 rounded-md p-2">{qrLinkError}</p>
               )}
             </div>
           </DialogContent>
@@ -4769,7 +4769,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
               </div>
             ) : campaignDetailError ? (
-              <p className="text-sm text-red-600 bg-red-50 rounded-md p-3">{campaignDetailError}</p>
+              <p className="text-sm text-red-700 bg-red-50 rounded-md p-3">{campaignDetailError}</p>
             ) : campaignDetail ? (
               <ScrollArea className="max-h-[60vh]">
                 <div className="space-y-5 pr-3">
