@@ -608,7 +608,7 @@ export function styleTextRange(l: TextLayer, start: number, end: number, style: 
     for (let i = 0; i < 3; i++) {
       if (cuts[i + 1] <= cuts[i]) continue
       const piece: TextRun = { ...r, text: t.slice(cuts[i] - s, cuts[i + 1] - s) }
-      if (i === 1) for (const [key, v] of Object.entries(style) as Array<[keyof TextRun, unknown]>) { if (v === undefined) continue; if (v === null) delete (piece as Record<string, unknown>)[key]; else (piece as Record<string, unknown>)[key] = v }
+      if (i === 1) { const bag = piece as unknown as Record<string, unknown>; for (const [key, v] of Object.entries(style) as Array<[keyof TextRun, unknown]>) { if (v === undefined) continue; if (v === null) delete bag[key]; else bag[key] = v } }
       pieces.push(piece)
     }
   }
@@ -2536,7 +2536,7 @@ export function mergeDesignDocuments(base: DesignDocument, mine: DesignDocument,
 const LAYER_PROP_LABEL: Record<string, string> = { text: "its words and styles", x: "its position", y: "its position", w: "its size", h: "its size", rotation: "its rotation", fontSize: "its type size", color: "its colour", fill: "its fill", stroke: "its outline", gradient: "its gradient", opacity: "its opacity", blend: "its blend", hidden: "shown or hidden", locked: "locked or unlocked", name: "its name", groupId: "its group", align: "its alignment", field: "the data it shows", mask: "its frame", assetRef: "its photo", zoom: "its crop", focusX: "its focal point", focusY: "its focal point", fit: "fit or fill", disclaimers: "its disclaimers" }
 function mergeLayer(b: DesignLayer, m: DesignLayer, t: DesignLayer, where: string, keyBase: string, out: MergeConflict[], choose: Choose): DesignLayer {
   if (b.kind !== m.kind || b.kind !== t.kind) return pick3(b, m, t, () => ({ key: `${keyBase}:kind`, label: `${where}: what kind of layer it is`, mine: m.kind, theirs: t.kind }), out, choose)
-  const unit = (l: DesignLayer) => { const r = { ...(l as Record<string, unknown>) }; if (l.kind === "text") { r.text = { text: l.text, runs: l.runs ?? null }; delete r.runs } if (l.kind === "image") { r.assetRef = { assetRef: l.assetRef, src: l.src, rights: l.rights ?? null, naturalWidth: l.naturalWidth ?? null, naturalHeight: l.naturalHeight ?? null }; delete r.src; delete r.rights; delete r.naturalWidth; delete r.naturalHeight } if (l.kind === "qr") { r.destinationUrl = { destinationUrl: l.destinationUrl, scanUrl: l.scanUrl, qrCodeId: l.qrCodeId, slug: l.slug }; delete r.scanUrl; delete r.qrCodeId; delete r.slug } return r }
+  const unit = (l: DesignLayer) => { const r: Record<string, unknown> = { ...l }; if (l.kind === "text") { r.text = { text: l.text, runs: l.runs ?? null }; delete r.runs } if (l.kind === "image") { r.assetRef = { assetRef: l.assetRef, src: l.src, rights: l.rights ?? null, naturalWidth: l.naturalWidth ?? null, naturalHeight: l.naturalHeight ?? null }; delete r.src; delete r.rights; delete r.naturalWidth; delete r.naturalHeight } if (l.kind === "qr") { r.destinationUrl = { destinationUrl: l.destinationUrl, scanUrl: l.scanUrl, qrCodeId: l.qrCodeId, slug: l.slug }; delete r.scanUrl; delete r.qrCodeId; delete r.slug } return r }
   const B = unit(b), M = unit(m), T = unit(t)
   const keys = [...new Set([...Object.keys(B), ...Object.keys(M), ...Object.keys(T)])]
   const res: Record<string, unknown> = {}

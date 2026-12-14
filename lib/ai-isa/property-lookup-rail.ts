@@ -3755,12 +3755,12 @@ export async function measureContactProviderYield(
     const leadIds = Array.from(new Set(Array.from(acc.values()).flatMap((a) => Array.from(a.leads))))
     const leadRows: Array<{ id: string; brokerage_id: string | null; enrichment_provider: string | null; email_verified: boolean | null; contact_id: string | null; converted_at: string | null }> = []
     for (let i = 0; i < leadIds.length; i += 300) {
-      const { data, error } = await svc.from("leads")
+      const { data, error }: { data: typeof leadRows | null; error: { message?: string } | null } = await svc.from("leads")
         .select("id, brokerage_id, enrichment_provider, email_verified, contact_id, converted_at")
         .eq("brokerage_id", brokerageId)
         .in("id", leadIds.slice(i, i + 300))
       if (error) return empty(`the leads read was refused (${error.message ?? "unknown"}) — verified and converted counts unknown, not zero`)
-      for (const r of (data ?? []) as typeof leadRows) if (r.brokerage_id === brokerageId) leadRows.push(r)
+      for (const r of data ?? []) if (r.brokerage_id === brokerageId) leadRows.push(r)
     }
     const yields: ContactYieldReading["yields"] = {}
     for (const p of providers) {

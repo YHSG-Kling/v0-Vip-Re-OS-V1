@@ -989,11 +989,11 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
     }
     return ops
   }
-  const resources = (page: any) => page.node.normalizedEntries().Resources as InstanceType<typeof PDFDict>
+  const resources = (page: any) => page.node.normalizedEntries().Resources as import("pdf-lib").PDFDict
   const shadingKey = (page: any, ref: any) => {
     const res = resources(page)
     let sh = res.lookupMaybe(PDFName.of("Shading"), PDFDict)
-    if (!sh) { sh = pdf.context.obj({}) as InstanceType<typeof PDFDict>; res.set(PDFName.of("Shading"), sh) }
+    if (!sh) { sh = pdf.context.obj({}) as import("pdf-lib").PDFDict; res.set(PDFName.of("Shading"), sh) }
     const key = sh.uniqueKey("Sh")
     sh.set(key, ref)
     return key

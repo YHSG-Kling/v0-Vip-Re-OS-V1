@@ -513,7 +513,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     for (const id of sel) next = mapLayer(next, pageIndex, id, f)
     apply(next, key)
   }
-  const movable = (ids: string[]) => ids.filter((id) => { const l = layersById.get(id); return !!l && !l.locked && l.kind !== "imprint" })
+  const movable = (ids: string[]) => ids.filter((id) => { const l = layersById.get(id); return !!l && l.kind !== "imprint" && !l.locked })
   const insertLayer = (l: DesignLayer) => {
     const cur = docRef.current, pg = cur?.pages[pageIndex]
     if (!cur || !pg) return
@@ -713,7 +713,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     if (g.kind === "marquee") {
       const box = { x: Math.min(g.start.x, p.x), y: Math.min(g.start.y, p.y), w: Math.abs(p.x - g.start.x), h: Math.abs(p.y - g.start.y) }
       setMarquee(box)
-      const hits = page.layers.filter((l) => !l.hidden && !l.locked && l.kind !== "imprint" && overlaps(layerBounds(l), box)).map((l) => l.id)
+      const hits = page.layers.filter((l) => !l.hidden && l.kind !== "imprint" && !l.locked && overlaps(layerBounds(l), box)).map((l) => l.id)
       const ids = expandToGroups(page, hits)
       setSel([...g.base, ...ids.filter((id) => !g.base.includes(id))])
       return
@@ -798,7 +798,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     if (mod && k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
     if (mod && k === "y") { e.preventDefault(); redo(); return }
     if (!doc || !page) return
-    if (mod && k === "a") { e.preventDefault(); setSel(page.layers.filter((l) => !l.hidden && !l.locked && l.kind !== "imprint").map((l) => l.id)); return }
+    if (mod && k === "a") { e.preventDefault(); setSel(page.layers.filter((l) => !l.hidden && l.kind !== "imprint" && !l.locked).map((l) => l.id)); return }
     if (!mod && (e.key === "=" || e.key === "+")) { setZoom(Math.min(4, scale * 1.25)); return }
     if (!mod && (e.key === "-" || e.key === "_")) { setZoom(Math.max(0.15, scale / 1.25)); return }
     if (!mod && e.key === "0") { setZoom(null); return }

@@ -1166,7 +1166,7 @@ export function scoreEditorialIssue(a: {
     } else if (r.module === "active_listing") {
       for (const f of figs) if (normFig(f) !== normFig(ed?.spotlight?.price ?? "")) crit("source_fidelity", `figure_not_on_listing:${f.trim()}`)
     } else if (r.module !== "local_event" && r.module !== "local_news") {
-      crit("source_fidelity", `unsourced_figure:${r.module ?? r.type}:${figs[0].trim()}`)
+      crit("source_fidelity", `unsourced_figure:${r.module ?? r.type}:${(figs[0] ?? "").trim()}`)
     }
   }
   // …and the same rule for a figure written in WORDS: in the market module it must be a figure the reading holds (to the

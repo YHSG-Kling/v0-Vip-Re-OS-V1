@@ -774,7 +774,7 @@ const PERSON_WORDS: Record<Exclude<PersonVerdict, "ok">, string> = {
  */
 export function decideTerritoryAssignment(input: { zip: string | null | undefined; onDate: string; claims: TerritoryClaimFacts[] }): TerritoryDecision {
   const zip = territoryZip(input.zip)
-  const fall = (why: TerritoryFallThrough, reason: string): TerritoryDecision => ({ kind: "fall_through", why, reason: `territory: ${reason}` })
+  const fall = (why: TerritoryFallThrough, reason: string): Extract<TerritoryDecision, { kind: "fall_through" }> => ({ kind: "fall_through", why, reason: `territory: ${reason}` })
   if (!zip) return fall("no_zip", "the lead has no five-digit ZIP, so no territory applies")
   if (input.claims.length === 0) return fall("no_territory", `no agent's territory covers ZIP ${zip}`)
   const approved = input.claims.filter((c) => c.terms?.eligible === true)
