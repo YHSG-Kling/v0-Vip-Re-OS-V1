@@ -18,6 +18,7 @@
     "app/components/shell/todays-focus-card.tsx": 1,
     "app/config/navigation-config.ts": 2,
     "app/constants/auth.ts": 1,
+    "app/dashboard/admin/command-center/command-center-client.tsx": 1,
     "app/dashboard/isa/components/speed-to-lead-panel.tsx": 1,
     "lib/acquisition-plays/moving-corridor.ts": 1,
     "lib/acquisition-plays/public-request.ts": 2,
@@ -658,7 +659,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14471,
+  "census": 14476,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -2124,7 +2125,7 @@
     "app/dashboard/admin/command-center/autonomy-accuracy-card.tsx": 1,
     "app/dashboard/admin/command-center/autonomy-halt-banner.tsx": 1,
     "app/dashboard/admin/command-center/command-bar.tsx": 1,
-    "app/dashboard/admin/command-center/command-center-client.tsx": 3,
+    "app/dashboard/admin/command-center/command-center-client.tsx": 4,
     "app/dashboard/admin/command-center/coverage-card.tsx": 1,
     "app/dashboard/admin/command-center/earned-autonomy-panel.tsx": 1,
     "app/dashboard/admin/command-center/exceptions-first-panel.tsx": 6,
@@ -3605,7 +3606,7 @@
     "lib/did/live-session-metering.ts": 12,
     "lib/did/platform-live-agent.ts": 5,
     "lib/did/result-url-rehost-sweep.ts": 1,
-    "lib/did/speech-route.ts": 14,
+    "lib/did/speech-route.ts": 15,
     "lib/did/voice-consent.ts": 12,
     "lib/did/webhook.ts": 3,
     "lib/direct-mail/address-suppression.ts": 4,
@@ -4209,7 +4210,7 @@
     "lib/kernel/reputation.ts": 5,
     "lib/kernel/resolve-event-contacts.ts": 1,
     "lib/kernel/resolve-user-office.ts": 12,
-    "lib/kernel/resolve-user-team.ts": 5,
+    "lib/kernel/resolve-user-team.ts": 6,
     "lib/kernel/resource-allocation.ts": 16,
     "lib/kernel/returning-customer.ts": 8,
     "lib/kernel/reverse-prospecting.ts": 3,
@@ -4957,7 +4958,7 @@
     "lib/storage/parse-object-url.ts": 1,
     "lib/storage/platform-contract-document.ts": 1,
     "lib/storage/put-and-sign.ts": 2,
-    "lib/storage/signed-doc-url.ts": 15,
+    "lib/storage/signed-doc-url.ts": 16,
     "lib/storage/signed-upload-url.ts": 5,
     "lib/strategy-learning/close-strategy-loop.ts": 2,
     "lib/strategy-learning/strategy-insights.ts": 2,
@@ -5151,7 +5152,7 @@
     "lib/video/video-plays.ts": 8,
     "lib/video/video-qr.ts": 2,
     "lib/video/video-render-hold.ts": 3,
-    "lib/video/video-staging.ts": 9,
+    "lib/video/video-staging.ts": 10,
     "lib/video/video-status.ts": 2,
     "lib/video/video-thumbnail-embed.ts": 1,
     "lib/video/viral-script-share.ts": 1,
@@ -12229,6 +12230,7 @@
     "app/dashboard/admin/command-center/command-center-client.tsx": [
       "CommandCenterClient",
       "DecisionQueueProvider",
+      "decisionOutcomeOf",
       "DecisionRail"
     ],
     "app/dashboard/admin/command-center/coverage-card.tsx": [
@@ -18622,6 +18624,7 @@
       "runDidResultUrlRehostSweep"
     ],
     "lib/did/speech-route.ts": [
+      "isSpeechReadUnavailable",
       "decideCloneEligibility",
       "chooseSpeechRoute",
       "liveAgentSpeaksThroughOurKey",
@@ -22493,6 +22496,7 @@
       "resolveLedTeamId",
       "resolveUserTeam",
       "rowInTeamScope",
+      "readRosterPages",
       "resolveTenantAgentTeams",
       "resolveTeamAgentIds"
     ],
@@ -27159,6 +27163,7 @@
       "parseDocumentRef",
       "documentOpenHref",
       "documentOpenUrl",
+      "isPrivateMeetingCopy",
       "mintDocumentShareGrant",
       "documentShareUrl",
       "grantDoorLinksInText",
@@ -28362,6 +28367,7 @@
       "onCameraSubjectsOf",
       "verifyOnCameraReleases",
       "recordOnCameraRelease",
+      "readOnCameraReleaseOwnership",
       "revokeOnCameraRelease",
       "attachOnCameraReleaseToVideo",
       "stageVideoForPublication",
