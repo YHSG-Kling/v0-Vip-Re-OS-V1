@@ -30,10 +30,15 @@ export function WeeklyPlanWidget({ agentId }: Props) {
   const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek(new Date()))
   const [plan, setPlan] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  // WAVE 159 round Z (lane ZP, measured on the running app): a plan the server could not write — a refusal, or a thrown
+  // action when the AI service does not answer — used to fall through to "No plan generated for this week yet" (and a throw
+  // escaped as an unhandled rejection), so "nobody could write it" read as "nothing was asked for". It is said now, in words.
+  const [failed, setFailed] = useState(false)
   const [, startTransition] = useTransition()
 
   async function load(forceRegenerate = false) {
     setLoading(true)
+    setFailed(false)
     try {
       const result = await generateWeeklyPlan({
         agentId,
@@ -44,7 +49,11 @@ export function WeeklyPlanWidget({ agentId }: Props) {
         setPlan((result as any).weeklyPlan ?? null)
       } else {
         setPlan(null)
+        setFailed(true)
       }
+    } catch {
+      setPlan(null)
+      setFailed(true)
     } finally {
       setLoading(false)
     }
@@ -97,6 +106,13 @@ export function WeeklyPlanWidget({ agentId }: Props) {
           <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" />
             Building your week…
+          </div>
+        ) : failed ? (
+          <div role="status" className="text-sm text-muted-foreground text-center py-4 space-y-2">
+            <p>This week&apos;s plan could not be written right now. Nothing was changed.</p>
+            <Button size="sm" variant="outline" onClick={() => load()}>
+              Try again
+            </Button>
           </div>
         ) : !plan ? (
           <div className="text-sm text-muted-foreground text-center py-4 space-y-2">

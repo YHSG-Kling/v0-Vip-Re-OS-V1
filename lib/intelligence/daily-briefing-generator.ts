@@ -765,7 +765,8 @@ ${JSON.stringify(dataSnapshot, null, 2)}`
     console.error("[DailyBriefing] AI generation failed:", error)
     // Fallback to basic briefing
     aiResponse = {
-      summary: `You have ${tasks.length} pending tasks and ${transactions.length} active deals. ${tasksOverdue > 0 ? `${tasksOverdue} tasks are overdue.` : ""}`,
+      // WAVE 159 round Z (lane ZP): the running app said "You have 1 pending tasks" — each count now takes its own noun.
+      summary: `You have ${tasks.length} pending ${tasks.length === 1 ? "task" : "tasks"} and ${transactions.length} active ${transactions.length === 1 ? "deal" : "deals"}. ${tasksOverdue > 0 ? `${tasksOverdue} ${tasksOverdue === 1 ? "task is" : "tasks are"} overdue.` : ""}`.trim(),
       top_priority_actions: tasks.slice(0, 3).map((t) => ({
         priority: t.priority === "high" ? "high" : "medium",
         action: t.title,

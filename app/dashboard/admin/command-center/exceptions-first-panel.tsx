@@ -295,14 +295,23 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   const unread = view ? view.categories.filter((c) => c.status === "refused") : []
   const withheld = view ? view.categories.filter((c) => c.status === "withheld") : []
   const published = view ? view.categories.filter((c) => c.status === "published") : []
+  // A view where NO area could be read (every one refused or withheld — an office broker's or a team lead's view when each
+  // area covers the whole brokerage) has checked nothing. Measured on the running app (wave 159, lane ZP): it read "All clear
+  // where it was checked · Nothing needs you right now · All 0 areas that could be read are clear" and "Needs you 0" — nobody
+  // checked, rendered as checked and fine (CLAUDE.md §4, fail closed). It now says that nothing here could be checked.
+  const nothingChecked = !!view && published.length === 0
+  const areaCount = view?.categories.length ?? 0
   const a = view?.activity
   const when = a?.windowSource === "default_24h" ? "in the last 24 hours" : "since your last visit"
+  const activitySentence = a?.status === "counted" ? `${a.total.toLocaleString("en-US")} ${a.total === 1 ? "activity" : "activities"} occurred ${when}.` : `Activity ${when} could not be counted.`
   const headline = !view
     ? "Your priorities could not be ranked right now."
-    : `${a?.status === "counted" ? `${a.total.toLocaleString("en-US")} ${a.total === 1 ? "activity" : "activities"} occurred ${when}.` : `Activity ${when} could not be counted.`} You need to care about ${exceptions.length.toLocaleString("en-US")}.${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}`
+    : nothingChecked
+      ? `${activitySentence} No exception area could be checked in this view, so nothing here is counted as clear.`
+      : `${activitySentence} You need to care about ${exceptions.length.toLocaleString("en-US")}.${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}`
 
   const stats: Array<{ label: string; value: string; hint: string }> = [
-    { label: "Needs you", value: view ? exceptions.length.toLocaleString("en-US") : "Unknown", hint: view ? "Ranked by urgency" : "The ranking could not be built" },
+    { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : exceptions.length.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : "Ranked by urgency" },
     { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${money.length} item${money.length === 1 ? "" : "s"} that carry a dollar figure` : "No item here carries a dollar figure" },
     { label: "Oldest waiting", value: waitingFor(oldest, now) ?? (exceptions.length ? "Unknown" : "Nothing waiting"), hint: oldest ? "Since it first needed a person" : "No waiting time recorded" },
     { label: "Handled automatically", value: handled === null ? "Unknown" : handled.toLocaleString("en-US"), hint: handled === null ? "The count is not available" : `Actions ${when}` },
@@ -372,12 +381,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             </article>
           ) : (
             <article className="relative isolate order-1 overflow-hidden rounded-panel border border-border bg-card p-6 shadow-panel sm:p-8">
-              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{view ? "All clear where it was checked" : "Not ranked"}</p>
-              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{view ? "Nothing needs you right now" : "Your priorities could not be loaded"}</h2>
+              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{!view ? "Not ranked" : nothingChecked ? "Not checked" : "All clear where it was checked"}</p>
+              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{!view ? "Your priorities could not be loaded" : nothingChecked ? "No area in this view could be checked" : "Nothing needs you right now"}</h2>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                {view
-                  ? `All ${published.length} area${published.length === 1 ? "" : "s"} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`
-                  : "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."}
+                {!view
+                  ? "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."
+                  : nothingChecked
+                    ? areaCount
+                      ? `None of the ${areaCount} exception area${areaCount === 1 ? "" : "s"} could be read for this view, so none is counted as clear. Each one below says why.`
+                      : "No exception area was offered for this view, so nothing is counted as clear."
+                    : `All ${published.length} area${published.length === 1 ? "" : "s"} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`}
               </p>
               <a href="#approval-queue" className={`mt-4 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue</a>
             </article>

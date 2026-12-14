@@ -13,7 +13,7 @@
  * per active agent/staff user in the in-app rail. Never email/SMS.
  */
 
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import {
   notifyBrokerageAgentsAction,
   draftTeamAnnouncementAction,
@@ -28,6 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Megaphone, Sparkles, Loader2 } from "lucide-react"
 
 export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: boolean }) {
+  const fieldId = useId()
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
   const [priority, setPriority] = useState<"low" | "medium" | "high">("medium")
@@ -104,8 +105,11 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
       </CardHeader>
       <CardContent className="space-y-3">
         <div>
-          <Label className="text-xs">Subject</Label>
+          {/* Each Label is TIED to its field (htmlFor → id). Unbound, the four labels were text beside the fields, and the
+              fields were announced by their placeholder or their current value — "Medium, combobox" (wave 159 lane ZP). */}
+          <Label htmlFor={`${fieldId}-subject`} className="text-xs">Subject</Label>
           <Input
+            id={`${fieldId}-subject`}
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
             placeholder="Friday sales meeting moved to 9am"
@@ -114,8 +118,9 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
           />
         </div>
         <div>
-          <Label className="text-xs">Message</Label>
+          <Label htmlFor={`${fieldId}-message`} className="text-xs">Message</Label>
           <Textarea
+            id={`${fieldId}-message`}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder="What does the team need to know?"
@@ -126,9 +131,9 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <div>
-            <Label className="text-xs">Priority</Label>
+            <Label htmlFor={`${fieldId}-priority`} className="text-xs">Priority</Label>
             <Select value={priority} onValueChange={(v) => setPriority(v as "low" | "medium" | "high")}>
-              <SelectTrigger className="mt-1 h-8 w-[110px] text-xs">
+              <SelectTrigger id={`${fieldId}-priority`} className="mt-1 h-8 w-[110px] text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -140,9 +145,9 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
           </div>
           {canChooseScope && teams.length > 0 && (
             <div>
-              <Label className="text-xs">Audience</Label>
+              <Label htmlFor={`${fieldId}-audience`} className="text-xs">Audience</Label>
               <Select value={scope} onValueChange={setScope}>
-                <SelectTrigger className="mt-1 h-8 w-[190px] text-xs">
+                <SelectTrigger id={`${fieldId}-audience`} className="mt-1 h-8 w-[190px] text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

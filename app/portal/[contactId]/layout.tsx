@@ -316,8 +316,11 @@ export default async function PortalLayout({
   return (
     <div className={`min-h-screen bg-background ${display.className}`.trim()} style={display.style}>
       <header className="border-b">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex flex-col gap-1">
+        {/* The row WRAPS: on a phone the greeting and the actions (website, bell, account) did not fit one line, and the
+            account button sat 39 px past the right edge at 390 and 69 px at 360 — the whole portal scrolled sideways
+            (measured on the running app, wave 159 lane ZP). The actions now drop under the greeting and stay right-aligned. */}
+        <div className="container mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <div className="flex min-w-0 flex-col gap-1">
             {brand ? (
               <div className="flex items-center gap-2">
                 {brand.visual.logoUrl ? (
@@ -339,7 +342,7 @@ export default async function PortalLayout({
               Your agent: {agentName}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             <VisitWebsiteButton contactId={contactId} />
             <PortalNotificationBell
               contactId={contactId}
@@ -351,7 +354,7 @@ export default async function PortalLayout({
       </header>
 
       <Suspense fallback={<NavSkeleton />}>
-        <PortalNav items={navItems as any} />
+        <PortalNav items={navItems} />
       </Suspense>
 
       <main className="container mx-auto px-4 py-8">{children}</main>
