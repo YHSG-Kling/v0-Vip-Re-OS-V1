@@ -674,7 +674,13 @@ async function z06Door() {
     const calls = (ed.match(/printQaPanelHtml\(/g) ?? []).length
     check("Z06 POSITIVE · (source supplement) the editor's print check is MEMOISED and measured on the preview's facts: one printQaPanelHtml call, inside useMemo, given { pageIndex, listing, facts }; the facts come from the opened preview only when it was read for the bound listing",
       calls === 1 && /useMemo\(\s*\(\)\s*=>\s*\(?[^;]*printQaPanelHtml\(\s*doc,\s*brand,\s*\{[^}]*\bfacts\b/.test(ed) && /preview[^;]*listingId\s*===\s*listing\.id/.test(ed), { calls })
-    check("Z06 POSITIVE · (source supplement) the editor offers the TYPEFACE choice (the text face or the serif) and draws an edited line in its own face", /face:\s*"display"/.test(edS) && /Serif/.test(edS) && /faceFamily\(editLayer\.face\)/.test(ed))
+    // The Typeface control's options come from the ONE face vocabulary (CLAUDE.md §6): DESIGN_FACES, each named by FACE_LABEL in
+    // design-document.ts. Before round Z's integration the editor spelled the pair inline ([["text","Inter"],["display","Serif"]]) while
+    // FACE_LABEL sat unread beside it — two spellings of one list. The check reads the editor's options AND the vocabulary they name.
+    const ddS = codeKeepStrings("lib/design-studio/design-document.ts")
+    const faceOptions = /label="Typeface"[^\n]*options=\{DESIGN_FACES\.map\([^\n]*FACE_LABEL\[f\]/.test(edS)
+      && /DESIGN_FACES\s*=\s*\[\s*"text"\s*,\s*"display"\s*\]/.test(ddS) && /FACE_LABEL\b[^=\n]*=\s*\{[^}]*\bdisplay:\s*"Serif"/.test(ddS)
+    check("Z06 POSITIVE · (source supplement) the editor offers the TYPEFACE choice (the text face or the serif) and draws an edited line in its own face", /face:\s*"display"/.test(edS) && faceOptions && /faceFamily\(editLayer\.face\)/.test(ed), { faceOptions })
   })
 }
 
