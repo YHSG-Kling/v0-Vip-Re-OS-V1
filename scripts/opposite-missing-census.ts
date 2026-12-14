@@ -606,6 +606,20 @@ function assignedKeysOf(src: string, varName: string, beforeIdx: number): string
   for (const a of src.slice(declIdx, beforeIdx).matchAll(new RegExp(`\\b${varName}\\.([a-z_][a-z0-9_]*)\\s*=(?!=)`, "gi"))) {
     if (!keys.includes(a[1])) keys.push(a[1])
   }
+  // ── Object.assign(VAR, { … }) — THE SAME BUILDER, MERGED IN ONE CALL (wave 159 round Z, 2026-12-14) ──
+  // `const patch = { evidence, updated_at }` then `if (close) Object.assign(patch, { status: "closed", closed_at: … })` and
+  // `.update(patch)` resolved to the TWO keys of its initialiser: every column the Object.assign merged in was invisible.
+  // Measured: `manager_completions.closed_at`, written by recordCompletionEvidence when an obligation closes on its evidence
+  // (lib/kernel/completion-tracking.ts:369), was filed in 1b "read by code, written by NOBODY" the moment the one inbox
+  // started reading it (lib/kernel/communications.ts, app/actions/ai-communication-hub.ts). Same nearest-declaration window
+  // as the `VAR.key =` rule above, so another variable's Object.assign cannot bleed in. BLIND SPOT, stated: only the
+  // literal's TOP-LEVEL keys count — a key inside a nested conditional spread (`...(c ? { k } : {})`) is not read.
+  for (const m of src.slice(declIdx, beforeIdx).matchAll(new RegExp(`\\bObject\\.assign\\(\\s*${varName}\\s*,\\s*\\{`, "g"))) {
+    const open = declIdx + m.index! + m[0].length - 1
+    const close = sd.matchBrace(src, open)
+    if (close <= open) continue
+    for (const k of writeKeysOf(src.slice(open, close + 1))) if (!keys.includes(k)) keys.push(k)
+  }
   return keys
 }
 /**
@@ -1533,6 +1547,12 @@ stage("C1 columns")
   const built = probe(`const patch: Record<string, any> = { updated_at: now }\nif (a) patch.first_name = a\nif (b) patch.phone = b\nawait supabase.from("contacts").update(patch).eq("id", id)`)
   control("C1 sees columns assigned onto a PATCH OBJECT after its declaration",
     built.write.includes("first_name") && built.write.includes("phone"), built.write.join(","))
+  // Object.assign onto the patch object — and only onto THAT object.
+  const merged = probe(`const patch: Record<string, unknown> = { updated_at: now }\nif (done) Object.assign(patch, { first_name: a, phone })\nawait supabase.from("contacts").update(patch).eq("id", id)`)
+  control("C1 sees columns merged onto a PATCH OBJECT by Object.assign(patch, { … })",
+    merged.write.includes("first_name") && merged.write.includes("phone"), merged.write.join(","))
+  control("C1 does not credit an Object.assign onto a DIFFERENT object to the write",
+    !probe(`const patch: Record<string, unknown> = { updated_at: now }\nconst other: Record<string, unknown> = {}\nObject.assign(other, { first_name: a })\nawait supabase.from("contacts").update(patch)`).write.includes("first_name"))
   control("C1 does not read a COMPARISON as an assignment onto the patch object",
     !probe(`const patch: Record<string, any> = { updated_at: now }\nif (patch.first_name === x) {}\nawait supabase.from("contacts").update(patch)`).write.includes("first_name"))
   // THE SECOND ARGUMENT. `.upsert(row, { onConflict })` is the idempotent-writer
@@ -2122,6 +2142,55 @@ function isConcatenatedSpecifier(code: string, end: number): boolean {
   control("C3g CONTROL — a plain literal specifier is NOT read as concatenated (it must still resolve or count as unresolved)",
     !probeConcat(`const m = await import("../lib/x")`) && !probeConcat(`import { a } from "./y"\nconst z = 1 + 2`))
 }
+/**
+ * ── A GUARD'S LOADER WRAPPER IS AN IMPORT (wave 159 round Z, 2026-12-14) ──
+ *
+ * The guards that prove a fix red on the pre-fix tree cannot import their module by a literal specifier: they load it from a
+ * ROOT the operator points at the old tree, through a wrapper —
+ *
+ *     const load = async (p: string) => import(pathToFileURL(join(ROOT, p)).href)
+ *     const ED = await load("app/dashboard/marketing/studio/components/design-studio-editor.tsx")
+ *
+ * The import argument holds no string literal, so this graph saw NO edge from the guard to the module, and every export the
+ * guard reads was filed in category 3 as an orphan nothing reaches. Measured on the round-Z merge: the editor's
+ * `designStudioEditorProofSeam` (tagged @proofSeam test:wave159-zrc), `TOPIC_ROUTE_POLICY` (read by wave159-g-guard and by
+ * its own module's routing) and `MOMENT_OUTCOME_METRICS` (read by wave159-zd3-guard) — each read by a guard in the chain.
+ * Treating such a file as reaching EVERYTHING (the `${…}` rule above) would be far too wide: a guard that loads three
+ * modules would clear every export in the tree. So the shape is read exactly: a local wrapper whose own parameter is the
+ * argument of an `import(…)`, then each call of that wrapper with a repo-relative path — a literal, or a same-file constant
+ * holding one — that names a file this corpus holds. Only those edges are added; the count is published beside the graph.
+ * BLIND SPOT, stated: a path built at runtime (`load(\`${dir}/x.ts\`)`) or passed through another variable adds nothing.
+ */
+const LOADER_DEF_RE = /(?:\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*async\s*\(\s*([A-Za-z_$][\w$]*)|\basync\s+function\s+([A-Za-z_$][\w$]*)\s*\(\s*([A-Za-z_$][\w$]*))/g
+/** PURE — the repo-relative paths `code` hands to its own loader wrappers. */
+function loaderSpecifiersOf(code: string): string[] {
+  const out: string[] = []
+  for (const d of code.matchAll(LOADER_DEF_RE)) {
+    const name = d[1] ?? d[3], param = d[2] ?? d[4]
+    if (!name || !param) continue
+    const body = code.slice(d.index!, d.index! + 400)
+    if (!new RegExp(`\\bimport\\(\\s*(?!["'\`])[^;]*?\\b${param}\\b`).test(body)) continue
+    for (const c of code.matchAll(new RegExp(`(?<![\\w$.])${name}\\(\\s*(?:"([^"\\n]+)"|'([^'\\n]+)'|([A-Za-z_$][\\w$]*))\\s*[,)]`, "g"))) {
+      let spec = c[1] ?? c[2] ?? null
+      if (spec === null && c[3]) {
+        const k = code.match(new RegExp(`(?:\\b(?:const|let)\\s+|,\\s*)${c[3]}\\s*(?::[^=\\n]+)?=\\s*(?:"([^"\\n]+)"|'([^'\\n]+)')`))
+        spec = k ? (k[1] ?? k[2]) : null
+      }
+      if (spec && !spec.startsWith(".") && !out.includes(spec)) out.push(spec)
+    }
+  }
+  return out
+}
+{
+  const guard = `const ROOT = "/repo"\nconst load = async (p: string): Promise<any> => import(pathToFileURL(join(ROOT, p)).href)\nconst ED = "lib/a.ts", WQ = "lib/w.ts"\nconst A = await load(ED)\nconst B = await load("lib/b.ts")\nconst W = await load(WQ)\n`
+  const got = loaderSpecifiersOf(guard)
+  control("C3h a guard's LOADER WRAPPER call is read as an import — a literal path and a same-file constant both count",
+    ["lib/a.ts", "lib/b.ts", "lib/w.ts"].every((x) => got.includes(x)), got.join(","))
+  control("C3h CONTROL — a wrapper that does NOT import (reads a file) and a bare path literal add no edge",
+    loaderSpecifiersOf(`const read = async (p: string) => readFileSync(join(ROOT, p), "utf8")\nawait read("lib/c.ts")\nexistsSync("lib/d.ts")\n`).length === 0)
+}
+let loaderEdges = 0
+const loaderEdgeSites: string[] = []
 let graphEdges = 0
 let graphUnresolvedInRepo = 0
 /** WHICH in-repo specifiers resolved to no file — a blind-spot count without its
@@ -2158,10 +2227,25 @@ for (const f of [...productFiles, ...proofFiles]) {
     s.add(f)
     if (REEXPORT_PREFIX.test(before)) re.add(target)
   }
+  // Only a PROOF file loads through a wrapper (see LOADER_DEF_RE); a product file's dynamic import is read above.
+  if (f.startsWith("scripts/") || f.startsWith("e2e/")) {
+    for (const spec of loaderSpecifiersOf(code)) {
+      const target = [spec, `${spec}.ts`, `${spec}.tsx`, `${spec}/index.ts`, `${spec}/index.tsx`].find((c) => codeOf.has(c))
+      if (!target || di.has(target)) continue
+      di.add(target)
+      loaderEdges++
+      if (loaderEdgeSites.length < 400) loaderEdgeSites.push(`${f} → ${target}`)
+      let s = importersOf.get(target)
+      if (!s) { s = new Set(); importersOf.set(target, s) }
+      s.add(f)
+    }
+  }
   directImports.set(f, di)
   reexportsFrom.set(f, re)
 }
 stage("C3 graph")
+control("C3h on the real tree: wave159-g-guard reaches lib/content-intel/topic-intelligence.ts through its loader",
+  (directImports.get("scripts/wave159-g-guard.ts") ?? new Set()).has("lib/content-intel/topic-intelligence.ts"))
 
 /**
  * A BARREL FORWARDS REACH. `export { X } from "./m"` means a file importing the
@@ -4414,7 +4498,7 @@ console.log(`               · ${frameworkConsumedExemptExports} orphan type exp
 console.log(`               · ${typeStructurallyReachable} reachable through another declaration of the same module, private props interfaces included (a type in an exported signature needs no named import)`)
 console.log(`               · ${typeInUnaddressedModule} declared in a module NOTHING imports and no framework loads — the structural exclusion does not apply there, because it has no consumer to apply through`)
 console.log(`  C3 graph     · ${graphEdges} resolved import edges over ${TS_PATH_ALIASES.length} tsconfig path alias(es) · ${importersOf.size} modules with at least one importer`)
-console.log(`               · BLIND SPOTS: ${graphUnresolvedInRepo} in-repo specifier(s) that resolve to no file · ${wildcardReachers.size} file(s) whose \`import(\\\`\${…}\\\`)\` target is built at runtime (treated as reaching EVERYTHING, never as evidence against) · a mock registrar (jest.mock/vi.mock) and a specifier assembled outside an import position are not edges this graph can see`)
+console.log(`               · ${loaderEdges} edge(s) read from guards' loader-wrapper calls (C3h) · BLIND SPOTS: ${graphUnresolvedInRepo} in-repo specifier(s) that resolve to no file · ${wildcardReachers.size} file(s) whose \`import(\\\`\${…}\\\`)\` target is built at runtime (treated as reaching EVERYTHING, never as evidence against) · a mock registrar (jest.mock/vi.mock) and a specifier assembled outside an import position are not edges this graph can see`)
 for (const site of graphUnresolvedSites.slice(0, 20)) console.log(`                   ↳ unresolved: ${site}`)
 console.log(`  C4 params    · ${paramsExamined} plain params in ${functionsExamined} function declarations · ${paramsUnresolved} unresolved (destructured/defaulted/rest/overload)`)
 console.log(`  C5 dynimport · ${dynImports} sites · ${dynNamedChecked} named-export checks · ${dynExternal} bare package specifiers skipped · ${dynUnresolvedSpecifier} interpolated · ${dynNamedUnresolvable} behind an \`export *\``)

@@ -543,7 +543,7 @@ async function stampFacts(actor: DesignActor, doc: DesignDocument, deps: DesignD
  *  three-way merge of both edits (design-document.ts mergeDesignDocuments) with the person's choice on each conflict; `keep_mine`
  *  = this tab's edit replaces the other one, which is first kept as a named version in the same write. `theirsRevision` is the
  *  revision the conflict handed back — the save must start from it, so a third save in between refuses again. */
-export interface DesignMergeInput { mode: "merge" | "keep_mine"; startedFrom: number; theirsRevision: number; conflicts: number; choseMine: number }
+interface DesignMergeInput { mode: "merge" | "keep_mine"; startedFrom: number; theirsRevision: number; conflicts: number; choseMine: number }
 function mergeInputOf(m: unknown): DesignMergeInput | null {
   if (!m || typeof m !== "object") return null
   const r = m as Row

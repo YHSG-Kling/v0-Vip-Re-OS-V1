@@ -26,8 +26,8 @@ import {
 } from "@/app/actions/marketing-studio"
 import {
   DESIGN_SIZES, DESIGN_TEMPLATES, DESIGN_FIELDS, DESIGN_SOURCED_FIELDS, DESIGN_ICONS, DESIGN_ARTIFACT_TYPES, BRAND_COLOR_TOKENS, COLOR_TOKEN_LABEL, DESIGN_LIMITS,
-  DESIGN_BLEND_MODES, BLEND_LABEL, IMAGE_MASKS, MASK_LABEL, SHAPE_LABEL,
-  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds, printQaPanelHtml, resolveColor, resolveField, faceFamily,
+  DESIGN_BLEND_MODES, BLEND_LABEL, IMAGE_MASKS, MASK_LABEL, SHAPE_LABEL, DESIGN_FACES, FACE_LABEL,
+  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds, printQaPanelHtml, printQaBlockerCount, resolveColor, resolveField, faceFamily,
   textFit, fitTextToBox, styleTextRange, retextRuns, textRunsOf, layerBounds, boundsOf, resizeBox, rotateByPointer, expandToGroups, groupLayers,
   ungroupLayers, renameLayer, moveLayersTo, moveLayers, nudgeLayers, transformLayers, rotateLayers, setRotation, alignLayers, distributeLayers,
   duplicateLayers, toggleLayerFlag, historyInit, historyPush, historyUndo, historyRedo, mergeDesignDocuments, diffDesignDocuments,
@@ -488,6 +488,8 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     return { issue, ...(pv ? { market: pv.market, cma: pv.cma } : {}) }
   }, [issue, listing, opened?.preview])
   const qaHtml = useMemo(() => (doc && brand ? printQaPanelHtml(doc, brand, { pageIndex, listing, facts }) : ""), [doc, brand, pageIndex, listing, facts])
+  // The export verdict and the print-check pill read ONE count (printQaBlockerCount): "Ready to export" never sits above "N to fix".
+  const printBlockers = useMemo(() => (doc && brand ? printQaBlockerCount(doc, brand, { listing, facts }) : 0), [doc, brand, listing, facts])
   const svgOf = useCallback((d: DesignDocument, pi: number, px: number, prefix?: string) => {
     if (!brand) return ""
     const s = pageSvg(d, pi, { brand, listing, facts, images: imagesFor(d, pi), mode: "editor" }, { pixelWidth: Math.max(16, Math.round(px)) })
@@ -1112,7 +1114,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
           {serverErrors.length ? <ul role="alert" className="space-y-1 rounded-lg border border-vip-caution/40 bg-vip-caution/10 p-3 text-sm">{serverErrors.map((x, i) => <li key={i}>{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : null}
           <section aria-labelledby="ds-read-review" className="rounded-xl border border-white/10 bg-vip-ink p-4">
             <h3 id="ds-read-review" className="font-display text-base">Review</h3>
-            {issues.length ? <ul className="mt-2 space-y-1 text-sm text-white/80">{issues.slice(0, 8).map((x, i) => <li key={i} className="flex gap-2"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
+            {issues.length ? <ul className="mt-2 space-y-1 text-sm text-white/80">{issues.slice(0, 8).map((x, i) => <li key={i} className="flex gap-2"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : printBlockers ? <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><TriangleAlert className="h-4 w-4 shrink-0 text-red-300" aria-hidden />The print check lists {printBlockers} to fix before it can export.</p> : <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
             <div className="mt-4 grid gap-2">
               <button type="button" onClick={() => void doApproval()} disabled={!!busy || opened.approval === "awaiting_approval"} className={`${btnPrimary} min-h-touch justify-center`}><Send className="h-4 w-4" aria-hidden />Request approval</button>
               <div className="grid grid-cols-2 gap-2">
@@ -1439,7 +1441,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         <Slider label="Letter spacing" value={st.tracking} min={-50} max={400} step={5} unit="" onChange={(v) => set({ tracking: v })} />
         {l.kind === "text" ? <Slider label="Line height" value={l.lineHeight ?? 1.25} min={0.9} max={2.2} step={0.05} unit="×" onChange={(v) => patch(l.id, (x) => (x.kind === "text" ? { ...x, lineHeight: v } : x), `lh:${l.id}`)} /> : null}
         {/* ZT2: the face — Inter for words and facts, the Newsreader serif (regular weight) for display lines; both print embedded */}
-        <Seg label="Typeface" value={l.face === "display" ? "display" : "text"} options={[["text", "Inter"], ["display", "Serif"]]} onChange={(v) => patch(l.id, (x) => (x.kind === "text" || x.kind === "field" ? (v === "display" ? { ...x, face: "display" as const, bold: false } : (() => { const { face: _f, ...rest } = x; void _f; return rest as typeof x })()) : x))} />
+        <Seg label="Typeface" value={l.face === "display" ? "display" : "text"} options={DESIGN_FACES.map((f): [string, string] => [f, FACE_LABEL[f]])} onChange={(v) => patch(l.id, (x) => (x.kind === "text" || x.kind === "field" ? (v === "display" ? { ...x, face: "display" as const, bold: false } : (() => { const { face: _f, ...rest } = x; void _f; return rest as typeof x })()) : x))} />
         <Seg label="Alignment" value={l.align ?? "left"} options={[["left", <AlignLeft key="l" className="h-4 w-4" aria-label="Left" />], ["center", <AlignCenter key="c" className="h-4 w-4" aria-label="Centre" />], ["right", <AlignRight key="r" className="h-4 w-4" aria-label="Right" />]]} onChange={(a) => patch(l.id, (x) => (x.kind === "text" || x.kind === "field" ? { ...x, align: a as "left" | "center" | "right" } : x))} />
       </div>
     )
@@ -1596,8 +1598,8 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         <p className="text-xs text-white/55">{size.label}{size.print ? " · 0.125 in bleed" : ""}{designFolds(doc.size, pageIndex).length ? ` · ${designFolds(doc.size, pageIndex).length} folds` : ""}</p>
         <div className="mt-2">{swatchRow(page.background, (c) => apply({ ...doc, pages: doc.pages.map((p, i) => (i === pageIndex ? { ...p, background: c ?? "white" } : p)) }), false, "Background")}</div>
       </PanelSection>
-      <PanelSection title={errorCount ? `Before it can export · ${errorCount}` : issues.length ? `Notes · ${issues.length}` : "Ready to export"}>
-        {issues.length ? <ul className="space-y-1.5">{issues.slice(0, 10).map((x, i) => <li key={i} className="flex gap-2 text-xs leading-relaxed text-white/80"><TriangleAlert className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${i < errorCount ? "text-red-300" : "text-vip-champagne"}`} aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : <p className="flex items-center gap-2 text-xs text-white/75"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
+      <PanelSection title={errorCount ? `Before it can export · ${errorCount}` : printBlockers ? `Before it can export · ${printBlockers} in the print check` : issues.length ? `Notes · ${issues.length}` : "Ready to export"}>
+        {issues.length ? <ul className="space-y-1.5">{issues.slice(0, 10).map((x, i) => <li key={i} className="flex gap-2 text-xs leading-relaxed text-white/80"><TriangleAlert className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${i < errorCount ? "text-red-300" : "text-vip-champagne"}`} aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : printBlockers ? <p className="flex items-center gap-2 text-xs text-white/75"><TriangleAlert className="h-3.5 w-3.5 shrink-0 text-red-300" aria-hidden />The print check below lists {printBlockers} to fix before it can export.</p> : <p className="flex items-center gap-2 text-xs text-white/75"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
         {/* PRINT QA (round Z, lane ZT): the same findings the save, the approval and the export read; a click jumps to the layer. */}
         {doc && brand ? <div className="mt-3" onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-qa-page]"); if (b) { setPageIndex(Number(b.getAttribute("data-qa-page")) || 0); const lid = b.getAttribute("data-qa-layer"); setSel(lid ? [lid] : []) } }} dangerouslySetInnerHTML={{ __html: qaHtml }} /> : null}
       </PanelSection>

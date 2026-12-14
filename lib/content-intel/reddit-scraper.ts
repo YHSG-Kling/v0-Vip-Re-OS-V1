@@ -336,7 +336,7 @@ export function decideRedditAccess(state: RedditLicenseState, q: { now: Date; en
 // process sees the same rows), so at most `rateLimitPerMinute` requests are admitted per minute however many processes ask. A claim that could
 // not be written, or a window that could not be read, REFUSES (fail closed). A refused claim still counts against the minute
 // (conservative: it can only under-admit). The license fold reads only record / co-sign / revoke rows, so slot rows never touch it.
-export const REDDIT_RATE_SLOT_ACTION = "platform.data_license.reddit.request_slot"
+const REDDIT_RATE_SLOT_ACTION = "platform.data_license.reddit.request_slot"
 const RATE_SLOT_ACTOR = "system:reddit_rate_window"
 type SlotStore = { from: (t: string) => any }
 

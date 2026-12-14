@@ -474,7 +474,7 @@ export interface TopicAudienceContext {
   basis: string
 }
 /** A PRODUCT CHOICE (never a measurement): a route's yield is compared only once it produced this many pieces. */
-export const TOPIC_AUDIENCE_POLICY = Object.freeze({ minPieces: 3 })
+const TOPIC_AUDIENCE_POLICY = Object.freeze({ minPieces: 3 })
 /** content_topic_uses.asset_type (scripts/check-vocabularies.ts) → the route that produced it. Unlisted types route nowhere here. */
 const ASSET_TYPE_ROUTE: Readonly<Record<string, Exclude<TopicRoute, "no_action">>> = Object.freeze({
   newsletter_campaign: "newsletter", newsletter_video: "educational_video", situational_reel: "educational_video", blog_post: "portal_article",

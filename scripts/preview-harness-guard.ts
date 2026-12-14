@@ -316,6 +316,35 @@ async function main() {
     check("P8j POSITIVE control: the editor mounted bare in the spaced column IS found", !!mount("{designOpen ? <DesignStudioEditor initialDesignId={x} /> : null}") && !mount("{designOpen ? <DesignStudioEditor initialDesignId={x} /> : null}")![1])
     check("P8j the Design Studio dialog is wrapped out of the space-y column (it covers the whole viewport)", !!mount(ccc)?.[1], String(mount(ccc)?.[0]))
 
+    // n. one interactive element per control on the help page (integrator, after this lane: support@1440 measured two buttons
+    //    nested inside links — a <button> inside an <a> is two Tab stops and an invalid control for a screen reader)
+    const nested = (src: string) => (src.match(/<a\b[^>]*>\s*<Button\b/g) ?? []).length
+    check("P8n POSITIVE control: a Button nested inside a link IS found", nested('<a href={`tel:${p}`}><Button variant="outline">x</Button></a>') === 1)
+    const helpSrc = code(read("app/dashboard/help/help-client.tsx"))
+    check("P8n the help page's phone and email are each ONE control (Button asChild around the link), never a button inside a link",
+      helpSrc.length > 0 && nested(helpSrc) === 0 && (helpSrc.match(/<Button variant="outline" asChild><a href=\{`(?:tel|mailto):/g) ?? []).length === 2, `nested ${nested(helpSrc)}`)
+
+    // m. the editor's export verdict must read the print check's blockers (integrator, after this lane: "Ready to export" sat
+    //    directly above "Print check · 6 to fix before export" on studio-editor@1440 — the verdict read only the layout errors)
+    const edSrc = code(read("app/dashboard/marketing/studio/components/design-studio-editor.tsx"))
+    const verdict = (src: string) => /<PanelSection title=\{((?:(?!<PanelSection)[\s\S]){0,400}?)"Ready to export"\}>/.exec(src)?.[1] ?? null
+    const readsBlockers = (v: string | null) => v !== null && /\bprintBlockers\b/.test(v)
+    const verdictSpecimen = '<PanelSection title={errorCount ? `Before it can export · ${errorCount}` : issues.length ? `Notes · ${issues.length}` : "Ready to export"}>'
+    check("P8m POSITIVE control: a verdict that says Ready to export on layout errors alone IS found", verdict(verdictSpecimen) !== null && !readsBlockers(verdict(verdictSpecimen)))
+    check("P8m the editor's export verdict and its \"every check passes\" sentence wait on the print check's blockers (one count, printQaBlockerCount)",
+      readsBlockers(verdict(edSrc)) && /const printBlockers = useMemo\(\(\) => \(doc && brand \? printQaBlockerCount\(/.test(edSrc) && (edSrc.match(/printBlockers \? <p\b/g) ?? []).length >= 2,
+      String(verdict(edSrc)).slice(0, 160))
+    const DD = await import(pathToFileURL(join(ROOT, "lib/design-studio/design-document.ts")).href).catch((e) => ({ __err: String(e) }))
+    if (typeof DD.printQaBlockerCount === "function" && typeof DD.printQaPanelHtml === "function") {
+      const tri = (DD.DESIGN_TEMPLATES as Array<{ id: string; build: () => unknown }>).find((t) => t.id === "fp-brochure-trifold-listing")
+      const brand = { brokerageName: "Larkhaven Realty Group", displayName: "Larkhaven", agentName: "Avery Lane", phone: "(555) 010-0000", website: "larkhaven.example", tagline: null, licenseLine: "License # 0000000", brokerageLicenseLine: null, primary: "#0b3d5c", secondary: "#c2a060", accent: "#2f8f83", logoUrl: null, fairHousing: "Equal Housing Opportunity.", fontFamily: null }
+      const doc = tri?.build()
+      const n = doc ? DD.printQaBlockerCount(doc, brand) : -1
+      const html: string = doc ? DD.printQaPanelHtml(doc, brand) : ""
+      const pill = /(\d+) to fix before export/.exec(html)?.[1]
+      check("P8m DRIVEN — the fresh tri-fold (no photos chosen yet) carries print blockers, and the count is the pill's number", n > 0 && pill === String(n), `count ${n}, pill ${pill ?? "none"}`)
+    } else check("P8m printQaBlockerCount exists beside the print-check panel", false, String(DD.__err ?? "printQaBlockerCount absent"))
+
     // k. every form control on three Command Center cards carries a name a screen reader can announce
     const openTags = (src: string, names: string[]): string[] => {
       const out: string[] = []

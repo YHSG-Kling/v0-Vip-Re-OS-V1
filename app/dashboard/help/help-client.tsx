@@ -161,10 +161,10 @@ export function HelpCenterClient({
               </CardHeader>
               <CardContent className="flex flex-wrap gap-4">
                 {supportPhone && (
-                  <a href={`tel:${supportPhone}`}><Button variant="outline"><Phone className="h-4 w-4 mr-2" />{supportPhone}</Button></a>
+                  <Button variant="outline" asChild><a href={`tel:${supportPhone}`}><Phone className="h-4 w-4 mr-2" aria-hidden />{supportPhone}</a></Button>
                 )}
                 {supportEmail && (
-                  <a href={`mailto:${supportEmail}`}><Button variant="outline"><Mail className="h-4 w-4 mr-2" />{supportEmail}</Button></a>
+                  <Button variant="outline" asChild><a href={`mailto:${supportEmail}`}><Mail className="h-4 w-4 mr-2" aria-hidden />{supportEmail}</a></Button>
                 )}
               </CardContent>
             </Card>

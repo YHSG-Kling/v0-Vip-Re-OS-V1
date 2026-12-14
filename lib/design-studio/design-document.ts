@@ -309,7 +309,11 @@ export interface TextRun { text: string; bold?: boolean; italic?: boolean; size?
  */
 export const DESIGN_FACES = ["text", "display"] as const
 export type DesignFace = "display"
-export const FACE_LABEL: Record<(typeof DESIGN_FACES)[number], string> = { text: "Inter (text)", display: "Newsreader (display serif)" }
+/** What the editor's Typeface control calls each face — the ONE list and the one spelling. Before (wave 159 round Z, opposite-missing)
+ *  the control spelled its own `[["text", "Inter"], ["display", "Serif"]]` while this table said "Inter (text)" / "Newsreader (display
+ *  serif)" to nobody: two vocabularies for one choice (CLAUDE.md §6). The control now reads DESIGN_FACES and this table, with the
+ *  labels a person already saw; the brand-kit note beside it names Newsreader. */
+export const FACE_LABEL: Record<(typeof DESIGN_FACES)[number], string> = { text: "Inter", display: "Serif" }
 /** `italic` is the print face slanted (12°) the same way on every surface; `tracking` is extra space after each letter in 1/1000 em. */
 interface TextLayer extends LayerBase { kind: "text"; text: string; fontSize: number; bold?: boolean; italic?: boolean; tracking?: number; color: DesignColor; align?: "left" | "center" | "right"; lineHeight?: number; caps?: boolean; runs?: TextRun[]; face?: DesignFace }
 /** `lineHeight` (ZT2) lets a field that holds a paragraph — the listing's description, the agent's bio — breathe like body copy;
@@ -1630,7 +1634,7 @@ export type PrintQaCode =
   | "fold_near" | "trim_near" | "text_overflow" | "word_broken" | "art_sliver" | "contrast" | "focus_fold" | "panel_empty" | "imprint_panel"
   | "text_covered" | "text_collide" | "photo_text"
 export interface PrintQaFinding { level: "blocker" | "warning"; area: "layout" | "content"; code: PrintQaCode; page: number; layerId: string | null; layer: string | null; message: string }
-export interface PrintQaReport {
+interface PrintQaReport {
   ok: boolean
   blockers: PrintQaFinding[]
   warnings: PrintQaFinding[]
@@ -1998,6 +2002,14 @@ function printSpreadSvg(doc: DesignDocument, pageIndex: number, ctx: SvgContext,
 
 /** PURE — the editor's PRINT CHECK panel as escaped markup (the editor mounts it with one line). Each finding is a button carrying
  *  its page and layer, so a click selects the layer it names. Colours are the app's theme tokens (light and dark). */
+/** PURE — how many print blockers this design carries: the number on the print-check pill below ("N to fix before export") and
+ *  the editor's export verdict read this ONE count. Measured by lane ZP on the running app (wave 159 round Z): the trifold editor
+ *  said "Ready to export · Every check the export runs passes" directly above "Print check · 6 to fix before export" — the verdict
+ *  read only the structure rule's errors (layout blockers), while the export also refuses on the content blockers (a missing
+ *  photo, an empty brand field, an unplaced QR code, no License #). One of the two sentences was false on every such design. */
+export function printQaBlockerCount(doc: DesignDocument, brand: DesignBrand, opts: { listing?: DesignListingFacts | null; facts?: DesignBoundFacts | null } = {}): number {
+  return printQa(doc, brand, { listing: opts.listing ?? null, facts: opts.facts ?? null }).blockers.length
+}
 export function printQaPanelHtml(doc: DesignDocument, brand: DesignBrand, opts: { pageIndex?: number; listing?: DesignListingFacts | null; facts?: DesignBoundFacts | null } = {}): string {
   const r = printQa(doc, brand, { listing: opts.listing ?? null, facts: opts.facts ?? null })
   const fm = foldMap(doc)
@@ -3287,8 +3299,9 @@ function mailJustListed(t: DesignTemplate): DesignPage[] {
 
 /** 4 · GUIDE LIBRARY — the booklet (5.5 × 8.5 in): an arch-framed cover, a chapter, two more and the back. */
 function guideBooklet(t: DesignTemplate, z: DesignSize): DesignPage[] {
-  const G = FAMILY_COPY.guide, X = 30, W = 336
-  const im = (c: DesignColor = "ink") => imprint(t.artifactType, X, 560, W, 32, 6, c)
+  // The column and the imprint follow the page (half_letter 396 × 612 pt → W 336, imprint at 560: the same layout as before).
+  const G = FAMILY_COPY.guide, X = 30, W = z.width - 2 * X
+  const im = (c: DesignColor = "ink") => imprint(t.artifactType, X, z.height - 52, W, 32, 6, c)
   const ch = (n: number) => G.chapters[n]
   const cov = column(X, 362, W).label(G.bookKicker, 7.5, "brand:secondary").gap(9).serif("Title", G.bookTitle, 27, { color: "white", lineHeight: 1.04, align: "center" }).gap(12)
   return [

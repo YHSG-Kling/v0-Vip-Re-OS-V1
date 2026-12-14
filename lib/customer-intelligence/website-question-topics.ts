@@ -203,7 +203,7 @@ interface CustomerQuestionDeps {
 // ANSWER DOWN BY ITSELF: un-publishing a reviewed article is a publisher's decision (lib/knowledge/article-publication.ts), and
 // the counts include anonymous website visitors, so automatic takedown would let unsigned traffic remove a reviewed answer.
 /** The FAQ answer measurement: window length (days, each side of publication), the baseline floor, and the two cut points. */
-export const FAQ_MEASURE = Object.freeze({ windowDays: 30, minBaselineAskers: 5, keepAtOrBelow: 0.5, retireAtOrAbove: 1.5 })
+const FAQ_MEASURE = Object.freeze({ windowDays: 30, minBaselineAskers: 5, keepAtOrBelow: 0.5, retireAtOrAbove: 1.5 })
 export type FaqVerdict = "too_early" | "no_claim" | "keep" | "revise" | "retire"
 export interface FaqAnswerMeasurement {
   articleId: string

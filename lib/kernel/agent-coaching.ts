@@ -232,7 +232,7 @@ const pct = (n: number) => `${Math.round(n * 100)}%`
 // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usd
 
 /** Other agents (with a sample) a peer median needs before it is quoted — fewer is an anecdote, not a norm. */
-export const PEER_MIN_COHORT = 3
+const PEER_MIN_COHORT = 3
 /** A leak no worse than the cohort median is a TEAM pattern: it still shows, but ranks below the agent's own leaks. */
 const PEER_SHARED_FACTOR = 0.75
 /** Last cycle's focus that moved the right way gives way to the next leak; one that did not keeps the top and changes approach. */
@@ -1757,7 +1757,8 @@ const OUTCOME_METRICS: Record<string, OutcomeMetric> = {
   open_missed_document: { label: "Overdue deal documents", worse: "higher", tolerance: 0, format: String, read: evidenceCount("missed_document") },
   open_expired_consent: { label: "Worked contacts whose consent lapsed", worse: "higher", tolerance: 0, format: String, read: evidenceCount("expired_consent") },
 }
-/** The metrics a moment can be measured on (exported for the proofs). */
+/** The metrics a moment can be measured on.
+ *  @proofSeam test:wave159-zd3 (Z21) asserts a moment can be measured beyond tour-to-offer — no-shows, a cold book and the three detectors; the module itself reads OUTCOME_METRICS directly. */
 export const MOMENT_OUTCOME_METRICS: readonly string[] = Object.keys(OUTCOME_METRICS)
 
 /** PURE. The outcome verdict for one metric. */

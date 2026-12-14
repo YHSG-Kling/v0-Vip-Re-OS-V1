@@ -84,7 +84,7 @@ export function fallbackCreative(ad: RankedCompetitorAd, brokerageName: string):
 // repeats five or more of the competitor's words in a row (the deterministic fallback is used instead).
 
 /** What a winning competitor ad TEACHES — a closed vocabulary; the competitor's own text is never kept. */
-export type CompetitorAngle = "question" | "market_data" | "client_story" | "home_value" | "place" | "listing_feature" | "general"
+type CompetitorAngle = "question" | "market_data" | "client_story" | "home_value" | "place" | "listing_feature" | "general"
 
 const ANGLE_RULES: Array<[CompetitorAngle, RegExp]> = [
   ["home_value", /\b(what'?s your home worth|home (value|worth)|valuation|equity|estimate)\b/i],
