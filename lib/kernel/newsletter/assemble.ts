@@ -210,8 +210,13 @@ export async function resolveNewsletterSendFrame(svc: FrameDb, c: FrameCampaign)
 export type EditionActor = { actorUserId: string; actorRole: "agent" | "broker" | "admin" | "team_lead" | "compliance_officer" }
 export type EditionAudience =
   | ({ ok: true; edition: "agent"; agentId: string; agentLocationId: string | null; agentTeamId: string | null } & EditionActor)
-  | ({ ok: true; edition: "brokerage"; scope: { kind: string; locationIds: string[]; teamIds: string[]; basis: string[] } } & EditionActor)
+  | ({ ok: true; edition: "brokerage"; scope: EditionScope } & EditionActor)
   | { ok: false; reason: string }
+/** A brokerage edition's reach. `led_teams` (a team lead's edition) carries the roster's agents ids — the agents on the teams the
+ *  creator leads NOW by the precedence rule, plus the lead's own agents row (lib/auth/lead-visibility.ts
+ *  resolveTeamLeadContactScope) — and narrowToEditionScope keeps exactly their subscribers. Every other kind is the creating seat's
+ *  record scope (lib/kernel/resolve-user-office.ts resolveRecordGateScope: tenant / offices / teams). */
+export type EditionScope = { kind: string; locationIds: string[]; teamIds: string[]; basis: string[]; agentIds?: string[] }
 const STAFF_ACTOR_ROLE: Record<string, EditionActor["actorRole"]> = { broker: "broker", broker_admin: "broker", broker_owner: "broker", admin: "admin", team_lead: "team_lead", compliance_officer: "compliance_officer" }
 
 /**
@@ -221,6 +226,20 @@ const STAFF_ACTOR_ROLE: Record<string, EditionActor["actorRole"]> = { broker: "b
  * (the §4 roster, lib/auth/resolve-user-role.ts TENANT_ADMIN_USER_TYPES), and its reach is that seat's RECORD scope
  * (lib/kernel/resolve-user-office.ts resolveRecordGateScope): tenant-wide for an owner, the seat's own offices for an office
  * broker — never another office's subscribers, never another tenant's. Fail closed: any refused read refuses.
+ *
+ * WAVE 159 round Z (ZRB follow-up, the A2 root cause on this path): the record scope answers tenant-wide for EVERY viewer of a
+ * single-office brokerage, so an edition a team lead or the compliance officer created reached the whole tenant — through the
+ * scheduled sender as well as send-now. The creating seat now decides the reach by the tier it is in:
+ *   · an owner-of-record seat (the roster minus the two seats below — broker, broker owner, broker admin, admin): its record scope,
+ *     as before (the tenant, or its own offices);
+ *   · a team lead: the teams they lead NOW, by the one roster (lib/auth/lead-visibility.ts resolveTeamLeadContactScope — the reach
+ *     the contact list, the gate and the search use). A lead who leads no team has no audience and is refused; a tenant whose one
+ *     team is the lead's (the team-tier principal, the same resolver's ruling) is the tenant;
+ *   · the compliance officer: NONE. A compliance officer reviews newsletters; a brokerage edition goes out under an owner-of-record
+ *     seat. Refused for every sender, the scheduled sender included, with a reason the caller HOLDS (deferred, never dropped)
+ *     until an owner-of-record seat owns the edition.
+ *   TOMBSTONE: "every roster seat's resolveRecordGateScope". SURVIVORS: resolveRecordGateScope for the owner-of-record tier,
+ *   resolveTeamLeadContactScope for the team lead (both named above).
  *
  * It also names the ACTOR (a users id) the send is gated and signed as. The scheduled sender used to hand the compliance gate
  * `created_by ?? agent_id ?? brokerage_id` — an AGENTS id for every agent edition created without a creator, and the TENANT id
@@ -245,6 +264,16 @@ export async function resolveEditionAudience(svc: FrameDb, c: FrameCampaign): Pr
   if (!u || !TENANT_ADMIN_USER_TYPES.has(String(u.user_type ?? ""))) return { ok: false, reason: "brokerage_edition:creator_not_tenant_staff" }
   const actorRole = STAFF_ACTOR_ROLE[String(u.user_type)]
   if (!actorRole) return { ok: false, reason: "brokerage_edition:creator_role_unmapped" }
+  if (u.user_type === "compliance_officer") return { ok: false, reason: "brokerage_edition:compliance_creator_unowned" }
+  if (u.user_type === "team_lead") {
+    const { resolveTeamLeadContactScope } = await import("@/lib/auth/lead-visibility")
+    const led = await resolveTeamLeadContactScope(svc as never, { userId: c.created_by, brokerageId: c.brokerage_id })
+    if (!led.ok) return { ok: false, reason: `brokerage_edition:team_unresolved:${led.reason}` }
+    if (led.scope.kind === "brokerage") return { ok: true, edition: "brokerage", scope: { kind: "tenant", locationIds: [], teamIds: [], basis: ["the tenant's one team is the creator's (team-tier principal)"] }, actorUserId: c.created_by, actorRole }
+    if (led.scope.kind !== "team") return { ok: false, reason: "brokerage_edition:team_lead_leads_no_team" }
+    return { ok: true, edition: "brokerage", scope: { kind: "led_teams", locationIds: [], teamIds: [...led.scope.teamIds], basis: ["the teams the creator leads now"], agentIds: [...led.scope.agentIds] }, actorUserId: c.created_by, actorRole }
+  }
+  // The owner-of-record tier: the roster minus the two seats decided above (derived by subtraction — CLAUDE.md §4).
   const scope = await resolveRecordGateScope(svc as never, { userId: c.created_by, brokerageId: c.brokerage_id })
   if (!scope.ok) return { ok: false, reason: `brokerage_edition:scope_unresolved:${scope.error}` }
   if (scope.scope.kind === "own") return { ok: false, reason: "brokerage_edition:no_office_scope" }
@@ -285,7 +314,9 @@ export function decideNewsletterSendNow(a: {
   held: ReadonlyArray<{ module: string; label: string; sentence: string }>
 }): SendNowDecision {
   const refuse = (reason: string, hold = false, words?: string): SendNowDecision => ({ send: false, reason, hold, words: `Not sent. ${words ?? newsletterHoldInWords(reason) ?? ""}`.trim() })
-  if (!a.audience.ok) return refuse(a.audience.reason)
+  // A brokerage edition the compliance officer created is HELD (the caller records it, back to review), never just refused: it
+  // waits for an owner-of-record seat to own it, for every sender (ZRB follow-up; resolveEditionAudience above).
+  if (!a.audience.ok) return refuse(a.audience.reason, a.audience.reason === "brokerage_edition:compliance_creator_unowned")
   const s = a.session
   const own = a.audience.edition === "agent" ? !!s.agentId && s.agentId === a.audience.agentId : s.userId === a.audience.actorUserId
   if (own && a.audience.edition === "brokerage" && a.audience.actorRole === "compliance_officer") return refuse("send_now:compliance_approves")
@@ -300,9 +331,13 @@ export function decideNewsletterSendNow(a: {
 /** A brokerage edition's subscribers narrowed to its scope: tenant-wide keeps every tenant subscriber; an office scope keeps
  *  the subscribers of agents in those offices / teams (a subscriber on no agent's list is the tenant's, so only a tenant-wide
  *  edition reaches them). Duplicate addresses collapse to one send. A refused agents read refuses. */
-export async function narrowToEditionScope<T extends { email?: string | null; agent_id?: string | null }>(svc: FrameDb, brokerageId: string, subs: readonly T[], scope: { kind: string; locationIds: string[]; teamIds: string[] }): Promise<{ ok: true; subs: T[] } | { ok: false; reason: string }> {
+export async function narrowToEditionScope<T extends { email?: string | null; agent_id?: string | null }>(svc: FrameDb, brokerageId: string, subs: readonly T[], scope: { kind: string; locationIds: string[]; teamIds: string[]; agentIds?: string[] }): Promise<{ ok: true; subs: T[] } | { ok: false; reason: string }> {
   let keep: readonly T[] = subs
-  if (scope.kind !== "tenant") {
+  if (scope.kind === "led_teams") {
+    // A team lead's edition: exactly the roster's agents (resolveEditionAudience above). No agents → no reader (never "no filter").
+    const roster = new Set(scope.agentIds ?? [])
+    keep = subs.filter((s) => !!s.agent_id && roster.has(s.agent_id))
+  } else if (scope.kind !== "tenant") {
     const { data, error } = await svc.from("agents").select("id, location_id, team_id").eq("brokerage_id", brokerageId)
     if (error) return { ok: false, reason: `brokerage_edition:agents_unreadable:${error.message ?? "refused"}` }
     const inScope = new Set(((data ?? []) as Array<{ id: string; location_id: string | null; team_id: string | null }>)

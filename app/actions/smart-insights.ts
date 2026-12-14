@@ -15,6 +15,19 @@ async function withReceipt<T, R>(rc: { brokerageId: string | null; userId: strin
   const out = await ledgerSessionAction({ brokerageId: rc.brokerageId, action: rc.action, actor: { type: "user", userId: rc.userId, agentId: rc.agentId ?? null }, subject: rc.subject, riskClass: rc.riskClass, reasonCode: "HUMAN_REQUESTED", detail: rc.detail ?? null }, () => { ran = true; return run() })
   return ran ? out as T : refused((out as { error?: string }).error ?? "The action was not recorded, so it did not run.")
 }
+/** WAVE 159 round Z (ZRB follow-up — CLAUDE.md §4, tenant and reach come from the SESSION): every export of this file that takes a
+ *  `contactId` is a public endpoint, and that id is the caller's. Before any read, write, paid lookup or model call each one asks
+ *  the ONE contact gate (lib/portal/require-contact-access.ts requireContactAccess): the contact themselves, or staff whose reach
+ *  covers the contact (lib/auth/contact-access.ts assertCanActOnContact). Row security alone admitted more — the live contacts
+ *  policies let a coordinator or a broker seat read (and a broker update) every contact of its tenant (supabase/migrations/m1375,
+ *  LIVE READ LR69, NOT APPLIED), wider than the reach rule. A refused or unreadable gate refuses (fail closed). Module-private:
+ *  a "use server" file exports only its doors. */
+async function contactGate(contactId: string, intent: "read" | "write") {
+  const { requireContactAccess, accessRefusal } = await import("@/lib/portal/require-contact-access")
+  const access = await requireContactAccess(String(contactId ?? ""), { intent })
+  // A refusal a person reads is said in their words (the gate's own sentence table), never "Forbidden".
+  return access.ok ? access : { ok: false as const, error: access.error, words: accessRefusal(access.error) }
+}
 import {
   estimateMonthlyRentFromComps,
   rentSourceCaption,
@@ -52,6 +65,13 @@ export async function generateSmartInsights(
   contactId: string,
   preferences?: ContactPreferences,
 ) {
+  // The gate runs FIRST: nothing below — the cached read, the contact read, the paid rent lookup, the model calls, the upsert —
+  // runs for a contact the session may not act on. Generating writes and spends, so it asks for WRITE reach.
+  const access = await contactGate(contactId, "write")
+  if (!access.ok) {
+    console.error(`[smart-insights] generateSmartInsights refused for contact ${contactId}: ${access.error}`)
+    return null
+  }
   const supabase = await createClient()
 
   // Check if insights already exist and are not expired
@@ -88,7 +108,8 @@ export async function generateSmartInsights(
   if (contactErr) {
     console.error("[v0] smart-insights: could not read contact brokerage:", contactErr.message)
   }
-  const brokerageId = (contactRow as { brokerage_id: string | null } | null)?.brokerage_id ?? null
+  // The tenant the gate verified from the contact row itself (service read) — the one the rent lookup is metered to.
+  const brokerageId = access.brokerageId ?? (contactRow as { brokerage_id: string | null } | null)?.brokerage_id ?? null
   // The investor's STATED criteria — the one store and the one accessor the portal's investor dashboard reads. An unreadable
   // contact row states nothing (and the cap-rate verdict below then says no target is stated), never an assumed target.
   const { getInvestorCriteria, INVESTOR_CRITERIA_ASKS } = await import("@/lib/portal/persona-config")
@@ -619,8 +640,11 @@ function readMetadata(raw: any): Record<string, any> {
 }
 
 export async function getCommuteDestinations(contactId: string): Promise<CommuteDestination[]> {
+  const access = await contactGate(contactId, "read")
+  if (!access.ok) return []
   const supabase = await createClient()
-  const { data } = await supabase.from("contacts").select("metadata").eq("id", contactId).maybeSingle()
+  const { data, error } = await supabase.from("contacts").select("metadata").eq("id", contactId).maybeSingle()
+  if (error) console.error(`[smart-insights] commute destinations read refused for contact ${contactId}:`, error.message)
   const cf = readMetadata(data?.metadata)
   const list = cf.commute_destinations
   return Array.isArray(list) ? (list as CommuteDestination[]) : []
@@ -633,8 +657,13 @@ export async function saveCommuteDestination(
   refresh?: { propertyId: string; propertyData: Record<string, any> },
 ): Promise<{ success: boolean; destinations?: CommuteDestination[]; commute?: Record<string, any> | null; error?: string }> {
   if (!dest?.name?.trim() || !dest?.address?.trim()) return { success: false, error: "Name and address are required" }
+  const access = await contactGate(contactId, "write")
+  if (!access.ok) return { success: false, error: access.words }
   const supabase = await createClient()
-  const { data } = await supabase.from("contacts").select("metadata").eq("id", contactId).maybeSingle()
+  // The read's error is READ: the write below replaces the whole metadata object, so an unread one would be written back as
+  // `{ commute_destinations }` alone — every other stated preference (an investor's criteria among them) erased.
+  const { data, error: readErr } = await supabase.from("contacts").select("metadata").eq("id", contactId).maybeSingle()
+  if (readErr || !data) return { success: false, error: readErr ? "Your saved places could not be read just now, so nothing was changed. Try again shortly." : "Contact not found" }
   const cf = readMetadata(data?.metadata)
   const existing: CommuteDestination[] = Array.isArray(cf.commute_destinations) ? cf.commute_destinations : []
   const cleaned: CommuteDestination = {
@@ -643,11 +672,13 @@ export async function saveCommuteDestination(
     type: (["work", "school", "family", "other"].includes(dest.type) ? dest.type : "other") as CommuteDestination["type"],
   }
   const next = [...existing.filter((d) => d.name.toLowerCase() !== cleaned.name.toLowerCase()), cleaned].slice(0, 5)
-  const { error } = await supabase
+  const { data: wrote, error } = await supabase
     .from("contacts")
     .update({ metadata: { ...cf, commute_destinations: next } })
     .eq("id", contactId)
+    .select("id")
   if (error) return { success: false, error: error.message }
+  if (!wrote?.length) return { success: false, error: "The place was not saved — nothing was written. Try again shortly." }
   let commute: Record<string, any> | null = null
   if (refresh) commute = await regeneratePropertyCommute(refresh.propertyId, contactId, refresh.propertyData, next).catch(() => null)
   return { success: true, destinations: next, commute }
@@ -657,9 +688,13 @@ export async function removeCommuteDestination(
   contactId: string,
   name: string,
   refresh?: { propertyId: string; propertyData: Record<string, any> },
-): Promise<{ success: boolean; destinations?: CommuteDestination[]; commute?: Record<string, any> | null }> {
+): Promise<{ success: boolean; destinations?: CommuteDestination[]; commute?: Record<string, any> | null; error?: string }> {
+  const access = await contactGate(contactId, "write")
+  if (!access.ok) return { success: false, error: access.words }
   const supabase = await createClient()
-  const { data } = await supabase.from("contacts").select("metadata").eq("id", contactId).maybeSingle()
+  // Read with its error, for the same reason as saveCommuteDestination: the write replaces the whole metadata object.
+  const { data, error: readErr } = await supabase.from("contacts").select("metadata").eq("id", contactId).maybeSingle()
+  if (readErr || !data) return { success: false, error: readErr ? "Your saved places could not be read just now, so nothing was changed. Try again shortly." : "Contact not found" }
   const cf = readMetadata(data?.metadata)
   const existing: CommuteDestination[] = Array.isArray(cf.commute_destinations) ? cf.commute_destinations : []
   const next = existing.filter((d) => d.name.toLowerCase() !== name.toLowerCase())
@@ -710,6 +745,8 @@ async function regeneratePropertyCommute(
 // ==================== GET INSIGHTS ====================
 
 export async function getSmartInsights(propertyId: string, contactId: string) {
+  const access = await contactGate(contactId, "read")
+  if (!access.ok) return null
   const supabase = await createClient()
 
   const { data, error } = await supabase
@@ -744,6 +781,9 @@ export async function requestShowing(
   preferredDates: { date: string; time: string }[],
   notes?: string,
 ) {
+  // The wrapper's own gate: the canonical door it forwards to (app/actions/showings.ts requestShowing) has no contact gate.
+  const access = await contactGate(contactId, "write")
+  if (!access.ok) return { error: access.words }
   const { requestShowing: canonicalRequestShowing } = await import("./showings")
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
   const isUuid = uuidRe.test(propertyId)
@@ -773,6 +813,8 @@ export async function requestShowing(
 }
 
 export async function getShowingRequests(contactId: string) {
+  const access = await contactGate(contactId, "read")
+  if (!access.ok) return []
   const supabase = await createClient()
 
   const { data, error } = await supabase
@@ -796,6 +838,13 @@ export async function updateShowingFeedback(
   interestedLevel: "very_interested" | "interested" | "neutral" | "not_interested",
 ) {
   const supabase = await createClient()
+  // The caller names a showing, not a contact: find whose showing it is (one column), then ask the contact gate before writing.
+  const { data: owner, error: ownerErr } = await supabase.from("showings").select("contact_id").eq("id", showingId).maybeSingle()
+  if (ownerErr) return { error: "That showing could not be read just now, so your feedback was not saved. Try again shortly." }
+  const showingContactId = (owner as { contact_id: string | null } | null)?.contact_id ?? null
+  if (!showingContactId) return { error: "That showing was not found." }
+  const access = await contactGate(showingContactId, "write")
+  if (!access.ok) return { error: access.words }
 
   // Feedback lives on `showings` (rating/feedback/buyer_interest_level), not
   // showing_requests (a scheduling request with no feedback columns + a status
@@ -805,7 +854,7 @@ export async function updateShowingFeedback(
   // silently rejected by the CHECK on every portal submission).
   const { portalInterestToShowingLevel } = await import("@/lib/behavior-learning/signal-mapping")
   const canonicalInterest = portalInterestToShowingLevel(interestedLevel) ?? "maybe"
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("showings")
     .update({
       rating: rating,
@@ -816,11 +865,14 @@ export async function updateShowingFeedback(
       updated_at: new Date().toISOString(),
     })
     .eq("id", showingId)
+    .eq("contact_id", showingContactId)
+    .select("id")
 
   if (error) {
     console.error("[v0] Error updating showing feedback:", error)
     return { error: error.message }
   }
+  if (!updated?.length) return { error: "Your feedback was not saved — nothing was written. Try again shortly." }
 
   // BUYER GRAPH LOOP — the post-tour verdict is the STRONGEST taste signal we get (they stood in
   // the home). Feed it into the learner so the buyer's criteria self-tune after every tour, with
@@ -950,6 +1002,8 @@ export async function unsaveProperty(contactId: string, savedPropertyId: string)
  *  UNSAVED on a property the client had opened from their own saved list — and
  *  the toggle then took the save branch, which FK-threw. Dead in both directions. */
 export async function isPropertySaved(contactId: string, savedPropertyId: string) {
+  const access = await contactGate(contactId, "read")
+  if (!access.ok) return false
   const supabase = await createClient()
 
   const { data } = await supabase
