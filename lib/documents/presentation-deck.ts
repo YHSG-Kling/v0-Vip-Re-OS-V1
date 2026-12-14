@@ -338,6 +338,36 @@ function slideNarration(s: DeckSlide, audience: DeckAudience, brand: ClientPdfBr
   }
 }
 
+/** PURE: one slide as the SELLER copy prints it — the value range and the net sheet become their price-free explanations, and
+ *  the comparable sales print no subject value. The one rule deckForAudience applies and the seller copy's figure screen reads. */
+function sellerFormOf(s: DeckSlide, ctx: { closingCostCategories?: string[] | null; stateName?: string | null }): DeckSlide {
+  if (s.layout === "value-range") return { layout: "content", title: s.title || "How the price is worked out", paragraphs: SELLER_CMA_EXPLANATION }
+  if (s.layout === "net-sheet") return sellerNetSheetConcept(ctx.stateName ?? null, ctx.closingCostCategories ?? [])
+  if (s.layout === "comps") return { ...s, subjectValue: null }
+  return s
+}
+
+const money = (n: number | null | undefined): string | null => (n == null || !Number.isFinite(n) ? null : `$${Math.round(n).toLocaleString("en-US")}`)
+/** PURE: every word and figure a slide prints (the renderer's text fields) — what the seller copy's figure screen reads. */
+function slidePrintedTexts(s: DeckSlide): Array<string | null | undefined> {
+  switch (s.layout) {
+    case "title": return [s.title, s.subtitle, s.address, s.description, s.sourceNote, ...(s.facts ?? []).map((f) => `${f.label} ${f.value}`)]
+    case "content": return [s.title, ...(s.paragraphs ?? []), ...(s.bullets ?? [])]
+    case "marketing": return [s.title, ...s.groups.flatMap((g) => [g.heading, ...g.items])]
+    case "timeline": return [s.title, ...s.steps.flatMap((p) => [p.when, p.label])]
+    case "next-steps": return [s.title, ...s.items, s.note]
+    case "comps": return [s.title, money(s.subjectValue), ...s.comps.map((c) => `${c.address} ${c.soldDate} ${money(c.soldPrice) ?? ""} ${c.source}`)]
+    case "value-range": return [s.title, money(s.low), money(s.mid), money(s.high), s.narrative]
+    case "net-sheet": return [s.title, ...s.rows.flatMap((r) => [r.label, money(r.listPrice), money(r.commission), r.commissionBasis, money(r.closingCosts), money(r.proceeds), r.proceedsLabel])]
+    case "agent": return [s.title, s.qr?.caption]
+  }
+}
+/** How a left-out slide is named to the agent — by its kind, never by its words (its words are what carried the figure). */
+const SLIDE_KIND_WORD: Record<DeckSlide["layout"], string> = {
+  title: "the cover", content: "a text slide", marketing: "the marketing-plan slide", timeline: "the timeline slide", "next-steps": "the next-steps slide",
+  comps: "the comparable-sales slide", agent: "the agent page", "value-range": "the value-range slide", "net-sheet": "the net-sheet slide",
+}
+
 /**
  * PURE: the stored deck's slides → the FULL deck for one audience, and its sections. Every FULL_DECK_SECTIONS chapter is present:
  * a chapter the stored deck lacks is added (with its facts if handed in, else marked as a discussion item — never invented).
@@ -351,13 +381,7 @@ function deckForAudience(
   const keyed: Array<{ key: DeckSectionKey; slide: DeckSlide }> = []
   for (const s of input) {
     const key = SECTION_OF_LAYOUT[s.layout] ?? keyed[keyed.length - 1]?.key ?? "property_story"
-    let slide: DeckSlide = s
-    if (audience === "seller_distribution") {
-      if (s.layout === "value-range") slide = { layout: "content", title: s.title || "How the price is worked out", paragraphs: SELLER_CMA_EXPLANATION }
-      else if (s.layout === "net-sheet") slide = sellerNetSheetConcept(ctx.stateName ?? null, ctx.closingCostCategories ?? [])
-      else if (s.layout === "comps") slide = { ...s, subjectValue: null }
-    }
-    keyed.push({ key, slide })
+    keyed.push({ key, slide: audience === "seller_distribution" ? sellerFormOf(s, ctx) : s })
   }
   const market = (ctx.localMarket ?? []).map((l) => l.trim()).filter(Boolean)
   const filler: Record<DeckSectionKey, () => DeckSlide> = {
@@ -583,7 +607,36 @@ export async function produceListingPresentationDeck(
     if (input.kit?.afterCover?.length) mapped.input.slides.splice(1, 0, ...input.kit.afterCover)
     const audience: DeckAudience = input.audience === "seller_distribution" ? "seller_distribution" : "agent_meeting"
     const costs = audience === "seller_distribution" ? await sellerCostCategories(row) : { stateName: null, labels: [] }
-    const full = deckForAudience(mapped.input.slides, audience, { brand, localMarket: input.kit?.localMarket ?? null, closingCostCategories: costs.labels, stateName: costs.stateName })
+    // WAVE 159 round Z (lane ZRA, C1b): THE SELLER COPY CARRIES NONE OF THE SELLER'S FIGURES. deckForAudience swaps the value-range
+    // and net-sheet slides for their explanations, but every other slide prints stored words — the cover's description, the plan,
+    // the kit's pages — and any of them can write a figure ("launch at $432,500"). THE ONE figure screen (screenSellerPlanPieces,
+    // the QR plan page's) reads this seller's figures tenant-pinned: a slide that writes one is LEFT OUT and recorded, and what is
+    // left is screened again exactly as it prints. A screen that cannot run prints NOTHING — never a copy that was not screened.
+    let slidesIn = mapped.input.slides
+    let localMarket = input.kit?.localMarket ?? null
+    const unscreened = (reason: string) => ({ ok: false as const, state: "refused" as const, error: `The seller copy was not printed: ${reason}. A copy is never printed before it has been screened for the seller's figures.` })
+    if (audience === "seller_distribution") {
+      const forms = { stateName: costs.stateName, closingCostCategories: costs.labels }
+      const first = await screenSellerPlanPieces(svc, { brokerageId: input.brokerageId, presentationId: row.id, pieces: [...slidesIn.map((s, i) => ({ key: `slide:${i}`, texts: slidePrintedTexts(sellerFormOf(s, forms)) })), { key: "market", texts: localMarket ?? [] }] })
+      if (!first.ok) return unscreened(first.reason)
+      slidesIn = slidesIn.filter((s, i) => {
+        const hit = first.withheld.get(`slide:${i}`)
+        if (hit) mapped.omitted.push(`${SLIDE_KIND_WORD[s.layout]} writes ${hit.join(" and ")} — the seller copy leaves it out, because it carries none of the seller's figures`)
+        return !hit
+      })
+      const marketHit = first.withheld.get("market")
+      if (marketHit) { mapped.omitted.push(`the local-market lines write ${marketHit.join(" and ")} — the seller copy leaves them out`); localMarket = null }
+    }
+    const full = deckForAudience(slidesIn, audience, { brand, localMarket, closingCostCategories: costs.labels, stateName: costs.stateName })
+    if (audience === "seller_distribution") {
+      const printed = await screenSellerPlanPieces(svc, { brokerageId: input.brokerageId, presentationId: row.id, pieces: [
+        { key: "cover-lines", texts: [mapped.input.title, mapped.input.audienceLine, mapped.input.preparedDateLabel, mapped.input.appointmentLabel] },
+        ...full.slides.map((s, i) => ({ key: `print:${i}`, texts: slidePrintedTexts(s) })),
+        ...full.sections.map((s) => ({ key: `section:${s.key}`, texts: [s.title, s.narrationSource] })),
+      ] })
+      if (!printed.ok) return unscreened(printed.reason)
+      if (printed.withheld.size) return unscreened("what it would print still wrote one of the seller's figures")
+    }
     // WAVE 159 (ZD2 — P5): the AGENT's meeting copy prints the net-sheet figures; the provenance block (version, assumptions, dates,
     // variable fees) follows them on the next page. The seller copy has no figure slide, so it gets none.
     if (audience === "agent_meeting") {

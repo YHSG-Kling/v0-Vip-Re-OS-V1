@@ -38,7 +38,13 @@ export async function restructureArtifact(
     }
     const { produceListingPresentationDeck, produceEducationalDeck } = await import("./presentation-deck")
     if (rec.source.table === "listing_presentations") {
-      return produceListingPresentationDeck({ ...common, presentationId: rec.source.id, pageSize: pageSize as never, slideOrder: order }, pass)
+      // WAVE 159 round Z (lane ZRA, C1b): a deck is reordered ON ITS OWN COPY. The seller copy's version line is
+      // `<presentation id>--seller_distribution`, so the presentation is read from detail.presentation_id and the copy is kept: a
+      // reordered seller copy stays the seller copy (screened again), and is never re-made as the meeting copy with the figures.
+      const seller = rec.detail?.deck_audience === "seller_distribution"
+      const pid = rec.detail?.presentation_id
+      const presentationId = typeof pid === "string" && pid ? pid : rec.source.id
+      return produceListingPresentationDeck({ ...common, presentationId, pageSize: pageSize as never, slideOrder: order, audience: seller ? "seller_distribution" : null }, pass)
     }
     const outline = Array.isArray(rec.detail?.outline) ? (rec.detail.outline as Array<{ title: string; points: string[] }>) : null
     if (!outline) return { ok: false, state: "refused", error: "This deck's outline was not stored with it — create it again from the panel." }

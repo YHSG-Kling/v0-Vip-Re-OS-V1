@@ -5,6 +5,8 @@
  *   A1  the buyer portal's recommended homes carry public listing facts only — never the seller's figures, notes or contact.
  *   A3  a paid rent lookup is made once per area, contact and day: a second view of the list asks the provider NOTHING.
  *   C1  the agent's private meeting deck (net sheet + value range) is never planned, granted, linked or opened outside the seats.
+ *   C1b the studio's Create makes the copy chosen — the private meeting copy (the default) or the seller copy, which prints none
+ *       of the seller's figures (a slide that writes one is left out) and is not printed at all when it cannot be screened.
  *   A5  the channel planner plans only for a contact the person reaches, and a private file only for the contact it is addressed to.
  *   A4  an on-camera release is withdrawn only by whoever reaches its video (or, for one that names no video, its recorder or a
  *       brokerage-wide admin).
@@ -32,7 +34,7 @@
  * Red at base:  W159ZRA_ROOT=<unfixed tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-zra-guard.ts
  * Postgres:     the newest /usr/lib/postgresql/<n>/bin, or W159ZRA_PG_BIN. Absent → the B2 driven checks FAIL (fail closed).
  */
-import { registerHooks } from "node:module"
+import { registerHooks, createRequire } from "node:module"
 import { readFileSync, existsSync, statSync, readdirSync, mkdtempSync, rmSync, chownSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join, resolve } from "node:path"
@@ -389,6 +391,158 @@ async function artifacts() {
     dOwn2.r?.success === true && dOwn2.r.variants.length === 4 && dOwn2.r.variants.every((v: any) => v.send === false && v.link === null && /addressed to another contact/.test(v.refused ?? "")) && !own2Text.includes("Riley") && !/[?&]g=/.test(own2Text),
     dOwn2.r?.success ? dOwn2.r.variants.map((v: any) => [v.channel, v.send, String(v.refused ?? "").slice(0, 60)]) : dOwn2.r ?? dOwn2.threw)
   check("A5 · no refusal a person reads names a code or a record id", [dOther.r?.error ?? "", ...(dOwn2.r?.variants ?? []).map((v: any) => v.refused ?? "")].every((t: string) => !ENUM_OR_UUID.test(t)), [dOther.r?.error, dOwn2.r?.variants?.[0]?.refused])
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// C1b — the studio's Create makes the copy the person chose: the private meeting copy, or the seller copy (none of the figures)
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+const PRES_B = id("d", 3)
+// The presentation's figures (what the seller copy must never print) and a stored plan whose words WRITE one of them.
+const NET_B = [
+  { pricePoint: "conservative", listPrice: 397900, estimatedCommission: 23874, estimatedClosingCosts: 5585, estimatedSellerProceeds: 368441, breakdown: {} },
+  { pricePoint: "target", listPrice: 432500, estimatedCommission: 25950, estimatedClosingCosts: 5828, estimatedSellerProceeds: 400722, breakdown: {} },
+  { pricePoint: "aspirational", listPrice: 467100, estimatedCommission: 28026, estimatedClosingCosts: 6070, estimatedSellerProceeds: 433004, breakdown: {} },
+]
+const FIGURES_B = [410000, 432500, 455000, ...NET_B.flatMap((r) => [r.listPrice, r.estimatedCommission, r.estimatedClosingCosts, r.estimatedSellerProceeds])]
+const PLAN_B = { comingSoonStrategy: "Launch as Coming Soon at $432,500 for a week while photos are finished.", photographyPlan: "Professional photography and a floor plan.", openHousePlan: "First open house the weekend after going active.", digitalChannels: ["MLS", "Brokerage website"], printChannels: ["Feature sheets"], mlsHighlights: ["Updated kitchen", "Fenced yard"], predictedDom: null, recommendedTier: "essential" }
+const SLIDES_B = [
+  { title: "12 Oak Street, Pace, FL", layout: "title", content: { description: "A three-bedroom home on a quiet street, with an updated kitchen.", propertyFacts: { beds: 3, baths: 2, sqft: 1840, yearBuilt: 1998 } } },
+  { title: "Pricing Your Home", layout: "title", content: { propertyAddress: "12 Oak Street, Pace, FL", subtitle: "Strategy + Marketing + Net to You" } },
+  { title: "Estimated Value Range", layout: "value-range", content: { low: 410000, mid: 432500, high: 455000, narrative: "Recent nearby sales support a range centred on the target." } },
+  { title: "Net to You at 3 Price Points", layout: "net-sheet", content: { rows: NET_B } },
+  { title: "Marketing Plan", layout: "marketing", content: PLAN_B },
+  { title: "Required Forms", layout: "next-steps", content: { forms: ["Listing agreement", "Seller's disclosure"], state: "FL", note: "These are the documents we'll execute together to launch your listing." } },
+  { title: "Timeline", layout: "timeline", content: { steps: [{ day: "Today", label: "Listing agreement signed" }, { day: "Day 1-3", label: "Photography + final prep" }, { day: "Day 8", label: "MLS active" }] } },
+]
+const req = createRequire(join(process.cwd(), "package.json"))
+/** The proof's own PDF reader — it READS the stored bytes (pdf.js through pdf-parse, as scripts/wave157-d-guard.ts reads them). */
+async function pdfText(bytes: Uint8Array): Promise<string> {
+  const pdfParse = req("pdf-parse/lib/pdf-parse.js")
+  const pages: string[] = []
+  await quiet(() => pdfParse({ data: new Uint8Array(bytes) } as never, {
+    pagerender: async (pd: any) => { const tc = await pd.getTextContent({ normalizeWhitespace: true, disableCombineTextItems: false }); const t = tc.items.map((it: any) => it.str).join(" ").replace(/\s+/g, " "); pages.push(t); return t },
+  }))
+  return pages.join("\n")
+}
+/** The seller's figures a text writes, as a person reads them ("432,500" — with or without the dollar sign). */
+const figuresIn = (t: string): number[] => FIGURES_B.filter((v) => t.includes(v.toLocaleString("en-US")))
+/** A refused read, chainable as PostgREST's builder is (`.eq().maybeSingle()` → `{ data: null, error }`). */
+const refusedChain = (message: string): any => { const res = { data: null, error: { message, code: "42501" } }; const p: any = new Proxy({}, { get: (_t, k) => (k === "then" ? (ok: any, ko: any) => Promise.resolve(res).then(ok, ko) : () => p) }); return p }
+
+async function sellerCopy() {
+  section("C1b — the studio's Create makes the copy chosen: the private meeting copy, or the seller copy with none of the seller's figures")
+  const acts = await load("app/actions/artifact-pdf-actions.ts")
+  check("[load] the studio door loads", !acts.__err, acts.__err)
+  if (acts.__err) return
+  const uploads: Array<{ bucket: string; path: string; bytes: Uint8Array }> = []
+  const world = (o: { refuseFigureRead?: boolean } = {}): MemClient => {
+    uploads.length = 0
+    const m = mkMem({
+      brokerages: [{ id: B1, name: "Harbor & Pine Realty", license_number: "BK3012345", license_state: "FL", address: "100 Gulf Breeze Pkwy", city: "Navarre", state: "FL", zip: "32566", is_demo: false }],
+      users: [{ id: UA, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbor.test", location_id: null, status: "active", deleted_at: null }],
+      agents: [{ id: AGA, user_id: UA, brokerage_id: B1, team_id: null, is_active: true }],
+      contacts: [{ id: CS, contact_id: CS, brokerage_id: B1, agent_id: AGA, first_name: "Morgan", last_name: "Seller", mailing_address: "88 Pelican Point", mailing_city: "Navarre", mailing_state: "FL", mailing_zip: "32566", email_opt_out: false, sms_opt_out: false, direct_mail_opt_out: false }],
+      contact_consent_events: [{ id: id("3", 9), brokerage_id: B1, contact_id: CS, consented: true, channels: ["email", "sms"], purposes: ["requested_information"], consent_type: "email", created_at: "2026-11-20T12:00:00.000Z" }],
+      listing_presentations: [{ id: PRES_B, brokerage_id: B1, agent_user_id: UA, contact_id: CS, appointment_id: null, appointment_at: "2026-11-14T16:00:00.000Z", property_address: "12 Oak Street, Pace, FL", state: "FL", cma_low_value: 410000, cma_mid_value: 432500, cma_high_value: 455000, cma_confidence: 0.82, cma_narrative: "x", net_sheet: NET_B, marketing_plan: PLAN_B, slide_deck: SLIDES_B, built_at: "2026-11-12T15:00:00.000Z", created_at: "2026-11-12T15:00:00.000Z", status: "ready" }],
+      generated_documents: [], qr_codes: [],
+    })
+    const from0 = (m as any).from.bind(m)
+    ;(m as any).from = (t: string) => {
+      const b: any = from0(t)
+      if (!b.like) b.like = (c: string, p: string) => b.ilike(c, p)
+      // The seller-figure screen's read (the figure columns WITHOUT the deck) is refused; the producer's own read of the deck is not.
+      if (o.refuseFigureRead && t === "listing_presentations") { const sel = b.select.bind(b); b.select = (cols?: string, ...rest: any[]) => (/cma_mid_value/.test(String(cols)) && !/slide_deck/.test(String(cols)) ? refusedChain("SIMULATED: permission denied for the seller's figures") : sel(cols, ...rest)) }
+      return b
+    }
+    ;(m as any).storage = { from: (bucket: string) => ({
+      upload: async (path: string, bytes: Uint8Array) => { uploads.push({ bucket, path, bytes: new Uint8Array(bytes) }); return { data: { path }, error: null } },
+      remove: async (paths: string[]) => { for (const p of paths) { const i = uploads.findIndex((x) => x.bucket === bucket && x.path === p); if (i >= 0) uploads.splice(i, 1) } return { data: [], error: null } },
+      getPublicUrl: (p: string) => ({ data: { publicUrl: `https://public.example.test/${bucket}/${p}` } }),
+      createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.example.test/${bucket}/${p}?t=1` }, error: null }),
+    }) }
+    return m
+  }
+  const seatA = { ok: true, userId: UA, brokerageId: B1, userType: "agent", agentId: AGA }
+  const as = async (f: () => Promise<any>) => { G.__ZRA.wc = seatA; try { return await drive(f) } finally { G.__ZRA.wc = undefined } }
+  const decks = () => rows("generated_documents").filter((r) => r.document_type === "presentation_deck")
+  const recOf = (r: Row | undefined) => (r?.metadata?.artifact ?? null) as Row | null
+  const textOf = async (r: Row | undefined) => { const ref = /^docref:\/\/([^/]+)\/(.+)$/.exec(String(recOf(r)?.storage?.ref ?? r?.blob_url ?? "")); const up = ref ? uploads.find((x) => x.bucket === ref[1] && x.path === ref[2]) : null; return up ? await pdfText(up.bytes) : "" }
+  const make = (body: Record<string, unknown>) => as(() => fn(acts, "createListingPresentationPdfAction")({ presentationId: PRES_B, pageSize: "slide_16x9", ...body }))
+
+  // ── THE SELLER COPY ──
+  G.__ZRA.mem = world()
+  const sell = await make({ audience: "seller_distribution" })
+  const sellRow = decks().find((r) => r.id === sell.r?.documentId)
+  const sellRec = recOf(sellRow)
+  const sellText = await textOf(sellRow)
+  const sellSections = JSON.stringify(sellRec?.detail?.sections ?? [])
+  const approvedSell = sellRec ? await as(() => fn(acts, "approveArtifactAction")({ documentId: sellRow!.id, sha256: sellRec.sha256 })) : { r: null }
+  const planSell = sellRec ? await as(() => fn(acts, "getArtifactChannelVariantsAction")({ documentId: sellRow!.id, contactId: CS })) : { r: null }
+  const sellVariants: any[] = planSell.r?.success ? planSell.r.variants : []
+  check("C1b POSITIVE the studio's Create, asked for the seller copy, makes it through the ONE producer (its own version line, deck_audience seller_distribution, no value range on the record); approved, it plans email, text, portal and mail for the seller",
+    sell.r?.success === true && sellRec?.detail?.deck_audience === "seller_distribution" && String(sellRec?.source?.id ?? "").endsWith("--seller_distribution") && sellRec?.detail?.cma == null
+      && approvedSell.r?.success === true && sellVariants.length === 4 && ["email", "sms", "portal", "direct_mail"].every((ch) => sellVariants.find((v) => v.channel === ch)?.send === true),
+    { made: sell.r ?? sell.threw, audience: sellRec?.detail?.deck_audience, approved: approvedSell.r, variants: sellVariants.map((v) => [v.channel, v.send, String(v.refused ?? "").slice(0, 60)]) })
+  check("C1b POSITIVE the seller copy's TEXT (read from the stored PDF), its chapters' narration and every channel's words hold no net-sheet or value-range figure — and it still prints the full deck (the price explained, the net sheet explained)",
+    sellText.length > 200 && figuresIn(sellText).length === 0 && figuresIn(sellSections).length === 0 && sellVariants.every((v) => figuresIn(String(v.text ?? "")).length === 0)
+      && /comparative market analysis/.test(sellText) && /estimates what you keep/.test(sellText),
+    { inText: figuresIn(sellText), inSections: figuresIn(sellSections), chars: sellText.length, explained: [/comparative market analysis/.test(sellText), /estimates what you keep/.test(sellText)] })
+
+  // ── THE MEETING COPY ── (the same door; the default when no copy is named, as it always was)
+  G.__ZRA.mem = world()
+  const meet = await make({ audience: "agent_meeting" })
+  const meetRow = decks().find((r) => r.id === meet.r?.documentId)
+  const meetRec = recOf(meetRow)
+  const meetText = await textOf(meetRow)
+  check("C1b positive control: the meeting copy made by the same door DOES print the seller's figures (so the reader above can see one), and on the presentation's own line",
+    meet.r?.success === true && meetRec?.detail?.deck_audience === "agent_meeting" && figuresIn(meetText).includes(432500) && figuresIn(meetText).includes(400722),
+    { made: meet.r ?? meet.threw, figures: figuresIn(meetText) })
+  const approvedMeet = meetRec ? await as(() => fn(acts, "approveArtifactAction")({ documentId: meetRow!.id, sha256: meetRec.sha256 })) : { r: null }
+  const planMeet = meetRec ? await as(() => fn(acts, "getArtifactChannelVariantsAction")({ documentId: meetRow!.id, contactId: CS })) : { r: null }
+  const meetVariants: any[] = planMeet.r?.success ? planMeet.r.variants : []
+  check("C1b NEGATIVE the meeting copy the studio makes, even APPROVED, is still refused on every channel (email, text, portal, mail) with why, and no link is minted",
+    approvedMeet.r?.success === true && meetVariants.length === 4 && meetVariants.every((v) => v.send === false && v.link === null && /private meeting copy/.test(v.refused ?? "")),
+    { approved: approvedMeet.r, variants: planMeet.r?.success ? meetVariants.map((v) => [v.channel, v.send]) : planMeet.r ?? planMeet.threw })
+  G.__ZRA.mem = world()
+  const dflt = await make({})
+  const dfltRec = recOf(decks().find((r) => r.id === dflt.r?.documentId))
+  check("C1b POSITIVE when no copy is named the door makes the meeting copy — what Create has always made (the private copy is the safe default: it can never be sent)",
+    dflt.r?.success === true && dfltRec?.detail?.deck_audience === "agent_meeting", { made: dflt.r ?? dflt.threw, audience: dfltRec?.detail?.deck_audience })
+  G.__ZRA.mem = world()
+  const odd = await make({ audience: "everyone" })
+  check("C1b NEGATIVE a copy the door does not know is refused in words — never silently made as either copy (nothing produced)",
+    odd.r?.success === false && /Choose which copy/.test(odd.r.error ?? "") && decks().length === 0 && uploads.length === 0, { made: odd.r ?? odd.threw, decks: decks().length })
+
+  // ── A SLIDE THAT WRITES A FIGURE, and A SCREEN THAT CANNOT RUN ──
+  const refused: string[] = sellRec?.rights?.refused ?? []
+  check("C1b NEGATIVE a stored slide whose words write the seller's figure (the plan: \"Coming Soon at $432,500\") never prints it in the seller copy: that slide is LEFT OUT, the agent is told which slide and which figure in words (never the figure), and the meeting copy still prints it",
+    sell.r?.success === true && !/Coming Soon at/.test(sellText) && /Coming Soon at/.test(meetText) && refused.some((x) => /marketing-plan slide/.test(x) && /value estimate|list price/.test(x) && /leaves it out/.test(x)) && refused.every((x) => figuresIn(x).length === 0),
+    { refused, sellerHasLine: /Coming Soon at/.test(sellText) })
+  G.__ZRA.mem = world({ refuseFigureRead: true })
+  const blind = await make({ audience: "seller_distribution" })
+  check("C1b NEGATIVE a seller copy whose figure screen CANNOT RUN (the read of the seller's figures is refused) is refused in words and never produced: no file, no stored bytes, no version",
+    blind.r?.success === false && /not printed/.test(blind.r.error ?? "") && /screened/.test(blind.r.error ?? "") && decks().length === 0 && uploads.length === 0,
+    { made: blind.r ?? blind.threw, decks: decks().length, uploads: uploads.length })
+  check("C1b · no refusal or left-out note a person reads names a code, a record id or a figure",
+    [odd.r?.error ?? "", blind.r?.error ?? "", ...refused].every((t) => !ENUM_OR_UUID.test(t) && figuresIn(t).length === 0), [odd.r?.error, blind.r?.error, refused[0]])
+
+  // ── REORDER keeps the copy ──
+  G.__ZRA.mem = world()
+  const sell2 = await make({ audience: "seller_distribution" })
+  const firstRow = decks().find((r) => r.id === sell2.r?.documentId)
+  const order = recOf(firstRow)?.detail?.slide_order as number[] | undefined
+  const re = order?.length ? await as(() => fn(acts, "restructureArtifactAction")({ documentId: firstRow!.id, order: [...order.slice(0, -2), order[order.length - 1], order[order.length - 2]] })) : { r: null, threw: "no slide order" }
+  const reRow = decks().find((r) => r.id === re.r?.documentId)
+  const reText = await textOf(reRow)
+  check("C1b POSITIVE reordering the seller copy on the shelf makes a NEW seller copy (same line, deck_audience seller_distribution, screened again) — never the meeting copy with the figures",
+    re.r?.success === true && !!reRow && reRow.id !== firstRow?.id && recOf(reRow)?.detail?.deck_audience === "seller_distribution" && recOf(reRow)?.source?.id === recOf(firstRow)?.source?.id && reText.length > 200 && figuresIn(reText).length === 0,
+    { re: re.r ?? re.threw, audience: recOf(reRow)?.detail?.deck_audience, figures: figuresIn(reText) })
+
+  // Supplement (comment-stripped JSX): the studio asks which copy, in words, and passes the choice to the door.
+  const studioRaw = stripComments(src("app/dashboard/marketing/studio/components/artifact-pdf-studio.tsx"), { jsx: true })
+  check("C1b POSITIVE (supplement) the studio's Create asks which copy — \"My meeting copy (private — net sheet and value range)\" or \"Seller copy (can be sent)\" — and hands the choice to the door",
+    studioRaw.includes("My meeting copy (private — net sheet and value range)") && studioRaw.includes("Seller copy (can be sent)") && /createListingPresentationPdfAction\(\{[^}]*audience:\s*deckAudience/.test(studioRaw),
+    (studioRaw.match(/createListingPresentationPdfAction\([^)]*\)/) ?? [""])[0].slice(0, 200))
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -757,6 +911,7 @@ async function main() {
   console.log(`wave159-zra guard — tree under test: ${ROOT}`)
   await portal()
   await artifacts()
+  await sellerCopy()
   await releases()
   await liveSessions()
   await packet()
@@ -778,6 +933,10 @@ async function main() {
   · C1 drives the share-grant door path and the outgoing-text granter; the signed-in contact's portal path reads the same
     predicate (artifactReleasedToOutsiders) and is not driven here. The studio control is judged by a comment-stripped source
     reading (supplement); the shelf's flag and the studio door are driven.
+  · C1b drives the studio's Create, approve, channel and reorder doors through the real producer and the real PDF renderer; the
+    stored bytes are read back with pdf.js (pdf-parse). The figure screen is the product's own (screenSellerPlanPieces); this
+    proof judges the printed text independently, by the figures written as a person reads them ("432,500"). A screen that
+    cannot run is modelled as a refused read of the figure columns; the radio choice itself is a source reading (supplement).
   · A4's leader scopes are fixture verdicts of the ONE list scope (resolveAgentWorkListScope); the seat's own agent and the
     recorder paths use no scope seam.
   · A6 drives the D-ID custom-LLM brain (portal and website) and the Simli relay; the Simli speech API and the model are counted
