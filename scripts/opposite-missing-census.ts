@@ -2171,7 +2171,7 @@ function loaderSpecifiersOf(code: string): string[] {
     const body = code.slice(d.index!, d.index! + 400)
     if (!new RegExp(`\\bimport\\(\\s*(?!["'\`])[^;]*?\\b${param}\\b`).test(body)) continue
     for (const c of code.matchAll(new RegExp(`(?<![\\w$.])${name}\\(\\s*(?:"([^"\\n]+)"|'([^'\\n]+)'|([A-Za-z_$][\\w$]*))\\s*[,)]`, "g"))) {
-      let spec = c[1] ?? c[2] ?? null
+      let spec: string | null = c[1] ?? c[2] ?? null
       if (spec === null && c[3]) {
         const k = code.match(new RegExp(`(?:\\b(?:const|let)\\s+|,\\s*)${c[3]}\\s*(?::[^=\\n]+)?=\\s*(?:"([^"\\n]+)"|'([^'\\n]+)')`))
         spec = k ? (k[1] ?? k[2]) : null

@@ -696,7 +696,7 @@ async function z17() {
       marks.every((m: string) => m.length > 0 && strokes(m).length === 12 && moves(m, false).length === 8 && moves(m, true).length === 4 && (m.match(/1 1 1 1 K/g) ?? []).length >= 12), marks.map((m: string) => ({ strokes: strokes(m).length, k: (m.match(/1 1 1 1 K/g) ?? []).length })))
     check(`Z17 POSITIVE · the fold marks stand on each sheet's OWN creases (outside at x ${want("outside").join(", ")}; inside at x ${want("inside").join(", ")} — mirrored)`,
       foldX(0).join() === want("outside").join() && foldX(1).join() === want("inside").join(), { outside: foldX(0), inside: foldX(1) })
-    const allEnds = marks.flatMap((m: string) => strokes(m).flatMap((s) => [...s.matchAll(/(-?[\d.]+) (-?[\d.]+) [ml]\b/g)].map((x) => [Number(x[1]), Number(x[2])])))
+    const allEnds: Array<[number, number]> = marks.flatMap((m: string) => strokes(m).flatMap((s) => [...s.matchAll(/(-?[\d.]+) (-?[\d.]+) [ml]\b/g)].map((x) => [Number(x[1]), Number(x[2])])))
     check("Z17 POSITIVE · no crop or fold mark prints into the art: every mark point lies outside the bleed box", allEnds.length >= 48 && allEnds.every(([x, y]) => x < 0 || x > 810 || y < 0 || y > 630), allEnds.filter(([x, y]) => !(x < 0 || x > 810 || y < 0 || y > 630)).slice(0, 4))
     const ev = await A.verifyPdfBytes(r.bytes, { pageCount: 2, sha256: r.sha256 })
     check("Z17 POSITIVE · the marked file still verifies as a whole PDF (the producer's own byte check)", ev.ok, ev.problems)

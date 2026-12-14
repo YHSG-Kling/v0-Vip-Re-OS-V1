@@ -70,7 +70,7 @@ const BY_SPEC: Record<string, string> = {
 }
 const DOOR = "app/actions/command-center.ts"
 /** Every other server-action module: its exported names, as inert async refusals (the client file only needs them to exist). */
-function actionStub(file: string): string {
+function actionStub(file: string | URL): string {
   const names = new Set<string>()
   for (const m of readFileSync(file, "utf8").matchAll(/export\s+(?:async\s+)?(?:function|const|let)\s+([A-Za-z0-9_$]+)/g)) names.add(m[1])
   return [...names].map((n) => `export const ${n} = async () => ({ ok: false, success: false, error: "fixture stub" })`).join("\n") || "export {}"

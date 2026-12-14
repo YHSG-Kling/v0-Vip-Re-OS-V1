@@ -180,7 +180,7 @@ const ALT_OWNED = "Front of 18 Bayview Court: a two-story home with a covered en
 
 const EVENT_A = { topicId: T_EVENT_A, kind: "local_event", title: "Naples Harbor Arts Fair", url: "https://www.naples.example.gov/events/harbor-arts-fair", publisher: "City of Naples", eventStart: day(9), eventEnd: day(10), publishedAt: null, venue: "Cambier Park", city: "Naples", state: "FL", confidence: 0.85, temporal: "upcoming" }
 const EVENT_B_UNSOURCED = { topicId: T_EVENT_B, kind: "local_event", title: "Bayfront evening concert", url: null, publisher: null, eventStart: day(6), eventEnd: null, publishedAt: null, venue: "Bayfront Park", city: "Sarasota", state: "FL", confidence: 0.8, temporal: "upcoming" }
-const topic = (o: Record<string, unknown>) => ({ value_angle: null, source_url: null, engagement_score: 0, topic_posted_at: null, is_brokerage_local: true, geo_match: false, ...o })
+const topic = <T extends Record<string, unknown>>(o: T) => ({ value_angle: null, source_url: null, engagement_score: 0, topic_posted_at: null, is_brokerage_local: true, geo_match: false, ...o })
 const TOPICS_A = [topic({ id: T_FAQ_A, topic_title: "Is it better to wait for prices to drop before buying?", value_angle: "what waiting costs and what it saves", categories: ["faq"] })]
 const TOPICS_B = [
   topic({ id: T_PUB_B_HANDLE, topic_title: "u/sunnyside_seller asks whether to sell before the new year", categories: ["market_pulse"] }),

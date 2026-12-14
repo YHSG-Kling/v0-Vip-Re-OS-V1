@@ -323,7 +323,7 @@ async function main() {
     // The pure decision, on the reach shapes the oversight rule answers.
     if (decide) {
       const AUD = { ok: true, edition: "agent", agentId: AG1, agentLocationId: LA1, agentTeamId: T1, actorUserId: U.ag1, actorRole: "agent" }
-      const d = (reach: unknown, s: Record<string, unknown> = {}) => decide({ session: { userId: U.brk, agentId: null, reach, ...s }, audience: AUD, review: null, held: [] })
+      const d = (reach: unknown, s: Record<string, unknown> = {}): any => decide({ session: { userId: U.brk, agentId: null, reach, ...s }, audience: AUD, review: null, held: [] })
       const ok = d({ ok: true }), co = d({ ok: true, complianceReview: true }), no = d({ ok: false }), blindR = d({ ok: false, unreadable: true }), unasked = d(null)
       check("A2 POSITIVE — PURE: a reach the oversight rule granted sends AS the edition's agent", ok?.send === true && ok.actorUserId === U.ag1, ok)
       check("A2 NEGATIVE — PURE: a compliance REVIEW reach, a refused reach, an unreadable reach and an un-asked reach all refuse, each in its own words",

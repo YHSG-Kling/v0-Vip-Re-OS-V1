@@ -498,7 +498,7 @@ async function sellerCopy() {
     meet.r?.success === true && meetRec?.detail?.deck_audience === "agent_meeting" && figuresIn(meetText).includes(432500) && figuresIn(meetText).includes(400722),
     { made: meet.r ?? meet.threw, figures: figuresIn(meetText) })
   const approvedMeet = meetRec ? await as(() => fn(acts, "approveArtifactAction")({ documentId: meetRow!.id, sha256: meetRec.sha256 })) : { r: null }
-  const planMeet = meetRec ? await as(() => fn(acts, "getArtifactChannelVariantsAction")({ documentId: meetRow!.id, contactId: CS })) : { r: null }
+  const planMeet = meetRec ? await as(() => fn(acts, "getArtifactChannelVariantsAction")({ documentId: meetRow!.id, contactId: CS })) : { r: null, body: null, threw: null }
   const meetVariants: any[] = planMeet.r?.success ? planMeet.r.variants : []
   check("C1b NEGATIVE the meeting copy the studio makes, even APPROVED, is still refused on every channel (email, text, portal, mail) with why, and no link is minted",
     approvedMeet.r?.success === true && meetVariants.length === 4 && meetVariants.every((v) => v.send === false && v.link === null && /private meeting copy/.test(v.refused ?? "")),

@@ -528,8 +528,8 @@ async function main() {
     const ctx = (over: Record<string, unknown>) => ({ brokerageId: B, action: "ai.tool.za2_probe_send", channel: "ai_tool", actor: { type: "manager", managerKey: "ai_isa" }, subject: { type: "contact", id: CT }, riskClass: "COMMUNICATION", systemSource: "za2_guard", ...over })
     let runs = 0
     const quiet = async <X,>(f: () => Promise<X>): Promise<X> => { const e = console.error, wn = console.warn, l = console.log; if (!DEBUG) { console.error = () => {}; console.warn = () => {}; console.log = () => {} } try { return await f() } finally { console.error = e; console.warn = wn; console.log = l } }
-    const held = await quiet(() => L.ledgerToolCall(ctx({ cycle: "za2-hold-1", trustClass: "public_web_text" }), async () => { runs++; return { success: true } }, { client: w }))
-    const foreign = await quiet(() => L.withActionLedger(ctx({ cycle: "za2-foreign-1", action: "finance.residual.release", riskClass: "FINANCIAL", actor: { type: "manager", managerKey: "finance_manager" }, subject: { type: "residual", id: CT }, sink: { decision: { id: "d-za2", brokerageId: B2, decider: "finance_manager" } } }),
+    const held: any = await quiet(() => L.ledgerToolCall(ctx({ cycle: "za2-hold-1", trustClass: "public_web_text" }), async () => { runs++; return { success: true } }, { client: w }))
+    const foreign: any = await quiet(() => L.withActionLedger(ctx({ cycle: "za2-foreign-1", action: "finance.residual.release", riskClass: "FINANCIAL", actor: { type: "manager", managerKey: "finance_manager" }, subject: { type: "residual", id: CT }, sink: { decision: { id: "d-za2", brokerageId: B2, decider: "finance_manager" } } }),
       async () => { runs++; return { ok: true } }, { settle: () => ({ status: "executed", outcome: "done" }), replay: (c: Row) => ({ ok: false, refused: c.kind }) }, { client: w }))
     const rows = (w.tables.agent_action_ledger ?? []) as Row[]
     const decisionRows = rows.filter((r) => /\.decision\./.test(String(r.action)))

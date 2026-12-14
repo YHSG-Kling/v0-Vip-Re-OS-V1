@@ -42,7 +42,8 @@ const read = (p: string) => readFileSync(join(ROOT, p), "utf8")
 let passed = 0
 let failed = 0
 const failures: string[] = []
-function check(name: string, cond: boolean, detail?: string) {
+function check(name: string, cond: boolean, detailIn?: unknown) {
+  const detail = detailIn === undefined ? "" : typeof detailIn === "string" ? detailIn : JSON.stringify(detailIn)
   if (cond) {
     passed++
     console.log(`  ✓ ${name}`)

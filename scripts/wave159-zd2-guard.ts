@@ -41,7 +41,7 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
 import { stripComments, blankStrings } from "./strip-comments"
-import { memSupabase, type MemClient } from "./in-memory-supabase"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const ROOT = process.env.W159ZD2_ROOT || process.cwd()
@@ -164,7 +164,7 @@ async function main() {
       remotion_composition_renders: [],
       prohibited_phrases: [{ id: "pp1", phrase: "perfect for families", phrase_pattern: null, category: "familial_status", severity: "hard", suggested_alternative: "a home with room to grow", is_active: true, brokerage_id: null }],
     }, { uuidIds: true, stampCreatedAt: true, refuse })
-    const stage = async (narration: string, mem = seed()) => { G.__ZD2.ai = narration; G.__ZD2.mem = mem; const r = await quiet(() => srm.renderSectionsForPresentation(PRES, mem)); return { r, mem, staged: (mem.tables.remotion_composition_renders ?? []).length } }
+    const stage = async (narration: string, mem = seed()) => { G.__ZD2.ai = narration; G.__ZD2.mem = mem; const r: any = await quiet(() => srm.renderSectionsForPresentation(PRES, mem)); return { r, mem, staged: (mem.tables.remotion_composition_renders ?? []).length } }
     const clean = await stage("I'll walk you through how buyers in your area find homes like yours, and we'll talk it through when we meet next week.")
     check("P5 POSITIVE · clean narration is staged as a clip (one render queued, nothing refused)", clean.r.rendered === 1 && clean.r.refused === 0 && clean.staged === 1, { r: clean.r, staged: clean.staged })
     const words = await stage("Homes like yours are landing around four hundred thirty-two thousand five hundred, and I'll show you why when we meet next week.")
@@ -523,7 +523,7 @@ async function main() {
   if (fn(to, "pushTourRecap")) {
     const T = id("7", 77), C = id("c", 77), AG = id("e", 77), AU = id("a", 77), V = id("f", 77), L1 = id("4", 1), L2 = id("4", 2)
     const day = 86_400_000
-    type Over = { contact?: Record<string, unknown>; agent?: Record<string, unknown> | null; consent?: unknown[]; activities?: unknown[]; vendorCategory?: string; deals?: unknown[]; stops?: unknown[]; refuse?: Record<string, string>; contactBrokerage?: string }
+    type Over = { contact?: Record<string, unknown>; agent?: Record<string, unknown> | null; consent?: Row[]; activities?: Row[]; vendorCategory?: string; deals?: Row[]; stops?: Row[]; refuse?: Record<string, string>; contactBrokerage?: string }
     const runRecap = async (o: Over = {}) => {
       const mem = memSupabase({
         tours: [{ id: T, brokerage_id: B1, contact_id: C, status: "completed", report_sent_at: null, report_url: null }],
@@ -598,7 +598,7 @@ async function main() {
     const ref = sdu.toDocumentRef("generated-documents", `${B1}/cma/your-market-analysis-v2.pdf`), thumbRef = sdu.toDocumentRef("generated-documents", `${B1}/cma/your-market-analysis-v2-p1.png`)
     const REC = { kind: "seller_cma_report", title: "Your market analysis", producer: "artifact_pdf", producer_version: "1", version: 2, source: { table: "listing_presentations", id: PRES }, sha256: sha, page_count: 6, byte_size: 120_000, page_size: { name: "Letter", width: 612, height: 792 }, fonts_embedded: true, print_ready: true, privacy_class: "private_client", purpose: "seller_review", audience: "seller", principal_user_id: id("a", 17), prepared_by: id("a", 17), prepared_at: "2026-12-05T12:00:00.000Z", storage: { bucket: "generated-documents", path: `${B1}/cma/your-market-analysis-v2.pdf`, ref }, rights: { sources: [], images: [], refused: [] }, verification: { ok: true, page_count: 6, sha256: sha, byte_size: 120_000, at: "2026-12-05T12:00:00.000Z", problems: [] }, approval: { by: id("a", 17), at: "2026-12-06T12:00:00.000Z", sha256: sha, version: 2, basis: "principal" }, deliveries: [], qr: { qr_code_id: "q1", slug: "abc", scan_url: "https://app.example.test/q/abc", target_url: "https://app.example.test/p/abc" }, toc: [], superseded_by: null, delegation: null, detail: { thumbnail_ref: thumbRef } }
     const consentRow = (channels: string[]) => ({ id: id("3", 17), brokerage_id: B1, contact_id: C, consented: true, channels, purposes: ["requested_information"], consent_type: "email", created_at: "2026-11-20T12:00:00.000Z" })
-    type Z = { rec?: Record<string, unknown>; contact?: Record<string, unknown>; brokerage?: Record<string, unknown>; consent?: unknown[]; refuse?: Record<string, string>; sealer?: unknown; brokerageId?: string }
+    type Z = { rec?: Record<string, unknown>; contact?: Record<string, unknown>; brokerage?: Record<string, unknown>; consent?: Row[]; refuse?: Record<string, string>; sealer?: unknown; brokerageId?: string }
     const seedOf = (o: Z = {}) => memSupabase({
         generated_documents: [{ id: DOC, brokerage_id: B1, contact_id: C, document_type: "seller_cma_report", metadata: { artifact: { ...REC, ...(o.rec ?? {}) } } }],
         // Round Z (lane ZRA, A5): the recipient is the principal agent's own contact (contacts.agent_id → agents.user_id = A17), so the
@@ -651,7 +651,7 @@ async function main() {
       const prevOrigin = process.env.NEXT_PUBLIC_APP_URL
       process.env.NEXT_PUBLIC_APP_URL = ORIGIN
       const A17 = id("a", 17), OTHER = id("a", 18)
-      const door = async (wc: unknown, body: unknown, o: Z = {}) => { G.__ZD2.mem = seedOf(o); G.__ZD2.wc = wc; try { return await quiet(() => acts.getArtifactChannelVariantsAction(body)) } finally { G.__ZD2.wc = undefined } }
+      const door = async (wc: unknown, body: unknown, o: Z = {}) => { G.__ZD2.mem = seedOf(o); G.__ZD2.wc = wc; try { return await quiet<any>(() => acts.getArtifactChannelVariantsAction(body)) } finally { G.__ZD2.wc = undefined } }
       const seat = (userId: string, brokerageId = B1, userType = "agent") => ({ ok: true, userId, brokerageId, userType, agentId: null })
       const mine = await door(seat(A17), { documentId: DOC, contactId: C })
       check("Z17 · THE DOOR: the agent the file speaks for gets all four variants of the same approved bytes, links minted for the recipient", mine?.success === true && mine.variants.length === 4 && mine.variants.every((v: any) => v.send && v.layout.sha256 === sha) && grantOf(mine.variants.find((v: any) => v.channel === "email")?.link ?? null)?.c === C, mine?.success ? mine.variants.map((v: any) => [v.channel, v.refused]) : mine)

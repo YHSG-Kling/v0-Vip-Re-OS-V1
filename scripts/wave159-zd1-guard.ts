@@ -610,8 +610,8 @@ async function main() {
       for (const l of leads) queued.push((await drive(() => lec.queueLeadEnrichment({ leadId: l.id, brokerageId: b, triggerType: "lead_captured", supabase: mem, inlineDrain: false }))).r)
       const tick = await drive(() => orch.processEnrichmentQueue(b, { supabase: mem }))
       const q = rows(mem, "lead_enrichment_queue").filter((r) => leads.some((l) => l.id === r.lead_id))
-      const paid = d.calls.filter((c) => c.provider === "versium" || c.provider === "batchdata").map((c) => c.provider)
-      return { queued, tick, q, paid, calls: d.calls.map((c) => c.provider), lead: rows(mem, "leads").find((r) => r.id === leads[0]?.id), reads: yieldReads.length }
+      const paid = d.calls.filter((c: { provider: string }) => c.provider === "versium" || c.provider === "batchdata").map((c: { provider: string }) => c.provider)
+      return { queued, tick, q, paid, calls: d.calls.map((c: { provider: string }) => c.provider), lead: rows(mem, "leads").find((r) => r.id === leads[0]?.id), reads: yieldReads.length }
     }
     try {
       const a = await run(KA, [target(KA)], { versium: "match" })
