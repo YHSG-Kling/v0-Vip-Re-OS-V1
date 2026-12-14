@@ -38,7 +38,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, mkdirSync, readdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { tmpdir, homedir } from "node:os"
-import { blankStrings, stripComments, stringLiterals } from "./strip-comments"
+import { blankComments, blankStrings, stripComments, stringLiterals } from "./strip-comments"
 import { memSupabase, type Row } from "./in-memory-supabase"
 
 const ROOT = resolve(process.env.W159ZA_ROOT || process.cwd())
@@ -982,7 +982,10 @@ function upgradeDefects(ups: readonly Upgrade[], caps: readonly Cap[], pkg: Read
 function headerDefects(src: string, derived: number): { defects: string[]; stated: string[] } {
   const defects: string[] = []
   const stated: string[] = []
-  const head = src.slice(0, src.indexOf("*/") + 2)
+  // The header is every comment before the first code token, found by the ONE scanner (CLAUDE.md §2): blankComments keeps every
+  // offset, so the first non-blank character of the blanked text is where the code starts.
+  const firstCode = blankComments(src).search(/\S/)
+  const head = src.slice(0, firstCode < 0 ? src.length : firstCode)
   const unionMatch = src.match(/export type ManagerKey\s*=([\s\S]*?)\n\n/)
   const unionCount = unionMatch ? (blankStrings(unionMatch[1]).match(/\|/g) ?? []).length : -1
   if (unionCount !== derived) defects.push(`the ManagerKey union has ${unionCount} members, MANAGERS has ${derived}`)
