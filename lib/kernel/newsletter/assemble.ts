@@ -163,11 +163,14 @@ export async function resolveNewsletterSendFrame(svc: FrameDb, c: FrameCampaign)
   if (!c.brokerage_id) return { ok: false, reason: "no_tenant" }
   let agentUserId: string | null = null, teamId: string | null = null, locationId: string | null = null
   if (c.agent_id) {
-    const { data, error } = await svc.from("agents").select("user_id, team_id, location_id").eq("id", c.agent_id).eq("brokerage_id", c.brokerage_id).limit(1)
+    const { data, error } = await svc.from("agents").select("user_id, team_id").eq("id", c.agent_id).eq("brokerage_id", c.brokerage_id).limit(1)
     if (error) return { ok: false, reason: `agent_unreadable:${error.message ?? "refused"}` }
-    const a = ((data ?? []) as Array<{ user_id: string | null; team_id: string | null; location_id: string | null }>)[0]
+    const a = ((data ?? []) as Array<{ user_id: string | null; team_id: string | null }>)[0]
     if (!a) return { ok: false, reason: "agent_not_in_tenant" }
-    agentUserId = a.user_id; teamId = a.team_id; locationId = a.location_id
+    // No office is named for an agent edition: resolveBrandContext then takes the signing agent's own office by the ONE rule (the
+    // person's office — what Admin → Office Locations writes — before the agents row's). TOMBSTONE (review of 8b4d9ab7):
+    // "locationId = a.location_id" pinned the agents row's office, so a moved agent's issue was framed in the old office's brand.
+    agentUserId = a.user_id; teamId = a.team_id
   } else if (c.created_by) {
     const { data, error } = await svc.from("users").select("location_id").eq("id", c.created_by).eq("brokerage_id", c.brokerage_id).limit(1)
     if (error) return { ok: false, reason: `sender_unreadable:${error.message ?? "refused"}` }
@@ -338,10 +341,26 @@ export async function narrowToEditionScope<T extends { email?: string | null; ag
     const roster = new Set(scope.agentIds ?? [])
     keep = subs.filter((s) => !!s.agent_id && roster.has(s.agent_id))
   } else if (scope.kind !== "tenant") {
-    const { data, error } = await svc.from("agents").select("id, location_id, team_id").eq("brokerage_id", brokerageId)
-    if (error) return { ok: false, reason: `brokerage_edition:agents_unreadable:${error.message ?? "refused"}` }
-    const inScope = new Set(((data ?? []) as Array<{ id: string; location_id: string | null; team_id: string | null }>)
-      .filter((a) => (a.location_id && scope.locationIds.includes(a.location_id)) || (a.team_id && scope.teamIds.includes(a.team_id))).map((a) => a.id))
+    // An agent's office is the ONE rule's (lib/kernel/resolve-user-office.ts pickUserOffice): the person's office —
+    // users.location_id, what Admin → Office Locations writes — before the agents row's, as the oversight roster applies it
+    // (lib/auth/agent-work-oversight.ts officeOfAgent, with the agents row's team). Both reads are pinned to the tenant and paged
+    // to the end (lib/kernel/resolve-user-team.ts readRosterPages); either one refused refuses.
+    // TOMBSTONE (wave 159 round Z, review of 8b4d9ab7): "agents.location_id alone" — an agent moved through Office Locations
+    // kept the old office here, so the old office's edition mailed their subscribers and the new office's left them out.
+    const [{ readRosterPages }, { pickUserOffice }] = await Promise.all([import("@/lib/kernel/resolve-user-team"), import("@/lib/kernel/resolve-user-office")])
+    const [agentsRes, pinnedRes] = await Promise.all([
+      readRosterPages<{ id: string; user_id: string | null; location_id: string | null; team_id: string | null }>((from, to) => svc.from("agents")
+        .select("id, user_id, location_id, team_id").eq("brokerage_id", brokerageId).order("id", { ascending: true }).range(from, to)),
+      readRosterPages<{ id: string; location_id: string | null }>((from, to) => svc.from("users")
+        .select("id, location_id").eq("brokerage_id", brokerageId).not("location_id", "is", null).order("id", { ascending: true }).range(from, to)),
+    ])
+    if (!agentsRes.ok) return { ok: false, reason: `brokerage_edition:agents_unreadable:${agentsRes.error}` }
+    if (!pinnedRes.ok) return { ok: false, reason: `brokerage_edition:agent_offices_unreadable:${pinnedRes.error}` }
+    const personOffice = new Map(pinnedRes.rows.map((u) => [u.id, u.location_id]))
+    const inScope = new Set(agentsRes.rows.filter((a) => {
+      const office = pickUserOffice(a.user_id ? personOffice.get(a.user_id) ?? null : null, a.location_id).locationId
+      return (!!office && scope.locationIds.includes(office)) || (!!a.team_id && scope.teamIds.includes(a.team_id))
+    }).map((a) => a.id))
     keep = subs.filter((s) => !!s.agent_id && inScope.has(s.agent_id))
   }
   const seen = new Set<string>()

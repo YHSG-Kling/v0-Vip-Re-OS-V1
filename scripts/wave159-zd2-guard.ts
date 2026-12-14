@@ -599,6 +599,13 @@ async function main() {
         typeof r1 === "string" && /opened/.test(r1) && t1.length === 1 && t1[0].assigned_to_agent_id === AG && t1[0].assigned_to_agent_id !== AU && t1[0].contact_id === C && t1[0].brokerage_id === B1 && /14 Sound View Drive/.test(t1[0].title) && t1[0].status === "pending", { r1, t1 })
       const r1b = await quiet(() => hOffer(asSignal(A.sigs[0]), { brokerageId: B1, supabase: m1 }))
       check("RA10 NEGATIVE · the same hand-off consumed twice opens no second task", (m1.tables.tasks ?? []).length === 1 && /already open/.test(String(r1b)), { r1b, n: (m1.tables.tasks ?? []).length })
+      // Review of 8b4d9ab7: two buyers of one agent who loved the same home share the task's title. The duplicate is the SAME
+      // buyer's, so the second buyer's hand-off opens their own task (it was consumed as "already open" and opened nothing).
+      const otherBuyer = id("f", 91)
+      const r1c = await quiet(() => hOffer({ ...asSignal(A.sigs[0]), id: id("f", 92), contactId: otherBuyer }, { brokerageId: B1, supabase: m1 }))
+      const t1c = (m1.tables.tasks ?? []) as any[]
+      check("RA10 NEGATIVE · a SECOND buyer of the same agent who loved the same home gets their OWN offer-prep task — the duplicate lookup carries the buyer (it read the first buyer's task as theirs)",
+        typeof r1c === "string" && /opened/.test(r1c) && t1c.length === 2 && t1c.filter((t) => t.contact_id === otherBuyer).length === 1 && t1c.filter((t) => t.contact_id === C).length === 1 && t1c[0].title === t1c[1].title, { r1c, n: t1c.length, contacts: t1c.map((t) => t.contact_id) })
       const m2 = desk([{ ...ours[0], brokerage_id: B2 }])
       const r2 = await quiet(() => hOffer(asSignal(A.sigs[0]), { brokerageId: B1, supabase: m2 }))
       check("RA10 NEGATIVE · TENANT-PINNED: the named user is an agent of ANOTHER brokerage → nothing opens, and it is said", (m2.tables.tasks ?? []).length === 0 && /not an agent of this brokerage/.test(String(r2)), r2)

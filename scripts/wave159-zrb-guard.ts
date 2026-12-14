@@ -716,6 +716,35 @@ async function main() {
       const one = await narrow(use(oneOffice()), BA, subs, { kind: "led_teams", locationIds: [], teamIds: [T1], basis: [], agentIds: [AG1] })
       check("AUD CONTROL — a led-teams scope keeps exactly the roster's agents' readers; an empty roster keeps nobody (never 'no filter')",
         none?.ok === true && none.subs.length === 0 && one?.ok === true && one.subs.map((x: any) => x.email).join() === "a@example.test", { none, one })
+      // Review of 8b4d9ab7: an agent moved through Admin → Office Locations has a new users.location_id while the agents row still
+      // names the old office. The office is the ONE rule's (pickUserOffice: the person's office first). Agent 1 has no office pin
+      // of their own here, so they still count by the agents row (the fallback, inside the first check).
+      const LA_NEW = id("2", 3)
+      const movedDb = () => {
+        const db = oneOffice()
+        db.tables.locations.push({ id: LA_NEW, brokerage_id: BA, status: "active", managing_broker_user_id: null, name: "Bayfront", dba: "Bayfront Realty", legal_name: null, license_number: null, license_state: null, brand_overrides: null })
+        for (const u of db.tables.users as Row[]) { if (u.id === U.ag2) u.location_id = LA_NEW; if (u.id === U.ag1) u.location_id = null }
+        for (const a of db.tables.agents as Row[]) if (a.id === AG2) a.users = { ...(a.users ?? {}), location_id: LA_NEW }
+        return db
+      }
+      const offices = (ids: string[]) => ({ kind: "offices", locationIds: ids, teamIds: [], basis: [] })
+      const emails = (r: any) => (r?.ok ? r.subs.map((x: any) => x.email).join() : `refused:${r?.reason}`)
+      const stale = await narrow(use(movedDb()), BA, subs, offices([LA1]))
+      const fresh = await narrow(use(movedDb()), BA, subs, offices([LA_NEW]))
+      check("AUD NEGATIVE — OFFICE LOCATIONS: the old office's edition no longer reaches an agent moved to a new office (users.location_id; the agents row still names the old one), and an agent with no office pin still counts by the agents row — it mailed the moved agent's readers",
+        emails(stale) === "a@example.test", { stale: emails(stale) })
+      check("AUD POSITIVE — OFFICE LOCATIONS: the new office's edition reaches the moved agent's readers — it reached nobody",
+        emails(fresh) === "b@example.test", { fresh: emails(fresh) })
+      const refusedPins = await narrow(use(movedDb(), { refuse: (t, m) => t === "users" && m === "select" }), BA, subs, offices([LA1]))
+      Z.refuse = null
+      check("AUD NEGATIVE — an unreadable office pin FAILS CLOSED: the office edition is refused with its reason, never narrowed by the agents row alone",
+        refusedPins?.ok === false && /agent_offices_unreadable/.test(String(refusedPins?.reason)), { refusedPins })
+      const frameFor = fn(ASM, "resolveNewsletterSendFrame")
+      if (frameFor) {
+        const fr = (await quiet(() => frameFor(use(movedDb()), { brokerage_id: BA, agent_id: AG2, created_by: U.ag2 }))).r as any
+        check("AUD NEGATIVE — OFFICE LOCATIONS: the moved agent's own issue is framed in the NEW office's brand — it pinned the agents row's old office",
+          fr?.ok === true && fr.frame?.officeName === "Bayfront Realty", { ok: fr?.ok, officeName: fr?.frame?.officeName, reason: fr?.reason })
+      } else check("AUD CONTROL — resolveNewsletterSendFrame loads", false, absent("resolveNewsletterSendFrame"))
     } else check("AUD CONTROL — narrowToEditionScope loads", false, absent("narrowToEditionScope"))
   }
 

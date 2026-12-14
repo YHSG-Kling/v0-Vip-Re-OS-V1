@@ -168,7 +168,7 @@ async function proposeLeadIntroPostcard(
  * OWN agent. The plan's scope names that agent's USER id, and agents.id and users.id are disjoint (CLAUDE.md §3), so it crosses
  * via agents.user_id INSIDE this tenant. An agent of another tenant, or none, opens nothing and says so. A refused read leaves
  * the signal open (null) so it is retried, and never reads as "no agent". A pending task already open for the same buyer, step
- * and title is not opened twice.
+ * and title is not opened twice; the lookup carries the buyer, so another buyer's same-titled task never consumes this one's.
  */
 async function openTourOfferTask(signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }, stage: "deal_desk" | "offer_prep"): Promise<string | null> {
   const scope = (signal.payload?.scope ?? null) as { agentUserId?: unknown } | null
@@ -186,7 +186,7 @@ async function openTourOfferTask(signal: ManagerSignal, ctx: { brokerageId: stri
   const title = (stage === "offer_prep" ? `Offer prep from the tour: ${where}` : `Talk offer — the buyer loved ${where}`).slice(0, 200)
   const { data: open, error: openErr } = await ctx.supabase.from("tasks").select("id")
     .eq("brokerage_id", ctx.brokerageId).eq("assigned_to_agent_id", agentId).eq("source", "tour_recap_handoff")
-    .eq("status", "pending").eq("title", title).limit(1)
+    .eq("status", "pending").eq("title", title).filter("contact_id", signal.contactId ? "eq" : "is", signal.contactId ?? null).limit(1)
   if (openErr) return null
   if (Array.isArray(open) && open.length > 0) return `the ${step} task for this buyer is already open — not opened twice`
   const { error } = await ctx.supabase.from("tasks").insert({
