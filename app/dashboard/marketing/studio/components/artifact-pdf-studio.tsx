@@ -4,8 +4,9 @@
 // Content and Channel Command Center and the calculator studio. One path for both products:
 //   · BOOK — a book written by the book pipeline (book_projects); approve each chapter's text, then create the printed edition
 //     (page size, purpose, audience, tracked QR) from the APPROVED chapter versions;
-//   · PRESENTATION — a stored listing / CMA presentation as a slide PDF (private to the seller and the agent), or an educational /
-//     buyer-consultation deck from the agent's own outline.
+//   · PRESENTATION — a stored listing / CMA presentation as a slide PDF, in the copy chosen: the agent's private meeting copy (the
+//     seller's figures; never sent) or the seller copy (none of them; sendable) — or an educational / buyer-consultation deck from
+//     the agent's own outline.
 // Every file lands on the shelf with the state its evidence supports (rendered & verified → approved → delivered), its page count,
 // size and checksum; preview opens every page through the signed document door; approval binds to the checksum you previewed.
 // It acts only through app/actions/artifact-pdf-actions.ts (session-gated doors); nothing here decides who may do what.
@@ -30,6 +31,11 @@ type Kind = "book" | "listing_deck" | "education_deck"
 const BOOK_SIZES = [["letter", "US Letter 8.5×11"], ["a4", "A4"], ["trade_6x9", "Trade paperback 6×9"], ["half_letter", "Half-letter booklet"]] as const
 const DECK_SIZES = [["slide_16x9", "Widescreen 16:9"], ["letter_landscape", "Letter landscape"], ["a4_landscape", "A4 landscape"]] as const
 const BOOK_PURPOSES = [["guide", "Guide"], ["local_market_booklet", "Local-market booklet"], ["full_book", "Full book"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["recruiting_kit", "Recruiting kit"], ["consultation_handout", "Consultation handout"]] as const
+const DECK_COPIES = [
+  ["agent_meeting", "My meeting copy (private — net sheet and value range)", "Shown in the listing meeting. Never sent."],
+  ["seller_distribution", "Seller copy (can be sent)", "None of the seller's figures. Sent once you approve it."],
+] as const
+type DeckCopy = (typeof DECK_COPIES)[number][0]
 const DECK_PURPOSES = [["buyer_consultation", "Buyer consultation"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["local_market", "Local market"], ["recruiting", "Recruiting"]] as const
 type Variants = Extract<Awaited<ReturnType<typeof getArtifactChannelVariantsAction>>, { success: true }>["variants"]
 const CHANNEL_LABEL: Record<string, string> = { email: "Email", sms: "Text message", portal: "Their portal", direct_mail: "Mail" }
@@ -42,6 +48,7 @@ export default function ArtifactPdfStudio() {
   const [presentationId, setPresentationId] = useState("")
   const [bookSize, setBookSize] = useState("trade_6x9")
   const [deckSize, setDeckSize] = useState("slide_16x9")
+  const [deckAudience, setDeckAudience] = useState<DeckCopy>("agent_meeting")
   const [purpose, setPurpose] = useState("guide")
   const [deckPurpose, setDeckPurpose] = useState("buyer_consultation")
   const [audience, setAudience] = useState("")
@@ -160,11 +167,26 @@ export default function ArtifactPdfStudio() {
           <label className="space-y-1 text-sm">Slide size
             <select className={input} value={deckSize} onChange={(e) => setDeckSize(e.target.value)}>{DECK_SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
           </label>
-          <p className="text-xs text-muted-foreground md:col-span-2">The deck prints the presentation's recorded CMA and net sheet exactly; if the stored slides and the record disagree, nothing is printed. It is private to the seller and the agent — it can never become a public lead magnet.</p>
+          {/* Wave 159 round Z (lane ZRA, C1b): WHICH COPY. The meeting copy (the default — what Create has always made) prints the
+              seller's figures and is never sent; the seller copy is the same deck with none of them, and is the one that goes out. */}
+          <fieldset className="space-y-2 md:col-span-2">
+            <legend className="text-sm">Which copy</legend>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Which copy of the presentation">
+              {DECK_COPIES.map(([v, label, note]) => (
+                <label key={v} className={`flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm transition-colors ${deckAudience === v ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}>
+                  <input type="radio" name="deck-audience" className="mt-1 accent-primary" value={v} checked={deckAudience === v} onChange={() => setDeckAudience(v)} />
+                  <span><span className="font-medium">{label}</span><span className="block text-xs text-muted-foreground">{note}</span></span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <p className="text-xs text-muted-foreground md:col-span-2">{deckAudience === "seller_distribution"
+            ? "The seller copy prints the full presentation with none of the seller's figures: the value range and the net sheet are explained, not priced, and any slide that writes a figure is left out. If it cannot be checked for those figures, it is not printed. Once approved it can go out by email, text, the seller's portal or mail."
+            : "The meeting copy prints the presentation's recorded CMA and net sheet exactly; if the stored slides and the record disagree, nothing is printed. It is shown in the meeting and never sent — it can never become a public lead magnet."}</p>
           <div>
             <button className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={busy || !presentationId}
-              onClick={() => run(() => createListingPresentationPdfAction({ presentationId, pageSize: deckSize }), "Presentation rendered and verified — preview it below, then approve.")}>
-              {busy ? "Working…" : "Create presentation PDF"}
+              onClick={() => run(() => createListingPresentationPdfAction({ presentationId, pageSize: deckSize, audience: deckAudience }), deckAudience === "seller_distribution" ? "Seller copy rendered and verified — preview it below, approve it, then send it from the shelf." : "Meeting copy rendered and verified — preview it below, then approve. It stays private to the meeting.")}>
+              {busy ? "Working…" : deckAudience === "seller_distribution" ? "Create seller copy PDF" : "Create meeting copy PDF"}
             </button>
           </div>
         </div>
@@ -212,7 +234,7 @@ export default function ArtifactPdfStudio() {
                 </span>
               </div>
               <p className="text-xs text-muted-foreground">
-                {a.kind === "book_edition" ? "Book" : a.kind === "presentation_deck" ? "Presentation" : "Meeting kit"} ·{a.pageCount} pages · {(a.byteSize / 1024).toFixed(0)} KB · {a.pageSize.replace(/_/g, " ")} · {a.printReady ? "print-ready (fonts embedded)" : "screen edition (fonts not embedded)"} · {a.privacyClass === "private_client" ? "private to the client" : "public marketing"} · checksum {a.sha256.slice(0, 12)}
+                {a.kind === "book_edition" ? "Book" : a.kind === "presentation_deck" ? (a.privateMeetingCopy ? "Presentation — your meeting copy" : a.audience === "seller_distribution" ? "Presentation — seller copy" : "Presentation") : "Meeting kit"} ·{a.pageCount} pages · {(a.byteSize / 1024).toFixed(0)} KB · {a.pageSize.replace(/_/g, " ")} · {a.printReady ? "print-ready (fonts embedded)" : "screen edition (fonts not embedded)"} · {a.privacyClass === "private_client" ? "private to the client" : "public marketing"} · checksum {a.sha256.slice(0, 12)}
                 {a.deliveries ? ` · ${a.deliveries} delivery receipt(s)` : ""}{a.qr ? ` · tracked QR /${a.qr.slug}` : ""}
               </p>
               {a.rightsRefused.length > 0 && <p className="text-xs text-amber-800">Left out: {a.rightsRefused.join("; ")}</p>}

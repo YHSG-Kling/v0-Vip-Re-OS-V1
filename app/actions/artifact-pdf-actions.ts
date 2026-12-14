@@ -141,13 +141,23 @@ export async function createBookEditionAction(input: { bookId: string; pageSize:
   return r.ok ? { success: true, documentId: r.documentId, state: r.state, reused: r.reused } : { success: false, error: r.error, state: r.state }
 }
 
-/** Create → Presentation: the stored listing presentation's deck as a slide PDF (private to the seller and the agent). */
-export async function createListingPresentationPdfAction(input: { presentationId: string; pageSize: string }): Promise<{ success: boolean; error?: string; documentId?: string; state?: string; omitted?: string[] }> {
+/**
+ * Create → Presentation: the stored listing presentation's deck as a slide PDF, in the copy the person chose.
+ *   · "agent_meeting" (the default when none is named — what this door has always made): the agent's private meeting copy, with
+ *     the seller's net sheet and value range. Shown in the meeting, never sent (the channel planner and the document door refuse it).
+ *   · "seller_distribution": the seller copy — the same full deck with none of the seller's figures (screened; a copy that cannot
+ *     be screened is not printed). It can be sent once approved. Wave 159 round Z (lane ZRA, C1b): the same producer the meeting
+ *     kit calls (lib/documents/presentation-deck.ts produceListingPresentationDeck) — no second deck builder.
+ */
+export async function createListingPresentationPdfAction(input: { presentationId: string; pageSize: string; audience?: string | null }): Promise<{ success: boolean; error?: string; documentId?: string; state?: string; omitted?: string[] }> {
   const w = await writer()
   if (!("ok" in w)) return w
   if (!UUID.test(String(input?.presentationId ?? ""))) return { success: false, error: "Choose a presentation first." }
-  const { produceListingPresentationDeck } = await import("@/lib/documents/presentation-deck")
-  const r = await produceListingPresentationDeck({ brokerageId: w.brokerageId, presentationId: input.presentationId, actorUserId: w.userId, actorUserType: w.userType, pageSize: input.pageSize as never }, { client: await service() })
+  const { produceListingPresentationDeck, DECK_AUDIENCES } = await import("@/lib/documents/presentation-deck")
+  const named = input?.audience ?? null
+  const audience = named === null ? "agent_meeting" : (DECK_AUDIENCES as readonly string[]).includes(named) ? (named as (typeof DECK_AUDIENCES)[number]) : null
+  if (!audience) return { success: false, error: "Choose which copy to make: your private meeting copy, or the seller copy that can be sent." }
+  const r = await produceListingPresentationDeck({ brokerageId: w.brokerageId, presentationId: input.presentationId, actorUserId: w.userId, actorUserType: w.userType, pageSize: input.pageSize as never, audience }, { client: await service() })
   return r.ok ? { success: true, documentId: r.documentId, state: r.state, omitted: r.omitted } : { success: false, error: r.error, state: r.state }
 }
 
