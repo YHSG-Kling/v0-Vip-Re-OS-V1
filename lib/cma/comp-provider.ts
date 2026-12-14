@@ -580,7 +580,7 @@ export async function sourceCompsForCma(req: CompSourceRequest): Promise<Sourced
   // closed-row rule as §2/§3. Still a real provider record, never an AI guess (AI_GAP_FILL_SLOTS
   // still refuses the sold side).
   let supplementSoldContribution = 0
-  if (closedComps.length < REQUIRED_SOLD_COMPS && rentcastEligibility.eligible) {
+  if (rentcastEligibility.eligible) {
     try {
       // SAME-DAY CACHE, CHECKED FIRST (wave 70 owner ruling: "…need to best output for property
       // appraisal adjusted comps without high costs") — a re-run CMA never pays twice.

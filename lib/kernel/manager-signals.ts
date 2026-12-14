@@ -163,6 +163,42 @@ async function proposeLeadIntroPostcard(
   return `staged the brand-voiced persona postcard (gated pending approval)`
 }
 
+/**
+ * The Deal Coordinator's half of the tour recap's hand-off (wave 159 round Z, RA10). It opens ONE pending task for the buyer's
+ * OWN agent. The plan's scope names that agent's USER id, and agents.id and users.id are disjoint (CLAUDE.md §3), so it crosses
+ * via agents.user_id INSIDE this tenant. An agent of another tenant, or none, opens nothing and says so. A refused read leaves
+ * the signal open (null) so it is retried, and never reads as "no agent". A pending task already open for the same buyer, step
+ * and title is not opened twice.
+ */
+async function openTourOfferTask(signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }, stage: "deal_desk" | "offer_prep"): Promise<string | null> {
+  const scope = (signal.payload?.scope ?? null) as { agentUserId?: unknown } | null
+  const agentUserId = typeof scope?.agentUserId === "string" && scope.agentUserId ? scope.agentUserId : null
+  const step = stage === "offer_prep" ? "offer prep" : "deal desk"
+  if (!agentUserId) return `the tour recap's ${step} hand-off names no agent — nothing opened (an unassigned buyer is the lead desk's)`
+  const { data: agentRow, error: agentErr } = await ctx.supabase.from("agents").select("id")
+    .eq("user_id", agentUserId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (agentErr) return null
+  const agentId = (agentRow as { id?: string | null } | null)?.id ?? null
+  if (!agentId) return `the tour recap's ${step} hand-off names a user who is not an agent of this brokerage — nothing opened`
+  const homes = (Array.isArray(signal.payload?.homes) ? (signal.payload.homes as unknown[]) : []).filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+  const why = (Array.isArray(signal.payload?.why) ? (signal.payload.why as unknown[]) : []).filter((w): w is string => typeof w === "string")
+  const where = homes.length ? homes.slice(0, 2).join("; ") + (homes.length > 2 ? ` and ${homes.length - 2} more` : "") : "the home they loved"
+  const title = (stage === "offer_prep" ? `Offer prep from the tour: ${where}` : `Talk offer — the buyer loved ${where}`).slice(0, 200)
+  const { data: open, error: openErr } = await ctx.supabase.from("tasks").select("id")
+    .eq("brokerage_id", ctx.brokerageId).eq("assigned_to_agent_id", agentId).eq("source", "tour_recap_handoff")
+    .eq("status", "pending").eq("title", title).limit(1)
+  if (openErr) return null
+  if (Array.isArray(open) && open.length > 0) return `the ${step} task for this buyer is already open — not opened twice`
+  const { error } = await ctx.supabase.from("tasks").insert({
+    brokerage_id: ctx.brokerageId, contact_id: signal.contactId, assigned_to_agent_id: agentId,
+    title,
+    description: [stage === "offer_prep" ? "The buyer's own lender is ready to bring into offer prep." : "Ask the buyer whether they want to write an offer.", ...why].join(" ").slice(0, 2000),
+    due_date: new Date(Date.now() + (stage === "offer_prep" ? 1 : 2) * 86_400_000).toISOString().slice(0, 10),
+    assignee_type: "agent", source: "tour_recap_handoff", status: "pending",
+  })
+  return error ? null : `opened a ${step} task for the buyer's agent`
+}
+
 /** A signal handler: acts on one signal, returns the action taken (or null to leave open). */
 export type SignalHandler = (signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }) => Promise<string | null>
 
@@ -3122,6 +3158,12 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     })
     return error ? null : "opened a gated closing-prep task for the buyer's agent"
   },
+
+  // Shopping Agent → Deal Coordinator (wave 159 round Z, RA10 — the tour recap, lib/kernel/tour-optimizer.ts planBuyerNextStep):
+  // a buyer LOVED a home on tour. buyer_deal_desk_handoff = talk offer; buyer_offer_prep_handoff = offer prep with the lender
+  // the buyer already works with. Before this consumer existed both were routed here and silently skipped (no handler).
+  "deal_coordinator:buyer_deal_desk_handoff": (signal, ctx) => openTourOfferTask(signal, ctx, "deal_desk"),
+  "deal_coordinator:buyer_offer_prep_handoff": (signal, ctx) => openTourOfferTask(signal, ctx, "offer_prep"),
 
   // Finance Manager → Deal Coordinator (wave 51: from===to is an invalid route —
   // manager-signals.ts:58 validSignalRoute — so the pre-wave-51 finance_manager ->

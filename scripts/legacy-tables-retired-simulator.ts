@@ -33,6 +33,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 import { LIVE_TABLES } from "./live-tables"
+import { stripSqlComments } from "./strip-sql-comments"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 import { runtimeFiles, runtimeRoots } from "./runtime-roots"
 
@@ -72,15 +73,26 @@ function droppedTables(): string[] {
       if (!f.endsWith(".sql")) continue
       let src = ""
       try { src = readFileSync(join(dir, f), "utf8") } catch { continue }
-      for (const m of src.matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_."]+)/gi)) {
-        const raw = m[1].replace(/"/g, "").trim()
-        const bare = raw.includes(".") ? raw.split(".").pop()! : raw   // strip `public.`
-        // `DROP TABLE IF\n  EXISTS x` and friends can leave a keyword in the capture.
-        if (bare && !SQL_KEYWORDS.has(bare.toUpperCase())) found.add(bare)
-      }
+      for (const t of dropsIn(src)) found.add(t)
     }
   }
   return [...found].sort()
+}
+
+/** The tables one SQL file DROPs — read from its STATEMENTS, never its comments (CLAUDE.md §2, the SQL scanner
+ *  scripts/strip-sql-comments.ts). A packet that CREATES a table writes its rollback as a comment
+ *  (`--   DROP TABLE IF EXISTS public.on_camera_releases;`); read raw, that note made an unapplied packet's NEW table look
+ *  retired, and this guard then accused the code waiting on the packet of querying a dropped table (wave 159 round Z, m1470).
+ *  Measured when this changed: 71 tables read raw, 70 read from statements — the one difference was on_camera_releases. */
+function dropsIn(sql: string): string[] {
+  const out: string[] = []
+  for (const m of stripSqlComments(sql).matchAll(/\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_."]+)/gi)) {
+    const raw = m[1].replace(/"/g, "").trim()
+    const bare = raw.includes(".") ? raw.split(".").pop()! : raw   // strip `public.`
+    // `DROP TABLE IF\n  EXISTS x` and friends can leave a keyword in the capture.
+    if (bare && !SQL_KEYWORDS.has(bare.toUpperCase())) out.push(bare)
+  }
+  return out
 }
 
 // THE ORACLE IS THE DATABASE, NOT THE SNAPSHOT. This filter read SCHEMA_SNAPSHOT for most of its
@@ -90,6 +102,11 @@ function droppedTables(): string[] {
 // failed on a row that is correct. scripts/live-tables.ts is the whole live relation list, from the
 // same read as the snapshot, so absence from it now means what this guard always assumed it meant.
 const live = new Set(LIVE_TABLES)
+// CONTROLS for the reader above: a rollback NOTE is not a retirement, an executed statement (also inside a DO body) still is.
+check("a DROP TABLE written in an SQL comment (a packet's rollback note) is NOT read as a retirement",
+  dropsIn("CREATE TABLE public.kept (id uuid);\n-- ROLLBACK:\n--   DROP TABLE IF EXISTS public.kept;\n/* DROP TABLE kept2; */").length === 0)
+check("POSITIVE CONTROL — an executed DROP TABLE (bare, IF EXISTS, schema-qualified, inside a DO block) IS read",
+  dropsIn("DROP TABLE gone_a;\nDROP TABLE IF EXISTS public.gone_b CASCADE; -- it's gone\ndo $$ begin DROP TABLE gone_c; end $$;").join(",") === "gone_a,gone_b,gone_c")
 const allDropped = droppedTables()
 const RETIRED = allDropped.filter((t) => !live.has(t))
 const ROOTS = runtimeRoots()

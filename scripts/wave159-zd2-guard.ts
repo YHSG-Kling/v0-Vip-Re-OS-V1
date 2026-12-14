@@ -582,6 +582,36 @@ async function main() {
     const Rf = await runRecap({ refuse: { contacts: "permission denied" } })
     check("RA10 NEGATIVE · an unreadable buyer FAILS CLOSED: no plan, no hand-off — 'nobody checked' is never 'checked and fine' (the same door hands off when it can read)", A.sigs.length === 1 && Rf.sigs.length === 0 && (!Rf.plan || Rf.plan.unavailable), Rf.plan)
     check("RA10 · timeline in buckets and no dollar figure anywhere in the plans or hand-offs", !!A.plan?.stage && ![A, Bt, Cn, Un, Dd].some((x) => /\$\s*\d|\b(30|60|90)[- ]day/i.test(JSON.stringify([x.plan, x.sigs.map((g: any) => g.payload)]))))
+    // The Deal Coordinator's half of the hand-off (manager-signals openTourOfferTask). Before it existed both hand-offs were
+    // routed to a manager with no handler and silently skipped (test:signal-integrity found them uncatalogued).
+    let ms: any = null
+    try { ms = await quiet(() => load("lib/kernel/manager-signals.ts")) } catch (e) { check("RA10 · the manager signals module loads", false, String(e)) }
+    const hOffer = ms?.SIGNAL_HANDLERS?.["deal_coordinator:buyer_offer_prep_handoff"], hDesk = ms?.SIGNAL_HANDLERS?.["deal_coordinator:buyer_deal_desk_handoff"]
+    check("RA10 · the Deal Coordinator CONSUMES both tour hand-offs (absent at base: no handler, the signal was skipped)", typeof hOffer === "function" && typeof hDesk === "function")
+    if (typeof hOffer === "function" && typeof hDesk === "function" && A.sigs[0] && Dd.sigs[0]) {
+      const asSignal = (r: any) => ({ id: r.id, fromManager: r.from_manager, toManager: r.to_manager, signalType: r.signal_type, message: r.message, entityType: r.entity_type ?? null, entityId: r.entity_id ?? null, contactId: r.contact_id ?? null, payload: r.payload ?? {}, status: "open", createdAt: r.created_at ?? NOW.toISOString() })
+      const desk = (agents: Row[], refuse: Record<string, string> = {}) => memSupabase({ agents, tasks: [] }, { uuidIds: true, stampCreatedAt: true, refuse })
+      const ours = [{ id: AG, brokerage_id: B1, user_id: AU, location_id: L1, is_active: true }]
+      const m1 = desk(ours)
+      const r1 = await quiet(() => hOffer(asSignal(A.sigs[0]), { brokerageId: B1, supabase: m1 }))
+      const t1 = (m1.tables.tasks ?? []) as any[]
+      check("RA10 POSITIVE · offer prep opens ONE task for the buyer's OWN agent — agents.id crossed from the plan's user id inside the tenant, the buyer and the loved home on it",
+        typeof r1 === "string" && /opened/.test(r1) && t1.length === 1 && t1[0].assigned_to_agent_id === AG && t1[0].assigned_to_agent_id !== AU && t1[0].contact_id === C && t1[0].brokerage_id === B1 && /14 Sound View Drive/.test(t1[0].title) && t1[0].status === "pending", { r1, t1 })
+      const r1b = await quiet(() => hOffer(asSignal(A.sigs[0]), { brokerageId: B1, supabase: m1 }))
+      check("RA10 NEGATIVE · the same hand-off consumed twice opens no second task", (m1.tables.tasks ?? []).length === 1 && /already open/.test(String(r1b)), { r1b, n: (m1.tables.tasks ?? []).length })
+      const m2 = desk([{ ...ours[0], brokerage_id: B2 }])
+      const r2 = await quiet(() => hOffer(asSignal(A.sigs[0]), { brokerageId: B1, supabase: m2 }))
+      check("RA10 NEGATIVE · TENANT-PINNED: the named user is an agent of ANOTHER brokerage → nothing opens, and it is said", (m2.tables.tasks ?? []).length === 0 && /not an agent of this brokerage/.test(String(r2)), r2)
+      const m3 = desk(ours, { agents: "permission denied" })
+      const r3 = await quiet(() => hOffer(asSignal(A.sigs[0]), { brokerageId: B1, supabase: m3 }))
+      check("RA10 NEGATIVE · an unreadable agent roster FAILS CLOSED: nothing opens and the signal stays open to retry (null), never read as 'no agent'", r3 === null && (m3.tables.tasks ?? []).length === 0, r3)
+      const m4 = desk(ours)
+      const r4 = await quiet(() => hDesk(asSignal(Dd.sigs[0]), { brokerageId: B1, supabase: m4 }))
+      const t4 = (m4.tables.tasks ?? []) as any[]
+      check("RA10 POSITIVE · the deal-desk hand-off opens its own 'talk offer' task for the buyer's agent", typeof r4 === "string" && t4.length === 1 && t4[0].assigned_to_agent_id === AG && /Talk offer/.test(t4[0].title), { r4, t4 })
+      const r5 = await quiet(() => hDesk({ ...asSignal(Dd.sigs[0]), payload: { ...(Dd.sigs[0].payload ?? {}), scope: { agentUserId: null } } }, { brokerageId: B1, supabase: desk(ours) }))
+      check("RA10 NEGATIVE · a hand-off that names no agent opens nothing (an unassigned buyer is the lead desk's)", /names no agent/.test(String(r5)), r5)
+    }
   } else check("RA10 · the tour optimizer exports pushTourRecap", false)
 
   // ═══ Z17 (non-video) ═════════════════════════════════════════════════════════════════
