@@ -77,7 +77,7 @@ readback → next event or terminal outcome → recovery`. Where each fact lives
 Found and fixed: `same_contact` had TWO deciders at the starting commit (the AI ISA over touches, and a delegation's assignee when two
 managers raced on a delegation ABOUT a contact). A delegation race is not a touch; it is now `entity_version`.
 
-## The owner-held rows (61 — one per census owner-held row; recommendations: observation-only 25 · human/platform authority 14 · existing manager 11 · deterministic rule owner 10 · retire onto survivor 1 · wire-to-product 0)
+## The owner-held rows (63 — one per census owner-held row; recommendations: observation-only 25 · human/platform authority 14 · existing manager 13 · deterministic rule owner 10 · retire onto survivor 1 · wire-to-product 0)
 
 | row | recommendation | evidence | owner question |
 |---|---|---|---|
@@ -142,6 +142,8 @@ managers raced on a delegation ABOUT a contact). A delegation race is not a touc
 | `server_action:app/actions/superadmin/stripe-webhook-events.ts#registerStripeWebhookEventsAction` | **human/platform authority** | app/actions/superadmin/stripe-webhook-events.ts:58 — a platform-role gate on its own path; recorded in the staff audit log | Should this platform-staff act stay a human platform act recorded in the staff audit log, with no AI manager performing it? |
 | `server_action:app/actions/twin-scenario.ts#simulateTwinScenario` | **human/platform authority** | app/actions/twin-scenario.ts:69 — writes only its own evidence row; reads the twin through readBrokerageTwin | Is a write pinned to the signed-in seat's own rows a human act that needs no manager owner (the session is the authority)? |
 | `server_action:app/actions/workflows.ts#logUserActivity` | **human/platform authority** | app/actions/workflows.ts:940 — the seat's own session-start row | Is a write pinned to the signed-in seat's own rows a human act that needs no manager owner (the session is the authority)? |
+| `server_action:app/dashboard/marketing/video-staging/actions.ts#recordOnCameraReleaseAction` | **existing manager** | app/dashboard/marketing/video-staging/actions.ts:150 — held for schema (wave 159 round Z): public.on_camera_releases is created only by packet m1470 (supabase/migrations/m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql:137, written, not applied); the registry makes asset_manager accountable for the video and compliance_officer co-owner of the release (lib/kernel/manager-registry.ts:2324) | Will the owner apply m1470 so a release can be recorded, and is recording a person's on-camera release the Asset Manager's act, with the Compliance Officer co-owning the release? |
+| `server_action:app/dashboard/marketing/video-staging/actions.ts#withdrawOnCameraReleaseAction` | **existing manager** | app/dashboard/marketing/video-staging/actions.ts:195 — held for schema (wave 159 round Z): the same m1470 table (supabase/migrations/m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql:137, written, not applied); the census finds no addressed manager because the action writes only the ledger and on_camera_releases, while the registry already names asset_manager accountable for the released video (lib/kernel/manager-registry.ts:2324) | Once m1470 is applied, is withdrawing a release the Asset Manager's act on the video it covers, the same steward that recorded it? |
 
 ### Left the owner-held set in wave 157 (lane 157Q — each question answered in code; removed from `OWNER_HELD` in scripts/os-coverage-ledger.ts)
 
