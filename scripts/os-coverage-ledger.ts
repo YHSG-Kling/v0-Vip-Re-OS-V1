@@ -69,7 +69,7 @@ import { registerHooks } from "node:module"
 import { blankComments, blankStrings, stringLiterals, stripComments } from "./strip-comments"
 import { EVENT_OWNER_HELD, conditionalAuditVerified } from "./event-claims-ledger"
 import { INFERABLE_UNIQUE_SETS } from "./unique-indexes"
-import { runtimeFiles } from "./runtime-roots"
+import { runtimeFiles, rootRuntimeFiles, isRootDeclarationFile, isRootConfigFile } from "./runtime-roots"
 import { SESSION_TOKENS, hasUseServerDirective } from "./session-tokens"
 import { LIVE_TABLES } from "./live-tables"
 import { memSupabase } from "./in-memory-supabase"
@@ -3089,6 +3089,21 @@ async function main(): Promise<void> {
     check("…and the same write to a stewarded, read table behind a gate and a ledger is `working`", good.state === "working", JSON.stringify(good.missing))
   }
   check("stateOf: no trigger → missing · gaps → partial · none → working",stateOf(["trigger"]) === "missing" && stateOf(["worker", "owner"]) === "missing" && stateOf(["evidence"]) === "partial" && stateOf([]) === "working")
+  // The runtime-file denominator is printed in the checked-in document, so it must be the same number in any checkout of
+  // the same commit. 2026-12-14: a local `next dev` had written the git-ignored `next-env.d.ts` at the root, the document
+  // was rendered with 5,545 runtime files, and CI's clean checkout rendered 5,544 and failed this guard as stale.
+  check("runtime corpus: a root declaration file (next-env.d.ts, written by `next dev`, git-ignored) is not runtime — NEGATIVE: proxy.ts and types.ts are, next.config.ts stays configuration",
+    isRootDeclarationFile("next-env.d.ts") && isRootDeclarationFile("global.d.mts") && !isRootDeclarationFile("proxy.ts") && !isRootDeclarationFile("types.ts") && !isRootDeclarationFile("next-env.tsx")
+      && isRootConfigFile("next.config.ts") && !isRootConfigFile("proxy.ts"))
+  {
+    const rootFx = mkdtempSync(join(tmpdir(), "os-coverage-root-"))
+    try {
+      for (const f of ["next-env.d.ts", "proxy.ts", "next.config.ts", "instrumentation.ts"]) writeFileSync(join(rootFx, f), "export {}\n")
+      const got = rootRuntimeFiles(rootFx).map((p) => p.slice(rootFx.length + 1))
+      check("POSITIVE CONTROL: in a planted root, rootRuntimeFiles keeps proxy.ts and instrumentation.ts and drops next-env.d.ts and next.config.ts",
+        JSON.stringify(got) === JSON.stringify(["instrumentation.ts", "proxy.ts"]), JSON.stringify(got))
+    } finally { rmSync(rootFx, { recursive: true, force: true }) }
+  }
   for (const k of ["cron", "kernel_event", "orchestrator_event", "manager_signal", "capability", "assistant_tool", "provider_egress", "webhook", "http", "server_action"]) {
     check(`population ${k} is non-empty (${c.denominators[k] ?? 0} rows)`, (c.denominators[k] ?? 0) > 0)
   }
