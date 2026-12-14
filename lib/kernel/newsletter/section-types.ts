@@ -419,6 +419,8 @@ export function newsletterHoldInWords(reason: string | null | undefined): string
       if (tail.startsWith("creator_not_tenant_staff")) return "A brokerage edition must be created by a broker or a brokerage admin, and this one was not, so it was not sent."
       if (tail.startsWith("no_creator")) return "This brokerage edition has no recorded creator, so nobody can sign it. Create it again from a broker's account."
       if (tail.startsWith("no_office_scope")) return "The person who created this brokerage edition is not assigned to an office, so it has no audience. Assign them an office, then schedule it again."
+      if (tail.startsWith("compliance_creator_unowned")) return "This brokerage edition was written from a compliance account, so it is held and is not sent by anyone or on a schedule. A compliance officer reviews newsletters; a brokerage edition goes out under a broker's or the owner's name. Have a broker or the owner create it from their own account to send it."
+      if (tail.startsWith("team_lead_leads_no_team")) return "The team lead who created this brokerage edition does not lead a team right now, so it has no audience and nothing was mailed. Anchor them to their team, or create it from a broker's account, then schedule it again."
       return "The audience for this brokerage edition could not be worked out, so nothing was mailed. Schedule it again shortly."
     case "sections_unreadable": return "The issue's content could not be read when it was due to send. Nothing was mailed. Schedule it again shortly."
     case "sections_missing": return "The issue has no content to send. Add sections, then schedule it again."

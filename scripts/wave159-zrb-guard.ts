@@ -70,7 +70,7 @@ process.env.SECRETS_ENCRYPTION_KEY = "zrb-guard-fixture-key-not-a-secret-0123456
 // ── seams ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Rule = (table: string, method: string, args: unknown[], write: boolean) => boolean
 const G = globalThis as any
-G.__ZRB = { mem: null as MemClient | null, seat: null as string | null, session: null as any, sent: [] as any[], compliance: [] as any[], model: 0, net: 0, refuse: null as Rule | null, cap: 0 }
+G.__ZRB = { mem: null as MemClient | null, seat: null as string | null, session: null as any, sent: [] as any[], compliance: [] as any[], model: 0, net: 0, refuse: null as Rule | null, cap: 0, rent: 0, showingCalls: [] as any[] }
 const Z = G.__ZRB
 ;(globalThis as any).fetch = async () => { Z.net++; throw new Error("network disabled in the ZRB proof") }
 const REFUSAL = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
@@ -145,8 +145,10 @@ const BY_URL: Record<string, string> = {
   "lib/kernel/brand-compliance.ts": "export async function checkBrandCompliance(){ return { passed: true, violations: [] } }",
   "lib/identity/ensure-agent-context.ts": "export async function ensureAgentContextInPlace(){}",
   // The rent provider: a fixed provider-sourced median (a fixture), so the cap-rate arithmetic under test is deterministic.
-  "lib/property/rent-estimate.ts": "export async function estimateMonthlyRentFromComps(){ return { kind: 'provider_sourced_rent_comps', provider: 'rentcast', label: 'Median asking rent (fixture)', available: true, monthlyRent: 2000, rangeLow: 1800, rangeHigh: 2200, sampleSize: 5, comps: [], unavailableNote: null, unavailableReason: null, eligibilityReason: null } }",
+  "lib/property/rent-estimate.ts": "export async function estimateMonthlyRentFromComps(){ globalThis.__ZRB.rent++; return { kind: 'provider_sourced_rent_comps', provider: 'rentcast', label: 'Median asking rent (fixture)', available: true, monthlyRent: 2000, rangeLow: 1800, rangeHigh: 2200, sampleSize: 5, comps: [], unavailableNote: null, unavailableReason: null, eligibilityReason: null } }",
 }
+// The canonical showing door the smart-insights wrapper forwards to: counted, never run (it is not this lane's door).
+BY_URL["app/actions/showings.ts"] = `export async function requestShowing(d){ ${S}.showingCalls.push(d); return { success: true, data: { id: "showing-request-fixture" } } }`
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
@@ -307,8 +309,8 @@ async function main() {
       const db3 = oneOffice()
       const nid3 = campaign(db3, { agent_id: null, created_by: U.co })
       const ownCo = await drive(db3, nid3, seatOf["the compliance officer"])
-      check("A2 NEGATIVE — the compliance officer's OWN brokerage edition is not sent from this door either (approved, not pressed), 0 mailed",
-        ownCo.r.success === false && ownCo.sent.length === 0 && /compliance officer approves/.test(String(ownCo.r.error ?? "")), { r: ownCo.r, sent: ownCo.sent.length })
+      check("A2 NEGATIVE — the compliance officer's OWN brokerage edition is not sent from this door either: HELD with the reason in words, 0 mailed",
+        ownCo.r.success === false && ownCo.sent.length === 0 && ownCo.r.held === true && ownCo.r.reason === "brokerage_edition:compliance_creator_unowned" && /written from a compliance account/.test(String(ownCo.r.error ?? "")), { r: ownCo.r, sent: ownCo.sent.length })
     }
     // A reach that cannot be READ refuses (fail closed) and says so.
     {
@@ -602,9 +604,12 @@ async function main() {
     const SI = await load("app/actions/smart-insights.ts")
     const gen = fn(SI, "generateSmartInsights")
     const CI = id("e", 50)
-    const insightDb = (metadata: Row) => memSupabase({ contacts: [{ id: CI, contact_id: id("f", 50), brokerage_id: BA, metadata }], contact_property_insights: [], agent_action_ledger: [] }, { uuidIds: true }) as MemClient
+    // Driven as the contact themselves (the gate's self branch: contacts.contact_user_id) — the door is gated since the ZRB follow-up.
+    const U_SELF = id("b", 50)
+    const insightDb = (metadata: Row) => memSupabase({ contacts: [{ id: CI, contact_id: id("f", 50), brokerage_id: BA, contact_user_id: U_SELF, email: "investor@example.test", metadata }],
+      users: [{ id: U_SELF, brokerage_id: BA, user_type: "contact", platform_role: null }], portal_contact_invites: [], contact_property_insights: [], agent_action_ledger: [] }, { uuidIds: true }) as MemClient
     const prop = { address: "22 Gulf Way", city: "Naples", state: "FL", zip: "34102", price: 300000, sqft: 1500, bedrooms: 3, bathrooms: 2, property_type: "Single Family" }
-    const run = async (metadata: Row, refuse: Rule | null = null) => { use(insightDb(metadata), { refuse }); const r = gen ? (await quiet(() => gen(`prop-${Math.random().toString(36).slice(2, 8)}`, prop, CI))).r as any : null; Z.refuse = null; return r?.investment_insights ?? r }
+    const run = async (metadata: Row, refuse: Rule | null = null) => { use(insightDb(metadata), { refuse, seat: U_SELF }); const r = gen ? (await quiet(() => gen(`prop-${Math.random().toString(36).slice(2, 8)}`, prop, CI))).r as any : null; Z.refuse = null; return r?.investment_insights ?? r }
     // Rent $2,000/mo (fixture provider) on $300,000 at the 45% standing expense ratio → a 4.40% cap rate.
     const stated = await run({ target_cap_rate: 4 })
     check("INSIGHT NEGATIVE — an investor who STATED a 4% target is told this 4.40% cap rate meets it, and the note names the target (it was judged against an assumed 5%)",
@@ -612,7 +617,7 @@ async function main() {
     const unstated = await run({})
     check("INSIGHT NEGATIVE — with NO stated target the verdict is not given (null) and the note ASKS the investor for one (it said 'does not meet' an assumed bar)",
       unstated?.meetsGoals === null && /No target cap rate is stated yet/.test(String(unstated?.goalsNote ?? "")) && /What cap rate does a deal need to clear for you\?/.test(String(unstated?.goalsNote ?? "")), unstated ? { meets: unstated.meetsGoals, note: unstated.goalsNote } : null)
-    const blind = await run({ target_cap_rate: 4 }, (t) => t === "contacts")
+    const blind = await run({ target_cap_rate: 4 }, (t, m, a) => t === "contacts" && m === "select" && String(a[0] ?? "").includes("metadata"))
     check("INSIGHT POSITIVE — an unreadable contact states nothing: no verdict, and the note says the criteria could not be read", blind?.meetsGoals === null && /could not be read just now/.test(String(blind?.goalsNote ?? "")), blind ? { meets: blind.meetsGoals, note: blind.goalsNote } : null)
     const src = codeOnly("app/actions/smart-insights.ts")
     const ASSUMED = /targetCapRate\s*\|\|\s*\d|investmentGoals/
@@ -634,6 +639,184 @@ async function main() {
     check("DOCS CONTROL — that fallback finder still recognises the retired code shape", LITERAL.test('const from = process.env.OUTBOUND_EMAIL_FROM || "noreply@vipre.io"') && LITERAL.test('const d = process.env.NEWSLETTER_FROM_DOMAIN ?? "platform.com"'))
   }
 
+  // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("AUD (follow-up 1) · a brokerage edition reaches by its creator's tier — through send-now AND the scheduled sender")
+  {
+    const due = { status: "scheduled", approval_status: "approved", send_date: ago(DAY) }
+    const brk = (db: MemClient, creator: string, over: Record<string, unknown> = {}) => campaign(db, { agent_id: null, created_by: creator, ...over })
+    const cron = async (db: MemClient) => {
+      use(db)
+      const out = GET ? await quiet(async () => (await GET(new Request(`${ORIGIN}/api/cron/publish-newsletters`) as never)).json()) : { r: undefined, threw: absent("publish-newsletters GET") }
+      return { body: out.r as any, threw: out.threw, sent: [...Z.sent] as any[] }
+    }
+    const to = (sent: any[]) => sent.map((m) => m.to).sort().join(",")
+    const rowOf = (db: MemClient, nid: string) => db.tables.newsletter_campaigns.find((x: Row) => x.id === nid)
+    const T1_READERS = "reader1@example.test,reader2@example.test", ALL = "reader1@example.test,reader2@example.test,reader3@example.test"
+    {
+      const db = oneOffice(); const nid = brk(db, U.tl1)
+      const d = await drive(db, nid, seatOf["the lead of the agent's team"])
+      check("AUD NEGATIVE — SEND NOW: a team lead's own brokerage edition reaches only the teams they lead (team one's two readers, never team two's), signed as the lead — it reached the whole one-office tenant",
+        d.r.success === true && to(d.sent) === T1_READERS && d.sent.every((m) => m.userId === U.tl1), { r: d.r, to: to(d.sent) })
+    }
+    {
+      const db = oneOffice(); const nid = brk(db, U.tl1, due)
+      const c = await cron(db); const row = rowOf(db, nid)
+      check("AUD NEGATIVE — SCHEDULED SENDER: the same edition, due, mails team one's two readers only, signed as the lead, and is marked sent",
+        row?.status === "sent" && to(c.sent) === T1_READERS && c.sent.every((m) => m.userId === U.tl1), { status: row?.status, reason: row?.defer_reason, to: to(c.sent), threw: c.threw })
+    }
+    {
+      const db = oneOffice(); const nid = brk(db, U.tl3, due)
+      const c = await cron(db); const row = rowOf(db, nid)
+      check("AUD NEGATIVE — SCHEDULED SENDER: a team lead who leads no team has no audience: HELD (deferred, the reason written), 0 mailed — it mailed the whole tenant",
+        row?.status === "deferred" && row?.defer_reason === "brokerage_edition:team_lead_leads_no_team" && c.sent.length === 0, { status: row?.status, reason: row?.defer_reason, to: to(c.sent) })
+      const db2 = oneOffice(); const nid2 = brk(db2, U.tl3)
+      const d = await drive(db2, nid2, { userId: U.tl3, agentId: AG_TL3, userType: "team_lead" })
+      check("AUD NEGATIVE — SEND NOW: that lead pressing send on their own edition is refused in words (no team, no audience), 0 mailed",
+        d.r.success === false && d.sent.length === 0 && /does not lead a team right now/.test(String(d.r.error ?? "")) && ENGLISH(String(d.r.error ?? "").replace(/^Not sent\. /, "")), { r: d.r, to: to(d.sent) })
+    }
+    {
+      const db = oneOffice(); const nid = brk(db, U.co, due)
+      const c = await cron(db); const row = rowOf(db, nid)
+      check("AUD NEGATIVE — SCHEDULED SENDER: a brokerage edition the compliance officer created is never mailed on its schedule: HELD (deferred, reason brokerage_edition:compliance_creator_unowned), 0 mailed — it mailed the whole tenant",
+        row?.status === "deferred" && row?.defer_reason === "brokerage_edition:compliance_creator_unowned" && c.sent.length === 0, { status: row?.status, reason: row?.defer_reason, to: to(c.sent) })
+      const again = await cron(db)
+      check("AUD CONTROL — …and a later scheduled run leaves it held (never dropped, never mailed)", rowOf(db, nid)?.status === "deferred" && again.sent.length === 0, { status: rowOf(db, nid)?.status, to: to(again.sent) })
+    }
+    {
+      const db = oneOffice(); const nid = brk(db, U.co)
+      const d = await drive(db, nid, seatOf["the broker owner"])
+      check("AUD NEGATIVE — SEND NOW: not even the broker owner sends a compliance-created brokerage edition: HELD (held: true, deferred, back to review, the reason) and said in words, 0 mailed",
+        d.r.success === false && d.r.held === true && d.r.reason === "brokerage_edition:compliance_creator_unowned" && d.camp?.status === "deferred" && d.camp?.approval_status === "pending_review" && d.sent.length === 0 && /written from a compliance account/.test(String(d.r.error ?? "")),
+        { r: d.r, status: d.camp?.status, approval: d.camp?.approval_status, to: to(d.sent) })
+    }
+    {
+      const db = oneOffice(); const nid = brk(db, U.brk, due)
+      const c = await cron(db); const row = rowOf(db, nid)
+      check("AUD POSITIVE — SCHEDULED SENDER: an owner-of-record seat's edition keeps its record scope (one office: the tenant) — every reader once, signed as the broker",
+        row?.status === "sent" && to(c.sent) === ALL && c.sent.every((m) => m.userId === U.brk), { status: row?.status, reason: row?.defer_reason, to: to(c.sent) })
+    }
+    {
+      // Two active offices: agent 2, team two and their contact move to the second office; the office broker manages the first.
+      const db = oneOffice()
+      const LA2 = id("2", 2)
+      db.tables.locations.push({ id: LA2, brokerage_id: BA, status: "active", managing_broker_user_id: null, name: "Bayfront", dba: null, legal_name: null, license_number: null, license_state: null, brand_overrides: null })
+      for (const t of db.tables.teams as Row[]) if (t.id === T2) t.location_id = LA2
+      for (const a of db.tables.agents as Row[]) if (a.id === AG2) { a.location_id = LA2; a.users = { ...(a.users ?? {}), location_id: LA2 } }
+      for (const u of db.tables.users as Row[]) if (u.id === U.ag2 || u.id === U.tl2) u.location_id = LA2
+      for (const c of db.tables.contacts as Row[]) if (c.id === C3) c.location_id = LA2
+      const nid = brk(db, U.brk, due)
+      const c = await cron(db); const row = rowOf(db, nid)
+      check("AUD POSITIVE — SCHEDULED SENDER: with two offices the office broker's edition keeps its OFFICE scope — the first office's two readers, not the second office's",
+        row?.status === "sent" && to(c.sent) === T1_READERS, { status: row?.status, reason: row?.defer_reason, to: to(c.sent), threw: c.threw })
+    }
+    const narrow = fn(ASM, "narrowToEditionScope")
+    if (narrow) {
+      const subs = [{ email: "a@example.test", agent_id: AG1 }, { email: "b@example.test", agent_id: AG2 }, { email: "c@example.test", agent_id: null }]
+      const none = await narrow(use(oneOffice()), BA, subs, { kind: "led_teams", locationIds: [], teamIds: [], basis: [], agentIds: [] })
+      const one = await narrow(use(oneOffice()), BA, subs, { kind: "led_teams", locationIds: [], teamIds: [T1], basis: [], agentIds: [AG1] })
+      check("AUD CONTROL — a led-teams scope keeps exactly the roster's agents' readers; an empty roster keeps nobody (never 'no filter')",
+        none?.ok === true && none.subs.length === 0 && one?.ok === true && one.subs.map((x: any) => x.email).join() === "a@example.test", { none, one })
+    } else check("AUD CONTROL — narrowToEditionScope loads", false, absent("narrowToEditionScope"))
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("IDOR (follow-up 2) · app/actions/smart-insights.ts — every contact-taking door asks the contact gate first")
+  {
+    const SI = await load("app/actions/smart-insights.ts")
+    const CX = id("e", 70), U_BUYER = id("b", 70), U_TC = id("a", 70), SH = id("8", 70), SP = id("8", 71), PROP = "prop-zrb-idor"
+    const world = (): MemClient => {
+      const db = oneOffice()
+      db.tables.users.push({ id: U_BUYER, brokerage_id: BA, user_type: "contact", platform_role: null, location_id: null, team_id: null, team_role: null, first_name: "Bea", last_name: "Buyer", email: "bea.buyer@example.test" })
+      db.tables.users.push({ id: U_TC, brokerage_id: BA, user_type: "tc", platform_role: null, location_id: LA1, team_id: null, team_role: null, first_name: "Toni", last_name: "Coordinator", email: "toni.tc@example.test" })
+      db.tables.contacts.push({ id: CX, contact_id: id("f", 70), brokerage_id: BA, agent_id: AG1, team_id: T1, location_id: LA1, contact_user_id: U_BUYER, tc_user_id: null, email: "bea.buyer@example.test", first_name: "Bea", last_name: "Buyer", status: "active", deleted_at: null, created_at: ago(30 * DAY),
+        metadata: { target_cap_rate: 4, commute_destinations: [{ name: "Office", address: "1 Main Street, Naples, FL", type: "work" }] } })
+      db.tables.showings = [{ id: SH, contact_id: CX, brokerage_id: BA, agent_id: AG1, listing_id: null, status: "scheduled", rating: null, feedback: null, buyer_interest_level: null }]
+      db.tables.showing_requests = [{ id: id("8", 72), contact_id: CX, brokerage_id: BA, status: "pending", created_at: ago(DAY) }]
+      db.tables.saved_properties = [{ id: SP, contact_id: CX, brokerage_id: BA }]
+      db.tables.contact_property_insights = [{ id: id("8", 73), property_id: "prop-cached", contact_id: CX, brokerage_id: BA, match_score: 81, expires_at: new Date(NOW.getTime() + 3 * DAY).toISOString() }]
+      db.tables.portal_contact_invites = []
+      return db
+    }
+    const prop = { address: "22 Gulf Way", city: "Naples", state: "FL", zip: "34102", price: 300000, sqft: 1500, bedrooms: 3, bathrooms: 2, property_type: "Single Family" }
+    const as = async (seat: string, f: () => Promise<unknown>, db: MemClient = world(), refuse: Rule | null = null) => {
+      use(db, { seat, refuse }); Z.showingCalls = []
+      const rent0 = Z.rent, model0 = Z.model
+      const out = await quiet(f)
+      Z.refuse = null
+      return { r: out.r as any, threw: out.threw, db, rent: Z.rent - rent0, model: Z.model - model0, showing: Z.showingCalls.length }
+    }
+    const meta = (db: MemClient) => ((db.tables.contacts as Row[]).find((c) => c.id === CX)?.metadata ?? {}) as Row
+    const insightRows = (db: MemClient) => (db.tables.contact_property_insights as Row[]).filter((r) => r.property_id === PROP)
+    const gen = fn(SI, "generateSmartInsights"), getI = fn(SI, "getSmartInsights"), getC = fn(SI, "getCommuteDestinations"), saveC = fn(SI, "saveCommuteDestination"),
+      remC = fn(SI, "removeCommuteDestination"), getS = fn(SI, "getShowingRequests"), fb = fn(SI, "updateShowingFeedback"), isSaved = fn(SI, "isPropertySaved"), reqS = fn(SI, "requestShowing")
+    if (gen && getI && getC && saveC && remC && getS && fb && isSaved && reqS) {
+      for (const [label, seat] of [["another agent of the same brokerage", U.ag2], ["an unassigned transaction coordinator (row security admits every tenant contact to this seat today)", U_TC]] as const) {
+        const o = await as(seat, () => gen(PROP, prop, CX))
+        check(`IDOR NEGATIVE — generateSmartInsights for a contact the caller may not act on (${label}) is refused before anything runs: no insight, no paid rent lookup, no model call, no row written`,
+          o.r == null && o.rent === 0 && o.model === 0 && insightRows(o.db).length === 0, { r: o.r ? "returned insights" : o.r, rent: o.rent, model: o.model, rows: insightRows(o.db).length, threw: o.threw })
+      }
+      const self = await as(U_BUYER, () => gen(PROP, prop, CX))
+      check("IDOR POSITIVE — the contact themselves generates their insights: one row, stamped with their brokerage, one rent lookup",
+        !!self.r && insightRows(self.db).length === 1 && insightRows(self.db)[0].brokerage_id === BA && self.rent === 1, { r: !!self.r, rows: insightRows(self.db), rent: self.rent, threw: self.threw })
+      const agent = await as(U.ag1, () => gen(PROP, prop, CX))
+      check("IDOR POSITIVE — the contact's own agent generates them too (staff reach over this contact)", !!agent.r && insightRows(agent.db).length === 1, { rows: insightRows(agent.db).length, threw: agent.threw })
+
+      const rOther = await as(U.ag2, () => getI("prop-cached", CX)), rSelf = await as(U_BUYER, () => getI("prop-cached", CX))
+      check("IDOR NEGATIVE — getSmartInsights: another agent reads nothing of this contact's cached insights", rOther.r == null, rOther.r)
+      check("IDOR POSITIVE — …the contact reads their own", rSelf.r?.match_score === 81, rSelf.r)
+      const cOther = await as(U.ag2, () => getC(CX)), cSelf = await as(U_BUYER, () => getC(CX))
+      check("IDOR NEGATIVE — getCommuteDestinations: another agent reads none of this contact's saved places", Array.isArray(cOther.r) && cOther.r.length === 0, cOther.r)
+      check("IDOR POSITIVE — …the contact reads their one saved place", Array.isArray(cSelf.r) && cSelf.r.length === 1, cSelf.r)
+
+      const dest = { name: "Gym", address: "9 Palm Avenue, Naples, FL", type: "other" }
+      const sOther = await as(U.ag2, () => saveC(CX, dest))
+      check("IDOR NEGATIVE — saveCommuteDestination: another agent cannot write this contact's preferences (refused in words, nothing written)",
+        sOther.r?.success === false && ENGLISH(String(sOther.r?.error ?? "")) && (meta(sOther.db).commute_destinations ?? []).length === 1, { r: sOther.r, places: meta(sOther.db).commute_destinations })
+      const sSelf = await as(U_BUYER, () => saveC(CX, dest))
+      check("IDOR POSITIVE — the contact saves a place: two places, and the investor's stated target is kept", sSelf.r?.success === true && (meta(sSelf.db).commute_destinations ?? []).length === 2 && meta(sSelf.db).target_cap_rate === 4, { r: sSelf.r, meta: meta(sSelf.db) })
+      const sBlind = await as(U_BUYER, () => saveC(CX, dest), world(), (t, m, a) => t === "contacts" && m === "select" && String(a[0] ?? "").includes("metadata"))
+      check("IDOR NEGATIVE — a save whose preferences read is REFUSED writes nothing (it wrote the place over an unread object, erasing the stated target)",
+        sBlind.r?.success === false && meta(sBlind.db).target_cap_rate === 4 && (meta(sBlind.db).commute_destinations ?? []).length === 1, { r: sBlind.r, meta: meta(sBlind.db) })
+      const rmOther = await as(U.ag2, () => remC(CX, "Office"))
+      check("IDOR NEGATIVE — removeCommuteDestination: another agent cannot remove this contact's place", rmOther.r?.success === false && (meta(rmOther.db).commute_destinations ?? []).length === 1, { r: rmOther.r, places: meta(rmOther.db).commute_destinations })
+
+      const shOther = await as(U.ag2, () => getS(CX)), shSelf = await as(U_BUYER, () => getS(CX))
+      check("IDOR NEGATIVE — getShowingRequests: another agent reads none of this contact's showing requests", Array.isArray(shOther.r) && shOther.r.length === 0, shOther.r)
+      check("IDOR POSITIVE — …the contact reads their one request", Array.isArray(shSelf.r) && shSelf.r.length === 1, shSelf.r)
+      const fOther = await as(U.ag2, () => fb(SH, 2, "Not for us", "not_interested"))
+      const shRow = (db: MemClient) => (db.tables.showings as Row[]).find((x) => x.id === SH)
+      check("IDOR NEGATIVE — updateShowingFeedback: another agent cannot write feedback on this contact's showing (refused, the showing untouched)", !!fOther.r?.error && shRow(fOther.db)?.rating == null && shRow(fOther.db)?.status === "scheduled", { r: fOther.r, row: shRow(fOther.db) })
+      const fSelf = await as(U_BUYER, () => fb(SH, 5, "Loved the light", "very_interested"))
+      check("IDOR POSITIVE — the contact records their feedback: rated 5, completed", fSelf.r?.success === true && shRow(fSelf.db)?.rating === 5 && shRow(fSelf.db)?.status === "completed", { r: fSelf.r, row: shRow(fSelf.db) })
+      const pOther = await as(U.ag2, () => isSaved(CX, SP)), pSelf = await as(U_BUYER, () => isSaved(CX, SP))
+      check("IDOR NEGATIVE — isPropertySaved: another agent learns nothing of this contact's saved homes", pOther.r === false, pOther.r)
+      check("IDOR POSITIVE — …the contact sees their saved home", pSelf.r === true, pSelf.r)
+      const qOther = await as(U.ag2, () => reqS(CX, "prop-x", "22 Gulf Way", { city: "Naples", state: "FL" }, [{ date: "2027-01-10", time: "10:00" }]))
+      check("IDOR NEGATIVE — requestShowing: the wrapper refuses another agent BEFORE forwarding (the canonical showing door is never reached)", !!qOther.r?.error && qOther.showing === 0, { r: qOther.r, reached: qOther.showing })
+      const qSelf = await as(U_BUYER, () => reqS(CX, "prop-x", "22 Gulf Way", { city: "Naples", state: "FL" }, [{ date: "2027-01-10", time: "10:00" }]))
+      check("IDOR POSITIVE — …the contact's request is forwarded once", qSelf.showing === 1 && !qSelf.r?.error, { r: qSelf.r, reached: qSelf.showing })
+    } else check("IDOR — the smart-insights doors load", false, absent("app/actions/smart-insights.ts exports"))
+
+    // STRUCTURAL (supplement): every export of the file asks a gate, or forwards to a door that does (named).
+    const exportsWithoutGate = (src: string): string[] => {
+      const out: string[] = []
+      const re = /export\s+async\s+function\s+(\w+)\s*\(/g
+      const starts: Array<{ name: string; at: number }> = []
+      for (let m = re.exec(src); m; m = re.exec(src)) starts.push({ name: m[1], at: m.index })
+      starts.forEach((st, i) => {
+        const body = src.slice(st.at, i + 1 < starts.length ? starts[i + 1].at : src.length)
+        const forwardsToGatedDoor = st.name === "saveProperty" && /import\(\s*"\.\/idx-search"\s*\)/.test(body)
+        if (!/\b(contactGate|receiptGate|requireContactAccess)\s*\(/.test(body) && !forwardsToGatedDoor) out.push(st.name)
+      })
+      return out
+    }
+    const siSrc = stripComments(raw("app/actions/smart-insights.ts"))
+    const ungated = exportsWithoutGate(siSrc)
+    check("IDOR NEGATIVE — STRUCTURAL: every export of smart-insights asks the contact gate (saveProperty forwards to idx-search's gated door) — comment-stripped", !!siSrc && ungated.length === 0, ungated)
+    check("IDOR CONTROL — that finder still flags an export with no gate in a specimen",
+      exportsWithoutGate('export async function leaky(contactId: string) { const s = await createClient(); return s.from("contacts").select("*") }\nexport async function fine(contactId: string) { const a = await contactGate(contactId, "read") }').join() === "leaky")
+  }
+
   section("STUBS AND SIDE EFFECTS")
   check("CONTROL — no network call by any door, and no model call by any door before the investment snapshot (whose school and neighbourhood notes ask the model; that seam is disabled and throws, so the cap-rate verdict above is pure arithmetic)",
     Z.net === 0 && modelBeforeInsight === 0, { net: Z.net, modelBeforeInsight, modelInInsight: Z.model - modelBeforeInsight })
@@ -645,12 +828,14 @@ async function main() {
   for (const b of [
     "Evidence class SIMULATED: an in-memory database with the live column names; no live row was read or written, no SQL applied, no row security ran.",
     "The session is a seam (require-caller getStaffAgentContext and auth.getUser), not a cookie; the send-now door is judged on what it does with the seat it is handed.",
-    "A2: the one-office world is the case the review named (resolveRecordGateScope is tenant-wide there for every seat); the multi-office cases are test:wave159-zn's. The scheduled sender's brokerage-edition reach (resolveEditionAudience — a team-lead or compliance creator on a one-office brokerage) is NOT changed by this lane: reported as residual.",
+    "A2: the one-office world is the case the review named (resolveRecordGateScope is tenant-wide there for every seat); the multi-office cases are test:wave159-zn's. The scheduled sender's brokerage-edition reach is judged in AUD.",
     "A8: the server row cap is modelled at 500 (PostgREST's default is 1000); readRosterPages pages at 500, so a project whose max-rows is set BELOW 500 would end every roster read after its first page (published beside the helper). resolveTenantPrincipalTeamLead's own teams read is unpaged and not changed (a cap cannot make 1,001 teams look like exactly one).",
     "B1: 'newest' is the newest captured_at in ad_performance; ten thousand readings is the read ceiling, past it a campaign is said and not scored.",
     "B6: an answer the lane did not read (the voice-only view reads no outbound messages) leaves a reply unread — the safe side; a lead call-in keeps its own stamp.",
     "COACH: the moment is driven through recordMomentFeedback (viewed / accepted); settleMomentProgress's refused-read branch is read from the module, not driven.",
     "INSIGHT: the rent provider is a fixture ($2,000/mo median); the school / neighbourhood model calls are disabled and their insights fall back as they would on an outage.",
+    "AUD: a team lead who is the tenant's team-tier principal (the resolver's 'brokerage' answer) keeps tenant scope — that tenant IS their one team; that branch is read from the module, not driven. There is no take-ownership step for a compliance-written edition (none exists to drive): it stays held until a broker or the owner creates it from their own account.",
+    "IDOR: the contact gate's reach rule itself (assertCanActOnContact) is the survivor's and is driven here only through four seats (the contact, the owning agent, another agent, an unassigned coordinator); contact_property_insights' live row security is unresolved (no policy file in the repo, the database not read). The canonical showings door (app/actions/showings.ts requestShowing) is reached through the wrapper only; its own contact reach is not judged here.",
     "DOCS: ENVIRONMENT-INVENTORY.md's GENERATED rows for OUTBOUND_EMAIL_FROM / NEWSLETTER_FROM_DOMAIN still carry the old wording; their source is scripts/operations-docs-data.ts (owner/integrator regeneration), not judged here.",
   ]) console.log(`  · ${b}`)
   if (failed > 0) process.exit(1)
