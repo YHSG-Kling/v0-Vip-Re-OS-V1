@@ -700,11 +700,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/smart-insights.ts::updateShowingFeedback": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
   "app/actions/social-dm.ts::sendSocialDmReply": {
    "status": "OPEN",
    "rank": "c",
