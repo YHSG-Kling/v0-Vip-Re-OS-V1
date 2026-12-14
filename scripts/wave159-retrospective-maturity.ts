@@ -336,7 +336,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(148), keys: ["md:contact_persona_service", "md:preference_learning", "md:persona_compliance"], covers: ["r148_comm_preference", "r148_persona_cadence"],
     chain: "signals → updatePreferencesFromSignal / updateBuyerPreferences → persona service → arbiter cadence (arbitrateCadence)",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M3", verify: "driven test", lane: "ZD2", owner: "none", priority: 14,
-    ev: [["lib/behavior-learning/preference-updater.ts", 70, "updatePreferencesFromSignal", "d"], ["app/actions/smart-insights.ts", 841, "updatePreferencesFromSignal", "c"], ["lib/behavior-learning/preference-updater.ts", 265, "updateBuyerPreferences", "d"], ["app/actions/tour-planner.ts", 1362, "updateBuyerPreferences", "c"]],
+    ev: [["lib/behavior-learning/preference-updater.ts", 70, "updatePreferencesFromSignal", "d"], ["app/actions/smart-insights.ts", 893, "updatePreferencesFromSignal", "c"], ["lib/behavior-learning/preference-updater.ts", 265, "updateBuyerPreferences", "d"], ["app/actions/tour-planner.ts", 1362, "updateBuyerPreferences", "c"]],
     note: "Wave 148 §2 recorded the preference fields as incomplete; the survivors write learned preferences, but the cadence is still a per-persona table, not a per-contact plan." },
   { id: "lot_size_commute", wave: 148, band: "146–149", req: "Lot size and commute are first-class buyer constraints with origins.",
     src: SRC_148_155(148), keys: ["md:travel_time_capability", "md:buyer_constraints_and_saved_home_origins", "olk:147C-SO-05"], covers: ["r148_lot_commute"],

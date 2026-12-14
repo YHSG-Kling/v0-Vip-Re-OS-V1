@@ -233,7 +233,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE148 final report: unavailable — DIRECTIVE §11.1 row 148 quoted; traced from MAINTENANCE_DOMAINS prose and current source.
 - Registry ids: `md:contact_persona_service`, `md:preference_learning`, `md:persona_compliance`. Proofs (derived): `test:contact-persona-service`, `test:preference-learning`, `test:persona-compliance`.
 - Chain: signals → updatePreferencesFromSignal / updateBuyerPreferences → persona service → arbiter cadence (arbitrateCadence).
-- Evidence (re-read every run): `lib/behavior-learning/preference-updater.ts:70` defines `updatePreferencesFromSignal`; `app/actions/smart-insights.ts:841` calls `updatePreferencesFromSignal`; `lib/behavior-learning/preference-updater.ts:265` defines `updateBuyerPreferences`; `app/actions/tour-planner.ts:1362` calls `updateBuyerPreferences`.
+- Evidence (re-read every run): `lib/behavior-learning/preference-updater.ts:70` defines `updatePreferencesFromSignal`; `app/actions/smart-insights.ts:893` calls `updatePreferencesFromSignal`; `lib/behavior-learning/preference-updater.ts:265` defines `updateBuyerPreferences`; `app/actions/tour-planner.ts:1362` calls `updateBuyerPreferences`.
 - Verdict: **BASIC** (M2 today, M3 intended). Wave 148 §2 recorded the preference fields as incomplete; the survivors write learned preferences, but the cadence is still a per-persona table, not a per-contact plan.
 
 **`lot_size_commute`** — Lot size and commute are first-class buyer constraints with origins.
