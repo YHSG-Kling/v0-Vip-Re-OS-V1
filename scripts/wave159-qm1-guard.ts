@@ -496,11 +496,12 @@ section("QZ09 · supplement — agent-facing labels say contacts (comment-stripp
   const leadKpi = /New Leads Today|leads showing strong intent|Hot Leads Now/
   const hits = agentFiles.filter((f) => leadKpi.test(stripComments(raw(f))))
   const brief = stripComments(raw("lib/intelligence/user-type-briefs/index.ts"))
-  const agentBriefHot = /label:\s*"Hot leads",\s*value:\s*agent\.hot_leads/.test(brief)
-  check("QZ09 NEGATIVE — no agent-facing surface labels a contact count as leads (radar, command strip, hot panel, agent brief)",
+  const agentBriefHot = /label:\s*"Hot leads",\s*value:\s*agent\.hot_leads/.test(brief) || /handoffs_unclaimed,\s*href:\s*"\/leads"/.test(brief)
+  check("QZ09 NEGATIVE — no agent-facing surface labels a contact count as leads or sends the agent to the lead desk (radar, command strip, hot panel, agent brief)",
     hits.length === 0 && !agentBriefHot && brief.length > 0, { hits, agentBriefHot })
   check("POSITIVE CONTROL: the label finder sees the retired wording",
-    leadKpi.test(`label: 'New Leads Today'`) && leadKpi.test("            Hot Leads Now") && /label:\s*"Hot leads",\s*value:\s*agent\.hot_leads/.test(`{ label: "Hot leads", value: agent.hot_leads?.length ?? 0 }`))
+    leadKpi.test(`label: 'New Leads Today'`) && leadKpi.test("            Hot Leads Now") &&
+      /handoffs_unclaimed,\s*href:\s*"\/leads"/.test(`{ label: "ISA handoffs", value: agent.isa_overnight.handoffs_unclaimed, href: "/leads" }`) && /label:\s*"Hot leads",\s*value:\s*agent\.hot_leads/.test(`{ label: "Hot leads", value: agent.hot_leads?.length ?? 0 }`))
   // The merged door holds no consent assertion and no second deactivation (the tombstones say where they went).
   const desk = stripComments(raw("app/actions/lead-lifecycle.ts"))
   check("QZ10 NEGATIVE — the lead desk asserts no consent and holds no second deactivation (comment-stripped)",

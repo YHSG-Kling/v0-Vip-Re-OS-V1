@@ -69,7 +69,7 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
           { label: "Tasks overdue", value: agent.tasks_overdue ?? 0, href: "/dashboard/overdue" },
           // AI ISA manager: qualified handoffs from overnight awaiting first touch.
           ...(agent.isa_overnight && agent.isa_overnight.handoffs_total > 0
-            ? [{ label: "ISA handoffs", value: agent.isa_overnight.handoffs_unclaimed, href: "/leads" }]
+            ? [{ label: "ISA handoffs", value: agent.isa_overnight.handoffs_unclaimed, href: "/dashboard/agent" }] // QZ09: the handoff panel there, not the lead desk (it refuses an agent)
             : []),
         ],
         generatedAt: agent.generated_at,
