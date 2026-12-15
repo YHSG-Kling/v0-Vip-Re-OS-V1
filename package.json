@@ -1342,6 +1342,7 @@
     "test:wave159-zd2": "tsx --conditions=react-server scripts/wave159-zd2-guard.ts",
     "test:wave159-za2": "tsx --conditions=react-server scripts/wave159-za2-guard.ts",
     "test:wave159-qq": "tsx --conditions=react-server scripts/wave159-qq-guard.ts",
+    "test:wave159-qm2": "tsx --conditions=react-server scripts/wave159-qm2-guard.ts",
     "test:wave159-zra": "NODE_OPTIONS=--max-old-space-size=3072 tsx scripts/wave159-zra-guard.ts",
     "test:embed-join-path-census": "tsx scripts/embed-join-path-census.ts",
     "test:client-pdf-table-wrap": "tsx scripts/client-pdf-table-wrap-guard.ts",

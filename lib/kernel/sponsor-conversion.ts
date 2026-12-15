@@ -971,6 +971,19 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
     const { revokeScopeMemberships } = await import("@/lib/kernel/tenant-creation")
     const rev = await revokeScopeMemberships(svc, { brokerageId: offer.brokerage_id, userId: offer.subject_user_id, actorUserId: input.actor.userId, scopes: ["tenant", "location", "team"], evidence: { reason: "sponsor_conversion", offer_id: offer.id } })
     if (!rev.ok) console.warn("[sponsor-conversion] sponsor memberships not revoked:", rev.error)
+    // THE OLD ROSTER MEMBERSHIP ENDS TOO (wave 159 round QZ, lane QM2 — QZ11: "brokerage-to-brokerage moves mark the old membership
+    // inactive"). The former brokerage's team_members rows for the agent profile left behind stayed ACTIVE, so every roster reader
+    // (the old team lead's voice board, the lead-desk bell, the approval authority, a staff grant's reach) still counted a person
+    // who had left. Ended the way removeTeamMember ends one (is_active false, effective_to today — the split terms stay as history),
+    // pinned to the former tenant, counted. The person has already moved: a refused end is SAID on the result, never undone silently.
+    if (oldAgent) {
+      const { data: ended, error: endErr } = await svc.from("team_members").update({ is_active: false, effective_to: iso(now).slice(0, 10) })
+        .eq("brokerage_id", offer.brokerage_id).eq("agent_id", oldAgent.id).eq("is_active", true).select("id")
+      if (endErr) {
+        console.warn("[sponsor-conversion] former team roster not ended:", endErr.message)
+        warnings.push(`Your team membership at your former brokerage could not be closed (${endErr.message}) — its admin has to end it under Team → Members.`)
+      } else if ((ended ?? []).length) console.info(`[sponsor-conversion] ended ${(ended ?? []).length} former team roster row(s) for ${offer.subject_user_id}`)
+    }
     const recheck = deps.membershipRecheck ?? (async (s: Svc, p: { event: string; brokerageId: string; entityType: string; entityId: string; metadata?: Record<string, unknown> | null }) => (await import("@/lib/kernel/authority-reactions")).reactToMembershipChange(s, p))
     await recheck(svc, { event: "sponsor_conversion.seat_left", brokerageId: offer.brokerage_id, entityType: "user", entityId: offer.subject_user_id, metadata: { offerId: offer.id } })
       .catch((e: unknown) => console.warn("[sponsor-conversion] queue recheck failed (dispatch's billing gate still refuses):", (e as Error)?.message))

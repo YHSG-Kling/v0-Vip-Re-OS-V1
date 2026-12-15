@@ -35,19 +35,43 @@ export async function runTeamPnl(svc: Svc, params: { brokerageId: string; now?: 
     .select("id").eq("brokerage_id", params.brokerageId).is("deleted_at", null).limit(500)
   if (!teams || teams.length === 0) return out
 
+  // THE TEAM OF RECORD (wave 159 round QZ, lane QM2 — QZ12: "closed deals and their commission attribution stay with the origin").
+  // A team's month used to be "the commissions of whoever is on its roster TONIGHT": an agent who moved teams took the month's
+  // closed production off the old team's P&L (the roster row ended) and the new team never had it either (no roster row is
+  // invented). The split row lib/kernel/financial.ts createCommissionRecord writes now carries metadata.team_id — the team the
+  // precedence rule named when the commission was recorded — and a STAMPED commission is the stamped team's, whoever its agent is
+  // with now. An UNSTAMPED one (recorded before the stamp, or an agent with no linked user) keeps the roster rule. The month's
+  // canonical commissions are read once for the tenant, paged to the end; a refused read writes NOTHING (a zero written over a
+  // refusal is a wrong number on the team's books, not an empty month).
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const month = await readRosterPages<TeamCommissionRow>((f, to) => svc.from("agent_commissions")
+    .select("agent_id, gross_commission, agent_commission, net_to_agent, transaction_id")
+    .eq("brokerage_id", params.brokerageId).gte("close_date", monthStart).lte("close_date", monthEnd).order("id", { ascending: true }).range(f, to))
+  if (!month.ok) { console.error(`[team-pl] the month's commissions could not be read for ${params.brokerageId}: ${month.error} — nothing written`); return out }
+  const stampOf = new Map<string, string>()
+  const dealIds = Array.from(new Set(month.rows.map((c) => c.transaction_id).filter((x): x is string => !!x)))
+  for (let i = 0; i < dealIds.length; i += 200) {
+    const { data: splits, error: splitErr } = await svc.from("commission_splits").select("transaction_id, agent_id, metadata")
+      .eq("brokerage_id", params.brokerageId).in("transaction_id", dealIds.slice(i, i + 200)).limit(5000)
+    if (splitErr) { console.error(`[team-pl] the commission team stamps could not be read for ${params.brokerageId}: ${splitErr.message} — nothing written`); return out }
+    for (const sp of (splits ?? []) as Array<{ transaction_id: string | null; agent_id: string | null; metadata: { team_id?: unknown } | null }>) {
+      const stamped = typeof sp.metadata?.team_id === "string" ? sp.metadata.team_id : null
+      if (stamped && sp.transaction_id && sp.agent_id) stampOf.set(`${sp.transaction_id}:${sp.agent_id}`, stamped)
+    }
+  }
+  const teamOfRecord = (c: TeamCommissionRow): string | null => (c.transaction_id && c.agent_id ? stampOf.get(`${c.transaction_id}:${c.agent_id}`) ?? null : null)
+
   for (const t of teams as Array<{ id: string }>) {
     out.teams++
     try {
-      const { data: members } = await svc.from("team_members")
+      const { data: members, error: memErr } = await svc.from("team_members")
         .select("agent_id").eq("team_id", t.id).eq("is_active", true).not("agent_id", "is", null).limit(500)
+      if (memErr) { console.error(`[team-pl] team ${t.id} roster read refused: ${memErr.message} — not written`); continue }
       const agentIds = Array.from(new Set(((members ?? []) as any[]).map((m) => m.agent_id).filter(Boolean)))
-      if (agentIds.length === 0) { if (await upsert(svc, params.brokerageId, t.id, period, now, empty(agentIds.length))) out.written++; continue }
-
-      // Canonical commissions closed this month for the team's members.
-      const { data: comm } = await svc.from("agent_commissions")
-        .select("agent_id, gross_commission, agent_commission, net_to_agent, transaction_id")
-        .in("agent_id", agentIds).gte("close_date", monthStart).lte("close_date", monthEnd).limit(5000)
-      const commissions = (comm ?? []) as TeamCommissionRow[]
+      const onRoster = new Set(agentIds)
+      // Canonical commissions closed this month that are THIS team's: stamped to it, or unstamped and earned by a roster member.
+      const commissions = month.rows.filter((c) => { const stamped = teamOfRecord(c); return stamped ? stamped === t.id : !!c.agent_id && onRoster.has(c.agent_id) })
+      if (agentIds.length === 0 && commissions.length === 0) { if (await upsert(svc, params.brokerageId, t.id, period, now, empty(agentIds.length))) out.written++; continue }
 
       // Cycle times for the closed deals (contract → close).
       const txnIds = Array.from(new Set(commissions.map((c) => c.transaction_id).filter(Boolean))) as string[]
@@ -58,8 +82,9 @@ export async function runTeamPnl(svc: Svc, params: { brokerageId: string; now?: 
       }
 
       // Open pipeline for the team's agents (conversion denominator).
-      const { count: openDealCount } = await svc.from("transactions")
-        .select("id", { count: "exact", head: true }).in("agent_id", agentIds).in("status", OPEN_STATUSES)
+      const { count: openDealCount } = agentIds.length
+        ? await svc.from("transactions").select("id", { count: "exact", head: true }).in("agent_id", agentIds).in("status", OPEN_STATUSES)
+        : { count: 0 }
 
       const pnl = computeTeamPnl({ commissions, activeAgentIds: agentIds, closedCycle, openDealCount: openDealCount ?? 0 })
       if (pnl.grossCommission > 0) out.withProduction++

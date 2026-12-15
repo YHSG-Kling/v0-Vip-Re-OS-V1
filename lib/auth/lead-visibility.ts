@@ -69,7 +69,7 @@ import {
 } from "@/lib/auth/resolve-user-role"
 import { readRoleGrants } from "@/lib/auth/role-grants"
 import { SYSTEM_AI_USER_TYPES } from "@/lib/kernel/tier-role-matrix"
-import { resolveTenantAgentTeams, readRosterPages } from "@/lib/kernel/resolve-user-team"
+import { resolveTenantAgentTeams, readRosterPages, resolveUserTeam } from "@/lib/kernel/resolve-user-team"
 
 type AnySupabase = SupabaseClient<any, any, any>
 
@@ -671,16 +671,18 @@ export async function leadDeskRecipientUserIds(
       const s = seat as { id: string; user_type: string | null } | null
       if (s && HUMAN_LEAD_DESK_USER_TYPES.has(String(s.user_type))) return [s.id]
     }
-    // A producer (or the AI ISA seat) is working it: its team's lead hears about it too.
-    const { data: memberships, error: memErr } = await svc.from("team_members").select("team_id")
-      .eq("brokerage_id", brokerageId).eq("agent_id", opts.preferAgentId).eq("is_active", true)
-    if (memErr) console.warn("[lead-visibility] team membership unreadable — team lead not paged:", memErr.message)
-    const teamIds = [...new Set(((memberships ?? []) as Array<{ team_id: string | null }>).map((m) => m.team_id).filter((t): t is string => !!t))]
-    if (teamIds.length > 0) {
-      const { data: teams, error: teamErr } = await svc.from("teams").select("team_lead_id")
-        .eq("brokerage_id", brokerageId).in("id", teamIds)
-      if (teamErr) console.warn("[lead-visibility] teams unreadable — team lead not paged:", teamErr.message)
-      for (const t of (teams ?? []) as Array<{ team_lead_id: string | null }>) if (t.team_lead_id) out.add(t.team_lead_id)
+    // A producer (or the AI ISA seat) is working it: its team's lead hears about it too. The team is the ONE precedence rule
+    // (wave 159 round QZ, lane QM2 — QZ36): this read every ACTIVE roster row of the agent, so an agent moved to another team by
+    // their own record with a roster row left behind paged the OLD team's lead about leads they can no longer see. An agent with
+    // no linked user has no precedence answer: no team lead is paged (the brokerage desk below still is).
+    if (uid) {
+      const { teamId } = await resolveUserTeam(svc, uid, opts.preferAgentId)
+      if (teamId) {
+        const { data: teams, error: teamErr } = await svc.from("teams").select("team_lead_id")
+          .eq("brokerage_id", brokerageId).eq("id", teamId).is("deleted_at", null)
+        if (teamErr) console.warn("[lead-visibility] teams unreadable — team lead not paged:", teamErr.message)
+        for (const t of (teams ?? []) as Array<{ team_lead_id: string | null }>) if (t.team_lead_id) out.add(t.team_lead_id)
+      }
     }
   }
   // Ordered (wave 159, lane 159A4, §7.2): limit(n) over an UNORDERED list paged an arbitrary n seats, a different n from one

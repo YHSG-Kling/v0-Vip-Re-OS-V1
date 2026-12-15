@@ -49,7 +49,7 @@ import { syncAgentLedgerToStamp, payoutFundsGate } from "@/lib/commission/ledger
 import { resolvePayoutTiming } from "@/lib/transactions/cda-closing-policy"
 import { planCapContributionCorrection, deriveCapPosition, type CapPosition } from "@/lib/commission/cap-resolver"
 import { resolveUserOffice, pickUserOffice } from "./resolve-user-office"
-import { resolveLedTeamId } from "./resolve-user-team"
+import { resolveLedTeamId, resolveUserTeam } from "./resolve-user-team"
 import { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope, applyAgentWorkListScope, assertOfficeBillingReach, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { readCapProgress } from "@/lib/finance/cap-progress"
@@ -2146,6 +2146,13 @@ export async function createCommissionRecord(
     const office = agentOffice?.user_id
       ? await resolveUserOffice(supabase, agentOffice.user_id)
       : pickUserOffice(null, agentOffice?.location_id ?? null)
+    // TEAM OF RECORD (wave 159 round QZ, lane QM2 — QZ12: "commission attribution preserved — add team_id attribution if
+    // needed"): commission_splits carries no team column, and every team reader re-derived the team from the agent's CURRENT
+    // membership, so a later team move dragged closed production onto the new team's board and off the old one's. The team the
+    // ONE precedence rule names for the producing agent at this moment is stamped into the split's metadata (team_id +
+    // team_source), exactly as the office above is stamped into location_id; lib/finance/team-pl-writer.ts reads it. An agent
+    // with no linked user has no precedence answer here: no stamp (the readers fall back to the roster, as before).
+    const team = agentOffice?.user_id ? await resolveUserTeam(supabase, agentOffice.user_id, agentId) : null
 
     // COMMISSION SPLITS LEDGER (burn-down round 4): the agent financials page
     // and brokerage-P&L intelligence read commission_splits — writer-less until
@@ -2167,7 +2174,7 @@ export async function createCommissionRecord(
       agent_amount: agentNet,
       brokerage_amount: grossCommission - agentNet,
       status: "pending",
-      metadata: { fee_breakdown: feeBreakdown, capped_amount: cappedAmount, agent_split_percent: agentSplit },
+      metadata: { fee_breakdown: feeBreakdown, capped_amount: cappedAmount, agent_split_percent: agentSplit, ...(team?.teamId ? { team_id: team.teamId, team_source: team.source } : {}) },
     })
     if (splitErr) {
       console.error(`[createCommissionRecord] commission_splits ledger write FAILED for commission ${commission.id}: ${splitErr.message}`)

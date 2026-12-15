@@ -8,6 +8,7 @@ import type { UserDomainRole } from "@/lib/kernel/users"
 import { tierAllowsRole, roleRefusalReason, seatableUserTypes } from "@/lib/kernel/tier-role-matrix"
 import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
 import { seatGate } from "@/lib/kernel/seat-usage"
+import { revalidatePath } from "next/cache"
 
 export interface UpdateUserParams {
   userId: string
@@ -162,6 +163,19 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
     }
   }
 
+  // ── 5d. TEAM — THE ONE TEAM MOVE (wave 159 round QZ, lane QM2 — QZ11) ──────
+  // Before any write, so a refused move leaves the whole edit unsaved. The team is checked against the CALLER's tenant (a
+  // team id from another workspace is refused — the raw write that stood below accepted it), the old team's membership and
+  // roster row end, and two editors moving one person at once cannot both win (lib/kernel/tenant-creation.ts moveSeatToTeam).
+  if (updates.team_id !== undefined) {
+    if (!caller?.brokerage_id) return { success: false, error: "Forbidden: no brokerage scope" }
+    const { moveSeatToTeam } = await import("@/lib/kernel/tenant-creation")
+    const moved = await moveSeatToTeam(service, { brokerageId: caller.brokerage_id, userId, toTeamId: updates.team_id || null, actorUserId: user.id, via: "admin_update_user" })
+    if (!moved.ok) return { success: false, error: moved.error }
+    // The team board and every dashboard view that reads the person's team re-render from the new facts (a replay changed nothing).
+    if (!moved.replay) { revalidatePath("/dashboard/team"); revalidatePath("/dashboard", "layout") }
+  }
+
   // ── 6. Build users table patch ────────────────────────────────────────────
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
   if (updates.first_name !== undefined) patch.first_name = updates.first_name
@@ -180,9 +194,8 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
   if (updates.brokerage_id !== undefined) {
     patch.brokerage_id = updates.brokerage_id
   }
-  if (updates.team_id !== undefined) {
-    patch.team_id = updates.team_id
-  }
+  // TOMBSTONE (wave 159 round QZ, lane QM2): `patch.team_id = updates.team_id` stood here — an unvalidated team id written on its
+  // own. users.team_id is written by moveSeatToTeam above (step 5d), with the rest of the move.
 
   const { error: updateError } = await service
     .from("users")
