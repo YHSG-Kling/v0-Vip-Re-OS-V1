@@ -69,7 +69,7 @@ const VIEW = {
   headline: "", scope: "team",
   activity: { status: "counted", total: 21, windowStart: "2026-03-03T12:00:00Z", windowEnd: "2026-03-04T12:00:00Z", windowSource: "last_visit", denominator: "governed actions", buckets: [], unbucketed: 0, blindSpots: [] },
   exceptions: [
-    { rank: 1, key: "h1", category: "human_intervention", severity: "high", title: "Fake Seller is waiting on an inspection update", why: "The response deadline is Friday and the seller has not heard from us in four days.", count: 1, exposureCents: null, oldestAt: at(30), evidence: { table: "x", filter: "x", count: 1, via: "x" }, door: { label: "Decide now", href: "/dashboard/admin/command-center" } },
+    { rank: 1, key: "h1", category: "human_intervention", severity: "high", title: "Fake Seller is waiting on an inspection update", why: "The response deadline is Friday and the seller has not heard from us in four days.", count: 1, exposureCents: null, oldestAt: at(30), evidence: { table: "x", filter: "x", count: 1, via: "x", ids: ["m-1"] }, managers: ["deal_coordinator"], door: { label: "Decide now", href: "/dashboard/admin/command-center" } },
   ],
   categories: [] as any[],
   handledAutomatically: { total: 21, buckets: [{ key: "f", label: "Follow-ups sent", count: 21, byStatus: { executed: 21 } }], unbucketed: 0 },
@@ -214,7 +214,9 @@ async function main() {
       const railNode = h(CC.DecisionRail, { authority: rail.authority, heldSendTotals: null, autoHandled: EF.handledAutomaticallyFor(VIEW) })
       const content = h("div", { className: "space-y-4" },
         h(CC.DecisionQueueProvider, { initial: rail.actions, live: true },
-          h(EF.ExceptionsFirstPanel, { view: p.actions.length ? VIEW : { ...VIEW, exceptions: [] }, shape: p.shape, scopeLabel: p.scopeLabel, now: NOW, workspaces, rail: railNode })),
+          // The next best action's verdict is the rail's (nextActionVerdictFor) — "Decide now" only when the rail holds its card.
+          h(EF.ExceptionsFirstPanel, { view: p.actions.length ? VIEW : { ...VIEW, exceptions: [] }, shape: p.shape, scopeLabel: p.scopeLabel, now: NOW, workspaces, rail: railNode,
+            verdict: EF.nextActionVerdictFor ? EF.nextActionVerdictFor({ item: VIEW.exceptions[0], rail, decidedBy: "Fake Agent One (agent)" }) : null })),
         p.inspector ? h(EF.AuthorityInspectorPanel, { view: p.inspector }) : null,
         p.controls ? h(AC.AuthorityControls, p.controls) : null)
       const userContext = { userId: "u", email: "fake.person@example.test", roles, brokerageId: "b", firstName: "Fake", lastName: "Person" }

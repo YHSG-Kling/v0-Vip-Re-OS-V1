@@ -134,6 +134,15 @@ async function readScopeMemberships(svc: HierarchySvc, brokerageId: string, user
 // ═════════════════════════════════════════════════════════════════════════════
 const OWNER_OF_RECORD_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
 
+// WAVE 159 round QZ (lane QU0 — the round-Z review: "a team lead labelled 'This location'"). The OFFICE PIN (users.location_id)
+// widens an office ADMIN to their office on a multi-location tenant. A team lead is anchored on teams.team_lead_id (CLAUDE.md §4:
+// "Team lead anchors on teams.team_lead_id. A team is a mini brokerage." / "Teams see only their own board"), so a team lead who
+// happens to be pinned to an office was read as that whole office's admin: the Command Center chip said "This location" and the
+// board counted every team of the office. The pin is the roster minus team_lead, by named subtraction (never a restated list);
+// a team lead's reach comes from the team they lead or a team leadership grant, and an office only from an office grant or
+// managing-broker fact naming them.
+const OFFICE_PIN_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
+
 /** PURE: the owner the tenant-creation record names (brokerages.billing_metadata.provisioning.owner_user_id), or null. */
 export function ownerOfRecordFrom(billingMetadata: unknown): string | null {
   if (!billingMetadata || typeof billingMetadata !== "object") return null
@@ -244,7 +253,7 @@ export function resolveHierarchyScope(f: HierarchyFacts): HierarchyScope {
   const basis: string[] = []
   for (const m of active) if (m.scope_kind === "location" && m.access_level === "leadership" && m.location_id) { offices.add(m.location_id); basis.push(`office leadership grant ${m.location_id}`) }
   for (const id of f.managedOfficeIds) { offices.add(id); basis.push(`managing broker of ${id}`) }
-  if (multi && roster && f.pinnedLocationId) { offices.add(f.pinnedLocationId); basis.push(`office admin pinned to ${f.pinnedLocationId}`) }
+  if (multi && OFFICE_PIN_USER_TYPES.has(String(f.userType ?? "")) && f.pinnedLocationId) { offices.add(f.pinnedLocationId); basis.push(`office admin pinned to ${f.pinnedLocationId}`) }
   const officeIds = [...offices].filter((id) => f.officeIds.includes(id))
   const teams = new Set<string>()
   for (const id of f.ledTeamIds) { teams.add(id); basis.push(`leads team ${id}`) }

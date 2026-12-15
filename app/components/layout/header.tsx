@@ -67,8 +67,14 @@ export function Header({ navigation, userContext, badgeCounts, scope }: HeaderPr
           <Menu className="h-5 w-5" aria-hidden="true" />
         </Button>
 
-        {/* Where you are, and how much of the business you are looking at. */}
-        <div className="min-w-0 flex-1">
+        {/* Where you are, and how much of the business you are looking at. From 1280px the title row keeps at least 8rem (wave
+            159 round QZ, lane QU0 — the round-Z review: "Training & C…", "Marketing S…", no title at all at 1280): the search
+            box narrows below 1536px and the labelled Transactions shortcut waits for 1536px (it is in the menu at every width).
+            Below 1280px the row has no floor — a floor there pushed the account menu past the screen's edge at 390 and 1024
+            (measured, lane QU0 renders) — and the title takes what the narrower search leaves it; below 1280px the decisions
+            link shows its icon and count (its name stays for screen readers) and the primary action waits for 1280px (the
+            Command Center is in the menu at every width). The row clips, so the scope chip never paints over the search. */}
+        <div className="min-w-0 flex-1 xl:min-w-[8rem]">
           {page.crumbs.length > 1 && (
             <nav aria-label="Breadcrumb" className="hidden sm:block">
               <ol className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -88,7 +94,7 @@ export function Header({ navigation, userContext, badgeCounts, scope }: HeaderPr
               </ol>
             </nav>
           )}
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2 overflow-hidden">
             <p className="truncate text-sm font-semibold text-foreground sm:text-base">{current ?? 'Workspace'}</p>
             {chip && (
               <p
@@ -108,7 +114,7 @@ export function Header({ navigation, userContext, badgeCounts, scope }: HeaderPr
         </div>
 
         {/* Command and search: records on wide screens, the ⌘K palette (pages and actions) everywhere. */}
-        <div className="hidden w-56 shrink md:block xl:w-72">
+        <div className="hidden w-44 shrink md:block xl:w-56 2xl:w-72">
           <GlobalSearch />
         </div>
         <Button variant="ghost" size="icon" className={`${ICON_BUTTON} md:hidden`} onClick={openCommandPalette} aria-label="Search and jump to a page">
@@ -120,10 +126,13 @@ export function Header({ navigation, userContext, badgeCounts, scope }: HeaderPr
             <Link
               href={page.decisions.href}
               data-header-decisions
+              title={page.decisions.label}
               className="hidden min-h-10 items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
             >
               <CheckSquare className="h-4 w-4" aria-hidden="true" />
-              <span>{page.decisions.label}</span>
+              {/* The word shows from 1280px; below it the icon and the count stand for it and the name stays for screen
+                  readers (wave 159 round QZ, lane QU0 — the room goes to the page title). */}
+              <span className="sr-only xl:not-sr-only">{page.decisions.label}</span>
               {page.decisions.count === null ? (
                 <span className="sr-only">, count loading</span>
               ) : page.decisions.count > 0 ? (
@@ -142,7 +151,7 @@ export function Header({ navigation, userContext, badgeCounts, scope }: HeaderPr
               title={`${transactions.label ?? 'Transactions'} · your deals`}
               aria-label={transactions.label ?? 'Transactions'}
               data-header-transactions
-              className="hidden min-h-10 items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:inline-flex"
+              className="hidden min-h-10 items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring 2xl:inline-flex"
             >
               <FileText className="h-4 w-4" aria-hidden />
               <span>{transactions.label ?? 'Transactions'}</span>
@@ -152,7 +161,7 @@ export function Header({ navigation, userContext, badgeCounts, scope }: HeaderPr
             <Link
               href={page.primary.href}
               data-header-primary
-              className="hidden min-h-10 items-center rounded-xl bg-primary px-3.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 lg:inline-flex"
+              className="hidden min-h-10 items-center rounded-xl bg-primary px-3.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 xl:inline-flex"
             >
               {page.primary.label}
             </Link>

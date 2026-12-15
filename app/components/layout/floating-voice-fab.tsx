@@ -123,6 +123,7 @@ export function FloatingVoiceFAB() {
       onPointerLeave={cancelPress}
       onPointerCancel={cancelPress}
       aria-label={voiceOverlayOpen ? "Voice assistant active" : "Tap to talk; long-press to type"}
+      data-floating-launcher=""
       title="Tap to talk · Long-press for typed chat"
       className={`
         fixed z-40 right-4 bottom-20 lg:bottom-6

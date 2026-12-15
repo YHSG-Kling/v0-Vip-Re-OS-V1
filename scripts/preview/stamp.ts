@@ -19,7 +19,7 @@ const CHAR_EM = 0.62
 
 /** The one caption: label · tree · page[ (empty tenant)] @ width · persona. capture.ts and restamp.ts both build it here. */
 export function captionFor(tree: string, pageId: string, variant: string, width: number, persona: string | null): string {
-  return `${SCREEN_LABEL} · ${tree} · ${pageId}${variant === "empty" ? " (empty tenant)" : ""} @ ${width}px · ${persona ?? "signed out"}`
+  return `${SCREEN_LABEL} · ${tree} · ${pageId}${variant === "empty" ? " (empty tenant)" : variant === "error" ? " (reads refused)" : ""} @ ${width}px · ${persona ?? "signed out"}`
 }
 
 /** Split a caption into lines that fit `widthCss` CSS pixels. Pure — exported for the guard. */

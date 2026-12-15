@@ -19,6 +19,7 @@ import { AiTeammatesPanel } from "./ai-teammates-panel"
 import { TeamAnnouncementComposer } from "./team-announcement-composer"
 import { AutonomyHaltBanner } from "./autonomy-halt-banner"
 import { CriticalSetupMeter } from "@/app/components/onboarding/critical-setup-meter"
+import { seesTenantSetupChecklist } from "@/lib/onboarding/critical-setup"
 import { loadTenantAutonomyHalt } from "@/lib/managers/autonomy-gate"
 import { listEarnedAutonomyAction, listPolicyDecisionsAction } from "@/app/actions/document-kernel-review"
 import { PolicyDecisionsPanel } from "./policy-decisions-panel"
@@ -27,9 +28,10 @@ import { listAiTeammatesAction } from "@/app/actions/ai-teammates"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
+import { plainScopeBasis } from "@/app/components/layout/plain-label"
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView } from "./exceptions-first-panel"
 import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
 import { toCanonicalRoles } from "@/lib/security/types"
 import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
@@ -220,6 +222,26 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     ? describeScope(effectiveScope)
     : (isSuperadmin ? "Platform — all brokerages" : "Your brokerage")
 
+  // WAVE 159 round QZ (lane QU0 — the round-Z review: "Showing: This location — office admin pinned to 0000c101-…"). The
+  // hierarchy's basis keeps ids for its proofs; the "Showing:" line prints NAMES (plainLabel's plainScopeBasis never prints a
+  // UUID). Names come from the list scope's office names and one tenant-scoped team read; a refused read is logged and leaves
+  // "an office" / "a team" — never the id.
+  const scopeNames: Record<string, string> = { ...(listScope?.officeNames ?? {}) }
+  const basisIds = [...new Set((baseScope?.basis ?? []).flatMap((b) => b.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) ?? []))]
+  const unnamed = basisIds.filter((id) => !scopeNames[id])
+  if (brokerageId && unnamed.length) {
+    const [{ data: nLocs, error: nLocErr }, { data: nTeams, error: nTeamErr }] = await Promise.all([
+      supabase.from("locations").select("id, name").eq("brokerage_id", brokerageId).in("id", unnamed),
+      supabase.from("teams").select("id, name").eq("brokerage_id", brokerageId).in("id", unnamed),
+    ])
+    const nErr = nLocErr ?? nTeamErr
+    if (nErr) console.error(`[command-center] office / team names read refused — the scope line says "an office" / "a team": ${nErr.message}`)
+    for (const r of [...((nLocs ?? []) as Array<{ id: string; name: string | null }>), ...((nTeams ?? []) as Array<{ id: string; name: string | null }>)]) {
+      if (r?.id && String(r.name ?? "").trim()) scopeNames[r.id] = String(r.name).trim()
+    }
+  }
+  const scopeBasisWords = plainScopeBasis(baseScope?.basis, scopeNames).slice(0, 2)
+
   // PLATFORM IS ASKED FOR, NOT INFERRED FROM AN ABSENT ID. This used to read
   // `brokerageId: isSuperadmin ? undefined : brokerageId`, and loadCommandCenter
   // applied every one of its seven tenant predicates only `if (brokerageId)` on a
@@ -387,8 +409,12 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // principal: per-category % over the registry of items whole engines no-op
   // without (markets → scrape pipeline, assignment rules → Engine 2, providers
   // → egress, …). Server-composed from real tables; dismissals are UI-only.
+  // WAVE 159 round QZ (lane QU0): only the tenant's PRINCIPAL, viewing the whole brokerage, is shown the tenant's setup and the
+  // quarterly review (seesTenantSetupChecklist) — an office broker or a team lead saw "Finish your setup 33%" with the
+  // brokerage's billing / seats / territory steps their seat cannot do. The base scope decides, never a drill-down.
+  const tenantPrincipalView = seesTenantSetupChecklist({ userType, scopeKind: baseScope?.kind ?? null, isPlatform: isSuperadmin })
   let setupReadiness: import("@/lib/onboarding/critical-setup").CriticalSetupReadiness | null = null
-  if (brokerageId && !isSuperadmin) {
+  if (brokerageId && !isSuperadmin && tenantPrincipalView) {
     try {
       const { loadCriticalSetupFacts, composeSetupReadiness } = await import("@/lib/onboarding/critical-setup")
       const facts = await loadCriticalSetupFacts(createServiceClient(), { brokerageId })
@@ -419,10 +445,17 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   let delegated: DelegatedDecisions | null = null
   let inspector: AuthorityInspectorView | null = null
   let controls: AuthorityControlsProps | null = null
+  let routeOf: ((messageId: string) => Promise<string | null>) | null = null
   if (!isSuperadmin && brokerageId) {
     try {
       const authority = await import("@/lib/kernel/approval-authority")
       const svcA = createServiceClient()
+      // Who the one selection routes a client message to (nothing recorded) — the next best action names them when it is not yours.
+      routeOf = async (messageId) => {
+        const sel = await authority.selectDecisionActor(svcA, { brokerageId, domain: "routine_message", resource: { kind: "client_message", id: messageId }, record: "none" }).catch(() => null)
+        if (!sel?.ok) return null
+        return sel.decided ? `${sel.decided.name} (${sel.decided.seatWords})` : "no one who may decide it is available right now"
+      }
       const cards = await authority.listDecisionCardsForActor(svcA, { userId: user.id, brokerageId }, { onlyIds: data.pendingActions.filter((a) => a.queue === "client_message").map((a) => a.id) })
       if (cards.ok) delegated = { actionIds: cards.actionIds, cards: cards.cards }
       const keys = Object.keys(authority.DECISION_DOMAINS) as Array<keyof typeof authority.DECISION_DOMAINS>
@@ -445,6 +478,15 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     }
   }
   const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated })
+  // THE NEXT BEST ACTION'S VERDICT is the rail's (lane QU0 cross-lane: the dark card said "Decide now" while the rail said a broker
+  // decides the same item) — "Decide now" exactly when the rail holds this viewer's card for one of the item's drafts. Only where
+  // the inspector renders below: "See who decides" links to it, so without it (platform staff) the card keeps its own door.
+  const topItem = data.exceptionsFirst?.exceptions[0] ?? null
+  let verdict = inspector ? nextActionVerdictFor({ item: topItem, rail }) : null
+  if (verdict && !verdict.mayDecide && routeOf) {
+    const firstMessage = (topItem?.evidence.ids ?? []).find((id) => data.pendingActions.some((a) => a.id === id && a.queue === "client_message"))
+    if (firstMessage) verdict = { ...verdict, decidedBy: await routeOf(firstMessage) }
+  }
   const workspaceLinks = commandCenterWorkspaces(getNavigationForRole(toCanonicalRoles([userType])), { leadDesk: LEAD_DESK_USER_TYPES.has(userType), platform: isSuperadmin })
   const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
   const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
@@ -455,7 +497,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list (wave 159: always rendered, so a
           view the loader could not build is SAID, never a missing card). */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} />
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} />
       </div>
       {tenantHalt?.halted && (
         <div className="mx-6 mt-4">
@@ -477,7 +519,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           <AuthorityControls {...controls} />
         </div>
       ) : null}
-      {trust && <TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} />}
+      {/* Inside the page's gutter like every other card (wave 159 round QZ, lane QU0: it ran edge to edge, out of line). */}
+      {trust && <div className="mx-6 mt-4"><TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} /></div>}
       {/* ANNOUNCE TO MY TEAM — the principal's internal broadcast composer.
           Page entry is already principal-gated (mayEnter above, the same
           tier-parity rule); the server action re-enforces it. In-app only. */}
@@ -524,7 +567,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           />
         </div>
       )}
-      {qbr?.ok && (
+      {qbr?.ok && tenantPrincipalView && (
         <div className="mx-6 mt-4">
           <QuarterlyReviewCard review={qbr.review} pulse={qbr.pulse} />
         </div>
@@ -551,13 +594,13 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p>
               <span className="font-medium">Showing: {scopeLabel}</span>
-              {baseScope?.basis?.length ? <span className="text-muted-foreground"> — {baseScope.basis.slice(0, 2).join("; ")}</span> : null}
+              {scopeBasisWords.length ? <span className="text-muted-foreground"> — {scopeBasisWords.join("; ")}</span> : null}
             </p>
             <Link href="/dashboard/settings/offices" className="inline-flex min-h-9 items-center rounded-md border px-3 font-medium underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
               Offices and access
             </Link>
           </div>
-          {scopeRefusal && <p role="status" className="mt-1 text-red-700">{scopeRefusal}</p>}
+          {scopeRefusal && <p role="status" className="mt-1 text-red-700">{plainScopeBasis([scopeRefusal], scopeNames).join(" ")}</p>}
         </section>
       )}
       {/* The board reads the rail's queue: only a seat that may decide receives items (review seats and platform staff: rail.actions

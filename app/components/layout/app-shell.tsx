@@ -245,11 +245,22 @@ export function AppShell({ children }: AppShellProps) {
           )}
 
           <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto pb-20 lg:pb-0 bg-canvas focus:outline-none">
-            <div className="h-full">{children}</div>
-            {/* The platform's DISPLAYED rights notice (wave 144 — owner ruling 18; lane 144H Outside-lane 5). */}
-            <footer className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
-              <a href="/legal" className="underline underline-offset-2 hover:text-foreground">Copyright and licensing notice</a>
-            </footer>
+            {/* The footer and the launcher clearance sit INSIDE this wrapper, after the page (wave 159 round QZ, lane QU0). The
+                wrapper is exactly main's height (h-full — pages that fill the screen size themselves against it), so a page
+                taller than the screen overflows it; siblings AFTER the wrapper were laid out at main's height, i.e. in the
+                middle of a long page — the rights notice was drawn across the page's cards (measured, lane QU0 renders) and the
+                clearance block added no room at the end. In flow after the page's own box, both follow its real end. */}
+            <div className="h-full">
+              {children}
+              {/* The platform's DISPLAYED rights notice (wave 144 — owner ruling 18; lane 144H Outside-lane 5). */}
+              <footer className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                <a href="/legal" className="underline underline-offset-2 hover:text-foreground">Copyright and licensing notice</a>
+              </footer>
+              {/* Launcher clearance: the end of every page scrolls clear of the floating launchers (the assistant at 24px +
+                  52px on a desktop; the voice launcher above the bottom nav on a phone — the nav's own clearance is main's
+                  pb-20), so no card, button or footer link finishes its scroll underneath one. */}
+              <div aria-hidden="true" data-launcher-clearance="" className="h-16 lg:h-20" />
+            </div>
           </main>
 
           {!hideBottomNav && (

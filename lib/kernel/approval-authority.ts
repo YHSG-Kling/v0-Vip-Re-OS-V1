@@ -13,8 +13,9 @@
 // Built on the survivors, not beside them (§1, LAW 2):
 //   · the seat roster — lib/auth/resolve-user-role.ts TENANT_ADMIN_USER_TYPES (derived, never retyped), through
 //     lib/kernel/org-recipients.ts ORG_STAFF_ROLES (the roster minus team_lead — the brokerage-level seats);
-//   · team lead — teams.team_lead_id (a users.id; CLAUDE.md §4 "Team lead anchors on teams.team_lead_id"); team
-//     membership — team_members.agent_id (agents.id); agents.id ↔ users.id crossed through agents.user_id (§3);
+//   · team lead — teams.team_lead_id (a users.id; CLAUDE.md §4 "Team lead anchors on teams.team_lead_id"); an agent's
+//     team — the ONE team precedence rule (lib/kernel/resolve-user-team.ts, through agentTeamIds below), never a
+//     team_members read of its own; agents.id ↔ users.id crossed through agents.user_id (§3);
 //   · the approvals themselves stay where they live (approval_items, social_posts.approved_by, the per-table
 //     approval_status columns and the unified queue lib/kernel/approval-queue-aggregator.ts) — this module decides
 //     WHO, it stores nothing.
@@ -81,6 +82,24 @@ async function db(client?: Db): Promise<Db> {
   return createServiceClient() as unknown as Db
 }
 
+/**
+ * AN AGENT'S TEAM, FOR AUTHORITY (wave 159 round QZ, lane QA — cross-lane with lane QM2). The ONE team precedence rule: the
+ * team the person LEADS → users.team_id → an in-force roster row (is_active and an effective window that has not closed) →
+ * agents.team_id (lib/kernel/resolve-user-team.ts). After QM2, team_members is the historical commission roster: a row left
+ * behind by a team move, or one whose window closed, grants NO operational reach. The four reads this replaces each asked
+ * team_members alone for every active row, so a FORMER team lead kept approving the agent's pieces and kept a borrowed grant
+ * alive after the agent's own record said they had moved. Read through the TENANT resolver because it fails closed (any
+ * refused roster read refuses); the one-person resolveUserTeam logs a refusal and falls through to a lower-precedence source,
+ * which an authority check must not do. One team or none — never a list of every roster row.
+ */
+async function agentTeamIds(svc: Db, brokerageId: string, agentId: string): Promise<{ ok: true; teamIds: string[] } | { ok: false; reason: string }> {
+  const { resolveTenantAgentTeams } = await import("@/lib/kernel/resolve-user-team")
+  const r = await resolveTenantAgentTeams(svc as never, brokerageId)
+  if (!r.ok) return { ok: false, reason: `the team roster could not be read (${r.degraded.join(", ") || r.error})` }
+  const teamId = r.agents.find((a) => a.agentId === agentId)?.teamId ?? null
+  return { ok: true, teamIds: teamId ? [teamId] : [] }
+}
+
 /** The brokerage-level approvers: users of this tenant whose seat is on the roster (ORG_STAFF_ROLES), plus role GRANTS
  *  pinned to this tenant (user_role_assignments — the second half of is_brokerage_admin()). Errors are READ. */
 async function brokerageApprovers(svc: Db, brokerageId: string): Promise<{ ok: true; ids: string[] } | { ok: false; reason: string }> {
@@ -143,12 +162,12 @@ export async function approverFor(input: ApproverForInput): Promise<ApproverDeci
       }
     }
 
-    // ── the team (the asset's own team, else the owner's active team membership) ──
+    // ── the team (the asset's own team, else the owner's team by the one precedence rule — never a roster row alone) ──
     let teamId: string | null = input.scope.teamId ?? null
     if (!teamId && ownerAgentId) {
-      const { data: tm, error: tmErr } = await svc.from("team_members").select("team_id").eq("agent_id", ownerAgentId).eq("brokerage_id", input.brokerageId).eq("is_active", true).limit(1)
-      if (tmErr) return { ok: false, reason: `the owner's team membership could not be read (${tmErr.message ?? "refused"})` }
-      teamId = ((tm ?? []) as Array<{ team_id: string | null }>)[0]?.team_id ?? null
+      const t = await agentTeamIds(svc, input.brokerageId, ownerAgentId)
+      if (!t.ok) return { ok: false, reason: `the owner's team could not be read (${t.reason})` }
+      teamId = t.teamIds[0] ?? null
     }
     let teamLeadUserId: string | null = null
     if (teamId) {
@@ -346,7 +365,8 @@ export interface MarketingArtifactScope {
   teamId: string | null
   /** The owner's office (users.location_id) — the multi-location reach test. */
   ownerLocationId: string | null
-  /** The owner's teams (team_members, active) — a team lead oversees their members' work. */
+  /** The owner's team by the one precedence rule (agentTeamIds — one team or none; a roster row alone grants nothing) — a team
+   *  lead oversees their members' work. */
   ownerTeamIds: string[]
   /** visibility_scope = brokerage → the piece speaks for the brokerage; team → for its team. */
   actsFor: "brokerage" | "team" | null
@@ -593,9 +613,9 @@ export async function marketingArtifactScope(client: Db | undefined, brokerageId
   }
   let ownerTeamIds: string[] = []
   if (ownerAgentId) {
-    const { data: tm, error: tmErr } = await svc.from("team_members").select("team_id").eq("agent_id", ownerAgentId).eq("brokerage_id", brokerageId).eq("is_active", true)
-    if (tmErr) return { ok: false, reason: `the owner's team could not be read (${tmErr.message ?? "refused"})` }
-    ownerTeamIds = ((tm ?? []) as Array<{ team_id: string | null }>).map((t) => t.team_id).filter((x): x is string => !!x)
+    const t = await agentTeamIds(svc, brokerageId, ownerAgentId)
+    if (!t.ok) return { ok: false, reason: `the owner's team could not be read (${t.reason})` }
+    ownerTeamIds = t.teamIds
   }
   const vis = cfg.visibility ? (r[cfg.visibility] ?? null) : null
   const teamId = cfg.team ? (r[cfg.team] ?? null) : null
@@ -641,9 +661,9 @@ async function rosterReachesAsset(svc: Db, brokerageId: string, userId: string, 
   }
   let ownerTeamIds: string[] = scope.teamId ? [scope.teamId] : []
   if (ownerAgentId) {
-    const { data, error } = await svc.from("team_members").select("team_id").eq("agent_id", ownerAgentId).eq("brokerage_id", brokerageId).eq("is_active", true)
-    if (error) return { ok: false, reason: `the owner's team could not be read (${error.message ?? "refused"})` }
-    ownerTeamIds = [...ownerTeamIds, ...((data ?? []) as Array<{ team_id: string | null }>).map((t) => t.team_id).filter((x): x is string => !!x)]
+    const t = await agentTeamIds(svc, brokerageId, ownerAgentId)
+    if (!t.ok) return { ok: false, reason: `the owner's team could not be read (${t.reason})` }
+    ownerTeamIds = [...ownerTeamIds, ...t.teamIds]
   }
   // the owning team's lead is admitted by the C5 decision itself (teams.team_lead_id) — never narrowed here
   if (ownerTeamIds.some((t) => facts.ledTeamIds.includes(t))) return { ok: true }
@@ -893,9 +913,9 @@ export async function resolveAgentMarketingGrant(client: Db | undefined, input: 
   const borrowed = (g: AgentMarketingGrant) => !!g.grantedBy && g.grantedBy !== input.principalUserId && !g.confirmedByPrincipalAt
   let teamIds: string[] = []
   if (grants.some((g) => g.scopeKind === "team" || borrowed(g))) {
-    const { data: tm, error: tmErr } = await svc.from("team_members").select("team_id").eq("agent_id", agent.id).eq("brokerage_id", input.brokerageId).eq("is_active", true)
-    if (tmErr) return { ok: false, code: "unreadable", reason: `the grant could not be checked (the agent's team: ${tmErr.message ?? "refused"}) — nothing runs until it can` }
-    teamIds = ((tm ?? []) as Array<{ team_id: string | null }>).map((t) => t.team_id).filter((x): x is string => !!x)
+    const t = await agentTeamIds(svc, input.brokerageId, agent.id)
+    if (!t.ok) return { ok: false, code: "unreadable", reason: `the grant could not be checked (the agent's team: ${t.reason}) — nothing runs until it can` }
+    teamIds = t.teamIds
   }
   let firstFail: { code: AgentGrantFailCode; reason: string } | null = null
   for (const g of grants) {
@@ -1454,6 +1474,18 @@ async function loadMessageFacts(svc: Db, brokerageId: string, messageIds: string
   const { data: ou, error: ouErr } = ownerUserIds.length ? await svc.from("users").select("id, first_name, last_name, location_id, team_id").eq("brokerage_id", brokerageId).in("id", ownerUserIds) : { data: [], error: null }
   if (ouErr) return { ok: false, reason: "the agent who owns a message's client could not be read" }
   const owners = new Map(((ou ?? []) as Array<Record<string, any>>).map((u) => [u.id as string, u]))
+  // The owning agent's team, when the message's own record carries none: the ONE precedence rule (the team they lead →
+  // users.team_id → an in-force roster row → agents.team_id), read once per batch and only when needed. It used to be
+  // agents.team_id before users.team_id — the reverse of the rule, so a stale agents row put a moved agent's client in the
+  // old team's coverage. A refused roster read refuses (fail closed).
+  const recordTeamOf = (m: Record<string, any>) => (m.recipient_contact_id ? contacts.get(m.recipient_contact_id)?.team_id : null) ?? (m.entity_type === "listing" ? listings.get(m.entity_id)?.team_id : null) ?? null
+  const agentTeam = new Map<string, string | null>()
+  if (msgs.some((m) => !recordTeamOf(m) && !!ownerAgentOf(m))) {
+    const { resolveTenantAgentTeams } = await import("@/lib/kernel/resolve-user-team")
+    const roster = await resolveTenantAgentTeams(svc as never, brokerageId)
+    if (!roster.ok) return { ok: false, reason: "the team roster could not be read" }
+    for (const x of roster.agents) agentTeam.set(x.agentId, x.teamId)
+  }
   const { coverageRedirect } = await import("@/lib/agents/coverage-mode")
   for (const m of msgs) {
     const c = m.recipient_contact_id ? contacts.get(m.recipient_contact_id) ?? null : null
@@ -1468,7 +1500,7 @@ async function loadMessageFacts(svc: Db, brokerageId: string, messageIds: string
       revision: routineMessageRevision(m), status: m.status ?? null, act: null,
       ownerAgentId: agentId, ownerUserId: a?.user_id ?? null, ownerName: owner ? personName(owner, "their agent") : agentId ? "their agent" : "the brokerage",
       officeId: c?.location_id ?? listing?.location_id ?? owner?.location_id ?? a?.location_id ?? null,
-      teamId: c?.team_id ?? listing?.team_id ?? a?.team_id ?? owner?.team_id ?? null,
+      teamId: recordTeamOf(m) ?? (agentId ? agentTeam.get(agentId) ?? null : null),
       contactId: m.recipient_contact_id ?? null, leadId: m.recipient_lead_id ?? null,
       dealId: m.entity_type === "transaction" ? m.entity_id ?? null : null, listingId: m.entity_type === "listing" ? m.entity_id ?? null : null,
       assignedTcUserId: c?.tc_user_id ?? null, assignedComplianceUserId: c?.compliance_officer_id ?? null,

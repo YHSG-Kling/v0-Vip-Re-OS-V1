@@ -579,6 +579,44 @@ async function main() {
       ready && holds(co1, M.M1) && !holds(co1, M.M2) && coSee?.ok === true && coSee.you?.may === false && /covers other offices or teams/.test(String(coSee.you?.why)), { why: coSee?.you })
   }
 
+  // ═══ QZ34 (cross-lane QM2) — a team move: the roster row left behind grants nothing ══════════════════════════════════════
+  // Ava (agent, team 1 / North) moved to team 2 / South by her own record (users.team_id, agents.team_id, her placement); the
+  // team-1 roster row the move left behind is ENDED by its window (effective_to in the past) but still flagged active — the
+  // shape lane QM2's m1510 ends in the live roster. Lena leads team 1: she is Ava's FORMER team lead. Liam leads team 2.
+  section("QZ34 · a team move — the roster row left behind grants the former team lead nothing (cross-lane, lane QM2)")
+  {
+    const approverForFn = fn(AUTH, "approverFor"), grantFn = fn(AUTH, "resolveAgentMarketingGrant")
+    const grantKey = (AUTH as any)?.MARKETING_AGENT_GRANTS_KEY ?? "marketing_agent_grants"
+    const moved = (grantor: string) => {
+      fresh()
+      Object.assign(rowOf("users", U.AG1), { team_id: TA2, location_id: LA2 })
+      Object.assign(rowOf("agents", A.AG1), { team_id: TA2, location_id: LA2 })
+      for (const r of Q.mem.tables.organization_members) if (r.user_id === U.AG1) Object.assign(r, { team_id: TA2, location_id: LA2 })
+      Object.assign(rowOf("contacts", C.C1), { team_id: null })
+      Q.mem.tables.team_members.push(
+        { id: id("7", 1), brokerage_id: BA, agent_id: A.AG1, team_id: TA1, is_active: true, effective_from: iso(-400 * DAY), effective_to: iso(-3 * DAY) },
+        { id: id("7", 2), brokerage_id: BA, agent_id: A.AG2, team_id: TA2, is_active: true, effective_from: iso(-400 * DAY), effective_to: null },
+      )
+      for (const r of Q.mem.tables.organization_members) if (r.user_id === U.TC1) r.permissions = { [grantKey]: [{
+        grant_id: "g-ava-1", principal_user_id: U.AG1, principal_agent_id: A.AG1, granted_by: grantor, granted_at: iso(-10 * DAY),
+        effective_from: iso(-10 * DAY), expires_at: iso(30 * DAY), kinds: ["social_post"], ops: ["prepare", "edit", "submit"], connected_account_ids: [],
+      }] }
+    }
+    moved(U.LEAD1)
+    const ap = approverForFn ? (await quiet(() => approverForFn({ brokerageId: BA, assetKind: "social_post", scope: { agentId: A.AG1 }, client: Q.mem }))).r as any : null
+    const g1 = grantFn ? (await quiet(() => grantFn(Q.mem, { brokerageId: BA, staffUserId: U.TC1, principalUserId: U.AG1, op: "prepare", kind: "social_post" }))).r as any : null
+    const lead1Card = await cards(U.LEAD1), lead2Card = await cards(U.LEAD2)
+    moved(U.LEAD2)
+    const g2 = grantFn ? (await quiet(() => grantFn(Q.mem, { brokerageId: BA, staffUserId: U.TC1, principalUserId: U.AG1, op: "prepare", kind: "social_post" }))).r as any : null
+    const permitted: string[] = ap?.ok ? ap.permittedUserIds : []
+    check("QZ34 NEGATIVE a former team lead whose roster row for the agent has ENDED cannot approve for that team: not among who may approve the agent's post, the borrowed grant they issued is refused as no longer covering her, and they hold no card for her client",
+      !!approverForFn && !!grantFn && ap?.ok === true && !permitted.includes(U.LEAD1) && g1?.ok === false && g1?.code === "grantor" && !holds(lead1Card, M.M1),
+      { permitted: permitted.map((u) => rowOf("users", u)?.first_name), grant: g1?.ok ?? null, code: g1?.code, reason: g1?.reason, lead1Card: holds(lead1Card, M.M1) })
+    check("QZ34 POSITIVE (control) the agent's current team lead may approve the same post, a grant they issued is in force, and they hold the card for her client — the move re-routed authority, it did not remove it",
+      ap?.ok === true && permitted.includes(U.LEAD2) && permitted.includes(U.AG1) && g2?.ok === true && holds(lead2Card, M.M1),
+      { permitted: permitted.map((u) => rowOf("users", u)?.first_name), grant: g2?.ok ?? null, reason: g2?.reason, lead2Card: holds(lead2Card, M.M1) })
+  }
+
   // ═══ the screens: what a person reads on the decision card and in the inspector ═════════════════════════════════════════
   section("Screens · the decision card's authority box and the read-only inspector (rendered)")
   {
@@ -619,6 +657,55 @@ async function main() {
     check("QZ34 NEGATIVE the controls never offer the AI ISA or the person themselves as a backup, and their words carry no stored key or id (ids are form values only)",
       !!ownCtl?.ok && !!agCtl?.ok && !pick(ownCtl).includes(U.MACH) && !pick(ownCtl).includes(U.OWN) && !pick(agCtl).includes(U.AG1) && !pick(agCtl).includes(U.MACH) && ctlLeaks.length === 0,
       { mach: pick(ownCtl).includes(U.MACH), leaks: ctlLeaks.slice(0, 5) })
+
+    // ── THE NEXT BEST ACTION AND THE RAIL AGREE (lane QU0 cross-lane): for the same item, the dark card's verdict ("Decide now" or
+    // "not yours") is the rail's — the card is in the rail exactly when the panel offers "Decide now". Both rendered together,
+    // as the page renders them, from the delegated cards of the one selection, for a team lead, an office broker and the owner;
+    // each seat meets an item it may decide (office 1, team A) and the owner and none of the others an item from office 2.
+    const verdictFor = fn(EF, "nextActionVerdictFor"), Rail = fn(AC, "DecisionRail"), Provider = fn(AC, "DecisionQueueProvider")
+    const itemFor = (mid: string) => ({
+      rank: 1, key: "human_intervention:sla_breached", category: "human_intervention", severity: "high", title: "1 approval past the SLA",
+      why: "The managers drafted it; nothing reaches a client until a person releases it.", count: 1, exposureCents: null, oldestAt: T_PROPOSED,
+      evidence: { table: "approval queues", filter: "past the response target", count: 1, via: "the approval queues", ids: [mid] },
+      door: { label: "Decide now", href: "/dashboard/admin/command-center#approval-queue" }, managers: ["deal_coordinator"],
+    })
+    const viewFor = (mid: string) => ({
+      headline: "", scope: "brokerage", exceptions: [itemFor(mid)], categories: [{ key: "human_intervention", label: "Opportunities needing a human", status: "published", count: 1 }],
+      activity: { status: "counted", total: 3, windowStart: iso(-DAY), windowEnd: iso(0), windowSource: "last_visit", denominator: "governed actions", buckets: [], unbucketed: 0, blindSpots: [] },
+      handledAutomatically: { total: 3, buckets: [], unbucketed: 0 },
+    })
+    const seats: Array<[string, string, string]> = [["team lead", U.LEAD1, "team_lead"], ["office broker", U.BRK1, "broker"], ["owner", U.OWN, "broker_owner"]]
+    const agree: Array<Record<string, unknown>> = []
+    for (const [who, seat, userType] of seats) {
+      for (const mid of [M.M1, M.M2]) {
+        fresh()
+        const mine = await cards(seat)
+        const actions = [{ ...act, id: M.M1 }, { ...act, id: M.M2, actionInput: { ...act.actionInput, body: "A different client's update." } }]
+        const r = railFor && mine?.ok ? railFor({ actions, userType, isPlatform: false, delegated: { actionIds: mine.actionIds, cards: mine.cards } }) : null
+        let v = verdictFor && r ? verdictFor({ item: itemFor(mid), rail: r }) : null
+        if (v && !v.mayDecide && select) {
+          const sel = (await quiet(() => select(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: mid }, record: "none" }))).r as any
+          v = { ...v, decidedBy: sel?.ok && sel.decided ? `${sel.decided.name} (${sel.decided.seatWords})` : null }
+        }
+        const page = r && Rail && Provider && EF.ExceptionsFirstPanel ? renderToStaticMarkup(React.createElement(Provider, { initial: r.actions, live: r.authority.mode === "decide" },
+          React.createElement(EF.ExceptionsFirstPanel, { view: viewFor(mid), shape: "brokerage", scopeLabel: "Brokerage — all locations", now: new Date(NOW), rail: React.createElement(Rail, { authority: r.authority, heldSendTotals: null, autoHandled: null }), verdict: v }))) : ""
+        const panelSays = /data-verdict="decide"/.test(page) ? "decide" : /data-verdict="not-yours"/.test(page) ? "not-yours" : "none"
+        const railHolds = !!r && r.authority.canDecide && r.actions.some((a: any) => a.id === mid)
+        const bodyShown = mid === M.M1 ? BODY1.slice(0, 30) : "A different client's update."
+        const cardShown = plainText(page).includes(bodyShown)
+        const sentence = plainText(page).match(/Not yours to decide — [^.]*\./)?.[0] ?? null
+        agree.push({ who, item: mid === M.M1 ? "office 1" : "office 2", panelSays, railHolds, cardShown, sentence })
+      }
+    }
+    const expected: Record<string, [string, string]> = { "team lead": ["decide", "not-yours"], "office broker": ["decide", "not-yours"], owner: ["decide", "decide"] }
+    const same = agree.length === 6 && agree.every((x) => (x.panelSays === "decide") === x.railHolds && x.railHolds === x.cardShown)
+    const asRuled = agree.every((x) => x.panelSays === expected[String(x.who)][x.item === "office 1" ? 0 : 1])
+    check("QZ02 POSITIVE the next best action and the rail agree for the same item: the dark card offers \"Decide now\" exactly when the rail shows that item's card to this viewer — team lead, office broker and owner, an item each may decide and one only the owner may",
+      !!verdictFor && same && asRuled, verdictFor ? agree : absent("nextActionVerdictFor"))
+    const named = agree.filter((x) => x.panelSays === "not-yours")
+    check("QZ34 NEGATIVE an item that is not the viewer's is never offered as \"Decide now\": the dark card says it is not theirs and names who the one selection routes it to (the client's own agent, first by assignment), and no card offers to decide it",
+      !!verdictFor && named.length === 2 && named.every((x) => /^Not yours to decide — it goes to Abe \S+ \(agent\)\.$/.test(String(x.sentence)) && x.cardShown === false),
+      verdictFor ? named : absent("nextActionVerdictFor"))
   }
 
   // ═══ QZ31 — several admin seats: the owner of record is read from the tenant-creation record, never guessed as the oldest seat ═
@@ -717,7 +804,14 @@ async function main() {
     pure rule and machineGrantCoversSend, because the real send path past the gate reaches provider code (network is blocked here).
   · Onboarding a second holder of a role (QZ31) is not driven — the fixture seats them; their decisions, cards and claims are driven.
   · The AI ISA's lead touches (lib/ai-isa/lead-action-plan.ts releaseDueLeadTouches) keep the tenant's require_broker_approval rule —
-    a lead is the lead desk's, not a client message; not judged here.`)
+    a lead is the lead desk's, not a client message; not judged here.
+  · The team move (cross-lane, lane QM2) is SEEDED, not made through moveSeatToTeam: the fixture writes the moved agent's own record
+    and leaves the old roster row behind with its window closed. A roster row closed only by is_active=false reads the same before
+    and after this lane, so it is not the negative. The approval doors and the grant check read the team through the tenant roster
+    resolver (fails closed); the one-person resolveUserTeam, which logs a refused read and falls through, is not used for authority.
+  · AI ISA contact engagements (app/actions/ai-isa/engage-contact.ts, systemSource 'ai_isa_contact') map to no manager in
+    SYSTEM_SOURCE_TO_MANAGER, so the dispatcher's autonomy gate never sees them as the AI ISA's — gated only by the tenant's AI ISA
+    switch. Not driven here; an owner ruling (does the switch count as the standing policy?) is needed before they are held.`)
   if (failed > 0) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

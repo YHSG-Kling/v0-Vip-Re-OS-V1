@@ -989,6 +989,7 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: Int
         <button
           onClick={() => setOpen(true)}
           aria-label="Open AI Assistant"
+          data-floating-launcher=""
           style={{
             position: "fixed",
             bottom: "24px",

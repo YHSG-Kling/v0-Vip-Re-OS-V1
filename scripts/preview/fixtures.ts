@@ -45,6 +45,9 @@ export interface Persona {
   agentId: string | null
   /** the contact a portal persona IS (contacts.id) */
   contactId?: string
+  /** the vendor a vendor seat stands for (user_role_assignments.vendor_id → vendors.id; a lender or title agent is a VENDOR
+   *  CATEGORY, never a user type — CLAUDE.md §4) */
+  vendorId?: string
 }
 
 const U = (n: number) => fx("a1", n)
@@ -62,6 +65,12 @@ export const PERSONAS: Record<string, Persona> = {
   seller:       { key: "seller", label: "Seller (portal)", userId: U(9), email: "helen.castillo@mail.example", firstName: "Helen", lastName: "Castillo", userType: "contact", platformRole: null, brokerageId: TENANT, locationId: null, teamId: null, agentId: null, contactId: fx("d1", 1) },
   buyer:        { key: "buyer", label: "Buyer (portal)", userId: U(10), email: "aisha.morgan@mail.example", firstName: "Aisha", lastName: "Morgan", userType: "contact", platformRole: null, brokerageId: TENANT, locationId: null, teamId: null, agentId: null, contactId: fx("d1", 2) },
   emptyOwner:   { key: "emptyOwner", label: "Broker owner, EMPTY tenant", userId: U(11), email: "owner@quietwater.example", firstName: "Rowan", lastName: "Pike", userType: "broker_owner", platformRole: null, brokerageId: EMPTY_TENANT, locationId: null, teamId: null, agentId: null },
+  // wave 159 round QZ (lane QU0): the seats the route manifest found with no capture persona — platform administration
+  // (superadmin pages) and the three vendor portals (a lender and a title agent are vendor CATEGORIES on a 'vendor' seat).
+  platformAdmin: { key: "platformAdmin", label: "Platform administrator (superadmin)", userId: U(13), email: "ines.carver@platform.example", firstName: "Ines", lastName: "Carver", userType: "admin", platformRole: "superadmin", brokerageId: null, locationId: null, teamId: null, agentId: null },
+  vendor:       { key: "vendor", label: "Vendor — photographer (portal)", userId: U(14), email: "kai.ortega@lumenphoto.example", firstName: "Kai", lastName: "Ortega", userType: "vendor", platformRole: null, brokerageId: TENANT, locationId: null, teamId: null, agentId: null, vendorId: fx("a5", 1) },
+  lender:       { key: "lender", label: "Lender (vendor seat, category lender)", userId: U(15), email: "nora.vance@harborlinelending.example", firstName: "Nora", lastName: "Vance", userType: "vendor", platformRole: null, brokerageId: TENANT, locationId: null, teamId: null, agentId: null, vendorId: fx("a5", 2) },
+  titleAgent:   { key: "titleAgent", label: "Title agent (vendor seat, category title)", userId: U(16), email: "omar.reed@keystonetitle.example", firstName: "Omar", lastName: "Reed", userType: "vendor", platformRole: null, brokerageId: TENANT, locationId: null, teamId: null, agentId: null, vendorId: fx("a5", 3) },
   emptyAgent:   { key: "emptyAgent", label: "Agent, EMPTY tenant", userId: U(12), email: "agent@quietwater.example", firstName: "Ari", lastName: "Lund", userType: "agent", platformRole: null, brokerageId: EMPTY_TENANT, locationId: null, teamId: null, agentId: A(12) },
 }
 
@@ -136,8 +145,16 @@ export function buildFixtures(): Db {
       })
     }
     if (p.brokerageId && p.userType !== "contact") {
-      put("user_role_assignments", { id: fx("a3", Number(p.userId.slice(-2))), user_id: p.userId, role: p.userType, brokerage_id: p.brokerageId, agent_id: p.agentId, team_id: p.teamId, created_at: iso(-300) })
+      put("user_role_assignments", { id: fx("a3", Number(p.userId.slice(-2))), user_id: p.userId, role: p.userType, brokerage_id: p.brokerageId, agent_id: p.agentId, team_id: p.teamId, vendor_id: p.vendorId ?? null, created_at: iso(-300) })
     }
+  }
+  // the three vendor seats' vendors (wave 159 round QZ, lane QU0) — one photographer, one lender, one title company
+  for (const [n, name, category, email] of [
+    [1, "Lumen Coastal Photography", "photographer", PERSONAS.vendor.email],
+    [2, "Harborline Lending", "lender", PERSONAS.lender.email],
+    [3, "Keystone Title & Escrow", "title", PERSONAS.titleAgent.email],
+  ] as const) {
+    put("vendors", { id: fx("a5", n), brokerage_id: TENANT, name, category, email, phone: `(555) 016-10${n}0`, status: "active", access_level: "transaction_only", visible_in_portal: true, preferred: n === 2, rating: 4.8, created_at: iso(-200), updated_at: iso(-3) })
   }
   // the owner's recorded tenant leadership grant; the office broker's office grant; the team lead's team grant
   put("organization_members", { id: fx("a4", 1), brokerage_id: TENANT, user_id: PERSONAS.owner.userId, scope_kind: "tenant", access_level: "leadership", source: "provisioning", revoked_at: null, joined_at: iso(-400) })
