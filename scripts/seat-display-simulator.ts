@@ -472,7 +472,10 @@ console.log("\n[a workspace with no AGENT is inert, and says so]")
   check("the seat resolver reports the roles in use, from BOTH sources",
     /rolesInUse/.test(usage) && /assignments\b/.test(usage))
   check("…restricted to seat HOLDERS — a suspended user's role is not in use",
-    /for \(const u of holders\) \{[\s\S]{0,200}rolesInUse\.add/.test(usage) && /const working = users\.filter\(\(u\) => u\.status !== "suspended"\)/.test(usage))
+    // Wave 159 QZ (lane QC1, gate QZ35): "working" became ONE predicate (holdsWorkingSeatStatus — suspended, inactive or removed
+    // members hold no seat). The rule is unchanged for a suspended user; asserted on the predicate, not on its former spelling.
+    /for \(const u of holders\) \{[\s\S]{0,200}rolesInUse\.add/.test(usage) && (/const working = users\.filter\(\(u\) => u\.status !== "suspended"\)/.test(usage)
+      || (/const working = users\.filter\(holdsWorkingSeatStatus\)/.test(usage) && /export function holdsWorkingSeatStatus\([^)]*\)[^{]*\{[^}]*u\.status !== "suspended"/.test(usage))))
   const panel = src("app/dashboard/settings/components/os/user-access-panel.tsx")
   check("the panel shows the advisory", /agentRoleAdvisory/.test(panel))
   // Comment-stripped: the fix documents the phrase it replaced, so a raw search

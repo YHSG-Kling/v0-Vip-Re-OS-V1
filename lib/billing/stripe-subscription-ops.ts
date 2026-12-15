@@ -28,6 +28,21 @@ export function isStripeConfigured(): boolean {
 
 function skip(): StripeOpResult { return { applied: false, skipped: true } }
 
+/**
+ * WHICH STRIPE MODE THE KEY IS (wave 159 round QZ, lane QC1 — gate QZ07: "sandbox/test purchases only, with a receipt; no paid
+ * activation without a cap"). Read from the SAME key the seat write uses (STRIPE_SECRET_KEY — @/lib/stripe's synchronous client):
+ * a `sk_test_` / `rk_test_` key is Stripe's SANDBOX (no money moves), a `sk_live_` / `rk_live_` key is LIVE, anything else — no key,
+ * or a value whose mode cannot be told — is `unknown`, and the purchase door REFUSES on it (fail closed: a key nobody can classify
+ * is never treated as the safe one). Never returns or logs any part of the key.
+ */
+export type StripeKeyMode = "sandbox" | "live" | "unknown"
+export function stripeKeyMode(): StripeKeyMode {
+  const k = String(process.env.STRIPE_SECRET_KEY ?? "")
+  if (/^(sk|rk)_test_/.test(k)) return "sandbox"
+  if (/^(sk|rk)_live_/.test(k)) return "live"
+  return "unknown"
+}
+
 async function guard(subscriptionId: string | null | undefined, fn: (stripe: any) => Promise<void>): Promise<StripeOpResult> {
   if (!isStripeConfigured() || !subscriptionId) return skip()
   try {
@@ -75,6 +90,8 @@ export interface SeatItemOpResult extends StripeOpResult {
   /** The seat-package subscription item id after the write (null when skipped / errored). */
   itemId?: string | null
   quantity?: number
+  /** Stripe's own `livemode` on the subscription it changed (false = sandbox) — the receipt records it. */
+  livemode?: boolean | null
 }
 
 /**
@@ -89,28 +106,37 @@ export async function stripeSetSeatPackages(
   subscriptionId: string | null | undefined,
   seatPriceId: string | null | undefined,
   quantity: number,
+  /** WAVE 159 QZ (QC1): `prorationDate` (unix seconds) pins Stripe's proration to the instant the tenant was SHOWN
+   *  (lib/kernel/seat-usage.ts previewSeatPackageChange), so the charge equals the preview; `expectLivemode` refuses BEFORE any
+   *  write when the subscription Stripe returns is in the other mode (a sandbox purchase never lands on a live subscription). */
+  opts?: { prorationDate?: number | null; expectLivemode?: boolean | null },
 ): Promise<SeatItemOpResult> {
   if (!isStripeConfigured() || !subscriptionId) return skip()
   if (!seatPriceId) return { applied: false, skipped: false, error: "this plan has no Stripe seat-package price linked — seats cannot be sold until the catalogue is synced" }
   const qty = Math.max(0, Math.floor(quantity))
+  const proration = { proration_behavior: "create_prorations" as const, ...(opts?.prorationDate ? { proration_date: Math.floor(opts.prorationDate) } : {}) }
   try {
     const { stripe } = await import("@/lib/stripe")
     const sub = await stripe.subscriptions.retrieve(subscriptionId)
+    const livemode = typeof (sub as any).livemode === "boolean" ? ((sub as any).livemode as boolean) : null
+    if (typeof opts?.expectLivemode === "boolean" && livemode !== opts.expectLivemode) {
+      return { applied: false, skipped: false, livemode, error: `the subscription is in Stripe's ${livemode ? "live" : livemode === false ? "test" : "unknown"} mode, not the ${opts.expectLivemode ? "live" : "test"} mode this purchase was previewed in — nothing was changed` }
+    }
     const items = ((sub as any).items?.data ?? []) as Array<{ id: string; price?: { id?: string } | string }>
     const existing = items.find((it) => (typeof it.price === "string" ? it.price : it.price?.id) === seatPriceId)
     if (existing) {
       if (qty === 0) {
-        await stripe.subscriptions.update(subscriptionId, { items: [{ id: existing.id, deleted: true }], proration_behavior: "create_prorations" })
-        return { applied: true, skipped: false, itemId: null, quantity: 0 }
+        await stripe.subscriptions.update(subscriptionId, { items: [{ id: existing.id, deleted: true }], ...proration })
+        return { applied: true, skipped: false, itemId: null, quantity: 0, livemode }
       }
-      await stripe.subscriptions.update(subscriptionId, { items: [{ id: existing.id, quantity: qty }], proration_behavior: "create_prorations" })
-      return { applied: true, skipped: false, itemId: existing.id, quantity: qty }
+      await stripe.subscriptions.update(subscriptionId, { items: [{ id: existing.id, quantity: qty }], ...proration })
+      return { applied: true, skipped: false, itemId: existing.id, quantity: qty, livemode }
     }
-    if (qty === 0) return { applied: true, skipped: false, itemId: null, quantity: 0 }
-    const updated = await stripe.subscriptions.update(subscriptionId, { items: [{ price: seatPriceId, quantity: qty }], proration_behavior: "create_prorations" })
+    if (qty === 0) return { applied: true, skipped: false, itemId: null, quantity: 0, livemode }
+    const updated = await stripe.subscriptions.update(subscriptionId, { items: [{ price: seatPriceId, quantity: qty }], ...proration })
     const added = (((updated as any).items?.data ?? []) as Array<{ id: string; price?: { id?: string } | string }>)
       .find((it) => (typeof it.price === "string" ? it.price : it.price?.id) === seatPriceId)
-    return { applied: true, skipped: false, itemId: added?.id ?? null, quantity: qty }
+    return { applied: true, skipped: false, itemId: added?.id ?? null, quantity: qty, livemode }
   } catch (err: any) { return { applied: false, skipped: false, error: err?.message ?? String(err) } }
 }
 

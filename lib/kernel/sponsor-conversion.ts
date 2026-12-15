@@ -422,11 +422,11 @@ async function computeSponsorDependentGraph(svc: Svc, p: { payerBrokerageId: str
   for (const u of (users ?? []) as Array<Record<string, any>>) {
     const id = String(u.id)
     if (p.actorUserId && id === p.actorUserId) { out.excluded.push({ userId: id, why: "the payer's own actor" }); continue }
-    if (BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(String(u.user_type))) { out.excluded.push({ userId: id, why: `payer admin (${u.user_type})` }); continue }
-    // A SOLO / TEAM payer's own account holder (its team lead) IS the payer — never its own dependent. In a brokerage, a team lead
-    // is a sponsored producer seat and stays eligible.
-    if ((p.payerTier === "team" || p.payerTier === "solo_agent") && TENANT_COMMERCE_ADMIN_USER_TYPES.has(String(u.user_type))) { out.excluded.push({ userId: id, why: `the ${p.payerTier} payer's own account holder` }); continue }
-    if (!(PRODUCER_SEAT_ROLES as readonly string[]).includes(String(u.user_type))) { out.excluded.push({ userId: id, why: `not a sponsored producer seat (${u.user_type})` }); continue }
+    // WHO THE PAYER SPONSORS — the ONE rule, sponsorSeatExclusion (end of this file): the payer's finance admins and, on a solo or
+    // team plan, its account holder ARE the payer, never its dependent; a seat that is not a producer seat is not sponsored. The seat
+    // ledger (lib/kernel/seat-usage.ts resolveSeatLedger) reads the same rule, so the conversion and the bill cannot disagree.
+    const exclusion = sponsorSeatExclusion(u.user_type, p.payerTier)
+    if (exclusion) { out.excluded.push({ userId: id, why: exclusion.why }); continue }
     if (u.status === "suspended" || u.status === "inactive") { out.excluded.push({ userId: id, why: `seat ${u.status}` }); continue }
     producers.push(u)
   }
@@ -1544,4 +1544,21 @@ export function makeSponsorshipSeatStanding(now: Date = new Date(), base?: impor
     }
     return st
   }
+}
+
+/**
+ * WHO A PAYER SPONSORS (wave 159 round QZ, lane QC1 — the ONE rule, moved unchanged out of the dependent loop in computeSponsorDependentGraph so the seat
+ * ledger (lib/kernel/seat-usage.ts resolveSeatLedger) and the conversion read the same answer). A PRODUCER seat (agent / team lead)
+ * is SPONSORED — the brokerage's subscription pays it for the person. The payer's own finance admins, and on a solo or team plan the
+ * account holder (its team lead), ARE the payer — never their own dependent. Anything else is not a sponsored producer seat.
+ * Returns null for a sponsored seat, else which exclusion applies and the sentence the conversion records.
+ */
+export function sponsorSeatExclusion(userType: string | null | undefined, payerTier: string | null | undefined): { kind: "payer_admin" | "account_holder" | "not_producer"; why: string } | null {
+  const t = String(userType ?? "")
+  if (BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(t)) return { kind: "payer_admin", why: `payer admin (${userType})` }
+  // A SOLO / TEAM payer's own account holder (its team lead) IS the payer — never its own dependent. In a brokerage, a team lead
+  // is a sponsored producer seat and stays eligible.
+  if ((payerTier === "team" || payerTier === "solo_agent") && TENANT_COMMERCE_ADMIN_USER_TYPES.has(t)) return { kind: "account_holder", why: `the ${payerTier} payer's own account holder` }
+  if (!(PRODUCER_SEAT_ROLES as readonly string[]).includes(t)) return { kind: "not_producer", why: `not a sponsored producer seat (${userType})` }
+  return null
 }

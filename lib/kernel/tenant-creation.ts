@@ -1428,6 +1428,182 @@ export async function revokeScopeMemberships(svc: Svc, p: {
   return { ok: true, revoked: ids.length, ids }
 }
 
+// ── Scoped responsibilities (wave 159 round QZ, lane QC1 — gate QZ31) ──────────────────────────────────────────
+//
+// WHO COVERS WHICH DESK, WHERE — several people may hold the same role in the same office or team at once (a primary and a
+// backup TC, two compliance officers), each with effective dates. Roles ≠ memberships ≠ assignments: the ROLE is what the
+// person is (users.user_type / user_role_assignments — never changed here); the MEMBERSHIP is where they sit (this table's
+// active scope row); the RESPONSIBILITY is what they cover there. Stored on the membership's `permissions` under the sibling key
+// `responsibilities` — the same carry-bag the marketing grants use (lib/kernel/approval-authority.ts MARKETING_DELEGATION_KEY /
+// MARKETING_AGENT_GRANTS_KEY) — because the live active-scope key (m958 organization_members_active_scope_key) holds ONE row per
+// person per scope, so one person's several responsibilities in an office ride that one row. Nothing new is minted: no table, no
+// role, no user type, no manager. An entry is ENDED, never deleted (ended_at / ended_by / end_reason stay); revoking the
+// membership ends everything it carries. No reader here picks "the" holder — listResponsibilityHolders returns every holder;
+// choosing one (primary first, then backups) is the caller's rule (CROSS-LANE: lib/kernel/approval-authority.ts).
+// Record-level assignment keeps its own survivors: a deal's coordinator (transaction_coordinators / transactions.coordinator_id),
+// a contact's TC (contacts.tc_user_id) and a contact's human ISA (contacts.isa_user_id — owner packet m1350).
+
+/** The desk duties a scope may assign — user_type spellings (one vocabulary, CLAUDE.md §6). A team's lead is teams.team_lead_id
+ *  and an office's broker of record is locations.managing_broker_user_id; neither is restated here. */
+export const RESPONSIBILITY_ROLES = ["tc", "isa", "compliance_officer", "broker_admin"] as const
+export type ResponsibilityRole = (typeof RESPONSIBILITY_ROLES)[number]
+export const RESPONSIBILITY_STANDINGS = ["primary", "backup"] as const
+export type ResponsibilityStanding = (typeof RESPONSIBILITY_STANDINGS)[number]
+export const RESPONSIBILITIES_KEY = "responsibilities"
+
+export interface ScopedResponsibility {
+  role: ResponsibilityRole
+  standing: ResponsibilityStanding
+  effective_from: string
+  effective_to: string | null
+  granted_by: string | null
+  granted_at: string
+  ended_at?: string | null
+  ended_by?: string | null
+  end_reason?: string | null
+}
+
+export interface ResponsibilityHolder {
+  membershipId: string
+  userId: string
+  role: ResponsibilityRole
+  standing: ResponsibilityStanding
+  scope: MembershipScopeKind
+  locationId: string | null
+  teamId: string | null
+  effectiveFrom: string
+  effectiveTo: string | null
+}
+
+/** PURE: every responsibility entry a membership's permissions carry (ended ones included — they are the evidence). */
+export function parseResponsibilities(permissions: unknown): ScopedResponsibility[] {
+  const p = permissions && typeof permissions === "object" && !Array.isArray(permissions) ? (permissions as Record<string, unknown>)[RESPONSIBILITIES_KEY] : null
+  if (!Array.isArray(p)) return []
+  return p.filter((e): e is ScopedResponsibility => !!e && typeof e === "object"
+    && (RESPONSIBILITY_ROLES as readonly unknown[]).includes((e as ScopedResponsibility).role)
+    && (RESPONSIBILITY_STANDINGS as readonly unknown[]).includes((e as ScopedResponsibility).standing)
+    && typeof (e as ScopedResponsibility).effective_from === "string")
+}
+
+/** PURE: is this entry in force on `asOf` (YYYY-MM-DD or ISO)? Not ended, started, and not past its end date. */
+export function responsibilityInForce(e: ScopedResponsibility, asOf: string): boolean {
+  const d = asOf.slice(0, 10)
+  return !e.ended_at && e.effective_from.slice(0, 10) <= d && (!e.effective_to || e.effective_to.slice(0, 10) >= d)
+}
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * ASSIGN a responsibility in a scope. The person must be a member of THIS tenant and must HOLD the role (users.user_type or a
+ * user_role_assignments grant) — an assignment never confers a role. The scope's office / team must be this tenant's. The person's
+ * active membership at that scope is reused or granted (grantMembership — source admin_grant); the entry is added, or the
+ * person's open entry for the same role is updated in place (idempotent). Every read's error read; the write COUNTED.
+ * Callers own authorization (app/dashboard/settings/offices/actions.ts assignResponsibilityAction — session tenant, granter scope).
+ */
+export async function assignScopedResponsibility(svc: Svc, p: {
+  brokerageId: string; userId: string; role: string; standing: string
+  scope: string; locationId?: string | null; teamId?: string | null
+  effectiveFrom?: string | null; effectiveTo?: string | null; actorUserId: string | null; now?: Date
+}): Promise<{ ok: true; membershipId: string; created: boolean } | { ok: false; error: string }> {
+  if (!(RESPONSIBILITY_ROLES as readonly string[]).includes(p.role)) return { ok: false, error: "That is not a responsibility an office or team assigns." }
+  if (!(RESPONSIBILITY_STANDINGS as readonly string[]).includes(p.standing)) return { ok: false, error: "Choose primary or backup." }
+  if (!(MEMBERSHIP_SCOPE_KINDS as readonly string[]).includes(p.scope)) return { ok: false, error: "Choose the whole brokerage, an office or a team." }
+  const scope = p.scope as MembershipScopeKind
+  const locationId = scope === "location" ? (p.locationId ?? null) : null
+  const teamId = scope === "team" ? (p.teamId ?? null) : null
+  if (scope === "location" && !locationId) return { ok: false, error: "Choose the office." }
+  if (scope === "team" && !teamId) return { ok: false, error: "Choose the team." }
+  const today = (p.now ?? new Date()).toISOString().slice(0, 10)
+  const from = (p.effectiveFrom ?? "").trim() || today
+  const to = (p.effectiveTo ?? "").trim() || null
+  if (!YMD.test(from) || (to !== null && !YMD.test(to))) return { ok: false, error: "Dates must be written as YYYY-MM-DD." }
+  if (to !== null && to < from) return { ok: false, error: "The end date is before the start date." }
+  const [{ data: person, error: pErr }, { data: grants, error: gErr }] = await Promise.all([
+    svc.from("users").select("id, user_type, status, deleted_at").eq("id", p.userId).eq("brokerage_id", p.brokerageId).maybeSingle(),
+    svc.from("user_role_assignments").select("role").eq("user_id", p.userId).eq("brokerage_id", p.brokerageId),
+  ])
+  if (pErr || gErr) return { ok: false, error: `The person could not be read (${(pErr ?? gErr)?.message}) — nothing was assigned.` }
+  const u = person as { user_type: string | null; status: string | null; deleted_at: string | null } | null
+  if (!u) return { ok: false, error: "That person is not a member of this workspace." }
+  if (u.deleted_at || u.status === "suspended" || u.status === "inactive") return { ok: false, error: "That person's access has been removed — restore it before assigning work." }
+  const held = new Set([u.user_type ?? "", ...((grants ?? []) as Array<{ role: string | null }>).map((g) => g.role ?? "")])
+  if (!held.has(p.role)) return { ok: false, error: "That person does not hold this role — change their role first; an assignment never grants one." }
+  if (locationId) {
+    const { data: loc, error } = await svc.from("locations").select("id").eq("id", locationId).eq("brokerage_id", p.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: `The office could not be read (${error.message}) — nothing was assigned.` }
+    if (!loc) return { ok: false, error: "That office is not one of this workspace's offices." }
+  }
+  if (teamId) {
+    const { data: team, error } = await svc.from("teams").select("id").eq("id", teamId).eq("brokerage_id", p.brokerageId).is("deleted_at", null).maybeSingle()
+    if (error) return { ok: false, error: `The team could not be read (${error.message}) — nothing was assigned.` }
+    if (!team) return { ok: false, error: "That team is not one of this workspace's teams." }
+  }
+  const granted = await grantMembership(svc, { brokerageId: p.brokerageId, userId: p.userId, scope, locationId, teamId, access: "member", source: "admin_grant", grantedBy: p.actorUserId, evidence: { granted_via: "responsibility_assignment", role: p.role } })
+  if (!granted.ok) return { ok: false, error: granted.error }
+  let q = svc.from("organization_members").select("id, permissions").eq("brokerage_id", p.brokerageId).eq("user_id", p.userId).eq("scope_kind", scope).is("revoked_at", null)
+  q = locationId ? q.eq("location_id", locationId) : q.is("location_id", null)
+  q = teamId ? q.eq("team_id", teamId) : q.is("team_id", null)
+  const { data: rows, error: rErr } = await q
+  if (rErr) return { ok: false, error: `The membership could not be read back (${rErr.message}).` }
+  const row = ((rows ?? []) as Array<{ id: string; permissions: unknown }>)[0]
+  if (!row) return { ok: false, error: "The membership was not found after it was granted — nothing was assigned." }
+  const perms = row.permissions && typeof row.permissions === "object" && !Array.isArray(row.permissions) ? { ...(row.permissions as Record<string, unknown>) } : {}
+  const entries = parseResponsibilities(perms)
+  const nowIso = (p.now ?? new Date()).toISOString()
+  const open = entries.findIndex((e) => e.role === p.role && !e.ended_at)
+  const entry: ScopedResponsibility = { role: p.role as ResponsibilityRole, standing: p.standing as ResponsibilityStanding, effective_from: from, effective_to: to, granted_by: p.actorUserId, granted_at: nowIso }
+  const created = open < 0
+  if (created) entries.push(entry)
+  else entries[open] = { ...entries[open], standing: entry.standing, effective_from: from, effective_to: to, granted_by: p.actorUserId, granted_at: nowIso }
+  perms[RESPONSIBILITIES_KEY] = entries
+  const { data: up, error: upErr } = await svc.from("organization_members").update({ permissions: perms, updated_at: nowIso }).eq("id", row.id).eq("brokerage_id", p.brokerageId).is("revoked_at", null).select("id")
+  if (upErr) return { ok: false, error: `The assignment was refused (${upErr.message}).` }
+  if ((up ?? []).length !== 1) return { ok: false, error: "The assignment was not recorded (the membership changed underneath it)." }
+  return { ok: true, membershipId: row.id, created }
+}
+
+/** END a responsibility (stamps ended_at / ended_by / end_reason — the entry stays as evidence). COUNTED. */
+export async function endScopedResponsibility(svc: Svc, p: { brokerageId: string; membershipId: string; role: string; actorUserId: string | null; reason?: string | null; now?: Date }): Promise<{ ok: true; userId: string; scope: MembershipScopeKind; locationId: string | null; teamId: string | null } | { ok: false; error: string }> {
+  const { data, error } = await svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("id", p.membershipId).eq("brokerage_id", p.brokerageId).is("revoked_at", null).maybeSingle()
+  if (error) return { ok: false, error: `The assignment could not be read (${error.message}) — nothing was changed.` }
+  const row = data as { id: string; user_id: string; scope_kind: MembershipScopeKind; location_id: string | null; team_id: string | null; permissions: unknown } | null
+  if (!row) return { ok: false, error: "That assignment is not active in this workspace." }
+  const perms = row.permissions && typeof row.permissions === "object" && !Array.isArray(row.permissions) ? { ...(row.permissions as Record<string, unknown>) } : {}
+  const entries = parseResponsibilities(perms)
+  const i = entries.findIndex((e) => e.role === p.role && !e.ended_at)
+  if (i < 0) return { ok: false, error: "That responsibility is not open on this assignment." }
+  const nowIso = (p.now ?? new Date()).toISOString()
+  entries[i] = { ...entries[i], ended_at: nowIso, ended_by: p.actorUserId, end_reason: (p.reason ?? "").slice(0, 280) || null }
+  perms[RESPONSIBILITIES_KEY] = entries
+  const { data: up, error: upErr } = await svc.from("organization_members").update({ permissions: perms, updated_at: nowIso }).eq("id", row.id).eq("brokerage_id", p.brokerageId).is("revoked_at", null).select("id")
+  if (upErr) return { ok: false, error: `Ending the assignment was refused (${upErr.message}).` }
+  if ((up ?? []).length !== 1) return { ok: false, error: "Ending the assignment matched no row." }
+  return { ok: true, userId: row.user_id, scope: row.scope_kind, locationId: row.location_id, teamId: row.team_id }
+}
+
+/**
+ * EVERY holder of a responsibility in force on `asOf` (default today), optionally narrowed by role / office / team — primary
+ * holders first, then backups; never one picked for the caller. Active memberships only (a revoked membership ends its entries).
+ */
+export async function listResponsibilityHolders(svc: Svc, brokerageId: string, opts?: { role?: string | null; locationId?: string | null; teamId?: string | null; asOf?: string | null }): Promise<{ ok: true; holders: ResponsibilityHolder[] } | { ok: false; error: string }> {
+  let q = svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", brokerageId).is("revoked_at", null)
+  if (opts?.locationId) q = q.eq("location_id", opts.locationId)
+  if (opts?.teamId) q = q.eq("team_id", opts.teamId)
+  const { data, error } = await q
+  if (error) return { ok: false, error: `Assignments could not be read (${error.message}).` }
+  const asOf = (opts?.asOf ?? new Date().toISOString()).slice(0, 10)
+  const holders: ResponsibilityHolder[] = []
+  for (const m of (data ?? []) as Array<{ id: string; user_id: string; scope_kind: MembershipScopeKind; location_id: string | null; team_id: string | null; permissions: unknown }>) {
+    for (const e of parseResponsibilities(m.permissions)) {
+      if (opts?.role && e.role !== opts.role) continue
+      if (!responsibilityInForce(e, asOf)) continue
+      holders.push({ membershipId: m.id, userId: m.user_id, role: e.role, standing: e.standing, scope: m.scope_kind, locationId: m.location_id, teamId: m.team_id, effectiveFrom: e.effective_from, effectiveTo: e.effective_to })
+    }
+  }
+  holders.sort((a, b) => a.role.localeCompare(b.role) || (a.standing === b.standing ? 0 : a.standing === "primary" ? -1 : 1))
+  return { ok: true, holders }
+}
+
 // ── Provisioning ──────────────────────────────────────────────────────────────────────────────────────────────
 
 /**

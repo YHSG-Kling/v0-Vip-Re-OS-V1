@@ -1,6 +1,8 @@
 import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
-import { UsersManagementClient } from "./users-management-client"; import { resolveSessionSeatWords } from "@/lib/kernel/resolve-user-office"
+import { UsersManagementClient, BusinessAdminHub } from "./users-management-client"; import { resolveSessionSeatWords } from "@/lib/kernel/resolve-user-office"
+import { getSeatLedgerAction, getBillingAdminAction } from "@/app/actions/billing"
+import { getResponsibilityBoardAction } from "@/app/dashboard/settings/offices/actions"
 import { SsoConnectionCard } from "./sso-connection-card"
 import { BrokerageAdoptionCard, DealMobilityCard } from "./brokerage-adoption-card"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
@@ -29,7 +31,7 @@ export default async function SettingsUsersPage() {
 
   // Only admin/broker/superadmin can manage users
   if (!isAdminOrBroker({ user_type: userType })) {
-    return <RoleGateNotice surface="User management" audience="your broker, brokerage admins, team leads and the compliance officer" />
+    return <RoleGateNotice surface="Business administration" audience="your broker, brokerage admins, team leads and the compliance officer" />
   }
 
   const brokerageId = profile?.brokerage_id
@@ -64,8 +66,13 @@ export default async function SettingsUsersPage() {
         .order("created_at", { ascending: false })
     : { data: null }
 
+  // THE BUSINESS ADMINISTRATION HUB (wave 159 round QZ, lane QC1): seats and who pays, roles and assignments, subscription, seat
+  // purchase, invoices — each read through its own gated server door (tenant from the SESSION; each refuses in words).
+  const [ledger, billing, board] = await Promise.all([getSeatLedgerAction(), getBillingAdminAction(), getResponsibilityBoardAction()])
+
   return (
     <div className="space-y-6">
+      <BusinessAdminHub ledger={ledger} billing={billing} board={board} viewerId={user.id} />
       <UsersManagementClient
         users={users ?? []}
         currentUserId={user.id}
