@@ -93,6 +93,11 @@ export interface ExceptionItem {
   oldestAt: string | null
   evidence: ExceptionEvidence
   door: ExceptionDoor
+  /** WAVE 159 round QZ (lane QU0 — the round-Z review: "the next best action names a different manager from the decision
+   *  card for the same item"). The AI managers whose DRAFTS this item stands for, most drafts first — set only when the item
+   *  is built from drafted actions. The panel names THESE (the same managerLabel the decision rail prints for each action),
+   *  and falls back to the category's owner only when no draft stands behind the item. */
+  managers?: ManagerKey[]
 }
 
 export interface RankedException extends ExceptionItem { rank: number }
@@ -315,6 +320,15 @@ export function capacityItems(twin: Twin): ExceptionItem[] {
   return out
 }
 
+/** PURE — the managers who drafted these actions, most drafts first (ties by key, so the order never depends on load order).
+ *  Undefined for an empty set: no draft, no manager to name. */
+function draftingManagers(actions: readonly CcAction[]): ManagerKey[] | undefined {
+  const n = new Map<ManagerKey, number>()
+  for (const a of actions) n.set(a.managerKey, (n.get(a.managerKey) ?? 0) + 1)
+  if (n.size === 0) return undefined
+  return [...n].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map(([k]) => k)
+}
+
 /** Client decisions waiting (overdue → high) + approvals past SLA (not compliance-held).
  * @proofSeam exported so scripts/exceptions-first-guard.ts asserts it directly. */
 export function humanInterventionItems(decisions: CcDecision[], actions: CcAction[], now: Date): ExceptionItem[] {
@@ -342,6 +356,7 @@ export function humanInterventionItems(decisions: CcDecision[], actions: CcActio
       count: breached.length, exposureCents: null, oldestAt: oldest(breached.map((a) => a.proposedAt)),
       evidence: { table: "approval queues (agent_client_messages · marketing/asset/ad actions · content)", filter: "status=proposed · slaLevel=breached", count: breached.length, via: "evaluateApprovalSla (loadCommandCenter pendingActions)", ids: breached.map((a) => a.id).slice(0, 10) },
       door: doorOf("human_intervention"),
+      managers: draftingManagers(breached),
     })
   }
   return out
@@ -360,6 +375,7 @@ function compliancePreflightItems(actions: CcAction[]): ExceptionItem[] {
       count: set.length, exposureCents: null, oldestAt: oldest(set.map((a) => a.proposedAt)),
       evidence: { table: "approval queues", filter: `compliance.status=${status}`, count: set.length, via: "compliancePreflight (lib/kernel/manager-dissent.ts)", ids: set.map((a) => a.id).slice(0, 10) },
       door: doorOf("compliance_approval", EXCEPTION_CATEGORIES.human_intervention.door.href),
+      managers: draftingManagers(set),
     })
   }
   return out
@@ -377,6 +393,7 @@ function overspendItems(actions: CcAction[], overruns: Array<{ campaignId: strin
       count: bleed.length, exposureCents: null, oldestAt: oldest(bleed.map((a) => a.proposedAt)),
       evidence: { table: "ad_manager_actions", filter: "action_type=pause_ad_campaign · status=proposed", count: bleed.length, via: "evaluateAdPerformance (lib/ads/ad-manager.ts)", ids: bleed.map((a) => a.id).slice(0, 10) },
       door: doorOf("campaign_overspend", EXCEPTION_CATEGORIES.human_intervention.door.href),
+      managers: draftingManagers(bleed),
     })
   }
   if (overruns.length > 0) {

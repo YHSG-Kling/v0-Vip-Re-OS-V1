@@ -53,7 +53,7 @@ if (!OUT) { console.error("--out is required"); process.exit(2) }
 mkdirSync(OUT, { recursive: true })
 
 export interface ShotRecord {
-  page: string; title: string; tree: string; persona: string | null; variant: "data" | "empty"; width: number; file: string
+  page: string; title: string; tree: string; persona: string | null; variant: "data" | "empty" | "error"; width: number; file: string
   status: number | null; finalUrl: string; redirected: boolean; ms: number
   consoleErrors: string[]; pageErrors: string[]; failedRequests: string[]
   clipped: Array<{ sel: string; text: string; sw: number; cw: number }>; ellipsis: number
@@ -358,8 +358,10 @@ const STEPS: Record<string, (page: Page) => Promise<string>> = {
   },
 }
 
-async function capture(browser: Browser, plan: PagePlan, persona: string | null, variant: "data" | "empty", width: number): Promise<ShotRecord> {
+async function capture(browser: Browser, plan: PagePlan, persona: string | null, variant: "data" | "empty" | "error", width: number): Promise<ShotRecord> {
   await backend("/__preview/reset")
+  // THE ERROR STATE (wave 159 round QZ, lane QU0): the plan names the tables whose reads are refused (42501) for this shot.
+  if (variant === "error" && plan.errorTables?.length) await backend(`/__preview/fail?tables=${encodeURIComponent(plan.errorTables.join(","))}`)
   const ctx = await newContext(browser, persona, width)
   const page = await ctx.newPage()
   const consoleErrors: string[] = []
@@ -396,7 +398,7 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
     const dom = await page.evaluate(() => document.documentElement.outerHTML)
     canaryHits = scanCanaries(plan.canaries, text, payloads.join("\n") + "\n" + dom)
   }
-  const file = `${plan.id}${variant === "empty" ? "--empty" : ""}@${width}.png`
+  const file = `${plan.id}${variant === "empty" ? "--empty" : variant === "error" ? "--error" : ""}@${width}.png`
   const keyboard = await keyboardWalk(page, plan.primary ?? [])
   // the keyboard walk scrolled the page, the shell's inner scroll container and any tab strip; put every scroller back at its start
   await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); window.scrollTo(0, 0); for (const el of Array.from(document.querySelectorAll("body *"))) { const he = el as HTMLElement; if (he.scrollTop > 0) he.scrollTop = 0; if (he.scrollLeft > 0) he.scrollLeft = 0 } })
@@ -467,7 +469,7 @@ async function main() {
   const manifestPath = join(OUT, "manifest.json")
   const prior: ShotRecord[] = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")).shots ?? [] : []
   const shots: ShotRecord[] = RESUME ? prior.filter((s) => s.status !== null) : prior.filter((s) => ONLY.length > 0 && !ONLY.includes(s.page))
-  const have = (page: string, width: number, variant: "data" | "empty") => RESUME && shots.some((s) => s.page === page && s.width === width && s.variant === variant)
+  const have = (page: string, width: number, variant: "data" | "empty" | "error") => RESUME && shots.some((s) => s.page === page && s.width === width && s.variant === variant)
   let browser = await chromium.launch()
   // a headless Chromium that died (it sets its own OOM score above the dev server's) is relaunched, never silently skipped
   const live = async () => { if (!browser.isConnected()) { console.log("[browser] relaunching headless Chromium"); browser = await chromium.launch() } return browser }
@@ -494,6 +496,17 @@ async function main() {
         shots.push(rec)
         console.log(`${plan.id}--empty@1440: ${rec.status} ${rec.finalUrl} console=${rec.consoleErrors.length} pageErr=${rec.pageErrors.length}`)
         writeFileSync(manifestPath, JSON.stringify({ tree: TREE, app: APP, label: SCREEN_LABEL, scale: SCALE, generated: new Date().toISOString(), personas: Object.fromEntries(Object.values(PERSONAS).map((p) => [p.key, p.label])), shots }, null, 2))
+      }
+      // the error state: the plan's own persona with its named reads refused (42501) — one shot at 1440 and one at 390
+      if (plan.errorTables?.length) {
+        for (const w of [1440, 390]) {
+          if (have(plan.id, w, "error")) continue
+          await memoryGuard(Math.max(RSS_LIMIT_GB, SAME_ROUTE_RSS_GB))
+          const rec = await capture(await live(), plan, plan.persona, "error", w)
+          shots.push(rec)
+          console.log(`${plan.id}--error@${w}: ${rec.status} ${rec.finalUrl} console=${rec.consoleErrors.length} pageErr=${rec.pageErrors.length}`)
+          writeFileSync(manifestPath, JSON.stringify({ tree: TREE, app: APP, label: SCREEN_LABEL, scale: SCALE, generated: new Date().toISOString(), personas: Object.fromEntries(Object.values(PERSONAS).map((p) => [p.key, p.label])), shots }, null, 2))
+        }
       }
     }
   } finally {

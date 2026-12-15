@@ -85,3 +85,46 @@ export function plainLabel(map: Readonly<Record<string, string>>, value: string 
   const out = words.split(" ").map((w) => KEEP_CAPS[w] ?? w).join(" ")
   return out.charAt(0).toUpperCase() + out.slice(1)
 }
+
+// ─── Scope basis, in words (wave 159 round QZ, lane QU0) ──────────────────────────────────────────────────────────────────
+// The round-Z review: the Command Center's "Showing:" line printed the hierarchy's own basis lines verbatim — "office admin
+// pinned to 0000c101-0000-…; leads team 0000c201-…". The resolver keeps ids in its basis (the proofs assert them); the screen
+// prints this sentence instead: each id becomes the office's or team's NAME from `names`, an id with no name becomes "an
+// office" / "a team" / "a record", and a line that cites the rulebook (a parenthesis naming CLAUDE.md) loses the parenthesis.
+// A UUID can never leave this function.
+
+const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+
+const SCOPE_BASIS_WORDS: ReadonlyArray<readonly [RegExp, (name: string | null) => string]> = [
+  [/^tenant leadership grant$/i, () => "leadership of the whole brokerage"],
+  [/^owner of record\b/i, () => "owner of the brokerage"],
+  [/^single-office tenant admin\b/i, () => "admin of a single-office brokerage"],
+  [/^office leadership grant (\S+)$/i, (n) => `office leadership of ${n ?? "an office"}`],
+  [/^managing broker of (\S+)$/i, (n) => `managing broker of ${n ?? "an office"}`],
+  [/^office admin pinned to (\S+)$/i, (n) => `office admin at ${n ?? "an office"}`],
+  [/^leads team (\S+)$/i, (n) => `leads ${n ?? "a team"}`],
+  [/^team leadership grant (\S+)$/i, (n) => `team leadership of ${n ?? "a team"}`],
+  [/^own work$/i, () => "your own work"],
+]
+
+/** PURE — the hierarchy's basis lines as a person reads them: ids replaced by names (never printed), duplicates dropped. */
+export function plainScopeBasis(lines: readonly string[] | null | undefined, names: Readonly<Record<string, string>> = {}): string[] {
+  const out: string[] = []
+  for (const raw of lines ?? []) {
+    const line = String(raw ?? "").replace(/\s*\([^)]*CLAUDE\.md[^)]*\)/g, "").trim()
+    if (!line) continue
+    let said: string | null = null
+    for (const [re, words] of SCOPE_BASIS_WORDS) {
+      const m = line.match(re)
+      if (!m) continue
+      const id = m[1] ?? null
+      said = words(id ? (names[id] ?? names[id.toLowerCase()] ?? null) : null)
+      break
+    }
+    if (said === null) said = line.replace(UUID_IN_TEXT, (id) => names[id] ?? names[id.toLowerCase()] ?? "a record")
+    // Belt and braces: a name that itself looked like an id, or a pattern this map does not know, still cannot print one.
+    said = said.replace(UUID_IN_TEXT, "a record")
+    if (!out.includes(said)) out.push(said)
+  }
+  return out
+}

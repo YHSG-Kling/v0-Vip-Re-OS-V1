@@ -6,7 +6,7 @@
  * NEVER imported by app/ or lib/.
  */
 
-import { fx, PERSONAS, SELLER_PRIVATE_CANARIES } from "./fixtures"
+import { fx, PERSONAS, SELLER_PRIVATE_CANARIES, TENANT } from "./fixtures"
 
 /** The label every image carries (stamped above the app's pixels) and every manifest and doc repeats — one spelling. */
 export const SCREEN_LABEL = "running app · fixture backend (not the live database)"
@@ -32,6 +32,12 @@ export interface PagePlan {
   fitViewport?: boolean
   /** "present" marks a POSITIVE CONTROL: the canaries are expected on this (agent-side) page, proving the scan can see them */
   canaryExpect?: "absent" | "present"
+  /** THE ERROR STATE (wave 159 round QZ, lane QU0): capture this plan once more (1440 and 390) with every read of these
+   *  tables refused the way PostgREST refuses one (403 · 42501) — the fixture backend's /__preview/fail. The page must SAY
+   *  what it could not read; a blank or an all-clear is the defect. */
+  errorTables?: readonly string[]
+  /** what this plan proves about access: "denied" marks a seat the page must turn away in words (the denied state). */
+  state?: "denied"
 }
 
 const buyer = PERSONAS.buyer.contactId!
@@ -42,7 +48,7 @@ export const PAGES: PagePlan[] = [
   { id: "command-center-owner", title: "Command Center — broker owner", path: "/dashboard/admin/command-center", persona: "owner", emptyPersona: "emptyOwner", extraWidths: true, critical: true, note: "tenant-wide scope; office/team drill-down offered" },
   { id: "command-center-office", title: "Command Center — office broker", path: "/dashboard/admin/command-center", persona: "officeBroker", critical: true, note: "Harbor office only; no Cedar Hills detail" },
   { id: "command-center-teamlead", title: "Command Center — team lead", path: "/dashboard/admin/command-center", persona: "teamLead", critical: true, note: "own team only" },
-  { id: "command-center-agent", title: "Command Center — agent (gate)", path: "/dashboard/admin/command-center", persona: "agent", critical: true, note: "an agent is not admitted; the gate says so in words" },
+  { id: "command-center-agent", title: "Command Center — agent (gate)", path: "/dashboard/admin/command-center", persona: "agent", critical: true, state: "denied", note: "an agent is not admitted; the gate says so in words" },
   { id: "agent-home", title: "Agent home (the agent's command surface)", path: "/dashboard/agent", persona: "agent", emptyPersona: "emptyAgent", extraWidths: true, critical: true },
   { id: "coaching", title: "Coaching", path: "/dashboard/coaching", persona: "agent", emptyPersona: "emptyAgent", extraWidths: true, critical: true },
   { id: "studio", title: "Marketing Studio — Content & Channel Command Center", path: "/dashboard/marketing/studio?tab=command", persona: "agent", emptyPersona: "emptyAgent", critical: true, primary: ["Design Studio"] },
@@ -59,9 +65,9 @@ export const PAGES: PagePlan[] = [
   { id: "shopping", title: "Shopping — offers", path: "/dashboard/offers", persona: "agent", emptyPersona: "emptyAgent" },
   { id: "presentation", title: "Listing presentation (seller meeting deck)", path: `/dashboard/listings/presentations/${fx("fe", 1)}`, persona: "agent" },
   { id: "leads", title: "Lead Desk", path: "/leads", persona: "owner", emptyPersona: "emptyOwner" },
-  { id: "contacts", title: "Contacts (CRM)", path: "/crm", persona: "agent", emptyPersona: "emptyAgent", extraWidths: true },
-  { id: "listings", title: "Listings", path: "/dashboard/listings", persona: "agent", emptyPersona: "emptyAgent" },
-  { id: "transactions", title: "Deals", path: "/dashboard/transactions", persona: "agent", emptyPersona: "emptyAgent" },
+  { id: "contacts", title: "Contacts (CRM)", path: "/crm", persona: "agent", emptyPersona: "emptyAgent", extraWidths: true, errorTables: ["contacts"] },
+  { id: "listings", title: "Listings", path: "/dashboard/listings", persona: "agent", emptyPersona: "emptyAgent", errorTables: ["listings"] },
+  { id: "transactions", title: "Deals", path: "/dashboard/transactions", persona: "agent", emptyPersona: "emptyAgent", errorTables: ["transactions"] },
   { id: "academy", title: "Academy", path: "/academy", persona: "agent" },
   // the video library — the routable video surface (no presell player route exists under app/)
   { id: "videos", title: "Videos", path: "/dashboard/videos", persona: "agent", emptyPersona: "emptyAgent" },
@@ -72,4 +78,39 @@ export const PAGES: PagePlan[] = [
   { id: "coordinator", title: "Transaction coordinator home", path: "/dashboard/coordinator", persona: "tc" },
   { id: "compliance", title: "Compliance home", path: "/dashboard/compliance", persona: "compliance" },
   { id: "platform-support", title: "Platform staff — support home", path: "/dashboard/support", persona: "platform" },
+
+  // ── wave 159 round QZ (lane QU0): every family of the route manifest (scripts/preview/route-manifest.ts) has a plan, and
+  //    the screens the round-Z review named as never captured are planned by name (MUST_CAPTURE). Persona = a seat whose
+  //    own menu reaches the page; "state: denied" = a seat the page must turn away in words.
+  // Platform staff — the tenant directory and its drill-down (superadmin only)
+  { id: "superadmin-brokerages", title: "Platform — tenant directory", path: "/dashboard/superadmin/brokerages", persona: "platformAdmin", extraWidths: true, critical: true, errorTables: ["brokerages"], note: "every tenant with plan, seats and health; no tenant's private records" },
+  { id: "superadmin-brokerage-detail", title: "Platform — one tenant's drill-down", path: `/dashboard/superadmin/brokerages/${TENANT}`, persona: "platformAdmin", critical: true, note: "Larkhaven Realty Group: offices, seats, plan; act-as is audited, never silent" },
+  { id: "superadmin-brokerages-denied", title: "Platform tenant directory — a tenant owner (denied)", path: "/dashboard/superadmin/brokerages", persona: "owner", state: "denied", note: "a tenant seat never reaches the platform directory" },
+  // Billing, plan and seats — the tenant's billing, the admin billing board, the platform's subscriptions
+  { id: "settings-billing", title: "Settings — billing and plan", path: "/settings/billing", persona: "owner", emptyPersona: "emptyOwner", extraWidths: true, critical: true },
+  { id: "admin-billing", title: "Administration — billing and seats", path: "/dashboard/admin/billing", persona: "owner", critical: true },
+  { id: "superadmin-subscriptions", title: "Platform — subscriptions", path: "/dashboard/superadmin/subscriptions", persona: "platformAdmin" },
+  { id: "settings-billing-denied", title: "Settings — billing (agent, denied)", path: "/settings/billing", persona: "agent", state: "denied", note: "an agent never sees the brokerage's invoices or card" },
+  // Settings and tenant administration — users and roles
+  { id: "settings-users", title: "Settings — users and roles", path: "/settings/users", persona: "owner", emptyPersona: "emptyOwner", extraWidths: true, critical: true, errorTables: ["users"] },
+  { id: "settings-users-teamlead", title: "Settings — users (team lead: own team only)", path: "/settings/users", persona: "teamLead", critical: true, note: "a team lead manages their own team, never the tenant roster" },
+  { id: "twin-studio", title: "Settings — Twin Studio", path: "/dashboard/settings/twin-studio", persona: "agent", critical: true },
+  // Website — the tenant's website settings and the public site it publishes
+  { id: "website-settings", title: "Settings — website and branding", path: "/settings/branding", persona: "owner", critical: true },
+  { id: "public-site", title: "Public website — Larkhaven Realty Group", path: "/site/larkhaven-realty", persona: null, extraWidths: true, critical: true, note: "public: no sign-in, the tenant's brand, no internal wording" },
+  // Telephone
+  { id: "telephone-settings", title: "Settings — telephone", path: "/settings/phone", persona: "owner", critical: true },
+  { id: "admin-phone-settings", title: "Administration — telephone numbers and routing", path: "/dashboard/admin/phone-settings", persona: "owner", critical: true },
+  // Video, campaigns, onboarding, communications, intelligence
+  { id: "videos-create", title: "Videos — create a video", path: "/dashboard/videos/create", persona: "agent", critical: true },
+  { id: "campaigns-ads", title: "Campaigns — ads", path: "/dashboard/campaigns/ads", persona: "owner", emptyPersona: "emptyOwner", critical: true },
+  { id: "onboarding", title: "Onboarding — setup", path: "/dashboard/onboarding", persona: "owner", emptyPersona: "emptyOwner" },
+  { id: "communications", title: "Communications", path: "/dashboard/communications", persona: "agent", emptyPersona: "emptyAgent" },
+  { id: "intelligence", title: "Intelligence", path: "/dashboard/intelligence", persona: "owner" },
+  // The vendor portals — a lender and a title agent are vendor CATEGORIES on a 'vendor' seat (CLAUDE.md §4)
+  { id: "vendor-portal", title: "Vendor portal — photographer", path: "/vendor/dashboard", persona: "vendor", note: "own jobs and own invoices only; no deal financials" },
+  { id: "lender-portal", title: "Lender portal", path: "/lender/dashboard", persona: "lender", note: "assigned files only; no commission or another party's figures" },
+  { id: "title-portal", title: "Title portal", path: "/title/dashboard", persona: "titleAgent", note: "assigned orders only" },
+  // Mobile
+  { id: "mobile-contacts", title: "Mobile — contacts", path: "/mobile/contacts", persona: "agent" },
 ]

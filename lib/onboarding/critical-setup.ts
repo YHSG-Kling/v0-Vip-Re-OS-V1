@@ -30,6 +30,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { resolveSeatUsage } from "@/lib/kernel/seat-usage"
+import { TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 
 type Svc = SupabaseClient<any, any, any>
 
@@ -68,6 +69,24 @@ export function normalizeCriticalRole(userType: string | null | undefined): Crit
     case "vendor": return "vendor"
     default: return null
   }
+}
+
+// ─── Who is shown the TENANT's setup (wave 159 round QZ, lane QU0) ───────────
+// The round-Z review: an office broker and a team lead on a multi-location tenant were shown "Finish your setup 33%" with
+// the brokerage's own steps (Billing, Seats & team, Territory, connect QuickBooks…) — work their seat cannot do and their
+// scope does not cover. The tenant's setup is the PRINCIPAL's checklist: a seat that may obligate the brokerage to pay
+// (TENANT_COMMERCE_ADMIN_USER_TYPES — billing and seats are setup steps) minus team_lead (a team is a mini brokerage, not
+// the tenant), by named subtraction, AND a view of the whole brokerage. Platform staff never: they act on a tenant through
+// audited act-as. Fail closed: an unknown seat or an unresolved scope sees no checklist.
+const TENANT_SETUP_PRINCIPAL_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_COMMERCE_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
+
+/** PURE — does this seat, in this view, see the tenant's setup checklist (and the other tenant-wide principal surfaces the
+ *  Command Center hangs on the same rule, e.g. the quarterly review)? `scopeKind` is the viewer's own resolved scope
+ *  (lib/kernel/egress-scope.ts EgressScope.kind) — "brokerage" is the whole tenant. */
+export function seesTenantSetupChecklist(input: { userType: string | null | undefined; scopeKind: string | null | undefined; isPlatform: boolean }): boolean {
+  if (input.isPlatform) return false
+  if (input.scopeKind !== "brokerage") return false
+  return TENANT_SETUP_PRINCIPAL_USER_TYPES.has(String(input.userType ?? "").trim().toLowerCase())
 }
 
 // ─── Facts — every field loaded from a REAL table (loader below) ─────────────
