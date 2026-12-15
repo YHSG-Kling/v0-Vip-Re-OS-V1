@@ -16,6 +16,7 @@ import {
   isPlatformSuperadminIdentity,
   resolvePlatformRoleIdentity,
   platformStaffCan,
+  decidePlatformStepUp,
   type PlatformCapability,
 } from "@/lib/platform/platform-staff-roster"
 
@@ -128,6 +129,32 @@ export async function requirePlatformCapability(
     return { ok: false, error: `Forbidden — platform ${capability} access required` }
   }
   return { ok: true, userId: user.id, email: (data as any)?.email ?? user.email ?? "" }
+}
+
+/**
+ * STEP-UP for a sensitive platform write (wave 159 round QZ, lane QP, gate QZ06). Called AFTER the role gate, never instead
+ * of it: the role says the caller MAY make this kind of change, step-up says the session making it is fresh. Satisfied by a
+ * second factor on this session (assurance level aal2) or a sign-in inside the last PLATFORM_STEP_UP_WINDOW_MINUTES; the
+ * rule is the pure lib/platform/platform-staff-roster.ts:decidePlatformStepUp. FAIL CLOSED: an auth client that cannot
+ * answer the assurance question counts as "no second factor", and a missing sign-in time is not recent.
+ * Callers: every lifecycle mutation in app/actions/superadmin/brokerage-management.ts (tier, suspend, reactivate, cancel,
+ * trial, pause, refund) and a FULL act-as on a customer's workspace (app/actions/superadmin/impersonation.ts:enterTenantAction).
+ */
+export async function requirePlatformStepUp(): Promise<{ ok: true; basis: "second_factor" | "recent_sign_in" } | { ok: false; error: string }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: "Unauthenticated" }
+  let assuranceLevel: string | null = null
+  try {
+    const mfa = (supabase.auth as unknown as { mfa?: { getAuthenticatorAssuranceLevel?: () => Promise<{ data: { currentLevel?: string | null } | null; error: unknown }> } }).mfa
+    if (mfa?.getAuthenticatorAssuranceLevel) {
+      const { data, error } = await mfa.getAuthenticatorAssuranceLevel()
+      if (!error) assuranceLevel = data?.currentLevel ?? null
+    }
+  } catch {
+    assuranceLevel = null
+  }
+  return decidePlatformStepUp({ assuranceLevel, lastSignInAt: (user as { last_sign_in_at?: string | null }).last_sign_in_at ?? null, now: new Date() })
 }
 
 /** `requirePlatformCapability("providers")` — the exact shape all three former copies were. */

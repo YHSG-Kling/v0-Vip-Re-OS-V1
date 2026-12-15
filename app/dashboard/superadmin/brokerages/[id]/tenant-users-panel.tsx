@@ -34,7 +34,7 @@ function fmtLastLogin(iso: string | null): string {
   return `${Math.round(ms / 86_400_000)}d ago`
 }
 
-export function TenantUsersPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantUsersPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const router = useRouter()
   const [users, setUsers] = useState<TenantUserRow[]>([])
   const [invites, setInvites] = useState<TenantInviteRow[]>([])
@@ -85,10 +85,9 @@ export function TenantUsersPanel({ brokerageId }: { brokerageId: string }) {
   function enterAs(userId: string, mode: "full" | "read_only") {
     setErr(null)
     startTransition(async () => {
-      const r = await enterTenantAction({
-        brokerageId, targetUserId: userId, mode,
-        reason: mode === "read_only" ? "god-console view-as-user" : "god-console enter-as-user",
-      })
+      // WAVE 159 ROUND QZ (QP, QZ06): no hard-coded reason ("god-console view-as-user" / "god-console enter-as-user" used to
+      // be the whole record). The page's recorded support grant goes instead; the server writes the reason from it.
+      const r = await enterTenantAction({ brokerageId, targetUserId: userId, mode, grantId })
       if (!r.ok) { setErr(r.error ?? "Failed to start impersonation"); return }
       router.push(r.redirectTo ?? "/dashboard")
     })

@@ -2664,3 +2664,30 @@ File: `supabase/migrations/m1471-a-video-ads-hook-and-hold-are-counted-not-guess
 One more use, which the finder counts as unresolved (the row is built in `toAdPerformanceRow` and inserted through a variable): `lib/ads/ad-performance-ingest.ts` `insertAdPerformanceReading` writes the three counts when a provider reports them. On today's schema the write is refused PGRST204 and the reading is re-written without them; the caller is told `videoCountsDropped`. The reading is never lost. The guard drives this path too, under `RA08 PACKET-ONLY WRITE (m1471 NOT applied)`.
 
 **Owner one-liner.** Once this runs, every video ad shows how many people watched the first three seconds, how many watched to the end, and how many clicked your link. Before it, those numbers are marked "not measured" and are never made up.
+
+## Packet — m1500: a support view of a customer's business is on the record, and the record is history (round QZ, lane QP, QZ06 / EV-PRIV-01, EV-PRIV-02)
+
+File: `supabase/migrations/m1500-a-support-view-of-a-customers-business-is-on-the-record-and-the-record-is-history.sql` (wave 159 round QZ, lane QP). Independent of every other packet; m1401 adds triggers to the same table whose WHEN clauses never overlap with these.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 3–30). Platform support now reads a customer's business only under a recorded grant that names a purpose and a case (`openTenantSupportGrantAction`, `app/actions/superadmin/brokerage-management.ts`). Every drill-in view and every "what this user sees" comparison writes a `tenant_access.view` row naming that grant before any tenant row is read, and every directory page writes a `tenant_directory.view` row. The code only ever inserts these rows and refuses to show anything when the insert fails. This packet is the database's half: the rows cannot be rewritten or removed afterwards, and a row that does not tell the truth (no staff member, no purpose, no case, a view under someone else's grant, an expired or closed grant) is refused.
+
+**BEFORE readback** (file lines 32–38; STEP 0, lines 40–52, refuses the whole packet if a precondition fails): the triggers on `superadmin_audit_log` and whether row security is on; the count of `tenant_access.%` and `tenant_directory.view` rows (none before the code ships); and the platform staff accounts attached to a brokerage (expected 0 rows). If that last query returns a row, STOP: re-save that account through the platform staff page (it writes `brokerage_id` null), then run the packet. The code already refuses such an account on the support view, in words.
+
+**The change** (one transaction, file lines 54–138):
+1. `tenant_access_row_is_honest_history()` (SECURITY DEFINER, pinned `search_path`, EXECUTE revoked from `PUBLIC`, `anon` and `authenticated`).
+2. `tenant_access_rows_are_honest` (BEFORE INSERT): the actor is a named platform staff member (`superadmin`, `admin`, `marketing`, `support`) who belongs to no brokerage. A grant names one brokerage, one of the five purposes, one of the four case kinds, a case reference, a note of at least 10 characters, and an expiry in the future no more than 61 minutes away. A view names a grant the same staff member opened on the same brokerage, unexpired and not closed. A close names a grant the same staff member opened on the same brokerage.
+3. `tenant_access_rows_are_append_only` (BEFORE UPDATE OR DELETE): any of these rows is refused (23514).
+No table, column or policy is added. Every other audit row is untouched.
+
+**AFTER readback** (file lines 140–157, inside `BEGIN … ROLLBACK`):
+- **Positive:** a grant by a tenantless staff member inserts (1 row); a view by the same member under it inserts (1 row); a directory view inserts (1 row).
+- **Negative:** a grant by a tenant user is refused; a grant with an unknown purpose, a short note or a one-day expiry is refused; a view under another member's grant, on another brokerage, or after the grant was closed is refused; an UPDATE or DELETE of any of these rows is refused (23514).
+- **Control:** an unrelated audit row (`brokerage.suspended`) inserts, updates and deletes exactly as before.
+
+**Rollback** (file lines 159–164, exact inverse; the packet only adds objects): drop the two triggers and the function.
+
+**Code waiting on this packet:** none (no schema added; the code inserts only and works the same before and after).
+
+**Owner one-liner.** Once this runs, the record of every time platform staff looked into a customer's business, and why, can no longer be edited or erased, even by someone holding the service key.
