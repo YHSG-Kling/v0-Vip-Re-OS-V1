@@ -82,11 +82,16 @@ export async function mintSimliSessionToken(
   // 'unknown' (the minutes actually streamed are not known at mint — never the cap booked as spend).
   const { runPaidEgress } = await import("@/lib/vendor-governance/paid-egress")
   const { SIMLI_USD_PER_STREAMING_MINUTE } = await import("@/lib/video/realism-profile")
+  // THE RECEIPT PLAN FOR THIS PATH (wave 159 round QZ, lane QK — Z15): the backup face's session receipt says it is the backup-face
+  // path and that the reply's voice is booked once, by our own voice door — never as a D-ID turn as well.
+  const { speechReceiptPlan, stampSpeechPlan } = await import("@/lib/did/speech-route")
+  const simliPlan = speechReceiptPlan("live_avatar_simli", {})
   type TokenRes = import("@/lib/agentic-os/connector-gateway").GatewayResponse<{ session_token?: string }>
   const paid = await runPaidEgress<TokenRes>({
     brokerageId: params.brokerageId ?? null, vendor: "simli", usageType: "live_session", action: "video.simli_session.open",
     estimatedCostUsd: Math.round((params.maxSessionLength / 60) * SIMLI_USD_PER_STREAMING_MINUTE * 10000) / 10000,
     units: 1, priceUnknown: true, subject: { type: "simli_face", id: null, ref: params.faceId }, systemSource: "live_agent_session",
+    metadata: { ...stampSpeechPlan(simliPlan) },
   }, () => callConnector<{ session_token?: string }>({
     connector: "simli",
     baseUrl: SIMLI_BASE,

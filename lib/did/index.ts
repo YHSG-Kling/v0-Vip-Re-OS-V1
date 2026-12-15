@@ -119,6 +119,11 @@ export interface GenerateVideoInput {
    * Omitted = `video_narration` (unchanged for every other caller).
    */
   voiceUse?: ClonedVoiceUse
+  /**
+   * Wave 159 round QZ (lane QK — Z15): WHICH AVATAR PATH this render is, for its receipt. Omitted = derived from voiceUse
+   * (speech-route avatarRenderPath: `presentation_clips` → a presentation chapter, anything else → a personal video).
+   */
+  avatarPath?: "did_personal_video" | "slide_narrated_chapter"
 }
 
 export interface GenerateVideoResult {
@@ -426,10 +431,14 @@ export async function generateVideo(
   // ── WHOSE FACE, WHOSE VOICE, WHICH ACCOUNT PAYS (wave 157, lane 157G — lib/did/speech-route.ts) ─────────────────────
   // Both are refused here, BEFORE the budget gate and before any provider call. Every tenant's avatars and voice clones
   // live in the ONE platform D-ID / ElevenLabs account, so an id a caller hands in could be another tenant's agent.
-  const { resolveVoiceOwnership, resolveLikenessOwnership, chooseSpeechRoute } = await import("./speech-route")
+  const { resolveVoiceOwnership, resolveLikenessOwnership, chooseSpeechRoute, speechReceiptPlan, avatarRenderPath, stampSpeechPlan, planBooks } = await import("./speech-route")
   const tenantId = input.brokerageId || null
+  // WAVE 159 round QZ (lane QK — Z15/Z16): the FACE is judged for the same use as the voice. Before, the face was always asked as
+  // `video_narration`, so a presentation chapter rendered a face whose grant covered personal videos only, and refused one granted
+  // for presentation clips only — the voice was asked the right question (159V) and the face the wrong one.
+  const renderUse = input.voiceUse ?? "video_narration"
   if (avatarSrc.actorId) {
-    const likeness = await resolveLikenessOwnership(svc, { actorId: avatarSrc.actorId, tenantId, speakerUserId: input.agentUserId ?? null })
+    const likeness = await resolveLikenessOwnership(svc, { actorId: avatarSrc.actorId, tenantId, speakerUserId: input.agentUserId ?? null, use: renderUse })
     if (!likeness.ok) return { videoId: "", videoUrl: null, status: "error", note: likeness.tenantMessage }
   }
   const voiceOwnership = await resolveVoiceOwnership(svc, { voiceId: input.voiceId ?? null, speakerUserId: input.agentUserId ?? null, tenantId })
@@ -441,6 +450,15 @@ export async function generateVideo(
     needsAudioFile: false,
   })
   if (!speech.ok) return { videoId: "", videoUrl: null, status: "error", note: speech.tenantMessage }
+  // THE RECEIPT PLAN FOR THIS PATH (round QZ, lane QK — Z15): what this render's receipt says it is, and which voice rows it books.
+  const avatarPath = input.avatarPath ?? avatarRenderPath(input.voiceUse)
+  const speechPlan = speechReceiptPlan(avatarPath, { route: speech.route, avatar: true })
+  const bookVoiceViaDid = planBooks(speechPlan, "video.did.render", "elevenlabs")
+  // One rule, two readers: the header that hands D-ID our key and the row that books its characters must agree. If they ever
+  // disagree nothing is sent (fail closed) — a key handed over with no row is unbilled spend; a row with no key is a false charge.
+  if (bookVoiceViaDid !== speech.sendExternalKey) {
+    return { videoId: "", videoUrl: null, status: "error", note: "This video's voice and its billing did not agree, so nothing was rendered or charged. Please try again, or contact support if it keeps happening." }
+  }
 
   // ── ELEVENLABS MODEL + PACING (wave 72D realism parity) ────────────────────
   // lib/providers/dispatch.ts's outreach-email avatar path already upgraded to
@@ -580,16 +598,18 @@ export async function generateVideo(
   // row after the submit is accepted — under their own key, so a replay books neither again.
   const didCostUsd = estimatePlatformVendorCost("did", 1)
   const speechHeaders = { sendExternalKey: speech.sendExternalKey }
-  const viaDidChars = speech.sendExternalKey ? pacedScript.length : 0
+  const viaDidChars = bookVoiceViaDid ? pacedScript.length : 0
   const viaDidCostUsd = viaDidChars > 0 ? estimatePlatformVendorCost("elevenlabs", viaDidChars) : 0
   try {
     paid = await runPaidEgress<{ id: string }>({
       brokerageId: input.brokerageId || null, vendor: "did", usageType: "video_render", action: "video.did.render",
       estimatedCostUsd: didCostUsd + viaDidCostUsd, units: 1,
-      subject: { type: "did_talk", id: null, ref: isV4Expressive ? "expressives" : "talks" },
+      // A DISTINCT RECEIPT PER PATH (round QZ, Z15): a presentation chapter's render is its own subject, and every receipt carries
+      // the plan it was booked under (avatar_path, the planned receipts, the voice provider and the voice charges — never above 1).
+      subject: { type: avatarPath === "slide_narrated_chapter" ? "presentation_chapter_talk" : "did_talk", id: null, ref: isV4Expressive ? "expressives" : "talks" },
       actor: input.agentUserId ? { type: "user", userId: input.agentUserId } : { type: "system" },
       idempotencyKey: input.idempotencyKey ?? null, systemSource: "video_generation",
-      metadata: { speech_route: speech.route, billed_operations: speech.billedOperations.map((o) => `${o.vendor}:${o.via}`), plan_terms: speech.planTerms, ...(input.addresseeContactId ? { addressee_contact_id: input.addresseeContactId } : {}) },
+      metadata: { speech_route: speech.route, billed_operations: speech.billedOperations.map((o) => `${o.vendor}:${o.via}`), plan_terms: speech.planTerms, ...stampSpeechPlan(speechPlan), voice_use: renderUse, ...(input.addresseeContactId ? { addressee_contact_id: input.addresseeContactId } : {}) },
     }, () => {
       if (isV4Expressive) {
         const sentimentFor: Record<string, string> = { happy: "happy", neutral: "neutral", serious: "serious", surprise: "surprise" }
@@ -616,9 +636,9 @@ export async function generateVideo(
     talkId = paid.providerRef
   } else {
     talkId = paid.result.id
-    if (speech.sendExternalKey && viaDidChars > 0) {
+    if (bookVoiceViaDid && viaDidChars > 0) {
       // The SECOND billed account on this route — booked once, only for a submit that ran and was accepted, never on a
-      // replay (paid.ran is false there) and never on the integrated route (sendExternalKey is false there).
+      // replay (paid.ran is false there) and never on a route whose plan names no voice row (the integrated route, cached audio).
       const { meterVendorSpend } = await import("@/lib/vendor-governance/meter-vendor")
       const booked = await meterVendorSpend({
         vendorName: "elevenlabs", usageType: "voice_tts_via_did", cost: viaDidCostUsd, unitCount: viaDidChars,
@@ -626,7 +646,7 @@ export async function generateVideo(
         idempotencyKey: `${input.idempotencyKey?.trim() || `did_talk:${talkId}`}:elevenlabs_via_did`,
         systemSource: "video_generation",
         metadata: {
-          via: "did_x_api_key_external", did_job: talkId, speech_route: speech.route, voice_id: speech.voiceId,
+          via: "did_x_api_key_external", did_job: talkId, speech_route: speech.route, voice_id: speech.voiceId, ...stampSpeechPlan(speechPlan),
           evidence: "D-ID accepted a submit carrying x-api-key-external; per the D-ID reference it consumes our ElevenLabs quota",
           invoice_verified: false,
         },

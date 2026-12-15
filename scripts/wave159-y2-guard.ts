@@ -303,7 +303,8 @@ async function sectionBox() {
   }
   const of = (p: string) => rendered.find((r) => r.piece === p)
   const flat = (p: string) => (of(p)?.text ?? []).join(" ")
-  boxPresentationText = flat("pre_listing_presentation")
+  // Round QZ (lane QK, owner 2026-12-15): the box's first piece is the Seller Prep Booklet (the agent's presentation is not a box piece).
+  boxPresentationText = flat("seller_prep_booklet")
   check(`every printed piece RENDERS through the one print renderer (artifact-pdf renderPrintPiecePdf): ${rendered.length} PDFs in ${OUT}`, PRINTED.length > 0 && rendered.length === PRINTED.length && renderErrors.length === 0, renderErrors)
   const sizes = AP.PRINT_PIECE_SIZES ?? {}
   check("PAGES: each PDF's page count is what the renderer reported", rendered.length > 0 && rendered.every((r) => r.pages === r.pdfPages && r.pages >= 1), rendered.map((r) => [r.piece, r.pages, r.pdfPages]))
@@ -360,8 +361,11 @@ async function sectionBox() {
   }
   check("the inserts are letter sheets: the welcome note and the showcase one page each, the agent and team brochure a cover and two pages",
     INSERTS.every((k) => of(k)?.size === "letter") && of("welcome_note")?.pages === 1 && of("property_showcase")?.pages === 1 && of("agent_team_brochure")?.pages === 3, INSERTS.map((k) => [k, of(k)?.size, of(k)?.pages]))
-  check("the PRESENTATION INSERT: the presentation prints the same agent and team pages as the brochure (one source, agentTeamPages)",
-    ["working for you", "Who does what"].every((s) => has(flat("pre_listing_presentation"), s) && has(flat("agent_team_brochure"), s)))
+  // Round QZ (lane QK — owner 2026-12-15: the deck is the agent's presentation and does not go in the kit). The "presentation
+  // insert" rule (owner 2026-12-09 point 3) was that the agent and team pages travel in the box with the presentation; the box's
+  // first piece is now the seller's prep booklet, so the box carries those pages ONCE — on the Agent and Team Brochure insert.
+  check("the AGENT AND TEAM pages travel in the box once: the Agent and Team Brochure prints them and the prep booklet (no longer the agent's presentation) does not repeat them",
+    ["working for you", "Who does what"].every((s) => !has(flat("seller_prep_booklet"), s) && has(flat("agent_team_brochure"), s)) && flat("seller_prep_booklet").length > 500)
 
   // ── N01: the QR slot ───────────────────────────────────────────────────────────────────────────────────────────────────────
   {
@@ -394,14 +398,17 @@ async function sectionBox() {
 
   // ── what the pieces say ────────────────────────────────────────────────────────────────────────────────────────────────────
   const all = rendered.map((r) => ({ piece: r.piece, text: r.text.join(" ") }))
-  const authorized = bkp.sellerBoxKitPieceInputs(f, { ...ctx, pricing: "authorized" })
-  const aText = JSON.stringify(authorized.find((b: any) => b.piece === "pre_listing_presentation")?.input ?? "")
-  check("[control] the seller-figure finder sees the seller's list prices in the AUTHORIZED presentation (same composer, pricing shared) and a dollar amount in a specimen", LIST_PRICES.some((n) => figRe(n).test(aText)) && DOLLAR.test("Proceeds about $493,000"))
+  // Round QZ (lane QK — addendum §1E / directive §9): the box has no "authorized" pricing mode; the seller's figures print only on the
+  // agent's PRIVATE net sheet (meeting-kit netSheetInput), which is the positive control's specimen now.
+  const KITM = await load("lib/listing-presentation/meeting-kit.ts")
+  const privateSheet = typeof KITM.netSheetInput === "function" ? KITM.netSheetInput(f, KIT_BRAND_A) : null
+  const aText = JSON.stringify(privateSheet?.ok ? privateSheet.input : "")
+  check("[control] the seller-figure finder sees the seller's list prices on the agent's PRIVATE net sheet (the meeting-kit composition that may carry them) and a dollar amount in a specimen", LIST_PRICES.some((n) => figRe(n).test(aText)) && DOLLAR.test("Proceeds about $493,000"))
   check("PRICE NEGATIVE — advance material states none of the seller's figures (list prices, proceeds, CMA range, comparable sale or adjusted prices) on ANY printed piece's rendered page",
     all.length > 0 && all.length === PRINTED.length && all.every((p) => SELLER_FIGURES.every((n) => !figRe(n).test(p.text))), all.map((p) => [p.piece, SELLER_FIGURES.filter((n) => figRe(n).test(p.text))]).filter(([, h]) => (h as number[]).length))
   check("PRICE NEGATIVE — the inserts print no dollar amount at all (the showcase says the price is set together at the meeting)",
     INSERTS.every((k) => !DOLLAR.test(flat(k))) && has(flat("property_showcase"), "Set together with the owners at our meeting"), INSERTS.map((k) => [k, (flat(k).match(/\$\s?[\d,]+/g) ?? []).slice(0, 3)]))
-  check("[control] the household's story IS in the seller's own presentation (the finder below can see it)", has(flat("pre_listing_presentation"), "We planted the oak by the driveway"))
+  check("[control] the household's story IS in the seller's own prep booklet (the finder below can see it)", has(flat("seller_prep_booklet"), "We planted the oak by the driveway"))
   check("FAIR HOUSING — the showcase quotes the HOME's strengths (attributed, owner-stated), never the household's story; neither do the welcome note or the brochure",
     has(flat("property_showcase"), STRENGTH) && /owner-stated/.test(flat("property_showcase")) && ["property_showcase", "welcome_note", "agent_team_brochure"].every((k) => !has(flat(k), "We planted the oak") && !has(flat(k), "two dogs")), flat("property_showcase").slice(0, 400))
   check("[control] the fair-housing gate flags a specimen", FH.hasFairHousingViolation("Perfect for young families, near great schools"))

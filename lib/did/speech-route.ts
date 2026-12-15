@@ -900,7 +900,10 @@ const R_TTS: SpeechReceipt = { action: "voice.tts.synthesize", vendor: "elevenla
 const R_LIVE_SPEAK: SpeechReceipt = { action: "voice.live_agent.speak", vendor: "elevenlabs", what: "the spoken reply's characters, once per turn" }
 const R_SIMLI: SpeechReceipt = { action: "video.simli_session.open", vendor: "simli", what: "the live face session (streaming minutes)" }
 
-/** @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives speechReceiptPlan directly on fixture inputs; its production caller is in this file. */
+/** @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives speechReceiptPlan directly on fixture inputs. Production callers
+ *  (round QZ, lane QK): lib/did/index.ts generateVideo (personal video and presentation chapter), lib/did/live-session-metering.ts
+ *  bookLiveAgentSpokenReply (live D-ID turn), lib/providers/simli/client.ts mintSimliSessionToken (live backup face), and
+ *  voiceSourceRows in this file (Settings). */
 export function speechReceiptPlan(path: AvatarSpeechPath, a: { route?: SpeechRoute | null; ownVoice?: boolean; avatar?: boolean; cachedNarration?: boolean } = {}): SpeechReceiptPlan {
   const own = a.ownVoice === true
   if (path === "did_personal_video") {
@@ -924,6 +927,26 @@ export function speechReceiptPlan(path: AvatarSpeechPath, a: { route?: SpeechRou
       : { path, receipts: [], voiceProvider: "video_provider_builtin", voiceCharges: 0, voiceSourceLabel: "A standard voice built into the live conversation — included, with no separate voice charge; it says it is an AI assistant", why: "a premade voice is the live provider's own — no voice charge; the session is metered as live_avatar_sessions" }
   }
   return { path, receipts: [R_SIMLI, R_TTS], voiceProvider: "elevenlabs_direct", voiceCharges: 1, voiceSourceLabel: own ? "Your own voice, recorded for each reply while the backup face is on — each reply counted once" : "A standard voice, recorded for each reply while the backup face is on — each reply counted once", why: "the backup face carries no voice — our own voice door synthesizes each reply once; the D-ID turn booking is skipped on this leg" }
+}
+
+/**
+ * WAVE 159 round QZ (lane QK — gates Z15 / QZ25): THE PLAN IS WHAT THE BOOKING DOOR WRITES. speechReceiptPlan had no production
+ * caller (round-Z inventory): each door booked from its own local reasoning and nothing tied the receipt to the path. Now every
+ * avatar booking door computes the plan for its path, stamps it on the receipt it writes (stampSpeechPlan), and books a second
+ * voice row ONLY when the plan names it (planBooks) — so a personal video, a presentation chapter, a live D-ID turn and a live
+ * backup-face turn each leave a receipt that says which path it was, and the voice is never booked twice.
+ */
+/** PURE. The path a D-ID render speaks for, from the use its voice is spoken under: a presentation chapter is `presentation_clips`. */
+export function avatarRenderPath(use: ClonedVoiceUse | null | undefined): Extract<AvatarSpeechPath, "did_personal_video" | "slide_narrated_chapter"> {
+  return use === "presentation_clips" ? "slide_narrated_chapter" : "did_personal_video"
+}
+/** PURE. The fields a booking door writes on its receipt for ONE plan (metadata/detail) — the path and every receipt it plans. */
+export function stampSpeechPlan(plan: SpeechReceiptPlan): { avatar_path: AvatarSpeechPath; speech_plan: { receipts: string[]; voice_provider: SpeechReceiptPlan["voiceProvider"]; voice_charges: number } } {
+  return { avatar_path: plan.path, speech_plan: { receipts: plan.receipts.map((r) => `${r.action}:${r.vendor}`), voice_provider: plan.voiceProvider, voice_charges: plan.voiceCharges } }
+}
+/** PURE. Does the plan name a receipt of THIS action for THIS vendor? A booking door books a row only when it does. */
+export function planBooks(plan: SpeechReceiptPlan, action: string, vendor: SpeechReceipt["vendor"]): boolean {
+  return plan.receipts.some((r) => r.action === action && r.vendor === vendor)
 }
 
 /** PURE. The Settings rows: where the twin's voice comes from on each path, for this agent's state — no vendor names. */

@@ -539,10 +539,18 @@ export async function bookLiveAgentSpokenReply(a: {
   idempotencyKey: string
   surface: "tenant" | "platform"
   preflight?: import("@/lib/vendor-governance/budget-gate").VendorBudgetResult
+  /** Wave 159 round QZ (lane QK — Z15): the live path this turn spoke on. Default the live D-ID Agent; on the backup face (Simli)
+   *  our own voice door already synthesized the reply, so the plan names no live-agent voice row and nothing is booked here. */
+  path?: "live_avatar_did_agent" | "live_avatar_simli"
 }): Promise<{ booked: boolean; reason: string }> {
   const chars = a.text.length
   if (chars <= 0) return { booked: false, reason: "nothing was spoken" }
   try {
+    // THE RECEIPT PLAN FOR THIS PATH (round QZ, Z15): this door books a row only when the path's plan names it — the backup-face
+    // leg's voice is booked once by the voice door (voice.tts.synthesize), never also here.
+    const { speechReceiptPlan, stampSpeechPlan, planBooks } = await import("./speech-route")
+    const plan = speechReceiptPlan(a.path ?? "live_avatar_did_agent", { ownVoice: true })
+    if (!planBooks(plan, "voice.live_agent.speak", "elevenlabs")) return { booked: false, reason: "this path's receipt plan books no live-agent voice row (the voice is booked once, by its own door)" }
     const { runPaidEgress } = await import("@/lib/vendor-governance/paid-egress")
     const { estimatePlatformVendorCost } = await import("@/lib/vendor-governance/meter-vendor")
     const cost = estimatePlatformVendorCost("elevenlabs", chars)
@@ -553,7 +561,7 @@ export async function bookLiveAgentSpokenReply(a: {
       actor: { type: "system" }, idempotencyKey: a.idempotencyKey, systemSource: "did_live_agent",
       ...(a.preflight ? { preflight: a.preflight } : {}),
       metadata: {
-        via: "did_x_api_key_external", surface: a.surface, voice_id: a.voiceId,
+        via: "did_x_api_key_external", surface: a.surface, voice_id: a.voiceId, ...stampSpeechPlan(plan),
         derived_from: "reply_text_returned_to_did", invoice_verified: false,
       },
     }, async () => a.text, (t) => ({ ok: t.length > 0, costUsd: cost, units: chars }))
