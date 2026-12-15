@@ -628,8 +628,9 @@ export async function locationSeatGate(svc: Svc, brokerageId: string, locationId
 // who is a revenue seat; this never re-decides it), so the Business administration hub, the seat purchase preview and the
 // bill agree by construction (`usageAgrees`). What it adds is the CLASSIFICATION a person needs to read the bill:
 //
-//   state   active · invited (pending, not yet accepted) · invite_expired · invite_revoked (the seat is still held — the
-//           invitation was revoked but the member row was not) · suspended · inactive · removed
+//   state   active · invited (pending, not yet accepted) · invite_expired · invite_revoked (revoked before it was accepted:
+//           the revoke door releases the seat, so the row is normally NOT counted; when the seat was kept — the invitee
+//           signed in, or that could not be confirmed — it still counts and the hub says so) · suspended · inactive · removed
 //   seat    revenue (a billed producer seat, counted ONCE however many roles, offices, teams or responsibilities the person
 //           holds) · account (a solo or team plan's own account holder whom the count does not seat: the plan's price covers
 //           them — never shown as staff) · staff (a working role that is never billed) · partner (a vendor — no seat) · none
@@ -642,6 +643,12 @@ export async function locationSeatGate(svc: Svc, brokerageId: string, locationId
 
 export const MEMBER_STATES = ["active", "invited", "invite_expired", "invite_revoked", "suspended", "inactive", "removed"] as const
 export type MemberState = (typeof MEMBER_STATES)[number]
+/** Listed, never counted: access removed, switched off, or an invitation revoked whose seat was released. The ONE rule the
+ *  ledger and its scoped view (app/actions/billing.ts getSeatLedgerAction) both count `notCounted` by. */
+export function isNotCountedRow(r: { state: MemberState; countsTowardLimit: boolean }): boolean {
+  if (r.countsTowardLimit) return false
+  return r.state === "suspended" || r.state === "inactive" || r.state === "removed" || r.state === "invite_revoked"
+}
 export const SEAT_CLASSES = ["revenue", "account", "staff", "partner", "none"] as const
 export type SeatClass = (typeof SEAT_CLASSES)[number]
 export type SeatPayer = "sponsored" | "account_holder" | "billed"
@@ -679,7 +686,7 @@ export interface SeatLedger {
   accountHolderSeats: number
   staffSeats: number
   partners: number
-  /** Suspended, inactive or removed people — listed, never counted. */
+  /** Suspended, inactive or removed people, and revoked invitations whose seat was released — listed, never counted (isNotCountedRow). */
   notCounted: number
   /** Role grants beyond the first held by revenue-seat holders — each person is still ONE seat. */
   extraAssignmentsAbsorbed: number
@@ -734,7 +741,8 @@ export async function resolveSeatLedger(svc: Svc, brokerageId: string, opts?: { 
     let state: MemberState
     if (u.deleted_at) state = "removed"
     else if (u.status === "suspended") state = "suspended"
-    else if (u.status === "inactive") state = "inactive"
+    // A revoked, never-accepted invitation whose seat the revoke door released reads as what it is, not as a switched-off member.
+    else if (u.status === "inactive" && !(revoked && !accepted && !pending)) state = "inactive"
     else if (!accepted && pending) {
       const expired = !!pending.expires_at && Date.parse(pending.expires_at) < now.getTime()
       state = expired ? "invite_expired" : "invited"
@@ -780,7 +788,7 @@ export async function resolveSeatLedger(svc: Svc, brokerageId: string, opts?: { 
     accountHolderSeats: revenue.filter((r) => r.payer === "account_holder").length,
     staffSeats: rows.filter((r) => r.seatClass === "staff").length,
     partners: rows.filter((r) => r.seatClass === "partner").length,
-    notCounted: rows.filter((r) => r.state === "suspended" || r.state === "inactive" || r.state === "removed").length,
+    notCounted: rows.filter(isNotCountedRow).length,
     extraAssignmentsAbsorbed: extra,
     usageAgrees: revenue.length === usage.seatCount,
     usage,

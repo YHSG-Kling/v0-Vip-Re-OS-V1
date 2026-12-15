@@ -631,7 +631,7 @@ export async function cancelSubscription(subscriptionId: string) {
 
 import { TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { createServiceClient } from "@/lib/supabase/service"
-import { seatGate, resolveSeatUsage, resolveCatalogSeatLimits, resolveTenantSeatTerms, setLicensedProducerExemption, resolveSeatLedger, previewSeatPackageChange, type SeatLedger, type SeatPackageChangePreview } from "@/lib/kernel/seat-usage"
+import { seatGate, resolveSeatUsage, resolveCatalogSeatLimits, resolveTenantSeatTerms, setLicensedProducerExemption, resolveSeatLedger, previewSeatPackageChange, isNotCountedRow, type SeatLedger, type SeatPackageChangePreview } from "@/lib/kernel/seat-usage"
 import { isCanonicalTier, TIER_ORDER, TIER_LABELS, LICENSED_SEAT_ROLES, effectiveSeatLimit, parseSeatOverride, type SeatDecision, type SeatPath } from "@/lib/kernel/tier-role-matrix"
 import { seatPackageSellable } from "@/lib/billing/plan-catalog"
 import { stripeSwapPrice, stripeSetSeatPackages, stripeKeyMode } from "@/lib/billing/stripe-subscription-ops"
@@ -1072,7 +1072,7 @@ export async function getSeatLedgerAction(): Promise<SeatLedgerView> {
     ledger: { ...ledger, rows, revenueSeats: revenue.length, revenueActive: revenue.length - invited, revenueInvited: invited,
       sponsoredSeats: revenue.filter((r) => r.payer === "sponsored").length, accountHolderSeats: revenue.filter((r) => r.payer === "account_holder").length,
       staffSeats: rows.filter((r) => r.seatClass === "staff").length, partners: rows.filter((r) => r.seatClass === "partner").length,
-      notCounted: rows.filter((r) => r.state === "suspended" || r.state === "inactive" || r.state === "removed").length,
+      notCounted: rows.filter(isNotCountedRow).length,
       extraAssignmentsAbsorbed: revenue.reduce((n, r) => n + Math.max(0, r.roles.length - 1), 0) },
   }
 }

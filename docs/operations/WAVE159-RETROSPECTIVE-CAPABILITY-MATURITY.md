@@ -254,7 +254,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE149 final report: unavailable — DIRECTIVE §11.1 row 149 quoted; traced from MAINTENANCE_DOMAINS prose and current source.
 - Registry ids: `md:subscriber_provisioning_journey`, `md:journey_audit`, `md:seat_user_convergence`. Proofs (derived): `test:subscriber-provisioning`, `test:journey-audit`, `test:seat-user-convergence`.
 - Chain: checkout → advanceBrokerageOnboarding → invitations → acceptUserInvitationOnFirstLogin → seats → usage meter.
-- Evidence (re-read every run): `lib/onboarding/state-machine.ts:25` defines `advanceBrokerageOnboarding`; `app/actions/admin/invitations.ts:247` calls `advanceBrokerageOnboarding`; `lib/onboarding/state-machine.ts:63` defines `acceptUserInvitationOnFirstLogin`; `app/auth/callback/route.ts:144` calls `acceptUserInvitationOnFirstLogin`.
+- Evidence (re-read every run): `lib/onboarding/state-machine.ts:25` defines `advanceBrokerageOnboarding`; `app/actions/admin/invitations.ts:265` calls `advanceBrokerageOnboarding`; `lib/onboarding/state-machine.ts:63` defines `acceptUserInvitationOnFirstLogin`; `app/auth/callback/route.ts:144` calls `acceptUserInvitationOnFirstLogin`.
 - Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Wave 156 census P1 named the whole journey PARTIAL; RA14 asks one end-to-end per tenant shape — ZL's lane.
 
 **`capability_router`** — Agents request capabilities, not vendors (law 3): one router chooses the provider for each field.

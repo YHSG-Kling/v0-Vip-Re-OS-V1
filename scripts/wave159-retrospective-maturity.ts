@@ -354,7 +354,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(149), keys: ["md:subscriber_provisioning_journey", "md:journey_audit", "md:seat_user_convergence"], covers: ["r149_subscriber_journeys", "r_platform_ops"],
     chain: "checkout → advanceBrokerageOnboarding → invitations → acceptUserInvitationOnFirstLogin → seats → usage meter",
     status: "PARTIAL", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "ZL", owner: "live two-tenant probe (G159-N28)",
-    ev: [["lib/onboarding/state-machine.ts", 25, "advanceBrokerageOnboarding", "d"], ["app/actions/admin/invitations.ts", 247, "advanceBrokerageOnboarding", "c"], ["lib/onboarding/state-machine.ts", 63, "acceptUserInvitationOnFirstLogin", "d"], ["app/auth/callback/route.ts", 144, "acceptUserInvitationOnFirstLogin", "c"]],
+    ev: [["lib/onboarding/state-machine.ts", 25, "advanceBrokerageOnboarding", "d"], ["app/actions/admin/invitations.ts", 265, "advanceBrokerageOnboarding", "c"], ["lib/onboarding/state-machine.ts", 63, "acceptUserInvitationOnFirstLogin", "d"], ["app/auth/callback/route.ts", 144, "acceptUserInvitationOnFirstLogin", "c"]],
     note: "Wave 156 census P1 named the whole journey PARTIAL; RA14 asks one end-to-end per tenant shape — ZL's lane." },
   { id: "manager_delegation", wave: 152, band: "152–153", req: "Managers converge and delegate: a manager asks the capability's owner, never acts outside its charter; refusals are typed and bounded.",
     src: SRC_148_155(152), keys: ["md:manager_delegation", "md:manager_ownership_matrix", "md:manager_governance_change"], covers: ["z_kernel_arbiter_router_managers", "r152_convergence", "r152_delegation"],

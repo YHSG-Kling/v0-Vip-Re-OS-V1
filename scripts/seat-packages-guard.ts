@@ -364,8 +364,13 @@ console.log("\n[5 · WIRING — webhook, cron, the door actions, billing.ts, sta
   check("lib/billing/seat-packages.ts and seat-sync.ts import no Stripe client (pure / injectable)", !/@\/lib\/stripe["']/.test(code(PACKAGES_MODULE)) && !/from "stripe"/.test(code(PACKAGES_MODULE)) && !/@\/lib\/stripe["']/.test(code(SYNC)))
   control("the finder sees a Stripe import", /@\/lib\/stripe["']/.test(code(OPS)))
   const kb = code(KERNEL_BILLING)
-  check("billing.ts: NULL max_agents is unlimited (normalizeCatalogSeatLimit → no cap) plus extra seats, never `?? 0`", /normalizeCatalogSeatLimit\(tier\.max_agents\)/.test(kb) && /Number\.POSITIVE_INFINITY : seatCap \+ extraSeats/.test(kb) && !/max_agents \?\? 0/.test(kb))
+  // WAVE 159 round QZ (lane QC1): the overage projection no longer folds max_agents + extra_seats itself — it asks the ONE seat gate
+  // (seatsRequested 0) for the count AND the effective limit, which already folds NULL max_agents to "no cap" and adds the packages.
+  // The rule held is the same (unlimited is no cap, never `?? 0`); the place it is computed is the gate.
+  check("billing.ts: the overage projection's seat count and limit come from the ONE seat gate (a null limit — custom / unlimited — is no cap), never a local `max_agents ?? 0` fold",
+    /seatGate\(supabase, input\.brokerageId, "agent", \{ seatsRequested: 0 \}\)/.test(kb) && /decision\.limit === null \? Number\.POSITIVE_INFINITY/.test(kb) && !/max_agents \?\? 0/.test(kb) && !/\.select\("[^"]*active_agents/.test(kb))
   control("the finder sees the old `?? 0` shape", /max_agents \?\? 0/.test("active_agents: tier.max_agents ?? 0,"))
+  control("the finder sees a billing_usage read of active_agents", /\.select\("[^"]*active_agents/.test('.select("ai_calls_count,video_minutes,storage_bytes,scraper_calls,active_agents")'))
   check("the staff door and the tenant invite take `produces` and pass it to the ONE gate", /seatGate\(svc, params\.brokerageId, params\.userType, \{ produces: params\.produces(, subjectUserId)? \}\)/.test(code(TENANT_USERS)) && /seatGate\(service, resolvedBrokerageId, requestedRole, \{ produces: params\.produces(, subjectUserId)? \}\)/.test(code(INVITE)))
   check("the activation checkout returns to /login (the real sign-in page), not /auth/login (the demo page), and /login reads activated=1 / activation=cancelled with fixed copy",
     /successUrl: `\$\{appUrl\}\$\{SUBSCRIBER_ACTIVATED_PATH\}`/.test(code(CORE)) && /cancelUrl: `\$\{appUrl\}\$\{SUBSCRIBER_ACTIVATION_CANCELLED_PATH\}`/.test(code(CORE)) && !/auth\/login\?activated/.test(code(CORE))

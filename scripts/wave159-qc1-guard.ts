@@ -18,6 +18,9 @@
  *      acceptUserInvitationOnFirstLogin) → assign → buy a seat (sandbox) → revoke (app/actions/admin/update-user.ts
  *      revokeMemberAccess), every state read back from the tables.
  *   §5 wiring (source rules on stripped source, each with a positive control).
+ *   §6 QZ35 follow-up — the invitation doors keep the seat honest (app/actions/admin/invitations.ts revokeInvitationAction releases
+ *      the seat a never-joined invitee held; resendInvitationAction asks the seat gate before it re-seats, with a receipt), and the
+ *      overage projection's active agents are the gate's count (lib/kernel/billing.ts calculateOverageExposure).
  * Dates come from the run (no calendar fixture judged against the clock); ids are fixed and uuid-shaped; rows the doors mint are
  * found by email or by action, never by a random id. Nothing is written inside the repository (W159QC1_DUMP, when set, must point
  * outside it — the renderer reads the hub's three views from there).
@@ -165,10 +168,12 @@ function world(): MemClient {
   }, { stampCreatedAt: true, uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
   // The identity provider: an invite creates the auth user FIRST and the on_auth_user_created trigger seeds public.users with the
   // auth id (lib/kernel/users.ts provisionTenantOwner's invariant) — modelled as the canary harness models it.
-  const authUsers: Array<{ id: string; email: string }> = []
+  const authUsers: Array<{ id: string; email: string; last_sign_in_at?: string | null }> = []
   let n = 0
   const admin = {
-    inviteUserByEmail: async (email: string) => { const e = email.toLowerCase(); const uid = id("b", ++n); authUsers.push({ id: uid, email: e }); (m.tables.users ??= []).push({ id: uid, email: e, created_at: new Date().toISOString() }); return { data: { user: { id: uid, email: e } }, error: null } },
+    // An address that already has an auth account is never a second account: one that has signed in is refused, one that never
+    // has is invited again and the SAME user comes back (how the identity provider treats an unconfirmed invitee).
+    inviteUserByEmail: async (email: string) => { const e = email.toLowerCase(); const had = authUsers.find((x) => x.email === e); if (had) return had.last_sign_in_at ? { data: { user: null }, error: { message: "A user with this email address has already been registered" } } : { data: { user: { id: had.id, email: e } }, error: null }; const uid = id("b", ++n); authUsers.push({ id: uid, email: e }); (m.tables.users ??= []).push({ id: uid, email: e, created_at: new Date().toISOString() }); return { data: { user: { id: uid, email: e } }, error: null } },
     createUser: async () => ({ data: { user: null }, error: { message: "createUser is not modelled in the QC1 guard" } }),
     listUsers: async () => ({ data: { users: authUsers }, error: null }),
     getUserById: async (uid: string) => ({ data: { user: authUsers.find((x) => x.id === uid) ?? null }, error: null }),
@@ -181,6 +186,7 @@ function world(): MemClient {
     getUser: async () => (G.__QC1.user ? { data: { user: { ...G.__QC1.user, user_metadata: {}, app_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "no session" } }),
   }
   ;(m as any).rpc = async (f: string) => ({ data: null, error: { message: `rpc ${f} is not modelled (refused, not faked)`, code: "42883" } })
+  ;(m as any).__auth = authUsers
   return m
 }
 const T = (t: string): Row[] => (G.__QC1.db as MemClient).tables[t] ?? []
@@ -199,7 +205,10 @@ async function main() {
   const IU = await load("app/actions/admin/invite-user.ts")
   const SM = await load("lib/onboarding/state-machine.ts")
   const TC = await load("lib/kernel/tenant-creation.ts")
-  for (const [n, mod] of [["seat-usage", SU], ["billing actions", BL], ["offices actions", OF], ["update-user", UU], ["invite-user", IU], ["state-machine", SM], ["tenant-creation", TC]] as const) {
+  const IV = await load("app/actions/admin/invitations.ts")
+  const KB = await load("lib/kernel/billing.ts")
+  const PD = await load("lib/usage/period.ts")
+  for (const [n, mod] of [["seat-usage", SU], ["billing actions", BL], ["offices actions", OF], ["update-user", UU], ["invite-user", IU], ["state-machine", SM], ["tenant-creation", TC], ["invitation actions", IV], ["billing kernel", KB]] as const) {
     check(`the ${n} module loads`, !mod.__err, mod.__err)
   }
 
@@ -465,6 +474,9 @@ async function main() {
     const views = { ledger: await quiet(() => seatDoor!()), billing: null as any, board: await quiet(() => boardFn!()), viewerId: U_OWN }
     // the billing view after a sandbox purchase, for the render
     const p = await quiet(() => preview!(1)); await quiet(() => buy!(1, { digest: p.digest, prorationAt: p.prorationAt }))
+    // …and one invitation sent and then revoked, so the render shows a released seat beside the held ones.
+    const inv0 = fn(IU, "inviteUser"), rev0 = fn(IV, "revokeInvitationAction")
+    if (inv0 && rev0) { await quiet(() => inv0({ email: "rae@harbor.test", firstName: "Rae", lastName: "Recalled", userType: "agent" })); const ri = T("user_invitations").find((r) => r.email === "rae@harbor.test"); if (ri) await quiet(() => rev0(String(ri.id))) }
     views.billing = await quiet(() => billingView!())
     views.ledger = await quiet(() => seatDoor!())
     writeFileSync(out, JSON.stringify(views, null, 2))
@@ -535,6 +547,81 @@ async function main() {
     { ledger: T("agent_action_ledger").map((r) => `${r.action}:${r.status}`), fetches: G.__QC1.fetches, providers: G.__QC1.providers })
   as(null)
 
+  // ════ §6 QZ35 FOLLOW-UP — the invitation doors and the overage projection read the ONE seat count ═══════════════════════════
+  section("§6 QZ35 — revoking an invitation frees its seat; re-sending one asks the seat gate; overage active agents = the gate's count")
+  fresh(); as(U_OWN)
+  const revokeInv = fn(IV, "revokeInvitationAction"), resendInv = fn(IV, "resendInvitationAction")
+  const seatCount = async () => (await quiet(() => SU.resolveSeatUsage(G.__QC1.db, BA)))?.seatCount
+  const auth = () => (G.__QC1.db as any).__auth as Array<{ id: string; email: string; last_sign_in_at?: string | null }>
+  const c0 = await seatCount()
+  const rae = invite ? await quiet(() => invite({ email: "rae@harbor.test", firstName: "Rae", lastName: "Recalled", userType: "agent" })) : absent("inviteUser")
+  const raeId = String(T("users").find((r) => r.email === "rae@harbor.test")?.id ?? "")
+  const raeInv = String(T("user_invitations").find((r) => r.email === "rae@harbor.test")?.id ?? "")
+  const c1 = await seatCount()
+  const m6 = mark()
+  const rr = revokeInv && raeInv ? await quiet(() => revokeInv(raeInv)) : absent("revokeInvitationAction")
+  const c2 = await seatCount()
+  const L6 = ledgerFn ? await quiet(() => ledgerFn(G.__QC1.db, BA, { now: new Date(NOW) })) : absent("resolveSeatLedger")
+  const raeL = (L6?.rows ?? []).find((r: any) => r.userId === raeId)
+  check("QZ35 revoke NEGATIVE (RED AT BASE) — revoking the invitation of someone who never joined FREES the seat it held: the count the gate and the bill read goes back (6 → 7 → 6); at base the revoked invitee stayed billed",
+    rae?.success === true && c0 === 6 && c1 === 7 && rr?.ok === true && c2 === 6, { rae: rae?.success ?? rae, c0, c1, rr, c2 })
+  check("QZ35 revoke POSITIVE — the door says so and the hub reads it back: seatReleased, the member row inactive, the invitation revoked, the ledger row \"invite_revoked\" and NOT counted (notCounted 3 → 4), a tenant.invitation.revoke receipt",
+    rr?.seatReleased === true && /seat it held is free/.test(String(rr?.note)) && T("users").find((r) => r.id === raeId)?.status === "inactive" && T("user_invitations").find((r) => r.id === raeInv)?.status === "revoked"
+      && raeL?.state === "invite_revoked" && raeL?.countsTowardLimit === false && L6?.notCounted === 4 && L6?.usageAgrees === true
+      && T("agent_action_ledger").some((r) => r.action === "tenant.invitation.revoke" && r.status === "executed") && writesTo("users", m6).length >= 1,
+    { rr, status: T("users").find((r) => r.id === raeId)?.status, raeL: raeL && { state: raeL.state, counts: raeL.countsTowardLimit }, notCounted: L6?.notCounted, ledger: T("agent_action_ledger").map((r) => `${r.action}:${r.status}`) })
+  {
+    // Iris's invitation is pending, but she HAS signed in (the identity provider says so): revoking a stray invitation never locks
+    // out someone who joined — her seat stays and the door says how to free it.
+    auth().push({ id: U_INV, email: "iris@harbor.test", last_sign_in_at: iso(-1) })
+    const k0 = await seatCount()
+    const ri = revokeInv ? await quiet(() => revokeInv(id("a", 1))) : absent("revokeInvitationAction")
+    const k1 = await seatCount()
+    check("QZ35 revoke PROTECTIVE — an invitee who already signed in keeps their seat when a stray invitation is revoked (status active, the count unchanged) and the door names the way to free it",
+      ri?.ok === true && ri.seatReleased !== true && T("users").find((r) => r.id === U_INV)?.status === "active" && k0 === k1 && typeof k0 === "number" && (ri.note === undefined || /already joined/.test(String(ri.note))), { ri, k0, k1 })
+  }
+  // RESEND: Rae's revoked invitation is re-sent while there is room — the gate admits it and her seat comes back, with a receipt.
+  const authBefore = auth().length
+  const rs = resendInv && raeInv ? await quiet(() => resendInv(raeInv)) : absent("resendInvitationAction")
+  const c3 = await seatCount()
+  check("QZ35 resend POSITIVE — re-sending the revoked invitation within the limit restores the seat (6 → 7): the member row active, the invitation pending again, no second account, and a tenant.invitation.resend receipt",
+    rs?.ok === true && c3 === 7 && T("users").find((r) => r.id === raeId)?.status === "active" && T("user_invitations").find((r) => r.id === raeInv)?.status === "pending"
+      && T("users").filter((r) => r.email === "rae@harbor.test").length === 1 && auth().length === authBefore
+      && T("agent_action_ledger").some((r) => r.action === "tenant.invitation.resend" && r.status === "executed"),
+    { rs, c3, ledger: T("agent_action_ledger").map((r) => `${r.action}:${r.status}`) })
+  {
+    // At 7 of 7, a FAILED invitation (its first email never left, so no account exists yet) is re-sent: that re-send would CREATE
+    // a producer seat, so the gate must refuse it before anything is dispatched.
+    T("user_invitations").push({ id: id("a", 9), brokerage_id: BA, email: "zed@harbor.test", user_type: "agent", status: "failed", expires_at: iso(2), created_at: iso(-1), invited_by: U_OWN })
+    const a0 = auth().length, m7 = mark()
+    const rz = resendInv ? await quiet(() => resendInv(id("a", 9))) : absent("resendInvitationAction")
+    check("QZ35 resend NEGATIVE (RED AT BASE) — at 7 of 7, re-sending a failed invitation is REFUSED by the seat gate before dispatch: no email, no account, no users row, the count stays 7, the invitation stays failed, and the refusal carries the buy-seats path",
+      rz?.ok === false && auth().length === a0 && !T("users").some((r) => r.email === "zed@harbor.test") && (await seatCount()) === 7 && T("user_invitations").find((r) => r.id === id("a", 9))?.status === "failed"
+        && (rz.seatDecision?.paths ?? []).some((p: any) => p.kind === "buy_seats") && rz.status !== "failed" && writesTo("users", m7).length === 0,
+      { rz, count: await seatCount(), zed: T("users").filter((r) => r.email === "zed@harbor.test").length })
+  }
+  // OVERAGE: billing_usage.active_agents had no writer; the projection now asks the seat gate for the count AND the limit.
+  {
+    const overage = fn(KB, "calculateOverageExposure"), gate = fn(SU, "seatGate")
+    const verdict = gate ? await quiet(() => gate(G.__QC1.db, BA, "agent", { seatsRequested: 0 })) : absent("seatGate")
+    const ox = overage ? await quiet(() => overage({ brokerageId: BA, projectionDays: 30 })) : absent("calculateOverageExposure")
+    const aa = ox?.metrics?.active_agents
+    check("QZ35 overage POSITIVE (RED AT BASE) — the projection's active agents ARE the gate's count (7 = resolveSeatUsage.seatCount = seatGate.seatCount) against the gate's effective limit (7), flat over the window, no exposure",
+      ox?.success === true && aa?.current === (await seatCount()) && aa?.current === verdict?.seatCount && aa?.limit === verdict?.decision?.limit && aa?.projected === aa?.current && aa?.overage === 0,
+      ox?.__absent ?? { aa, gate: { count: verdict?.seatCount, limit: verdict?.decision?.limit }, err: ox?.error })
+    // A stale billing_usage row says 0 active agents, and the plan is lowered to 5 seats: 2 seats over must show as exposure.
+    const period = typeof PD?.currentBillingPeriodLabel === "function" ? PD.currentBillingPeriodLabel() : "unknown"
+    ;((G.__QC1.db as MemClient).tables.billing_usage ??= []).push({ id: id("c", 1), brokerage_id: BA, period_label: period, recorded_at: iso(0), ai_calls_count: 0, video_minutes: 0, storage_bytes: 0, scraper_calls: 0, active_agents: 0 })
+    T("subscription_tiers").forEach((t) => { if (t.id === TIER_BRK) t.max_agents = 5 })
+    const v2 = gate ? await quiet(() => gate(G.__QC1.db, BA, "agent", { seatsRequested: 0 })) : absent("seatGate")
+    const o2 = overage ? await quiet(() => overage({ brokerageId: BA, projectionDays: 30 })) : absent("calculateOverageExposure")
+    const a2 = o2?.metrics?.active_agents
+    check("QZ35 overage NEGATIVE (RED AT BASE) — a stale billing_usage row reading 0 active agents is IGNORED: 7 seats on a 5-seat limit project 2 seats over ($200 = 20000 cents), the same limit the gate refuses at",
+      o2?.success === true && a2?.current === 7 && a2?.limit === 5 && v2?.decision?.limit === 5 && v2?.allowed === false && a2?.overage === 20_000 && o2.totalExposureCents >= 20_000,
+      o2?.__absent ?? { a2, gateLimit: v2?.decision?.limit, err: o2?.error })
+  }
+  as(null)
+
   // ════ §5 WIRING — the hub is the settings route, links the doors, and prints no key ══════════════════════════════════════
   section("§5 wiring — the ONE hub upgrades /settings/users; source rules on stripped source, each with a positive control")
   const page = code("app/settings/users/page.tsx"), client = stripped("app/settings/users/users-management-client.tsx"), sidebar = stripped("app/components/settings/SettingsSidebar.tsx")
@@ -568,9 +655,11 @@ BLIND SPOTS
     the purchase pins proration_date to the previewed instant, which is what makes them agree. No live key was ever used.
   · The seat-spend cap is compared with the seat packages' monthly line (packages × price), not with the plan price or usage.
   · The ledger counts an INVITED member as holding a seat (reserved against the limit, as the gate always has) and shows them
-    apart; a member whose invitation was REVOKED (app/actions/admin/invitations.ts) still holds a seat until access is removed —
-    flagged on the row, not changed here (CROSS-LANE). A switched-off agents row (lib/agents/agent-deactivation.ts) still bills.
-  · billing_usage.active_agents has no writer; calculateOverageExposure reads it as 0 (not part of this count).
+    apart. Revoking an invitation frees the seat only for an invitee who never joined (no accepted invitation, never signed in);
+    when sign-in cannot be read the seat is KEPT and the door says so — the identity provider's last_sign_in_at is modeled here.
+    A switched-off agents row (lib/agents/agent-deactivation.ts, lane QM2) still bills until access is removed.
+  · calculateOverageExposure's active agents come from the seat gate; its other four metrics still read billing_usage and are
+    not judged here. The writer/reader census (opposite-missing) was NOT run on this tree (whole-tree scanner, integrator's).
   · Wiring checks read stripped source; the rendered screens are proven by the Playwright renders in the lane report, not here.`)
   process.exit(failed === 0 ? 0 : 1)
 }

@@ -412,6 +412,7 @@ function seatCopy(r: LedgerRow, payerName: string): string {
   if (r.seatClass === "account") return "Account holder · covered by the plan"
   if (r.seatClass === "staff") return "Staff · never billed"
   if (r.seatClass === "partner") return "Partner · no seat"
+  if (r.state === "invite_revoked") return "Seat released · not billed"
   return "Not counted"
 }
 
@@ -478,7 +479,7 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId }: { ledger:
               note={`${L.revenueActive} active · ${L.revenueInvited} invited and holding a seat. Each person counts once.`} />
             <Stat label="Sponsored seats" value={String(L.sponsoredSeats)} note={`Paid by ${payerName} for its agents · ${L.accountHolderSeats} account holder seat${L.accountHolderSeats === 1 ? "" : "s"}.`} />
             <Stat label="Staff" value={String(L.staffSeats)} note="Admins, coordinators, compliance and ISA staff are never billed." />
-            <Stat label="Not counted" value={String(L.notCounted)} note={`Access removed or inactive. ${L.extraAssignmentsAbsorbed} extra role${L.extraAssignmentsAbsorbed === 1 ? "" : "s"} on seated people added no charge.`} />
+            <Stat label="Not counted" value={String(L.notCounted)} note={`Access removed, inactive, or invitation revoked. ${L.extraAssignmentsAbsorbed} extra role${L.extraAssignmentsAbsorbed === 1 ? "" : "s"} on seated people added no charge.`} />
           </div>
           <SectionHeading id="people" title="People and seats">
             <a href="/dashboard/admin/users/invitations" className="text-sm font-medium text-vip-blue underline-offset-2 hover:underline">Invitations</a>

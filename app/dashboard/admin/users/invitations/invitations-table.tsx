@@ -38,7 +38,7 @@ export function InvitationsTable({
       setPendingId(null)
       if (!r.ok) { setFeedback(`Revoke failed: ${r.error}`); return }
       setRows(prev => prev.map(row => row.id === id ? { ...row, status: "revoked" } : row))
-      setFeedback("Invitation revoked.")
+      setFeedback(r.note ?? "Invitation revoked.")
     })
   }
 
@@ -49,8 +49,9 @@ export function InvitationsTable({
       const r = await resendInvitationAction(id)
       setPendingId(null)
       if (!r.ok) {
-        // A refused dispatch leaves the row FAILED (the email did not leave) — the row says so.
-        if (r.dispatched === false) setRows(prev => prev.map(row => row.id === id ? { ...row, status: "failed", days_until_expiry: null } : row))
+        // A refused DISPATCH leaves the row FAILED (the email did not leave) — the row says so. A seat-gate or role refusal sent
+        // nothing and changed nothing (status null), so the row keeps its state.
+        if (r.status === "failed") setRows(prev => prev.map(row => row.id === id ? { ...row, status: "failed", days_until_expiry: null } : row))
         setFeedback(`Resend failed: ${r.error}`)
         return
       }

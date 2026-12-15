@@ -456,8 +456,11 @@ console.log("\n[ONE invitation landing — every tenant-seat door sends the invi
     const d = await users.inviteTenantMember({ brokerageId: "brk-1", teamId: "team-1", email: "landing1@b1.test", firstName: "La", lastName: "Nding", userType: "agent", callerUserId: "u-owner" })
     check("tenant-invite door (inviteTenantMember default): the invite lands on /auth/callback?next=/dashboard/onboarding (trailing slash on the origin normalised)", d.success && INVITES.length === 1 && INVITES[0].redirectTo === LANDING, INVITES[0]?.redirectTo)
     check("  control: an EXPLICIT redirectTo from a door still wins (the seam is not a hard-code)", await (async () => { INVITES.length = 0; await users.inviteTenantMember({ brokerageId: "brk-1", email: "landing2@b1.test", userType: "tc", callerUserId: "u-owner", redirectTo: "https://x.test/custom" }); return INVITES[0]?.redirectTo === "https://x.test/custom" })())
-    // The re-send door (redispatchInvitation) is the same landing.
-    ACTIVE.t("user_invitations").push({ id: "inv-landing", brokerage_id: "brk-1", email: "resend@b1.test", status: "failed", user_type: "agent", team_id: null, first_name: "Re", last_name: "Send" })
+    // The re-send door (redispatchInvitation) is the same landing. The invitation is for a COORDINATOR: since wave 159 round QZ
+    // (lane QC1, QZ35) a re-send asks the seat gate before it dispatches, and brk-1's two producer seats are both held after the
+    // invite above — an agent re-send would be refused for the seat (the right answer, proven in test:wave159-qc1 §6), which is
+    // not what this check is about. Staff take no seat, so the landing is judged on its own.
+    ACTIVE.t("user_invitations").push({ id: "inv-landing", brokerage_id: "brk-1", email: "resend@b1.test", status: "failed", user_type: "tc", team_id: null, first_name: "Re", last_name: "Send" })
     INVITES.length = 0
     const rd = await users.redispatchInvitation(fakeClient(ACTIVE) as any, { invitationId: "inv-landing", brokerageId: "brk-1", actorUserId: "u-owner" })
     check("re-send door (redispatchInvitation default): the SAME landing", rd.ok && INVITES[0]?.redirectTo === LANDING, JSON.stringify({ ok: rd.ok, err: rd.error, to: INVITES[0]?.redirectTo }))
