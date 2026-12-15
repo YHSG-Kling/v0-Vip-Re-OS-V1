@@ -636,7 +636,18 @@ export function decideComplianceCheckChange(input: {
    * caller that has not asked is judged by the rules it always was, and the door that clears a blocking row always asks.
    */
   actorIsDealAgent?: boolean
-}): { ok: true; override: boolean } | { ok: false; reason: string; code?: "deal_agent_self_clear" } {
+  /**
+   * WAVE 159 · ROUND QZ · LANE QQ (QZ05 — directive §2 "Transaction evidence/checklist": "Assigned agent and TC may supply …
+   * and submit any blocking item; assigned authorized reviewer may mark verified … No self-certification"). The actor holds the
+   * REVIEWER authority — the door derives it from the tenant roster (the override set), never a body field. Absent reads as the
+   * old rule (a caller that has not asked); `false` refuses a person's PASS of a blocking, non-computed row: they submit
+   * evidence instead (app/actions/transaction-compliance.ts submitComplianceEvidence) and a reviewer verifies it.
+   */
+  actorMayReview?: boolean
+  /** The actor SUBMITTED the evidence now on this row (the door reads it from the row and the deal timeline). A submitter never
+   *  verifies their own evidence — not even a broker or compliance officer who supplied it. Absent reads as false. */
+  actorSubmittedEvidence?: boolean
+}): { ok: true; override: boolean } | { ok: false; reason: string; code?: "deal_agent_self_clear" | "not_reviewer" | "evidence_self_verify" } {
   const computed = isComputedCheck(input.checkType)
   if (input.batch && (computed || input.isBlocking)) {
     return { ok: false, reason: computed ? "a check the closing comparison computes is never approved in a batch — it clears when the documents agree, or one authorized person waives it with a reason" : "a blocking check is reviewed one at a time, never in a batch" }
@@ -652,12 +663,84 @@ export function decideComplianceCheckChange(input: {
   if (input.actorIsDealAgent === true && (input.isBlocking || computed) && (input.toStatus === "pass" || input.toStatus === "waived")) {
     return { ok: false, code: "deal_agent_self_clear", reason: "you are an agent on this deal, so you cannot clear its blocking compliance check yourself — the compliance officer or a broker who is not on the deal reviews it" }
   }
+  // WAVE 159 · ROUND QZ · LANE QQ (QZ05): marking a BLOCKING row verified is a REVIEWER's act, and never the evidence's own
+  // submitter's. A coordinator or a team lead supplies evidence (submitComplianceEvidence → needs_review); the compliance officer
+  // or a broker who is not on the deal verifies it; an objectively matching document is verified by rule (decideEvidenceAutoVerify).
+  if (input.isBlocking && !computed && input.toStatus === "pass") {
+    if (input.actorSubmittedEvidence === true) {
+      return { ok: false, code: "evidence_self_verify", reason: "you submitted the evidence for this check, so another person verifies it — the compliance officer or a broker who is not on the deal" }
+    }
+    if (input.actorMayReview === false) {
+      return { ok: false, code: "not_reviewer", reason: "a blocking check is verified by a reviewer (the compliance officer or a broker who is not on the deal) — submit your evidence on the check instead and it goes to them" }
+    }
+  }
   if (input.toStatus === "waived" && (computed || input.isBlocking)) {
     if (!input.actorMayOverride) return { ok: false, reason: "only a broker, a brokerage admin or the compliance officer may override a blocking compliance check" }
     if (!input.reason || input.reason.trim().length < OVERRIDE_REASON_MIN_CHARS) return { ok: false, reason: `an override needs a written reason (at least ${OVERRIDE_REASON_MIN_CHARS} characters) — it is kept as the audit record` }
     return { ok: true, override: true }
   }
   return { ok: true, override: false }
+}
+
+// ═══ WAVE 159 · ROUND QZ · LANE QQ — EVIDENCE FOR A COMPLIANCE ITEM: who may submit, and what a rule may verify ══════════════
+//
+// Directive §2 ("Transaction evidence/checklist"): "Assigned agent and TC may supply, correct, upload and submit any blocking item;
+// assigned authorized reviewer may mark verified when policy permits … Distinguish submitting evidence from independently attesting
+// disputed or legally material facts. No self-certification of fabricated or incomplete evidence; auto-pass objectively verified
+// matching items." Two pure answers, read by the door (app/actions/transaction-compliance.ts submitComplianceEvidence):
+//   · isComputedComplianceCheck — a row the closing comparison computes takes no hand-submitted evidence (it re-checks when the
+//     document lands in the deal file) — the same test decideComplianceCheckChange applies.
+//   · decideEvidenceAutoVerify — the DETERMINISTIC verifier. It passes a row ONLY when the evidence is a deal-file document whose
+//     scanned classification IS the item (one classification per item, named below; an item a generic classification cannot
+//     tell apart — "disclosure" covers lead paint, property and wire-fraud notices alike — is never auto-verified), scanned with
+//     HIGH confidence, not replaced by a later version, not a draft / declined / cancelled document, and, when the document carries
+//     signatures, signed and initialed by every party the scan found. Anything less goes to a person (needs review). It never
+//     reads who submitted it, and never verifies a computed row.
+
+/** The ONE item → document classification map the rule verifies by. An item absent here is verified only by a person. */
+export const EVIDENCE_AUTO_VERIFY_CLASSIFICATION: Readonly<Record<string, string>> = {
+  agency_disclosure: "agency_disclosure",
+  earnest_money_receipt: "earnest_money_receipt",
+  hoa_documents: "hoa_documents",
+}
+/** documents.status values that are not a final document (scripts/check-vocabularies.ts documents.status). */
+const EVIDENCE_NOT_FINAL_STATUSES: ReadonlySet<string> = new Set(["archived", "cancelled", "declined", "draft", "draft_ready", "generating", "needs_agent_input", "pending_signature", "review"])
+
+export function isComputedComplianceCheck(checkType: string): boolean {
+  return isComputedCheck(checkType)
+}
+
+export interface EvidenceDocumentFact {
+  classification: string | null
+  classificationConfidence: string | null
+  status: string | null
+  /** A later version replaced it (lib/compliance/required-documents.ts isSupersededDocument). */
+  superseded: boolean
+  /** The classification carries signature and initial blocks (lib/compliance/document-classifications.ts). */
+  signatureBearing: boolean
+  /** documents.signature_completeness as scanned: { signatures: [{ signer_role, signed }], initials: [{ signer_role, all_required_initials_present }] }. */
+  signatureCompleteness: unknown
+}
+
+export function decideEvidenceAutoVerify(input: { checkType: string; document: EvidenceDocumentFact | null }): { verified: true; reason: string } | { verified: false; reason: string } {
+  if (isComputedCheck(input.checkType)) return { verified: false, reason: "this check is computed from the deal's documents and re-checks on its own" }
+  const want = EVIDENCE_AUTO_VERIFY_CLASSIFICATION[input.checkType]
+  if (!want) return { verified: false, reason: "this item is verified by a reviewer — no document type alone proves it" }
+  const d = input.document
+  if (!d) return { verified: false, reason: "no deal-file document was attached, so a reviewer verifies it" }
+  if (d.superseded) return { verified: false, reason: "the attached document was replaced by a later version" }
+  if (d.classification !== want) return { verified: false, reason: "the attached document is not the document this item asks for" }
+  if (String(d.classificationConfidence ?? "") !== "high") return { verified: false, reason: "the attached document's type was not read with high confidence, so a reviewer confirms it" }
+  if (d.status && EVIDENCE_NOT_FINAL_STATUSES.has(d.status)) return { verified: false, reason: "the attached document is not final yet" }
+  if (d.signatureBearing) {
+    const sc = d.signatureCompleteness && typeof d.signatureCompleteness === "object" && !Array.isArray(d.signatureCompleteness) ? (d.signatureCompleteness as Record<string, unknown>) : {}
+    const sigs = Array.isArray(sc.signatures) ? (sc.signatures as Array<{ signed?: unknown }>) : []
+    const inits = Array.isArray(sc.initials) ? (sc.initials as Array<{ all_required_initials_present?: unknown }>) : []
+    if (sigs.length === 0) return { verified: false, reason: "no signature was found on the attached document" }
+    if (!sigs.every((s) => s?.signed === true)) return { verified: false, reason: "a party has not signed the attached document" }
+    if (!inits.every((i) => i?.all_required_initials_present === true)) return { verified: false, reason: "a party has not initialed every required place on the attached document" }
+  }
+  return { verified: true, reason: "the deal-file document is this item, read with high confidence, final, and fully signed where it carries signatures" }
 }
 
 // ═══ WAVE 153 (lane 153D) — FINAL CLOSING COMPLIANCE: THE PURE RULE ═══════════════════════════════════════════════════════════

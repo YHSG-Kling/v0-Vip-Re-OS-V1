@@ -4,7 +4,7 @@ import { isValidUUID } from "@/lib/validations"
 import { DEADLINE_STATUSES, isDeadlineStatus } from "@/lib/transactions/coordination-status"
 import * as TransactionService from "@/lib/application/transactions"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { isAdminOrBroker, isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { toCanonicalRole } from "@/lib/security/types"
 import { createContactManually } from "@/lib/kernel/crm"
 import { revalidatePath } from "next/cache"
@@ -48,27 +48,49 @@ export async function getTransactions(filters?: {
     return { success: false as const, error: "Invalid agent ID", data: [] as unknown[] }
   }
 
-  // agents.id — resolved from the session, never a users.id substituted with `??`.
-  let agentFilter: string | undefined
-  if (isAdminOrBroker({ user_type: ctx.userType })) {
-    // A broker/admin may narrow to one agent; the tenant filter below is what
-    // keeps that id inside their own brokerage.
-    agentFilter = requestedAgentId
-  } else {
-    if (!ctx.agentId) {
-      return { success: false as const, error: "Agent profile not found", data: [] as unknown[] }
-    }
-    agentFilter = ctx.agentId
+  // WAVE 159 ROUND QZ (lane QQ — directive §2/§4; CLAUDE.md §4 "Teams see only their own board"). This list admitted the whole
+  // tenant to every seat isAdminOrBroker names — a team lead read every team's deals (and narrowed to ANY agent of the tenant by
+  // id), an office broker every office's — and pinned a coordinator to an agents row they usually do not have ("Agent profile
+  // not found"), so a TC never saw the deals assigned to them. It now asks THE list scope (lib/auth/agent-work-oversight.ts
+  // resolveAgentWorkListScope — the same rule every deal door asks) and applies it on the service client AFTER that session gate:
+  // a team lead their led teams' agents' deals, an office broker their office, the tenant owner the tenant, an agent their own
+  // (any side — agentsOnDeal's three columns), a coordinator the deals ASSIGNED to them (OC-5 / R6 TC arm: never tenant-wide),
+  // and a person with both an agent seat and a coordinator row the union of the two (EV-SCOPE-07). A requested agent id only
+  // NARROWS, and only to an agent inside that scope. A scope that cannot be read refuses (fail closed).
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const svc = createServiceClient()
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { success: false as const, error: listed.error, data: [] as unknown[] }
+  const scope = listed.scope
+  if (scope.kind === "none" || scope.kind === "lead_desk") {
+    return { success: false as const, error: "Your seat does not work on transactions.", data: [] as unknown[] }
+  }
+  if (requestedAgentId && scope.kind !== "tenant" && !scope.agentIds.includes(requestedAgentId)) {
+    return { success: false as const, error: "That agent's deals are outside your team or office.", data: [] as unknown[] }
   }
 
-  // Use application service for now - kernel doesn't have direct list function
-  // TODO: Migrate to kernel when loadTransactionWorkspace is refactored for listing
-  return TransactionService.getTransactions({
-    status: filters?.status,
-    agent_id: agentFilter,
-    brokerage_id: ctx.brokerageId,
-  })
+  let query = applyAgentWorkListScope(
+    svc.from("transactions").select(`
+      *,
+      transaction_milestones(*),
+      transaction_participants(*),
+      transaction_deadlines(*)
+    `),
+    scope,
+    { agents: ["agent_id", "buyer_agent_id", "seller_agent_id"], record: "deal" },
+  )
+  if (filters?.status) query = query.eq("status", filters.status)
+  if (requestedAgentId) query = query.or(`agent_id.eq.${requestedAgentId},buyer_agent_id.eq.${requestedAgentId},seller_agent_id.eq.${requestedAgentId}`)
+  const { data, error } = await query.order("created_at", { ascending: false })
+  if (error) {
+    console.error("Error fetching transactions:", error)
+    return { success: false as const, error: "Your transactions could not be read right now. Try again in a moment.", data: [] as unknown[] }
+  }
+  return { success: true as const, data: (data ?? []) as any[] }
 }
+// TOMBSTONE (wave 159 round QZ, lane QQ): this door no longer delegates the read to lib/application/transactions.ts
+// getTransactions (a session-client read filtered by user type) — the scoped read above replaced it for this door.
 
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED getTransactionById → SURVIVOR app/dashboard/transactions/[id]/page.tsx:71 transactions · CALLED BY app/dashboard/transactions/[id]/page.tsx:71 transactions
 //   The deal page reads the deal (and each child table it shows) itself, tenant-checked. This door read a deal and eleven child

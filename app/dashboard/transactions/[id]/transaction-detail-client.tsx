@@ -540,6 +540,15 @@ function deriveLoanStatus(info: TransactionDetailClientProps["lenderInfo"]): Loa
 
 // ─── COMPONENT ─────────────────────────────────────────────────────────────────
 
+/** A compliance item's status in plain words (wave 159 round QZ, lane QQ) — never the stored code. */
+const COMPLIANCE_STATUS_WORDS: Record<string, string> = {
+  pending: "Waiting on evidence",
+  needs_review: "Evidence submitted — waiting for a reviewer",
+  fail: "Not met",
+  pass: "Verified",
+  waived: "Waived",
+}
+
 export function TransactionDetailClient({
   transaction,
   brokerageId,
@@ -1098,6 +1107,12 @@ export function TransactionDetailClient({
   const [showRepairForm, setShowRepairForm] = useState(false)
   const [newRepairItem, setNewRepairItem] = useState("")
   const [newRepairCost, setNewRepairCost] = useState("")
+
+  // WAVE 159 round QZ (lane QQ, QZ05): evidence for a compliance item — the deal's agent and its assigned coordinator SUPPLY it;
+  // a reviewer (or the deterministic rule, for a matching signed document) verifies it. Nobody marks their own item verified here.
+  const [evidenceFor, setEvidenceFor] = useState<string | null>(null)
+  const [evidenceDocId, setEvidenceDocId] = useState<string>("")
+  const [evidenceNote, setEvidenceNote] = useState("")
 
   // Deal Health Prediction — loaded once on mount, no blocking
   const [dealPrediction, setDealPrediction] = useState<any>(null)
@@ -4778,12 +4793,49 @@ export function TransactionDetailClient({
                             )}
                           />
                           <div className="flex-1">
-                            <p className="text-sm">{a.check_label ?? a.check_type}</p>
+                            <p className="text-sm">{a.check_label ?? "Compliance item"}</p>
                             <p className="text-xs text-muted-foreground">
-                              {a.check_type} | {a.status}{a.is_blocking ? " (Blocking)" : ""}
+                              {COMPLIANCE_STATUS_WORDS[a.status] ?? "Status unknown"}{a.is_blocking ? " · holds the closing" : ""}
                             </p>
                             {a.failure_reason && (
                               <p className="text-xs text-red-600 mt-1">{a.failure_reason}</p>
+                            )}
+                            {a.status === "needs_review" && a.resolution_notes && (
+                              <p className="text-xs text-muted-foreground mt-1">{a.resolution_notes}</p>
+                            )}
+                            {a.status !== "pass" && a.status !== "waived" && evidenceFor !== a.id && (
+                              <Button size="sm" variant="outline" className="mt-2 h-7 text-xs" onClick={() => { setEvidenceFor(a.id); setEvidenceDocId(""); setEvidenceNote("") }}>
+                                {a.status === "needs_review" ? "Add more evidence" : "Submit evidence"}
+                              </Button>
+                            )}
+                            {evidenceFor === a.id && (
+                              <div className="mt-2 space-y-2 rounded-md border p-3">
+                                <Label className="text-xs" htmlFor={`evidence-doc-${a.id}`}>Document from this deal</Label>
+                                <Select value={evidenceDocId || "none"} onValueChange={(v) => setEvidenceDocId(v === "none" ? "" : v)}>
+                                  <SelectTrigger id={`evidence-doc-${a.id}`} className="h-8 text-xs"><SelectValue placeholder="Choose a document" /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="none">No document — describe the evidence below</SelectItem>
+                                    {documents.filter((d) => d.status !== "missing" && d.status !== "requested" && d.status !== "rejected").map((d) => (
+                                      <SelectItem key={d.id} value={d.id}>{d.doc_label ?? "Deal document"}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <Label className="text-xs" htmlFor={`evidence-note-${a.id}`}>What it shows</Label>
+                                <Textarea id={`evidence-note-${a.id}`} rows={2} className="text-xs" value={evidenceNote} onChange={(e) => setEvidenceNote(e.target.value)}
+                                  placeholder="For example: seller signed and initialed every page on March 3; copy uploaded to the deal." />
+                                <p className="text-xs text-muted-foreground">A reviewer verifies it — the compliance officer or a broker who is not on this deal. You cannot verify your own evidence.</p>
+                                <div className="flex gap-2">
+                                  <Button size="sm" className="h-7 text-xs" disabled={isPending} onClick={() => {
+                                    startTransition(async () => {
+                                      const { submitComplianceEvidence } = await import("@/app/actions/transaction-compliance")
+                                      const res = await submitComplianceEvidence({ checkId: a.id, transactionId: transaction.id, documentId: evidenceDocId || null, source: "deal_upload", note: evidenceNote })
+                                      if (res.success) { toast.success(res.message ?? "Evidence submitted"); setEvidenceFor(null); router.refresh() }
+                                      else toast.error(res.error ?? "The evidence could not be submitted")
+                                    })
+                                  }}>Send for review</Button>
+                                  <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEvidenceFor(null)}>Cancel</Button>
+                                </div>
+                              </div>
                             )}
                           </div>
                         </div>

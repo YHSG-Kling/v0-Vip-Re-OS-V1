@@ -163,8 +163,26 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
     }
   }
 
+  // WAVE 159 ROUND QZ (lane QQ — EV-SCOPE-07, directive §5 "a person can carry multiple … responsibilities"; resolve the
+  // effective scope per operation, never a union into unrestricted access). A person whose SEAT is not the coordinator seat (an
+  // agent, a team lead, a broker outside the deal's office) may still hold an ACTIVE transaction_coordinators row that this
+  // deal is explicitly assigned to. That assignment admits them on THIS deal (via "assigned", tier "deal") — the same fact
+  // lib/auth/deal-work-ownership.ts loadDealWorkAccess counts (isAssignedTc, regardless of seat) and the list scope unions
+  // (resolveAgentWorkListScope). Asked only on the way to a refusal, and never for the coordinator seat (assertAssignedWork
+  // above already asked it). A refused read REFUSES (`assignment_unreadable`).
+  const isCoordinatorSeat = toCanonicalRole(String(context.role ?? "").trim().toLowerCase()) === "tc"
+  const coordinatesThisDeal = async (): Promise<DealDeskDecision | null> => {
+    if (isCoordinatorSeat) return null
+    const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+    const c = await resolveDealCoordinatorUserIds(supabase, context.brokerageId, [context.transactionId as string])
+    if (!c.ok) return no("assignment_unreadable", "This deal's coordinator assignment could not be read — access is held until it can.")
+    return (c.userIdsByDeal.get(context.transactionId as string) ?? []).includes(context.userId) ? { allowed: true, tier: "deal", via: "assigned" } : null
+  }
+
   // "deal" tier — own deal first (agents.id via agents.user_id, never users.id).
   if (dealAgentIds.length === 0) {
+    const coordinated = await coordinatesThisDeal()
+    if (coordinated) return coordinated
     if (notAssigned) return no("not_assigned", notAssigned)
     return outsideOffice ? no("outside_office", outsideOffice) : no("no_assigned_agent", "This transaction has no assigned agent — a broker or coordinator works it")
   }
@@ -188,6 +206,8 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
     if (!led.ledTeamId) break // leads no team: no later agent can match
     if (led.leads) return { allowed: true, tier: "deal", via: "led_team" }
   }
+  const coordinated = await coordinatesThisDeal()
+  if (coordinated) return coordinated
   if (notAssigned) return no("not_assigned", notAssigned)
   if (outsideOffice) return no("outside_office", outsideOffice)
   return no("not_your_deal", "Not your deal — you can work on your own transactions and your team's")
