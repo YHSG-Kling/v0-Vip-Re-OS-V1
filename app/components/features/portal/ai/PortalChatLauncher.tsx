@@ -79,7 +79,7 @@ export default function PortalChatLauncher({
       />
 
       {/* Extra action buttons above the chat FAB */}
-      <div className="fixed bottom-24 right-6 z-50 flex flex-col items-end gap-2">
+      <div data-floating-launcher="" className="fixed bottom-24 right-6 z-50 flex flex-col items-end gap-2">
         {agentHasDIDAvatar && !liveAgentOpen && (
           <button
             onClick={() => setLiveAgentOpen(true)}

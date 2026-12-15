@@ -291,6 +291,18 @@
   }
 }
 
+/* WAVE 159 round QZ · LANE QU0 — a floating launcher belongs to the page BEHIND a modal (the round-Z review: the assistant's
+   launcher, painted at z-index 9999, sat on top of the Design Studio gallery's last card). While any modal surface is open —
+   an aria-modal dialog, or a dialog / sheet / alert-dialog / drawer overlay — every element marked data-floating-launcher
+   steps out. `!important` because the assistant's launcher sets display inline; it returns the moment the modal closes. */
+body:has([aria-modal="true"]) [data-floating-launcher],
+body:has([data-slot="dialog-overlay"]) [data-floating-launcher],
+body:has([data-slot="sheet-overlay"]) [data-floating-launcher],
+body:has([data-slot="alert-dialog-overlay"]) [data-floating-launcher],
+body:has([data-slot="drawer-overlay"]) [data-floating-launcher] {
+  display: none !important;
+}
+
 /* Add AI assistant design system utilities */
 @layer utilities {
   .gradient-ai {

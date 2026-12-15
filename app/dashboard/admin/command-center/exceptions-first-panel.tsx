@@ -25,7 +25,7 @@
 
 import type { ReactNode } from "react"
 import { MANAGERS } from "@/lib/kernel/manager-registry"
-import { EXCEPTION_CATEGORIES, type ExceptionCategoryKey, type ExceptionSeverity, type ExceptionsFirstView, type RankedException } from "@/lib/kernel/exceptions-first"
+import { EXCEPTION_CATEGORIES, type ExceptionCategoryKey, type ExceptionSeverity, type ExceptionItem, type ExceptionsFirstView, type RankedException } from "@/lib/kernel/exceptions-first"
 import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import type { CommandCenterAction } from "@/lib/kernel/command-center"
 import { AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
@@ -125,8 +125,15 @@ function plainOr(text: string | null | undefined, fallback: string): string {
   return t && !CODE_TOKEN.test(t) ? t : fallback
 }
 
-function managerOf(category: ExceptionCategoryKey): string {
-  return MANAGERS[EXCEPTION_CATEGORIES[category].owner].label
+/** PURE — the manager an item names. WAVE 159 round QZ (lane QU0): when drafts stand behind the item, the managers who
+ *  DRAFTED them (lib/kernel/exceptions-first.ts ExceptionItem.managers — the same managerLabel the decision rail prints on
+ *  each card), so the next best action and the card for the same work can never name two different managers. Only an item
+ *  with no draft behind it names its category's owner. */
+function managerOf(item: Pick<ExceptionItem, "category" | "managers">): string {
+  const drafted = (item.managers ?? []).filter((k) => k in MANAGERS)
+  if (drafted.length === 0) return MANAGERS[EXCEPTION_CATEGORIES[item.category].owner].label
+  const first = MANAGERS[drafted[0]].label
+  return drafted.length === 1 ? first : `${first} + ${drafted.length - 1} more`
 }
 
 function usd(cents: number): string {
@@ -365,7 +372,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 <h2 id="next-best-action" className="mt-5 max-w-2xl font-display text-feature font-normal tracking-[-0.01em]">{plainOr(top.title, EXCEPTION_CATEGORIES[top.category].label)}</h2>
                 <p className="mt-3 max-w-2xl text-body leading-relaxed text-vip-porcelain/85">{plainOr(top.why, CATEGORY_WORDS[top.category].why)}</p>
                 <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-5 border-t border-vip-porcelain/15 pt-6 @2xl:grid-cols-4">
-                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Assigned manager</dt><dd className="mt-1 font-medium">{managerOf(top.category)}</dd></div>
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Assigned manager</dt><dd className="mt-1 font-medium">{managerOf(top)}</dd></div>
                   <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Source</dt><dd className="mt-1 font-medium">{CATEGORY_WORDS[top.category].source}</dd></div>
                   <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Waiting</dt><dd className="mt-1 font-medium">{waitingFor(top.oldestAt, now) ?? "Not recorded"}</dd></div>
                   <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Money at risk</dt><dd className="mt-1 font-display text-title tabular-nums">{top.exposureCents !== null ? usd(top.exposureCents) : "Not measured"}</dd></div>
@@ -478,7 +485,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                         <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
                         <p className="mt-0.5 text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
                       </td>
-                      <td className="px-3 py-3.5"><span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x.category)}</span></td>
+                      <td className="px-3 py-3.5"><span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x)}</span></td>
                       <td className="px-3 py-3.5 text-foreground">{CATEGORY_WORDS[x.category].ask}</td>
                       <td className="px-3 py-3.5"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span></td>
                       <td className="px-5 py-3.5 text-right">
@@ -494,7 +501,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                   <li key={x.key} className={`space-y-2 border-l-[3px] px-5 py-4 ${SEVERITY[x.severity].edge}`}>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span>
-                      <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x.category)}</span>
+                      <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x)}</span>
                     </div>
                     <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
                     <p className="text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
@@ -511,7 +518,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               {unread.map((c) => (
                 <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
               ))}
-              {withheld.map((c) => (
+              {/* Wave 159 round QZ (lane QU0 — the round-Z review's "unused blank areas"): eight identical sentences down the
+                  page became a wall. Up to three still read one per line; more read as ONE sentence that names every area. */}
+              {withheld.length > 3 ? (
+                <li className="text-muted-foreground">
+                  {withheld.length} areas are not shown in this view — each covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}:{" "}
+                  {withheld.map((c, i) => (
+                    <span key={c.key}><span className="font-medium text-foreground">{c.label}</span>{i < withheld.length - 1 ? ", " : "."}</span>
+                  ))}
+                </li>
+              ) : withheld.map((c) => (
                 <li key={c.key} className="text-muted-foreground"><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}.</li>
               ))}
             </ul>
@@ -552,7 +568,9 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           )}
         </div>
 
-        {rail ? <div className="order-3 min-w-0 xl:order-none">{rail}</div> : null}
+        {/* The rail stays in view while the work column scrolls (wave 159 round QZ, lane QU0: it ended a third of the way
+            down and left the right column blank beside the workspaces). */}
+        {rail ? <div className="order-3 min-w-0 xl:sticky xl:top-4 xl:order-none">{rail}</div> : null}
       </div>
     </section>
   )

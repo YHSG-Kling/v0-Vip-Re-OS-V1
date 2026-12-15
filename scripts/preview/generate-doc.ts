@@ -117,7 +117,7 @@ if (before) {
   for (const a of afterShots) {
     const b = before.shots.find((x) => x.page === a.page && x.width === a.width && x.variant === a.variant)
     if (!b) continue
-    w(`| ${a.page}@${a.width}${a.variant === "empty" ? " (empty)" : ""} | ${b.status ?? "—"} | ${a.status ?? "—"} | ${errCount(b)} | ${errCount(a)} | ${cell(canary(b))} | ${cell(canary(a))} | \`${b.file}\` | \`${a.file}\` |`)
+    w(`| ${a.page}@${a.width}${a.variant === "empty" ? " (empty)" : a.variant === "error" ? " (reads refused)" : ""} | ${b.status ?? "—"} | ${a.status ?? "—"} | ${errCount(b)} | ${errCount(a)} | ${cell(canary(b))} | ${cell(canary(a))} | \`${b.file}\` | \`${a.file}\` |`)
   }
   w()
 }

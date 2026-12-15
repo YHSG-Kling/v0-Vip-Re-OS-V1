@@ -165,45 +165,68 @@ export const DEFECTS_FIXED: FixedDefect[] = [
     fix: "app/components/ui/tabs.tsx: TabsContent takes the triggers' own `focus-visible:ring-[3px] focus-visible:ring-ring/50` — keyboard focus only, no change for a mouse. After: login 7 of 7 stops ringed; the probe finds no ringless stop on coaching or the buyer page.",
     guard: "P8l — the panel's class is read from the component and must carry a focus-visible ring; positive control: the old `flex-1 outline-none` is read and judged to show no focus.",
   },
+  {
+    title: "A team lead on a multi-office tenant was scoped to their whole OFFICE, not their team",
+    measured: "command-center-teamlead (round Z): the chip read \"Team leader · This location\" and the page \"Showing: This location — office admin pinned to <office id>; leads team <team id>\". resolveHierarchyScope applied \"office admin pinned to <office>\" to every member of TENANT_ADMIN_USER_TYPES, and team_lead is on that roster, so the pin won and one team widened to the office.",
+    fix: "lib/kernel/resolve-user-office.ts: the office pin applies to OFFICE_PIN_USER_TYPES — the tenant-admin roster minus team_lead, by named subtraction (never a restated list). A pinned team lead who leads a team is scoped to that team; one who leads none falls to their own work (fail closed); an office admin pinned to an office still gets exactly that office. (Wave 159 round QZ, lane QU0.)",
+    guard: "test:wave159-qu0 C2 — resolveHierarchyScope driven for a pinned team lead (team), a pinned team lead with no team (own) and a pinned broker (the office — positive control); describeScope reads \"My team\".",
+  },
+  {
+    title: "The next best action named one manager and the decision card beside it named another",
+    measured: "command-center-owner (round Z): the dark card for the one overdue newsletter approval said \"Assigned manager · Deal Coordinator\" (managerOf(category)); the decision rail's card for the same approval said \"Campaign Orchestrator\".",
+    fix: "lib/kernel/exceptions-first.ts: an exception built from drafted actions (an overdue approval, a compliance preflight, an overspend) carries the managers who drafted them, most actions first. exceptions-first-panel.tsx managerOf prints that drafter (\"X + n more\" for several) and falls back to the category's owner only when nothing drafted it.",
+    guard: "test:wave159-qu0 C4 — humanInterventionItems over real-shaped drafts, rendered through ExceptionsFirstPanel and DecisionRail: both name the same manager.",
+  },
+  {
+    title: "The office broker saw the tenant-wide quarterly review, including an agent of ANOTHER office",
+    measured: "command-center-office@1440 (round Z): \"Your quarter … 4 closings ($1,783,900 in volume)\" — the whole brokerage's figures — and \"Who needs a hand this week\" naming an agent of a different office, under a banner saying the view covers one office.",
+    fix: "app/dashboard/admin/command-center/page.tsx: the quarterly review card renders only for a tenant principal viewing the whole brokerage (seesTenantSetupChecklist). An office broker and a team lead no longer see the brokerage's quarter. A per-office quarter is not built — that is a new capability, not this fix.",
+    guard: "test:wave159-qu0 C3 — the page's stripped source gates the card on tenantPrincipalView; the predicate is driven seat by seat.",
+  },
+  {
+    title: "The office broker and the team lead were shown the tenant-wide setup checklist",
+    measured: "command-center-office and -teamlead (round Z): \"Finish your setup 33% · 5 of 15 critical items configured\" with brokerage-level steps (Billing, Seats & team, Territory, QuickBooks, Zoom, the AI autonomy posture) that neither seat can complete.",
+    fix: "lib/onboarding/critical-setup.ts seesTenantSetupChecklist: the commerce-admin roster minus team_lead (named subtraction), at brokerage scope only, never platform staff. page.tsx loads the setup facts only for that view.",
+    guard: "test:wave159-qu0 C3 — owner, broker admin and a single-office broker see it; an office broker, a team lead, a compliance officer, an agent, platform staff and an unresolved scope do not.",
+  },
+  {
+    title: "The \"Showing:\" line printed raw office and team ids",
+    measured: "command-center-office (round Z): \"Showing: This location — office leadership grant 0000c101-…; managing broker of 0000c101-…\"; -teamlead: \"— office admin pinned to 0000c101-…; leads team 0000c201-…\".",
+    fix: "app/components/layout/plain-label.ts plainScopeBasis turns each basis line into words with the office or team NAME (read for the tenant), \"an office\" / \"a team\" when no name is found, and scrubs any id left over; the page prints at most two lines, and the refusal line goes through the same words.",
+    guard: "test:wave159-qu0 C1 — no UUID survives with names, without names, or in a line it has no words for (positive control: the raw basis carries UUIDs); the page no longer joins the raw basis.",
+  },
+  {
+    title: "The page title in the top bar was truncated or hidden at desktop widths",
+    measured: "agent-home@1280 (round Z): no page title at all; coaching@1440: title \"Training & C…\"; studio@1440: \"Marketing S…\". The search box and the action buttons took the row first.",
+    fix: "app/components/layout/header.tsx: from 1280px the title keeps at least 8rem (below it, no floor — a floor pushed the account menu off a 390 px screen); below 1280px the decisions link is its icon and count (the name stays for screen readers) and the primary action waits for 1280px (the Command Center is in the menu); the search is narrower at md and xl but never removed; the labelled Transactions shortcut waits for 2xl; the title row clips, so the scope chip no longer paints over the search. Measured on the real Header (lane QU0 renders, \"Monthly Intelligence Report\"): title width 0 → 114 px at 1280, 57 → 216 px (whole) at 1440, 0 → 116 px at 1024, 0 → 92 px at 768; no width scrolls sideways.",
+    guard: "test:wave159-qu0 C8 (class contract) and scripts/wave159-qu0-screens.ts (the real AppShell and Header at 390–1536, base and branch).",
+  },
+  {
+    title: "An avatar with no photo was an empty grey circle",
+    measured: "seller-portal@1440 (round Z): the user menu's avatar was a blank disc. PortalUserMenu passes `contact.avatar_url || \"/placeholder.svg\"`; the stock placeholder LOADS, so the fallback never showed.",
+    fix: "app/components/ui/avatar.tsx: a stock placeholder or an empty src is not a photo (isRealAvatarSrc) — the image is not rendered and the fallback shows; an empty fallback draws a neutral person glyph. One rule in the primitive, so every avatar in the app benefits.",
+    guard: "test:wave159-qu0 C7 — the rendered fallback with and without initials; AvatarImage draws no stock placeholder or empty src (a real photo URL is drawn — positive control).",
+  },
+  {
+    title: "A floating launcher painted over the page and over full-screen dialogs",
+    measured: "studio-gallery@1440 (round Z): the assistant's launcher (z-index 9999) sat on the last template card's caption inside the full-screen gallery dialog; on ordinary pages the last row finished its scroll underneath the launcher.",
+    fix: "app/globals.css: while an aria-modal dialog or a dialog / sheet / alert-dialog / drawer overlay is open, every element marked data-floating-launcher is hidden (five launchers carry the marker). app-shell.tsx: the rights-notice footer and a launcher-clearance block now sit INSIDE the h-full page wrapper, after the page — as siblings after the wrapper they were laid out at main's first-screen height, so on any page taller than the screen the \"Copyright and licensing notice\" was drawn across the page's cards and nothing added room at the end. Measured (lane QU0 renders, a 16-card grid scrolled to its end, 1440): last card bottom 868 under a launcher whose top is 824 (covered), footer at 533 across the cards → last card bottom 747, launcher top 824 (77 px clear), footer below the cards; at 390, −56 px → 49 px clear. main keeps its bottom-nav padding.",
+    guard: "test:wave159-qu0 C6 (the rule survives the Tailwind build; every launcher is marked) and C8 (footer and clearance after the page — the round-Z shape refused as a positive control); scripts/wave159-qu0-screens.ts measures the launcher's computed display (flex → none with an aria-modal dialog open) and the gap.",
+  },
 ]
 
 export interface ListedDefect { title: string; measured: string; where?: string }
 
 export const DEFECTS_LISTED: ListedDefect[] = [
   {
-    title: "A team lead on a multi-office tenant is scoped to their whole OFFICE, not their team",
-    measured: "command-center-teamlead: the chip reads \"Team leader · This location\" (describeScope of kind \"location\"), not \"My team\". The fixture team lead has users.location_id = the Harbor office, a team leadership grant (organization_members scope_kind team) and teams.team_lead_id = her users.id. resolveHierarchyScope applies \"office admin pinned to <office>\" to every member of TENANT_ADMIN_USER_TYPES — team_lead is on that roster — so the pin wins and the view widens from one team to the office — the page itself says so: \"Showing: This location — office admin pinned to <office id>; leads team <team id>\". Nothing leaked in this capture only because every area was withheld for the view.",
-    where: "lib/kernel/resolve-user-office.ts:203 (`if (multi && roster && f.pinnedLocationId)`); lib/kernel/egress-scope.ts:176",
-  },
-  {
-    title: "The next best action names one manager and the decision card beside it names another",
-    measured: "command-center-owner: the dark card for the one overdue newsletter approval says \"Assigned manager · Deal Coordinator\" (managerOf(category)); the decision rail's card for the same approval says \"Campaign Orchestrator\".",
-    where: "app/dashboard/admin/command-center/exceptions-first-panel.tsx:368 managerOf(top.category) vs the decision rail in command-center-client.tsx",
-  },
-  {
-    title: "The office broker sees the tenant-wide quarterly review, including an agent of ANOTHER office",
-    measured: "command-center-office@1440, under the banner \"You are seeing one office — the office your recorded access covers, not the whole brokerage\": \"Your quarter, Sep 15 – Dec 14 · 4 closings ($1,783,900 in volume)\" (the whole brokerage's figures) and \"Who needs a hand this week\" naming Sam Okafor — an agent of the Cedar Hills office, not the broker's Harbor office. The team lead's view does not show the card.",
-    where: "app/dashboard/admin/command-center/page.tsx:319 (getQuarterlyReviewAction — the view's scope is not applied)",
-  },
-  {
-    title: "The office broker and the team lead are shown the tenant-wide setup checklist",
-    measured: "command-center-office and -teamlead: \"Finish your setup 33% · 5 of 15 critical items configured\" with brokerage-level steps (Billing, Seats & team, Territory, connect QuickBooks, Zoom, the AI autonomy posture) — steps neither seat can complete for an office or a team. The same views' \"Announce to my team\" defaults its audience to \"Whole brokerage\".",
-    where: "app/dashboard/admin/command-center/page.tsx (critical-setup meter and the announcement card)",
-  },
-  {
-    title: "The \"Showing:\" line prints raw office and team ids",
-    measured: "command-center-office: \"Showing: This location — office leadership grant 0000c101-…; managing broker of 0000c101-…\"; command-center-teamlead: \"— office admin pinned to 0000c101-…; leads team 0000c201-…\". The basis strings come straight from resolveHierarchyScope.",
-    where: "app/dashboard/admin/command-center/page.tsx:511 (baseScope.basis), lib/kernel/resolve-user-office.ts:200–208",
+    title: "The announcement card offers an office broker and a team lead \"Whole brokerage\" as its audience",
+    measured: "command-center-office and -teamlead: \"Announce to my team\" defaults its audience to \"Whole brokerage\". (The tenant-wide setup checklist that sat beside it is fixed — 4.1.) Whether the send would reach the whole brokerage is decided by the announcement action, which this capture did not drive.",
+    where: "app/dashboard/admin/command-center/team-announcement-composer.tsx (canChooseScope) — CROSS-LANE (QC1 / QA)",
   },
   {
     title: "The agent home shows two setup meters that disagree",
     measured: "agent-home@1280: \"Critical setup — 17% · 1/6 configured\" and, directly under it, \"Complete your setup 11% · 1 of 9 required steps done\" — two readiness systems for one function (CLAUDE.md §6).",
     where: "app/components/onboarding/critical-setup-meter.tsx and the setup-readiness card (getMySetupReadiness)",
-  },
-  {
-    title: "The page title in the top bar is truncated or hidden at desktop widths",
-    measured: "agent-home@1280: no page title at all and the scope chip clipped to \"Your own\"; coaching@1440: breadcrumb \"People, recruiting … › Training & C…\" and title \"Training & C…\"; studio@1440: \"Marketing S…\". The search box and the action buttons take the row first.",
-    where: "the dashboard header (app/components/layout/header.tsx)",
   },
   {
     title: "The Marketing Studio hero says the studio is empty while the page lists four pieces of work",
@@ -255,14 +278,14 @@ export const CROSS_LANE: CrossLane[] = [
     file: "app/dashboard/marketing/studio/components/design-studio-editor.tsx:1600 (and :1115); lib/design-studio/design-document.ts:2005",
     title: "The editor says \"Ready to export · Every check the export runs passes\" directly above \"Print check · 6 to fix before export\"",
     measured: "studio-editor@1440 (trifold): the READY TO EXPORT block reads the editor's export check (`issues` = check.errors + check.warnings, line 986), which is empty; the PRINT CHECK pill counts printQa(doc).blockers = 6. The export check does not consult the print check, so one of the two sentences is false on every design with a print blocker.",
-    proposed: "One verdict: fold printQa blockers into the export check (or have the export refuse on them) so the READY line and the pill are computed from the same list; until then the READY line must not say \"every check passes\" while the pill shows blockers.",
+    proposed: "One verdict: fold printQa blockers into the export check (or have the export refuse on them) so the READY line and the pill are computed from the same list; until then the READY line must not say \"every check passes\" while the pill shows blockers. (Closed after round Z: the editor's verdict now reads printQaBlockerCount — preview-harness-guard P8m; re-asserted by test:wave159-qu0 C5.)",
   },
   {
     lane: "ZS",
     file: "app/dashboard/marketing/studio/components/design-studio-editor.tsx:1662 and :2156",
     title: "The dialog's full-screen cover depends on where it is mounted, and a floating launcher paints over it",
     measured: "Fixed here in the MOUNTING file (content-command-center.tsx — see 4.1): the `fixed inset-0` dialog took a 24 px bottom margin from its parent's `space-y-6`. The editor itself still carries no guard against it, so any other mount inside a spaced column would cut it short again.",
-    proposed: "Optional hardening in the editor: `m-0` on both dialog roots (lines 1662 and 2156), or portal them to document.body. Seen in the same captures: the app's floating AI launcher (also z-50, later in the DOM) paints OVER the full-screen dialog's bottom-right corner and covers a template card's caption (studio-gallery@1440) — the dialog at :1662 could take the z-[60] its own inner dialog at :2146 already uses.",
+    proposed: "Optional hardening in the editor: `m-0` on both dialog roots (lines 1662 and 2156), or portal them to document.body. Seen in the same captures: the app's floating AI launcher (also z-50, later in the DOM) paints OVER the full-screen dialog's bottom-right corner and covers a template card's caption (studio-gallery@1440) — the dialog at :1662 could take the z-[60] its own inner dialog at :2146 already uses. (Round QZ, lane QU0: the launcher half is closed app-wide — app/globals.css hides every marked launcher while an aria-modal dialog is open — so the z-index change is no longer needed for it.)",
   },
   {
     lane: "ZS",

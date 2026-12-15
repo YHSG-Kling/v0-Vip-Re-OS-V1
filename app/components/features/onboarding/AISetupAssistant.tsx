@@ -72,6 +72,7 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
             exit={{ scale: 0, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 25 }}
             onClick={() => setIsOpen(true)}
+            data-floating-launcher=""
             className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-full bg-primary text-white px-4 py-3 shadow-lg hover:bg-primary/90 transition-colors"
           >
             <Bot className="w-5 h-5" />

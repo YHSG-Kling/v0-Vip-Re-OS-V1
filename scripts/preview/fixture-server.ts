@@ -60,6 +60,10 @@ function authShape(db: Db, userId: string): AuthUserShape | null {
 export function createFixtureServer(opts: { port: number; logFile?: string }) {
   const stats: ServerStats = { requests: 0, byTable: {}, errors: [], unknownGrammar: [], rpc: {}, writes: {}, strippedFixtureColumns: [] }
   let db: Db = cleanFixtures(buildFixtures(), stats.strippedFixtureColumns)
+  // THE ERROR STATE (wave 159 round QZ, lane QU0): /__preview/fail?tables=a,b makes every READ of those tables answer the
+  // way a refused PostgREST read does (403, code 42501) — so a page's error state is captured from the running app, not
+  // imagined. "*" refuses every table. /__preview/reset clears it; nothing else does.
+  let failing = new Set<string>()
   const log = (o: Record<string, unknown>) => { if (opts.logFile) appendFileSync(opts.logFile, JSON.stringify({ t: Date.now(), ...o }) + "\n") }
 
   const send = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -138,6 +142,10 @@ export function createFixtureServer(opts: { port: number; logFile?: string }) {
     const table = decodeURIComponent(url.pathname.replace(/^\/rest\/v1\//, "").split("/")[0])
     if (!table) return send(res, 200, { swagger: "2.0", info: { title: "preview fixture backend" } })
     stats.byTable[table] = (stats.byTable[table] ?? 0) + 1
+    if ((req.method === "GET" || req.method === "HEAD") && (failing.has(table) || failing.has("*"))) {
+      log({ kind: "rest", method: req.method, table, role: who.role, user: who.userId, refused: "42501 (preview error state)" })
+      return send(res, 403, { code: "42501", details: null, hint: null, message: `permission denied for table ${table}` })
+    }
     const q = parseQuery(url.searchParams)
     for (const u of q.unknown) if (!stats.unknownGrammar.includes(`${table}: ${u}`)) stats.unknownGrammar.push(`${table}: ${u}`)
     try {
@@ -227,7 +235,11 @@ export function createFixtureServer(opts: { port: number; logFile?: string }) {
       if (url.pathname.startsWith("/rest/v1")) return await handleRest(req, res, url)
       if (url.pathname.startsWith("/storage/v1")) return await handleStorage(req, res, url)
       if (url.pathname.startsWith("/functions/v1")) return send(res, 503, { error: "fixture backend: edge functions are not served (no provider calls in preview)" })
-      if (url.pathname === "/__preview/reset") { db = cleanFixtures(buildFixtures(), stats.strippedFixtureColumns); return send(res, 200, { ok: true }) }
+      if (url.pathname === "/__preview/reset") { db = cleanFixtures(buildFixtures(), stats.strippedFixtureColumns); failing = new Set(); return send(res, 200, { ok: true }) }
+      if (url.pathname === "/__preview/fail") {
+        failing = new Set(String(url.searchParams.get("tables") ?? "").split(",").map((t) => t.trim()).filter(Boolean))
+        return send(res, 200, { ok: true, failing: [...failing] })
+      }
       if (url.pathname === "/__preview/stats") return send(res, 200, stats)
       if (url.pathname === "/__preview/clear-stats") { stats.requests = 0; stats.byTable = {}; stats.errors = []; stats.unknownGrammar = []; stats.rpc = {}; stats.writes = {}; return send(res, 200, { ok: true }) }
       if (url.pathname === "/__preview/session") {
