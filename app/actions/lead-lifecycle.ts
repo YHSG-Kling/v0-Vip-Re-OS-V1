@@ -171,23 +171,29 @@ export async function convertLeadToContact(params: {
     throw new Error('Lead must be assigned before conversion')
   }
 
-  // Core conversion via the single canonical kernel command: dedup +
-  // contact creation (valid contact_type/persona) + leads.contact_id link +
-  // lifecycle_state='assigned' + LEAD_CONVERTED_TO_CONTACT event (this comment
-  // said CONTACT_LEAD_CONVERTED until that second spelling was retired — see the
-  // tombstone at lib/kernel/events.ts:524). The prior inline
-  // insert here skipped the link/state/event and had no dedup (drift).
+  // Core conversion via the single canonical kernel command, which converts through THE lossless converter
+  // (lib/contact-promotion/contact-creator.ts createContactFromLead, then the history carry, the deactivation, the
+  // LEAD_CONVERTED_TO_CONTACT event and the welcome — see lib/kernel/crm.ts COMMAND 6).
   // QUALIFICATION GATE (owner, round 37): the kernel command REFUSES leads the
   // AI ISA has not marked lead_stage='qualified' — a broker may convert an
   // already-qualified lead, never an unqualified one. The refusal is RETURNED
   // (not thrown) so the UI can show the real reason — production masks thrown
   // server-action messages.
+  //
+  // WAVE 159 QZ10 (lane QM1):
+  //   · NO CONSENT IS ASSERTED HERE. This call passed `tcpaConsent: true` ("manual agent-initiated conversion asserts
+  //     consent"), so every lead a broker converted landed with a TCPA consent the person never gave. A click is not the
+  //     person's agreement: the contact carries exactly the consent the lead holds, and the parameter no longer exists.
+  //   · THE CONTACT GOES TO THE LEAD'S ASSIGNED AGENT (leads.agent_id — the assignment policy's answer, checked present
+  //     above), not to the `agentId` the browser sent: a request body never chooses whose book a person lands in.
+  const assignedAgentId = lead.agent_id as string
+  if (agentId && agentId !== assignedAgentId) {
+    console.warn(`[lead-lifecycle] convert: the request named agent ${agentId}; the lead is assigned to ${assignedAgentId} — the contact goes to the assigned agent.`)
+  }
   const result = await kernelConvertLeadToContact({
     leadId,
     brokerageId,
-    agentId,                       // agents.id
-    tcpaConsent: true,             // manual agent-initiated conversion asserts consent
-    consentSource: 'manual_lead_conversion',
+    agentId: assignedAgentId,      // agents.id, from the lead row
   })
   if (!result.success || !result.contactId) {
     return {
@@ -199,9 +205,10 @@ export async function convertLeadToContact(params: {
   }
   const contact = { id: result.contactId }
 
-  // Also flip is_active off (the kernel sets lifecycle_state='assigned'/contact_id).
-  const { error: deactivateErr } = await supabase.from('leads').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', leadId)
-  if (deactivateErr) console.error(`[lead-lifecycle] converted lead NOT flipped inactive: ${deactivateErr.message}`)
+  // TOMBSTONE (wave 159 QZ10, lane QM1): an inline `leads.update({ is_active: false })` stood here — a second, partial copy
+  // of the deactivation (it left ai_isa_owner on and the sequence enrollments open) and the frozen debt
+  // `app/actions/lead-lifecycle.ts::convertLeadToContact::leads` in scripts/action-evidence-census-baseline.json. SURVIVOR:
+  // lib/contact-promotion/lead-deactivator.ts:24 deactivateLead, which the kernel command above already runs.
 
   // Non-blocking CRM sync — do not fail the conversion if CRM is not configured
   void syncContactToCRM({
@@ -212,7 +219,7 @@ export async function convertLeadToContact(params: {
     tags: [lead.lead_type, lead.motivation_type, lead.source].filter(Boolean) as string[],
     source: lead.source ?? "lead_conversion",
     brokerageId,
-    agentId,
+    agentId: assignedAgentId,
   })
 
   // TOMBSTONE (§1, wave 94) — a SECOND invite stood here: createPortalInviteForContact
@@ -235,11 +242,20 @@ export async function convertLeadToContact(params: {
     portalInviteCreated = !!inviteRow
   }
 
+  // What the conversion could not carry yet (a person fact whose column one of the two tables lacks — owner packets
+  // m1505–m1508) is SAID, never hidden behind "converted successfully".
+  const notCarried = [...new Set((result.carry?.pending ?? []).map((p) => p.group))]
   return {
     success: true,
     contactId: contact.id,
     portalInviteCreated,
-    message: 'Lead converted to contact successfully'
+    alreadyContact: result.isDuplicate === true,
+    notCarried,
+    message: result.isDuplicate
+      ? 'This lead was already a contact — no second contact was made.'
+      : notCarried.length > 0
+        ? `Lead converted to contact. Not carried yet, because one of the two records cannot hold it: ${notCarried.join('; ')}.`
+        : 'Lead converted to contact successfully'
   }
 }
 

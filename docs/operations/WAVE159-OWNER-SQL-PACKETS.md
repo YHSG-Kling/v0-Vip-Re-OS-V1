@@ -2664,3 +2664,107 @@ File: `supabase/migrations/m1471-a-video-ads-hook-and-hold-are-counted-not-guess
 One more use, which the finder counts as unresolved (the row is built in `toAdPerformanceRow` and inserted through a variable): `lib/ads/ad-performance-ingest.ts` `insertAdPerformanceReading` writes the three counts when a provider reports them. On today's schema the write is refused PGRST204 and the reading is re-written without them; the caller is told `videoCountsDropped`. The reading is never lost. The guard drives this path too, under `RA08 PACKET-ONLY WRITE (m1471 NOT applied)`.
 
 **Owner one-liner.** Once this runs, every video ad shows how many people watched the first three seconds, how many watched to the end, and how many clicked your link. Before it, those numbers are marked "not measured" and are never made up.
+
+---
+
+## Packet — m1505: a lead keeps each telephone line's facts the way a contact does (round QZ, lane QM1, QZ10)
+
+File: `supabase/migrations/m1505-a-lead-keeps-each-telephone-lines-facts-the-way-a-contact-does.sql` (wave 159 round QZ, lane QM1; owner: "fields in contact needs to be in leads and vise versa"). Independent of m1506–m1508.
+
+**Who runs it** (file line 6): the owner, as `postgres`, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 10–16). A contact keeps, for EACH of its two numbers, the line type (mobile, landline, VoIP), whether it is valid or reassigned, whether and when it was verified, and for the second line its own do-not-call mark and opt-out. A lead keeps the two numbers and nothing about either, so the conversion cannot carry those facts line to line. Today the conversion (`lib/contact-promotion/contact-creator.ts` `createContactFromLead`, dictionary `LEAD_CONTACT_FIELD_DICTIONARY.pending`) carries both numbers, lists these eleven facts as not carried yet on its result, and never moves a fact from one line to the other.
+
+**The change** (file lines 17–23, SQL lines 54–71): eleven columns on `leads`, named and typed as `contacts` holds them: `phone_type`, `phone_status` (NOT NULL, default `unknown`, CHECK `invalid | reassigned | unknown | valid`), `phone_verified` (default false), `phone_validated_at`, `phone_verification_date`, `dnc_verified_at`, `phone_secondary_type`, `phone_secondary_status`, `phone_secondary_verified`, `phone_secondary_dnc_status`, `phone_secondary_opt_out`. No backfill. No policy change: the table's row-level security already covers new columns.
+
+**Meets m1379 (the consent-door trigger, not applied).** Three of the new columns are stop columns by m1379's naming rule (`dnc_verified_at`, `phone_secondary_dnc_status`, `phone_secondary_opt_out`). m1379's lists are derived from the schema cache, so once this packet is applied and the cache is regenerated, `test:wave159-b` names them for m1379's `leads` list. If m1379 is applied first, re-run its `leads` trigger function with the three names added.
+
+**BEFORE readback** (file lines 25–33): the eleven columns are absent from `leads` (0 rows); the same eleven exist on `contacts` (record type, nullability and default, and STOP if `contacts.phone_status` is not NOT NULL with default `unknown`); read the `contacts` phone-status CHECK; record the lead count.
+
+**AFTER readback** (file lines 35–41):
+- **Positive:** the column query returns 11 rows with the same types as `contacts`, and the lead count is unchanged.
+- **Negative:** no lead carries a line type or a non-`unknown` status yet (0 rows), and a status outside the vocabulary is refused (23514) inside a transaction that ends in ROLLBACK.
+- Then the integrator regenerates the schema snapshot and the vocabulary cache (a CHECK was added).
+
+**Rollback** (file lines 43–51, exact): drop the CHECK and the eleven columns. The conversion lists the eleven facts as not carried again.
+
+**Code waiting on this packet:** none the register's finder can resolve. One use it counts as unresolved: `lib/contact-promotion/contact-creator.ts` `createContactFromLead` reads these facts off the lead row it is handed (`select("*")`), only when the row holds the key, so before this packet nothing is read that could be refused. `test:wave159-qm1` `QZ10 POSITIVE — both lines carry` drives it on both schemas.
+
+**Owner one-liner.** Once this runs, a lead remembers which of its numbers is a cell phone, which was verified and which said "do not call", and a converted client keeps that, line by line.
+
+---
+
+## Packet — m1506: a contact keeps the device its consent was given from (round QZ, lane QM1, QZ10)
+
+File: `supabase/migrations/m1506-a-contact-keeps-the-device-its-consent-was-given-from.sql` (wave 159 round QZ, lane QM1). Independent of m1505, m1507 and m1508.
+
+**Who runs it** (file line 6): the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 10–16). A lead's consent record has six parts: the agreement, when, from which address, through which door, the words shown, and the browser it was given from. A contact has the first five, so a converted person's consent evidence lost one part. The conversion writes it when the lead holds one. While the column is absent, the insert is refused naming it (42703 / PGRST204); the contact is written without it and the result lists it as not carried. The contact is never lost, and no consent is ever created.
+
+**The change** (file lines 17–19, SQL lines 37–41): one nullable text column, `contacts.tcpa_consent_user_agent`, the name and type `leads` holds it under. No backfill.
+
+**Meets m1379.** The new column is a consent column by m1379's naming rule. Once applied and the cache regenerated, `test:wave159-b` names it for m1379's `contacts` list; if m1379 is applied first, re-run its `contacts` trigger function with it added.
+
+**BEFORE readback** (file lines 20–23): the column exists on `leads` only (1 row, text); record the contact count.
+
+**AFTER readback** (file lines 25–29):
+- **Positive:** the column exists on both tables as text, and the contact count is unchanged.
+- **Negative:** no contact carries a value yet (0 rows) — nothing is invented for a historic contact.
+- Then the integrator regenerates the schema snapshot.
+
+**Rollback** (file lines 31–35, exact): drop the column, after exporting any value it holds (it is consent evidence).
+
+**Code waiting on this packet:** none the register's finder can resolve. One use it counts as unresolved: `createContactFromLead` inserts the contact through a payload variable, naming the column only when the lead holds a value. `test:wave159-qm1` `QZ10 POSITIVE — consent evidence carries whole, and a missing contact column is named, not fatal` drives the refusal (42703) and reads back the contact written without it.
+
+**Owner one-liner.** Once this runs, a client's consent record says which device they agreed from, exactly as their lead record did.
+
+---
+
+## Packet — m1507: a contact keeps where it came from the way its lead did (round QZ, lane QM1, QZ10)
+
+File: `supabase/migrations/m1507-a-contact-keeps-where-it-came-from-the-way-its-lead-did.sql` (wave 159 round QZ, lane QM1). Independent of m1505, m1506 and m1508.
+
+**Who runs it** (file line 6): the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 10–16). A lead records who acquired it (brokerage or platform), the page it arrived on, the campaign tags on that visit, the property it asked about and the map position of its address. A contact has none of these, so "which page and which campaign brought this client" could be answered only from the retired lead.
+
+**The change** (file lines 18–22, SQL lines 46–70): eight nullable columns on `contacts`. Five are text (`source_origin`, `source_page_url`, `utm_source`, `utm_medium`, `utm_campaign`). `property_interest`, `lat` and `lng` are created with exactly the type `leads` holds them under, read from the catalog inside the transaction; a missing lead column stops the whole packet with nothing changed. No default (the lead side's `'brokerage'` default is not copied: NULL is the honest value for a historic contact). No backfill.
+
+**BEFORE readback** (file lines 24–30): the eight columns exist on `leads` only (8 rows); record each type and the contact count.
+
+**AFTER readback** (file lines 32–37):
+- **Positive:** 16 rows, each `contacts` type equal to its `leads` type; the contact count is unchanged.
+- **Negative:** no contact carries any of the eight yet (0 rows) — nothing is invented.
+- Then the integrator regenerates the schema snapshot.
+
+**Rollback** (file lines 39–44, exact): drop the eight columns.
+
+**Code waiting on this packet:** none the register's finder can resolve. One use it counts as unresolved: `createContactFromLead` names a column in its insert payload only when the lead holds a value, and a refusal naming it re-writes the contact without it and lists it as not carried (`test:wave159-qm1`, the same QZ10 check as m1506).
+
+**Owner one-liner.** Once this runs, a client keeps the page, the campaign and the property that first brought them in.
+
+---
+
+## Packet — m1508: a lead keeps how a person likes to be reached the way a contact does (round QZ, lane QM1, QZ10)
+
+File: `supabase/migrations/m1508-a-lead-keeps-how-a-person-likes-to-be-reached-the-way-a-contact-does.sql` (wave 159 round QZ, lane QM1). Independent of m1505–m1507.
+
+**Who runs it** (file line 6): the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 10–16). A contact keeps the name a person goes by, their language, the time of day they like to be called, their time zone and when their email was verified. The AI ISA learns these while the person is still a lead, and a lead has nowhere to keep them.
+
+**The change** (file lines 17–19, SQL lines 43–55): five nullable columns on `leads` with the `contacts` names and types — `preferred_name`, `preferred_language` (with the same 23-code CHECK `contacts` carries), `preferred_contact_time`, `time_zone`, `email_verification_date`. No backfill.
+
+**BEFORE readback** (file lines 21–27): the five exist on `contacts` only; read the `contacts` language CHECK and STOP if it is not the 23 codes.
+
+**AFTER readback** (file lines 29–34):
+- **Positive:** 10 rows, each column on both tables with the same type.
+- **Negative:** no lead carries a language or time zone yet (0 rows), and a language outside the 23 codes is refused (23514) inside a transaction that ends in ROLLBACK.
+- Then the integrator regenerates the schema snapshot and the vocabulary cache (a CHECK was added).
+
+**Rollback** (file lines 36–41, exact): drop the CHECK and the five columns.
+
+**Code waiting on this packet:** none the register's finder can resolve. One use it counts as unresolved: `createContactFromLead` reads these facts off the lead row it is handed, only when the row holds the key; before the packet the result lists the five as not carried (`test:wave159-qm1`, `QZ10 POSITIVE — both lines carry`).
+
+**Owner one-liner.** Once this runs, what the ISA learns about how a person likes to be reached is kept on the lead and arrives with them when they become a client.

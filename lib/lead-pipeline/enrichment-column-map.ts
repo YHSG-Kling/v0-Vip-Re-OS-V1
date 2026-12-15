@@ -953,3 +953,9 @@ export function fieldProvenanceForDisplay(
   }
   return out
 }
+
+/** The contacts columns the household financials land in — HOUSEHOLD_FINANCIAL_CONTACT_COLUMN's values, the one list. Wave 159
+ *  QZ10 (lane QM1): the lead↔contact field dictionary (lib/contact-promotion/contact-creator.ts LEAD_CONTACT_FIELD_DICTIONARY)
+ *  classifies these columns by THIS list rather than restating it, so the modeled credit band stays named on this file only
+ *  (the firewall in scripts/enrichment-one-rail-guard.ts). Appended at the foot so the file's existing line references hold. */
+export const HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS: readonly string[] = Object.freeze(Object.values(HOUSEHOLD_FINANCIAL_CONTACT_COLUMN))

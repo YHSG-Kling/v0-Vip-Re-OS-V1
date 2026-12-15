@@ -11,9 +11,14 @@
  * - agentId MUST be agents.id (contacts.agent_id FK semantics per migration 111 —
  *   a users.id here makes the contact INVISIBLE to the agent's CRM via RLS).
  * - Do NOT copy internal pipeline fields (enrichment_status etc.).
+ * - ONE CONVERSION (wave 159 QZ10, lane QM1): this is the ONLY lead→contact writer. lib/kernel/crm.ts convertLeadToContact
+ *   (the lead desk's manual door) used to build its own lossy contact from five fields and asserted a TCPA consent the
+ *   person never gave; it now converts through here (tombstone there). A duplicate retry or a concurrent converter gets
+ *   the existing contact back (`reused`), never a second one. Consent is CARRIED, never created.
+ * - ONE FIELD DICTIONARY: LEAD_CONTACT_FIELD_DICTIONARY (at the foot of this file) says what happens to every column of both tables.
  */
 
-import { peopleDataProfileToContactColumns } from '@/lib/lead-pipeline/enrichment-column-map'
+import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS } from '@/lib/lead-pipeline/enrichment-column-map'
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
 import { resolveLeadAcquisitionCost } from './acquisition-cost'
 import { ENUM_VOCABULARIES, normalizeEnumValue } from '@/lib/data-steward/value-normalizer'
@@ -36,6 +41,63 @@ export interface ContactCreationData {
   /** agents.id of the assigned agent (NOT users.id). */
   agentId: string
   brokerageId: string
+}
+
+/** The promotion marker every converted contact's notes START with (the reuse probe and the intent-phrase rollup read it). */
+const PROMOTION_MARKER = "Promoted from lead "
+
+/** What a conversion returns. `reused` = this lead was already a contact (a duplicate retry, or a concurrent converter won):
+ *  the contact named is the one that exists, nothing new was written. `carry.pending` names every person fact the conversion
+ *  could not carry because its column is not on one of the two tables yet (owner SQL packets m1505–m1508). */
+interface PendingCarry {
+  /** `table.column` that does not exist yet (machine key — logs and guards, never shown to a person). */
+  field: string
+  /** The owner SQL packet that adds it. */
+  packet: string
+  /** Plain words for the kind of fact (shown to a person). */
+  group: string
+}
+export interface ContactCreationResult {
+  contactId?: string
+  error?: string
+  reused?: boolean
+  carry?: { pending: PendingCarry[]; warnings: string[] }
+}
+
+/** Has this lead already become a contact? The lead's own link first (leads.contact_id), then the promotion marker (a contact
+ *  written before the link landed). A refused read REFUSES the conversion: "could not check" must never read as "not yet". */
+async function priorConversion(supabase: any, data: ContactCreationData): Promise<{ contactId: string | null; error?: string }> {
+  const { data: row, error } = await supabase
+    .from("leads").select("contact_id").eq("id", data.leadId).eq("brokerage_id", data.brokerageId).maybeSingle()
+  if (error) return { contactId: null, error: `Could not confirm this lead is not already a contact: ${error.message}` }
+  const linked = (row as { contact_id?: string | null } | null)?.contact_id ?? null
+  if (linked) return { contactId: linked }
+  const { data: marked, error: markErr } = await supabase
+    .from("contacts").select("id").eq("brokerage_id", data.brokerageId)
+    .like("notes", `${PROMOTION_MARKER}${data.leadId}%`).limit(1).maybeSingle()
+  if (markErr) return { contactId: null, error: `Could not confirm this lead is not already a contact: ${markErr.message}` }
+  return { contactId: (marked as { id?: string } | null)?.id ?? null }
+}
+
+/** Link the lead to a contact ONLY IF nothing linked it first, and say who holds the link now. */
+async function linkLeadToContact(
+  supabase: any,
+  data: ContactCreationData,
+  contactId: string,
+): Promise<{ winner: string | null; warning?: string }> {
+  const now = new Date().toISOString()
+  const { data: rows, error } = await supabase
+    .from("leads")
+    .update({ contact_id: contactId, converted_at: now, updated_at: now })
+    .eq("id", data.leadId).eq("brokerage_id", data.brokerageId).is("contact_id", null)
+    .select("id")
+  if (error) return { winner: null, warning: `The lead was not linked to contact ${contactId} (the history carry stamps the link next): ${error.message}` }
+  if (Array.isArray(rows) && rows.length === 1) return { winner: contactId }
+  const { data: row, error: readErr } = await supabase
+    .from("leads").select("contact_id").eq("id", data.leadId).eq("brokerage_id", data.brokerageId).maybeSingle()
+  if (readErr) return { winner: null, warning: `Could not read who holds lead ${data.leadId}'s link: ${readErr.message}` }
+  const winner = (row as { contact_id?: string | null } | null)?.contact_id ?? null
+  return winner ? { winner } : { winner: null, warning: `The link for lead ${data.leadId} matched no row — it was not linked to contact ${contactId}.` }
 }
 
 /**
@@ -119,7 +181,7 @@ export function resolveContactType(
 export async function createContactFromLead(
   supabase: any,
   data: ContactCreationData
-): Promise<{ contactId?: string; error?: string }> {
+): Promise<ContactCreationResult> {
 
   // Z10 (wave 159, round Z, lane ZL) — A LEAD BELONGS TO ITS BROKERAGE. The contact is stamped `brokerage_id: data.brokerageId`,
   // and nothing checked that the lead being converted is THAT brokerage's: a caller holding tenant A's lead row and tenant B's id
@@ -136,6 +198,17 @@ export async function createContactFromLead(
   }
 
   try {
+    // QZ10 (wave 159, round QZ, lane QM1) — ONE CONTACT PER LEAD, EVEN UNDER A DUPLICATE RETRY. A double click, a retried
+    // request, or the manual desk and the automatic lane reaching the same lead made a second contact for one person: nothing
+    // here asked whether the lead had already converted. The lead's link is read FRESH (never the row the caller holds) and
+    // an existing contact is handed back as `reused`, with nothing written.
+    const prior = await priorConversion(supabase, data)
+    if (prior.error) return { error: prior.error }
+    if (prior.contactId) {
+      const relink = await linkLeadToContact(supabase, data, prior.contactId)
+      return { contactId: prior.contactId, reused: true, carry: { pending: [], warnings: relink.warning ? [relink.warning] : [] } }
+    }
+
     // LEAD-COST TRACKING (owner ruling, wave 65: "...where they came from for
     // lead cost tracking"). Resolved BEFORE the insert so the TENANT-paid figure
     // (lane 88B: the tenant's own campaign cost share — raw cost_per_record and
@@ -442,16 +515,71 @@ export async function createContactFromLead(
       updated_at: new Date().toISOString()
     }
 
+    // QZ10 — THE PENDING HALF OF THE DICTIONARY. Each person fact the dictionary lists as `pending` is carried LINE TO LINE
+    // when the lead row holds it: the primary line's type / status / verification travel only onto the primary line, the
+    // secondary line's only onto the secondary line — a permission or a verification is never moved from one number to the
+    // other. A null is not written (contacts.phone_status is NOT NULL with a default, and "unknown" is not "no"). A fact whose
+    // LEAD column does not exist yet (m1505 / m1508 not applied) is absent from the row and named in `pending`; a fact whose
+    // CONTACT column does not exist yet (m1506 / m1507) is attempted only when the lead holds a value, and a refusal naming that
+    // column (42703 / PGRST204) re-writes the contact without it and names it — the contact itself is never lost for it.
+    const pending: PendingCarry[] = []
+    const warnings: string[] = []
+    const pendingContactCols: string[] = []
+    const carried: Record<string, unknown> = {}
+    for (const [col, p] of Object.entries(LEAD_CONTACT_FIELD_DICTIONARY.pending)) {
+      const onLead = data.lead != null && Object.prototype.hasOwnProperty.call(data.lead, col)
+      if (!onLead) {
+        if (p.missing === "leads") pending.push({ field: `leads.${col}`, packet: p.packet, group: p.group })
+        continue
+      }
+      const value = data.lead[col]
+      if (value === null || value === undefined) continue
+      carried[col] = value
+      if (p.missing === "contacts") pendingContactCols.push(col)
+    }
+
     // tenant anchor (scope burn-down): pin the insert to the promoting lead's
     // brokerage at the call site (contactData carries the same value).
-    const { data: contact, error } = await supabase
-      .from("contacts")
-      .insert({ ...contactData, brokerage_id: data.brokerageId })
-      .select()
-      .single()
+    let payload: Record<string, unknown> = { ...contactData, ...carried, brokerage_id: data.brokerageId }
+    let contact: { id: string } | null = null
+    for (let attempt = 0; attempt <= pendingContactCols.length; attempt++) {
+      const { data: row, error } = await supabase
+        .from("contacts")
+        .insert(payload)
+        .select()
+        .single()
+      if (!error) { contact = row; break }
+      const message = String(error.message ?? "")
+      const absentColumnRefusal = error.code ? ["42703", "PGRST204"].includes(String(error.code)) : /does not exist|schema cache/.test(message)
+      const absent = absentColumnRefusal ? pendingContactCols.find((c) => c in payload && message.includes(c)) : undefined
+      if (!absent) throw new Error(`Failed to create contact: ${message}`)
+      const p = LEAD_CONTACT_FIELD_DICTIONARY.pending[absent as keyof typeof LEAD_CONTACT_FIELD_DICTIONARY.pending]
+      pending.push({ field: `contacts.${absent}`, packet: p.packet, group: p.group })
+      const { [absent]: _dropped, ...rest } = payload
+      payload = rest
+    }
+    if (!contact) throw new Error("Failed to create contact: no row came back")
 
-    if (error) {
-      throw new Error(`Failed to create contact: ${error.message}`)
+    // QZ10 — THE LINK IS THE COMMIT POINT. The lead is linked to this contact only if no other conversion linked it first
+    // (`contact_id IS NULL` in the same UPDATE, rows counted — CLAUDE.md §3: an UPDATE that matches nothing also resolves).
+    // Two conversions racing for one lead both insert; exactly one link lands. The loser removes the contact it just wrote
+    // (counted) and hands back the winner's, so one person is one contact.
+    const link = await linkLeadToContact(supabase, data, contact.id)
+    if (link.warning) warnings.push(link.warning)
+    if (link.winner && link.winner !== contact.id) {
+      const { data: removed, error: removeErr } = await supabase
+        .from("contacts").delete().eq("id", contact.id).eq("brokerage_id", data.brokerageId).select("id")
+      if (removeErr || !Array.isArray(removed) || removed.length !== 1) {
+        warnings.push(
+          `A second contact (${contact.id}) was written for lead ${data.leadId} while another conversion linked it to ${link.winner}, ` +
+            `and it could not be removed: ${removeErr?.message ?? `the delete matched ${Array.isArray(removed) ? removed.length : 0} rows`}.`,
+        )
+      }
+      for (const w of warnings) console.error(`[createContactFromLead] ${w}`)
+      return { contactId: link.winner, reused: true, carry: { pending: [], warnings } }
+    }
+    if (pending.length > 0) {
+      console.warn(`[createContactFromLead] lead ${data.leadId}: not carried until the owner packets are applied — ${pending.map((p) => `${p.field} (${p.packet})`).join(", ")}`)
     }
 
     // acquisition_cost — an ISOLATED best-effort UPDATE, deliberately NOT part
@@ -491,7 +619,7 @@ export async function createContactFromLead(
       )
       .catch(() => {})
 
-    return { contactId: contact.id }
+    return { contactId: contact.id, reused: false, carry: { pending, warnings } }
 
   } catch (error: any) {
     console.error("[createContactFromLead] Error:", error)
@@ -500,3 +628,128 @@ export async function createContactFromLead(
     }
   }
 }
+
+// ─── THE LEAD↔CONTACT FIELD DICTIONARY (wave 159 QZ10, lane QM1) ─────────────────────────────────────────────────────────
+// Reference data, kept below the converter that reads it: createContactFromLead consults it at call time (the pending carry),
+// never while the module loads, and the converter's own field-by-field mapping above stays the first thing a reader meets.
+/**
+ * THE LEAD↔CONTACT FIELD DICTIONARY (wave 159, round QZ, lane QM1 — gate QZ10; Data Steward owned).
+ *
+ * Owner: "fields in contact needs to be in leads and vise versa". This is the ONE place that says, for every column of
+ * `leads` and every column of `contacts`, what a conversion does with it. A PERSON FACT (who they are, how to reach them on
+ * which line, what they agreed to, where they came from, what they want) must exist on BOTH tables, so nothing a lead
+ * learned is lost at the hop and nothing a contact knows is unknowable on a lead. Where today's schema holds a person fact
+ * on one side only, it is listed under `pending` with the owner SQL packet that adds the missing side; until that packet is
+ * applied the conversion carries what exists and NAMES what it could not carry (`carry.pending` on the result).
+ * What stays one-sided is not a person fact: the acquisition pipeline's own state (lead side) and the client relationship's
+ * state (contact side), each named below with its reason. scripts/wave159-qm1-guard.ts holds this against
+ * scripts/schema-snapshot.ts: every column of both tables sits in exactly one bucket.
+ */
+export const LEAD_CONTACT_FIELD_DICTIONARY = {
+  /** Live on BOTH tables. Value: the group, and how the conversion carries it (copy unless named). */
+  shared: {
+    first_name: "identity", last_name: "identity",
+    phone: "telephone", phone_secondary: "telephone", phone_digits: "telephone:never (generated on both tables)",
+    email: "email", email_verified: "email",
+    address: "address", city: "address", state: "address", zip_code: "address:copy (property_zip_code fills a gap)",
+    mailing_address: "address", mailing_address_source: "address", mailing_address_verified: "address",
+    mailing_address_verified_at: "address", mailing_city: "address", mailing_state: "address", mailing_zip: "address",
+    tcpa_consent: "consent:copy (=== true only; never created)", tcpa_consent_at: "consent", tcpa_consent_ip: "consent",
+    tcpa_consent_source: "consent", tcpa_consent_text: "consent",
+    email_opt_out: "channel", sms_opt_out: "channel", phone_opt_out: "channel", direct_mail_opt_out: "channel",
+    opted_out_at: "channel", dnc_status: "channel", call_stop_flag: "channel", ai_outreach_paused: "channel",
+    opt_out_channels: "channel", opt_out_reason: "channel", opt_out_source: "channel",
+    source: "source", source_family: "source", source_channel: "source", source_subtype: "source",
+    campaign_attribution_id: "source", cost_per_record: "source", acquisition_cost: "source:set (tenant-paid share)",
+    first_touch_channel: "source", first_touched_at: "source",
+    timeline: "intent", motivation_type: "intent", motivation_confidence: "intent", urgency_level: "intent",
+    lender_status: "intent", budget_min: "intent", budget_max: "intent", qualification_summary: "intent",
+    isa_handoff_brief: "intent", lead_score: "intent", lead_temperature: "intent:map (normalized band)",
+    preferred_channel: "preferences:map (normalized)", last_contacted_at: "intent", next_followup_at: "intent",
+    next_followup_reason: "intent", tags: "preferences",
+    beds: "property", baths: "property", sqft: "property", property_type: "property", equity_estimate: "property",
+    home_owner_status: "property",
+    enrichment_profile: "enrichment", enrichment_confidence: "enrichment", last_enriched_at: "enrichment",
+    life_events: "enrichment:map (one chronological vocabulary)",
+    id: "record:never (each table's own key)", contact_id: "record:never (leads.contact_id is the FK to contacts.id)",
+    agent_id: "record:set (agents.id of the assignment)", brokerage_id: "record:set (tenant anchor)",
+    status: "record:set ('active' — two vocabularies)", lifecycle_state: "record:set ('new' — two vocabularies)",
+    notes: "record:map (promotion marker first, the lead's notes after)", created_at: "record:set", updated_at: "record:set",
+  },
+  /** A person fact on ONE table today. `missing` is the side the packet adds; the conversion carries it once both exist. */
+  pending: {
+    phone_type: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_status: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_verified: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_validated_at: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_verification_date: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    dnc_verified_at: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_secondary_type: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    phone_secondary_status: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    phone_secondary_verified: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    phone_secondary_dnc_status: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    phone_secondary_opt_out: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    tcpa_consent_user_agent: { missing: "contacts", packet: "m1506", group: "consent" },
+    source_origin: { missing: "contacts", packet: "m1507", group: "source" },
+    source_page_url: { missing: "contacts", packet: "m1507", group: "source" },
+    utm_source: { missing: "contacts", packet: "m1507", group: "source" },
+    utm_medium: { missing: "contacts", packet: "m1507", group: "source" },
+    utm_campaign: { missing: "contacts", packet: "m1507", group: "source" },
+    property_interest: { missing: "contacts", packet: "m1507", group: "intent" },
+    lat: { missing: "contacts", packet: "m1507", group: "address" },
+    lng: { missing: "contacts", packet: "m1507", group: "address" },
+    preferred_name: { missing: "leads", packet: "m1508", group: "preferences" },
+    preferred_language: { missing: "leads", packet: "m1508", group: "preferences" },
+    preferred_contact_time: { missing: "leads", packet: "m1508", group: "preferences" },
+    time_zone: { missing: "leads", packet: "m1508", group: "preferences" },
+    email_verification_date: { missing: "leads", packet: "m1508", group: "email" },
+  },
+  /** Lead column → the differently named contact column it lands in. */
+  mapped: {
+    lead_type: "contact_type", persona: "contact_persona", estimated_value: "home_value_estimate",
+    property_zip_code: "zip_code",
+  },
+  /** Contact columns the conversion SETS from the assignment or a mapped lead fact (not a lead column of the same name). */
+  setOnContact: {
+    contact_type: "from lead_type / motivation_type (resolveContactType)", contact_persona: "from persona / motivation_type",
+    home_value_estimate: "from leads.estimated_value", location_id: "the assigned agent's office now",
+    team_id: "the assigned agent's team", isa_handoff_at: "stamped when the lead carries a handoff brief",
+    isa_qualification_score: "from leads.lead_score", tcpa_consent_date: "from leads.tcpa_consent_at (same instant)",
+    isa_reengage_allowed: "true on a new contact",
+  },
+  /** The acquisition pipeline's own state: stays on the lead, readable through contact_lead_history (migration 039). */
+  leadOnly: [
+    "ai_isa_owner", "assigned_owner", "contact_count", "converted_at", "days_in_stage", "dedupe_status", "distributed_at",
+    "distribution_brokerage_id", "duplicate_of_contact_id", "duplicate_of_lead_id", "enrichment_provider", "enrichment_status",
+    "handed_to_agent_at", "is_active", "last_activity_at", "lead_stage", "long_term_nurture_reason",
+    "long_term_nurture_started_at", "long_term_nurture_until", "minimum_viable_for_isa", "raw_record_id",
+    "reengagement_attempt_count", "reengagement_status", "source_raw_ids", "stage_entered_at",
+  ],
+  /** Derived at conversion from the shared enrichment_profile (peopleDataProfileToContactColumns); on a lead they live in it. */
+  derivedFromEnrichment: [
+    "age_range", "occupation", "education_level", "gender",
+    "length_of_residence", "facebook_url", "instagram_url", "linkedin_url", "twitter_url", "social_handles", "peopledata_id",
+    "enriched_at", "enrichment_source",
+    // The household financials (marital status, household income, net worth, the MODELED credit band) are the enrichment
+    // mapper's columns and are named only there — the modeled-credit firewall (scripts/enrichment-one-rail-guard.ts) admits
+    // no other file that names the band, and a classification list is no exception.
+    ...HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS,
+  ],
+  /** The client relationship's own state (portal, transaction, scoring, staff attestations): exists only once they are a client.
+   *  email/sms_unsubscribed(_at) are the contact-side mirrors of the shared email_opt_out / sms_opt_out (a second spelling,
+   *  reported, not copied onto leads); video_opt_out guards video, which only a contact is sent. */
+  contactOnly: [
+    "accessibility_preferences", "ai_autopilot_level", "ai_conversion_probability", "ai_insights", "ai_isa_enabled",
+    "ai_predicted_close_date", "avatar_url", "birthday", "buyer_stage", "compliance_officer_id", "confidence_score",
+    "contact_user_id", "court_records", "credit_pipeline_stage", "credit_score_band", "credit_status",
+    "data_source", "deleted_at", "dl_image_url", "email_unsubscribed", "email_unsubscribed_at", "embed_widget_id",
+    "engagement_score", "funds_max_purchase", "funds_source_type", "ghl_contact_id", "has_login", "home_anniversary",
+    "intent_score", "isa_reengage_marked_by", "isa_reengage_set_at", "last_life_change_check", "last_life_event_detected",
+    "last_pls_scored_at", "last_promise", "last_promise_at", "last_scored_at", "legal_first_name", "legal_last_name",
+    "legal_middle_name", "legal_name_source", "legal_name_verified_at", "lifetime_segment", "login_created_at", "metadata",
+    "name_pronunciation", "nurture_status", "privacy_anonymized_at", "privacy_anonymized_reason", "property_records",
+    "public_records", "referral_approach", "referral_potential", "referral_score", "salutation_style", "sms_unsubscribed",
+    "sms_unsubscribed_at", "source_agent_id", "tc_user_id", "tcpa_marked_at", "tcpa_marked_by", "unsubscribe_token",
+    "user_id", "vendor_id", "video_opt_out",
+  ],
+} as const

@@ -738,34 +738,33 @@ export async function getLeadStats() {
     // Every count carries the SCOPE. A stats bar that counts brokerage-wide while
     // the table below it shows one team's rows is the "wrong number" half of the
     // same defect — the reader believes they are looking at their own board.
+    //
+    // WAVE 159 QZ09 (lane QM1): a CONVERTED lead is not lead work — it is counted once, as the contact it became. The
+    // conversion deactivates the lead, but that is a separate best-effort statement; `contact_id IS NULL` is the marker
+    // every converter writes, so a lead whose deactivation did not land is still not counted twice. And every count's
+    // error is READ: a refused count is not a zero (§3).
     const scoped = () =>
       applyLeadRowScope(
-        supabase.from("leads").select("*", { count: "exact", head: true }).eq("is_active", true),
+        supabase.from("leads").select("id", { count: "exact", head: true }).eq("is_active", true).is("contact_id", null),
         scope,
       )
-    const [
-      { count: total },
-      { count: active_isa },
-      { count: paused },
-      { count: assigned },
-      { count: hot },
-    ] = await Promise.all([
+    const reads = await Promise.all([
       scoped(),
       scoped().eq("ai_isa_owner", true).is("agent_id", null),
       scoped().eq("ai_outreach_paused", true),
       scoped().not("agent_id", "is", null),
       scoped().eq("urgency_level", "hot"),
     ])
+    const refused = reads.find((r) => r.error)
+    if (refused?.error) {
+      console.error("[leads] getLeadStats: a count was refused:", refused.error.message)
+      return { success: false, error: "The lead counts could not be read.", stats: null }
+    }
+    const [total, active_isa, paused, assigned, hot] = reads.map((r) => r.count ?? 0)
 
     return {
       success: true,
-      stats: {
-        total: total ?? 0,
-        active_isa: active_isa ?? 0,
-        paused: paused ?? 0,
-        assigned: assigned ?? 0,
-        hot: hot ?? 0,
-      },
+      stats: { total, active_isa, paused, assigned, hot },
     }
   } catch (err: any) {
     console.error("[leads] getLeadStats:", err.message)

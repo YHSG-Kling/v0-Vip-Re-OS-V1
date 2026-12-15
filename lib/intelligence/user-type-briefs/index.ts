@@ -64,7 +64,7 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
           ctas: buildAgentPriorityCtas(p),
         })),
         metrics: [
-          { label: "Hot leads", value: agent.hot_leads?.length ?? 0, href: "/crm?filter=hot" },
+          { label: "Hot contacts", value: agent.hot_leads?.length ?? 0, href: "/crm?filter=hot" }, // QZ09: these are the agent's CONTACTS (an agent sees no lead KPI)
           { label: "Deals at risk", value: agent.deals_at_risk?.length ?? 0, href: "/dashboard/transactions?risk=high" },
           { label: "Tasks overdue", value: agent.tasks_overdue ?? 0, href: "/dashboard/overdue" },
           // AI ISA manager: qualified handoffs from overnight awaiting first touch.

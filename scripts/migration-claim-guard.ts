@@ -375,7 +375,13 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql (on_camera_releases — the versioned on-camera
 // release, guardian for a minor, append-only once signed) and m1471-a-video-ads-hook-and-hold-are-counted-not-guessed.sql
 // (ad_performance video_plays_3s / video_thruplays / link_clicks). 50 + 2 = 52, every file named.
-const NOT_APPLIED_BASELINE = 52 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 52 → 56 (round QZ, lane QM1 — the lead↔contact field dictionary, gate QZ10; owner SQL packets, NOT APPLIED; the OWNER runs
+// them): m1505-a-lead-keeps-each-telephone-lines-facts-the-way-a-contact-does.sql (eleven per-line telephone columns on leads),
+// m1506-a-contact-keeps-the-device-its-consent-was-given-from.sql (contacts.tcpa_consent_user_agent),
+// m1507-a-contact-keeps-where-it-came-from-the-way-its-lead-did.sql (eight provenance / intent / map columns on contacts) and
+// m1508-a-lead-keeps-how-a-person-likes-to-be-reached-the-way-a-contact-does.sql (five preference columns on leads).
+// 52 + 4 = 56, every file named.
+const NOT_APPLIED_BASELINE = 56 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

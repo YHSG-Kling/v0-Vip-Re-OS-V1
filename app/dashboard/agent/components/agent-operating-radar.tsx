@@ -11,7 +11,8 @@ interface AgentOperatingRadarProps {
     pendingGCI: number
     ytdGCI: number
     contactCount: number
-    leadsToday: number
+    /** CONTACTS created for this agent today (a converted lead counts once, as its contact). Agents see no lead KPI. */
+    newContactsToday: number
     pendingTasks: number
     upcomingShowings: number
     activeListings?: number
@@ -55,15 +56,18 @@ export function AgentOperatingRadar({ stats, loading }: AgentOperatingRadarProps
       label: 'Active Contacts',
       hint: 'Assigned to you',
     },
+    // WAVE 159 QZ09 (lane QM1): this tile read "New Leads Today" and linked to the lead desk, over a number that was already
+    // the agent's CONTACTS created today. Leads belong to the brokerage and an agent sees contacts only (CLAUDE.md §5), so
+    // the tile says what it counts and opens the agent's own book.
     {
       icon: Zap,
       color: 'border-l-amber-500',
       iconColor: 'text-amber-700',
-      href: '/leads',
-      value: stats.leadsToday,
-      label: 'New Leads Today',
-      hint: 'Needs first contact',
-      showBadge: stats.leadsToday > 0,
+      href: '/crm',
+      value: stats.newContactsToday,
+      label: 'New Contacts Today',
+      hint: 'Reach out first',
+      showBadge: stats.newContactsToday > 0,
     },
     {
       icon: Calendar,

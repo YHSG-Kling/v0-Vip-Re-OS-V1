@@ -110,7 +110,7 @@ export default function AgentDashboard() {
     pendingGCI: 0,
     ytdGCI: 0,
     contactCount: 0,
-    leadsToday: 0,
+    newContactsToday: 0,
     pendingTasks: 0,
     upcomingShowings: 0
   })
@@ -466,7 +466,7 @@ export default function AgentDashboard() {
             pendingGCI: agentStats.pendingGCI || 0,
             ytdGCI: agentStats.ytdGCI || 0,
             contactCount: agentStats.contactCount || 0,
-            leadsToday: agentStats.leadsToday || 0,
+            newContactsToday: agentStats.newContactsToday || 0,
             pendingTasks: agentStats.pendingTasks || 0
           }))
         }

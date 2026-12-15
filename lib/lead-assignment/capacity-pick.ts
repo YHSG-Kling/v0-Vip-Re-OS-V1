@@ -64,8 +64,8 @@ async function gatherWorkloadSignals(
   const [activeContacts, activeLeads, activeDeals, staleContacts, overdueTasks, pendingShowings, fatigueRow] = await Promise.all([
     headCount(supabase.from("contacts").select("id", { count: "exact", head: true })
       .eq("brokerage_id", brokerageId).eq("agent_id", agentId).is("deleted_at", null), "contacts", r),
-    headCount(supabase.from("leads").select("id", { count: "exact", head: true })
-      .eq("brokerage_id", brokerageId).eq("agent_id", agentId), "leads", r),
+    headCount(supabase.from("leads").select("id", { count: "exact", head: true }) // QZ09 (wave 159, lane QM1): ACTIVE, unconverted only —
+      .eq("brokerage_id", brokerageId).eq("agent_id", agentId).eq("is_active", true).is("contact_id", null), "leads", r), // a converted lead is load once, as the contact above; an inactive lead is nobody's
     headCount(supabase.from("transactions").select("id", { count: "exact", head: true })
       .eq("brokerage_id", brokerageId).eq("agent_id", agentId).in("status", [...TRANSACTION_STATUSES_OPEN]), "transactions", r),
     headCount(supabase.from("contacts").select("id", { count: "exact", head: true })

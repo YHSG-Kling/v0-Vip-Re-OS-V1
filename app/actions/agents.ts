@@ -922,101 +922,83 @@ export async function getExpenseSummary(
 // the actions barrel (app/actions/index, deleted this wave) barrel, which itself has zero importers. Nothing
 // merged.
 
+/**
+ * The agent dashboard's own numbers.
+ *
+ * WAVE 159 QZ09 (lane QM1) — "lead counts are platform/brokerage only": LEADS BELONG TO THE BROKERAGE, and an agent sees
+ * CONTACTS only (CLAUDE.md §5). The tile this fed was labelled "New Leads Today" and linked to the lead desk, while the number
+ * was already a count of the agent's CONTACTS created today — an agent lead KPI in words over a contact count in fact. It is
+ * now named for what it counts (`newContactsToday`); a converted lead is counted ONCE, as the contact it became.
+ *
+ * WHOSE NUMBERS: the SESSION's. This took a caller-supplied users.id OR agents.id and counted whatever agent it named — every
+ * export of a "use server" file is a public endpoint, so any signed-in seat could read another agent's book size. The id the
+ * page passes is now only CHECKED against the session (its users.id or its agents.id); anything else reads nothing. Every
+ * count's error is READ: a refused count is named in `degraded`, never shown as a confident zero.
+ */
 export async function getAgentStats(userIdOrAgentId: string) {
+  const empty = {
+    activeDeals: 0,
+    pendingGCI: 0,
+    ytdVolume: 0,
+    ytdGCI: 0,
+    newContactsToday: 0,
+    contactCount: 0,
+    activeTransactions: 0,
+    pendingTasks: 0,
+    degraded: [] as string[],
+  }
   // Return empty stats for invalid UUIDs - production apps should require valid auth
   if (!isValidUUID(userIdOrAgentId)) {
     console.warn("[agents.ts] getAgentStats called with invalid UUID:", userIdOrAgentId)
-    return {
-      activeDeals: 0,
-      pendingGCI: 0,
-      ytdVolume: 0,
-      ytdGCI: 0,
-      leadsToday: 0,
-      contactCount: 0,
-      activeTransactions: 0,
-      pendingTasks: 0,
-    }
+    return empty
   }
 
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.agentId || !ctx.brokerageId) return { ...empty, degraded: ["no agent on this session"] }
+  if (userIdOrAgentId !== ctx.userId && userIdOrAgentId !== ctx.agentId) {
+    console.warn("[agents.ts] getAgentStats: the id asked for is not this session's — nothing read")
+    return { ...empty, degraded: ["not your numbers"] }
+  }
+  const agentId = ctx.agentId
+  const brokerageId = ctx.brokerageId
   const supabase = await createClient()
-
-  // First, check if this is a user_id and get the agent record
-  let agentId = userIdOrAgentId
-  try {
-    const { data: agent } = await supabase.from("agents").select("id").eq("user_id", userIdOrAgentId).maybeSingle()
-
-    if (agent?.id) {
-      agentId = agent.id
+  const degraded: string[] = []
+  const counted = async (what: string, q: PromiseLike<{ count: number | null; error: { message: string } | null }>) => {
+    const { count, error } = await q
+    if (error) {
+      console.error(`[agents.ts] getAgentStats: ${what} count refused: ${error.message}`)
+      degraded.push(what)
+      return 0
     }
-  } catch (e) {
-    // If agents table doesn't exist or error, use the passed ID
+    return count ?? 0
   }
 
-  // Get contact count - handle table not existing gracefully
-  let contactCount = 0
-  let activeTransactions = 0
-  let pendingTasks = 0
-  let leadsToday = 0
-
-  try {
-    const { count } = await supabase
-      .from("contacts")
-      .select("*", { count: "exact", head: true })
-      .eq("agent_id", agentId)
-    contactCount = count || 0
-  } catch (e) {
-    // Table may not exist
-  }
-
-  // Get active transaction count
-  try {
-    const { count } = await supabase
-      .from("transactions")
-      .select("*", { count: "exact", head: true })
-      .eq("agent_id", agentId)
-      // THE ONE VOCABULARY (§6): "active transaction" = a live contract, not yet closed
-      // (isInEscrow's own set) — this hand-rolled single value silently dropped "pending"
-      // and "clear_to_close" deals from an agent's own active-transaction count.
-      .in("status", IN_ESCROW_STATUSES)
-    activeTransactions = count || 0
-  } catch (e) {
-    // Table may not exist
-  }
-
-  // Get pending tasks count
-  try {
-    const { count } = await supabase
-      .from("tasks")
-      .select("*", { count: "exact", head: true })
-      .eq("assigned_to_agent_id", agentId)
-      .eq("status", "pending")
-    pendingTasks = count || 0
-  } catch (e) {
-    // Table may not exist
-  }
-
-  // Get leads created today
-  try {
-    const today = new Date().toISOString().split("T")[0]
-    const { count } = await supabase
-      .from("contacts")
-      .select("*", { count: "exact", head: true })
-      .eq("agent_id", agentId)
-      .gte("created_at", today)
-    leadsToday = count || 0
-  } catch (e) {
-    // Table may not exist
-  }
+  const today = new Date().toISOString().split("T")[0]
+  const [contactCount, activeTransactions, pendingTasks, newContactsToday] = await Promise.all([
+    counted("contacts", supabase.from("contacts").select("id", { count: "exact", head: true })
+      .eq("brokerage_id", brokerageId).eq("agent_id", agentId)),
+    // THE ONE VOCABULARY (§6): "active transaction" = a live contract, not yet closed
+    // (isInEscrow's own set) — a hand-rolled single value silently dropped "pending"
+    // and "clear_to_close" deals from an agent's own active-transaction count.
+    counted("transactions", supabase.from("transactions").select("id", { count: "exact", head: true })
+      .eq("brokerage_id", brokerageId).eq("agent_id", agentId).in("status", IN_ESCROW_STATUSES)),
+    counted("tasks", supabase.from("tasks").select("id", { count: "exact", head: true })
+      .eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", agentId).eq("status", "pending")),
+    // New CONTACTS today — a lead the brokerage converted to this agent today is one of these, counted once.
+    counted("new contacts today", supabase.from("contacts").select("id", { count: "exact", head: true })
+      .eq("brokerage_id", brokerageId).eq("agent_id", agentId).gte("created_at", today)),
+  ])
 
   return {
     activeDeals: activeTransactions,
     pendingGCI: 0, // Would need commissions table
     ytdVolume: 0, // Would need transactions with purchase_price
     ytdGCI: 0, // Would need commissions table
-    leadsToday,
+    newContactsToday,
     contactCount,
     activeTransactions,
     pendingTasks,
+    degraded,
   }
 }
 
