@@ -26,8 +26,10 @@ import {
   buySeatPackagesAction,
   changePlanTierAction,
   getSeatDoorAction,
+  previewSeatPurchaseAction,
   setLicensedProducerAction,
   type SeatDoor,
+  type SeatPurchasePreview,
 } from "@/app/actions/billing"
 import { listManagingBrokerSlotsAction, setManagingBrokerAction } from "@/app/actions/managing-broker"
 import type { ManagingBrokerRoster } from "@/lib/kernel/managing-broker"
@@ -142,15 +144,80 @@ export function SeatDoorCard() {
                 Downgrade to {p.tier}{p.seats !== null ? ` (${p.seats} seats)` : ""}
               </Button>
             )
+            // WAVE 159 QZ (QC1): a buy is PREVIEWED first (proration, renewal, payer, mode, cap) and confirmed against that
+            // preview. `packages` is how many MORE the door needs; the purchase takes the new TOTAL (it was sent as the total).
             if (p.kind === "buy_seats") return (
-              <Button key={i} size="sm" disabled={pending} onClick={() => act(() => buySeatPackagesAction(p.packages), `Added ${p.seatsAdded} seats`)}>
-                Buy {p.packages} seat package{p.packages === 1 ? "" : "s"} ({p.seatsAdded} seats · ${(p.priceCents / 100).toFixed(0)}/mo each)
-              </Button>
+              <SeatPurchasePanel key={i} currentPackages={d?.extraSeats && p.size ? Math.round(d.extraSeats / p.size) : 0} suggestedAdd={p.packages}
+                packageSize={p.size} priceCents={p.priceCents} onDone={load} />
             )
             return <span key={i} className="text-xs text-muted-foreground self-center">Contact us for custom seating</span>
           })}
         </div>
       )}
     </section>
+  )
+}
+
+const money = (cents: number | null | undefined) => (typeof cents === "number" ? `${cents < 0 ? "−" : ""}$${(Math.abs(cents) / 100).toFixed(2)}` : "—")
+const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—")
+
+/**
+ * BUY SEATS — PREVIEW, THEN CONFIRM (wave 159 round QZ, lane QC1 — gate QZ07). The tenant picks how many seat packages they
+ * want in TOTAL; "Preview" asks the server what that costs (previewSeatPurchaseAction: the proration on the next invoice, the
+ * renewal, the seats it adds, who pays, test or live, the cap); "Confirm" sends back the preview's seal and nothing else — the
+ * server re-checks every fact and refuses when anything moved. One call to action at a time.
+ */
+export function SeatPurchasePanel({ currentPackages, suggestedAdd = 1, packageSize, priceCents, onDone }: {
+  currentPackages: number; suggestedAdd?: number; packageSize: number; priceCents: number; onDone?: () => void | Promise<void>
+}) {
+  const [target, setTarget] = useState(currentPackages + Math.max(1, suggestedAdd))
+  const [preview, setPreview] = useState<SeatPurchasePreview | null>(null)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [pending, start] = useTransition()
+  const p = preview?.preview ?? null
+  const blocked = !!preview && (!preview.ok || preview.blockers.length > 0)
+  return (
+    <div className="w-full rounded-md border border-vip-sand bg-white p-3 space-y-2" data-testid="seat-purchase-panel">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-xs font-medium" htmlFor="seat-packages-total">Seat packages in total</label>
+        <input id="seat-packages-total" type="number" min={0} max={500} value={target} disabled={pending}
+          onChange={(e) => { setTarget(Math.max(0, Math.min(500, Math.floor(Number(e.target.value) || 0)))); setPreview(null); setReceipt(null) }}
+          className="h-9 w-20 rounded border px-2 text-sm" />
+        <span className="text-xs text-muted-foreground">You have {currentPackages} now · {packageSize} seats each · {money(priceCents)} a month per package</span>
+        <Button size="sm" variant="outline" disabled={pending || target === currentPackages}
+          onClick={() => start(async () => { setError(null); setReceipt(null); setPreview(await previewSeatPurchaseAction(target)) })}>
+          Preview the charge
+        </Button>
+      </div>
+      {preview && !preview.ok && <p role="alert" className="text-xs text-destructive">{preview.error ?? "The change could not be priced."}</p>}
+      {preview?.ok && p && (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4" aria-label="What this change costs">
+          <div><dt className="text-muted-foreground">Seats</dt><dd className="font-medium">{p.seatDelta >= 0 ? "+" : ""}{p.seatDelta} ({preview.limitBefore ?? "custom"} → {preview.limitAfter ?? "custom"})</dd></div>
+          <div><dt className="text-muted-foreground">{p.trialing ? "Charged when the trial ends" : "On your next invoice"}</dt><dd className="font-medium">{p.trialing ? money(p.seatPackagesRenewalCents) : money(p.proratedNetCents)}</dd></div>
+          <div><dt className="text-muted-foreground">Seat packages at renewal</dt><dd className="font-medium">{money(p.seatPackagesRenewalCents)} / period · {day(p.periodEnd)}</dd></div>
+          <div><dt className="text-muted-foreground">Paid by</dt><dd className="font-medium">{preview.payerName ?? "This account"}</dd></div>
+          <div><dt className="text-muted-foreground">Payment mode</dt><dd className="font-medium">{preview.mode === "sandbox" ? "Test (sandbox) — no money moves" : preview.mode === "live" ? "Live" : "Off in this environment — nothing can be bought"}</dd></div>
+          <div><dt className="text-muted-foreground">Monthly seat-spend cap</dt><dd className="font-medium">{preview.capCents === null ? "None recorded" : money(preview.capCents)}</dd></div>
+          {p.renewalTotalCents !== null && <div><dt className="text-muted-foreground">Plan + seats at renewal</dt><dd className="font-medium">{money(p.renewalTotalCents)}</dd></div>}
+          {p.fractionRemaining !== null && !p.trialing && <div><dt className="text-muted-foreground">Period left</dt><dd className="font-medium">{Math.round(p.fractionRemaining * 100)}%</dd></div>}
+        </dl>
+      )}
+      {preview?.ok && preview.blockers.length > 0 && (
+        <ul className="list-disc pl-4 text-xs text-vip-caution">{preview.blockers.map((b) => <li key={b}>{b}</li>)}</ul>
+      )}
+      {preview?.ok && !blocked && (
+        <Button size="sm" disabled={pending}
+          onClick={() => start(async () => {
+            const r = await buySeatPackagesAction(target, { digest: preview.digest, prorationAt: preview.prorationAt })
+            if (r.ok) { setReceipt(`Receipt ${r.receipt.reference ? r.receipt.reference.slice(0, 8).toUpperCase() : "not recorded"} · ${r.receipt.mode === "sandbox" ? "test purchase" : "live purchase"} · ${money(r.receipt.proratedNetCents)} on the next invoice`); setPreview(null); await onDone?.() }
+            else setError(r.error)
+          })}>
+          Confirm — {p && p.deltaPackages >= 0 ? `buy ${p.deltaPackages} package${p.deltaPackages === 1 ? "" : "s"}` : `remove ${Math.abs(p?.deltaPackages ?? 0)} package${Math.abs(p?.deltaPackages ?? 0) === 1 ? "" : "s"}`}
+        </Button>
+      )}
+      {receipt && <p role="status" className="text-xs text-vip-success">{receipt}</p>}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </div>
   )
 }

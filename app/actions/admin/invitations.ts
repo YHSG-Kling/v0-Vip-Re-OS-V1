@@ -17,6 +17,7 @@ import { revalidatePath } from "next/cache"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { bestEffort } from "@/lib/db/best-effort"
 import { redispatchInvitation } from "@/lib/kernel/users"
+import type { SeatDecision } from "@/lib/kernel/tier-role-matrix"
 
 async function requireBrokerageAdmin(): Promise<
   | { ok: true; userId: string; brokerageId: string; userType: string }
@@ -161,7 +162,7 @@ export async function listPendingInvitationsAction(): Promise<
  */
 export async function resendInvitationAction(
   invitationId: string,
-): Promise<{ ok: boolean; error?: string; dispatched?: boolean; note?: string }> {
+): Promise<{ ok: boolean; error?: string; dispatched?: boolean; status?: "pending" | "failed" | null; note?: string; seatDecision?: SeatDecision | null }> {
   const auth = await requireBrokerageAdmin()
   if (!auth.ok) return auth
   const svc = createServiceClient()
@@ -173,8 +174,14 @@ export async function resendInvitationAction(
     const refused = await resendRoleRefusal(svc, auth, invitationId)
     if (refused) return { ok: false, error: refused }
   }
+  // WAVE 159 round QZ (lane QC1 — QZ35): a re-send can ADD a seat, so it is a consequential write with a receipt, and the SAME seat
+  // gate the invite door asks runs inside redispatchInvitation before any email leaves. A refusal carries `seatDecision` (the
+  // ways forward — buy seats, release one) exactly as inviteUser's does; `status` stays null on it, so the row is not marked failed.
+  type ResendResult = { ok: boolean; error?: string; dispatched?: boolean; status?: "pending" | "failed" | null; note?: string; seatDecision?: SeatDecision | null }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const lr = await ledgerSessionAction<ResendResult>({ brokerageId: auth.brokerageId, action: "tenant.invitation.resend", actor: { type: "user", userId: auth.userId }, subject: { type: "user_invitation", id: invitationId }, riskClass: "OPERATIONAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
   const r = await redispatchInvitation(svc, { invitationId, brokerageId: auth.brokerageId, actorUserId: auth.userId })
-  if (!r.ok) return { ok: false, error: r.error, dispatched: r.dispatched }
+  if (!r.ok) return { ok: false, error: r.error, dispatched: r.dispatched, status: r.status, seatDecision: r.seatDecision ?? null }
   // Audit on the tenant activity rail — same shape inviteUser writes
   // (activities has agent_user_id, NOT user_id; entity_type is required).
   await bestEffort(
@@ -192,18 +199,21 @@ export async function resendInvitationAction(
     "the invitation was already re-dispatched above and the error checked; this audit echo must not turn a resend that happened into a failure the admin sees",
   )
   revalidatePath("/dashboard/admin/users/invitations")
-  return { ok: true, dispatched: r.dispatched, note: r.note }
+  revalidatePath("/settings/users")
+  return { ok: true, dispatched: r.dispatched, status: r.status, note: r.note }
+  })
+  return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This change was not recorded — nothing was sent" }
 }
 
 export async function revokeInvitationAction(
   invitationId: string,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; seatReleased?: boolean; note?: string }> {
   const auth = await requireBrokerageAdmin()
   if (!auth.ok) return auth
   const inReach = await requireInvitationInReach(createServiceClient(), auth, invitationId)
   if (!inReach.ok) return inReach
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  const lr = await ledgerSessionAction<{ ok: boolean; error?: string }>({ brokerageId: auth.brokerageId, action: "tenant.invitation.revoke", actor: { type: "user", userId: auth.userId }, subject: { type: "user_invitation", id: invitationId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
+  const lr = await ledgerSessionAction<{ ok: boolean; error?: string; seatReleased?: boolean; note?: string }>({ brokerageId: auth.brokerageId, action: "tenant.invitation.revoke", actor: { type: "user", userId: auth.userId }, subject: { type: "user_invitation", id: invitationId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
   const svc = createServiceClient()
   // WAVE 155 (lane 155S3 — CLAUDE.md §3): COUNT what the update changed. An update that matches nothing resolves exactly like one
   // that worked, so a wrong id, another tenant's invitation or an already-accepted one reported "Invitation revoked." Zero rows
@@ -229,8 +239,16 @@ export async function revokeInvitationAction(
     const status = (current as { status?: string | null }).status ?? "unknown"
     if (status !== "revoked") return { ok: false, error: `This invitation is no longer pending (status: ${status})` }
   }
+  // WAVE 159 round QZ (lane QC1 — QZ35): THE SEAT GOES WITH THE INVITATION. Sending it seated the invitee (inviteTenantMember writes
+  // the users row and resolveSeatUsage counts it); revoking it left that seat billed. releaseInvitationSeat frees it — only for an
+  // invitee who never joined (lib/kernel/users.ts). Also reached on an already-revoked invitation, so revoking again completes a
+  // release an earlier attempt could not finish.
+  const { releaseInvitationSeat, invitationSeatReleaseNote } = await import("@/lib/kernel/users")
+  const seat = await releaseInvitationSeat(svc, { brokerageId: auth.brokerageId, invitationId, actorUserId: auth.userId })
+  if (!seat.ok) return { ok: false, error: `The invitation is revoked, but ${seat.error}` }
   revalidatePath("/dashboard/admin/users/invitations")
-  return { ok: true }
+  revalidatePath("/settings/users")
+  return { ok: true, seatReleased: seat.why === "released", note: invitationSeatReleaseNote(seat) ?? undefined }
   })
   return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This change was not recorded — nothing was saved" }
 }

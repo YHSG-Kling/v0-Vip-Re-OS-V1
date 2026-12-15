@@ -62,7 +62,8 @@ import { invitationLandingUrl } from "@/lib/platform/site-url"
 import type { OperationOutcomeInput, OperationOutcomeResult } from "./immediate-operations"
 // Runtime-safe both ways: seat-usage imports only TYPES from this module
 // (erased at compile time), so this is not a runtime cycle.
-import { seatGate } from "./seat-usage"
+import { seatGate, holdsWorkingSeatStatus } from "./seat-usage"
+import type { SeatDecision } from "./tier-role-matrix"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -999,7 +1000,7 @@ async function recordInviteDispatchFailure(
 export async function redispatchInvitation(
   service: ReturnType<typeof createServiceClient>,
   p: { invitationId: string; brokerageId: string; actorUserId: string; redirectTo?: string },
-): Promise<{ ok: boolean; dispatched: boolean; status: "pending" | "failed" | null; note?: string; error?: string }> {
+): Promise<{ ok: boolean; dispatched: boolean; status: "pending" | "failed" | null; note?: string; error?: string; seatDecision?: SeatDecision | null }> {
   const { data: inv, error: readErr } = await service.from("user_invitations")
     .select("id, email, status, user_type, team_id, first_name, last_name")
     .eq("id", p.invitationId).eq("brokerage_id", p.brokerageId).maybeSingle()
@@ -1009,6 +1010,22 @@ export async function redispatchInvitation(
   if (row.status === "accepted") return { ok: false, dispatched: false, status: null, error: "Already accepted" }
   const email = row.email.trim().toLowerCase()
   const redirectTo = p.redirectTo ?? invitationLandingUrl()
+
+  // THE SEAT GATE ON A RE-SEND (wave 159 round QZ, lane QC1 — QZ35; see invitationSeatHolder at the end of this file). A re-send
+  // can ADD a seat: the first dispatch never made the auth user (this door then creates the row), or revoking the invitation
+  // released the invitee's seat (this door then restores it). It asks the SAME gate the invite door asks, before any email
+  // leaves; an invitee who still holds a working seat is `already_seated` and passes. A person who already JOINED and lost access
+  // is restored from People and roles (updateUser — it runs this gate too), never by re-sending an old invitation.
+  const holder = await invitationSeatHolder(service, { brokerageId: p.brokerageId, email, invitationId: row.id })
+  if (!holder.ok) return { ok: false, dispatched: false, status: null, error: `The seat check could not run: ${holder.error}. Nothing was sent.` }
+  const restoreUserId = holder.userId && !holder.working ? holder.userId : null
+  if (restoreUserId && (holder.joined || holder.joinedUnknown)) {
+    return { ok: false, dispatched: false, status: null, error: holder.joined
+      ? "This person already joined this workspace and their access was removed. Restore it from People and roles — nothing was sent."
+      : "Whether this person ever signed in could not be confirmed, so their seat was not restored. Restore their access from People and roles — nothing was sent." }
+  }
+  const verdict = await seatGate(service, p.brokerageId, row.user_type, { subjectUserId: holder.userId })
+  if (!verdict.allowed) return { ok: false, dispatched: false, status: null, error: verdict.message ?? "The seat check refused this re-send. Nothing was sent.", seatDecision: verdict.decision }
 
   // DISPATCH — attempted now, result READ (supabase-js resolves a refusal; a throw is read the same way).
   let dispatched = false, alreadyRegistered = false, dispatchError: string | null = null
@@ -1061,6 +1078,15 @@ export async function redispatchInvitation(
         tenantFacing: `the invitation to ${email} was sent, but the member's account could not be attached to this workspace`,
       })
       return { ok: false, dispatched: true, status: null, error: `Sent, but the member's user row was refused: ${seatErr.message}` }
+    }
+  }
+
+  // THE RELEASED SEAT COMES BACK (QZ35) — the gate above admitted it; counted, so a row that changed meanwhile is a failure.
+  if (restoreUserId) {
+    const { data: back, error: backErr } = await service.from("users").update({ status: "active", updated_at: now })
+      .eq("id", restoreUserId).eq("brokerage_id", p.brokerageId).in("status", ["inactive", "suspended"]).select("id")
+    if (backErr || (back ?? []).length !== 1) {
+      return { ok: false, dispatched, status: null, error: `Sent, but the invitee's seat was not restored (${backErr ? backErr.message : "the update matched no row"}). Re-send again — it is safe to repeat.` }
     }
   }
 
@@ -1564,4 +1590,109 @@ export async function emitUserProvisionedEvent(params: {
     brokerageId: params.brokerageId,
     reason: "the provisioning it records has already been written",
   })
+}
+
+// ─── THE SEAT AN INVITATION HOLDS (wave 159 round QZ, lane QC1 — gate QZ35) ───────────────────────────────────────────────
+//
+// An invitation seats the invitee the moment it is sent: inviteTenantMember writes the users row (this tenant, the invited
+// type, status active) and resolveSeatUsage counts it. Two doors did not follow that through:
+//   · REVOKING the invitation (app/actions/admin/invitations.ts revokeInvitationAction) flipped the invitation to `revoked` and
+//     left the users row working, so the plan went on billing a seat for someone who was told not to come;
+//   · RE-SENDING it (redispatchInvitation below) could create the seat again — the first dispatch never made the auth user, or
+//     the invitee's seat had been released — without asking the seat gate.
+// invitationSeatHolder is the ONE read both doors use; releaseInvitationSeat is the revoke half (status → inactive, counted,
+// and the invitee's office / team placements end); the re-send half is the seat gate inside redispatchInvitation.
+//
+// WHO MAY LOSE THE SEAT: only an invitee who NEVER JOINED — no accepted invitation for that email in this tenant, and an auth
+// account that has never signed in. A member who joined is removed by revokeMemberAccess (app/actions/admin/update-user.ts),
+// never by revoking a stray invitation. When whether they signed in cannot be read, the seat is KEPT and the caller says so:
+// releasing a working member's seat by mistake locks them out; keeping an invitee's seat is visible on the hub and repairable.
+
+export interface InvitationSeatHolder {
+  ok: true
+  /** users.id of the invitee's row in this tenant (removed rows excluded), or null when none exists yet. */
+  userId: string | null
+  status: string | null
+  /** The row holds a working seat status (holdsWorkingSeatStatus) — the count may bill it. */
+  working: boolean
+  /** Accepted an invitation here, or signed in at least once. */
+  joined: boolean
+  /** Whether they ever signed in could not be read (no auth record, or the read was refused). */
+  joinedUnknown: boolean
+  /** Another invitation for the same email is still pending in this tenant (the seat is still promised). */
+  otherPending: boolean
+}
+
+export async function invitationSeatHolder(
+  service: ReturnType<typeof createServiceClient>,
+  p: { brokerageId: string; email: string; invitationId: string },
+): Promise<InvitationSeatHolder | { ok: false; error: string }> {
+  const email = String(p.email ?? "").trim().toLowerCase()
+  if (!email) return { ok: true, userId: null, status: null, working: false, joined: false, joinedUnknown: false, otherPending: false }
+  // Case-insensitive on read (a stored address may carry capitals), then EXACT in code — `_` is a LIKE wildcard, and a seat must
+  // never be read off a neighbor whose address differs by one character.
+  const [usersRes, invitesRes] = await Promise.all([
+    service.from("users").select("id, email, status, deleted_at").eq("brokerage_id", p.brokerageId).ilike("email", email),
+    service.from("user_invitations").select("id, email, status").eq("brokerage_id", p.brokerageId).ilike("email", email),
+  ])
+  if (usersRes.error) return { ok: false, error: `the invitee's account could not be read (${usersRes.error.message})` }
+  if (invitesRes.error) return { ok: false, error: `the invitee's invitations could not be read (${invitesRes.error.message})` }
+  const same = (e: unknown) => String(e ?? "").trim().toLowerCase() === email
+  const row = ((usersRes.data ?? []) as Array<{ id: string; email: string | null; status: string | null; deleted_at: string | null }>).find((r) => same(r.email) && !r.deleted_at) ?? null
+  const invites = ((invitesRes.data ?? []) as Array<{ id: string; email: string | null; status: string | null }>).filter((i) => same(i.email))
+  const accepted = invites.some((i) => i.status === "accepted")
+  const otherPending = invites.some((i) => i.status === "pending" && i.id !== p.invitationId)
+  let signedIn: boolean | null = null
+  if (row && !accepted) {
+    try {
+      const { data, error } = await service.auth.admin.getUserById(row.id)
+      const user = (data as { user?: { last_sign_in_at?: string | null } | null } | null)?.user ?? null
+      if (!error && user) signedIn = !!user.last_sign_in_at
+    } catch { signedIn = null }
+  }
+  return {
+    ok: true, userId: row?.id ?? null, status: row?.status ?? null, working: row ? holdsWorkingSeatStatus(row) : false,
+    joined: accepted || signedIn === true, joinedUnknown: !!row && !accepted && signedIn === null, otherPending,
+  }
+}
+
+export type InvitationSeatRelease =
+  | { ok: true; releasedUserId: string; why: "released" }
+  | { ok: true; releasedUserId: null; why: "no_seat_held" | "member_joined" | "still_invited" | "sign_in_unknown" }
+  | { ok: false; error: string }
+
+/** The revoke half: free the seat a REVOKED invitation held. Call it after the invitation is revoked; safe to repeat. */
+export async function releaseInvitationSeat(
+  service: ReturnType<typeof createServiceClient>,
+  p: { brokerageId: string; invitationId: string; actorUserId: string },
+): Promise<InvitationSeatRelease> {
+  const { data: inv, error: invErr } = await service.from("user_invitations").select("id, email, status")
+    .eq("id", p.invitationId).eq("brokerage_id", p.brokerageId).maybeSingle()
+  if (invErr) return { ok: false, error: `the invitation could not be read (${invErr.message})` }
+  if (!inv) return { ok: false, error: "Invitation not found in your workspace" }
+  const h = await invitationSeatHolder(service, { brokerageId: p.brokerageId, email: String((inv as { email?: string | null }).email ?? ""), invitationId: p.invitationId })
+  if (!h.ok) return h
+  if (!h.userId || !h.working) return { ok: true, releasedUserId: null, why: "no_seat_held" }
+  if (h.joined) return { ok: true, releasedUserId: null, why: "member_joined" }
+  if (h.otherPending) return { ok: true, releasedUserId: null, why: "still_invited" }
+  if (h.joinedUnknown) return { ok: true, releasedUserId: null, why: "sign_in_unknown" }
+  // Compare-and-set on the status just read (a NULL status — the column's default not yet applied — is matched as NULL).
+  const release = service.from("users").update({ status: "inactive", updated_at: new Date().toISOString() }).eq("id", h.userId).eq("brokerage_id", p.brokerageId)
+  const { data: up, error: upErr } = await (h.status === null ? release.is("status", null) : release.eq("status", h.status)).select("id")
+  if (upErr) return { ok: false, error: `the invitee's seat was not released (${upErr.message})` }
+  if ((up ?? []).length !== 1) return { ok: false, error: "the invitee's seat was not released (the update matched no row — it changed meanwhile; try again)" }
+  const { revokeScopeMemberships } = await import("./tenant-creation")
+  const rev = await revokeScopeMemberships(service, { brokerageId: p.brokerageId, userId: h.userId, actorUserId: p.actorUserId, scopes: ["tenant", "location", "team"], evidence: { via: "releaseInvitationSeat", invitation_id: p.invitationId } })
+  if (!rev.ok) return { ok: false, error: `the seat was released, but the invitee's office and team placements were not all ended (${rev.error}) — revoke again; it is safe to repeat` }
+  return { ok: true, releasedUserId: h.userId, why: "released" }
+}
+
+/** Words for the revoke door — what happened to the seat, in one sentence (null when nothing needs saying). */
+export function invitationSeatReleaseNote(r: InvitationSeatRelease): string | null {
+  if (!r.ok) return null
+  if (r.why === "released") return "Invitation revoked — the seat it held is free again."
+  if (r.why === "member_joined") return "Invitation revoked. This person already joined, so their seat stays — remove their access from Business administration to free it."
+  if (r.why === "still_invited") return "Invitation revoked. Another invitation to the same person is still pending, so the seat stays held."
+  if (r.why === "sign_in_unknown") return "Invitation revoked, but whether this person ever signed in could not be confirmed, so their seat was kept — remove their access from Business administration to free it."
+  return null
 }

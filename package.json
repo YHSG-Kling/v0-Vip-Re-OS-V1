@@ -1280,6 +1280,7 @@
     "test:wave159-a2": "tsx --conditions=react-server scripts/wave159-a2-guard.ts",
     "test:wave159-a0b": "tsx scripts/wave159-a0b-guard.ts",
     "test:wave159-a1": "tsx scripts/wave159-a1-guard.ts",
+    "test:wave159-qc1": "tsx --conditions=react-server scripts/wave159-qc1-guard.ts",
     "test:wave159-a3": "tsx scripts/wave159-a3-guard.ts",
     "test:wave159-m": "tsx scripts/wave159-m-guard.ts",
     "test:wave159-k1": "tsx scripts/wave159-k1-guard.ts",
