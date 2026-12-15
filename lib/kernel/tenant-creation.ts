@@ -1378,8 +1378,9 @@ export async function materializeOwnerLeadershipGrant(
  * a team row whose team works out of another office (teams.location_id) goes with the old office. A team not placed
  * in any office is kept — it is not the old office's.
  *
- * Consumers: placeSeat below (a `reassign` move), app/actions/admin/locations.ts assignUserToLocationAction (unpin),
- * lib/kernel/brokerage-transfer.ts runBrokerageTransferMigration (the SOURCE tenant's memberships of an adopted seat).
+ * Consumers: placeSeat below (a `reassign` move — an office move, and a team move: moveSeatToTeam at the end of this file),
+ * app/actions/admin/locations.ts assignUserToLocationAction (unpin), lib/kernel/brokerage-transfer.ts
+ * runBrokerageTransferMigration (the SOURCE tenant's memberships of an adopted seat).
  */
 export async function revokeScopeMemberships(svc: Svc, p: {
   brokerageId: string
@@ -1422,7 +1423,14 @@ export async function revokeScopeMemberships(svc: Svc, p: {
       .update({ revoked_at: nowIso, revoked_by_user_id: p.actorUserId, evidence, updated_at: nowIso })
       .eq("id", r.id).eq("brokerage_id", p.brokerageId).is("revoked_at", null).select("id")
     if (upErr) return { ok: false, error: `membership revocation refused: ${upErr.message}` }
-    if ((up ?? []).length !== 1) return { ok: false, error: `membership revocation matched ${(up ?? []).length} rows for ${r.id} (expected 1)` }
+    if ((up ?? []).length !== 1) {
+      // A CONCURRENT move ended this row between the read above and this write (wave 159 round QZ, lane QM2 — two sessions
+      // making one team move): the row is already revoked, which is the outcome this call wanted — not counted, not an error.
+      // A row that is still active and still matched nothing is refused by name, as before.
+      const { data: again, error: againErr } = await svc.from("organization_members").select("revoked_at").eq("id", r.id).eq("brokerage_id", p.brokerageId).maybeSingle()
+      if (!againErr && (again as { revoked_at?: string | null } | null)?.revoked_at) continue
+      return { ok: false, error: `membership revocation matched ${(up ?? []).length} rows for ${r.id} (expected 1)` }
+    }
     ids.push(r.id)
   }
   return { ok: true, revoked: ids.length, ids }
@@ -1580,13 +1588,31 @@ async function placeSeat(svc: Svc, p: ProvisionStructureParams, m: StructureMemb
 
   // A MOVE (reassign): end the person's other office placements in this tenant first — stamped with the actor and the
   // move as evidence, counted. Only for an existing user (a new invitee holds nothing to move).
-  if (m.reassign && locationId && m.existingUserId) {
-    const rv = await revokeScopeMemberships(svc, {
-      brokerageId: p.brokerageId, userId, actorUserId: p.actorUserId, scopes: ["location", "team"], keep: { locationId, teamId },
-      evidence: { ...(p.evidence ?? {}), reason: "reassigned", reassigned_to_location_id: locationId, reassigned_to_team_id: teamId, source: p.source },
-    })
-    if (!rv.ok) return { status: "failed", userId, locationId, teamId, error: `reassignment refused: ${rv.error}` }
-    rec.revoked = (rec.revoked ?? 0) + rv.revoked
+  if (m.reassign && m.existingUserId && (locationId || teamId)) {
+    if (locationId) {
+      const rv = await revokeScopeMemberships(svc, {
+        brokerageId: p.brokerageId, userId, actorUserId: p.actorUserId, scopes: ["location", "team"], keep: { locationId, teamId },
+        evidence: { ...(p.evidence ?? {}), reason: "reassigned", reassigned_to_location_id: locationId, reassigned_to_team_id: teamId, source: p.source },
+      })
+      if (!rv.ok) return { status: "failed", userId, locationId, teamId, error: `reassignment refused: ${rv.error}` }
+      rec.revoked = (rec.revoked ?? 0) + rv.revoked
+    }
+    // A TEAM MOVE (wave 159 round QZ, lane QM2 — QZ11) ends EVERY other team placement, whatever office it sits in. The office
+    // rule above keeps a team row whose team works out of the kept office (it is not the old office's), so a move between two
+    // teams of ONE office left the person active on both, and a move onto a team with no office revoked nothing at all. A person
+    // who LEADS another team is refused: the lead link outranks every other team fact (public.resolve_team_id), so moving them
+    // as a member would leave them that team's lead and end only their membership row.
+    if (teamId) {
+      const { data: led, error: ledErr } = await svc.from("teams").select("id").eq("brokerage_id", p.brokerageId).eq("team_lead_id", userId).is("deleted_at", null)
+      if (ledErr) return { status: "failed", userId, locationId, teamId, error: `team lead read refused (${ledErr.message})` }
+      if (((led ?? []) as Array<{ id: string }>).some((t) => t.id !== teamId)) return { status: "failed", userId, locationId, teamId, error: "that person leads another team — name a new lead for it before moving them" }
+      const rt = await revokeScopeMemberships(svc, {
+        brokerageId: p.brokerageId, userId, actorUserId: p.actorUserId, scopes: ["team"], keep: { teamId },
+        evidence: { ...(p.evidence ?? {}), reason: "reassigned_team", reassigned_to_location_id: locationId, reassigned_to_team_id: teamId, source: p.source },
+      })
+      if (!rt.ok) return { status: "failed", userId, locationId, teamId, error: `team reassignment refused: ${rt.error}` }
+      rec.revoked = (rec.revoked ?? 0) + rt.revoked
+    }
   }
 
   // Pin the office (the person's office of record, users.location_id m423) — COUNTED, pinned to this tenant.
@@ -1644,4 +1670,186 @@ async function routeStructureOutcome(svc: Svc, p: ProvisionStructureParams, rec:
     priority: "high", is_read: false,
   })
   if (nErr) console.warn("[tenant-structure] manager notification refused:", nErr.message)
+}
+
+// ── TEAM MOVE (wave 159, round QZ, lane QM2 — gates QZ11 / QZ36) ───────────────────────────────────────────────────
+
+export type TeamMoveRefusal = "not_member" | "team_not_found" | "leads_another_team" | "moved_concurrently" | "seat_refused" | "read_refused" | "write_refused" | "incomplete" | "not_recorded"
+/** What the move did to the work already queued around the person (lib/kernel/authority-reactions.ts reactToMembershipChange). */
+export interface TeamMoveObligations { recorded: boolean; postsReturned: number; tasksRerouted: number; error: string | null }
+export type TeamMoveResult =
+  | { ok: true; replay: boolean; fromTeamId: string | null; toTeamId: string | null; revoked: number; rosterEnded: number; obligations: TeamMoveObligations | null }
+  | { ok: false; code: TeamMoveRefusal; error: string; fromTeamId?: string | null }
+
+/**
+ * MOVE A SEAT TO ANOTHER TEAM OF THE SAME TENANT — or off every team (`toTeamId` null). THE ONE team-move writer (owner, wave 159
+ * round QZ: "a team move ends the old team membership exactly as the office move does"); every door that changes a person's team
+ * calls it: lib/kernel/users.ts assignUserToTeam, app/actions/admin/agent-profile.ts updateAgentProfileAction and
+ * app/actions/admin/update-user.ts updateUser. Before it, each door wrote users.team_id / agents.team_id on its own and none of
+ * them ended anything: the old team's scope membership (organization_members) and its commission-roster row (team_members) stayed
+ * ACTIVE, so every reader that asks the roster — the team lead's voice board, the lead-desk bell, the approval authority, a
+ * team-scoped staff grant — still answered "the old team", and the old lead kept working the person's book.
+ *
+ * In order, each step counted and tenant-pinned (`brokerageId` is the caller's SESSION tenant, never a body value):
+ *   1. read the person, their agent profile, the target team and the teams they lead — a refused read refuses the move;
+ *      a person who LEADS another team is refused (the lead link outranks every other team fact);
+ *   2. CONVERGED already (both team columns name the target, no other active team placement, no active roster row on another
+ *      team, the target's office placement in place) → `replay: true` with ZERO writes and no ledger row;
+ *   3. THE COMMIT POINT — users.team_id compare-and-set from the team read in step 1 (and from `expectedFromTeamId`, the team the
+ *      actor's screen showed, when the door has it). Two sessions moving one person at once: exactly one wins, the other is
+ *      refused `moved_concurrently` and writes nothing. From here every precedence reader (lib/kernel/resolve-user-team.ts,
+ *      public.resolve_team_id) already answers the new team;
+ *   4. agents.team_id; the placement through placeSeat (`reassign`, the office move's own path — the seat gate, every other team
+ *      placement revoked with the actor as evidence, the target's office pinned, the new membership granted); a clear revokes
+ *      every team placement instead;
+ *   5. the person's ACTIVE roster rows on any other team are ENDED (is_active false, effective_to today) — the split terms stay on
+ *      the row as history, exactly as removeTeamMember ends one (app/actions/admin/team-members.ts); no new roster row is written
+ *      (new split terms are an agreement, recorded through Team → Members);
+ *   6. the member_of_team edge follows (non-blocking), and the queued work is re-checked (reactToMembershipChange, the team-move
+ *      branch: delegated sends returned, the old lead's open tasks on the person's records rerouted).
+ * A failure after the commit point returns `incomplete` in words; running the same move again finishes it (every step converges).
+ * Ledgered as team.member.move (who, why, from, to, the roster rows it ended).
+ * @proofSeam scripts/wave159-qm2-guard.ts drives the doors above and this function over the in-memory client.
+ */
+export async function moveSeatToTeam(svc: Svc, p: {
+  brokerageId: string
+  userId: string
+  toTeamId: string | null
+  actorUserId: string | null
+  /** The team the actor's screen showed. undefined = the door has none (the compare-and-set still uses the team read here). */
+  expectedFromTeamId?: string | null
+  /** The door, recorded as evidence on every row this move writes. */
+  via: string
+}, deps: { now?: Date } = {}): Promise<TeamMoveResult> {
+  const now = deps.now ?? new Date()
+  const nowIso = now.toISOString()
+  const b = p.brokerageId
+  const to = p.toTeamId || null
+  if (!b || !p.userId) return { ok: false, code: "not_member", error: "No workspace or person was named — nothing was changed." }
+  const unread = (what: string, e: { message?: string }) => ({ ok: false as const, code: "read_refused" as const, error: `${what} could not be read (${e.message ?? "refused"}) — nothing was changed.` })
+
+  const { data: u, error: uErr } = await svc.from("users").select("id, user_type, team_id, location_id").eq("id", p.userId).eq("brokerage_id", b).maybeSingle()
+  if (uErr) return unread("The person's record", uErr)
+  const user = u as { id: string; user_type: string | null; team_id: string | null; location_id: string | null } | null
+  if (!user) return { ok: false, code: "not_member", error: "That person is not a member of this workspace — nothing was changed." }
+  const { data: a, error: aErr } = await svc.from("agents").select("id, team_id").eq("user_id", p.userId).eq("brokerage_id", b).maybeSingle()
+  if (aErr) return unread("The person's agent profile", aErr)
+  const agent = a as { id: string; team_id: string | null } | null
+  let team: { id: string; location_id: string | null; team_lead_id: string | null } | null = null
+  if (to) {
+    const { data: t, error: tErr } = await svc.from("teams").select("id, location_id, team_lead_id").eq("id", to).eq("brokerage_id", b).is("deleted_at", null).maybeSingle()
+    if (tErr) return unread("The team", tErr)
+    team = t as typeof team
+    if (!team) return { ok: false, code: "team_not_found", error: "That team is not a team of this workspace — nothing was changed." }
+  }
+  const { data: led, error: ledErr } = await svc.from("teams").select("id").eq("brokerage_id", b).eq("team_lead_id", p.userId).is("deleted_at", null)
+  if (ledErr) return unread("The teams this person leads", ledErr)
+  if (((led ?? []) as Array<{ id: string }>).some((t) => t.id !== to)) return { ok: false, code: "leads_another_team", error: "This person leads another team — name a new lead for that team before moving them. Nothing was changed." }
+
+  const from = user.team_id ?? null
+  const moved = (): TeamMoveResult => ({ ok: false, code: "moved_concurrently", fromTeamId: from, error: "Someone else changed this person's team a moment ago — reload and try again. Nothing was changed." })
+  if (p.expectedFromTeamId !== undefined && (p.expectedFromTeamId || null) !== from && from !== to) return moved()
+
+  const { data: mems, error: mErr } = await svc.from("organization_members").select("id, scope_kind, location_id, team_id").eq("brokerage_id", b).eq("user_id", p.userId).in("scope_kind", ["location", "team"]).is("revoked_at", null)
+  if (mErr) return unread("The person's placements", mErr)
+  const placements = (mems ?? []) as Array<{ id: string; scope_kind: string; location_id: string | null; team_id: string | null }>
+  let roster: Array<{ id: string; team_id: string | null }> = []
+  if (agent) {
+    const { data: tm, error: tmErr } = await svc.from("team_members").select("id, team_id").eq("brokerage_id", b).eq("agent_id", agent.id).eq("is_active", true)
+    if (tmErr) return unread("The person's team roster rows", tmErr)
+    roster = (tm ?? []) as typeof roster
+  }
+  const staleRoster = roster.filter((r) => (r.team_id ?? null) !== to)
+  const teamRows = placements.filter((m) => m.scope_kind === "team")
+  const officeRows = placements.filter((m) => m.scope_kind === "location")
+  const office = team?.location_id ?? null
+  const converged = from === to && (!agent || (agent.team_id ?? null) === to) && staleRoster.length === 0
+    && teamRows.every((m) => m.team_id === to) && (!to || teamRows.some((m) => m.team_id === to))
+    && (!office || (user.location_id === office && officeRows.length > 0 && officeRows.every((m) => m.location_id === office)))
+  if (converged) return { ok: true, replay: true, fromTeamId: from, toTeamId: to, revoked: 0, rosterEnded: 0, obligations: null }
+
+  // The office seat gate BEFORE the commit point: a move the target office cannot seat changes nothing.
+  if (office && user.location_id !== office) {
+    const { locationSeatGate } = await import("@/lib/kernel/seat-usage")
+    const seat = await locationSeatGate(svc, b, office, { subjectUserId: p.userId })
+    if (!seat.allowed) return { ok: false, code: "seat_refused", fromTeamId: from, error: `${seat.message ?? "The team's office has no seat for this person."} Nothing was changed.` }
+  }
+
+  const incomplete = (what: string): TeamMoveResult => ({ ok: false, code: "incomplete", fromTeamId: from, error: `The team change was saved, but ${what}. Save it again to finish — the steps already done are not repeated.` })
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<TeamMoveResult>(
+    {
+      brokerageId: b, action: "team.member.move",
+      actor: p.actorUserId ? { type: "user", userId: p.actorUserId } : { type: "system" },
+      subject: { type: "user", id: p.userId },
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: `${p.via}: team move`.slice(0, 300), riskClass: "LOW_RISK_WRITE", systemSource: "team_move",
+      detail: { via: p.via, from_team_id: from, to_team_id: to, expected_from_team_id: p.expectedFromTeamId ?? null, roster_rows_to_end: staleRoster.map((r) => r.id) },
+    },
+    async (): Promise<TeamMoveResult> => {
+      // 3. THE COMMIT POINT — compare-and-set on the team this move read.
+      if (from !== to) {
+        let q = svc.from("users").update({ team_id: to, updated_at: nowIso }).eq("id", p.userId).eq("brokerage_id", b)
+        q = from ? q.eq("team_id", from) : q.is("team_id", null)
+        const { data: cas, error: casErr } = await q.select("id")
+        if (casErr) return { ok: false, code: "write_refused", fromTeamId: from, error: `The team change was refused (${casErr.message}) — nothing was changed.` }
+        if ((cas ?? []).length !== 1) {
+          const { data: again, error: againErr } = await svc.from("users").select("team_id").eq("id", p.userId).eq("brokerage_id", b).maybeSingle()
+          // Another session made THIS same move: its remaining steps are finished here (each converges). Anything else: refused.
+          if (againErr || ((again as { team_id?: string | null } | null)?.team_id ?? null) !== to) return moved()
+        }
+      }
+      // 4. The agent profile, then the placement (the office move's own path) — or, for a clear, every team placement ends.
+      if (agent && (agent.team_id ?? null) !== to) {
+        const { data: ar, error: arErr } = await svc.from("agents").update({ team_id: to, updated_at: nowIso }).eq("id", agent.id).eq("brokerage_id", b).select("id")
+        if (arErr || (ar ?? []).length !== 1) return incomplete(`the agent profile's team was not updated (${arErr?.message ?? "it matched no row"})`)
+      }
+      let revoked = 0
+      const evidence = { granted_via: p.via, mode: "team_move", from_team_id: from }
+      if (to) {
+        const rec: TenantStructureRecord = { version: 1, complete: false, offices: [], teams: [], memberships: 0, members: [], errors: [], notes: [], at: nowIso }
+        const sp: ProvisionStructureParams = { brokerageId: b, tier: "team_move", ownerUserId: p.actorUserId ?? p.userId, brokerageName: "", actorUserId: p.actorUserId, source: "admin_grant", input: null, evidence }
+        const placed = await placeSeat(svc, sp, { existingUserId: p.userId, userType: user.user_type ?? "agent", teamId: to, reassign: true, leadsTeam: team?.team_lead_id === p.userId }, rec, {})
+        if (placed.status === "failed") return incomplete(`the new team placement was refused (${placed.error})`)
+        revoked = rec.revoked ?? 0
+      } else {
+        const rv = await revokeScopeMemberships(svc, { brokerageId: b, userId: p.userId, actorUserId: p.actorUserId, scopes: ["team"], evidence: { ...evidence, reason: "team_cleared" } })
+        if (!rv.ok) return incomplete(`the old team placement could not be ended (${rv.error})`)
+        revoked = rv.revoked
+      }
+      // 5. The old roster rows END — the split terms stay on them as history.
+      const today = nowIso.slice(0, 10)
+      let rosterEnded = 0
+      for (const r of staleRoster) {
+        const { data: ended, error: endErr } = await svc.from("team_members").update({ is_active: false, effective_to: today }).eq("id", r.id).eq("brokerage_id", b).eq("is_active", true).select("id")
+        if (endErr) return incomplete(`a roster row on the old team could not be ended (${endErr.message})`)
+        rosterEnded += (ended ?? []).length
+      }
+      // 6. The member_of_team edge (non-blocking — the graph is evidence, not authority), then the queued work.
+      try {
+        const { deriveTeamMembershipEdge, endRelationship, neighbors } = await import("@/lib/kernel/relationship-graph")
+        const open = await neighbors(svc, { brokerageId: b, entity: { type: "agent", id: p.userId }, types: ["member_of_team"], direction: "out" })
+        for (const e of open.edges) if (!e.effective_to && e.to_entity_id !== to) await endRelationship(svc, { brokerageId: b, from: { type: "agent", id: p.userId }, to: { type: "team", id: e.to_entity_id }, type: "member_of_team", effectiveTo: today })
+        if (to) await deriveTeamMembershipEdge(svc, { brokerageId: b, teamId: to, agentUserId: p.userId, source: p.via, actorUserId: p.actorUserId })
+      } catch (e) {
+        console.warn("[team-move] member_of_team edge not updated (non-blocking):", (e as Error)?.message)
+      }
+      let obligations: TeamMoveObligations
+      try {
+        const { reactToMembershipChange } = await import("@/lib/kernel/authority-reactions")
+        const { KernelEvent } = await import("@/lib/kernel/events")
+        const o = await reactToMembershipChange(svc, { event: KernelEvent.USER_TEAM_ASSIGNED, brokerageId: b, entityType: "user", entityId: p.userId, metadata: { teamId: to, fromTeamId: from, via: p.via } }, { now })
+        obligations = { recorded: o.recorded, postsReturned: o.queueReturned ?? 0, tasksRerouted: o.tasksRerouted ?? 0, error: o.error ?? null }
+      } catch (e) {
+        obligations = { recorded: false, postsReturned: 0, tasksRerouted: 0, error: String((e as Error)?.message ?? e).slice(0, 300) }
+      }
+      return { ok: true, replay: false, fromTeamId: from, toTeamId: to, revoked, rosterEnded, obligations }
+    },
+    {
+      settle: (r) => r.ok
+        ? { status: "executed", outcome: `moved:revoked=${r.revoked},roster_ended=${r.rosterEnded}` }
+        : r.code === "moved_concurrently" ? { status: "skipped", outcome: "moved_concurrently", error: r.error } : { status: "failed", outcome: r.code, error: r.error },
+      replay: () => ({ ok: false, code: "not_recorded", fromTeamId: from, error: "The team change could not be recorded, so it was not made — try again." }),
+    },
+    { client: svc as never },
+  )
 }

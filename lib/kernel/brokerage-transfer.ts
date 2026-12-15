@@ -64,6 +64,7 @@ import type { UserDomainRole, UserProvisioningParams, ProvisioningResult } from 
 import type { SeatGateVerdict } from "@/lib/kernel/seat-usage"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { isIndependentSubscriberTier } from "@/lib/kernel/brokerage-identity"
+import { PIPELINE_COLUMN_STATUSES, TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 
 // ── Vocabulary (ONE spelling; m765 CHECKs mirror these) ───────────────────────
 
@@ -172,6 +173,97 @@ export const TRANSFER_DATA_FAMILIES: readonly { table: string; what: string }[] 
   { table: "farm_territories", what: "farm territories served" },
   { table: "relationship_edges", what: "the knowledge graph edges" },
 ]
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// CLOSED DEALS STAY WITH THE ORIGIN (wave 159, round QZ, lane QM2 — gate QZ12). Owner: "closed deals and their commission
+// attribution stay with the origin (brokerage-transfer must not move CLOSED transactions; commission_splits attribution
+// preserved); open deals travel only with recorded agreement". The adoption moved EVERY transactions row of the independent
+// workspace, closed ones included, while the commission records keyed to those deals (agent_commissions, commission_splits,
+// commission_distributions — never a transfer family) stayed behind: the origin's books then named deals that now lived in
+// another tenant. A deal whose status is in the pipeline's CLOSED column (PIPELINE_COLUMN_STATUSES.closed — the one "closed deal"
+// set the boards read) now STAYS in the origin, and so does every row of a deal-linked family that names it (or names one of its
+// offers): its checklist, tasks, activity, documents, attribution credits, its offer and that offer's term history and email
+// loop. Everything else moves exactly as before (no retained deal → the same one bulk update per family, unchanged).
+// An OPEN deal moves only under the person's recorded consent on this request (TransferConsentEvidence); the open deals it
+// carried, and that consent, are written on the migration record (record.deals) — the agreement the deals travelled under.
+// BLIND SPOTS (named in the lane report): a retained deal keeps its contact_id / listing_id although that contact and listing
+// move (the deal row is history; the moved rows are the person's book); a family table that names a deal by any column other
+// than transaction_id / offer_id is not retained with it — scripts/wave159-qm2-guard.ts derives both lists from the schema
+// cache and fails when a family gains such a column unlisted here.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The deal statuses an adoption never moves (the boards' CLOSED column). */
+export const TRANSFER_RETAINED_DEAL_STATUSES: readonly string[] = PIPELINE_COLUMN_STATUSES.closed
+/** Families whose rows name a deal by `transaction_id` — a row naming a retained deal stays with it. */
+export const TRANSFER_DEAL_CHILDREN_BY_TRANSACTION = ["transaction_tasks", "offers", "contract_term_versions", "tasks", "activities", "documents", "client_documents", "marketing_attribution_credits"] as const
+/** Families whose rows name an offer by `offer_id` — a row naming a retained deal's offer stays with it. */
+export const TRANSFER_DEAL_CHILDREN_BY_OFFER = ["contract_term_versions", "outside_offer_messages"] as const
+const RETENTION_IN_CHUNK = 200
+
+type DealRetentionPlan = { ok: true; closed: string[]; open: string[]; retained: Record<string, Set<string>> } | { ok: false; error: string }
+
+/** READ ONLY: which of the source's rows stay with its closed deals. Every read pinned to the source, paged to the end, refused
+ *  in words (a refused read is never "nothing to keep" — that would move a closed deal's children away from it). */
+async function planDealRetention(svc: any, sourceId: string): Promise<DealRetentionPlan> {
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const deals = await readRosterPages<{ id: string; status: string | null; offer_id: string | null }>((f, t) =>
+    svc.from("transactions").select("id, status, offer_id").eq("brokerage_id", sourceId).order("id", { ascending: true }).range(f, t))
+  if (!deals.ok) return { ok: false, error: `the workspace's deals could not be read (${deals.error})` }
+  const closed = deals.rows.filter((d) => TRANSFER_RETAINED_DEAL_STATUSES.includes(String(d.status ?? "")))
+  const open = deals.rows.filter((d) => (TRANSACTION_STATUSES_OPEN as readonly string[]).includes(String(d.status ?? ""))).map((d) => d.id)
+  const retained: Record<string, Set<string>> = {}
+  if (!closed.length) return { ok: true, closed: [], open, retained }
+  const idsWhere = async (table: string, column: string, values: string[]): Promise<string[] | { error: string }> => {
+    const out: string[] = []
+    for (let i = 0; i < values.length; i += RETENTION_IN_CHUNK) {
+      const chunk = values.slice(i, i + RETENTION_IN_CHUNK)
+      const r = await readRosterPages<{ id: string }>((f, t) => svc.from(table).select("id").eq("brokerage_id", sourceId).in(column, chunk).order("id", { ascending: true }).range(f, t))
+      if (!r.ok) return { error: `${table} (by ${column.replace(/_/g, " ")}) could not be read (${r.error})` }
+      out.push(...r.rows.map((x) => x.id))
+    }
+    return out
+  }
+  const add = (table: string, ids: string[]) => { const set = retained[table] ?? new Set<string>(); for (const x of ids) set.add(x); retained[table] = set }
+  const dealIds = closed.map((d) => d.id)
+  add("transactions", dealIds)
+  for (const table of TRANSFER_DEAL_CHILDREN_BY_TRANSACTION) {
+    const r = await idsWhere(table, "transaction_id", dealIds)
+    if (!Array.isArray(r)) return { ok: false, error: r.error }
+    add(table, r)
+  }
+  // A closed deal's OWN offer (transactions.offer_id) stays too — only one that is the source's own row.
+  const ownOffers = await idsWhere("offers", "id", [...new Set(closed.map((d) => d.offer_id).filter((x): x is string => !!x))])
+  if (!Array.isArray(ownOffers)) return { ok: false, error: ownOffers.error }
+  add("offers", ownOffers)
+  const offerIds = [...(retained.offers ?? new Set<string>())]
+  for (const table of TRANSFER_DEAL_CHILDREN_BY_OFFER) {
+    const r = await idsWhere(table, "offer_id", offerIds)
+    if (!Array.isArray(r)) return { ok: false, error: r.error }
+    add(table, r)
+  }
+  return { ok: true, closed: dealIds, open, retained }
+}
+
+/** One family moved EXCEPT the retained rows: the source's ids read (paged), the rest moved in pinned chunks (counted), and the
+ *  post-condition re-read — only retained rows may remain. Used only when the family has something to retain. */
+async function moveFamilyKeeping(svc: any, table: string, sourceId: string, targetId: string, keep: Set<string>): Promise<{ ok: true; moved: number } | { ok: false; error: string }> {
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const readSource = () => readRosterPages<{ id: string }>((f, t) => svc.from(table).select("id").eq("brokerage_id", sourceId).order("id", { ascending: true }).range(f, t))
+  const all = await readSource()
+  if (!all.ok) return { ok: false, error: `${table}: ${all.error}` }
+  const go = all.rows.map((r) => r.id).filter((id) => !keep.has(id))
+  let moved = 0
+  for (let i = 0; i < go.length; i += RETENTION_IN_CHUNK) {
+    const { data, error } = await svc.from(table).update({ brokerage_id: targetId }).eq("brokerage_id", sourceId).in("id", go.slice(i, i + RETENTION_IN_CHUNK)).select("id")
+    if (error) return { ok: false, error: `${table}: ${error.message}` }
+    moved += (data ?? []).length
+  }
+  const left = await readSource()
+  if (!left.ok) return { ok: false, error: `${table} post-condition read: ${left.error}` }
+  const stray = left.rows.filter((r) => !keep.has(r.id)).length
+  if (stray) return { ok: false, error: `${table}: ${stray} row(s) remain in the source after the move` }
+  return { ok: true, moved }
+}
 
 // ── FK-CHILD TRANSFER CLASSIFICATION (wave 145, lane 145A — owner ruling 24, 2026-10-27) ─────────────────────────────────
 // Owner, verbatim essentials: "do NOT move all 286 … Classify each FK child relationship (ownership follows parent · shared
@@ -458,6 +550,16 @@ export interface TransferMigrationRecord {
     restrictions_copied?: Record<string, number> }
   /** wave 150 (lane 150Z): the C34 office/team placement of the re-seated members (provisionTenantStructure, source 'transfer'). */
   placement?: { complete: boolean; placed: number; errors: string[]; at: string }
+  /** wave 159 round QZ (lane QM2, QZ12): the closed deals (and their linked rows) KEPT in the origin, and the open deals that moved
+   *  with the consent they travelled under. Optional: records written before it carry none. */
+  deals?: {
+    retained_closed: number
+    retained_children: Record<string, number>
+    moved_open: number
+    open_deal_ids: string[]
+    agreement: { request_id: string; consent_by: string | null; consent_at: string | null; consent_channel: string | null; approved_by: string | null } | null
+    at: string
+  }
 }
 
 export interface TransferConsentEvidence {
@@ -1079,7 +1181,28 @@ export async function runBrokerageTransferMigration(svc: any, input: RunTransfer
     // ── data: every family, pinned to the source, re-homed to the ROW's target; post-condition per family ──
     const okD = await step("data", async () => {
       const errors: string[] = []
+      // QZ12 (wave 159 round QZ, lane QM2): the closed deals and their linked rows STAY; an open deal moves only under the recorded
+      // consent — both written on the record before anything moves (a retry re-plans from what is still in the source).
+      const plan = await planDealRetention(svc, sourceId)
+      if (!plan.ok) return { error: plan.error }
+      if (plan.open.length && req.consent?.decision !== "consent") return { error: `${plan.open.length} open deal(s) would move without the person's recorded agreement — nothing moved` }
+      const prevOpen = record.deals?.open_deal_ids ?? []
+      const openIds = [...new Set([...prevOpen, ...plan.open])]
+      record.deals = {
+        retained_closed: plan.closed.length,
+        retained_children: Object.fromEntries(Object.entries(plan.retained).filter(([t]) => t !== "transactions").map(([t, set]) => [t, set.size])),
+        moved_open: Math.max(record.deals?.moved_open ?? 0, openIds.length), open_deal_ids: openIds.slice(0, 50),
+        agreement: openIds.length ? { request_id: req.id, consent_by: req.consent?.user_id ?? null, consent_at: req.consent?.at ?? null, consent_channel: req.consent?.channel ?? null, approved_by: approvingAdminUserId ?? null } : null,
+        at: nowIso(deps),
+      }
       for (const fam of TRANSFER_DATA_FAMILIES) {
+        const keep = plan.retained[fam.table]
+        if (keep && keep.size) {
+          const r = await moveFamilyKeeping(svc, fam.table, sourceId, targetId, keep)
+          if (!r.ok) { errors.push(r.error); continue }
+          record.counts[fam.table] = (record.counts[fam.table] ?? 0) + r.moved
+          continue
+        }
         const { data: moved, error } = await svc.from(fam.table).update({ brokerage_id: targetId }).eq("brokerage_id", sourceId).select("id")
         if (error) { errors.push(`${fam.table}: ${error.message}`); continue }
         record.counts[fam.table] = (record.counts[fam.table] ?? 0) + (moved ?? []).length

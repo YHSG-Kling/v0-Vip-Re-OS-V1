@@ -291,8 +291,23 @@ export interface UpdateAgentProfileInput {
    * agents.team_id (kept in agreement for its raw readers: the public team
    * site, career-tier) — and on a CLEAR reports honestly when an active roster
    * row still binds the agent to a team, pointing at Team → Members.
+   *
+   * WAVE 159 round QZ (lane QM2 — owner: "a team move ends the old team
+   * membership exactly as the office move does"): the move now goes through THE
+   * ONE team-move writer, lib/kernel/tenant-creation.ts moveSeatToTeam — both
+   * columns, the placement (the old team's membership revoked), and the agent's
+   * roster row on the OLD team ENDED (is_active false, effective_to today — the
+   * soft end removeTeamMember already makes; its split terms stay on the row as
+   * history). Still no roster row is INVENTED on the new team: new split terms
+   * are an agreement, recorded at Team → Members.
    */
   teamId?: string | null
+  /**
+   * The team the editor's screen showed when the form opened. When given, a
+   * different team on record means someone else moved the agent meanwhile:
+   * the change is refused (nothing written) instead of overwriting theirs.
+   */
+  expectedTeamId?: string | null
   /**
    * Specializations — the expertise tags lead routing (lib/lead-assignment),
    * mentor matching and the client portal read. `undefined` leaves them alone;
@@ -378,7 +393,8 @@ export async function updateAgentProfileAction(
   if (input.licenseNumber !== undefined) patch.license_number = input.licenseNumber?.trim() || null
   if (input.licenseState !== undefined) patch.license_state = input.licenseState?.trim()?.toUpperCase() || null
   if (input.licenseExpiry !== undefined) patch.license_expiry = input.licenseExpiry || null
-  if (input.teamId !== undefined) patch.team_id = input.teamId || null
+  // TOMBSTONE (wave 159 round QZ, lane QM2): `patch.team_id = input.teamId || null` stood here — agents.team_id is now written by
+  // moveSeatToTeam below with the rest of the move (lib/kernel/tenant-creation.ts), never on its own.
 
   // Specializations — sanitized to what the varchar column and its readers can
   // hold: comma is the SEPARATOR (the portal reader splits on it), so it is
@@ -431,74 +447,30 @@ export async function updateAgentProfileAction(
     }
   }
 
+  // ── TEAM ASSIGNMENT — THE ONE TEAM MOVE (wave 159 round QZ, lane QM2) ──
+  // Before any other write, so a refused move leaves the whole form unsaved. users.team_id (compare-and-set), agents.team_id,
+  // the placement, the old roster row ended, the member_of_team edge and the queued work — or a refusal in words.
+  let note: string | undefined
+  if (input.teamId !== undefined) {
+    const { moveSeatToTeam } = await import("@/lib/kernel/tenant-creation")
+    const moved = await moveSeatToTeam(svc, {
+      brokerageId: auth.brokerageId, userId: input.targetUserId, toTeamId: input.teamId || null, actorUserId: auth.userId,
+      expectedFromTeamId: input.expectedTeamId, via: "agent_profile",
+    })
+    if (!moved.ok) return { ok: false, error: moved.error }
+    if (!moved.replay && moved.rosterEnded > 0) {
+      note = `The agent's roster membership on the old team was ended today; its commission split terms are kept as history.${input.teamId ? " Record the new team's split terms under Team → Members." : ""}`
+    }
+    revalidatePath("/dashboard/team")
+    revalidatePath("/dashboard", "layout")
+  }
+
   const { error } = await svc.from("agents").update(patch).eq("id", (agent as { id: string }).id)
   if (error) return { ok: false, error: error.message }
 
-  // ── TEAM ASSIGNMENT, second half ───────────────────────────────────────────
-  // users.team_id is the precedence rule's "what an admin last set deliberately"
-  // slot (public.resolve_team_id: lead-link > users.team_id > active
-  // team_members row > agents.team_id) — writing agents.team_id alone would be
-  // OUTRANKED by a stale roster row, so both plain assignment columns are set
-  // and the resolver then answers with this admin's act. The roster
-  // (team_members) is deliberately untouched: it carries commission split
-  // terms and has its own sanctioned door (app/actions/admin/team-members.ts).
-  let note: string | undefined
-  if (input.teamId !== undefined) {
-    const { data: userRows, error: userTeamErr } = await svc
-      .from("users")
-      .update({ team_id: input.teamId || null })
-      .eq("id", input.targetUserId)
-      .eq("brokerage_id", auth.brokerageId)
-      .select("id")
-    if (userTeamErr) {
-      return { ok: false, error: `The agent record was updated but the team assignment was refused: ${userTeamErr.message}` }
-    }
-    // A zero-row update resolves with error null — "nothing was assigned" must
-    // not render as "assigned".
-    if (!userRows || userRows.length === 0) {
-      return { ok: false, error: "The database accepted the request but assigned no team — the user record did not match." }
-    }
-
-    // RELATIONSHIP GRAPH (wave 105, lane 105D): an assignment plants member_of_team (agent user → team);
-    // a CLEAR closes the open edge (valid_to = today) — the roster row, if any, stays its own fact.
-    try {
-      const { deriveTeamMembershipEdge, endRelationship, neighbors } = await import("@/lib/kernel/relationship-graph")
-      if (input.teamId) {
-        const edge = await deriveTeamMembershipEdge(svc, { brokerageId: auth.brokerageId, teamId: input.teamId, agentUserId: input.targetUserId, source: "agent_profile" })
-        if (edge.errors.length > 0 && !edge.degraded) console.error(`[agent-profile] member_of_team edge not derived: ${edge.errors.join("; ")}`)
-      } else {
-        const open = await neighbors(svc, { brokerageId: auth.brokerageId, entity: { type: "agent", id: input.targetUserId }, types: ["member_of_team"], direction: "out" })
-        const today = new Date().toISOString().slice(0, 10)
-        for (const e of open.edges) await endRelationship(svc, { brokerageId: auth.brokerageId, from: { type: "agent", id: input.targetUserId }, to: { type: "team", id: e.to_entity_id }, type: "member_of_team", effectiveTo: today })
-      }
-    } catch (e) {
-      console.error("[agent-profile] relationship edge derivation failed (non-blocking)", e)
-    }
-
-    if (!input.teamId) {
-      // CLEARING the explicit assignment cannot end a roster membership — the
-      // precedence rule will fall through to any active team_members row, and
-      // tearing that up here would silently void a commission agreement. Say
-      // so instead of pretending the agent is off the team.
-      const today = new Date().toISOString().slice(0, 10)
-      const { data: memberRows, error: memberErr } = await svc
-        .from("team_members")
-        .select("team_id, effective_to")
-        .eq("agent_id", (agent as { id: string }).id)
-        .eq("is_active", true)
-      if (memberErr) {
-        note = `Team assignment cleared, but the team roster could not be checked (${memberErr.message}) — if this agent has an active roster membership at Team → Members, it still binds them to that team.`
-      } else {
-        const current = ((memberRows ?? []) as Array<{ team_id: string; effective_to: string | null }>).filter(
-          (m) => !m.effective_to || m.effective_to >= today,
-        )
-        if (current.length > 0) {
-          note =
-            "Team assignment cleared, but this agent still has an active team-roster membership (with commission split terms). Remove it under Team → Members to fully detach them — it cannot be torn up from this form."
-        }
-      }
-    }
-  }
+  // TOMBSTONE (wave 159 round QZ, lane QM2): the TEAM ASSIGNMENT "second half" stood here — the users.team_id write, the
+  // member_of_team edge and, on a clear, the note that an active roster row still bound the agent. All three moved into
+  // lib/kernel/tenant-creation.ts moveSeatToTeam (called above, before the agent row is patched), which ENDS that roster row.
 
   // RULE-1 SYNC (single source of truth for commission structure). The commission
   // ENGINES resolve an agent's split from agent_commission_profiles.split_percent

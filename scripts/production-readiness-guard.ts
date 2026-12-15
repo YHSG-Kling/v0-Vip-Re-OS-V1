@@ -433,6 +433,12 @@ const MIGRATION_RUNTIME_EXCEPTIONS: Record<string, string> = {
   // These entries retire themselves: once a reader names the column, M3 flags the entry as stale and it must be deleted.
   "platform_suppression_list.origin_brokerage_id": "wave 159 lane 159B — m1347 OWNER SQL PACKET, NOT APPLIED: the opt-out's immutable origin tenant, stamped by trigger; no code may name it before the owner applies it and the caches are regenerated",
   "platform_suppression_list.origin_recorded_at": "wave 159 lane 159B — m1347 OWNER SQL PACKET, NOT APPLIED: when the origin was stamped, by trigger; no code may name it before the owner applies it and the caches are regenerated",
+  // Wave 159 round QZ, lane QM2. m1510 is an OWNER SQL PACKET and is NOT APPLIED. This table is the packet's ROLLBACK EVIDENCE:
+  // the roster rows it ended, each with its previous effective_to. Row security is on, it has no policy, and anon and
+  // authenticated hold no privilege; the owner reads it by SQL and drops it once satisfied (the packet's RETIRING section). The
+  // packet rules forbid code naming a table a packet creates, so it has no runtime reader by design. When the owner's DROP lands
+  // as a migration the table leaves the window, M3 flags this entry as stale, and it must be deleted.
+  "team_members_ended_by_m1510": "wave 159 round QZ lane QM2 — m1510 OWNER SQL PACKET, NOT APPLIED: the packet's service-only rollback evidence (the roster rows it ended, with their previous end date); the owner reads it by SQL and drops it; no code may name it",
 }
 const tableUse = new Map(windowTables.map((t) => [t, tableUsers(t)]))
 const unusedTables = windowTables.filter((t) => tableUse.get(t)!.length === 0 && !MIGRATION_RUNTIME_EXCEPTIONS[t])
