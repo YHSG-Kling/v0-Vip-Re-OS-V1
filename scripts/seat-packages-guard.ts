@@ -57,6 +57,19 @@ function control(name: string, defectSeen: boolean) {
 const root = process.cwd()
 const raw = (p: string) => (existsSync(join(root, p)) ? readFileSync(join(root, p), "utf8") : "")
 const code = (p: string) => stripComments(raw(p))
+/** Where the seat purchase calls Stripe (-1 when it does not) — `stripeSubId` or the sealed preview's `f.stripeSubId`. */
+const stripeSeatCallAt = (acts: string): number => { const m = /stripeSetSeatPackages\((?:f\.)?stripeSubId\b/.exec(acts); return m ? m.index : -1 }
+/** RULE (not a count of spellings): every Stripe update in stripeSetSeatPackages carries the create_prorations behavior (since wave
+ *  159 QZ through ONE `proration` object, which may add a pinned proration_date), and the price swap prorates too. */
+function seatOpsProrate(ops: string): boolean {
+  const start = ops.indexOf("export async function stripeSetSeatPackages")
+  const end = ops.indexOf("\nexport ", start + 10)
+  const body = start >= 0 ? ops.slice(start, end > start ? end : undefined) : ""
+  const updates = body.match(/subscriptions\.update\([^\n]*\)/g) ?? []
+  const viaObject = /const proration = \{ proration_behavior: "create_prorations"/.test(body)
+  return updates.length === 3 && updates.every((u) => /\.\.\.proration\b|proration_behavior: "create_prorations"/.test(u)) && (viaObject || updates.every((u) => /create_prorations/.test(u)))
+    && /stripeSwapPrice[\s\S]{0,1200}proration_behavior: "create_prorations"/.test(ops)
+}
 
 const CATALOG = "lib/billing/plan-catalog.ts"
 const MATRIX = "lib/kernel/tier-role-matrix.ts"
@@ -332,11 +345,19 @@ console.log("\n[5 · WIRING — webhook, cron, the door actions, billing.ts, sta
   check("the seat door actions exist, tenant from the SESSION under the COMMERCE roster, and Stripe is written BEFORE the row (stripeSetSeatPackages precedes the subscriptions update)",
     /export async function getSeatDoorAction/.test(acts) && /export async function buySeatPackagesAction/.test(acts) && /export async function changePlanTierAction/.test(acts)
     && /TENANT_COMMERCE_ADMIN_USER_TYPES\.has/.test(acts) && !/brokerageId: string\) \{[\s\S]{0,200}buySeatPackages/.test(acts)
-    && acts.indexOf("stripeSetSeatPackages(stripeSubId") < acts.indexOf("seat_packages: qty") && /stripeSwapPrice\(stripeSubId, priceId\)/.test(acts))
+    // Wave 159 QZ (lane QC1): the purchase now reads its facts from one sealed preview (f.stripeSubId); the rule is unchanged —
+    // the Stripe call must EXIST and precede the row write (an absent call used to read as -1 < n, i.e. vacuously "before").
+    && stripeSeatCallAt(acts) >= 0 && stripeSeatCallAt(acts) < acts.indexOf("seat_packages: qty") && /stripeSwapPrice\(stripeSubId, priceId\)/.test(acts))
   check("a downgrade is allowed only when producers fit; a Stripe-linked tenant is refused a tier with no published price; a decrease under seated producers is refused",
-    /direction === "downgrade"[\s\S]{0,400}usage\.seatCount > limit/.test(acts) && /if \(!priceId\) return \{ ok: false/.test(acts) && /usage\.seatCount > newLimit/.test(acts))
+    /direction === "downgrade"[\s\S]{0,400}usage\.seatCount > limit/.test(acts) && /if \(!priceId\) return \{ ok: false/.test(acts) && /usage\.seatCount > (?:newLimit|limitAfter)\b/.test(acts))
   const ops = code(OPS)
-  check("stripeSetSeatPackages: a licensed item on the seat price, quantity, create_prorations; 0 removes; fails closed on a missing price", /export async function stripeSetSeatPackages/.test(ops) && (ops.match(/proration_behavior: "create_prorations"/g) ?? []).length >= 4 && /deleted: true/.test(ops) && /no Stripe seat-package price linked/.test(ops))
+  check("stripeSetSeatPackages: a licensed item on the seat price, quantity, create_prorations; 0 removes; fails closed on a missing price", /export async function stripeSetSeatPackages/.test(ops) && seatOpsProrate(ops) && /deleted: true/.test(ops) && /no Stripe seat-package price linked/.test(ops))
+  {
+    const swap = `export async function stripeSwapPrice(){ await stripe.subscriptions.update(s, { items: [], proration_behavior: "create_prorations" }) }\n`
+    const good = swap + `export async function stripeSetSeatPackages(){\n  const proration = { proration_behavior: "create_prorations" as const }\n  await stripe.subscriptions.update(s, { items: [a], ...proration })\n  await stripe.subscriptions.update(s, { items: [b], ...proration })\n  await stripe.subscriptions.update(s, { items: [c], ...proration })\n}\nexport const x = 1`
+    const bad = good.replace("{ items: [b], ...proration }", "{ items: [b] }")
+    check("POSITIVE CONTROL — the proration rule passes a seat op that prorates every update and catches one update that does not", seatOpsProrate(good) && !seatOpsProrate(bad) && stripeSeatCallAt("x stripeSetSeatPackages(f.stripeSubId, p) y") === 2 && stripeSeatCallAt("nothing") === -1)
+  }
   check("the superadmin sync action lists Stripe prices through the ops survivor and maps through catalogFromStripePrices; unmatched + tiersWithoutPlanPrice returned",
     /export async function syncCatalogFromStripeAction/.test(code(CATALOG_ACTIONS)) && /stripeListActivePrices\(\)/.test(code(CATALOG_ACTIONS)) && /catalogFromStripePrices\(listed\.prices\.map\(priceFactsOf\)\)/.test(code(CATALOG_ACTIONS)) && /tiersWithoutPlanPrice/.test(code(CATALOG_ACTIONS)))
   // No NEW importer of the platform Stripe client: the seat modules never touch it.

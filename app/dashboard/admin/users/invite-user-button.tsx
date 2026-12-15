@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/select"
 import { Plus, CheckCircle2 } from "lucide-react"
 import {
-  seatableUserTypes, inviteProductionQuestion, TIER_SEAT_LIMITS, TIER_ORDER, TIER_LABELS, isCanonicalTier,
+  seatableUserTypes, inviteProductionQuestion, TIER_SEAT_LIMITS, TIER_ORDER, TIER_LABELS, isCanonicalTier, USER_TYPE_LABELS,
 } from "@/lib/kernel/tier-role-matrix"
 
 interface InviteUserButtonProps {
@@ -46,20 +46,10 @@ interface InviteUserButtonProps {
   storableUserTypes?: readonly string[] | null
 }
 
-const ROLE_LABELS: Record<string, string> = {
-  agent: "Agent",
-  broker: "Broker",
-  broker_admin: "Broker Admin",
-  broker_owner: "Broker Owner",
-  admin: "Admin",
-  tc: "Transaction Coordinator",
-  isa: "ISA",
-  team_lead: "Team Lead",
-  compliance_officer: "Compliance Officer",
-  vendor: "Vendor",
-  // (No lender label — lenders are vendors: invite them through the vendor
-  // flow with a lender category. Owner model, round 16.)
-}
+// TOMBSTONE (wave 159 round QZ, lane QC1): the local ROLE_LABELS map moved, unchanged, to the ONE label map
+// lib/kernel/tier-role-matrix.ts USER_TYPE_LABELS (the Business administration hub reads the same words). Still no lender
+// label — lenders are vendors: invite them through the vendor flow with a lender category (owner model, round 16).
+const ROLE_LABELS = USER_TYPE_LABELS
 
 // EVERY tier seats EVERY user type — the tier's only say is HOW MANY producer
 // seats. Staff (admin assistants, TC, ISA, compliance) and vendors never use one.

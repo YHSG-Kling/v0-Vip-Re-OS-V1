@@ -149,7 +149,9 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
     const seatTargetBrokerageId =
       updates.brokerage_id ?? before?.brokerage_id ?? caller?.brokerage_id ?? null
     const roleAfter = (newRole ?? before?.user_type ?? "") as string
-    const reactivating = updates.status === "active" && before?.status === "suspended"
+    // An INACTIVE member holds no seat either (wave 159 QZ, lane QC1 — lib/kernel/seat-usage.ts holdsWorkingSeatStatus), so
+    // bringing one back is the same seat add as un-suspending.
+    const reactivating = updates.status === "active" && (before?.status === "suspended" || before?.status === "inactive")
     const changingIntoSeat = !!newRole && newRole !== before?.user_type
     if (seatTargetBrokerageId && (reactivating || changingIntoSeat)) {
       const verdict = await seatGate(service, seatTargetBrokerageId, roleAfter, {
@@ -234,4 +236,74 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
   }
 
   return { success: true }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// REMOVE A MEMBER'S ACCESS (wave 159 round QZ, lane QC1 — the "revoke" step of add → invite → accept → assign → buy seat →
+// revoke). Deactivating used to be a status flip only: the person's office / team placements stayed active (every scoped reader —
+// lib/kernel/resolve-user-office.ts, the responsibility board — still counted them), a pending invitation stayed open (a later
+// sign-in would accept it), and nothing recorded why. ONE door now does all three, gate first:
+//   · the caller is the tenant's admin / broker / broker owner (the same gate as updateUser above), the target is in the SAME
+//     tenant (session tenant, never a body field), and nobody removes their own access;
+//   · users.status → suspended (frees the revenue seat — the ONE count excludes suspended), COUNTED;
+//   · every active scope membership revoked (lib/kernel/tenant-creation.ts revokeScopeMemberships — stamped, never deleted;
+//     the responsibilities they carry end with them);
+//   · any PENDING invitation for the person's email in this tenant revoked, COUNTED;
+//   · ledgered (withActionLedger — the reason is recorded). Their book (contacts, deals) is reassigned by the agent-deactivation
+//     desk (lib/agents/agent-deactivation.ts) — never moved here.
+// Restoring access is updateUser({ status: "active" }) — which runs the seat gate (a restore is a seat add).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export async function revokeMemberAccess(params: { userId: string; reason?: string | null }): Promise<{ success: boolean; error?: string; membershipsRevoked?: number; invitationsRevoked?: number }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { success: false, error: "Unauthenticated" }
+  const service = createServiceClient()
+  const { data: caller, error: callerErr } = await service.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+  if (callerErr) return { success: false, error: `Your account could not be read (${callerErr.message}) — nothing was changed.` }
+  const callerRole = (caller as { user_type?: string | null } | null)?.user_type ?? ""
+  const brokerageId = (caller as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!["admin", "broker", "broker_owner"].includes(callerRole)) return { success: false, error: "Forbidden: admin or broker only" }
+  if (!brokerageId) return { success: false, error: "Forbidden: no brokerage scope" }
+  const userId = String(params?.userId ?? "").trim()
+  if (!userId) return { success: false, error: "Choose a member." }
+  if (userId === user.id) return { success: false, error: "You cannot remove your own access." }
+  const { data: target, error: tErr } = await service.from("users").select("id, email, status, brokerage_id").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (tErr) return { success: false, error: `That member could not be read (${tErr.message}) — nothing was changed.` }
+  if (!target) return { success: false, error: "Forbidden: user belongs to a different brokerage" }
+  const email = String((target as { email?: string | null }).email ?? "").trim().toLowerCase()
+  const reason = String(params?.reason ?? "").trim().slice(0, 280) || null
+
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const r = await withActionLedger<{ success: boolean; error?: string; membershipsRevoked?: number; invitationsRevoked?: number }>(
+    { brokerageId, action: "tenant.member.access_revoke", actor: { type: "user", userId: user.id }, subject: { type: "user", id: userId },
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: reason ?? "access removed from Business administration", riskClass: "OPERATIONAL", systemSource: "settings_business_admin",
+      detail: { member_user_id: userId, status_before: (target as { status?: string | null }).status ?? null, reason } },
+    async () => {
+      const nowIso = new Date().toISOString()
+      const { data: up, error: upErr } = await service.from("users").update({ status: "suspended", updated_at: nowIso }).eq("id", userId).eq("brokerage_id", brokerageId).select("id")
+      if (upErr) return { success: false, error: `Access was not removed (${upErr.message}).` }
+      if ((up ?? []).length !== 1) return { success: false, error: "Access was not removed (the update matched no row)." }
+      const { revokeScopeMemberships } = await import("@/lib/kernel/tenant-creation")
+      const rev = await revokeScopeMemberships(service, { brokerageId, userId, actorUserId: user.id, scopes: ["tenant", "location", "team"], evidence: { via: "revokeMemberAccess", reason } })
+      if (!rev.ok) return { success: false, error: `The member was suspended, but their office and team placements were not all ended (${rev.error}). Try again — it is safe to repeat.` }
+      let invitationsRevoked = 0
+      if (email) {
+        const { data: inv, error: invErr } = await service.from("user_invitations").update({ status: "revoked", updated_at: nowIso }).eq("brokerage_id", brokerageId).eq("email", email).eq("status", "pending").select("id")
+        if (invErr) return { success: false, error: `The member was suspended and their placements ended, but their pending invitation was not revoked (${invErr.message}).` }
+        invitationsRevoked = (inv ?? []).length
+      }
+      return { success: true, membershipsRevoked: rev.revoked, invitationsRevoked }
+    },
+    {
+      settle: (x) => x.success ? { status: "executed", outcome: "member_access_revoked", costUsd: null } : { status: "failed", outcome: "member_access_revoke_refused", error: x.error ?? null },
+      replay: (claim) => ({ success: false, error: claim.kind === "refused" ? `the removal could not be recorded on the action ledger (${claim.error}) — nothing was changed` : "this removal is already recorded" }),
+    },
+    { client: service },
+  )
+  if (r.success) {
+    const { revalidatePath } = await import("next/cache")
+    revalidatePath("/settings/users")
+  }
+  return r
 }

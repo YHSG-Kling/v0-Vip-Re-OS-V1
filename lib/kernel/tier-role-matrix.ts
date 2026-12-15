@@ -373,6 +373,34 @@ export const TIER_LABELS: Record<CanonicalTier, string> = {
   multi_location: "Multi-Location",
 }
 
+/**
+ * Human labels for the STORABLE user types (wave 159 round QZ, lane QC1) — the words a person reads instead of a
+ * `user_type` key. ONE map: the tenant invite dialog (app/dashboard/admin/users/invite-user-button.tsx) and the Business
+ * administration hub (app/settings/users) read it, so a role is never spelled two ways on one screen (CLAUDE.md §6). A
+ * value missing here is shown by `userTypeLabel` with its underscores turned into spaces — never as a raw key.
+ */
+export const USER_TYPE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  agent: "Agent",
+  broker: "Broker",
+  broker_admin: "Broker Admin",
+  broker_owner: "Broker Owner",
+  admin: "Admin",
+  tc: "Transaction Coordinator",
+  isa: "ISA",
+  team_lead: "Team Lead",
+  compliance_officer: "Compliance Officer",
+  vendor: "Vendor",
+  contact: "Contact",
+  support: "Support",
+  system: "System",
+})
+
+export function userTypeLabel(userType: string | null | undefined): string {
+  const t = String(userType ?? "").trim()
+  if (!t) return "No role"
+  return USER_TYPE_LABELS[t] ?? t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())
+}
+
 export function isCanonicalTier(tier: string | null | undefined): tier is CanonicalTier {
   return !!tier && tier in TIER_INVITABLE_ROLES
 }

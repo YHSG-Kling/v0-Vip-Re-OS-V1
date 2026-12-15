@@ -42,7 +42,7 @@ interface TracedPath {
 // ── §A the traced paths (persona = existing user types / scope rules only) ─────────────────────────────────────────
 const PATHS: TracedPath[] = [
   { family: "Onboarding · seats", persona: "broker_owner (TENANT_COMMERCE_ADMIN_USER_TYPES)", capability: "buy seat packages",
-    control: { file: "app/dashboard/admin/billing/seat-door-card.tsx", token: "buySeatPackagesAction(p.packages)" },
+    control: { file: "app/dashboard/admin/billing/seat-door-card.tsx", token: "buySeatPackagesAction(target, { digest: preview.digest, prorationAt: preview.prorationAt })" },
     decision: { file: "app/actions/billing.ts", token: "const auth = await requireTenantCommerceAdmin()" },
     writer: { file: "app/actions/billing.ts", token: ".update({ seat_packages: qty, extra_seats: newExtra", table: "brokerage_subscriptions" },
     reader: { file: "app/actions/billing.ts", token: "export async function getSeatDoorAction(): Promise<SeatDoor>" },

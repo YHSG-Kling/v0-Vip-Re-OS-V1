@@ -631,16 +631,16 @@ export async function cancelSubscription(subscriptionId: string) {
 
 import { TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { createServiceClient } from "@/lib/supabase/service"
-import { seatGate, resolveSeatUsage, resolveCatalogSeatLimits, resolveTenantSeatTerms, setLicensedProducerExemption } from "@/lib/kernel/seat-usage"
+import { seatGate, resolveSeatUsage, resolveCatalogSeatLimits, resolveTenantSeatTerms, setLicensedProducerExemption, resolveSeatLedger, previewSeatPackageChange, type SeatLedger, type SeatPackageChangePreview } from "@/lib/kernel/seat-usage"
 import { isCanonicalTier, TIER_ORDER, TIER_LABELS, LICENSED_SEAT_ROLES, effectiveSeatLimit, parseSeatOverride, type SeatDecision, type SeatPath } from "@/lib/kernel/tier-role-matrix"
 import { seatPackageSellable } from "@/lib/billing/plan-catalog"
-import { stripeSwapPrice, stripeSetSeatPackages } from "@/lib/billing/stripe-subscription-ops"
+import { stripeSwapPrice, stripeSetSeatPackages, stripeKeyMode } from "@/lib/billing/stripe-subscription-ops"
 import { syncBrokeragePlanTier } from "@/lib/billing/sync-plan-tier"
 
 /** The commerce door. `act` defaults to the STRICTER "change_payment" (OC-2: a books seat of a multi-office tenant must hold the
  *  tenant scope), so a door that names no act is judged as a payment change, never as a read; only the seat door's read names "read". */
 async function requireTenantCommerceAdmin(act: "read" | "change_payment" = "change_payment"): Promise<
-  | { ok: true; userId: string; email: string | null; brokerageId: string }
+  | { ok: true; userId: string; email: string | null; brokerageId: string; userType: string | null }
   | { ok: false; error: string }
 > {
   const supabase = await createClient()
@@ -658,7 +658,7 @@ async function requireTenantCommerceAdmin(act: "read" | "change_payment" = "chan
     const reach = await tenantBillingReach({ userId: user.id, brokerageId: u.brokerage_id as string, userType: (u as any).user_type }, act)
     if (!reach.ok) return { ok: false, error: reach.error }
   }
-  return { ok: true, userId: user.id, email: (u as any).email ?? user.email ?? null, brokerageId: u.brokerage_id as string }
+  return { ok: true, userId: user.id, email: (u as any).email ?? user.email ?? null, brokerageId: u.brokerage_id as string, userType: (u as any).user_type ?? null }
 }
 
 async function auditSeatDoor(svc: any, actor: { userId: string; email: string | null }, action: string, brokerageId: string, details: Record<string, unknown>): Promise<void> {
@@ -763,64 +763,383 @@ export async function setLicensedProducerAction(userId: string, producing: boole
   return { ok: true, producing, seatCount: usage.ok ? usage.seatCount : null }
 }
 
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// BUY SEATS — PREVIEW FIRST, SANDBOX OR CAPPED, WITH A RECEIPT (wave 159 round QZ, lane QC1 — gates QZ07 / QZ35; DIRECTIVE §3/§13:
+// "show seat availability, purchase, proration and payer before any charge"; "no paid activation without a cap").
+//
+// The door that sets the seat-package quantity was one click from Stripe: no preview, no cap, no difference between a test key
+// and a live one, and the only evidence an audit row. Now:
+//   · previewSeatPurchaseAction shows what the change costs — the proration Stripe will put on the next invoice (credit for the
+//     unused time on the old quantity, charge for the remaining time on the new one — lib/kernel/seat-usage.ts
+//     previewSeatPackageChange), the renewal, the seats it buys, who pays (the brokerage's subscription — the sponsor of record)
+//     and the mode — and seals it with a DIGEST over every fact it read;
+//   · buySeatPackagesAction refuses without that digest, re-derives the same facts AT THE PREVIEWED INSTANT and refuses when
+//     anything moved (price, packages, period, seats in use, cap, mode), passes that instant to Stripe as `proration_date` so the
+//     charge is the one shown, and runs only on a SANDBOX key — or on a LIVE key under a recorded monthly seat-spend cap the new
+//     quantity fits (brokerages.billing_metadata.seat_spend_cap_cents, set by the brokerage's finance seat:
+//     setSeatSpendCapAction). A key whose mode cannot be told refuses;
+//   · the Stripe write runs inside withActionLedger (FINANCIAL — LAW 5): the receipt is the ledger row, read back and returned.
+// Tenant from the SESSION, the commerce roster (requireTenantCommerceAdmin) — never a body field. Decreases need no cap (they
+// lower the bill) but still need the preview.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The tenant's monthly seat-spend cap (cents) — brokerages.billing_metadata.seat_spend_cap_cents; null when none is recorded. */
+function parseSeatSpendCap(billingMetadata: unknown): number | null {
+  const v = billingMetadata && typeof billingMetadata === "object" ? (billingMetadata as Record<string, unknown>).seat_spend_cap_cents : null
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
+}
+
+export interface SeatPurchasePreview {
+  ok: boolean
+  error?: string
+  /** "sandbox" = Stripe test mode (no money moves); "live" = real charges, only under a cap; "unknown" = refused. */
+  mode: "sandbox" | "live" | "unknown"
+  tierLabel: string | null
+  payerName: string | null
+  seatsInUse: number | null
+  limitBefore: number | null
+  limitAfter: number | null
+  preview: SeatPackageChangePreview | null
+  capCents: number | null
+  capRequired: boolean
+  withinCap: boolean
+  /** Why it cannot be bought as previewed (empty = it can). */
+  blockers: string[]
+  /** Seals the preview; buySeatPackagesAction refuses any other. */
+  digest: string | null
+  /** The instant the proration was computed for (unix seconds) — sent back with the digest. */
+  prorationAt: number | null
+}
+
+interface SeatPurchaseFacts extends SeatPurchasePreview {
+  subscriptionId: string | null
+  stripeSubId: string | null
+  stripePriceId: string | null
+  tier: string | null
+}
+
+async function loadSeatPurchase(svc: any, brokerageId: string, qty: number, prorationAt: Date): Promise<SeatPurchaseFacts> {
+  const mode = stripeKeyMode()
+  const base: SeatPurchaseFacts = { ok: false, mode, tierLabel: null, payerName: null, seatsInUse: null, limitBefore: null, limitAfter: null, preview: null, capCents: null, capRequired: false, withinCap: false, blockers: [], digest: null, prorationAt: null, subscriptionId: null, stripeSubId: null, stripePriceId: null, tier: null }
+  const fail = (error: string): SeatPurchaseFacts => ({ ...base, error })
+  const { data: brokerage, error: bErr } = await svc.from("brokerages").select("name, plan_tier, billing_metadata").eq("id", brokerageId).maybeSingle()
+  if (bErr || !brokerage) return fail(`Your plan could not be read${bErr ? ` (${bErr.message})` : ""} — nothing was priced.`)
+  const tier = (brokerage as { plan_tier?: string | null }).plan_tier ?? null
+  if (!isCanonicalTier(tier)) return fail("Your plan is not a canonical tier — contact support to buy seats.")
+  if (tier === "multi_location") return fail("Seats on the Multi-Location plan are priced for you — contact us to add more.")
+  const meta = (brokerage as { billing_metadata?: unknown }).billing_metadata
+  const capCents = parseSeatSpendCap(meta)
+  const catalog = await resolveCatalogSeatLimits(svc)
+  if (!catalog.ok) return fail(`The plan catalog could not be read (${catalog.error}) — nothing was priced.`)
+  const facts = catalog.packages[tier]
+  const terms = await resolveTenantSeatTerms(svc, brokerageId)
+  if (!terms.ok) return fail(`Your purchased seats could not be read (${terms.error}) — nothing was priced.`)
+  const usage = await resolveSeatUsage(svc, brokerageId)
+  if (!usage.ok) return fail("The number of seats in use could not be read — nothing was priced.")
+  const blockers: string[] = []
+  if (!seatPackageSellable(facts)) blockers.push(`Seat packages for the ${TIER_LABELS[tier]} plan are not on sale yet (no priced Stripe seat package is linked) — contact us.`)
+  if (!terms.subscriptionId) blockers.push("No live subscription to add seats to — activate your plan first.")
+  let sub: { id: string; stripe_subscription_id: string | null; status: string | null; current_period_start: string | null; current_period_end: string | null; tier_id: string | null } | null = null
+  if (terms.subscriptionId) {
+    const { data, error } = await svc.from("subscriptions").select("id, stripe_subscription_id, status, current_period_start, current_period_end, tier_id").eq("id", terms.subscriptionId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error || !data) return fail(`Your subscription could not be read${error ? ` (${error.message})` : ""} — nothing was priced.`)
+    sub = data
+    if (!sub?.stripe_subscription_id) blockers.push("Your plan is not linked to Stripe yet (trial or invoiced) — add a payment method from Billing first, then buy seats.")
+  }
+  let planMonthlyCents: number | null = null
+  if (sub?.tier_id) {
+    const { data: t, error: tErr } = await svc.from("subscription_tiers").select("monthly_price_cents").eq("id", sub.tier_id).maybeSingle()
+    if (tErr) return fail(`Your plan's price could not be read (${tErr.message}) — nothing was priced.`)
+    const c = (t as { monthly_price_cents?: number | null } | null)?.monthly_price_cents
+    planMonthlyCents = typeof c === "number" && c >= 0 ? c : null
+  }
+  const fromPackages = terms.terms.seatPackages ?? 0
+  const size = facts?.size ?? 0
+  const price = facts?.priceCents ?? 0
+  const override = parseSeatOverride(meta)
+  const limitBefore = effectiveSeatLimit(tier, override, catalog.limits, { extraSeats: terms.terms.extraSeats ?? 0 }).limit
+  const limitAfter = effectiveSeatLimit(tier, override, catalog.limits, { extraSeats: qty * size }).limit
+  if (limitAfter !== null && usage.seatCount > limitAfter) blockers.push(`You have ${usage.seatCount} revenue seats in use; ${qty} package${qty === 1 ? "" : "s"} would leave room for only ${limitAfter}. Remove a producer first or keep more packages.`)
+  if (qty === fromPackages) blockers.push(`You already have ${qty} seat package${qty === 1 ? "" : "s"} — nothing would change.`)
+  const preview = previewSeatPackageChange({
+    fromPackages, toPackages: qty, packageSize: size, packagePriceCents: price,
+    periodStart: sub?.current_period_start ?? null, periodEnd: sub?.current_period_end ?? null, prorationAt,
+    planMonthlyCents, trialing: sub?.status === "trialing",
+  })
+  if (sub && preview.fractionRemaining === null && sub.status !== "trialing") blockers.push("Your billing period is not known yet, so the proration cannot be shown — try again after your next invoice.")
+  const increase = qty > fromPackages
+  const capRequired = mode === "live" && increase
+  const withinCap = !increase ? true : capCents === null ? !capRequired : preview.seatPackagesRenewalCents <= capCents
+  if (mode === "unknown") blockers.push("The payment key in this environment is neither a test nor a live key, so no seats can be bought here.")
+  if (capRequired && capCents === null) blockers.push("This is a live purchase and no monthly seat-spend cap is recorded — your brokerage's finance admin sets one first. Nothing is charged without a cap.")
+  else if (increase && capCents !== null && !withinCap) blockers.push(`The new seat packages cost ${usd(preview.seatPackagesRenewalCents)} a month, over your monthly seat-spend cap of ${usd(capCents)}.`)
+  const sealed = {
+    brokerageId, subscriptionId: sub?.id ?? null, stripeSubId: sub?.stripe_subscription_id ?? null, priceId: facts?.stripePriceId ?? null,
+    tier, from: fromPackages, to: qty, size, price, periodStart: sub?.current_period_start ?? null, periodEnd: sub?.current_period_end ?? null,
+    status: sub?.status ?? null, at: preview.prorationAtUnix, mode, capCents, seatsInUse: usage.seatCount, planMonthlyCents,
+  }
+  const { createHash } = await import("node:crypto")
+  const digest = createHash("sha256").update(JSON.stringify(sealed)).digest("hex").slice(0, 32)
+  return {
+    ok: true, mode, tierLabel: TIER_LABELS[tier], payerName: (brokerage as { name?: string | null }).name ?? null,
+    seatsInUse: usage.seatCount, limitBefore, limitAfter, preview, capCents, capRequired, withinCap, blockers, digest,
+    prorationAt: preview.prorationAtUnix, subscriptionId: sub?.id ?? null, stripeSubId: sub?.stripe_subscription_id ?? null,
+    stripePriceId: facts?.stripePriceId ?? null, tier,
+  }
+}
+
+function usd(cents: number): string { return `$${(cents / 100).toFixed(2)}` }
+
+function publicPreview(f: SeatPurchaseFacts): SeatPurchasePreview {
+  const { subscriptionId: _s, stripeSubId: _ss, stripePriceId: _p, tier: _t, ...rest } = f
+  return rest
+}
+
+/** PREVIEW a change to the seat-package quantity (an absolute number, like the purchase). Read-only: nothing is charged. */
+export async function previewSeatPurchaseAction(packagesTotal: number): Promise<SeatPurchasePreview> {
+  const auth = await requireTenantCommerceAdmin()
+  const none: SeatPurchasePreview = { ok: false, mode: stripeKeyMode(), tierLabel: null, payerName: null, seatsInUse: null, limitBefore: null, limitAfter: null, preview: null, capCents: null, capRequired: false, withinCap: false, blockers: [], digest: null, prorationAt: null }
+  if (!auth.ok) return { ...none, error: auth.error }
+  const qty = Math.floor(Number(packagesTotal))
+  if (!Number.isFinite(qty) || qty < 0 || qty > 500) return { ...none, error: "Seat packages must be a whole number between 0 and 500" }
+  return publicPreview(await loadSeatPurchase(createServiceClient(), auth.brokerageId, qty, new Date()))
+}
+
+export interface SeatPurchaseReceipt {
+  /** The action-ledger row that IS the receipt (null only when the ledger could not be read back — said, never hidden). */
+  reference: string | null
+  recorded: boolean
+  mode: "sandbox" | "live"
+  stripeLivemode: boolean | null
+  fromPackages: number
+  toPackages: number
+  seatDelta: number
+  proratedNetCents: number
+  seatPackagesRenewalCents: number
+  renewalTotalCents: number | null
+  periodEnd: string | null
+  at: string
+}
+
 /**
- * BUY SEAT PACKAGES: set the tenant's package quantity to `packagesTotal`
- * (an absolute quantity, so a double-click cannot buy twice). Refuses when
- * the tier's seat price is not linked, when there is no Stripe subscription
- * to add the item to, or when a DEcrease would drop the limit under the
- * producers already seated.
+ * BUY SEAT PACKAGES: set the tenant's package quantity to `packagesTotal` (an ABSOLUTE quantity, so a double-click cannot buy
+ * twice) — only with the digest of a preview made in the last 30 minutes (`confirm`), only when that preview still holds, only on
+ * a sandbox key or under the recorded cap. Refuses when the tier's seat price is not linked, when there is no Stripe subscription
+ * to add the item to, or when a DEcrease would drop the limit under the producers already seated.
  */
-export async function buySeatPackagesAction(packagesTotal: number): Promise<
-  | { ok: true; seatPackages: number; extraSeats: number; effectiveLimit: number | null; stripeApplied: boolean }
+export async function buySeatPackagesAction(packagesTotal: number, confirm?: { digest?: string | null; prorationAt?: number | null } | null): Promise<
+  | { ok: true; seatPackages: number; extraSeats: number; effectiveLimit: number | null; stripeApplied: boolean; receipt: SeatPurchaseReceipt }
   | { ok: false; error: string }
 > {
   const auth = await requireTenantCommerceAdmin()
   if (!auth.ok) return auth
   const qty = Math.floor(Number(packagesTotal))
   if (!Number.isFinite(qty) || qty < 0 || qty > 500) return { ok: false, error: "Seat packages must be a whole number between 0 and 500" }
+  const digest = typeof confirm?.digest === "string" ? confirm.digest.trim() : ""
+  const at = Math.floor(Number(confirm?.prorationAt ?? NaN))
+  if (!digest || !Number.isFinite(at)) return { ok: false, error: "Preview the change first — the price, the proration and who pays are shown before anything is charged. Nothing was bought." }
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (at > nowSec + 60 || at < nowSec - 30 * 60) return { ok: false, error: "That preview is more than 30 minutes old — preview again. Nothing was bought." }
   const svc = createServiceClient()
+  const f = await loadSeatPurchase(svc, auth.brokerageId, qty, new Date(at * 1000))
+  if (!f.ok) return { ok: false, error: f.error ?? "The purchase could not be priced — nothing was bought." }
+  if (f.digest !== digest) return { ok: false, error: "Something changed since the preview (the price, your seats, your plan, the cap or the payment mode) — preview again. Nothing was bought." }
+  if (f.blockers.length) return { ok: false, error: `${f.blockers[0]} Nothing was bought.` }
+  if (f.mode === "unknown" || !f.preview || !f.subscriptionId || !f.stripeSubId) return { ok: false, error: "The purchase could not be priced — nothing was bought." }
+  const mode = f.mode
+  const p = f.preview
+  const newExtra = qty * p.packageSize
+  const idempotencyKey = `seat_packages:${f.stripeSubId}:${digest}`
 
-  const { data: brokerage, error: bErr } = await svc.from("brokerages").select("plan_tier, billing_metadata").eq("id", auth.brokerageId).maybeSingle()
-  if (bErr || !brokerage) return { ok: false, error: `Your plan could not be read${bErr ? ` (${bErr.message})` : ""} — no seats were bought.` }
-  const tier = (brokerage as { plan_tier?: string | null }).plan_tier ?? null
-  if (!isCanonicalTier(tier)) return { ok: false, error: "Your plan is not a canonical tier — contact support to buy seats." }
-  if (tier === "multi_location") return { ok: false, error: "Seats on the Multi-Location plan are priced for you — contact us to add more." }
-
-  const catalog = await resolveCatalogSeatLimits(svc)
-  if (!catalog.ok) return { ok: false, error: `The plan catalogue could not be read (${catalog.error}) — no seats were bought.` }
-  const facts = catalog.packages[tier]
-  if (!seatPackageSellable(facts)) return { ok: false, error: `Seat packages for the ${TIER_LABELS[tier]} plan are not on sale yet (no priced Stripe seat package is linked) — contact us.` }
-
-  const terms = await resolveTenantSeatTerms(svc, auth.brokerageId)
-  if (!terms.ok) return { ok: false, error: `Your purchased seats could not be read (${terms.error}) — no seats were bought.` }
-  if (!terms.subscriptionId) return { ok: false, error: "No live subscription to add seats to — activate your plan first." }
-  const usage = await resolveSeatUsage(svc, auth.brokerageId)
-  if (!usage.ok) return { ok: false, error: "The number of seats in use could not be read — no seats were bought." }
-
-  const newExtra = qty * facts.size
-  const { limit: newLimit } = effectiveSeatLimit(tier, parseSeatOverride((brokerage as { billing_metadata?: unknown }).billing_metadata), catalog.limits, { extraSeats: newExtra })
-  if (newLimit !== null && usage.seatCount > newLimit) {
-    return { ok: false, error: `You have ${usage.seatCount} producers seated; ${qty} package${qty === 1 ? "" : "s"} would leave room for only ${newLimit}. Remove a producer first or keep more packages.` }
-  }
-
-  const { data: subRow, error: sErr } = await svc.from("subscriptions").select("id, stripe_subscription_id").eq("id", terms.subscriptionId).maybeSingle()
-  if (sErr || !subRow) return { ok: false, error: `Your subscription could not be read${sErr ? ` (${sErr.message})` : ""} — no seats were bought.` }
-  const stripeSubId = (subRow as { stripe_subscription_id?: string | null }).stripe_subscription_id ?? null
-  if (!stripeSubId) return { ok: false, error: "Your plan is not linked to Stripe yet (trial or invoiced) — add a payment method from Billing first, then buy seats." }
-
-  // STRIPE FIRST. A refusal here means nothing was bought and nothing is recorded.
-  const op = await stripeSetSeatPackages(stripeSubId, facts.stripePriceId, qty)
-  if (!op.applied) return { ok: false, error: op.skipped ? "Stripe is not configured — seats cannot be sold from this environment." : `Stripe refused the seat change: ${op.error ?? "unknown"}. Nothing was bought.` }
+  // STRIPE FIRST, inside the ledger (LAW 5 — FINANCIAL). A refusal here means nothing was bought and nothing is recorded as bought.
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const op = await withActionLedger<Awaited<ReturnType<typeof stripeSetSeatPackages>> & { replayed?: boolean }>(
+    { brokerageId: auth.brokerageId, action: "billing.subscription.seat_packages_set", actor: { type: "user", userId: auth.userId },
+      subject: { type: "subscription", id: f.subscriptionId, ref: `${p.fromPackages}->${p.toPackages}` }, idempotencyKey,
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: `seat packages ${p.fromPackages} → ${p.toPackages} (${mode}) after a preview`, riskClass: "FINANCIAL",
+      systemSource: "billing_lifecycle",
+      detail: { mode, from_packages: p.fromPackages, to_packages: p.toPackages, package_size: p.packageSize, package_price_cents: p.packagePriceCents,
+        seat_delta: p.seatDelta, credit_cents: p.creditCents, charge_cents: p.chargeCents, prorated_net_cents: p.proratedNetCents,
+        seat_packages_renewal_cents: p.seatPackagesRenewalCents, renewal_total_cents: p.renewalTotalCents, period_end: p.periodEnd,
+        proration_at: p.prorationAtUnix, cap_cents: f.capCents, seats_in_use: f.seatsInUse, limit_after: f.limitAfter, preview_digest: digest } },
+    () => stripeSetSeatPackages(f.stripeSubId, f.stripePriceId, qty, { prorationDate: p.prorationAtUnix, expectLivemode: mode === "live" }),
+    {
+      settle: (r) => ({ status: r.applied ? "executed" : "failed", outcome: r.applied ? `seat_packages_set_${mode}` : r.skipped ? "stripe_unconfigured" : "stripe_refused", provider: "stripe", providerRef: r.itemId ?? f.stripeSubId, error: r.error ?? null }),
+      replay: (claim) => ({ applied: false, skipped: false, replayed: true, error: claim.kind === "refused" ? `the purchase could not be recorded on the action ledger (${claim.error})` : "this exact purchase was already made — nothing was charged twice" }),
+    },
+    { client: svc },
+  )
+  if (!op.applied) return { ok: false, error: op.skipped ? "Stripe is not configured — seats cannot be sold from this environment." : `${op.replayed ? "" : "Stripe refused the seat change: "}${op.error ?? "unknown"}. Nothing was bought.` }
 
   const { data: written, error: wErr } = await svc.from("subscriptions")
     .update({ seat_packages: qty, extra_seats: newExtra, stripe_seat_item_id: op.itemId ?? null, updated_at: new Date().toISOString() })
-    .eq("id", terms.subscriptionId).select("id")
+    .eq("id", f.subscriptionId).eq("brokerage_id", auth.brokerageId).select("id")
   // Stripe already holds the truth; a refused local write is reported and the
   // daily reconcile / next webhook repairs the row from the items.
   if (wErr || (written ?? []).length !== 1) console.error("[seat-door] subscriptions seat write refused after Stripe accepted — reconcile will repair:", wErr?.message ?? "matched no row")
 
-  await auditSeatDoor(svc, auth, "subscription.seat_packages_changed", auth.brokerageId, { tier, from_packages: terms.terms.seatPackages ?? 0, to_packages: qty, extra_seats: newExtra, stripe_item_id: op.itemId ?? null, stripe_subscription_id: stripeSubId, local_write_ok: !wErr && (written ?? []).length === 1 })
-  return { ok: true, seatPackages: qty, extraSeats: newExtra, effectiveLimit: newLimit, stripeApplied: true }
+  // THE RECEIPT is the ledger row — read back, never assumed.
+  const { data: led, error: ledErr } = await svc.from("agent_action_ledger").select("id, status, created_at").eq("brokerage_id", auth.brokerageId).eq("idempotency_key", idempotencyKey).maybeSingle()
+  const receipt: SeatPurchaseReceipt = {
+    reference: ledErr ? null : (led as { id?: string } | null)?.id ?? null, recorded: !ledErr && !!led, mode, stripeLivemode: op.livemode ?? null,
+    fromPackages: p.fromPackages, toPackages: p.toPackages, seatDelta: p.seatDelta, proratedNetCents: p.proratedNetCents,
+    seatPackagesRenewalCents: p.seatPackagesRenewalCents, renewalTotalCents: p.renewalTotalCents, periodEnd: p.periodEnd,
+    at: ((led as { created_at?: string } | null)?.created_at) ?? new Date().toISOString(),
+  }
+  await auditSeatDoor(svc, auth, "subscription.seat_packages_changed", auth.brokerageId, { tier: f.tier, mode, from_packages: p.fromPackages, to_packages: qty, extra_seats: newExtra, prorated_net_cents: p.proratedNetCents, receipt: receipt.reference, stripe_item_id: op.itemId ?? null, stripe_subscription_id: f.stripeSubId, local_write_ok: !wErr && (written ?? []).length === 1 })
+  return { ok: true, seatPackages: qty, extraSeats: newExtra, effectiveLimit: f.limitAfter, stripeApplied: true, receipt }
+}
+
+/**
+ * RECORD THE MONTHLY SEAT-SPEND CAP (cents; null clears it) — the cap a LIVE seat purchase must fit. The brokerage's FINANCE seat
+ * only (BROKERAGE_FINANCE_ADMIN_USER_TYPES, tenant scope): a team lead may buy seats inside the cap but never move it. Written to
+ * brokerages.billing_metadata.seat_spend_cap_cents beside seat_override / non_producing_user_ids (the same carry-bag), COUNTED,
+ * audited.
+ */
+export async function setSeatSpendCapAction(capCents: number | null): Promise<{ ok: true; capCents: number | null } | { ok: false; error: string }> {
+  const auth = await requireTenantCommerceAdmin()
+  if (!auth.ok) return auth
+  if (!BILLING_ADMIN_ROLES.has(String(auth.userType ?? "").toLowerCase())) return { ok: false, error: "Only the brokerage's finance admin (owner, broker or admin) can set the seat-spend cap." }
+  const cap = capCents === null ? null : Math.floor(Number(capCents))
+  if (cap !== null && (!Number.isFinite(cap) || cap < 0 || cap > 100_000_000)) return { ok: false, error: "The cap must be a dollar amount between $0 and $1,000,000 a month." }
+  const svc = createServiceClient()
+  const { data: b, error: bErr } = await svc.from("brokerages").select("billing_metadata").eq("id", auth.brokerageId).maybeSingle()
+  if (bErr || !b) return { ok: false, error: `Your plan could not be read${bErr ? ` (${bErr.message})` : ""} — the cap was not changed.` }
+  const before = (b as { billing_metadata?: Record<string, unknown> | null }).billing_metadata ?? {}
+  const next: Record<string, unknown> = { ...before }
+  if (cap === null) delete next.seat_spend_cap_cents
+  else next.seat_spend_cap_cents = cap
+  const { data: up, error: upErr } = await svc.from("brokerages").update({ billing_metadata: next }).eq("id", auth.brokerageId).select("id")
+  if (upErr) return { ok: false, error: `The cap was refused (${upErr.message}).` }
+  if ((up ?? []).length !== 1) return { ok: false, error: "The cap was not recorded (the update matched no row)." }
+  await auditSeatDoor(svc, auth, "subscription.seat_spend_cap_set", auth.brokerageId, { from_cents: parseSeatSpendCap(before), to_cents: cap })
+  return { ok: true, capCents: cap }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE BUSINESS ADMINISTRATION HUB'S READS (wave 159 round QZ, lane QC1). Two doors, two gates:
+//   · getSeatLedgerAction — WHO holds which seat, for the tenant ADMIN roster (TENANT_ADMIN_USER_TYPES via isAdminOrBroker),
+//     narrowed to the viewer's hierarchy (lib/kernel/resolve-user-office.ts resolveViewerHierarchy): tenant leadership sees every
+//     person; an office head their offices; a team lead their teams. Counts are computed over what the viewer may see.
+//   · getBillingAdminAction — the plan, renewal, seat packages, invoices, receipts, cap and payment mode, for the COMMERCE roster
+//     with the tenant scope a books seat needs (requireTenantCommerceAdmin "read").
+// Both: tenant from the SESSION, every read's error read, fail closed in words.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export interface SeatLedgerView {
+  ok: boolean
+  error?: string
+  /** "tenant" — every person; "scoped" — the viewer's offices / teams only. */
+  scope: "tenant" | "scoped" | null
+  ledger: SeatLedger | null
+  /** Office and team names by id (so no screen prints an id). */
+  officeNames: Record<string, string>
+  teamNames: Record<string, string>
+}
+
+export async function getSeatLedgerAction(): Promise<SeatLedgerView> {
+  const none: SeatLedgerView = { ok: false, scope: null, ledger: null, officeNames: {}, teamNames: {} }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ...none, error: "Unauthenticated" }
+  const svc = createServiceClient()
+  const { data: me, error: meErr } = await svc.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+  if (meErr) return { ...none, error: `Your account could not be read (${meErr.message}).` }
+  const brokerageId = (me as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!brokerageId) return { ...none, error: "You are not a member of a workspace." }
+  const { isAdminOrBroker } = await import("@/lib/auth/resolve-user-role")
+  if (!isAdminOrBroker({ user_type: (me as { user_type?: string | null }).user_type ?? null })) return { ...none, error: "Seats and people are managed by your broker, brokerage admins, team leads and the compliance officer." }
+  const { resolveViewerHierarchy } = await import("@/lib/kernel/resolve-user-office")
+  const h = await resolveViewerHierarchy(svc, { userId: user.id, brokerageId })
+  if (!h.ok) return { ...none, error: `Your access could not be checked (${h.error}) — nothing is shown until it can be.` }
+  const ledger = await resolveSeatLedger(svc, brokerageId)
+  if (!ledger.ok) return { ...none, error: ledger.error }
+  const [{ data: offices, error: oErr }, { data: teams, error: tErr }] = await Promise.all([
+    svc.from("locations").select("id, name").eq("brokerage_id", brokerageId),
+    svc.from("teams").select("id, name").eq("brokerage_id", brokerageId),
+  ])
+  if (oErr || tErr) return { ...none, error: `Office and team names could not be read (${(oErr ?? tErr)?.message}).` }
+  const officeNames = Object.fromEntries(((offices ?? []) as Array<{ id: string; name: string | null }>).map((o) => [o.id, o.name || "Unnamed office"]))
+  const teamNames = Object.fromEntries(((teams ?? []) as Array<{ id: string; name: string | null }>).map((t) => [t.id, t.name || "Unnamed team"]))
+  if (h.scope.aggregate) return { ok: true, scope: "tenant", ledger, officeNames, teamNames }
+  const locs = new Set(h.scope.locationIds), tms = new Set(h.scope.teamIds)
+  const rows = ledger.rows.filter((r) => (r.locationId && locs.has(r.locationId)) || (r.teamId && tms.has(r.teamId)) || r.userId === user.id)
+  const revenue = rows.filter((r) => r.seatClass === "revenue")
+  const invited = revenue.filter((r) => r.state === "invited" || r.state === "invite_expired").length
+  return {
+    ok: true, scope: "scoped", officeNames, teamNames,
+    ledger: { ...ledger, rows, revenueSeats: revenue.length, revenueActive: revenue.length - invited, revenueInvited: invited,
+      sponsoredSeats: revenue.filter((r) => r.payer === "sponsored").length, accountHolderSeats: revenue.filter((r) => r.payer === "account_holder").length,
+      staffSeats: rows.filter((r) => r.seatClass === "staff").length, partners: rows.filter((r) => r.seatClass === "partner").length,
+      notCounted: rows.filter((r) => r.state === "suspended" || r.state === "inactive" || r.state === "removed").length,
+      extraAssignmentsAbsorbed: revenue.reduce((n, r) => n + Math.max(0, r.roles.length - 1), 0) },
+  }
+}
+
+export interface BillingAdminView {
+  ok: boolean
+  error?: string
+  mode: "sandbox" | "live" | "unknown"
+  payerName: string | null
+  tierLabel: string | null
+  status: string | null
+  renewsOn: string | null
+  cancelAt: string | null
+  seatPackages: number
+  extraSeats: number
+  packageSize: number | null
+  packagePriceCents: number | null
+  packagesOnSale: boolean
+  seatLimit: number | null
+  seatsInUse: number | null
+  capCents: number | null
+  /** May this viewer record the cap (the brokerage's finance seat)? */
+  canSetCap: boolean
+  invoices: Array<{ id: string; date: string | null; amountCents: number | null; status: string | null; pdfUrl: string | null }>
+  receipts: Array<{ reference: string; at: string; mode: string | null; fromPackages: number | null; toPackages: number | null; proratedNetCents: number | null; outcome: string | null; status: string | null }>
+}
+
+export async function getBillingAdminAction(): Promise<BillingAdminView> {
+  const none: BillingAdminView = { ok: false, mode: stripeKeyMode(), payerName: null, tierLabel: null, status: null, renewsOn: null, cancelAt: null, seatPackages: 0, extraSeats: 0, packageSize: null, packagePriceCents: null, packagesOnSale: false, seatLimit: null, seatsInUse: null, capCents: null, canSetCap: false, invoices: [], receipts: [] }
+  const auth = await requireTenantCommerceAdmin("read")
+  if (!auth.ok) return { ...none, error: auth.error }
+  const svc = createServiceClient()
+  const [{ data: b, error: bErr }, catalog, terms, usage] = await Promise.all([
+    svc.from("brokerages").select("name, plan_tier, billing_metadata").eq("id", auth.brokerageId).maybeSingle(),
+    resolveCatalogSeatLimits(svc), resolveTenantSeatTerms(svc, auth.brokerageId), resolveSeatUsage(svc, auth.brokerageId),
+  ])
+  if (bErr || !b) return { ...none, error: `Your plan could not be read${bErr ? ` (${bErr.message})` : ""}.` }
+  if (!catalog.ok || !terms.ok) return { ...none, error: `Your seats could not be read (${!catalog.ok ? catalog.error : terms.error}).` }
+  const tier = (b as { plan_tier?: string | null }).plan_tier ?? null
+  const meta = (b as { billing_metadata?: unknown }).billing_metadata
+  const facts = isCanonicalTier(tier) ? catalog.packages[tier] : null
+  const [subQ, invQ, recQ] = await Promise.all([
+    terms.subscriptionId ? svc.from("subscriptions").select("status, current_period_end, cancel_at").eq("id", terms.subscriptionId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    svc.from("billing_invoices").select("id, invoice_date, amount_cents, status, pdf_url").eq("brokerage_id", auth.brokerageId).order("invoice_date", { ascending: false }).limit(6),
+    svc.from("agent_action_ledger").select("id, created_at, status, outcome, detail").eq("brokerage_id", auth.brokerageId).eq("action", "billing.subscription.seat_packages_set").order("created_at", { ascending: false }).limit(5),
+  ])
+  for (const [what, r] of [["subscription", subQ], ["invoices", invQ], ["purchase receipts", recQ]] as const) {
+    const e = (r as { error: { message?: string } | null }).error
+    if (e) return { ...none, error: `Your ${what} could not be read (${e.message ?? "refused"}).` }
+  }
+  const sub = subQ.data as { status?: string | null; current_period_end?: string | null; cancel_at?: string | null } | null
+  return {
+    ok: true, mode: stripeKeyMode(), payerName: (b as { name?: string | null }).name ?? null,
+    tierLabel: isCanonicalTier(tier) ? TIER_LABELS[tier] : null, status: sub?.status ?? null, renewsOn: sub?.current_period_end ?? null, cancelAt: sub?.cancel_at ?? null,
+    seatPackages: terms.terms.seatPackages ?? 0, extraSeats: terms.terms.extraSeats ?? 0,
+    packageSize: facts?.size ?? null, packagePriceCents: facts?.priceCents ?? null, packagesOnSale: seatPackageSellable(facts ?? null),
+    seatLimit: isCanonicalTier(tier) ? effectiveSeatLimit(tier, parseSeatOverride(meta), catalog.limits, terms.terms).limit : null,
+    seatsInUse: usage.ok ? usage.seatCount : null, capCents: parseSeatSpendCap(meta),
+    canSetCap: BILLING_ADMIN_ROLES.has(String(auth.userType ?? "").toLowerCase()),
+    invoices: ((invQ.data ?? []) as Array<{ id: string; invoice_date: string | null; amount_cents: number | null; status: string | null; pdf_url: string | null }>).map((i) => ({ id: i.id, date: i.invoice_date, amountCents: i.amount_cents, status: i.status, pdfUrl: i.pdf_url })),
+    receipts: ((recQ.data ?? []) as Array<{ id: string; created_at: string; status: string | null; outcome: string | null; detail: Record<string, unknown> | null }>).map((r) => ({
+      reference: r.id, at: r.created_at, status: r.status, outcome: r.outcome, mode: (r.detail?.mode as string | undefined) ?? null,
+      fromPackages: typeof r.detail?.from_packages === "number" ? (r.detail.from_packages as number) : null,
+      toPackages: typeof r.detail?.to_packages === "number" ? (r.detail.to_packages as number) : null,
+      proratedNetCents: typeof r.detail?.prorated_net_cents === "number" ? (r.detail.prorated_net_cents as number) : null,
+    })),
+  }
 }
 
 /**
@@ -851,7 +1170,7 @@ export async function changePlanTierAction(newTier: string): Promise<
   const direction: "upgrade" | "downgrade" = TIER_ORDER.indexOf(newTier) > TIER_ORDER.indexOf(fromTier) ? "upgrade" : "downgrade"
 
   const catalog = await resolveCatalogSeatLimits(svc)
-  if (!catalog.ok) return { ok: false, error: `The plan catalogue could not be read (${catalog.error}) — nothing changed.` }
+  if (!catalog.ok) return { ok: false, error: `The plan catalog could not be read (${catalog.error}) — nothing changed.` }
   const terms = await resolveTenantSeatTerms(svc, auth.brokerageId)
   if (!terms.ok) return { ok: false, error: `Your purchased seats could not be read (${terms.error}) — nothing changed.` }
   const usage = await resolveSeatUsage(svc, auth.brokerageId)

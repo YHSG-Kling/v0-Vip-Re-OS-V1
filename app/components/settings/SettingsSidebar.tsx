@@ -22,7 +22,7 @@ const menuItems: Array<{ label: string; href: string; personal: boolean }> = [
   { label: 'Commission', href: '/settings/commission', personal: false },
   { label: 'Providers', href: '/settings/providers', personal: false },
   { label: 'Developers', href: '/settings/developers', personal: false },
-  { label: 'Users', href: '/settings/users', personal: false },
+  { label: 'Business administration', href: '/settings/users', personal: false },
 ];
 
 export function SettingsSidebar() {
