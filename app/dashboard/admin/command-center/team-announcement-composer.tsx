@@ -11,6 +11,13 @@
  *
  * IN-APP ONLY: delivery is notifyBrokerageAgentsAction — one notifications row
  * per active agent/staff user in the in-app rail. Never email/SMS.
+ *
+ * AUDIENCE (wave 159 round QZ, lane QQ): the choices come from the server
+ * (listAnnouncementTeamsAction), which asks the SAME rule the send applies —
+ * "Whole brokerage" only for a seat that oversees every office, and only the
+ * teams inside the sender's reach (a team lead: the teams they lead; an office
+ * broker: their offices' teams). It used to offer every seat "Whole brokerage"
+ * and every team of the tenant, which the send then refused or rewrote.
  */
 
 import { useEffect, useId, useState } from "react"
@@ -27,23 +34,33 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Megaphone, Sparkles, Loader2 } from "lucide-react"
 
-export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: boolean }) {
+type Audience = { value: string; label: string }
+
+export function TeamAnnouncementComposer() {
   const fieldId = useId()
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
   const [priority, setPriority] = useState<"low" | "medium" | "high">("medium")
-  const [scope, setScope] = useState<string>("brokerage") // "brokerage" | team id
-  const [teams, setTeams] = useState<Array<{ id: string; name: string }>>([])
+  const [scope, setScope] = useState<string>("") // "brokerage" | team id — "" until the server says what may be addressed
+  const [audiences, setAudiences] = useState<Audience[] | null>(null)
+  const [audienceError, setAudienceError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [drafting, setDrafting] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
 
   useEffect(() => {
-    if (!canChooseScope) return
     listAnnouncementTeamsAction()
-      .then((r) => { if (r.ok && r.teams) setTeams(r.teams) })
-      .catch(() => {})
-  }, [canChooseScope])
+      .then((r) => {
+        if (!r.ok) { setAudiences([]); setAudienceError(r.error ?? "Who you can announce to could not be read right now."); return }
+        const list: Audience[] = [
+          ...(r.brokerage ? [{ value: "brokerage", label: "Whole brokerage" }] : []),
+          ...(r.teams ?? []).map((t) => ({ value: t.id, label: `Team — ${t.name}` })),
+        ]
+        setAudiences(list)
+        setScope(list[0]?.value ?? "")
+      })
+      .catch(() => { setAudiences([]); setAudienceError("Who you can announce to could not be read right now.") })
+  }, [])
 
   async function handleDraft() {
     setDrafting(true)
@@ -72,7 +89,7 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
         body,
         priority,
         scope: scope === "brokerage" ? "brokerage" : "team",
-        teamId: scope === "brokerage" ? null : scope,
+        teamId: scope === "brokerage" ? null : scope || null,
       })
       if (r.ok) {
         setResult({
@@ -100,7 +117,7 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
           Announce to my team
         </CardTitle>
         <CardDescription className="text-xs">
-          One in-app notification to every active agent and staff member. Never email or SMS.
+          One in-app notification to everyone in the audience below. Never email or SMS.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -143,7 +160,7 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
               </SelectContent>
             </Select>
           </div>
-          {canChooseScope && teams.length > 0 && (
+          {audiences && audiences.length > 1 && (
             <div>
               <Label htmlFor={`${fieldId}-audience`} className="text-xs">Audience</Label>
               <Select value={scope} onValueChange={setScope}>
@@ -151,12 +168,17 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="brokerage">Whole brokerage</SelectItem>
-                  {teams.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>Team — {t.name}</SelectItem>
+                  {audiences.map((a) => (
+                    <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+          )}
+          {audiences && audiences.length === 1 && (
+            <div>
+              <p id={`${fieldId}-audience`} className="text-xs font-medium leading-none">Audience</p>
+              <p aria-labelledby={`${fieldId}-audience`} className="mt-1 flex h-9 items-center text-xs text-muted-foreground">{audiences[0].label}</p>
             </div>
           )}
           <div className="ml-auto flex gap-2">
@@ -174,7 +196,7 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
             <Button
               size="sm"
               className="gap-1.5 text-xs"
-              disabled={sending || !subject.trim() || !body.trim()}
+              disabled={sending || !scope || !subject.trim() || !body.trim()}
               onClick={handleSend}
             >
               {sending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -182,6 +204,9 @@ export function TeamAnnouncementComposer({ canChooseScope }: { canChooseScope: b
             </Button>
           </div>
         </div>
+        {audiences && audiences.length === 0 && (
+          <p className="text-xs text-muted-foreground">{audienceError ?? "There is no one you can announce to from this seat."}</p>
+        )}
         {result && (
           <p className={result.ok ? "text-xs text-emerald-700" : "text-xs text-red-600"}>{result.message}</p>
         )}

@@ -10,6 +10,9 @@
  *         agents' work, never another team's, never the tenant; an old lead loses it when the lead changes and the new lead gets it;
  *         the sole-team branch (a team-tier tenant's only team lead is the tenant principal; a brokerage-tier tenant with one live
  *         team is NOT a reason for tenant-wide reach); the team page asks the list scope in every operating panel (source scan).
+ *         A SINGLE-office team lead's hierarchy (lib/kernel/resolve-user-office.ts resolveViewerHierarchy) is the team they
+ *         lead — another team's contact and deal are outside it, the QR authority follows it, the m526 principal keeps the
+ *         tenant; the team announcement's audience (app/actions/communications.ts) is offered and enforced from one rule.
  *   QZ05  closing compliance evidence — the deal's agent and its ASSIGNED coordinator submit evidence for a blocking item
  *         (app/actions/transaction-compliance.ts submitComplianceEvidence) → in review; a coordinator / team lead cannot mark it
  *         verified; the person who submitted the evidence cannot verify it (even a broker); an independent reviewer (the compliance
@@ -514,6 +517,107 @@ async function main() {
       !fed(src.replace(/\.in\(\s*"agent_id"\s*,\s*gciReach\.agentIds[^)]*\)/, '.in("agent_id", viewerTeamAgentIds)')))
   }
 
+  section("QZ02 · a SINGLE-office team lead's hierarchy is their team — never another team's contact or deal, never the tenant")
+  {
+    // The integrator's item: lib/kernel/resolve-user-office.ts resolveHierarchyScope made every roster seat tenant-wide on a
+    // single-office tenant by user_type alone — team_lead included. The world: tenant A with its south office retired (one active
+    // office) on the brokerage tier; team 1 (lead Lena) and team 2 (lead Marcus) both still live.
+    const H = await load("lib/kernel/resolve-user-office.ts")
+    const DWO = await load("lib/auth/deal-work-ownership.ts")
+    const CA = await load("lib/auth/contact-access.ts")
+    const QRG = await load("lib/marketing/qr-governance.ts")
+    const oneOffice = (t: Record<string, Row[]>) => {
+      for (const l of t.locations) if (l.id === LA2) l.status = "inactive"
+      for (const b of t.brokerages) if (b.id === BA) b.plan_tier = "brokerage"
+    }
+    const hierOf = async (seat: string, world?: () => MemClient, prep?: (t: Record<string, Row[]>) => void) =>
+      (await drive(seat, () => fnOf(H, "resolveViewerHierarchy")(svc(), { userId: seat, brokerageId: world ? BS : BA }), { world, prep })).r
+    /** The record gates' own placement (resolveRecordOffice) judged by the rule's own test (recordInScope). */
+    const holds = async (scope: any, rec: { locationId?: string | null; teamId?: string | null; agentId?: string | null }) => {
+      const d = await drive(null, async () => {
+        const placed = await fnOf(H, "resolveRecordOffice")(svc(), BA, rec)
+        return placed?.ok ? fnOf(H, "recordInScope")(scope, { locationId: placed.locationId, teamId: placed.teamId, ownWork: false }) : { placed }
+      }, { prep: oneOffice })
+      return d.r === true
+    }
+    const lead = await hierOf(U_LEADA1, undefined, oneOffice)
+    const s = lead?.ok ? lead.scope : null
+    check("QZ02 POSITIVE the single-office team 1 lead's hierarchy is the team they lead — kind teams, exactly team 1",
+      !!s && s.kind === "teams" && !s.aggregate && s.teamIds.length === 1 && s.teamIds[0] === TA1, s ?? lead)
+    const ownContact = s ? await holds(s, { locationId: LA1, teamId: TA1, agentId: AGA1 }) : false
+    const ownDeal = s ? await holds(s, { agentId: AGA1 }) : false
+    check("QZ02 POSITIVE … and it holds their team agent's contact (Dana) and deal (01 Deal Lane), placed by the record gates' own placement",
+      !!s && s.kind === "teams" && ownContact && ownDeal, { kind: s?.kind, ownContact, ownDeal })
+    const otherContact = s ? await holds(s, { locationId: LA2, teamId: TA2, agentId: AGA2 }) : true
+    const otherDeal = s ? await holds(s, { agentId: AGA2 }) : true
+    const unteamed = s ? await holds(s, { locationId: LA1, teamId: null, agentId: AGA3 }) : true
+    check("QZ02 NEGATIVE it does NOT hold team 2's contact (Eli) or team 2's deal (02 Deal Lane), nor the teamless agent's contact — never the tenant",
+      !!s && !s.aggregate && !otherContact && !otherDeal && !unteamed, { aggregate: s?.aggregate, otherContact, otherDeal, unteamed })
+    const qr = await drive(U_LEADA1, () => fnOf(QRG, "resolveQrAuthority")({ brokerageId: BA, userId: U_LEADA1, agentId: AGA_L1, userType: "team_lead" }, { client: svc() }), { prep: oneOffice })
+    check("QZ02 NEGATIVE a reader of the rule (the QR authority): the single-office team lead manages their team's codes, not every code in the account",
+      qr.r?.ok === true && qr.r.authority?.kind === "teams" && (qr.r.authority?.teamIds ?? []).join() === TA1, qr.r?.authority ?? qr.r)
+    // Controls beside them: the roster rule still runs here, and the m526 principal keeps the tenant.
+    const broker = await hierOf(U_BRKA1, undefined, oneOffice)
+    check("QZ02 positive control: in the same one-office world the office broker IS the whole tenant (the roster rule still runs; the world is single-office)",
+      broker?.ok === true && broker.scope.kind === "tenant" && broker.scope.aggregate === true, broker?.scope ?? broker)
+    const principal = await hierOf(U_LEADS, () => soleWorld("team"))
+    check("QZ02 POSITIVE the tenant principal (a TEAM subscription's only team, led by them) keeps the whole tenant in the hierarchy",
+      principal?.ok === true && principal.scope.aggregate === true && principal.scope.basis.some((b: string) => /tenant principal/.test(b)), principal?.scope ?? principal)
+    const notPrincipal = await hierOf(U_LEADS, () => soleWorld("brokerage"))
+    check("QZ02 NEGATIVE a BROKERAGE-tier tenant with one live team is not a principal's tenant — its lead's hierarchy is that team",
+      notPrincipal?.ok === true && notPrincipal.scope.kind === "teams" && notPrincipal.scope.teamIds.join() === TS, notPrincipal?.scope ?? notPrincipal)
+    // The record gates (regression locks — they judged a team lead by their team before this change, and still do).
+    const dealGate = (deal: string) => drive(U_LEADA1, () => fnOf(DWO, "loadDealWorkAccess")(svc(), { userId: U_LEADA1, brokerageId: BA, userType: "team_lead", transactionId: deal }), { prep: oneOffice })
+    const dNo = await dealGate(DA2), dYes = await dealGate(DA1)
+    check("QZ02 NEGATIVE (lock) the deal gate gives the single-office team 1 lead no read of team 2's deal",
+      dNo.r?.ok === true && dNo.r.access?.capabilities?.read === false && !(dNo.r.access?.roles ?? []).includes("team_lead"), dNo.r?.access ?? dNo.r)
+    check("QZ02 POSITIVE (lock) … and the team lead's role on their team agent's deal", dYes.r?.ok === true && (dYes.r.access?.roles ?? []).includes("team_lead") && dYes.r.access?.capabilities?.read === true, dYes.r?.access ?? dYes.r)
+    const cNo = await drive(U_LEADA1, () => fnOf(CA, "assertCanActOnContact")(C2, { intent: "read" }), { prep: oneOffice })
+    const cYes = await drive(U_LEADA1, () => fnOf(CA, "assertCanActOnContact")(C1, { intent: "read" }), { prep: oneOffice })
+    check("QZ02 NEGATIVE (lock) the contact gate refuses the single-office team 1 lead team 2's contact, in words", cNo.r?.ok === false && ENGLISH(errOf(cNo.r)), errOf(cNo.r) || cNo.r)
+    check("QZ02 POSITIVE (lock) … and admits their team agent's contact", cYes.r?.ok === true, cYes.r?.error ?? cYes.r?.ok)
+  }
+
+  section("QZ02 · the team announcement's audience is the sender's scope — offered on the list and enforced on the send")
+  {
+    // app/actions/communications.ts: listAnnouncementTeamsAction (the composer's choices) and notifyBrokerageAgentsAction (the
+    // send) ask ONE rule. The team lead who may announce at all is a team-tier principal (lib/kernel/tenancy-principal.ts), so
+    // the forged-audience negative runs in the sole-team world on the TEAM tier; office brokers and the owner in tenant A.
+    const COMM = await load("app/actions/communications.ts")
+    const listAud = (seat: string, world?: () => MemClient) => drive(seat, () => fnOf(COMM, "listAnnouncementTeamsAction")(), { world })
+    const sendAs = (seat: string, input: Record<string, unknown>, world?: () => MemClient) =>
+      drive(seat, () => fnOf(COMM, "notifyBrokerageAgentsAction")({ subject: "Friday meeting", body: "Moved to 9am.", priority: "medium", ...input }), {
+        world, prep: (t) => { for (const k of ["notifications", "agent_action_ledger", "action_ledger", "lifecycle_events"]) t[k] = t[k] ?? [] },
+      })
+    const teamTier = () => soleWorld("team")
+    const leadList = await listAud(U_LEADS, teamTier)
+    check("QZ02 POSITIVE the team lead's composer offers exactly their team — never \"Whole brokerage\"",
+      leadList.r?.ok === true && leadList.r.brokerage === false && ids(leadList.r.teams).join() === TS, leadList.r)
+    const forged = await sendAs(U_LEADS, { scope: "brokerage", teamId: null }, teamTier)
+    check("QZ02 NEGATIVE a forged \"whole brokerage\" audience from the team lead is REFUSED in words — not rewritten, and nothing is written",
+      forged.r?.ok === false && /whole-brokerage/i.test(errOf(forged.r)) && wrote(forged, "notifications") === 0, { r: forged.r, notifications: wrote(forged, "notifications") })
+    const own = await sendAs(U_LEADS, { scope: "team", teamId: TS }, teamTier)
+    check("QZ02 POSITIVE (control) the same lead announcing to their own team is delivered — to the team, in-app",
+      own.r?.ok === true && own.r.scope === "team" && wrote(own, "notifications") > 0, { r: own.r, notifications: wrote(own, "notifications") })
+    const brokerList = await listAud(U_BRKA1)
+    check("QZ02 POSITIVE/NEGATIVE the north office broker is offered their office's team only — no \"Whole brokerage\", no south team",
+      brokerList.r?.ok === true && brokerList.r.brokerage === false && ids(brokerList.r.teams).join() === TA1, brokerList.r)
+    const brokerForged = await sendAs(U_BRKA1, { scope: "brokerage", teamId: null })
+    check("QZ02 NEGATIVE (lock) a forged \"whole brokerage\" from the office broker is refused and nothing is written",
+      brokerForged.r?.ok === false && wrote(brokerForged, "notifications") === 0, brokerForged.r)
+    const ownerList = await listAud(U_OWNA)
+    check("QZ02 positive control: the tenant owner is offered the whole brokerage and both of its teams (never tenant B's)",
+      ownerList.r?.ok === true && ownerList.r.brokerage === true && has(ids(ownerList.r.teams), TA1, TA2) && lacks(ids(ownerList.r.teams), TB1), ownerList.r)
+    // The client list (source scan, comment-stripped): the composer offers only what the server listed — no hard-coded
+    // "Whole brokerage" item, and the brokerage choice exists only when the server's answer says so.
+    const composerPath = join(ROOT, "app/dashboard/admin/command-center/team-announcement-composer.tsx")
+    const composer = existsSync(composerPath) ? stripComments(readFileSync(composerPath, "utf8")) : ""
+    const serverListed = (src: string) => !/<SelectItem\s+value="brokerage"/.test(src) && /r\.brokerage\s*\?/.test(src) && /listAnnouncementTeamsAction\(\)/.test(src)
+    check("QZ02 POSITIVE the composer's audience list is the server's answer — \"Whole brokerage\" only when the server offers it", serverListed(composer))
+    check("QZ02 positive control: the scan fails a copy that hard-codes the \"Whole brokerage\" item again",
+      !serverListed(composer.replace("<SelectContent>", '<SelectContent><SelectItem value="brokerage">Whole brokerage</SelectItem>')))
+  }
+
   // ═══ EV-SCOPE-01 ══════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("EV-SCOPE-01 · a team A lead is refused a team B deal at the deal desk, and its card is not shown")
   {
@@ -734,6 +838,18 @@ async function main() {
       wrote(own, "showing_requests") === 1 && own.calls.bba >= 1, { r: own.r, writes: own.writes.filter((w) => w.matched > 0).map((w) => w.table), calls: own.calls })
     const lead = await drive(U_LEADA1, ask(C1))
     check("SHOW POSITIVE the buyer's agent's team lead (oversight) passes the gate too", wrote(lead, "showing_requests") === 1, { r: errOf(lead.r) })
+    const otherLead = await drive(U_LEADA2, ask(C1))
+    check("SHOW NEGATIVE the OTHER team's lead is refused the team 1 buyer's showing (the record gate's team rule) — nothing written",
+      otherLead.r?.success !== true && wrote(otherLead, "showing_requests") === 0 && wrote(otherLead, "notifications") === 0, { r: errOf(otherLead.r) })
+    // CROSS-LANE (QM2): the gate requestShowing asks must BE the one record gate. requireContactAccess is the wrapper that also
+    // admits the buyer themself (a contact seat — assertCanActOnContact alone would refuse the buyer their own showing); its STAFF
+    // branch must hand the decision to assertCanActOnContact. Source scan, comment-stripped and string-blanked, with a control.
+    const wrapper = existsSync(join(ROOT, "lib/portal/require-contact-access.ts")) ? blankStrings(stripComments(readFileSync(join(ROOT, "lib/portal/require-contact-access.ts"), "utf8"))) : ""
+    const showSrc = existsSync(join(ROOT, "app/actions/showings.ts")) ? stripComments(readFileSync(join(ROOT, "app/actions/showings.ts"), "utf8")) : ""
+    const delegates = (w: string) => /\bassertCanActOnContact\s*\(/.test(w)
+    check("SHOW POSITIVE requestShowing's gate (requireContactAccess) hands every staff seat to the ONE record gate, assertCanActOnContact",
+      /requireContactAccess\s*\(/.test(showSrc) && delegates(wrapper))
+    check("SHOW positive control: the scan fails a copy of the wrapper whose staff branch decides by itself", !delegates(wrapper.replace(/\bassertCanActOnContact\s*\(/g, "isSameTenantStaff(")))
   }
 
   console.log(`\n${passed} passed, ${failed} failed`)

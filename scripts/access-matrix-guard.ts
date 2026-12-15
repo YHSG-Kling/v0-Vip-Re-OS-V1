@@ -346,7 +346,16 @@ async function main() {
   check("SEARCH — the team lead's deals are the team's (buyer-column deal of a team agent + own) — never the other team's", tl.ok && ids(tl.transactions) === "tx-t1,tx-tl", JSON.stringify(tl.ok ? ids(tl.transactions) : tl))
   check("…and the reach says TEAM in words, never \"your whole workspace\"", tl.ok && /team/.test(tl.reach.contacts) && !/whole workspace/.test(tl.reach.contacts), tl.ok ? tl.reach.contacts : "")
   const hier = await hierarchy.resolveViewerHierarchy(world() as never, { userId: "u-tl", brokerageId: A })
-  check("POSITIVE CONTROL — the single-office roster rule alone WOULD widen a team lead to the whole tenant (so the team scope is load-bearing)", hier.ok && hier.scope.aggregate, JSON.stringify(hier))
+  // WAVE 159 round QZ (lane QQ): this was a WAYPOINT — "the single-office roster rule alone WOULD widen a team lead" stayed true
+  // only while the resolver still widened them. The resolver now gives a single-office team lead the team they lead (the roster
+  // minus team_lead, by named subtraction — lib/kernel/resolve-user-office.ts SINGLE_OFFICE_TENANT_USER_TYPES), so the RULE is
+  // asserted instead, beside a positive control that the roster rule still runs in this world (the broker is the tenant) and
+  // that the tenant principal of a team subscription keeps the whole tenant (m526's facts, read by the same rule).
+  check("THE RULE AT ITS ROOT — the single-office hierarchy gives a team lead their TEAM (t-1), never the whole tenant; the team scope above is now a second fence, not the only one", hier.ok && !hier.scope.aggregate && hier.scope.kind === "teams" && hier.scope.teamIds.join() === "t-1", JSON.stringify(hier))
+  const hierBroker = await hierarchy.resolveViewerHierarchy(world() as never, { userId: "u-broker", brokerageId: A })
+  check("POSITIVE CONTROL — the single-office roster rule still runs here: the broker of the same tenant IS the whole tenant (so the team lead's answer is the rule, not a broken fixture)", hierBroker.ok && hierBroker.scope.aggregate && hierBroker.scope.kind === "tenant", JSON.stringify(hierBroker))
+  const hierPrincipal = await hierarchy.resolveViewerHierarchy(world() as never, { userId: "u-ttl", brokerageId: TT })
+  check("…and the TENANT PRINCIPAL of a team subscription (one live team, led by them) keeps the whole tenant in the hierarchy too", hierPrincipal.ok && hierPrincipal.scope.aggregate && hierPrincipal.scope.basis.some((b) => /tenant principal/.test(b)), JSON.stringify(hierPrincipal))
   const ttl = await lv.resolveTeamLeadContactScope(world() as never, { userId: "u-ttl", brokerageId: TT })
   check("the TENANT PRINCIPAL (team tier, one live team, led by the caller — m526) collapses to the tenant", ttl.ok && ttl.scope.kind === "brokerage" && ttl.scope.via === "tenant_principal", JSON.stringify(ttl))
   const ttSearch = await run(world(), "u-ttl", TT, "team_lead")

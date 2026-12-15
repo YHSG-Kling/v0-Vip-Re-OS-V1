@@ -505,6 +505,39 @@ async function resolveAnnouncementRecipients(
   return Array.from(ids)
 }
 
+type AnnouncementTeam = { id: string; location_id: string | null; team_lead_id: string | null }
+type AnnouncementReach =
+  | { ok: true; brokerage: boolean; teamIn: (team: AnnouncementTeam) => boolean; defaultTeamId: string | null }
+  | { ok: false; error: string }
+
+/**
+ * WHO MAY BE ADDRESSED — the ONE audience rule for the composer's list (listAnnouncementTeamsAction) and the send
+ * (notifyBrokerageAgentsAction), from the SESSION's ids (never a body). Wave 159 round QZ, lane QQ.
+ *   · a broker / admin seat: the ONE list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope — lane 159A4's rule,
+ *     moved here so the list asks it too): the whole brokerage only with the tenant-wide scope; a team only inside the scope;
+ *     both need write reach;
+ *   · any other principal (a team-tier team lead, a solo-tier agent — lib/kernel/tenancy-principal.ts): the teams they lead
+ *     (teams.team_lead_id, live) and never the whole brokerage; a principal who leads no team is a solo shop, whose
+ *     "brokerage" is their own.
+ * Every read's error is read; a refused read refuses (fail closed). Not exported: a "use server" export is a public endpoint.
+ */
+async function announcementReach(svc: any, ctx: { userId: string; brokerageId: string; role: string }): Promise<AnnouncementReach> {
+  if (!BROADCAST_ADMIN_ROLES.has(ctx.role)) {
+    const { data: led, error: ledErr } = await svc.from("teams").select("id").eq("brokerage_id", ctx.brokerageId).eq("team_lead_id", ctx.userId).is("deleted_at", null).order("name").limit(100)
+    if (ledErr) return { ok: false, error: "Your team could not be read right now — nothing was sent." }
+    const ledIds = ((led ?? []) as Array<{ id: string }>).map((t) => t.id)
+    if (ledIds.length === 0) return { ok: true, brokerage: true, teamIn: () => false, defaultTeamId: null }
+    return { ok: true, brokerage: false, teamIn: (t) => ledIds.includes(t.id), defaultTeamId: ledIds[0] }
+  }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (!listed.scope.canWrite) return { ok: false, error: "Your seat cannot send announcements." }
+  if (listed.scope.kind === "tenant") return { ok: true, brokerage: true, teamIn: () => true, defaultTeamId: null }
+  const scope = listed.scope
+  return { ok: true, brokerage: false, teamIn: (t) => agentWorkInListScope(scope, { teamId: t.id, locationId: t.location_id ?? null }), defaultTeamId: null }
+}
+
 /**
  * notifyBrokerageAgentsAction — principal-gated fan-out of one internal
  * announcement to every active agent/staff user in the caller's brokerage
@@ -567,49 +600,29 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
   if (!body) return { ok: false, error: "A message is required" }
   const priority = input.priority === "high" || input.priority === "low" ? input.priority : "medium"
 
-  // ── Resolve effective scope ──
-  const isBrokerAdmin = BROADCAST_ADMIN_ROLES.has(ctx.role)
-  let scope: "brokerage" | "team" = input.scope === "team" ? "team" : "brokerage"
-  let teamId: string | null = input.teamId ?? null
-  if (!isBrokerAdmin) {
-    // Non-broker principal: on the team tier this is the team lead — force
-    // their own team. (A solo-tier principal has no team; brokerage scope of a
-    // solo tenancy IS just their own shop.)
-    const { data: ledTeam } = await svc
-      .from("teams")
-      .select("id")
-      .eq("brokerage_id", ctx.brokerageId)
-      .eq("team_lead_id", ctx.userId)
-      .is("deleted_at", null)
-      .limit(1)
-      .maybeSingle()
-    if ((ledTeam as any)?.id) {
-      scope = "team"
-      teamId = (ledTeam as any).id
-    } else {
-      scope = "brokerage"
-      teamId = null
+  // ── Resolve effective scope ── WAVE 159 round QZ (lane QQ — the integrator: "the team announcement composer offers office
+  // brokers and team leads 'Whole brokerage'"). The audience is judged by ONE rule, announcementReach below, which also builds the
+  // composer's list — so the list never offers what this send refuses. A team lead's whole-brokerage audience, or a team they do
+  // not lead, was silently REWRITTEN to their own team; it is now REFUSED in words (a forged request is not quietly obeyed). An
+  // audience left unsaid (the voice lane) takes the sender's widest permitted one, as before. Before the author read and the fan-out.
+  const reach = await announcementReach(svc, ctx)
+  if (!reach.ok) return { ok: false, error: reach.error }
+  const wantsTeam = input.scope === "team" || (input.scope == null && !reach.brokerage)
+  let scope: "brokerage" | "team" = "brokerage"
+  let teamId: string | null = null
+  if (!wantsTeam) {
+    if (!reach.brokerage) {
+      return { ok: false, error: "A whole-brokerage announcement is for seats that oversee every office — pick one of your teams. Nothing was sent." }
     }
-  } else if (scope === "team" && !teamId) {
-    return { ok: false, error: "Pick a team for a team-scoped announcement" }
-  }
-  if (isBrokerAdmin) {
-    // WAVE 159 (lane 159A4): "owners tenant wide, brokers per location". A broker seat of ONE office announced to the whole
-    // tenant or to another office's team. The broker arm now asks the ONE list scope (lib/auth/agent-work-oversight.ts): a
-    // whole-brokerage announcement needs the tenant-wide scope; a team announcement needs that team (or its office) inside
-    // the scope; both need write reach. Before the author read and the fan-out.
-    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
-    const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
-    if (!listed.ok) return { ok: false, error: listed.error }
-    if (!listed.scope.canWrite) return { ok: false, error: "Your seat cannot send announcements." }
-    if (listed.scope.kind !== "tenant") {
-      if (scope === "brokerage") return { ok: false, error: "A whole-brokerage announcement is for seats that oversee every office — pick one of your teams." }
-      const { data: team, error: teamErr } = await svc.from("teams").select("id, location_id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).maybeSingle()
-      if (teamErr) return { ok: false, error: "That team could not be read right now." }
-      if (!team || !agentWorkInListScope(listed.scope, { teamId: (team as { id: string }).id, locationId: (team as { location_id: string | null }).location_id ?? null })) {
-        return { ok: false, error: "That team is outside the offices you oversee." }
-      }
+  } else {
+    teamId = input.teamId ?? reach.defaultTeamId
+    if (!teamId) return { ok: false, error: "Pick a team for a team-scoped announcement" }
+    const { data: team, error: teamErr } = await svc.from("teams").select("id, location_id, team_lead_id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).maybeSingle()
+    if (teamErr) return { ok: false, error: "That team could not be read right now." }
+    if (!team || !reach.teamIn(team as AnnouncementTeam)) {
+      return { ok: false, error: reach.brokerage ? "That team is not in your brokerage — nothing was sent." : "That team is outside the teams you lead or the offices you oversee — nothing was sent." }
     }
+    scope = "team"
   }
 
   // ── Author attribution (mirrors the platform-announcement idiom) ──
@@ -720,23 +733,34 @@ export async function draftTeamAnnouncementAction(input: {
   }
 }
 
-/** Teams the broker/admin composer can address (id + name). Principal-gated. */
+/** The audiences the composer may offer — the SAME rule the send applies (announcementReach), so the list never offers what the
+ *  send refuses: `brokerage` (may address the whole brokerage) and the teams inside the sender's reach (id + name).
+ *  Principal-gated: a seat that is not the tenancy principal is offered nothing. */
 export async function listAnnouncementTeamsAction(): Promise<{
   ok: boolean
   teams?: Array<{ id: string; name: string }>
+  brokerage?: boolean
   error?: string
 }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Not authenticated" }
-  if (!BROADCAST_ADMIN_ROLES.has(ctx.role)) return { ok: true, teams: [] }
   const { createServiceClient } = await import("@/lib/supabase/service")
+  const { isTenancyPrincipal } = await import("@/lib/kernel/tenancy-principal")
   const svc = createServiceClient()
-  const { data } = await svc
+  const who = { userId: ctx.userId, brokerageId: ctx.brokerageId, role: ctx.role }
+  if (!(await isTenancyPrincipal(svc, who))) return { ok: true, teams: [], brokerage: false }
+  const reach = await announcementReach(svc, who)
+  if (!reach.ok) return { ok: false, error: reach.error }
+  const { data, error } = await svc
     .from("teams")
-    .select("id, name")
+    .select("id, name, location_id, team_lead_id")
     .eq("brokerage_id", ctx.brokerageId)
     .is("deleted_at", null)
     .order("name")
     .limit(100)
-  return { ok: true, teams: ((data ?? []) as Array<{ id: string; name: string }>) }
+  if (error) return { ok: false, error: "Your teams could not be read right now." }
+  const teams = ((data ?? []) as Array<AnnouncementTeam & { name: string | null }>)
+    .filter((t) => reach.teamIn(t))
+    .map((t) => ({ id: t.id, name: String(t.name ?? "").trim() || "Unnamed team" }))
+  return { ok: true, teams, brokerage: reach.brokerage }
 }
