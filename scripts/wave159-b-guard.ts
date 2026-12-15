@@ -289,9 +289,17 @@ function main() {
   // assigned-deal arm (transactions.coordinator_id, or a transaction_assignments row, resolving to
   // transaction_coordinators.user_id = auth.uid()) in USING and again in WITH CHECK. That is the rule
   // lib/auth/deal-work-ownership.ts applies in code.
+  // Lane QS (2026-12-15, owner R6 ruling "a TC reaches only ASSIGNED deals"): the arm counts only when it is the LIVE assignment
+  // rule of lib/auth/agent-work-oversight.ts readLiveAssignmentRows — the coordinator row ACTIVE (is_active is not false) and of
+  // the caller's tenant, and the assignment row of the caller's tenant and not ENDED (ended_at is null, m1415). The first text
+  // admitted an inactive coordinator, another tenant's coordinator row and an ended assignment; the finder no longer counts it.
   const brokerStmts = [...p2x.matchAll(/ALTER\s+POLICY\s+trx_broker_\w+\s+ON\s+public\.\w+[\s\S]*?;/gi)].map((m) => m[0])
   const TENANT_WIDE_TC = /array\[[^\]]*'tc'[^\]]*\]/i
-  const TC_ARM = /current_user_type\(\) = 'tc' and transaction_id in \(select t\.id from public\.transactions t where[^;]*?t\.coordinator_id in \(select c\.id from public\.transaction_coordinators c where c\.user_id = auth\.uid\(\)\)[^;]*?public\.transaction_assignments ta join public\.transaction_coordinators c on c\.id = ta\.coordinator_id where c\.user_id = auth\.uid\(\)/g
+  const LIVE_COORDINATOR = "c\\.user_id = auth\\.uid\\(\\) and c\\.brokerage_id = current_user_brokerage_id\\(\\) and c\\.is_active is not false"
+  const TC_ARM = new RegExp("current_user_type\\(\\) = 'tc' and transaction_id in \\(select t\\.id from public\\.transactions t where[^;]*?" +
+    `t\\.coordinator_id in \\(select c\\.id from public\\.transaction_coordinators c where ${LIVE_COORDINATOR}\\)[^;]*?` +
+    `public\\.transaction_assignments ta join public\\.transaction_coordinators c on c\\.id = ta\\.coordinator_id where ${LIVE_COORDINATOR}` +
+    " and ta\\.brokerage_id = current_user_brokerage_id\\(\\) and ta\\.ended_at is null\\)", "g")
   const tcArms = (s: string) => (s.match(TC_ARM) ?? []).length
   check("OC-5: Packet 2 gives a tc seat no tenant-wide reach — only its assigned deals, in USING and in WITH CHECK",
     brokerStmts.length === 2 && brokerStmts.every((s) => !TENANT_WIDE_TC.test(s) && tcArms(s) === 2), brokerStmts.map((s) => ({ tenantWideTc: TENANT_WIDE_TC.test(s), arms: tcArms(s) })))
@@ -299,6 +307,30 @@ function main() {
     TENANT_WIDE_TC.test("current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])") &&
     !TENANT_WIDE_TC.test("array['broker','broker_owner','broker_admin','admin','compliance_officer']") &&
     tcArms("current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()))") === 0)
+  // Positive controls for the live-assignment rule: the corrected arm counts once; the first (2026-12-07) text, and the corrected
+  // text missing only `ta.ended_at is null` or only `c.is_active is not false`, count none.
+  const LIVE_ARM = "current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid() and c.brokerage_id = current_user_brokerage_id() and c.is_active is not false) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid() and c.brokerage_id = current_user_brokerage_id() and c.is_active is not false and ta.brokerage_id = current_user_brokerage_id() and ta.ended_at is null)))"
+  const FIRST_ARM = "current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid())))"
+  check("POSITIVE CONTROL: the arm finder counts the live-assignment arm once, and none for the first text, an arm that keeps an ENDED assignment, or one that keeps an inactive coordinator",
+    tcArms(LIVE_ARM) === 1 && tcArms(FIRST_ARM) === 0 && tcArms(LIVE_ARM.replace(" and ta.ended_at is null", "")) === 0 &&
+    tcArms(LIVE_ARM.replace(" and c.is_active is not false)", ")")) === 0,
+    { live: tcArms(LIVE_ARM), first: tcArms(FIRST_ARM) })
+  // The same rule wherever a staged packet reads transaction_assignments as an ACCESS test (the alias `ta`): m1348's and m1383's
+  // inline arms, m1388's tc_assigned_to_listing and m1398's tc_assigned_to_transaction. Derived from the staged files, never a
+  // list; a packet that only alters the table (m1415) or writes its policies (m1399) names it without the alias and is not read.
+  // One finder: from the alias to the end of its statement (`;`) or of its function body (`$$`), whichever comes first.
+  const liveOnly = (rest: string) => {
+    const end = Math.min(...[rest.indexOf(";"), rest.indexOf("$$")].filter((i) => i >= 0), rest.length)
+    return /\bta\.ended_at\s+is\s+null\b/i.test(rest.slice(0, end))
+  }
+  const assignmentReads = staged.flatMap((m) => { const x = executable(m.sql); return [...x.matchAll(/public\.transaction_assignments\s+ta\b/gi)]
+    .map((hit) => ({ file: m.file.slice(0, 5), ended: liveOnly(x.slice(hit.index ?? 0)) })) })
+  console.log(`  · staged packets reading transaction_assignments as an access test: ${assignmentReads.length} site(s) in ${[...new Set(assignmentReads.map((r) => r.file))].join(", ") || "(none)"}`)
+  check("owner R6 ruling: every staged access test on transaction_assignments ignores an ENDED assignment (ta.ended_at is null)",
+    assignmentReads.length > 0 && assignmentReads.every((r) => r.ended), assignmentReads.filter((r) => !r.ended))
+  check("POSITIVE CONTROL: the ended-assignment finder rejects m1398's first text and accepts the corrected one",
+    !liveOnly("FROM public.transaction_assignments ta WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id))\n$$;") &&
+    liveOnly("FROM public.transaction_assignments ta WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id\n AND ta.ended_at IS NULL))\n$$;"))
 
   // ══ §E ═══════════════════════════════════════════════════════════════════
   section("§E THE OWNER'S DOCUMENTS")

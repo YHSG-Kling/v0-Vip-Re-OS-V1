@@ -4,7 +4,10 @@
 -- m1415 — A REASSIGNED COORDINATOR'S ASSIGNMENT IS ENDED, NOT DELETED.
 --
 -- WHO RUNS IT: the OWNER, in the Supabase SQL editor of project hrvaqgvukzxfskkcrwbt, as postgres. No lane and no integrator
--- applies it. One transaction. Independent of m1398 / m1399.
+-- applies it. One transaction. APPLY ORDER (lane QS correction, 2026-12-15): run this FIRST of the coordinator packets. m1398
+-- (tc_assigned_to_transaction), m1388 Part A (tc_assigned_to_listing), m1348 and m1383 (the inline tc arms) read
+-- transaction_assignments.ended_at so that an ENDED assignment admits nobody (owner R6 ruling: a TC reaches only ASSIGNED deals),
+-- and each of their step 0 blocks refuses, changing nothing, until this column exists. Independent of m1399.
 --
 -- WHY. When a deal's primary coordinator is reassigned, lib/transactions/tc-pool.ts writeCoordinatorAssignment ENDS the previous
 -- coordinator's transaction_assignments row (ended_at / ended_by) and every access reader (lib/auth/agent-work-oversight.ts
@@ -31,6 +34,9 @@
 --   ALTER TABLE public.transaction_assignments DROP COLUMN IF EXISTS ended_at;
 --   COMMIT;
 --   (the code keeps working: it fails closed without the column.)
+--   ORDER: roll back m1348, m1383, m1388 Part A and m1398 FIRST. A policy that names ended_at makes this DROP COLUMN refuse
+--   (2BP01, a dependent object); a LANGUAGE sql function body records no dependency, so with m1398 still applied the DROP would
+--   succeed and every read of public.transactions that reaches tc_assigned_to_transaction() would then ERROR 42703.
 
 BEGIN;
 

@@ -20,7 +20,10 @@
 --
 -- THE RULE (the same "assigned" the app uses — lib/auth/agent-work-oversight.ts resolveAssignedWork, and m1388's
 -- tc_assigned_to_listing): a coordinator reads a deal when an ACTIVE transaction_coordinators row of ITS OWN user, in the deal's
--- tenant, is the deal's coordinator_id OR holds a transaction_assignments row on it. A brokerage seat that may read the books
+-- tenant, is the deal's coordinator_id OR holds a transaction_assignments row on it that has not ENDED (ended_at IS NULL — m1415;
+-- the app's readLiveAssignmentRows ignores an ended row the same way). Lane QS correction, 2026-12-15 (owner R6 ruling: a TC
+-- reaches only ASSIGNED deals): the first text admitted a reassigned coordinator through its ended row. APPLY ORDER: after
+-- m1415; step 0 refuses without it. A brokerage seat that may read the books
 -- (can_read_brokerage_books(): the finance admins and the compliance officer) keeps reading every deal of the tenant. Agents,
 -- team leads, vendors and platform staff read through their OWN policies, which this packet does not touch.
 --
@@ -31,6 +34,8 @@
 --    WHERE n.nspname = 'public' AND p.proname = 'tc_assigned_to_transaction';      -- 0
 --   SELECT count(*) FROM public.users WHERE user_type = 'tc';                        -- 1 (LR52)
 --   SELECT count(*) FROM public.transaction_coordinators;                            -- 0 (LR52)
+--   SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transaction_assignments'
+--      AND column_name = 'ended_at';                                                 -- 1 (m1415 applied first)
 --
 -- AFTER (the owner runs these):
 --   SELECT qual FROM pg_policies WHERE schemaname = 'public' AND tablename = 'transactions'
@@ -47,6 +52,8 @@
 --     SELECT count(*) FROM public.transactions;                                      -- 0
 --   NEGATIVE, as that second tc, naming the first one's deal:
 --     SELECT count(*) FROM public.transactions WHERE id = '<the first tc''s deal>';  -- 0
+--   NEGATIVE, as the first tc after a service write ENDS its assignment row (ended_at = now()) and clears coordinator_id:
+--     SELECT count(*) FROM public.transactions;                                      -- 0
 --   POSITIVE, as a broker (can_read_brokerage_books): SELECT count(*) FROM public.transactions;   -- every deal of the tenant
 --
 -- ROLLBACK (exact):
@@ -80,6 +87,11 @@ BEGIN
   IF position('is_tc_role' in q) = 0 THEN
     RAISE EXCEPTION 'm1398: transactions_brokerage_staff_read no longer names is_tc_role() (%); re-read before applying', q;
   END IF;
+  -- lane QS correction 2026-12-15: an ENDED assignment admits nobody, so the test below reads ended_at (m1415).
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transaction_assignments'
+                  AND column_name = 'ended_at') THEN
+    RAISE EXCEPTION 'm1398 refused: transaction_assignments.ended_at is missing. Apply m1415 first; nothing changed';
+  END IF;
 END $$;
 
 -- THE ONE "ASSIGNED" TEST for a deal. Takes the deal and its tenant; reads the caller from auth.uid() only.
@@ -99,7 +111,8 @@ AS $$
         WHERE tc.user_id = auth.uid() AND tc.brokerage_id = p_brokerage_id AND tc.is_active IS NOT FALSE
           AND (t.coordinator_id = tc.id
                OR EXISTS (SELECT 1 FROM public.transaction_assignments ta
-                           WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id))
+                           WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id
+                             AND ta.ended_at IS NULL))
      )
 $$;
 REVOKE ALL ON FUNCTION public.tc_assigned_to_transaction(uuid, uuid) FROM PUBLIC, anon;

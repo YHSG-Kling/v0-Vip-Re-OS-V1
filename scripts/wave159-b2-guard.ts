@@ -68,7 +68,19 @@ function headerProblems(sql: string): string[] {
 const LIVE = new Set(LIVE_TABLES)
 const SNAP = new Map(Object.entries(SCHEMA_SNAPSHOT).map(([t, cols]) => [t, new Set(cols)]))
 
-function schemaProblems(sql: string, live: Set<string> = LIVE, snap: Map<string, Set<string>> = SNAP): string[] {
+/**
+ * A column the snapshot lacks is admitted in ONE case only (lane QS, 2026-12-15): another staged OWNER SQL PACKET adds it, AND
+ * this packet refuses to run without it — an executable `IF NOT EXISTS (SELECT 1 FROM information_schema.columns … table_name =
+ * '<table>' … column_name = '<column>') … RAISE EXCEPTION` step. m1383's tc arm reads transaction_assignments.ended_at, which
+ * m1415 adds (owner R6 ruling: an ENDED assignment admits nobody). Without the refusal it is still a nonexistent column.
+ */
+function refusesWithout(sql: string, table: string, column: string): boolean {
+  return new RegExp(`IF\\s+NOT\\s+EXISTS\\s*\\(\\s*SELECT\\s+1\\s+FROM\\s+information_schema\\.columns\\s+WHERE[^)]*table_name\\s*=\\s*'${table}'[^)]*` +
+    `column_name\\s*=\\s*'${column}'[^)]*\\)\\s*THEN\\s+RAISE\\s+EXCEPTION`, "i").test(executable(sql))
+}
+
+function schemaProblems(sql: string, live: Set<string> = LIVE, snap: Map<string, Set<string>> = SNAP,
+  stagedAdds: Map<string, Set<string>> = new Map()): string[] {
   const out: string[] = []
   const code = executable(sql)
   for (const m of code.matchAll(/\b(?:ON|FROM|JOIN|REFERENCES)\s+public\.(\w+)/gi)) {
@@ -86,7 +98,9 @@ function schemaProblems(sql: string, live: Set<string> = LIVE, snap: Map<string,
     for (const m of stmt.matchAll(/\b([a-z_]\w*)\.([a-z_]\w*)\b/gi)) {
       const tables = bound.get(m[1].toLowerCase())
       if (!tables) continue
-      if (![...tables].some((t) => snap.get(t)?.has(m[2]))) out.push(`${m[1]}.${m[2]} is not a column of ${[...tables].join("/")}`)
+      if ([...tables].some((t) => snap.get(t)?.has(m[2]))) continue
+      if ([...tables].some((t) => stagedAdds.get(t)?.has(m[2]) && refusesWithout(sql, t, m[2]))) continue
+      out.push(`${m[1]}.${m[2]} is not a column of ${[...tables].join("/")}`)
     }
   }
   // NEW./OLD. columns of a trigger function → the table the trigger is created ON.
@@ -192,6 +206,17 @@ const readOrNull = (f: string) => (existsSync(join(ROOT, f)) ? readFileSync(join
 
 const migDir = join(ROOT, "supabase/migrations")
 const migFiles = readdirSync(migDir)
+/** Columns a staged OWNER SQL PACKET adds that the snapshot does not hold: table → columns (read from the files, never a list). */
+const STAGED_ADDS = new Map<string, Set<string>>()
+for (const f of migFiles.filter((x) => x.endsWith(".sql"))) {
+  const sql = readFileSync(join(migDir, f), "utf8")
+  if (sql.split("\n")[0] !== HEADER) continue
+  for (const m of executable(sql).matchAll(/ALTER\s+TABLE\s+(?:ONLY\s+)?public\.(\w+)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/gi)) {
+    if (SNAP.get(m[1])?.has(m[2])) continue
+    if (!STAGED_ADDS.has(m[1])) STAGED_ADDS.set(m[1], new Set())
+    STAGED_ADDS.get(m[1])!.add(m[2])
+  }
+}
 const doc = readOrNull(DOC) ?? ""
 const sections = new Map<number, string>()
 for (const block of doc.split(/^(?=## )/m)) {
@@ -215,7 +240,8 @@ for (const n of PACKETS) {
   if (hits.length !== 1) continue
   const sql = readFileSync(join(migDir, hits[0]), "utf8")
   const h = headerProblems(sql); check(`m${n} §1 NOT APPLIED header, no applied/MET claim`, !h.length, h)
-  const s = schemaProblems(sql); check(`m${n} §2 names only live tables and snapshot columns`, !s.length, s)
+  const s = schemaProblems(sql, LIVE, SNAP, STAGED_ADDS)
+  check(`m${n} §2 names only live tables and snapshot columns (or a staged packet's column it refuses to run without)`, !s.length, s)
   const d = dropCreateProblems(sql); check(`m${n} §3 every DROP POLICY has its CREATE`, !d.length, d)
   const r = rollbackProblems(sql); check(`m${n} §4 rollback present; one BEGIN…COMMIT unit`, !r.length, r)
   const names = packetOnlyNames(sql)
@@ -242,6 +268,16 @@ check(`PC4 a nonexistent table is caught`,
 check(`PC5 a nonexistent alias column is caught`,
   schemaProblems(`ALTER POLICY p ON public.agents USING (id IN (SELECT a.id FROM public.agents a WHERE a.no_such_col_zz = 1));`)
     .some((p) => p.includes("no_such_col_zz")))
+{
+  const arm = `SELECT 1 FROM public.transaction_assignments ta WHERE ta.coordinator_id = 1 AND ta.ended_at IS NULL;`
+  const step0 = `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transaction_assignments' AND column_name = 'ended_at') THEN RAISE EXCEPTION 'x'; END IF; END $$;\n`
+  const adds = new Map([["transaction_assignments", new Set(["ended_at"])]])
+  const snapNoEnded = new Map(SNAP); snapNoEnded.set("transaction_assignments", new Set([...(SNAP.get("transaction_assignments") ?? [])].filter((c) => c !== "ended_at")))
+  check(`PC5b a staged packet's column is caught WITHOUT a step-0 refusal, admitted WITH one, and still caught when no packet adds it`,
+    schemaProblems(arm, LIVE, snapNoEnded, adds).some((p) => p.includes("ended_at")) &&
+    schemaProblems(step0 + arm, LIVE, snapNoEnded, adds).length === 0 &&
+    schemaProblems(step0 + arm, LIVE, snapNoEnded, new Map()).some((p) => p.includes("ended_at")))
+}
 check(`PC6 a nonexistent NEW. column of a trigger is caught`,
   schemaProblems(`CREATE FUNCTION public.f() RETURNS trigger AS $$ BEGIN IF NEW.no_such_col_zz THEN END IF; END $$;\nCREATE TRIGGER t BEFORE UPDATE ON public.agents FOR EACH ROW EXECUTE FUNCTION public.f();`)
     .some((p) => p.includes("no_such_col_zz")))

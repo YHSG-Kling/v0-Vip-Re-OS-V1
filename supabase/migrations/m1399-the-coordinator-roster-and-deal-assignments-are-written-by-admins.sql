@@ -23,7 +23,8 @@
 -- BEFORE (the owner runs these; STOP if any differs):
 --   SELECT tablename, policyname, cmd, permissive, roles::text, qual, with_check FROM pg_policies
 --    WHERE schemaname = 'public' AND tablename IN ('transaction_coordinators','transaction_assignments') ORDER BY 1, 2;
---     -- exactly 2 rows: tca_brokerage (ALL) and tc_brokerage (ALL), qual (brokerage_id = current_user_brokerage_id())
+--     -- exactly 2 rows: tca_brokerage (ALL) and tc_brokerage (ALL), PERMISSIVE, {public}, qual AND with_check both
+--     -- (brokerage_id = current_user_brokerage_id())  (re-read 2026-12-15, lane QS)
 --   SELECT (SELECT count(*) FROM public.transaction_coordinators), (SELECT count(*) FROM public.transaction_assignments);   -- 0, 0
 --
 -- AFTER (the owner runs these):
@@ -42,8 +43,14 @@
 --   DROP POLICY IF EXISTS tca_admin_write ON public.transaction_assignments;
 --   DROP POLICY IF EXISTS tc_tenant_select ON public.transaction_coordinators;
 --   DROP POLICY IF EXISTS tc_admin_write ON public.transaction_coordinators;
---   CREATE POLICY tca_brokerage ON public.transaction_assignments FOR ALL USING (brokerage_id = public.current_user_brokerage_id());
---   CREATE POLICY tc_brokerage ON public.transaction_coordinators FOR ALL USING (brokerage_id = public.current_user_brokerage_id());
+--   CREATE POLICY tca_brokerage ON public.transaction_assignments FOR ALL USING (brokerage_id = public.current_user_brokerage_id())
+--     WITH CHECK (brokerage_id = public.current_user_brokerage_id());
+--   CREATE POLICY tc_brokerage ON public.transaction_coordinators FOR ALL USING (brokerage_id = public.current_user_brokerage_id())
+--     WITH CHECK (brokerage_id = public.current_user_brokerage_id());
+--   (Lane QS correction, 2026-12-15: the live read of 2026-12-15 shows BOTH policies carry
+--   with_check (brokerage_id = current_user_brokerage_id()); the first rollback text omitted it, and a FOR ALL policy re-created
+--   without WITH CHECK falls back to its USING — the same expression here, so the effect was equal, but the text now restores the
+--   catalog byte-equivalent. After a rollback, the BEFORE query must again show qual AND with_check on both rows.)
 --   COMMIT;
 --
 -- CODE PRECONDITION (session-client writers of the two tables; scanned by `rg` over app/ and lib/, 2026-12-09, this lane):

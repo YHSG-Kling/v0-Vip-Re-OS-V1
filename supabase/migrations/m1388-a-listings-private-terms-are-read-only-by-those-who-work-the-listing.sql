@@ -8,7 +8,8 @@
 -- it breaks no reader. PART B (the column revoke that actually hides the private terms) must NOT run until the CODE PRECONDITION
 -- table in the packets document has no BREAKS row left: 55 client sites would be refused whole today (see CODE
 -- PRECONDITION below). APPLY ORDER: m1349, then m1375 (Part A's step 0 refuses without it), then m1386 (Part A's step 0 refuses
--- without it: this packet replaces ONE of m1386's policies), then this packet.
+-- without it: this packet replaces ONE of m1386's policies), and m1415 (Part A's step 0 refuses without
+-- transaction_assignments.ended_at), then this packet.
 --
 -- THE OWNER RULINGS THAT DECIDE THE RULE (quoted):
 --   OC-5 (owner, verbatim): "transaction coordinators and human isas have access to the contacts, listings and deals they are
@@ -70,7 +71,8 @@
 --   (4) a compliance officer, tenant-wide (OC-4 review);
 --   (5) a coordinator (tc / transaction_coordinator / coordinator) ONLY on a listing it is assigned to (OC-5): an active
 --       transaction_coordinators row of the caller, on a transaction of the listing, by transactions.coordinator_id or a
---       transaction_assignments row. A human ISA has NO listing assignment anywhere in the repo (resolveAssignedWork returns
+--       transaction_assignments row that has not ENDED (ended_at IS NULL — m1415; lane QS correction 2026-12-15, owner R6 ruling:
+--       a reassigned coordinator keeps no reach through its ended row). A human ISA has NO listing assignment anywhere in the repo (resolveAssignedWork returns
 --       listingIds [] for the ISA seat) and so reads no listing's terms here — fail closed;
 --   (6) platform staff (is_platform_admin(), platform_role = 'superadmin' — the existing predicate of platform_admin_read_listings).
 -- A contact seat and a vendor seat match none of these. The seat and the tenant come from the SESSION (auth.uid()), never from an
@@ -100,6 +102,8 @@
 --          has_column_privilege('anon','public.listings','seller_walkaway_price','SELECT'),
 --          has_column_privilege('authenticated','public.listings','showing_instructions','SELECT');                      -- t, t, t
 --   SELECT count(*) FROM public.listing_agreements;                                                                      -- 0
+--   SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transaction_assignments'
+--      AND column_name = 'ended_at';                                                                                    -- 1 (m1415 applied)
 --
 -- AFTER Part A (the owner runs these):
 --   SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_check,'')) FROM pg_policies
@@ -113,6 +117,7 @@
 --   NEGATIVE, as the same agent: SELECT count(*) FROM public.listing_private_terms(ARRAY['<a colleague's listing, same tenant>']::uuid[]);   -- 0
 --   NEGATIVE, as a test tc seat with no assignment: SELECT count(*) FROM public.listings;                                -- 0 (OC-5)
 --   POSITIVE, as that tc after a service write assigns it a transaction on one test listing: SELECT count(*) FROM public.listings;   -- 1
+--   NEGATIVE, as that tc after a service write ENDS that assignment (ended_at = now()): SELECT count(*) FROM public.listings;     -- 0
 --   NEGATIVE, as a contact seat and as a vendor seat: SELECT count(*) FROM public.listing_private_terms(ARRAY['<any listing>']::uuid[]);   -- 0
 --   NEGATIVE, as a second test agent: SELECT count(*) FROM public.listing_agreements WHERE listing_id = '<the first agent's listing>';   -- 0
 -- AFTER Part B:
@@ -191,13 +196,19 @@ BEGIN
      IS DISTINCT FROM '658e31ae2a93d58207314f1f203fc6a1' THEN
     RAISE EXCEPTION 'm1388 refused: tc_read_brokerage_listings differs from the 2026-12-08 live read (LR-W10). Read it back and re-draft.';
   END IF;
+  -- lane QS correction 2026-12-15: an ENDED assignment admits nobody, so tc_assigned_to_listing reads ended_at (m1415).
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transaction_assignments'
+                  AND column_name = 'ended_at') THEN
+    RAISE EXCEPTION 'm1388 refused: transaction_assignments.ended_at is missing. Apply m1415 first.';
+  END IF;
 END $$;
 
 BEGIN;
 
 -- OC-5: is the caller a coordinator ASSIGNED to this listing? Exactly resolveAssignedWork's rule: an ACTIVE coordinator row of the
 -- caller (is_active false assigns nothing), on a transaction of the listing, named by transactions.coordinator_id or by a
--- transaction_assignments row; every row pinned to the listing's tenant. A human ISA is not a listing assignee.
+-- transaction_assignments row that has not ENDED (ended_at IS NULL, m1415 — readLiveAssignmentRows ignores an ended row the same
+-- way; lane QS correction 2026-12-15); every row pinned to the listing's tenant. A human ISA is not a listing assignee.
 CREATE OR REPLACE FUNCTION public.tc_assigned_to_listing(p_listing_id uuid, p_brokerage_id uuid)
 RETURNS boolean
 LANGUAGE sql
@@ -214,7 +225,8 @@ AS $$
         WHERE tc.user_id = auth.uid() AND tc.brokerage_id = p_brokerage_id AND tc.is_active IS NOT FALSE
           AND (t.coordinator_id = tc.id
                OR EXISTS (SELECT 1 FROM public.transaction_assignments ta
-                           WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id))
+                           WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id
+                             AND ta.ended_at IS NULL))
      )
 $$;
 

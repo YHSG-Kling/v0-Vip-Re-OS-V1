@@ -160,7 +160,7 @@ COMMIT;
 
 File: `supabase/migrations/m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql` (lane 159B).
 
-**Who runs it:** the owner, with or after the WAVE156 §R.6 packet (still HELD; LR04 and LR46 show it unapplied). The agent statements are the §R.6 text verbatim, applied to three more tables. The broker statements follow §R.6 except for one difference, required by OC-5: `tc` reaches only assigned deals.
+**Who runs it:** the owner, with or after the WAVE156 §R.6 packet (still HELD; LR04 and LR46 show it unapplied), and **after m1415** (lane QS correction, 2026-12-15): a step 0 refuses, changing nothing, until `transaction_assignments.ended_at` exists. The agent statements are the §R.6 text verbatim, applied to three more tables. The broker statements follow §R.6 except for one difference, required by OC-5: `tc` reaches only assigned deals.
 
 **Why.**
 - LR29 shows `trx_agent_closing_checklist_items`, `trx_agent_transaction_lenders` and `trx_agent_transaction_documents` with `WITH CHECK (brokerage_id = current_user_brokerage_id())`.
@@ -188,9 +188,10 @@ SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_c
   - On write it requires the deal to be in the tenant.
 - **Transaction coordinators** (owner correction OC-5, 2026-12-07; revised the same day):
   - `tc` is no longer tenant-wide on these two tables. A `tc` seat reads and writes a row only when the row's deal is assigned to it, through `transactions.coordinator_id` or a `transaction_assignments` row whose `transaction_coordinators.user_id` is the caller.
+  - **Lane QS correction (2026-12-15, owner R6 ruling "a TC reaches only ASSIGNED deals").** The first text admitted an inactive coordinator row, a coordinator row of another tenant, and an ENDED assignment. Each arm now also requires `c.brokerage_id = current_user_brokerage_id()` and `c.is_active is not false`, and the assignment half requires `ta.brokerage_id = current_user_brokerage_id()` and `ta.ended_at is null`. That is exactly `readLiveAssignmentRows` / `resolveAssignedWork` in `lib/auth/agent-work-oversight.ts`: an inactive coordinator counts for nothing, and an ended row admits nobody. The broker expressions now sit at file lines 109 (USING) and 110 (WITH CHECK) for the checklist, 115 and 116 for lenders.
   - This is the rule `lib/auth/deal-work-ownership.ts` already applies in code.
   - LR52 (2026-12-07) counted 1 `tc` seat, 0 coordinator rows, 0 assignment rows and 0 deals with a coordinator. Today that seat reaches no checklist or lender row by its own session until a deal is assigned to it.
-  - LR54 (2026-12-07) evaluated every USING and WITH CHECK expression of this file as a read-only `WHERE` clause on its own table. All seven parse and resolve their names on the live database. Read with no signed-in user, they admit 0 rows, including the 1 live `transaction_lenders` row.
+  - LR54 (2026-12-07) evaluated every USING and WITH CHECK expression of this file as a read-only `WHERE` clause on its own table. All seven parse and resolve their names on the live database. Read with no signed-in user, they admit 0 rows, including the 1 live `transaction_lenders` row. That parse proof was taken on the first text; the corrected arms name `transaction_assignments.ended_at`, which exists only once m1415 has run, so they parse only after m1415 (step 0 checks exactly that).
 - No USING clause on an agent policy changes.
 
 **AFTER readback:**
@@ -204,6 +205,7 @@ SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_c
   - Signed in as a contact seat and as a vendor seat of a test tenant, an INSERT into each table is refused (42501).
   - The agent's insert onto a deal of tenant B is refused.
   - The `tc` seat's insert onto an unassigned deal E of tenant A is refused (42501), and that seat reads no checklist or lender row of E (OC-5).
+  - After a service write ENDS the seat's assignment on D (`ended_at = now()`, `coordinator_id` cleared), and again after its coordinator row is set `is_active = false`, the seat reads no checklist or lender row of D.
 
 **Rollback** (exact; restores the LR29 text; reopens cross-tenant inserts, so use it only to undo a measured breakage):
 ```sql
@@ -1276,13 +1278,13 @@ The verdicts are in `docs/operations/WAVE159-LIVE-SECURITY-READBACK.md` §8. Eve
     4. `trx_broker_transaction_repair_negotiations` on `public.transaction_repair_negotiations` (lines 82–84);
     5. `trx_broker_transaction_timeline` on `public.transaction_timeline` (lines 87–89).
   - **How.** In each of the five, replace the USING and the WITH CHECK with exactly the two expressions of Packet 2's `trx_broker_closing_checklist_items`:
-    - m1348 line 90 for USING;
-    - m1348 line 91 for WITH CHECK.
-    - Neither expression names its table: each reads only the row's `brokerage_id` and `transaction_id`. So the text is the same on all five tables, and is already parse-proved live by LR54.
+    - m1348 line 109 for USING;
+    - m1348 line 110 for WITH CHECK.
+    - Neither expression names its table: each reads only the row's `brokerage_id` and `transaction_id`. So the text is the same on all five tables. LR54 parse-proved the first text; the corrected text (lane QS, 2026-12-15) names `transaction_assignments.ended_at`, so it parses only once m1415 has run — run R-3 after m1415, as m1348 now must.
     - That means:
       - `'tc'` leaves the array, which becomes `broker, broker_owner, broker_admin, admin, compliance_officer`;
       - WITH CHECK keeps "the deal is in the tenant" for that tier;
-      - a new OR-arm admits `current_user_type() = 'tc'` only when `transaction_id` is a deal of the tenant whose `coordinator_id` is one of the caller's `transaction_coordinators` rows, or that has a `transaction_assignments` row naming one.
+      - a new OR-arm admits `current_user_type() = 'tc'` only when `transaction_id` is a deal of the tenant whose `coordinator_id` is one of the caller's ACTIVE (`is_active is not false`) `transaction_coordinators` rows of the same tenant, or that has a not-ENDED (`ended_at is null`) `transaction_assignments` row of the same tenant naming one (the owner R6 ruling; `readLiveAssignmentRows` in `lib/auth/agent-work-oversight.ts`).
   - **Unchanged:** the five `trx_agent_*` statements, the BEFORE read and the rollback text.
   - **Also re-run with the change:** the packet's §4 seat table measures `tc` as tenant-wide ("allowed" on every operation). Re-measure it, expecting a `tc` seat to be allowed on an assigned deal and refused (42501) on an unassigned deal of the same tenant.
   - The owner may instead rule that `tc` keeps tenant-wide reach on these five. Either way the ruling is recorded in the packet before it runs. `scripts/wave159-b-guard.ts` §E fails while any WAVE156 broker statement listing `tc` tenant-wide is not named here.
@@ -1524,25 +1526,35 @@ packet stops that. Until you run it, the disbursement instruction can name a pay
 
 File: `supabase/migrations/m1383-a-transaction-commission-is-written-by-finance.sql` (lane 159B2; R2A-08, P1).
 
-**Who runs it:** the owner. No lane and no integrator applies it.
+**Who runs it:** the owner, **after m1415** (lane QS correction, 2026-12-15: a step 0 refuses, changing nothing, until
+`transaction_assignments.ended_at` exists). No lane and no integrator applies it.
 
-**Why** (file lines 7–21). `trx_agent_transaction_commissions` (FOR ALL) lets the deal's agent write the commission lines, with a
+**Why** (file lines 8–21). `trx_agent_transaction_commissions` (FOR ALL) lets the deal's agent write the commission lines, with a
 WITH CHECK that never names the deal; `trx_broker_transaction_commissions` (FOR ALL) lets broker, admin and `tc` write
 tenant-wide. 0 rows.
 
-**BEFORE readback** (file lines 38–40): `trx_agent_… ea9a9e01…` and `trx_broker_… ebd81ef9…`, both ALL; 0 rows.
+**BEFORE readback** (file lines 39–44): `trx_agent_… ea9a9e01…` and `trx_broker_… ebd81ef9…`, both ALL; 0 rows; and
+`transaction_assignments.ended_at` present (1 — m1415 applied first). Re-read live 2026-12-15 (lane QS): both fingerprints MATCH,
+0 rows.
 
-**The change** (file lines 72–94): both policies are re-created FOR SELECT with their USING text unchanged (every read stays,
-including `tc`'s tenant-wide READ — that is the OC-5 question, not this packet's); three new write policies,
+**The change** (file lines 86–117): both policies are re-created FOR SELECT. The agent's USING is unchanged. The broker tier's
+USING keeps broker, admin and the dead `super_admin` tenant-wide, but **`tc` is no longer tenant-wide** (lane QS correction,
+2026-12-15, owner R6 ruling "a TC reaches only ASSIGNED deals", OC-5, and CLAUDE.md §5 "never another agent's private payout"):
+`'tc'` leaves the array and the same assigned-deal arm as m1348 is OR-ed in — an ACTIVE coordinator row of the caller in the deal's
+tenant is the deal's `coordinator_id`, or holds a not-ENDED (`ended_at is null`) `transaction_assignments` row on it. The first
+text re-created the tenant-wide `tc` read verbatim. **Owner question left open:** whether an assigned `tc` should read its deal's
+commission lines at all; this text is strictly narrower than today and the arm can be dropped. Three new write policies,
 `transaction_commissions_finance_insert` / `_update` / `_delete`, admit the finance seat on a deal of its tenant; anon loses writes.
 
-**AFTER readback** (file lines 41–48).
-- **Positive:** five policies; the two `trx_*` now SELECT with the same qual; the finance door and a broker's session insert work;
-  the deal's agent still reads the deal's lines.
-- **Negative:** anon INSERT false; the deal's agent's and a `tc`'s `POST` is refused 42501; `PATCH … {"status":"paid"}` returns `[]`.
+**AFTER readback** (file lines 45–57).
+- **Positive:** five policies; `trx_agent_*` now SELECT with the same qual; `trx_broker_*` SELECT naming `transaction_assignments`
+  and `ended_at`, `'tc'` gone from the array; the finance door and a broker's session insert work; the deal's agent still reads
+  the deal's lines; a `tc` that is the coordinator of one test deal reads that deal's lines and no other's.
+- **Negative:** anon INSERT false; the deal's agent's and a `tc`'s `POST` is refused 42501; `PATCH … {"status":"paid"}` returns `[]`;
+  a `tc` with no active coordinator row, or whose only assignment is ENDED, reads 0 lines.
 
-**Rollback** (file lines 44–61): drops the three new policies and re-creates both FOR ALL policies with the exact 2026-12-07 text;
-the anon grant back.
+**Rollback** (file lines 58–74): drops the three new policies and re-creates both FOR ALL policies with the exact 2026-12-07 text
+(tenant-wide `tc` included — the rollback restores today, it does not keep the correction); the anon grant back.
 
 **Risk.** 159F1's list: 7 writer rows on this table, 5 service, 2 session (below).
 
@@ -1716,13 +1728,13 @@ voice. This packet stops that. Until you run it, an agent's voice is only as saf
 
 File: `supabase/migrations/m1388-a-listings-private-terms-are-read-only-by-those-who-work-the-listing.sql` (lane 159W; R2E-04, P1). This section replaces the earlier "Owner question — every agent reads every listing's private terms" (lane 159B2, no packet drafted). The question is answered by the owner's own rulings, quoted in the file's header: OC-5 ("transaction coordinators and human isas have access to the contacts, listings and deals they are assigned to"), CLAUDE.md §5 (commission shown to the agent's own and the team lead's teams', never another agent's), OC-2 ("owners should be tenant wide and brokers should be per location") and OC-4 (compliance reviews tenant-wide).
 
-**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. **Two parts, each its own transaction.** Part A (the reach rule, the read door, two row policies) changes no column grant and breaks no reader; it can run alone. Part B (the column revoke that actually hides the three terms) must not run until the CODE PRECONDITION table below has no BREAKS row left. **Apply order:** m1349, m1375, m1386, then m1388 (Part A's step 0 refuses without m1375 and without m1386).
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. **Two parts, each its own transaction.** Part A (the reach rule, the read door, two row policies) changes no column grant and breaks no reader; it can run alone. Part B (the column revoke that actually hides the three terms) must not run until the CODE PRECONDITION table below has no BREAKS row left. **Apply order:** m1349, m1375, m1386, m1415, then m1388 (Part A's step 0 refuses without m1375, without m1386, and — lane QS correction, 2026-12-15 — without `transaction_assignments.ended_at` from m1415).
 
 **How it extends m1386 (one canonical path).** m1386 restricts contact and vendor seats on `listing_agreements` and the showing tables by `ALTER POLICY … is_tenant_staff_seat()`. It does not touch `public.listings` (the earlier brief said it did; it does not), and a staff seat, every agent, still reads every agreement. m1388 uses the same style (a policy predicate over a `SECURITY DEFINER` helper with a pinned `search_path`, as m1375 does), supersedes exactly one of m1386's eighteen policies (`listing_agreements_tenant_select`) and takes the office arm from m1375's `broker_office_reaches_contact()` rather than writing a second office resolver. m1386 is not edited: it stays a correct first step and runs first. The column mechanism is m1369's (a table-level REVOKE cannot be narrowed by a column REVOKE, so the table grant goes and every other column is granted back by name).
 
 **Why** (file header). LIVE READ 2026-12-08T01:05:44Z (`pg_policies` on `listings`, 15 policies; 3 rows): `agent_read_own_listings` is `user_type = 'agent' AND brokerage_id = <the caller's tenant>`, so every agent reads every listing row, `commission_rate`, `seller_walkaway_price` and `showing_instructions` included; `tc_read_brokerage_listings` reads the whole tenant (OC-5 says assigned only). LIVE READ 2026-12-08T01:05:57Z: `anon` and `authenticated` hold SELECT on all 73 columns at table level. LIVE READ 2026-12-08T01:09:36Z: 6 agent, 1 broker, 1 tc, 1 team_lead, 1 compliance_officer, 3 admin, 4 contact, 4 vendor, 2 system seats.
 
-**The rule.** Who may read a listing's private terms: (1) its own agent; (2) the team lead of its team or its agent's team; (3) a broker or broker_owner by office (m1375's rule); (4) a compliance officer, tenant-wide; (5) a coordinator only on a listing it is assigned (an active `transaction_coordinators` row, on a transaction of the listing, by `transactions.coordinator_id` or `transaction_assignments` — exactly `resolveAssignedWork`); (6) platform staff (`is_platform_admin()`). A human ISA has no listing assignment anywhere in the repo (`resolveAssignedWork` returns `listingIds: []` for the ISA seat), so it reads no listing's terms: fail closed. A contact or a vendor seat matches none. Everyone else in the tenant still reads the public facts. The rule lives in ONE function, `listing_private_terms_reachable(listing_id)`; `listing_private_terms(uuid[])` is the read door and the `listing_agreements` select policy asks the same function.
+**The rule.** Who may read a listing's private terms: (1) its own agent; (2) the team lead of its team or its agent's team; (3) a broker or broker_owner by office (m1375's rule); (4) a compliance officer, tenant-wide; (5) a coordinator only on a listing it is assigned (an active `transaction_coordinators` row, on a transaction of the listing, by `transactions.coordinator_id` or a `transaction_assignments` row that has not ENDED, `ended_at IS NULL` — exactly `resolveAssignedWork` / `readLiveAssignmentRows`; the ended-row clause is the lane QS correction of 2026-12-15, owner R6 ruling); (6) platform staff (`is_platform_admin()`). A human ISA has no listing assignment anywhere in the repo (`resolveAssignedWork` returns `listingIds: []` for the ISA seat), so it reads no listing's terms: fail closed. A contact or a vendor seat matches none. Everyone else in the tenant still reads the public facts. The rule lives in ONE function, `listing_private_terms_reachable(listing_id)`; `listing_private_terms(uuid[])` is the read door and the `listing_agreements` select policy asks the same function.
 
 **BEFORE readback** (file header). Expect, and STOP if any differs:
 ```sql
@@ -1732,14 +1744,16 @@ SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHE
    AND p.proname IN ('listing_private_terms','listing_private_terms_reachable','tc_assigned_to_listing');   -- 0
 SELECT has_column_privilege('authenticated','public.listings','commission_rate','SELECT');                  -- t
 SELECT count(*) FROM public.listing_agreements;                                                             -- 0
+SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transaction_assignments'
+   AND column_name = 'ended_at';                                                                            -- 1 (m1415 applied)
 ```
-Also m1375 and m1386 applied (the file's step 0 checks both and refuses otherwise).
+Also m1375, m1386 and m1415 applied (the file's step 0 checks all three and refuses otherwise). Re-read live 2026-12-15 (lane QS): the fingerprint MATCHES `658e31ae…`, 0 of the three functions, the three column privileges t/t/t, 0 agreements; m1375, m1386 and m1415 are NOT applied, so step 0 refuses today — that is the dependency, not drift.
 
 **The change.** Part A: three `SECURITY DEFINER` functions (`tc_assigned_to_listing`, `listing_private_terms_reachable`, `listing_private_terms`), EXECUTE for `authenticated` and `service_role` only; `tc_read_brokerage_listings` gains the assigned-listing arm; `listing_agreements_tenant_select` becomes tenant AND (the listing's terms reachable OR the agreement's own agent OR the seller's own agreement). Part B: `REVOKE SELECT ON public.listings` from `anon` and `authenticated`, then `GRANT SELECT (<the 70 other columns>)`, the column list derived from the catalog at run time, never typed. The one list is `restricted constant text[]` in Part B.
 
 **AFTER readback.**
 - **Positive (Part A):** a test agent reads exactly its own listing through `listing_private_terms(ARRAY[<own listing>])`; a coordinator seat reads exactly 1 listing after a service write assigns it a transaction on one test listing.
-- **Negative (Part A):** the same agent reads 0 rows for a colleague's listing; an unassigned coordinator reads 0 listings (OC-5); a contact seat and a vendor seat read 0 rows from the door; a second agent reads 0 `listing_agreements` for the first agent's listing.
+- **Negative (Part A):** the same agent reads 0 rows for a colleague's listing; an unassigned coordinator reads 0 listings (OC-5), and so does that coordinator once a service write ENDS its assignment (`ended_at = now()`); a contact seat and a vendor seat read 0 rows from the door; a second agent reads 0 `listing_agreements` for the first agent's listing.
 - **Positive (Part B):** `SELECT id, list_price, address FROM public.listings` as an agent still returns every listing of the tenant (public facts); `commission_rate` through the door returns 1 row for the agent's own listing; `service_role` still reads `commission_rate`; `authenticated` holds exactly 70 SELECT columns.
 - **Negative (Part B):** as an agent, `SELECT commission_rate FROM public.listings` and `SELECT * FROM public.listings` are refused with 42501; `has_column_privilege` is false for the three columns for `authenticated` and `anon`, true for `service_role`.
 
@@ -1800,17 +1814,17 @@ Also m1375 and m1386 applied (the file's step 0 checks both and refuses otherwis
 
 File: `supabase/migrations/m1398-a-coordinator-reads-only-the-deals-assigned-to-it.sql` (round Y, lane Y5, gate G159-N12).
 
-**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. Independent of m1399.
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. Independent of m1399. **After m1415** (lane QS correction, 2026-12-15): step 0 refuses, changing nothing, until `transaction_assignments.ended_at` exists.
 
 **Why.** OC-5: "transaction coordinators and human isas have access to the contacts, listings and deals they are assigned to." G159-N12's negative: two coordinators of one office must not read each other's unassigned deals by virtue of the same-office role alone. LIVE READ LR18: `transactions_brokerage_staff_read` is `has_brokerage_access(brokerage_id) AND (can_read_brokerage_books() OR is_tc_role())`, so every coordinator reads every deal of the tenant through PostgREST. LIVE READ LR52: 1 `tc` seat, 0 coordinator rows, 0 assignments.
 
-**BEFORE readback.** `transactions_brokerage_staff_read` exists and its qual names `is_tc_role()`; no function `tc_assigned_to_transaction`; 1 `tc` seat; 0 coordinator rows. The file's step 0 refuses otherwise.
+**BEFORE readback.** `transactions_brokerage_staff_read` exists and its qual names `is_tc_role()`; no function `tc_assigned_to_transaction`; 1 `tc` seat; 0 coordinator rows; `transaction_assignments.ended_at` present (m1415). The file's step 0 refuses otherwise. Re-read live 2026-12-15 (lane QS): the qual is `(has_brokerage_access(brokerage_id) AND (can_read_brokerage_books() OR is_tc_role()))`, 0 functions, 1 `tc` seat, 0 coordinator rows — MATCH; `ended_at` absent, so m1415 runs first.
 
-**The change.** One `SECURITY DEFINER` function, `tc_assigned_to_transaction(transaction_id, brokerage_id)` (an active coordinator row of the caller, in the deal's tenant, is the deal's `coordinator_id` or holds a `transaction_assignments` row on it — the same "assigned" as `resolveAssignedWork` and m1388's `tc_assigned_to_listing`), EXECUTE for `authenticated` and `service_role` only. `transactions_brokerage_staff_read` becomes `has_brokerage_access(brokerage_id) AND (can_read_brokerage_books() OR tc_assigned_to_transaction(id, brokerage_id))`.
+**The change.** One `SECURITY DEFINER` function, `tc_assigned_to_transaction(transaction_id, brokerage_id)` (an active coordinator row of the caller, in the deal's tenant, is the deal's `coordinator_id` or holds a `transaction_assignments` row on it that has not ENDED, `ended_at IS NULL` — the same "assigned" as `resolveAssignedWork` / `readLiveAssignmentRows` and m1388's `tc_assigned_to_listing`; the ended-row clause is the lane QS correction of 2026-12-15, owner R6 ruling — the first text let a reassigned coordinator keep reading through its ended row), EXECUTE for `authenticated` and `service_role` only. `transactions_brokerage_staff_read` becomes `has_brokerage_access(brokerage_id) AND (can_read_brokerage_books() OR tc_assigned_to_transaction(id, brokerage_id))`.
 
 **AFTER readback.**
 - **Positive:** a coordinator assigned one test deal reads exactly 1 transaction; a broker still reads every deal of the tenant.
-- **Negative:** a second coordinator of the same office with no assignment reads 0 transactions, and 0 when it names the first one's deal.
+- **Negative:** a second coordinator of the same office with no assignment reads 0 transactions, and 0 when it names the first one's deal; the first coordinator reads 0 once a service write ENDS its assignment row and clears `coordinator_id`.
 
 **Rollback** (file header, exact). Put the policy's USING back to the `is_tc_role()` arm, then drop the function.
 
@@ -1828,7 +1842,7 @@ File: `supabase/migrations/m1399-the-coordinator-roster-and-deal-assignments-are
 
 **Why.** LIVE READ LR52: `transaction_assignments.tca_brokerage` and `transaction_coordinators.tc_brokerage` are each the table's only policy — ALL, PERMISSIVE, `{public}`, qual `(brokerage_id = current_user_brokerage_id())`. Any signed-in seat of the tenant, a coordinator included, can insert an assignment row naming itself on any deal, or edit the roster, whatever the app's gate says. The app now assigns only through `lib/transactions/tc-pool.ts` (seat gate first, then the service client).
 
-**BEFORE readback.** Exactly 2 policies on the two tables, `tca_brokerage` and `tc_brokerage`; 0 coordinators and 0 assignments (LR52). The file's step 0 refuses otherwise.
+**BEFORE readback.** Exactly 2 policies on the two tables, `tca_brokerage` and `tc_brokerage`, each qual and with_check `(brokerage_id = current_user_brokerage_id())`; 0 coordinators and 0 assignments (LR52; re-read live 2026-12-15 by lane QS — MATCH). The file's step 0 refuses otherwise.
 
 **The change.** Each table: the ALL policy is replaced by a tenant SELECT policy and an ALL policy for `brokerage_id = current_user_brokerage_id() AND is_brokerage_admin()` in both USING and WITH CHECK. `is_brokerage_admin()` is the SQL mirror of `TENANT_ADMIN_USER_TYPES` (m602), the same roster the roster page's gate (`isAdminOrBroker`) reads.
 
@@ -1836,7 +1850,7 @@ File: `supabase/migrations/m1399-the-coordinator-roster-and-deal-assignments-are
 - **Positive:** a coordinator still reads its own roster row; a broker inserts an assignment for a coordinator of its tenant (1 row).
 - **Negative:** a coordinator's INSERT of an assignment naming itself is refused (42501); an agent's UPDATE of a roster row changes 0 rows.
 
-**Rollback** (file header, exact). Drop the four new policies and recreate `tca_brokerage` and `tc_brokerage` as LR52 read them.
+**Rollback** (file header, exact). Drop the four new policies and recreate `tca_brokerage` and `tc_brokerage` as LR52 read them — with BOTH `USING` and `WITH CHECK (brokerage_id = public.current_user_brokerage_id())`. Lane QS correction, 2026-12-15: the live re-read shows both policies carry that `with_check`; the first rollback text omitted it. (A FOR ALL policy without WITH CHECK falls back to its USING, the same expression here, so the effect was equal; the text now restores the catalog as read.)
 
 **Code precondition** (session-client writers of the two tables, this lane's scan): `app/dashboard/settings/team/tc/tc-actions.ts` (create, update and delete a coordinator, unassign) writes on the session client behind `requireTcAdmin`, whose roster is `is_brokerage_admin()`'s, so it keeps working. `lib/transactions/tc-pool.ts` and `lib/kernel/users.ts` write on the service client and are unaffected. No other file writes either table.
 
@@ -2407,7 +2421,7 @@ File: `supabase/migrations/m1405-a-legacy-sso-connection-is-quarantined-until-it
 
 ## Packet — m1415: a reassigned coordinator's assignment is ended, not deleted (lane Y5 follow-up)
 
-File: `supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql` (round Y follow-up, lane Y5; gate G159-N12, owner ruling §2C: an assigned TC sees only the deals actually assigned to them). Independent of m1398 / m1399. It was written as m1404 and renumbered by the integrator: m1404 is the SSO packet above.
+File: `supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql` (round Y follow-up, lane Y5; gate G159-N12, owner ruling §2C: an assigned TC sees only the deals actually assigned to them). **Apply it FIRST of the coordinator packets** (lane QS correction, 2026-12-15): m1398, m1388 Part A, m1348 and m1383 — and the corrected R-3 text — read `transaction_assignments.ended_at` so that an ENDED assignment admits nobody, and each of their step 0 blocks refuses, changing nothing, until this column exists. Independent of m1399. It was written as m1404 and renumbered by the integrator: m1404 is the SSO packet above.
 
 **Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
 
@@ -2415,14 +2429,16 @@ File: `supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-n
 
 **The change.** It adds `ended_at timestamptz` and `ended_by uuid` (FK to `users.id`, on delete set null). The backfill marks every existing `is_primary = false` row as ended, because before this column the single writer only ever demoted a primary and never added helpers. LR52 counted 0 assignment rows live.
 
-**BEFORE readback** (file lines 21–24): the two columns are absent (0 rows), and `is_primary = false` rows number 0.
+**BEFORE readback** (file lines 22–25): the two columns are absent (0 rows), and `is_primary = false` rows number 0.
 
-**AFTER readback** (file lines 26–28):
+**AFTER readback** (file lines 27–29):
 - **Positive:** the column query returns 2 rows.
 - **Negative:** no `is_primary = false` row has `ended_at` NULL.
 - Then regenerate the schema caches so `transaction_assignments` lists `ended_at` and `ended_by`.
 
-**Rollback** (file lines 30–34, exact): drop both columns. The code keeps working because it fails closed without them.
+**Rollback** (file lines 31–39, exact): drop both columns. The code keeps working because it fails closed without them. **Order:** roll back m1348, m1383, m1388 Part A and m1398 first. A policy naming `ended_at` makes the DROP COLUMN refuse (2BP01); a `LANGUAGE sql` function body records no dependency, so with m1398 still in place the drop would succeed and every read of `public.transactions` reaching `tc_assigned_to_transaction()` would then ERROR 42703.
+
+**BEFORE re-read live 2026-12-15 (lane QS):** `ended_at` / `ended_by` absent (0 rows); `is_primary = false` rows 0 — MATCH.
 
 **Code waiting on this packet:**
 
