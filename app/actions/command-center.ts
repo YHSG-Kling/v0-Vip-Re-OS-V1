@@ -55,6 +55,82 @@ async function requireApprover(): Promise<{ userId: string; brokerageId: string;
 }
 
 type Approver = { userId: string; brokerageId: string; isSuperadmin: boolean; role: string }
+
+/**
+ * WAVE 159 round QZ (lane QA, owner directive 2026-12-15 §2): a ROUTINE CLIENT MESSAGE is decided by whoever the delegated-
+ * authority rule admits — the assigned agent, a coordinator or human ISA assigned to the client, an admin, team lead or
+ * compliance officer whose scope covers it (lib/kernel/approval-authority.ts DECISION_DOMAINS.routine_message) — not only the
+ * three approver seats. The SESSION gives the person and the tenant (never the request body); the seat is the database's.
+ */
+async function requireSessionSeat(): Promise<Approver | { error: string }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: "Not authenticated" }
+  const { data: u, error: uErr } = await supabase.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+  if (uErr) return { error: "Your account could not be read — try again in a moment." }
+  if (!u?.brokerage_id) return { error: "Your account has no brokerage — nothing to approve." }
+  return { userId: user.id, brokerageId: u.brokerage_id, isSuperadmin: false, role: u.user_type ?? "" }
+}
+
+/**
+ * THE CLIENT-MESSAGE DECISION (approve or reject), for every seat the delegated-authority rule admits:
+ *   1. the approver seats keep the office rule they always had (clientMessageReach — its refusals word for word);
+ *   2. EVERY seat is then re-checked AT EXECUTION (authorizeDecisionActor): seat active, membership active and covering the
+ *      client, canonical reach — a revoked or inactive person's queued decision is refused here and handed on (rerouteDecision);
+ *   3. the decision is CLAIMED on the ledger per message revision (decideWithClaim): two people deciding at once produce one
+ *      approval and one send, and the loser is told who holds it.
+ */
+async function clientMessageDecision(verdict: "approve" | "reject", actionId: string, editedBody?: string, seenRevision?: string) {
+  const actor = await requireSessionSeat()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  const { AGENT_ACTION_APPROVER_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (AGENT_ACTION_APPROVER_USER_TYPES.has(actor.role)) {
+    const reach = await clientMessageReach(actor, actionId)
+    if (!reach.ok) return { ok: false, error: reach.error }
+  }
+  const svc = createServiceClient()
+  const authority = await import("@/lib/kernel/approval-authority")
+  const resource = { kind: "client_message" as const, id: actionId }
+  const may = await authority.authorizeDecisionActor(svc, { brokerageId: actor.brokerageId, userId: actor.userId, domain: "routine_message", resource })
+  if (!may.ok) {
+    if (may.unreadable) return { ok: false, error: `Nothing was decided — ${may.reason}. Try again in a moment.` }
+    // A decision that had been ROUTED to this person (queued for them) is handed on now — never left with someone who may not take it.
+    const { data: routed } = await svc.from("agent_action_ledger").select("id, detail").eq("brokerage_id", actor.brokerageId)
+      .eq("action", authority.DECISION_LEDGER_ACTIONS.route).eq("subject_id", actionId).limit(50)
+    const wasMine = ((routed ?? []) as Array<{ detail?: { assignee_user_id?: string } | null }>).some((r) => r.detail?.assignee_user_id === actor.userId)
+    if (wasMine) {
+      const next = await authority.rerouteDecision(svc, { brokerageId: actor.brokerageId, domain: "routine_message", resource, refusedUserId: actor.userId })
+      const handed = next.ok ? (next.decided ? ` It was handed to ${next.decided.name}.` : " Nobody else in scope may decide it, so it was escalated.") : ""
+      return { ok: false, error: `Not decided — ${may.reason}.${handed}` }
+    }
+    return { ok: false, error: `Not decided — ${may.reason}.` }
+  }
+  // BOUND TO THE VERSION THE PERSON SAW (EV-AUTH-04): a card carries the revision it showed; a substantive change since then is
+  // a different message and needs its own decision. A whitespace or tracking-parameter change keeps the revision (EV-AUTH-05).
+  if (typeof seenRevision === "string" && seenRevision && may.revision && seenRevision !== may.revision) {
+    return { ok: false, status: "skipped", error: "Not decided — this message changed after you opened it. Review the new version and decide again." }
+  }
+  const decided = await authority.decideWithClaim(svc, {
+    brokerageId: actor.brokerageId, actor: { type: "user", userId: actor.userId },
+    resource: { kind: "client_message", id: actionId, revision: may.revision ?? "unversioned" }, verdict,
+    detail: { decider_seat: may.candidate.seat, why: may.candidate.why },
+  }, async () => {
+    if (verdict === "approve") {
+      const { approveClientMessage } = await import("@/lib/agents/agent-client-messages")
+      const res = await approveClientMessage(actionId, actor.userId, editedBody, undefined, undefined, { brokerageId: actor.brokerageId })
+      return { ok: res.status === "sent", status: res.status as string, result: res.result as Record<string, unknown> | undefined }
+    }
+    const { rejectClientMessage } = await import("@/lib/agents/agent-client-messages")
+    const res = await rejectClientMessage(actionId, actor.userId, undefined, undefined, { brokerageId: actor.brokerageId })
+    return { ok: !!res.ok, status: "rejected", result: undefined }
+  })
+  if (!decided.ok) return { ok: false, status: "skipped", error: decided.reason }
+  await recordClientMessageDecision(actionId, actor, verdict === "approve" ? "approved" : "rejected", verdict === "approve" ? editedBody : undefined)
+  revalidatePath("/dashboard/admin/command-center")
+  return verdict === "approve"
+    ? { ok: decided.result.status === "sent", status: decided.result.status, result: decided.result.result }
+    : { ok: decided.result.ok, status: "rejected" as const }
+}
 type Reach = { ok: true } | { ok: false; error: string }
 
 /** WAVE 159 (lane 159A0b) — the agent (agents.id) who works ONE contact, read inside the SESSION tenant. A refused read refuses. */
@@ -475,7 +551,10 @@ async function loadScopedAction(queue: AgentQueue, actionId: string, brokerageId
   return { ok: true as const }
 }
 
-export async function approveAgentAction(params: { queue: Queue; actionId: string; editedBody?: string }) {
+export async function approveAgentAction(params: { queue: Queue; actionId: string; editedBody?: string; revision?: string }) {
+  // Deal-critical managers' client messages: approving SENDS the seller/buyer update — decided by the delegated-authority rule
+  // (wave 159 round QZ, lane QA), tenant + office + assignment reach BEFORE the claim, the send and the ledger row.
+  if (params?.queue === "client_message") return clientMessageDecision("approve", params.actionId, params.editedBody, params.revision)
   const actor = await requireApprover()
   if ("error" in actor) return { ok: false, error: actor.error }
 
@@ -500,17 +579,6 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
   }
   // WAVE 156 (156M, round 3): a send the sink HELD for a person — approving releases it CARRYING the approval's decision.
   if (params.queue === "held_send") return heldSendDecision("approve", params.actionId, actor, params.editedBody)
-  // Deal-critical managers' client messages: approving SENDS the seller/buyer update.
-  if (params.queue === "client_message") {
-    // WAVE 159 (lane 159A0b, §7.1 item 1): tenant + office reach BEFORE the claim, the send and the ledger row.
-    const reach = await clientMessageReach(actor, params.actionId)
-    if (!reach.ok) return { ok: false, error: reach.error }
-    const { approveClientMessage } = await import("@/lib/agents/agent-client-messages")
-    const res = await approveClientMessage(params.actionId, actor.userId, params.editedBody, undefined, undefined, { brokerageId: actor.brokerageId })
-    await recordClientMessageDecision(params.actionId, actor, "approved", params.editedBody)
-    revalidatePath("/dashboard/admin/command-center")
-    return { ok: res.status === "sent", status: res.status, result: res.result }
-  }
 
   const scope = await loadScopedAction(params.queue, params.actionId, actor.brokerageId, actor.isSuperadmin)
   if ("error" in scope) return { ok: false, error: scope.error }
@@ -525,7 +593,8 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
   return { ok: result.status !== "failed", status: result.status, result: result.result }
 }
 
-export async function rejectAgentAction(params: { queue: Queue; actionId: string }) {
+export async function rejectAgentAction(params: { queue: Queue; actionId: string; revision?: string }) {
+  if (params?.queue === "client_message") return clientMessageDecision("reject", params.actionId, undefined, params.revision)
   const actor = await requireApprover()
   if ("error" in actor) return { ok: false, error: actor.error }
 
@@ -543,16 +612,6 @@ export async function rejectAgentAction(params: { queue: Queue; actionId: string
     return { ok: res.ok, status: "rejected" as const, error: res.error }
   }
   if (params.queue === "held_send") return heldSendDecision("decline", params.actionId, actor)
-  if (params.queue === "client_message") {
-    // WAVE 159 (lane 159A0b, §7.1 item 1): tenant + office reach BEFORE the ledger row and the reject.
-    const reach = await clientMessageReach(actor, params.actionId)
-    if (!reach.ok) return { ok: false, error: reach.error }
-    await recordClientMessageDecision(params.actionId, actor, "rejected")
-    const { rejectClientMessage } = await import("@/lib/agents/agent-client-messages")
-    const res = await rejectClientMessage(params.actionId, actor.userId, undefined, undefined, { brokerageId: actor.brokerageId })
-    revalidatePath("/dashboard/admin/command-center")
-    return { ok: res.ok, status: "rejected" as const }
-  }
 
   const scope = await loadScopedAction(params.queue, params.actionId, actor.brokerageId, actor.isSuperadmin)
   if ("error" in scope) return { ok: false, error: scope.error }
@@ -633,4 +692,153 @@ export async function runTeamCommand(
   const acting = TEAM_ACTION_COMMANDS.has(parsed.name)
   if (acting && r.ok) revalidatePath("/dashboard/admin/command-center")
   return { ok: r.ok, spoken: r.spoken, command: parsed.name, acting }
+}
+
+// ═══ DELEGATED AUTHORITY — the doors that RECORD what the decision rule reads (wave 159 round QZ, lane QA) ═══════════════════
+// Every door below: person and tenant from the SESSION (requireSessionSeat), gate first, then the service client; the write is a
+// counted merge into the existing JSON column, and the ledger carries the receipt (ledgerSessionAction).
+
+/**
+ * Record a STANDING GRANT for the AI ISA (directive §2: "AI ISA acts under explicit, scoped policy grants as a machine actor").
+ * Signed by a person who holds a brokerage approver seat (standingPolicySignerPermitted) — never by the machine itself; scoped to
+ * the kinds of routine message, channels and audiences named, with a daily cap and a window; digest-signed, with the ledger
+ * receipt the release door checks. The AI ISA releases nothing on its own without one.
+ */
+export async function recordMachineGrantAction(input: { purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; effectiveFrom: string; expiresAt: string }): Promise<{ ok: true; grantId: string; digest: string } | { ok: false; error: string }> {
+  const actor = await requireSessionSeat()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  const svc = createServiceClient()
+  const authority = await import("@/lib/kernel/approval-authority")
+  const signer = await authority.standingPolicySignerPermitted(svc, actor.brokerageId, actor.userId)
+  if (!signer.ok) return { ok: false, error: `Not recorded — ${signer.reason}.` }
+  const { data: br, error: brErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", actor.brokerageId).maybeSingle()
+  if (brErr) return { ok: false, error: "Not recorded — the AI ISA's identity could not be read." }
+  const machineUserId = (br as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
+  if (!machineUserId) return { ok: false, error: "Not recorded — this brokerage's AI ISA identity is not set up." }
+  if (machineUserId === actor.userId) return { ok: false, error: "Not recorded — the AI ISA cannot grant itself anything." }
+  const now = new Date()
+  const v = authority.validateMachineGrantClass({ machine: "ai_isa", purposes: input?.purposes, channels: input?.channels, audiences: input?.audiences, max_per_day: input?.maxPerDay, effective_from: input?.effectiveFrom, expires_at: input?.expiresAt }, now)
+  if (!v.ok) return { ok: false, error: `Not recorded — ${v.errors.join("; ")}.` }
+  const { data: st, error: stErr } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (stErr) return { ok: false, error: "Not recorded — the brokerage's settings could not be read." }
+  const revision = authority.parseMachineGrants((st as { settings?: unknown } | null)?.settings).length + 1
+  const body = { id: crypto.randomUUID(), revision, ...v.value, machine_user_id: machineUserId, consent_rule: authority.MACHINE_GRANT_CONSENT_RULE, signed_by: actor.userId, signer_user_type: actor.role, signed_at: now.toISOString() }
+  const digest = await authority.machineGrantDigest(body)
+  const grant = { ...body, digest }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const out = await ledgerSessionAction({
+    brokerageId: actor.brokerageId, action: authority.MACHINE_GRANT_ACTIONS.record, actor: { type: "user", userId: actor.userId },
+    subject: { type: "brokerage", id: actor.brokerageId }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED",
+    detail: { grant_id: grant.id, digest, revision, class: v.value, machine_user_id: machineUserId },
+  }, async () => {
+    const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+    const key = authority.PUBLICATION_APPROVAL_POLICY_KEY
+    const w = await mergeBrokerageSettings(svc, actor.brokerageId, (cur: Record<string, unknown>) => {
+      const pa = cur[key] && typeof cur[key] === "object" && !Array.isArray(cur[key]) ? (cur[key] as Record<string, unknown>) : {}
+      const list = Array.isArray(pa[authority.MACHINE_GRANTS_KEY]) ? (pa[authority.MACHINE_GRANTS_KEY] as unknown[]) : []
+      return { [key]: { ...pa, [authority.MACHINE_GRANTS_KEY]: [...list, grant] } }
+    }, { policy: { type: "user", userId: actor.userId, reason: "standing grant for the AI ISA recorded" } })
+    return w.ok ? { success: true } : { success: false, error: `Not recorded — ${w.error}` }
+  })
+  if (!("success" in out) || !out.success) return { ok: false, error: ("error" in out && out.error) || "Not recorded." }
+  revalidatePath("/dashboard/admin/command-center")
+  return { ok: true, grantId: grant.id, digest }
+}
+
+/** Revoke a standing grant for the AI ISA — by a person who holds a brokerage approver seat, with a reason; ledgered. */
+export async function revokeMachineGrantAction(grantId: string, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const why = String(reason ?? "").trim()
+  if (!why) return { ok: false, error: "Say why the grant is revoked." }
+  const actor = await requireSessionSeat()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  const svc = createServiceClient()
+  const authority = await import("@/lib/kernel/approval-authority")
+  const signer = await authority.standingPolicySignerPermitted(svc, actor.brokerageId, actor.userId)
+  if (!signer.ok) return { ok: false, error: `Not revoked — ${signer.reason}.` }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const out = await ledgerSessionAction({
+    brokerageId: actor.brokerageId, action: authority.MACHINE_GRANT_ACTIONS.revoke, actor: { type: "user", userId: actor.userId },
+    subject: { type: "brokerage", id: actor.brokerageId }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED",
+    detail: { grant_id: String(grantId ?? ""), reason: why.slice(0, 500) },
+  }, async () => {
+    const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+    const key = authority.PUBLICATION_APPROVAL_POLICY_KEY
+    let found = false
+    const w = await mergeBrokerageSettings(svc, actor.brokerageId, (cur: Record<string, unknown>) => {
+      const pa = cur[key] && typeof cur[key] === "object" && !Array.isArray(cur[key]) ? (cur[key] as Record<string, unknown>) : {}
+      const list = Array.isArray(pa[authority.MACHINE_GRANTS_KEY]) ? (pa[authority.MACHINE_GRANTS_KEY] as Array<Record<string, unknown>>) : []
+      found = list.some((g) => g?.id === grantId)
+      return { [key]: { ...pa, [authority.MACHINE_GRANTS_KEY]: list.map((g) => (g?.id === grantId && !g.revoked_at ? { ...g, revoked_at: new Date().toISOString(), revoked_by: actor.userId, revoke_reason: why.slice(0, 500) } : g)) } }
+    }, { policy: { type: "user", userId: actor.userId, reason: `standing grant for the AI ISA revoked: ${why.slice(0, 200)}` } })
+    if (!w.ok) return { success: false, error: `Not revoked — ${w.error}` }
+    return found ? { success: true } : { success: false, error: "No such grant in your brokerage." }
+  })
+  if (!("success" in out) || !out.success) return { ok: false, error: ("error" in out && out.error) || "Not revoked." }
+  revalidatePath("/dashboard/admin/command-center")
+  return { ok: true }
+}
+
+/**
+ * Record a person's AVAILABILITY for decisions (away window), their recorded BACKUPS and their COMPETENCIES — the facts the
+ * actor selection ranks by. On the person's own ACTIVE membership(s) in the session tenant (organization_members.permissions
+ * .decision_coverage). The person themselves, or a tenant admin seat whose reach covers them, may set it. Each backup must hold
+ * a seat of this tenant; whether a backup may decide a given item is still judged per item (a backup never widens reach).
+ */
+export async function setDecisionCoverageAction(input: { userId?: string | null; awayFrom?: string | null; awayUntil?: string | null; backupUserIds?: string[]; competencies?: string[] }): Promise<{ ok: true; memberships: number } | { ok: false; error: string }> {
+  const actor = await requireSessionSeat()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  const target = input?.userId && input.userId !== actor.userId ? input.userId : actor.userId
+  const svc = createServiceClient()
+  if (target !== actor.userId) {
+    const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+    if (!TENANT_ADMIN_USER_TYPES.has(actor.role)) return { ok: false, error: "Only the person themselves or an admin of their scope records their availability." }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role }, target, "availability")
+    if (!reach.ok) return { ok: false, error: reach.error }
+  }
+  const authority = await import("@/lib/kernel/approval-authority")
+  const backups = [...new Set((input?.backupUserIds ?? []).map(String).filter((b) => b && b !== target))].slice(0, 5)
+  if (backups.length) {
+    const { data: seats, error: sErr } = await svc.from("users").select("id").eq("brokerage_id", actor.brokerageId).in("id", backups)
+    if (sErr) return { ok: false, error: "The backups could not be checked — nothing was saved." }
+    if ((seats ?? []).length !== backups.length) return { ok: false, error: "A backup is not a member of your brokerage — nothing was saved." }
+    // The AI ISA is a machine actor: it decides only under a standing grant, never as someone's stand-in.
+    const { data: brk, error: bErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", actor.brokerageId).maybeSingle()
+    if (bErr) return { ok: false, error: "The backups could not be checked — nothing was saved." }
+    const machine = (brk as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
+    if (machine && backups.includes(machine)) return { ok: false, error: "The AI ISA cannot stand in for a person — pick a person as the backup. Nothing was saved." }
+  }
+  const domains = Object.keys(authority.DECISION_DOMAINS)
+  const competencies = [...new Set((input?.competencies ?? []).map(String))].filter((d) => domains.includes(d))
+  const from = input?.awayFrom ? Date.parse(input.awayFrom) : NaN, until = input?.awayUntil ? Date.parse(input.awayUntil) : NaN
+  if (input?.awayUntil && !Number.isFinite(until)) return { ok: false, error: "The end of the away window is not a date — nothing was saved." }
+  if (Number.isFinite(from) && Number.isFinite(until) && until <= from) return { ok: false, error: "The away window must end after it starts — nothing was saved." }
+  const coverage = {
+    away_from: Number.isFinite(from) ? new Date(from).toISOString() : null, away_until: Number.isFinite(until) ? new Date(until).toISOString() : null,
+    backup_user_ids: backups, competencies, set_by: actor.userId, set_at: new Date().toISOString(),
+  }
+  const { data: rows, error: rErr } = await svc.from("organization_members").select("id, permissions").eq("brokerage_id", actor.brokerageId).eq("user_id", target).is("revoked_at", null)
+  if (rErr) return { ok: false, error: "Their membership could not be read — nothing was saved." }
+  const active = (rows ?? []) as Array<{ id: string; permissions: unknown }>
+  if (active.length === 0) return { ok: false, error: "They hold no active membership in your brokerage — nothing was saved." }
+  // The receipt: who recorded whose availability, backups and competencies (LAW 5) — the ledger row settles on the write's result.
+  let written = 0
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const out = await ledgerSessionAction({
+    brokerageId: actor.brokerageId, action: authority.DECISION_LEDGER_ACTIONS.coverage, actor: { type: "user", userId: actor.userId },
+    subject: { type: "user", id: target }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+    detail: { target_user_id: target, self: target === actor.userId, away_from: coverage.away_from, away_until: coverage.away_until, backup_user_ids: backups, competencies },
+  }, async () => {
+    for (const r of active) {
+      const perms = r.permissions && typeof r.permissions === "object" && !Array.isArray(r.permissions) ? (r.permissions as Record<string, unknown>) : {}
+      const { data: up, error: uErr } = await svc.from("organization_members").update({ permissions: { ...perms, [authority.DECISION_COVERAGE_KEY]: coverage }, updated_at: new Date().toISOString() })
+        .eq("id", r.id).eq("brokerage_id", actor.brokerageId).is("revoked_at", null).select("id")
+      if (uErr) return { success: false, error: `Saved on ${written} of ${active.length} memberships — ${uErr.message}.` }
+      written += (up ?? []).length
+    }
+    return written === active.length ? { success: true } : { success: false, error: `Saved on ${written} of ${active.length} memberships — one changed while saving.` }
+  })
+  if (!("success" in out) || !out.success) return { ok: false, error: ("error" in out && out.error) || "Not saved." }
+  revalidatePath("/dashboard/admin/command-center")
+  return { ok: true, memberships: written }
 }

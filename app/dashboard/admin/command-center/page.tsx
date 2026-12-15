@@ -8,7 +8,7 @@ import Link from "next/link"
 import { computeManagerTrust } from "@/lib/kernel/outcome-learning"
 import { loadDealPlayLift } from "@/lib/kernel/deal-play-outcomes"
 import { createServiceClient } from "@/lib/supabase/service"
-import { CommandCenterClient, DecisionQueueProvider, DecisionRail } from "./command-center-client"
+import { CommandCenterClient, DecisionQueueProvider, DecisionRail, AuthorityControls, type AuthorityControlsProps } from "./command-center-client"
 import { TrustMeter } from "./trust-meter"
 import { EarnedAutonomyPanel } from "./earned-autonomy-panel"
 import { AutonomyAccuracyCard } from "./autonomy-accuracy-card"
@@ -29,7 +29,7 @@ import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-rost
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, workspaceSignals } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView } from "./exceptions-first-panel"
 import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
 import { toCanonicalRoles } from "@/lib/security/types"
 import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
@@ -48,11 +48,11 @@ export const metadata = {
  * Auth-gated (admin/broker/superadmin); superadmin sees platform-wide, others
  * are scoped to their brokerage. All data via loadCommandCenter() — no mock data.
  */
-export default async function CommandCenterPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+export default async function CommandCenterPage({ searchParams }: { searchParams: Promise<{ view?: string; authority?: string }> }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect("/login")
-  const { view } = await searchParams
+  const { view, authority: authorityParam } = await searchParams
 
   const { data: userData } = await supabase
     .from("users")
@@ -411,7 +411,40 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // itself admits, and COUNTS for a seat that may not decide (and for platform staff), never a draft (decisionRailFor); the
   // workspaces are the pages already in this seat's own menu, never a page the menu withholds (commandCenterWorkspaces over
   // getNavigationForRole), each with the live count the loader already read for this seat's scope (counts, not content).
-  const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin })
+  // THE DELEGATED DECISIONS AND THE AUTHORITY INSPECTOR (wave 159 round QZ, lane QA — directive §2 and §13): the client messages
+  // THIS person may decide, judged server-side by the one delegated-authority rule the decision door re-applies at execution
+  // (lib/kernel/approval-authority.ts listDecisionCardsForActor), and the read-only "who may decide" answer for a chosen kind of
+  // decision (inspectDecisionAuthority). Tenant and person from the SESSION. Without the cards the rail keeps the roster rule and
+  // the door still re-checks every decision; a refused inspection is SAID.
+  let delegated: DelegatedDecisions | null = null
+  let inspector: AuthorityInspectorView | null = null
+  let controls: AuthorityControlsProps | null = null
+  if (!isSuperadmin && brokerageId) {
+    try {
+      const authority = await import("@/lib/kernel/approval-authority")
+      const svcA = createServiceClient()
+      const cards = await authority.listDecisionCardsForActor(svcA, { userId: user.id, brokerageId }, { onlyIds: data.pendingActions.filter((a) => a.queue === "client_message").map((a) => a.id) })
+      if (cards.ok) delegated = { actionIds: cards.actionIds, cards: cards.cards }
+      const keys = Object.keys(authority.DECISION_DOMAINS) as Array<keyof typeof authority.DECISION_DOMAINS>
+      const chosen = keys.includes(authorityParam as never) ? (authorityParam as keyof typeof authority.DECISION_DOMAINS) : "routine_message"
+      const general = await authority.inspectDecisionAuthority(svcA, { userId: user.id, brokerageId }, { domain: chosen })
+      const act = authority.DECISION_DOMAINS[chosen].protectedActs[0] ?? null
+      const guarded = act ? await authority.inspectDecisionAuthority(svcA, { userId: user.id, brokerageId }, { domain: chosen, act }) : null
+      inspector = {
+        domains: keys.map((k) => ({ key: k, label: authority.DECISION_DOMAINS[k].label })), chosen,
+        general: general.ok ? general : null,
+        protectedAct: act && guarded?.ok ? { words: guarded.actWords ?? "act on it", inspection: guarded } : null,
+        refusal: general.ok ? null : `Who may decide could not be shown — ${general.reason}.`,
+      }
+      // What this person may RECORD: their own availability and backups, and (a seat that may sign) the AI ISA's standing grants.
+      const ctl = await authority.loadAuthorityControls(svcA, { userId: user.id, brokerageId })
+      if (ctl.ok) controls = { me: ctl.me, backupChoices: ctl.backupChoices, maySignGrants: ctl.maySignGrants, grants: ctl.grants, purposeChoices: ctl.purposeChoices }
+    } catch {
+      // Additive — the rail and the door stand without them; the inspector SAYS it could not answer rather than vanishing.
+      inspector = { domains: [], chosen: "routine_message", general: null, protectedAct: null, refusal: "Who may decide could not be shown right now. Every decision is still checked when it is made." }
+    }
+  }
+  const rail = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated })
   const workspaceLinks = commandCenterWorkspaces(getNavigationForRole(toCanonicalRoles([userType])), { leadDesk: LEAD_DESK_USER_TYPES.has(userType), platform: isSuperadmin })
   const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
   const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
@@ -434,6 +467,16 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" />
         </div>
       )}
+      {inspector ? (
+        <div className="mx-4 mt-4 sm:mx-6">
+          <AuthorityInspectorPanel view={inspector} />
+        </div>
+      ) : null}
+      {controls ? (
+        <div className="mx-4 mt-4 sm:mx-6">
+          <AuthorityControls {...controls} />
+        </div>
+      ) : null}
       {trust && <TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} />}
       {/* ANNOUNCE TO MY TEAM — the principal's internal broadcast composer.
           Page entry is already principal-gated (mayEnter above, the same

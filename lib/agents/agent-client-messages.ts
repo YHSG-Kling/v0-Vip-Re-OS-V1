@@ -446,3 +446,51 @@ export async function rejectClientMessage(
   }
   return { ok: !!data }
 }
+
+/**
+ * WAVE 159 round QZ (lane QA, directive §2 — "AI ISA may prepare, edit, approve/release low-risk routine communications when a
+ * recorded standing policy permits it and all consent, rights, brand, quiet hours, spend and audience gates pass"): the AI ISA's
+ * RELEASE of a routine client message, as a MACHINE actor. The kernel gathers every fact live and decides
+ * (lib/kernel/approval-authority.ts gatherMachineReleaseFacts → decideMachineRelease); this sender then releases through
+ * approveClientMessage with approved_by EMPTY — the machine never stamps a person's approval — and the grant, its digest and
+ * revision, the message version, the purpose and the machine identity on the ledger receipt. The release takes the SAME claim
+ * key a person's decision card takes (decideWithClaim), so a person and the machine deciding at once produce one decision. A
+ * held release is ledgered with every reason and the message stays waiting for a person. `actor.kind` other than "ai_isa" (a
+ * scheduler, a cron, a person) is refused: a scheduler is never an approver.
+ */
+export async function releaseClientMessageAsMachine(input: {
+  brokerageId: string; messageId: string; actor: { kind: string }; stampApprovedBy?: string | null; preparedRevision?: string | null; now?: Date
+}, client?: ReturnType<typeof createServiceClient>): Promise<{ ok: true; status: ClientMessageResult["status"]; grantId: string; revision: string } | { ok: false; reasons: string[] }> {
+  const supabase = client ?? createServiceClient()
+  const now = input.now ?? new Date()
+  const authority = await import("@/lib/kernel/approval-authority")
+  const gathered = await authority.gatherMachineReleaseFacts(supabase, { ...input, now })
+  if (!gathered.ok) return { ok: false, reasons: gathered.reasons }
+  const decision = authority.decideMachineRelease(gathered.facts)
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  if (decision.decision === "held") {
+    await withActionLedger({
+      brokerageId: input.brokerageId, action: authority.MACHINE_GRANT_ACTIONS.held, actor: { type: "manager", managerKey: "ai_isa" },
+      subject: { type: "agent_client_message", id: input.messageId },
+      idempotencyKey: `authority:machine_hold:${input.messageId}:${decision.revision}:${authority.approvalFingerprint({ r: decision.reasons, a: input.actor.kind })}`,
+      reasonCode: "NO_ACTION_NEEDED", reasonDetail: decision.reasons.join("; ").slice(0, 500),
+      detail: { revision: decision.revision, reasons: decision.reasons, asked_by: input.actor.kind, held_for: "a person on the decision card" },
+    }, async () => ({ ok: true }), { settle: () => ({ status: "skipped", outcome: "held_for_a_person" }), replay: () => ({ ok: true }) }, { client: supabase, now })
+    return { ok: false, reasons: decision.reasons }
+  }
+  const REASON: Record<string, import("@/lib/kernel/action-ledger").ActionReasonCode> = { deal_coordinator: "TRANSACTION_MILESTONE", listing_concierge: "SERVICE_NOTICE", shopping_agent: "BUYER_PROPERTY_MATCH" }
+  const claimed = await authority.decideWithClaim(supabase, {
+    brokerageId: input.brokerageId, actor: { type: "manager", managerKey: "ai_isa" },
+    resource: { kind: "client_message", id: input.messageId, revision: decision.revision }, verdict: "approve", action: authority.MACHINE_GRANT_ACTIONS.release,
+    detail: { grant_id: decision.grantId, grant_digest: decision.grantDigest, grant_revision: decision.grantRevision, machine_user_id: decision.machineUserId, purpose: gathered.message.agentKind, approved_by: null },
+    now,
+  }, async () => {
+    const res = await approveClientMessage(input.messageId, null, undefined, supabase, {
+      reasonCode: REASON[String(gathered.message.agentKind ?? "")] ?? "SERVICE_NOTICE",
+      reasonDetail: `AI ISA release under standing grant ${decision.grantId} (revision ${decision.grantRevision}) for message version ${decision.revision}`,
+    }, { brokerageId: input.brokerageId })
+    return { ok: res.status === "sent", status: res.status }
+  })
+  if (!claimed.ok) return { ok: false, reasons: [claimed.reason] }
+  return { ok: true, status: claimed.result.status, grantId: decision.grantId, revision: decision.revision }
+}

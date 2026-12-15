@@ -16,7 +16,15 @@ interface Item {
   preview: string
   ageHours: number
   slaLevel: "ok" | "due" | "breached"
+  ownerName?: string
+  whyYou?: string
+  alternates?: string[]
+  routedTo?: string | null
+  revision?: string | null
 }
+
+const CHANNEL_WORDS: Record<string, string> = { sms: "Text message", email: "Email", portal: "Client portal", portal_push: "Portal notice", direct_mail: "Mailed letter", voice_drop: "Voicemail" }
+const AUDIENCE_WORDS: Record<string, string> = { buyer: "Buyer client", seller: "Seller client", lead: "Lead", agent: "Agent" }
 
 function slaBadge(level: Item["slaLevel"], ageHours: number) {
   const tone = level === "breached" ? "bg-red-100 text-red-800" : level === "due" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"
@@ -32,11 +40,13 @@ export function MobileApprovalsClient({ initialItems, counts }: { initialItems: 
 
   function act(id: string, kind: "approve" | "reject") {
     setBusyId(id); setError(null)
+    // The version this card shows — the door refuses if the message changed since it was loaded.
+    const seen = items.find((i) => i.id === id)?.revision ?? null
     startTransition(async () => {
       try {
         const res = kind === "approve"
-          ? await approveAgentAction({ queue: "client_message", actionId: id })
-          : await rejectAgentAction({ queue: "client_message", actionId: id })
+          ? await approveAgentAction({ queue: "client_message", actionId: id, ...(seen ? { revision: seen } : {}) })
+          : await rejectAgentAction({ queue: "client_message", actionId: id, ...(seen ? { revision: seen } : {}) })
         if ((res as { ok?: boolean; success?: boolean; error?: string })?.error) {
           setError((res as { error: string }).error)
         } else {
@@ -74,8 +84,16 @@ export function MobileApprovalsClient({ initialItems, counts }: { initialItems: 
             {item.subject && <p className="text-sm font-medium">{item.subject}</p>}
             <p className="text-sm text-muted-foreground leading-snug">{item.preview}</p>
             <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-              <span className="capitalize">{item.audience}</span> · <span>{item.channel}</span>
+              <span>{AUDIENCE_WORDS[item.audience] ?? "Client"}</span> · <span>{CHANNEL_WORDS[item.channel] ?? "Message"}</span>
             </div>
+            {item.whyYou ? (
+              <div className="rounded-md bg-slate-50 px-3 py-2 text-[12px] leading-snug text-slate-700 space-y-0.5">
+                {item.ownerName ? <p><span className="font-medium text-slate-900">Owner:</span> {item.ownerName}</p> : null}
+                <p><span className="font-medium text-slate-900">Why you:</span> {item.whyYou.replace(/^You may decide this: (.)/, (_m, c: string) => c.toUpperCase())}</p>
+                <p><span className="font-medium text-slate-900">Routed to:</span> {item.routedTo ?? "nobody available in scope — escalated"}</p>
+                <p><span className="font-medium text-slate-900">Also may decide:</span> {item.alternates && item.alternates.length ? item.alternates.join(", ") : "nobody else in scope"}</p>
+              </div>
+            ) : null}
             <div className="flex gap-2 pt-1">
               <Button size="sm" className="flex-1 bg-green-600 hover:bg-green-700" disabled={pending && busyId === item.id} onClick={() => act(item.id, "approve")}>
                 <Check className="h-4 w-4 mr-1" /> Approve &amp; send

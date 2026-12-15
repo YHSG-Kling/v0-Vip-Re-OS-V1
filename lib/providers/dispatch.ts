@@ -57,7 +57,7 @@ import { DECONFLICT_GATE_KEY } from "@/lib/campaign-sequences/deferral-policy"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
 import { needsCassCheck, interpretLobForGate, decideSenderAddress, type MailingGateLead, type SenderAddress } from "@/lib/providers/mailing-cass-gate"
-import { resolveManagerAutonomy, resolveAgentAuthorityLevel, autonomyDecision, managerForDispatch, HUMAN_APPROVED_SYSTEM_SOURCE } from "@/lib/managers/autonomy-gate"
+import { resolveManagerAutonomy, resolveAgentAuthorityLevel, autonomyDecision, managerForDispatch, HUMAN_APPROVED_SYSTEM_SOURCE, MACHINE_ACTOR_MANAGERS } from "@/lib/managers/autonomy-gate"
 import { managerPolicyKey } from "@/lib/kernel/tenant-policy"
 import { loadHeldSendExpiryPolicy, heldSendExpiryState, isRepairableHeldSendClosure, walkHeldSendHolds, classifyHeldSends, HELD_SEND_SWEEP_LIMIT, HELD_SEND_EXPIRY_POLICY_KEY, HELD_SEND_EXPIRED_UNREVIEWED } from "@/lib/kernel/held-send-expiry"
 import { contentSafetyBackstop } from "@/lib/providers/content-safety"
@@ -472,7 +472,11 @@ async function autonomyGate(args: {
   managerKey?: ManagerKey | null
   humanApproved?: boolean
   systemSource?: string
-}): Promise<DispatchResult | null> {
+  contactId?: string | null
+  leadId?: string | null
+  userId?: string | null
+  channelPurpose?: string | null
+}, channel?: "email" | "sms" | "direct_mail" | "video"): Promise<DispatchResult | null> {
   // Explicit managerKey wins; otherwise infer the owning manager from the systemSource so
   // existing autonomous senders are governed without rewiring. No manager ⇒ not gated.
   const managerKey = managerForDispatch(args.managerKey, args.systemSource)
@@ -504,7 +508,22 @@ async function autonomyGate(args: {
   // AUTHORITY LADDER (wave 98, lane 98C): the tenant's rung for this agent kind — an autonomous send is
   // a COMMUNICATION and needs ≥3. Same cached row as the posture above; skipped for a human-approved send.
   const authorityLevel = humanApproved ? null : await resolveAgentAuthorityLevel(args.brokerageId, managerKey)
-  const decision = autonomyDecision({ managerKey, effective, humanApproved, accuracyGate, authorityLevel })
+  // MACHINE ACTOR TO A CLIENT, NO RECORDED POSTURE (wave 159 round QZ, lane QA): the send needs a standing grant a person signed
+  // (lib/kernel/approval-authority.ts machineGrantCoversSend) — asked only in that one case, and an unreadable grant says no.
+  // "On its own" is read off the send's declared fields: a CLIENT (contactId, no leadId — lead-desk work keeps the tenant's AI
+  // ISA rule), NOT a reply inside the person's own live thread (channelPurpose "conversation" — they wrote first), and NOT a
+  // send that names the person initiating it (DispatchActorContext.userId, "the user initiating the dispatch").
+  let machineSend: { toClient: boolean; standingGrant: boolean; grantNote: string | null } | null = null
+  const machineOnItsOwnToClient = !!args.contactId && !args.leadId && !args.userId && args.channelPurpose !== "conversation"
+  if (!humanApproved && effective === null && MACHINE_ACTOR_MANAGERS.has(managerKey) && machineOnItsOwnToClient) {
+    let covered = { covered: false, grantId: null as string | null, reason: "the standing grants could not be read" }
+    try {
+      const { machineGrantCoversSend } = await import("@/lib/kernel/approval-authority")
+      covered = await machineGrantCoversSend(undefined, { brokerageId: args.brokerageId, channel: channel ?? "email" })
+    } catch { /* fail closed below */ }
+    machineSend = { toClient: true, standingGrant: covered.covered, grantNote: covered.reason }
+  }
+  const decision = autonomyDecision({ managerKey, effective, humanApproved, accuracyGate, authorityLevel, machineSend })
   if (decision.allow) return null
   return { success: false, providerKey: "autonomy_gate", error: `Outbound held: ${decision.reason}` }
 }
@@ -856,7 +875,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params, purpose)), async () => {
   // The body runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
-  const autonomyHeld = await autonomyGate(params)
+  const autonomyHeld = await autonomyGate(params, "email")
   if (autonomyHeld) return autonomyHeld
   // ── COMPLIANCE GATE: Check if contact is eligible for outbound ───────────────
   if (params.contactId || params.leadId) {
@@ -1403,7 +1422,7 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
   if (leadStage) return { success: false, providerKey: "lead_channel_gate", error: `Outbound blocked: ${leadStage}` }
 
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
-  const autonomyHeld = await autonomyGate(params)
+  const autonomyHeld = await autonomyGate(params, "sms")
   if (autonomyHeld) return autonomyHeld
   // ── COMPLIANCE GATE: Check if contact is eligible for SMS ──────────────────
   if (params.contactId || params.leadId) {
@@ -1677,7 +1696,7 @@ export async function dispatchDirectMail(
   let mailIntentKey: string | null = null
   return withActionLedger(ledgerContextFor("comms.direct_mail.send", "direct_mail", params, `${params.mailingAddress}, ${params.zip}`, mailIntent(params, (k) => { mailIntentKey = k })), async () => {
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
-  const autonomyHeld = await autonomyGate(params)
+  const autonomyHeld = await autonomyGate(params, "direct_mail")
   if (autonomyHeld) return autonomyHeld
 
   // ── SUPPRESSION GATE — "stop mailing me" is a thing this dispatcher can now hear ──
@@ -2112,7 +2131,7 @@ export interface DispatchVideoParams extends DispatchActorContext {
 
 export async function dispatchVideo(params: DispatchVideoParams): Promise<DispatchResult> {
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
-  const autonomyHeld = await autonomyGate(params)
+  const autonomyHeld = await autonomyGate(params, "video")
   if (autonomyHeld) return autonomyHeld
   // ── De-Conflict gate (over-touch suppression) ────────────────────────────
   // OWNER RULING: video is NOT a channel. The channels are email / phone /

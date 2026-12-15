@@ -148,6 +148,50 @@ export function isOwnerOfRecord(f: { userId: string; userType: string | null; ow
   return !!f.ownerOfRecordUserId && f.ownerOfRecordUserId === f.userId && OWNER_OF_RECORD_USER_TYPES.has(String(f.userType ?? ""))
 }
 
+/**
+ * THE OWNER OF RECORD'S SEAT — the one reader for "who is this tenant's owner?" (wave 159, lane QA). Three callers each guessed
+ * it as "the oldest seat on the admin roster" (`.order("created_at").limit(1)`): the billing webhook's account-setup repair,
+ * the `ai_subscription_tier.admin_user_id` stamp and the subscriber-stall nudge. A tenant holds SEVERAL admin seats, and the
+ * oldest is not the owner whenever an imported or pre-seeded seat predates the owner's own — so the nudge, the repair and the
+ * entitlement row went to the wrong person. The tenant-creation record names the owner (ownerOfRecordFrom, above): that seat
+ * wins when it is still a live member of THIS tenant on the caller's roster. Only when the record names nobody (a tenant that
+ * predates the record) or names someone who has left the roster does the oldest roster seat stand in — and the result SAYS so
+ * (`basis`), so a caller never reports a guess as the record. Tenant-pinned on both reads; a refused read is a refusal, never
+ * "no owner" (fail closed). This picks the owner of record — it is NOT a decision router: who may DECIDE a delegated decision
+ * is lib/kernel/approval-authority.ts selectDecisionActor.
+ * Consumers: app/api/billing/webhook/route.ts, lib/entitlements/ai-subscription-tier.ts, lib/onboarding/subscriber-stall.ts.
+ */
+export async function resolveOwnerOfRecordSeat<Seat extends { id: string } = { id: string }>(
+  svc: { from: (table: string) => any },
+  brokerageId: string,
+  opts: { roster: readonly string[]; columns?: string; excludeDeleted?: boolean; billingMetadata?: unknown },
+): Promise<{ ok: true; seat: Seat | null; basis: "owner_of_record" | "earliest_seat" | "none" } | { ok: false; error: string }> {
+  if (!brokerageId) return { ok: false, error: "no tenant was named" }
+  const columns = opts.columns ?? "id"
+  let meta = opts.billingMetadata
+  if (meta === undefined) {
+    const { data: b, error: bErr } = await svc.from("brokerages").select("id, billing_metadata").eq("id", brokerageId).maybeSingle()
+    if (bErr) return { ok: false, error: `the tenant's creation record could not be read: ${bErr.message}` }
+    meta = (b as { billing_metadata?: unknown } | null)?.billing_metadata ?? null
+  }
+  const seatQuery = () => {
+    let q = svc.from("users").select(columns).eq("brokerage_id", brokerageId).in("user_type", [...opts.roster])
+    if (opts.excludeDeleted) q = q.is("deleted_at", null)
+    return q
+  }
+  const recorded = ownerOfRecordFrom(meta)
+  if (recorded) {
+    const { data: rows, error } = await seatQuery().eq("id", recorded).limit(1)
+    if (error) return { ok: false, error: `the owner of record's seat could not be read: ${error.message}` }
+    const seat = ((rows ?? []) as Seat[])[0] ?? null
+    if (seat?.id === recorded) return { ok: true, seat, basis: "owner_of_record" }
+  }
+  const { data: rows, error } = await seatQuery().order("created_at", { ascending: true }).limit(1)
+  if (error) return { ok: false, error: `the tenant's seats could not be read: ${error.message}` }
+  const seat = ((rows ?? []) as Seat[])[0] ?? null
+  return { ok: true, seat, basis: seat ? "earliest_seat" : "none" }
+}
+
 export interface HierarchyFacts {
   userId: string
   userType: string | null
