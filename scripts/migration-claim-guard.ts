@@ -375,7 +375,10 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql (on_camera_releases — the versioned on-camera
 // release, guardian for a minor, append-only once signed) and m1471-a-video-ads-hook-and-hold-are-counted-not-guessed.sql
 // (ad_performance video_plays_3s / video_thruplays / link_clicks). 50 + 2 = 52, every file named.
-const NOT_APPLIED_BASELINE = 52 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 52 → 53 (wave 159 final round, lane QS, 2026-12-15, integrator decision): m1472-a-browser-role-reads-a-listings-private-terms-only-
+// through-the-door.sql — m1388's former Part B (the column revoke on listings' private terms), moved into its own NOT APPLIED file so
+// m1388 can be applied and stamped while this one waits for its code census. 52 + 1 = 53, every file named.
+const NOT_APPLIED_BASELINE = 53 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

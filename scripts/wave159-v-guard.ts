@@ -30,6 +30,7 @@ import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { memSupabase, type MemClient } from "./in-memory-supabase"
 import { stripComments } from "./strip-comments"
+import { bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 
 const ROOT = process.env.W159V_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -470,7 +471,14 @@ async function main() {
     const sqlPath = join(ROOT, "supabase/migrations/m1355-the-full-presentation-is-a-registered-composition.sql")
     const sqlRaw = existsSync(sqlPath) ? readFileSync(sqlPath, "utf8") : ""
     // Statement STARTS only (a line beginning with the keyword) — the packet's prose may say "update"; a statement may not.
-    check("OWNER SQL · m1355 is an OWNER SQL PACKET (not applied) whose only statement registers the composition row", /^-- OWNER SQL PACKET — NOT APPLIED — Wave 159/.test(sqlRaw) && /^insert into public\.remotion_compositions\b/im.test(sqlRaw) && !/^\s*(drop|alter|delete|update|create|truncate|grant|revoke)\b/im.test(sqlRaw), sqlRaw.slice(0, 80))
+    // By STATE (scripts/packet-register.ts), never pinned to the NOT APPLIED header — the integrator's stamp would turn that pin red
+    // because the work finished (CLAUDE.md §2). A data row is recorded by no generated cache, so either state is the admitted head
+    // plus this shape.
+    const CACHES = schemaCaches(ROOT)
+    const stateJudge = (c: string, k: typeof CACHES) => [...stagedCacheProblems(c, k).problems, ...bodyClaimsApplied(c)]
+    check(`OWNER SQL · m1355 is an OWNER SQL PACKET in an admitted state (${stagedState(sqlRaw) ?? "neither"}: NOT APPLIED, or the owner's stamp once applied) whose only statement registers the composition row`, !!sqlRaw && stagedState(sqlRaw) !== null && stateJudge(sqlRaw, CACHES).length === 0 && /^insert into public\.remotion_compositions\b/im.test(sqlRaw) && !/^\s*(drop|alter|delete|update|create|truncate|grant|revoke)\b/im.test(sqlRaw), sqlRaw.slice(0, 80))
+    const c1355 = sqlRaw ? twoStateControl(sqlRaw, CACHES, stateJudge) : ["m1355 absent"]
+    check("OWNER SQL · POSITIVE CONTROL (both states) the head rule admits m1355 headed NOT APPLIED and stamped, and refuses every near-miss head", c1355.length === 0, c1355)
   }
 
   console.log(`\n${passed} passed, ${failed} failed`)

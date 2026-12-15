@@ -1,7 +1,7 @@
 -- OWNER SQL PACKET — NOT APPLIED — Wave 159
 --
 -- m1349 — every owner of record holds a RECORDED tenant leadership grant.
--- OWNER SQL PACKET · NOT APPLIED · owner-held (wave 159, lane 159A0 — owner ruling OC-1, ADDENDUM §E/§K).
+-- OWNER SQL PACKET · owner-held (wave 159, lane 159A0 — owner ruling OC-1, ADDENDUM §E/§K).
 --
 -- WHY: "Brokerage owners have full oversight of their tenant across every office; materialize/record a verifiable owner
 -- leadership grant at creation/migration, keep audit history." A NEW tenant's owner gets the grant from the one creation sink

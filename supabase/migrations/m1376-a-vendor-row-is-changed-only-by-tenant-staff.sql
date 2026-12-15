@@ -26,7 +26,7 @@
 --
 -- THE ONE LIST. `privileged` below is the only copy of the vendors columns no signed-in user may change; the GRANT UPDATE
 -- list is the staff-curation columns. scripts/wave159-b-guard.ts checks the two lists are disjoint and together are exactly
--- the table's columns in scripts/schema-snapshot.ts. vendors.sponsor_location_id (m1365, NOT APPLIED) is in neither: with
+-- the table's columns in scripts/schema-snapshot.ts. vendors.sponsor_location_id (m1365, a staged packet) is in neither: with
 -- the table-level grant gone it is granted to no end user, whichever of m1365 / m1376 lands first.
 --
 -- BEFORE (run first; quote; STOP if any differs):

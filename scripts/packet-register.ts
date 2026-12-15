@@ -24,6 +24,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import ts from "typescript"
 import { blankComments, blankStrings, stringLiterals, stripComments } from "./strip-comments"
+import { LIVE_TABLES } from "./live-tables"
+import { CHECK_VOCABULARIES } from "./check-vocabularies"
 
 export const MIG_DIR = "supabase/migrations"
 export const HEADER = "-- OWNER SQL PACKET — NOT APPLIED — Wave 159"
@@ -38,6 +40,123 @@ export const firstLine = (sql: string) => sql.split("\n", 1)[0] ?? ""
 
 /** THE RULE of §A, as one predicate: staged SQL is admitted only as a packet or under the owner's stamp. */
 export const stagedSqlAdmitted = (sql: string) => firstLine(sql) === HEADER || APPROVAL.test(firstLine(sql))
+
+/* ══ THE TWO STATES OF A STAGED PACKET (wave 159 lane QS, phase-2 prep, 2026-12-15) ═══════════════════════════════════════════
+ * When the integrator applies a packet it replaces the NOT APPLIED header with the owner's stamp. A guard pinned to "the first line
+ * is exactly NOT APPLIED" then goes red BECAUSE the work finished — a waypoint pin (CLAUDE.md §2). Every guard that judges a
+ * staged packet's head asks THESE instead. They read the state through stagedSqlAdmitted and nothing else (no second regex), and
+ * each state has its own truth: UNAPPLIED — nothing the packet creates is in a generated cache, so code must still degrade
+ * visibly without it; STAMPED — everything it creates that a cache records IS in the regenerated cache (scripts/schema-snapshot.ts,
+ * scripts/live-tables.ts, scripts/check-vocabularies.ts). A head that is neither is refused in both. */
+export type StagedState = "unapplied" | "stamped"
+export function stagedState(sql: string): StagedState | null {
+  if (!stagedSqlAdmitted(sql)) return null
+  return firstLine(sql) === HEADER ? "unapplied" : "stamped"
+}
+/** The stamp's form, as the integrator writes it (2026-12-15). APPROVAL must admit it; every two-state control re-heads with it. */
+export const STAMP_SPECIMEN = "-- OWNER APPROVED AND APPLIED 2026-12-15 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — …"
+/** Heads close to one of the two admitted forms and equal to neither. Each must read as state null. */
+export const NEAR_MISS_HEADS: readonly string[] = [
+  "-- OWNER SQL PACKET — APPLIED — Wave 159",
+  `${HEADER} `,
+  ` ${HEADER}`,
+  "-- OWNER SQL PACKET — NOT APPLIED",
+  "-- OWNER APPROVED AND APPLIED",
+  "-- OWNER APPROVED AND APPLIED ",
+  "-- owner approved and applied 2026-12-15 via Supabase MCP",
+  "-- APPLIED LIVE 2026-12-15",
+]
+/** The same packet under another first line: a control re-heads the REAL packet, never a toy. */
+export const withFirstLine = (sql: string, line: string) => { const i = sql.indexOf("\n"); return i < 0 ? line : line + sql.slice(i) }
+/** Lines after the first that claim the packet ran. Only the first line may say so, and only as the owner's stamp. */
+export const bodyClaimsApplied = (sql: string) => sql.split("\n").slice(1).filter((l) => /APPLIED LIVE|OWNER APPROVED AND APPLIED/i.test(l))
+
+/** The generated caches a packet's objects land in once it is applied and they are regenerated. */
+export type SchemaCaches = { snap: Map<string, Set<string>>; live: ReadonlySet<string>; vocab: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> }
+export const schemaCaches = (root: string): SchemaCaches => ({ snap: snapshot(root), live: new Set(LIVE_TABLES), vocab: CHECK_VOCABULARIES })
+
+/** Every `ALTER TABLE … ADD CONSTRAINT … CHECK (<column> IN (…) | <column> = ANY (ARRAY[…]))` a packet sets, with its values. A CHECK
+ *  that is not one column's value list (a shape check, a range) is not a vocabulary and is not returned. */
+export function checkVocabulariesOf(sql: string): Array<{ table: string; column: string; values: string[] }> {
+  const code = executable(sql)
+  const out: Array<{ table: string; column: string; values: string[] }> = []
+  for (const m of code.matchAll(/ALTER\s+TABLE\s+(?:ONLY\s+)?(?:public\.)?(\w+)\s+ADD\s+CONSTRAINT\s+\w+\s+CHECK\s*\(/gi)) {
+    const open = m.index! + m[0].length - 1
+    const body = code.slice(open + 1, balancedEnd(code, open, "(", ")") - 1)
+    const col = /^\s*\(?\s*(\w+)\s*(?:::\s*text\s*)?(?:IN\s*\(|=\s*ANY\s*\()/i.exec(body)
+    if (!col) continue
+    out.push({ table: m[1], column: col[1].toLowerCase(), values: [...new Set([...body.matchAll(/'([^']*)'/g)].map((v) => v[1]))].sort() })
+  }
+  return out
+}
+
+/** THE STATE RULE against the caches. `cacheable` counts what a cache records (added columns, new tables, CHECK vocabularies);
+ *  functions, triggers, policies, grants, partial/expression indexes and data rows are recorded by none, so a packet of only those
+ *  has cacheable 0 and its state is the admitted head plus the guard's own shape checks. */
+export function stagedCacheProblems(sql: string, caches: SchemaCaches): { state: StagedState | null; cacheable: number; problems: string[] } {
+  const state = stagedState(sql)
+  const c = createdBy(sql)
+  const cols = c.columns.filter((x) => !c.tables.includes(x.table))
+  const checks = checkVocabulariesOf(sql)
+  const problems: string[] = []
+  if (state === null) problems.push(`first line is neither the NOT APPLIED header nor the owner's stamp: "${firstLine(sql).slice(0, 80)}"`)
+  for (const x of cols) {
+    const cached = !!caches.snap.get(x.table)?.has(x.column)
+    if (state === "unapplied" && cached) problems.push(`${x.table}.${x.column} is already in scripts/schema-snapshot.ts — the packet ran (stamp it) or the cache was hand-edited`)
+    if (state === "stamped" && !cached) problems.push(`${x.table}.${x.column} is not in scripts/schema-snapshot.ts — regenerate it after the apply (CLAUDE.md §3)`)
+  }
+  for (const t of c.tables) {
+    const inSnap = caches.snap.has(t), inLive = caches.live.has(t)
+    if (state === "unapplied" && (inSnap || inLive)) problems.push(`${t} is already in ${inSnap ? "scripts/schema-snapshot.ts" : "scripts/live-tables.ts"} — the packet ran (stamp it) or the cache was hand-edited`)
+    if (state === "stamped" && !(inSnap && inLive)) problems.push(`${t} is not in ${!inSnap ? "scripts/schema-snapshot.ts" : "scripts/live-tables.ts"} — regenerate it after the apply (CLAUDE.md §3)`)
+  }
+  for (const k of checks) {
+    const cached = new Set(caches.vocab[k.table]?.[k.column] ?? [])
+    const missing = k.values.filter((v) => !cached.has(v))
+    if (state === "unapplied" && missing.length === 0 && cached.size === k.values.length) problems.push(`${k.table}.${k.column}: scripts/check-vocabularies.ts already holds exactly this packet's CHECK — the packet ran (stamp it) or the cache was hand-edited`)
+    if (state === "stamped" && missing.length) problems.push(`${k.table}.${k.column}: ${missing.join(", ")} not in scripts/check-vocabularies.ts — regenerate it after the apply (CLAUDE.md §3)`)
+  }
+  return { state, cacheable: cols.length + c.tables.length + checks.length, problems }
+}
+
+/** A copy of the caches with everything the packet creates PRESENT (as after a regeneration) or ABSENT (as before the apply; a
+ *  CHECK vocabulary is then the packet's list less its last value — a cache that was not regenerated). */
+export function cachesAround(sql: string, caches: SchemaCaches, present: boolean): SchemaCaches {
+  const c = createdBy(sql)
+  const snap = new Map([...caches.snap].map(([t, s]) => [t, new Set(s)] as [string, Set<string>]))
+  const live = new Set(caches.live)
+  const vocab: Record<string, Record<string, readonly string[]>> = Object.fromEntries(Object.entries(caches.vocab).map(([t, v]) => [t, { ...v }]))
+  for (const t of c.tables) { if (present) { snap.set(t, snap.get(t) ?? new Set()); live.add(t) } else { snap.delete(t); live.delete(t) } }
+  for (const x of c.columns.filter((y) => !c.tables.includes(y.table))) {
+    if (present) snap.set(x.table, new Set([...(snap.get(x.table) ?? []), x.column]))
+    else snap.get(x.table)?.delete(x.column)
+  }
+  for (const k of checkVocabulariesOf(sql)) {
+    vocab[k.table] = { ...(vocab[k.table] ?? {}), [k.column]: present ? [...new Set([...(vocab[k.table]?.[k.column] ?? []), ...k.values])].sort() : k.values.slice(0, -1) }
+  }
+  return { snap, live, vocab }
+}
+
+/** THE TWO-STATE POSITIVE CONTROL, for any guard. `judge(candidate, caches)` is the guard's own state-aware predicate (its problems;
+ *  empty = passes). It must PASS the real packet headed NOT APPLIED against caches without its objects, and headed with the owner's
+ *  stamp against regenerated caches; it must FAIL every near-miss head against either, and — when the packet creates something a
+ *  cache records — the unapplied head against caches that already hold it and the stamped head against caches that were not
+ *  regenerated. Returns what went wrong; empty means the control holds. */
+export function twoStateControl(sql: string, caches: SchemaCaches, judge: (candidate: string, caches: SchemaCaches) => string[]): string[] {
+  const out: string[] = []
+  if (!APPROVAL.test(STAMP_SPECIMEN)) out.push("APPROVAL refuses the owner's stamp")
+  const un = withFirstLine(sql, HEADER), st = withFirstLine(sql, STAMP_SPECIMEN)
+  if (stagedState(un) !== "unapplied" || stagedState(st) !== "stamped") out.push("the two heads do not read as the two states")
+  const before = cachesAround(sql, caches, false), after = cachesAround(sql, caches, true)
+  const a = judge(un, before); if (a.length) out.push(`NOT APPLIED head with caches before the apply is refused: ${a[0]}`)
+  const b = judge(st, after); if (b.length) out.push(`stamped head with regenerated caches is refused: ${b[0]}`)
+  if (stagedCacheProblems(sql, caches).cacheable > 0) {
+    if (!judge(un, after).length) out.push("NOT APPLIED head with caches that already hold its objects is admitted")
+    if (!judge(st, before).length) out.push("stamped head with caches that were not regenerated is admitted")
+  }
+  for (const h of NEAR_MISS_HEADS) if (!judge(withFirstLine(sql, h), before).length || !judge(withFirstLine(sql, h), after).length) out.push(`near-miss head admitted: ${JSON.stringify(h)}`)
+  return out
+}
 
 export function migrations(root: string): Array<{ file: string; n: number; sql: string }> {
   const dir = join(root, MIG_DIR)
@@ -537,7 +656,7 @@ export function privilegedWritesIn(file: string, src: string, lists: Map<string,
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-// WAVE 159, lane 159W — R2E-04 (m1388): THE READ-SIDE CENSUS. m1388 takes SELECT on a table's private columns away from the
+// WAVE 159, lane 159W — R2E-04 (m1472, formerly m1388 Part B): THE READ-SIDE CENSUS. m1472 takes SELECT on a table's private columns away from the
 // end-user roles, so a session-client read that names one — or asks for `*`, which the database expands to every column — is
 // REFUSED WHOLE (42501), not trimmed. This is the read-side sibling of privilegedWritesIn above, and it reuses the same chain
 // scanner and the same client classes; it holds NO column list (the list is the packet's own `restricted constant text[]`).

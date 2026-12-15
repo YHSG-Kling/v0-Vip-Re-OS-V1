@@ -7,15 +7,20 @@
  * not registered there — the integrator adds it).
  *
  * Per packet file (found by number in supabase/migrations/, never by a hardcoded slug):
- *   §1  First line is exactly the NOT APPLIED header, and no line claims APPLIED LIVE / OWNER APPROVED AND APPLIED / MET.
+ *   §1  The first line is ADMITTED — exactly the NOT APPLIED header, or the owner's stamp once the integrator applied the packet —
+ *       read through scripts/packet-register.ts stagedState (no second regex), and no OTHER line claims APPLIED LIVE / OWNER
+ *       APPROVED AND APPLIED / MET. (Until 2026-12-15 §1 required the NOT APPLIED header, so the stamp would have turned it red
+ *       because the work finished — a waypoint pin, CLAUDE.md §2.)
  *   §2  Every table the EXECUTABLE SQL names (`ON public.X`, `FROM|JOIN public.X`) is in LIVE_TABLES (scripts/live-tables.ts);
  *       every `alias.column` whose alias is bound in the same statement to `public.X alias`, and every NEW./OLD. column of a
  *       trigger function, is a column of that table in SCHEMA_SNAPSHOT (scripts/schema-snapshot.ts).
  *   §3  Every executable DROP POLICY has a CREATE POLICY of the same name on the same table.
  *   §4  A `-- ROLLBACK` block is present, and the executable SQL is one BEGIN; … COMMIT; unit.
- *   §5  Packet-only schema is not used by code: a function, trigger or table a packet CREATEs, or a column it ADDs that the
- *       snapshot lacks, is named nowhere in app/ lib/ components/ hooks/ supabase/functions/ (comments stripped with
- *       scripts/strip-comments.ts — a tombstone is not a call site; a string literal IS, so strings are kept).
+ *   §5  By state (packet-register stagedCacheProblems). UNAPPLIED: packet-only schema is not used by code — a function, trigger
+ *       or table a packet CREATEs, or a column it ADDs that the snapshot lacks, is named nowhere in app/ lib/ components/ hooks/
+ *       supabase/functions/ (comments stripped with scripts/strip-comments.ts — a tombstone is not a call site; a string literal
+ *       IS, so strings are kept), and nothing it creates is in a generated cache. STAMPED: everything it creates that a cache
+ *       records is in the regenerated caches, and code may name it.
  *   §6  The packets document has the file's `## Packet — m<NNNN>: … (lane 159B2)` section, with a positive AND a negative
  *       AFTER result and a rollback; each row of its session-writer register names a file that exists and exported function
  *       names that occur in that file's comment-stripped source.
@@ -33,9 +38,9 @@ import { join } from "node:path"
 import { LIVE_TABLES } from "./live-tables"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 import { stripComments } from "./strip-comments"
+import { HEADER, bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 
 const ROOT = process.cwd()
-const HEADER = "-- OWNER SQL PACKET — NOT APPLIED — Wave 159"
 const PACKETS = [1378, 1380, 1381, 1382, 1383, 1384, 1385, 1386, 1387]
 const DOC = "docs/operations/WAVE159-OWNER-SQL-PACKETS.md"
 const CODE_DIRS = ["app", "lib", "components", "hooks", "supabase/functions"]
@@ -59,14 +64,15 @@ const executable = (sql: string) => sql.split("\n").filter((l) => !/^\s*--/.test
 
 function headerProblems(sql: string): string[] {
   const out: string[] = []
-  if (sql.split("\n")[0] !== HEADER) out.push(`first line is not the NOT APPLIED header`)
-  if (/APPLIED LIVE|OWNER APPROVED AND APPLIED/i.test(sql)) out.push(`claims to be applied`)
+  if (stagedState(sql) === null) out.push(`first line is neither the NOT APPLIED header nor the owner's stamp`)
+  if (bodyClaimsApplied(sql).length) out.push(`a line other than the first claims to be applied`)
   if (/\bverdict:\s*MET\b|\bstatus:\s*MET\b/i.test(sql)) out.push(`claims MET`)
   return out
 }
 
 const LIVE = new Set(LIVE_TABLES)
 const SNAP = new Map(Object.entries(SCHEMA_SNAPSHOT).map(([t, cols]) => [t, new Set(cols)]))
+const CACHES = schemaCaches(ROOT)
 
 /**
  * A column the snapshot lacks is admitted in ONE case only (lane QS, 2026-12-15): another staged OWNER SQL PACKET adds it, AND
@@ -210,7 +216,7 @@ const migFiles = readdirSync(migDir)
 const STAGED_ADDS = new Map<string, Set<string>>()
 for (const f of migFiles.filter((x) => x.endsWith(".sql"))) {
   const sql = readFileSync(join(migDir, f), "utf8")
-  if (sql.split("\n")[0] !== HEADER) continue
+  if (stagedState(sql) !== "unapplied") continue
   for (const m of executable(sql).matchAll(/ALTER\s+TABLE\s+(?:ONLY\s+)?public\.(\w+)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/gi)) {
     if (SNAP.get(m[1])?.has(m[2])) continue
     if (!STAGED_ADDS.has(m[1])) STAGED_ADDS.set(m[1], new Set())
@@ -239,15 +245,20 @@ for (const n of PACKETS) {
   check(`m${n}: exactly one file`, hits.length === 1, hits)
   if (hits.length !== 1) continue
   const sql = readFileSync(join(migDir, hits[0]), "utf8")
-  const h = headerProblems(sql); check(`m${n} §1 NOT APPLIED header, no applied/MET claim`, !h.length, h)
+  const h = headerProblems(sql); check(`m${n} §1 admitted head (${stagedState(sql) ?? "neither"}: NOT APPLIED, or the owner's stamp), no other line claims applied/MET`, !h.length, h)
   const s = schemaProblems(sql, LIVE, SNAP, STAGED_ADDS)
   check(`m${n} §2 names only live tables and snapshot columns (or a staged packet's column it refuses to run without)`, !s.length, s)
   const d = dropCreateProblems(sql); check(`m${n} §3 every DROP POLICY has its CREATE`, !d.length, d)
   const r = rollbackProblems(sql); check(`m${n} §4 rollback present; one BEGIN…COMMIT unit`, !r.length, r)
-  const names = packetOnlyNames(sql)
-  packetOnly += names.length
-  const uses = names.flatMap((nm) => codeUses(nm, codeFiles).map((f) => `${nm} in ${f}`))
-  check(`m${n} §5 packet-only schema (${names.length}: ${names.join(", ") || "none"}) used by no code`, !uses.length, uses)
+  const state = stagedCacheProblems(sql, CACHES)
+  if (state.state === "stamped") {
+    check(`m${n} §5 STAMPED — what it creates that a cache records (${state.cacheable}) is in the regenerated caches; code may name it now`, !state.problems.length, state.problems)
+  } else {
+    const names = packetOnlyNames(sql)
+    packetOnly += names.length
+    const uses = names.flatMap((nm) => codeUses(nm, codeFiles).map((f) => `${nm} in ${f}`))
+    check(`m${n} §5 UNAPPLIED — packet-only schema (${names.length}: ${names.join(", ") || "none"}) used by no code, and none of it cached`, !uses.length && !state.problems.length, [...uses, ...state.problems])
+  }
   const sec = sections.get(n)
   const sp = sectionProblems(sec); check(`m${n} §6 doc section with who-runs, positive, negative, rollback`, !sp.length, sp)
   const rows = sec ? registerOf(sec) : []
@@ -261,6 +272,22 @@ console.log(`\n§PC positive controls`)
 const good = readFileSync(join(migDir, migFiles.find((f) => f.startsWith("m1387-"))!), "utf8")
 check(`PC1 a packet missing the header is caught`, headerProblems(good.split("\n").slice(1).join("\n")).length > 0)
 check(`PC2 a packet claiming APPLIED LIVE is caught`, headerProblems(`${HEADER}\n-- APPLIED LIVE 2026-12-08\n`).length > 0)
+check(`PC2b a STAMPED packet whose body claims APPLIED LIVE as well is still caught (only the first line may say it ran)`,
+  headerProblems(`-- OWNER APPROVED AND APPLIED 2026-12-15 via x\n-- APPLIED LIVE 2026-12-15\n`).length > 0)
+{
+  // §1 + §5 in BOTH states, on every real packet of this guard and on m1415 (whose staged column §2 admits for m1383): the rule
+  // admits the packet headed NOT APPLIED with caches before the apply and stamped with regenerated caches, refuses each head against
+  // the other caches where the packet creates anything a cache records, and refuses every near-miss head (packet-register
+  // twoStateControl, which also checks that APPROVAL admits the integrator's stamp).
+  const judge = (c: string, k: typeof CACHES) => [...headerProblems(c), ...stagedCacheProblems(c, k).problems]
+  const bad: string[] = []
+  for (const n of [...PACKETS, 1415]) {
+    const f = migFiles.find((x) => x.startsWith(`m${n}-`) && x.endsWith(".sql"))
+    if (!f) { bad.push(`m${n}: no file`); continue }
+    for (const p of twoStateControl(readFileSync(join(migDir, f), "utf8"), CACHES, judge)) bad.push(`m${n}: ${p}`)
+  }
+  check(`PC2c TWO STATES — §1/§5 admit each packet NOT APPLIED before the apply and STAMPED after the regeneration, and refuse the crossed caches and every near-miss head (${PACKETS.length + 1} packets)`, !bad.length, bad)
+}
 check(`PC3 a DROP POLICY with no CREATE is caught`,
   dropCreateProblems(`BEGIN;\nDROP POLICY avp_brokerage ON public.agent_voice_profiles;\nCOMMIT;\n`).length === 1)
 check(`PC4 a nonexistent table is caught`,

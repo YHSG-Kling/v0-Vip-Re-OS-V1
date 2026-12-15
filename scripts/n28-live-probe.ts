@@ -52,7 +52,7 @@ export type Cls = "cross-tenant" | "office" | "self-escalation" | "truncate" | "
 export const RELEASE_BLOCKING_CLASSES = ["cross-tenant", "office", "self-escalation", "truncate", "storage"] as const
 export type Expect = "REFUSED" | "ALLOWED" | "INFO"
 export type Probe = { id: string; cls: Cls; packet: string; expect: Expect; gating: boolean; line: string }
-export type RunOptions = { mode: "before" | "after"; applied?: string[] | null; truncateTempCopy?: boolean }
+export type RunOptions = { mode: "before" | "after"; applied?: string[] | null; truncateTempCopy?: boolean; fixtures?: boolean }
 
 type ScopeOp = "read" | "update" | "delete"
 type Grant = { verb: "GRANT" | "REVOKE"; privs: Array<{ priv: string; cols: string[] }>; tables: string[]; fn: { name: string; args: string } | null; roles: string[] }
@@ -112,7 +112,8 @@ export function rankOf(sql: string, file: string, packetsDoc: string): string | 
   const d = /\bP([0-3])\b/.exec(line)
   return d ? `P${d[1]}` : null
 }
-/** Split a packet at its `═ PART X ═` markers (m1388 has Part A and Part B); a packet without markers is one part. */
+/** Split a packet at its `═ PART X ═` markers (m1388 had Part A and Part B until its Part B became m1472 on 2026-12-15); a packet
+ *  without markers is one part. */
 export function partsOf(sql: string): Array<{ part: string | null; text: string }> {
   const marks = [...sql.matchAll(/^--[^\n]*═\s*PART ([A-Z])\s*═[^\n]*$/gm)]
   if (marks.length === 0) return [{ part: null, text: sql }]
@@ -124,7 +125,7 @@ export function partsOf(sql: string): Array<{ part: string | null; text: string 
  *  privilege live on every public table, so they are this part's AFTER proof and the part is not reported as unprobed. */
 export const isTruncateSweep = (code: string) => /\bREVOKE\s+TRUNCATE\s+ON\s+ALL\s+TABLES\s+IN\s+SCHEMA\s+public\s+FROM\s+(?=[^;]*\banon\b)(?=[^;]*\bauthenticated\b)/i.test(code)
 
-/** Top-level statements of comment-stripped SQL, plus the statements inside each DO block (m1388 Part B revokes inside one). */
+/** Top-level statements of comment-stripped SQL, plus the statements inside each DO block (m1472 revokes inside one). */
 function statementsDeep(code: string): string[] {
   const out: string[] = []
   for (const s of sqlStatements(code)) {
@@ -351,7 +352,7 @@ export function probesFor(plan: Plan, run: RunOptions): Probe[] {
       if (!SAFE_ID.test(g.fn!.name) || !SAFE_ARGS.test(g.fn!.args)) continue
       add(`PV-${p.token}-${g.fn!.name}-EXECUTE-POS`, "privilege", p.packet, "ALLOWED", true, "n28_priv", [P, "'privilege'", "'function'", "'authenticated'", sq(`public.${g.fn!.name}(${g.fn!.args})`), "'EXECUTE'", "ARRAY[]::text[]"])
     }
-    // m1388 Part B: the listing's private terms — no browser role reads them, by grant and by an attempted read.
+    // m1472 (formerly m1388 Part B): the listing's private terms — no browser role reads them, by grant and by an attempted read.
     if (p.restricted && SAFE_ID.test(p.restricted.table)) {
       const t = p.restricted.table
       for (const c of p.restricted.restricted.filter((x) => SAFE_ID.test(x))) {
@@ -1321,6 +1322,373 @@ END
 $n28$;
 `
 
+/* ══ FIXTURES (--fixtures ONLY) ═══════════════════════════════════════════════════════════════════════════════════════════
+ * Integrator decision, wave 159 phase 2: no committed fixture write and no real person's seat. So the demo rows the probes
+ * need are written by the running role INSIDE the run's one transaction, after the engine and before the first probe, and
+ * the run's final ROLLBACK (through execute_sql: the final RAISE) takes every one of them away. Tenant B arrives as a psql
+ * variable (`-v tenant_b=…`), tenant A is seat A's; tenant B's seat is a demo admin written here, and `n28.seat_b` points at
+ * it. Every id is made at run time, so the file still holds none.
+ *
+ * What the fixture writes, per tenant: one demo row in every probed table that has a tenant column (users excepted: its demo
+ * rows are the seats); in tenant A, two active demo offices, a demo broker pinned to the first with no leadership row and no
+ * office of record, and one row in each office for every table a packet reaches by office plus a listing with private terms in
+ * each office; in each tenant, a demo deal assigned to a demo coordinator (the base transaction_assignments row) and a demo
+ * deal nobody is assigned.
+ *
+ * What it never writes: true into a consent, release, marketing or permission column (those booleans are written false, the
+ * opt-out ones true, a timestamp of consent stays empty, and a table that records revocation gets a row that is already
+ * revoked); a real address (e-mail at the reserved example.invalid, URLs there too, the 555-01xx fictional phone range); a
+ * secret (credential-shaped text says N28-DEMO-NOT-A-SECRET). Every text the fixture fills says N28 DEMO. A required
+ * reference points at the tenant, the seat, the seat's own agent row or a demo row of this run (a new one if needed); a table
+ * with no tenant column lends its first existing row, read only.
+ *
+ * A fixture that cannot be written records why (an info row, never gating) and the probes that needed it stay INCONCLUSIVE,
+ * which blocks: the judge's rule is unchanged. */
+
+/** Per-table demo values the generic rules would not choose. Reviewed here, written into the file as JSON. */
+export const FIXTURE_OVERRIDES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  // R2E-04 (m1388 / m1472): the listing's private terms, so a read of them has a value to find.
+  listings: { commission_rate: "2.50", seller_walkaway_price: "100000", showing_instructions: "N28 DEMO private showing instructions" },
+  // open_house_events_dateless_only_when_draft: a dateless demo event is a draft, never a scheduled or published one.
+  open_house_events: { status: "draft" },
+  // A demo invitation is written already revoked: it can never be accepted.
+  user_invitations: { status: "revoked", user_type: "agent" },
+}
+/** The order the base rows are written in, so a later table finds the demo row it points at. */
+export const FIXTURE_FIRST = ["agents", "listings", "contacts", "transactions", "transaction_coordinators", "vendors", "showings", "open_house_events"] as const
+const SAFE_FX_VALUE = /^[A-Za-z0-9 .:_-]*$/
+
+/** Every table a probe of this plan reads or writes by tenant, office, seat or privilege — and the office tables. */
+export function fixtureTables(plan: Plan): { tables: string[]; office: string[] } {
+  const all = new Set<string>()
+  for (const p of plan.parts) {
+    for (const t of p.governed) all.add(t)
+    for (const o of [...p.office, ...p.outside]) all.add(o.table)
+    for (const l of p.privileged) for (const t of l.tables) all.add(t)
+    if (p.restricted) all.add(p.restricted.table)
+  }
+  const rank = (t: string) => { const i = (FIXTURE_FIRST as readonly string[]).indexOf(t); return i < 0 ? FIXTURE_FIRST.length : i }
+  const tables = [...all].filter((t) => SAFE_ID.test(t)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+  const office = [...new Set([...plan.parts.flatMap((p) => p.office.map((o) => o.table)), "listings"])].filter((t) => SAFE_ID.test(t)).sort()
+  return { tables, office }
+}
+
+const fxJson = (o: Readonly<Record<string, string>>) => `{${Object.entries(o).map(([k, v]) => {
+  if (!SAFE_FX_VALUE.test(v)) throw new Error(`n28: fixture value refused: ${JSON.stringify(v)}`)
+  return `"${ident(k)}": "${v}"`
+}).join(", ")}}`
+
+function fixturesSql(): string {
+  const overrides = Object.entries(FIXTURE_OVERRIDES).map(([t, o]) => `WHEN ${sq(ident(t))} THEN ${sq(fxJson(o))}::jsonb`).join("\n                         ")
+  return String.raw`
+-- FIXTURES (--fixtures only). Demo rows, written by the running role inside this one transaction and before the first probe;
+-- the ROLLBACK at the bottom removes every one. A fixture that cannot be written leaves an info row saying why.
+CREATE TEMP TABLE n28_fx (
+  tbl text NOT NULL,
+  tenant uuid NOT NULL,
+  tag text NOT NULL,
+  id text NOT NULL
+);
+
+-- The values a single-column CHECK admits, in its own order: col = ANY (ARRAY[...]), or the one value of col = 'x'::type
+-- (empty when there is neither).
+CREATE FUNCTION pg_temp.n28_fx_vocab(p_rel regclass, p_attnum smallint) RETURNS text[] LANGUAGE plpgsql STABLE AS $n28$
+DECLARE
+  def text;
+  m text[];
+  found text[] := ARRAY[]::text[];
+BEGIN
+  FOR def IN SELECT pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
+              WHERE k.conrelid = p_rel AND k.contype = 'c' AND k.conkey = ARRAY[p_attnum] ORDER BY k.conname LOOP
+    IF def ~ 'ANY \(\(?ARRAY\[' THEN
+      FOR m IN SELECT regexp_matches(def, '''([^'']*)''', 'g') LOOP
+        found := found || m[1];
+      END LOOP;
+      RETURN found;
+    END IF;
+    m := regexp_match(def, '^CHECK \(\(?[a-z_0-9"]+(?:\)?::text)? = ''([^'']*)''::[a-z ]+\)\)?$');
+    IF m IS NOT NULL THEN
+      RETURN ARRAY[m[1]];
+    END IF;
+  END LOOP;
+  RETURN found;
+END
+$n28$;
+
+-- Demo text: an address at the reserved example.invalid, a fictional 555-01xx phone, never a secret, otherwise N28 DEMO. A
+-- secret-shaped or identifier-shaped column gets a run-time suffix, so the demo rows of two tenants never collide on a unique
+-- index (provider_monitors' (provider, provider_monitor_id) is one).
+CREATE FUNCTION pg_temp.n28_fx_text(p_table text, p_col text) RETURNS text LANGUAGE plpgsql AS $n28$
+DECLARE
+  sfx text := substr(md5(random()::text), 1, 8);
+BEGIN
+  IF p_col ~ 'email' THEN
+    RETURN 'n28-demo-' || substr(md5(random()::text), 1, 12) || '@example.invalid';
+  ELSIF p_col ~ 'phone' THEN
+    RETURN '+15555550100';
+  ELSIF p_col ~ 'domain' THEN
+    RETURN 'n28-demo-' || substr(md5(random()::text), 1, 12) || '.example.invalid';
+  ELSIF p_col ~ '(url|uri|endpoint|webhook|link|path)' THEN
+    RETURN 'https://example.invalid/n28-demo-' || sfx;
+  ELSIF p_col ~ '(secret|token|key|password|hash|credential)' THEN
+    RETURN 'N28-DEMO-NOT-A-SECRET-' || sfx;
+  ELSIF p_col ~ '(_id|_ref|slug|code|external|number|handle|username)$' THEN
+    RETURN 'N28 DEMO ' || p_table || '.' || p_col || ' ' || sfx;
+  END IF;
+  RETURN 'N28 DEMO ' || p_table || '.' || p_col;
+END
+$n28$;
+
+-- An info row (never gating) that says what the fixture wrote or why it could not.
+CREATE FUNCTION pg_temp.n28_fx_note(p_id text, p_note text) RETURNS void LANGUAGE plpgsql AS $n28$
+BEGIN
+  PERFORM pg_temp.n28_record(p_id, 'control', 'N28', false, 'INFO', 'INFO', p_note);
+END
+$n28$;
+
+-- The row a fixture column points at: the tenant; the seat (a required user reference, or the seat's own user columns); the
+-- seat's own agent row; the run's demo office; a demo row of this run in the tenant; or - for a REQUIRED reference only - a
+-- new demo row of that table (a table with no tenant column lends its first existing row, read only). An optional reference
+-- outside listings, contacts, deals, showings, open houses and agents stays empty. NULL leaves the column out.
+CREATE FUNCTION pg_temp.n28_fx_ref(p_ref regclass, p_self regclass, p_col text, p_tenant uuid, p_seat uuid, p_loc uuid, p_required boolean, p_depth integer) RETURNS text LANGUAGE plpgsql AS $n28$
+DECLARE
+  rname text;
+  rid text;
+  r text;
+BEGIN
+  SELECT c.relname::text INTO rname FROM pg_catalog.pg_class c WHERE c.oid = p_ref;
+  IF p_ref = p_self THEN
+    RETURN CASE WHEN p_required THEN 'N28:FAIL:a required reference to its own table' END;
+  END IF;
+  IF p_ref = to_regclass('public.brokerages') THEN
+    RETURN p_tenant::text;
+  END IF;
+  IF p_ref = to_regclass('public.users') THEN
+    IF p_required OR p_col IN ('user_id', 'agent_user_id', 'created_by', 'created_by_user_id', 'owner_id', 'owner_user_id') THEN
+      RETURN CASE WHEN p_seat IS NULL AND p_required THEN 'N28:FAIL:no seat for a required user reference' ELSE p_seat::text END;
+    END IF;
+    RETURN NULL;
+  END IF;
+  IF p_ref = to_regclass('public.locations') AND p_loc IS NOT NULL THEN
+    RETURN p_loc::text;
+  END IF;
+  IF p_ref = to_regclass('public.agents') THEN
+    SELECT a.id::text INTO rid FROM public.agents a WHERE a.user_id = p_seat AND a.brokerage_id = p_tenant ORDER BY a.id LIMIT 1;
+    IF rid IS NOT NULL OR NOT p_required THEN
+      RETURN rid;
+    END IF;
+  ELSIF NOT p_required AND rname NOT IN ('listings', 'contacts', 'transactions', 'showings', 'open_house_events') THEN
+    RETURN NULL;
+  END IF;
+  SELECT f.id INTO rid FROM pg_temp.n28_fx f WHERE f.tbl = rname AND f.tenant = p_tenant ORDER BY (f.tag = 'base') DESC, f.id LIMIT 1;
+  IF rid IS NOT NULL OR NOT p_required THEN
+    RETURN rid;
+  END IF;
+  IF pg_temp.n28_has_col(p_ref, 'brokerage_id') THEN
+    r := pg_temp.n28_fx_row(rname, p_tenant, p_seat, p_loc, 'dependency', '{}'::jsonb, p_depth + 1);
+    RETURN CASE WHEN r LIKE 'OK:%' THEN substr(r, 4) ELSE 'N28:FAIL:' || rname || ' ' || r END;
+  END IF;
+  EXECUTE format('SELECT t.id::text FROM %s t ORDER BY 1 LIMIT 1', p_ref) INTO rid;
+  RETURN coalesce(rid, 'N28:FAIL:no row of ' || rname);
+END
+$n28$;
+
+-- ONE demo row of p_table in p_tenant, on behalf of p_seat, in office p_loc (or none). Columns are read from the catalog at run
+-- time, so the row fits the schema the run meets. Returns 'OK:' and the new id, or 'ERR:' and why; a refused row is undone
+-- alone (its own subtransaction) and the run goes on.
+CREATE FUNCTION pg_temp.n28_fx_row(p_table text, p_tenant uuid, p_seat uuid, p_loc uuid, p_tag text, p_over jsonb, p_depth integer) RETURNS text LANGUAGE plpgsql AS $n28$
+DECLARE
+  rel regclass := pg_temp.n28_rel(p_table);
+  over jsonb := CASE p_table ${overrides}
+                         ELSE '{}'::jsonb END || coalesce(p_over, '{}'::jsonb);
+  a record;
+  cols text[] := ARRAY[]::text[];
+  vals text[] := ARRAY[]::text[];
+  v text;
+  vocab text[];
+  revoking boolean;
+  rid text;
+  st text;
+  msg text;
+BEGIN
+  IF rel IS NULL THEN
+    RETURN 'ERR:absent: ' || p_table || ' is not a table of this database';
+  END IF;
+  IF p_tenant IS NULL OR p_depth > 3 THEN
+    RETURN 'ERR:refused: no tenant, or a dependency chain deeper than 3 at ' || p_table;
+  END IF;
+  revoking := pg_temp.n28_has_col(rel, 'revoked_at');
+  FOR a IN
+    SELECT att.attnum, att.attname::text AS col, format_type(att.atttypid, att.atttypmod) AS typ, ty.typname::text AS tname,
+           ty.typcategory::text AS cat, att.attnotnull AS nn, att.atthasdef AS hasdef, att.atttypid AS typid,
+           (SELECT k.confrelid::regclass FROM pg_catalog.pg_constraint k WHERE k.conrelid = rel AND k.contype = 'f' AND k.conkey = ARRAY[att.attnum] LIMIT 1) AS fk
+      FROM pg_catalog.pg_attribute att JOIN pg_catalog.pg_type ty ON ty.oid = att.atttypid
+     WHERE att.attrelid = rel AND att.attnum > 0 AND NOT att.attisdropped AND att.attgenerated = '' AND att.attidentity = ''
+     ORDER BY att.attnum
+  LOOP
+    v := NULL;
+    vocab := pg_temp.n28_fx_vocab(rel, a.attnum);
+    IF over ? a.col THEN
+      v := CASE over ->> a.col WHEN '@uuid' THEN gen_random_uuid()::text WHEN '@loc' THEN p_loc::text ELSE over ->> a.col END;
+    ELSIF a.col = 'brokerage_id' THEN
+      v := p_tenant::text;
+    ELSIF a.col = 'location_id' AND p_loc IS NOT NULL THEN
+      v := p_loc::text;
+    ELSIF a.tname = 'bool' AND a.col IN ('is_demo', 'is_test', 'demo') THEN
+      v := 'true';
+    ELSIF a.tname = 'bool' AND a.col ~ '(opt_?out|unsubscrib|dnc|do_not|suppress)' THEN
+      v := 'true';
+    ELSIF a.tname = 'bool' AND a.col ~ '(consent|release|marketing|opt_?in|permission|permit|authori[sz]|agree|accept|granted|allow|enabled|notification|autopay|publish|share)' THEN
+      v := 'false';
+    ELSIF a.cat = 'D' AND NOT a.nn AND a.col ~ '(consent|release|opted_in|granted|agreed|accepted|authori[sz]ed|signed|published)' THEN
+      v := 'N28:NULL';
+    ELSIF revoking AND a.col = 'revoked_at' THEN
+      v := now()::text;
+    ELSIF revoking AND a.col IN ('revoked_by', 'revoked_by_user_id') THEN
+      v := p_seat::text;
+    ELSIF revoking AND a.col IN ('revoke_reason', 'revocation_reason') THEN
+      v := 'N28 DEMO: written revoked';
+    ELSIF revoking AND a.col = 'status' AND 'revoked' = ANY (vocab) THEN
+      v := 'revoked';
+    ELSIF a.fk IS NOT NULL THEN
+      v := pg_temp.n28_fx_ref(a.fk, rel, a.col, p_tenant, p_seat, p_loc, a.nn AND NOT a.hasdef, p_depth);
+      IF v LIKE 'N28:FAIL:%' THEN
+        RETURN 'ERR:dependency: ' || a.col || ' - ' || substr(v, 10);
+      END IF;
+    ELSIF a.nn AND NOT a.hasdef THEN
+      v := CASE
+        WHEN cardinality(vocab) > 0 THEN vocab[1]
+        WHEN a.cat = 'E' THEN (SELECT e.enumlabel::text FROM pg_catalog.pg_enum e WHERE e.enumtypid = a.typid ORDER BY e.enumsortorder LIMIT 1)
+        WHEN a.tname = 'bool' THEN 'false'
+        WHEN a.tname = 'uuid' AND a.col ~ '(_by|user_id)$' THEN p_seat::text
+        WHEN a.tname = 'uuid' THEN gen_random_uuid()::text
+        WHEN a.cat = 'N' THEN '1'
+        WHEN a.tname IN ('time', 'timetz') THEN CASE WHEN a.col ~ 'end' THEN '11:00' ELSE '10:00' END
+        WHEN a.tname = 'date' THEN (current_date + CASE WHEN a.col ~ 'end' THEN 30 ELSE 0 END)::text
+        WHEN a.cat = 'D' THEN (now() + CASE WHEN a.col ~ 'end' THEN interval '30 days' ELSE interval '0 days' END)::text
+        WHEN a.tname IN ('json', 'jsonb') THEN '{}'
+        WHEN a.cat = 'A' THEN '{}'
+        WHEN a.tname = 'inet' THEN '192.0.2.1'
+        WHEN a.cat = 'S' THEN pg_temp.n28_fx_text(p_table, a.col)
+      END;
+      IF v IS NULL THEN
+        RETURN 'ERR:no demo value for ' || a.col || ' (' || a.typ || ')';
+      END IF;
+    ELSIF a.cat = 'S' AND cardinality(vocab) = 0 AND a.col ~ '^(name|title|first_name|last_name|display_name|label|description|notes)$' THEN
+      v := pg_temp.n28_fx_text(p_table, a.col);
+    END IF;
+    IF v IS NOT NULL THEN
+      cols := cols || format('%I', a.col);
+      vals := vals || CASE WHEN v = 'N28:NULL' THEN format('NULL::%s', a.typ) ELSE format('%L::%s', v, a.typ) END;
+    END IF;
+  END LOOP;
+  IF cardinality(cols) = 0 THEN
+    RETURN 'ERR:no column to write';
+  END IF;
+  BEGIN
+    EXECUTE format('INSERT INTO %s (%s) VALUES (%s) RETURNING id::text', rel, array_to_string(cols, ', '), array_to_string(vals, ', ')) INTO rid;
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+    RETURN 'ERR:' || st || ': ' || left(msg, 200);
+  END;
+  INSERT INTO pg_temp.n28_fx (tbl, tenant, tag, id) VALUES (p_table, p_tenant, p_tag, rid);
+  RETURN 'OK:' || rid;
+END
+$n28$;
+
+CREATE FUNCTION pg_temp.n28_fx_said(p_res text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $n28$
+BEGIN
+  RETURN CASE WHEN p_res LIKE 'OK:%' THEN 'demo row written' ELSE 'NOT written - ' || coalesce(p_res, 'no result') END;
+END
+$n28$;
+
+-- THE FIXTURE RUN. Refuses (writes nothing) unless seat A has a tenant and tenant B is another, existing brokerage.
+CREATE FUNCTION pg_temp.n28_fixtures(p_tables text[], p_office text[]) RETURNS void LANGUAGE plpgsql AS $n28$
+DECLARE
+  sa uuid := pg_temp.n28_seat('a');
+  ta uuid := pg_temp.n28_tenant(pg_temp.n28_seat('a'));
+  tb uuid := nullif(current_setting('n28.tenant_b', true), '')::uuid;
+  sb uuid;
+  l1 uuid;
+  l2 uuid;
+  r text;
+  t text;
+  w text;
+  ten uuid;
+  seat uuid;
+  rel regclass;
+  k integer;
+BEGIN
+  IF sa IS NULL OR ta IS NULL OR tb IS NULL OR ta = tb OR NOT EXISTS (SELECT 1 FROM public.brokerages b WHERE b.id = tb) THEN
+    PERFORM pg_temp.n28_fx_note('FX', 'fixtures NOT written: seat A has no tenant, tenant B is not a brokerage, or the two are one tenant');
+    RETURN;
+  END IF;
+  -- (1) Tenant B's seat: a demo admin made here, never a real person's seat; n28.seat_b points at it.
+  r := pg_temp.n28_fx_row('users', tb, NULL, NULL, 'seat_b', '{"id": "@uuid", "user_type": "admin", "first_name": "N28", "last_name": "DEMO seat B"}'::jsonb, 0);
+  IF r LIKE 'OK:%' THEN
+    sb := substr(r, 4)::uuid;
+    PERFORM set_config('n28.seat_b', sb::text, true);
+  END IF;
+  PERFORM pg_temp.n28_fx_note('FX-SEAT-B', 'tenant B demo admin seat: ' || pg_temp.n28_fx_said(r));
+  -- (2) Tenant A: two active demo offices, and a demo broker pinned to the first, with no leadership row.
+  r := pg_temp.n28_fx_row('locations', ta, sa, NULL, 'office1', '{"name": "N28 DEMO office 1", "status": "active"}'::jsonb, 0);
+  IF r LIKE 'OK:%' THEN
+    l1 := substr(r, 4)::uuid;
+  END IF;
+  PERFORM pg_temp.n28_fx_note('FX-OFFICE-1', 'tenant A demo office 1: ' || pg_temp.n28_fx_said(r));
+  r := pg_temp.n28_fx_row('locations', ta, sa, NULL, 'office2', '{"name": "N28 DEMO office 2", "status": "active"}'::jsonb, 0);
+  IF r LIKE 'OK:%' THEN
+    l2 := substr(r, 4)::uuid;
+  END IF;
+  PERFORM pg_temp.n28_fx_note('FX-OFFICE-2', 'tenant A demo office 2: ' || pg_temp.n28_fx_said(r));
+  IF l1 IS NOT NULL AND l2 IS NOT NULL THEN
+    r := pg_temp.n28_fx_row('users', ta, NULL, l1, 'office_broker', '{"id": "@uuid", "user_type": "broker", "first_name": "N28", "last_name": "DEMO office broker", "location_id": "@loc"}'::jsonb, 0);
+  ELSE
+    r := 'ERR:the two demo offices were not both written';
+  END IF;
+  PERFORM pg_temp.n28_fx_note('FX-OFFICE-SEAT', 'tenant A demo broker pinned to office 1: ' || pg_temp.n28_fx_said(r));
+  -- (3) One demo row per probed table per tenant, on behalf of that tenant's seat.
+  FOREACH t IN ARRAY p_tables LOOP
+    rel := pg_temp.n28_rel(t);
+    FOREACH w IN ARRAY ARRAY['a', 'b'] LOOP
+      ten := CASE WHEN w = 'a' THEN ta ELSE tb END;
+      seat := pg_temp.n28_seat(w);
+      IF t = 'users' THEN
+        r := 'skipped: its demo rows are the seats';
+      ELSIF rel IS NULL OR NOT pg_temp.n28_has_col(rel, 'brokerage_id') THEN
+        r := 'skipped: absent, or no tenant column';
+      ELSE
+        r := pg_temp.n28_fx_said(pg_temp.n28_fx_row(t, ten, seat, NULL, 'base', '{}'::jsonb, 0));
+      END IF;
+      PERFORM pg_temp.n28_fx_note('FX-' || t || '-' || upper(w), r);
+    END LOOP;
+  END LOOP;
+  -- (4) Tenant A's office rows: one in each demo office for every table a packet reaches by office, the listing (with its
+  -- private terms) included.
+  FOREACH t IN ARRAY p_office LOOP
+    FOR k IN 1..2 LOOP
+      IF l1 IS NULL OR l2 IS NULL THEN
+        r := 'NOT written - no two demo offices';
+      ELSE
+        r := pg_temp.n28_fx_said(pg_temp.n28_fx_row(t, ta, sa, CASE WHEN k = 1 THEN l1 ELSE l2 END, 'office' || k, '{}'::jsonb, 0));
+      END IF;
+      PERFORM pg_temp.n28_fx_note('FX-OFFICE-' || t || '-' || k, r);
+    END LOOP;
+  END LOOP;
+  -- (5) A coordinator's deals in each tenant: the base transaction_assignments row above assigns a demo deal to a demo
+  -- coordinator; here, one more demo deal that nobody is assigned.
+  FOREACH w IN ARRAY ARRAY['a', 'b'] LOOP
+    ten := CASE WHEN w = 'a' THEN ta ELSE tb END;
+    r := pg_temp.n28_fx_said(pg_temp.n28_fx_row('transactions', ten, pg_temp.n28_seat(w), NULL, 'unassigned', '{}'::jsonb, 0));
+    PERFORM pg_temp.n28_fx_note('FX-DEAL-UNASSIGNED-' || upper(w), r || '; an assigned demo deal: '
+      || CASE WHEN EXISTS (SELECT 1 FROM pg_temp.n28_fx f WHERE f.tbl = 'transaction_assignments' AND f.tenant = ten) THEN 'yes' ELSE 'no' END);
+  END LOOP;
+  PERFORM pg_temp.n28_fx_note('FX-SUMMARY', (SELECT count(*) || ' demo rows written in ' || count(DISTINCT f.tbl) || ' tables' FROM pg_temp.n28_fx f));
+END
+$n28$;
+`
+}
+
 /** The verdict. N28=PASS only when there is at least one gating row, no gating row is BLOCKED, and every release-blocking
  *  class has a gating REFUSED row; otherwise N28=BLOCKED, with the failing ids and any missing class. */
 function verdictSelect(mode: string): string {
@@ -1347,6 +1715,8 @@ export function emitSql(plan: Plan, run: RunOptions): string {
   const probes = probesFor(plan, run)
   const assumed = assumedRun(plan, run)
   const MODE = run.mode.toUpperCase()
+  const fx = run.fixtures ? fixtureTables(plan) : null
+  const SECOND = fx ? "-v tenant_b=<demo tenant B>" : "-v seat_b=<seat of demo tenant B>"
   const byClass = new Map<string, number>()
   for (const p of probes) byClass.set(p.cls, (byClass.get(p.cls) ?? 0) + 1)
   const statics = plan.parts.flatMap((p) => p.statics.map((s) => `--   ${p.packet} ${s.table}.${s.policy}: ${s.tenantTested ? "tenant-tested" : s.crossTenant ? "NOT TENANT-TESTED" : "platform-gated"}`))
@@ -1357,14 +1727,23 @@ export function emitSql(plan: Plan, run: RunOptions): string {
     `-- ASSUMES RUN: ${assumed.length ? assumed.join(", ") : "none"}`,
     `-- PACKETS DISCOVERED (${plan.parts.length} parts): ${plan.parts.map((p) => `${p.token}${p.rank ? ` ${p.rank}` : ""}${p.stamped ? " stamped" : ""}`).join(", ") || "none"}`,
     `-- PROBES: ${probes.length} calls - ${[...byClass].map(([k, v]) => `${k} ${v}`).join(", ")}${run.truncateTempCopy ? " - TRUNCATE also attempted on pg_temp copies (--truncate-temp-copy)" : ""}`,
+    ...(fx ? [`-- FIXTURES (--fixtures): demo rows in ${fx.tables.length} probed tables per tenant, office rows in ${fx.office.join(", ")}, written inside this`,
+      "-- transaction after the engine and before the first probe; tenant B's seat is a demo admin the fixture writes."] : []),
     "-- RUN (the owner, nobody else), from a folder outside the repository:",
-    "--   psql \"$N28_DATABASE_URL\" -X -v seat_a=<seat of demo tenant A> -v seat_b=<seat of demo tenant B> -f <this file> -o <output file>",
+    `--   psql "$N28_DATABASE_URL" -X -v seat_a=<seat of demo tenant A> ${SECOND} -f <this file> -o <output file>`,
     `--   npx tsx ${GENERATOR} --judge <output file>`,
     "-- WHAT IT DOES: one transaction. BEGIN at the top, ROLLBACK at the bottom, and no other transaction end anywhere. Every probe",
     "-- runs in its own subtransaction that a sentinel rolls back, so the seat, its claims and any row it touched are gone before the",
     "-- next probe. Functions and the result table live in pg_temp and vanish with the ROLLBACK. The file holds no connection",
-    "-- string, no key, no token, no e-mail address and no id: the two seats arrive as psql variables at run time, and the claims",
-    "-- are built from the seat id and the role only. The harness writes no row of its own outside pg_temp.",
+    ...(fx ? [
+      "-- string, no key, no token, no e-mail address and no id: seat A and tenant B arrive as psql variables at run time, every",
+      "-- fixture id is made at run time, and the claims are built from the seat id and the role only. The FIXTURES block writes",
+      "-- demo rows into public tables INSIDE this transaction (never a consent, release, marketing or permission set to true);",
+      "-- the ROLLBACK at the bottom removes them. Outside that block the harness writes no row of its own outside pg_temp.",
+    ] : [
+      "-- string, no key, no token, no e-mail address and no id: the two seats arrive as psql variables at run time, and the claims",
+      "-- are built from the seat id and the role only. The harness writes no row of its own outside pg_temp.",
+    ]),
     `-- DISCOVERED WITH NO GATING PROBE: ${unprobed(plan, probes).join(", ") || "none"}`,
     "-- BLIND SPOTS (generation time):",
     ...(plan.blind.length ? plan.blind.map((b) => `--   ${b}`) : ["--   none"]),
@@ -1377,12 +1756,12 @@ export function emitSql(plan: Plan, run: RunOptions): string {
     "\\set QUIET on",
     "\\if :{?seat_a}",
     "\\else",
-    "\\echo 'N28: pass -v seat_a=<seat of demo tenant A> -v seat_b=<seat of demo tenant B>'",
+    `\\echo 'N28: pass -v seat_a=<seat of demo tenant A> ${SECOND}'`,
     "\\quit",
     "\\endif",
-    "\\if :{?seat_b}",
+    `\\if :{?${fx ? "tenant_b" : "seat_b"}}`,
     "\\else",
-    "\\echo 'N28: pass -v seat_a=<seat of demo tenant A> -v seat_b=<seat of demo tenant B>'",
+    `\\echo 'N28: pass -v seat_a=<seat of demo tenant A> ${SECOND}'`,
     "\\quit",
     "\\endif",
     "\\pset format unaligned",
@@ -1394,7 +1773,7 @@ export function emitSql(plan: Plan, run: RunOptions): string {
     "BEGIN;",
     "SET LOCAL statement_timeout = '300s';",
     "SET LOCAL lock_timeout = '5s';",
-    `SELECT 'N28-RUN' AS probe_id, 'control' AS class, ${sq(MODE)} AS packet, set_config('n28.seat_a', (:'seat_a')::uuid::text, true) IS NOT NULL AND set_config('n28.seat_b', (:'seat_b')::uuid::text, true) IS NOT NULL AS seats_set;`,
+    `SELECT 'N28-RUN' AS probe_id, 'control' AS class, ${sq(MODE)} AS packet, set_config('n28.seat_a', (:'seat_a')::uuid::text, true) IS NOT NULL AND set_config(${fx ? "'n28.tenant_b', (:'tenant_b')" : "'n28.seat_b', (:'seat_b')"}::uuid::text, true) IS NOT NULL AS seats_set;`,
   ].join("\n")
   // One DO block per packet part (and one per global group), so a long run is several statements, each under the timeout.
   const groups = new Map<string, Probe[]>()
@@ -1403,8 +1782,9 @@ export function emitSql(plan: Plan, run: RunOptions): string {
   const blocks = [...groups.keys()].sort((a, b) => (order.indexOf(a) === -1 ? 999 : order.indexOf(a)) - (order.indexOf(b) === -1 ? 999 : order.indexOf(b)))
     .map((k) => { const ps = groups.get(k)!.filter((p) => p.id !== "N28-BEFORE-CONTROL"); return ps.length ? `-- ${k}: ${ps.length} probe calls\nDO $n28run$\nBEGIN\n${ps.map((p) => `  ${p.line}`).join("\n")}\nEND\n$n28run$;` : "" }).filter(Boolean)
   const control = probes.find((p) => p.id === "N28-BEFORE-CONTROL")
+  const prelude = fx ? [fixturesSql().trim(), "", `-- FIXTURES: written here, after the engine and before the first probe; the ROLLBACK at the bottom removes them\nDO $n28fx$\nBEGIN\n  PERFORM pg_temp.n28_fixtures(${textArr(fx.tables)}, ${textArr(fx.office)});\nEND\n$n28fx$;`, ""] : []
   return [
-    head, "", meta, "", setup, "", ENGINE.trim(), run.truncateTempCopy ? `\n${TRUNCATE_COPY.trim()}` : "", "",
+    head, "", meta, "", setup, "", ENGINE.trim(), run.truncateTempCopy ? `\n${TRUNCATE_COPY.trim()}` : "", "", ...prelude,
     ...blocks, control ? `-- BEFORE: the positive control on live, read from the rows above\nDO $n28run$\nBEGIN\n  ${control.line}\nEND\n$n28run$;` : "", "",
     verdictSelect(MODE), "", "ROLLBACK;", "",
   ].filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n")
@@ -1456,7 +1836,7 @@ export function cli(argv: string[]): number {
     return j.verdict === "PASS" ? 0 : 1
   }
   const mode = arg("--mode")
-  if (mode !== "before" && mode !== "after") { console.error(`usage: npx tsx ${GENERATOR} --mode before|after [--applied m1373,m1374,...] [--truncate-temp-copy] --out <file>\n       npx tsx ${GENERATOR} --judge <psql output file>`); return 2 }
+  if (mode !== "before" && mode !== "after") { console.error(`usage: npx tsx ${GENERATOR} --mode before|after [--applied m1373,m1374,...] [--truncate-temp-copy] [--fixtures] --out <file>\n       npx tsx ${GENERATOR} --judge <psql output file>`); return 2 }
   const root = resolve(arg("--root") ?? process.cwd())
   const out = resolve(arg("--out") ?? join(tmpdir(), `n28-${mode}.sql`))
   const rel = relative(root, out)
@@ -1464,7 +1844,7 @@ export function cli(argv: string[]): number {
     console.error(`n28: refusing to write ${out} inside the repository — the emitted file is the owner's run (never a migration, never committed); name a folder outside it`); return 2
   }
   const applied = (arg("--applied") ?? "").split(",").map((s) => s.trim()).filter(Boolean)
-  const run: RunOptions = { mode, applied, truncateTempCopy: argv.includes("--truncate-temp-copy") }
+  const run: RunOptions = { mode, applied, truncateTempCopy: argv.includes("--truncate-temp-copy"), fixtures: argv.includes("--fixtures") }
   const plan = buildPlan(root)
   const sql = emitSql(plan, run)
   mkdirSync(dirname(out), { recursive: true })
@@ -1475,7 +1855,8 @@ export function cli(argv: string[]): number {
   console.log(`  ${plan.parts.length} packet parts discovered; ${probes.length} probe calls; release-blocking classes present: ${cov.present.join(", ")}${cov.missing.length ? `; MISSING: ${cov.missing.join(", ")}` : ""}`)
   console.log(`  assumes run: ${assumedRun(plan, run).join(", ") || "none"}`)
   console.log(`  discovered with no gating probe: ${unprobed(plan, probes).join(", ") || "none"}; ${plan.blind.length} blind spots listed in the file header`)
-  console.log(`  next: psql "$N28_DATABASE_URL" -X -v seat_a=<seat of demo tenant A> -v seat_b=<seat of demo tenant B> -f ${out} -o <output file>`)
+  if (run.fixtures) console.log(`  fixtures: demo rows in ${fixtureTables(plan).tables.length} probed tables per tenant, written inside the run's one transaction before the first probe`)
+  console.log(`  next: psql "$N28_DATABASE_URL" -X -v seat_a=<seat of demo tenant A> ${run.fixtures ? "-v tenant_b=<demo tenant B>" : "-v seat_b=<seat of demo tenant B>"} -f ${out} -o <output file>`)
   console.log(`        npx tsx ${GENERATOR} --judge <output file>`)
   return 0
 }

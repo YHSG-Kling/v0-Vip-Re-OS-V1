@@ -24,6 +24,7 @@ import { registerHooks, createRequire } from "node:module"
 import { createHash } from "node:crypto"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase, type MemClient } from "./in-memory-supabase"
+import { bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 // PROOF REACH (lane 159U): this guard loads lib/design-studio/design-document.ts at runtime (load() below), so the static import graph cannot see it; this
 // erased type-only import states the dependency (no runtime effect) so scripts/opposite-missing-census.ts counts BOX_KIT_DESIGN_TYPES as read by a proof.
 import type {} from "../lib/design-studio/design-document"
@@ -749,7 +750,17 @@ async function sectionWiring() {
   check("the editor gives the canvas an accessible name, keyboard moves/resizes/undo/redo/save, and named controls for every layer", /role="application"/.test(ed) && /aria-label=\{`Page \$\{pageIndex \+ 1\}/.test(ed) && /ArrowLeft/.test(ed) && /e\.altKey/.test(ed) && /"z"/.test(ed) && /"y"/.test(ed) && /"s"/.test(ed) && /aria-pressed=\{l\.id === selectedId\}/.test(ed))
   check("autosave saves through the same door after a pause, and every export flushes the save first", /AUTOSAVE_MS/.test(ed) && /const doExport[\s\S]{0,200}await flush\(\)/.test(ed))
   const pkt = raw("supabase/migrations/m1372-a-marketing-asset-may-be-a-draft.sql")
-  check("the draft vocabulary change is an OWNER SQL PACKET, NOT APPLIED (the code works before and after it)", pkt.split("\n", 1)[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159")
+  // By STATE (scripts/packet-register.ts), never pinned to the NOT APPLIED header — the integrator's stamp would turn that pin red
+  // because the work finished (CLAUDE.md §2). UNAPPLIED: scripts/check-vocabularies.ts does not yet hold the packet's CHECK (the
+  // catalog reads an unsent design as a draft from 'pending', above); STAMPED: every value of it, 'draft' included, is in the
+  // regenerated vocabulary cache.
+  const CACHES = schemaCaches(ROOT)
+  const stateJudge = (c: string, k: typeof CACHES) => [...stagedCacheProblems(c, k).problems, ...bodyClaimsApplied(c)]
+  const st = stagedCacheProblems(pkt, CACHES)
+  check(`the draft vocabulary change is an OWNER SQL PACKET in an admitted state (${st.state ?? "neither"}) — UNAPPLIED: the vocabulary cache does not hold its CHECK · STAMPED: 'draft' and the rest are in the regenerated cache (the code works before and after it)`,
+    !!pkt && st.state !== null && st.cacheable === 1 && stateJudge(pkt, CACHES).length === 0, { head: pkt.split("\n", 1)[0], problems: st.problems })
+  const c1372 = pkt ? twoStateControl(pkt, CACHES, stateJudge) : ["m1372 absent"]
+  check("POSITIVE CONTROL (both states) the rule admits m1372 headed NOT APPLIED before the apply and stamped after the regeneration, refuses either head against the crossed vocabulary caches, and refuses every near-miss head", c1372.length === 0, c1372)
 }
 
 async function main() {

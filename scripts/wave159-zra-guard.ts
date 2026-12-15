@@ -43,6 +43,7 @@ import { spawnSync } from "node:child_process"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { stripComments, blankStrings } from "./strip-comments"
 import { stripSqlCommentsDeep, sqlSegments, dollarBody } from "./strip-sql-comments"
+import { bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 
 const ROOT = process.env.W159ZRA_ROOT ? resolve(process.env.W159ZRA_ROOT) : process.cwd()
 const ROOT_URL = pathToFileURL(ROOT.endsWith("/") ? ROOT : `${ROOT}/`).href
@@ -831,7 +832,16 @@ function rollbackOf(packet: string): string[] {
 async function packet() {
   section("B2 — m1470's referential actions run (a throwaway local Postgres, never the live database)")
   const text = src(PACKET)
-  check("B2 POSITIVE the packet is still an OWNER packet that nobody applied (header: NOT APPLIED)", /^-- OWNER SQL PACKET — NOT APPLIED/.test(text), text.split("\n")[0])
+  // By STATE (scripts/packet-register.ts), never pinned to "nobody applied": the integrator's stamp would turn that pin red because
+  // the work finished (CLAUDE.md §2). UNAPPLIED — on_camera_releases is in no cache, and A4's PACKET-ONLY checks prove the doors
+  // refuse in words without it; STAMPED — it is in the regenerated scripts/schema-snapshot.ts AND scripts/live-tables.ts.
+  const CACHES = schemaCaches(ROOT)
+  const stateJudge = (c: string, k: typeof CACHES) => [...stagedCacheProblems(c, k).problems, ...bodyClaimsApplied(c)]
+  const st = stagedCacheProblems(text, CACHES)
+  check(`B2 POSITIVE the packet is an OWNER packet in an admitted state (${st.state ?? "neither"}) — UNAPPLIED: on_camera_releases is in no cache · STAMPED: it is in the regenerated schema snapshot and live-table list`,
+    !!text && st.state !== null && st.cacheable >= 1 && stateJudge(text, CACHES).length === 0, { head: text.split("\n")[0], problems: st.problems })
+  const cB2 = text ? twoStateControl(text, CACHES, stateJudge) : ["m1470 absent"]
+  check("B2 POSITIVE CONTROL (both states) the rule admits m1470 headed NOT APPLIED before the apply and stamped after the regeneration, refuses either head against the crossed caches, and refuses every near-miss head", cB2.length === 0, cB2)
   // Supplement (comments stripped, dollar bodies too): every referential action the table declares is answered by the trigger —
   // the columns are DERIVED from the CREATE TABLE, never a hardcoded list.
   const code = stripSqlCommentsDeep(text)

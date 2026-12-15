@@ -49,6 +49,7 @@ import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+import { schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 
 const ROOT = process.env.W159Y5_ROOT || process.cwd()
 const AT_BASE = ROOT !== process.cwd()
@@ -60,6 +61,11 @@ function check(name: string, ok: boolean, detail?: unknown) {
 }
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+/** A staged packet is judged by STATE (scripts/packet-register.ts), never pinned to the NOT APPLIED header: that pin would go red the
+ *  moment the integrator stamps the packet, because the work finished (CLAUDE.md §2). UNAPPLIED — what it creates is in no cache, and
+ *  the PACKET-ONLY checks prove the code degrades without it; STAMPED — what it creates is in the regenerated caches. */
+const CACHES = schemaCaches(ROOT)
+const stateJudge = (c: string, k: typeof CACHES) => stagedCacheProblems(c, k).problems
 const quiet = async <T,>(f: () => Promise<T>): Promise<T | { __threw: string }> => {
   const e = console.error, w = console.warn, l = console.log
   console.error = () => {}; console.warn = () => {}; console.log = () => {}
@@ -633,7 +639,10 @@ section("N12 FOLLOW-UP — REASSIGNMENT ENDS ACCESS (§2C): the previous coordin
   check("N12 FOLLOW-UP NEGATIVE — the coordinator writer never deletes an assignment row (ending is an update)", /export async function writeCoordinatorAssignment/.test(writerSrc) && !/transaction_assignments"\)\s*\.delete\(/.test(writerSrc.slice(writerSrc.indexOf("export async function writeCoordinatorAssignment"), writerSrc.indexOf("async function liveDealIdsOf"))))
   check("N12 FOLLOW-UP NEGATIVE — control: that finder recognises a delete when one is written", /transaction_assignments"\)\s*\.delete\(/.test(`svc.from("transaction_assignments").delete().eq("id", x)`))
   const m1415 = raw("supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql")
-  check("N12 FOLLOW-UP (owner-held) — m1415 exists, is headed NOT APPLIED, adds ended_at / ended_by and backfills the demoted rows as ended", m1415.split("\n")[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && /ADD COLUMN IF NOT EXISTS ended_at/.test(stripComments(m1415)) && /ended_by/.test(stripComments(m1415)) && /is_primary = false/.test(stripComments(m1415)), m1415.split("\n")[0] || "absent")
+  const st1415 = stagedCacheProblems(m1415, CACHES)
+  check(`N12 FOLLOW-UP (owner-held) — m1415 exists, its head is admitted (${st1415.state ?? "neither"}), it adds ended_at / ended_by and backfills the demoted rows as ended; UNAPPLIED: neither column is cached (the PACKET-ONLY checks above prove the code degrades without them) · STAMPED: both are in the regenerated scripts/schema-snapshot.ts`, st1415.state !== null && st1415.cacheable === 2 && st1415.problems.length === 0 && /ADD COLUMN IF NOT EXISTS ended_at/.test(stripComments(m1415)) && /ended_by/.test(stripComments(m1415)) && /is_primary = false/.test(stripComments(m1415)), { head: m1415.split("\n")[0], problems: st1415.problems })
+  const c1415 = twoStateControl(m1415, CACHES, stateJudge)
+  check("N12 FOLLOW-UP POSITIVE CONTROL (both states) — the rule admits m1415 headed NOT APPLIED before the apply and stamped after the regeneration, refuses either head against the other caches, and refuses every near-miss head", c1415.length === 0, c1415)
 }
 
 section("N12 FOLLOW-UP — THE POOL SWEEP IS SCHEDULED: the dispatcher reaches closing-watchtower, which runs applyTcAssignmentPools as the cron actor")
@@ -673,9 +682,11 @@ section("N12 NEGATIVE — OWNER-HELD: the database half (row security), written 
 {
   const m98 = raw("supabase/migrations/m1398-a-coordinator-reads-only-the-deals-assigned-to-it.sql")
   const m99 = raw("supabase/migrations/m1399-the-coordinator-roster-and-deal-assignments-are-written-by-admins.sql")
-  const HEAD = "-- OWNER SQL PACKET — NOT APPLIED — Wave 159"
-  check("N12 NEGATIVE (owner-held) — m1398 exists, is headed NOT APPLIED, and narrows the coordinator arm of transactions_brokerage_staff_read to assigned deals", m98.split("\n")[0] === HEAD && /ALTER POLICY transactions_brokerage_staff_read/.test(stripComments(m98)) && /tc_assigned_to_transaction\(id, brokerage_id\)/.test(stripComments(m98)), m98.split("\n")[0] || "absent")
-  check("N12 NEGATIVE (owner-held) — m1399 exists, is headed NOT APPLIED, and gives the roster and assignment rows an admin-only write policy", m99.split("\n")[0] === HEAD && /is_brokerage_admin\(\)/.test(stripComments(m99)) && /ENABLE ROW LEVEL SECURITY/.test(stripComments(m99)), m99.split("\n")[0] || "absent")
+  const admitted = (sql: string) => stagedState(sql) !== null && stagedCacheProblems(sql, CACHES).problems.length === 0
+  check("N12 NEGATIVE (owner-held) — m1398 exists, its head is admitted (NOT APPLIED, or the owner's stamp once applied; it creates nothing a cache records), and narrows the coordinator arm of transactions_brokerage_staff_read to assigned deals", admitted(m98) && /ALTER POLICY transactions_brokerage_staff_read/.test(stripComments(m98)) && /tc_assigned_to_transaction\(id, brokerage_id\)/.test(stripComments(m98)), m98.split("\n")[0] || "absent")
+  check("N12 NEGATIVE (owner-held) — m1399 exists, its head is admitted (NOT APPLIED, or the owner's stamp once applied; it creates nothing a cache records), and gives the roster and assignment rows an admin-only write policy", admitted(m99) && /is_brokerage_admin\(\)/.test(stripComments(m99)) && /ENABLE ROW LEVEL SECURITY/.test(stripComments(m99)), m99.split("\n")[0] || "absent")
+  const c98 = m98 ? twoStateControl(m98, CACHES, stateJudge) : ["m1398 absent"], c99 = m99 ? twoStateControl(m99, CACHES, stateJudge) : ["m1399 absent"]
+  check("N12 NEGATIVE POSITIVE CONTROL (both states) — the same rule admits m1398 and m1399 headed NOT APPLIED and stamped, and refuses every near-miss head", c98.length === 0 && c99.length === 0, [...c98, ...c99])
 }
 
 console.log(`\n${passed} passed, ${failed} failed`)

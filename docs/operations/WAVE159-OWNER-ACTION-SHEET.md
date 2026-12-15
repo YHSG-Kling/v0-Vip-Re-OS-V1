@@ -206,9 +206,9 @@ and none of them is MET.
   the line's state matches the file's own first line; a packet a later lane brings turns it red until its line is added.
   **Apply order, safest first:** (1) the database locks that stop one signed-in person rewriting their own role, split, vendor
   or money rows, in this order: m1373, m1374, m1376, m1370, m1371, m1380, m1382, m1378, m1387, m1379; (2) the narrower reach and
-  money locks: m1381, m1383, m1384, m1385, m1386, m1377, m1347, m1348, then round Y's coordinator reach, m1398 and m1399, then round Z's team-lead contact reach, m1465 (after m963 and m431); (3) packets with a dependency: m1349 before m1375, then
-  m1350, m1361, m1351, m1365; m1388 after m1375 and m1386, its Part B only after the code table in Packet — m1388 is empty; m1369 only after the reads named in Packet 19 move to the service path; round Y's: m1400 after m1349 and m1375, then m1401; m1404, then m1405 (its Part B ends the sessions of the connections it quarantines); m1406, then m1407; (4) feature packets that
-  change no reach: m1372, m1354, m1355, m1360, m1402, m1403, m1408, m1415, and round Z's m1470 and m1471 (independent of each other); (5) m1353 last among the packets that change behaviour, and only after counsel approves the exact words (step 9); (6) m1414, Step 7's TRUNCATE sweep, after every packet above has run and its AFTER passed, so the N28 AFTER run finds it last. Each
+  money locks, **m1415 FIRST** (moved here from group (4), lane QS 2026-12-15: m1383, m1348, m1398 and m1388 read `transaction_assignments.ended_at`, which m1415 adds, and each one's step 0 refuses without it; m1415 depends on nothing), then m1381, m1383, m1384, m1385, m1386, m1377, m1347, m1348, then round Y's coordinator reach, m1398 and m1399, then round Z's team-lead contact reach, m1465 (after m963 and m431); (3) packets with a dependency: m1349 before m1375, then
+  m1350, m1361, m1351, m1365; m1388 (the reach rule and the read door only — its former Part B is m1472 since 2026-12-15) after m1375, m1386 and m1415; m1369 only after the reads named in Packet 19 move to the service path; round Y's: m1400 after m1349 and m1375, then m1401; m1404, then m1405 (its Part B ends the sessions of the connections it quarantines); m1406, then m1407; and LATER, m1472 (the column revoke on the listing's private terms) after m1388 and only once the code table in Packet — m1472 has no BREAKS row left (`test:wave159-b` prints READY; lane QR is moving the sites); (4) feature packets that
+  change no reach: m1372, m1354, m1355, m1360, m1402, m1403, m1408, and round Z's m1470 and m1471 (independent of each other); (5) m1353 last among the packets that change behaviour, and only after counsel approves the exact words (step 9); (6) m1414, Step 7's TRUNCATE sweep, after every packet above has run and its AFTER passed, so the N28 AFTER run finds it last. Each
   line's "Needs first" names its own dependency. Registers: every OI-SEC row, OI-04, OI-05, OI-19, OI-23 to OI-26, OI-A0-2, OI-A1-1,
   OI-D-2, OI-K2-1, OI-L-1, OI-S-1 and OI-V-1 (the register says which packet each belongs to).
 - **Who:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor
@@ -278,11 +278,17 @@ and none of them is MET.
   - AFTER: Positive: an agent creates, updates and defaults their own profile; the render cron still updates rows. Negative: agent B updating or inserting agent A's profile is REFUSED, and a vendor seat reads 0 rows. Run it in tenant A and tenant B.
   - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
 - m1388 status: NOT APPLIED — `m1388-a-listings-private-terms-are-read-only-by-those-who-work-the-listing.sql` (159W R2E-04, P1; register OI-SEC-25); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
-  - What it does: Part A makes one reach rule for a listing's private terms (its own agent, the team lead, an office broker, compliance, a coordinator ONLY on a listing it is assigned, platform), a reach-gated read door, a coordinator reading only its assigned listings (OC-5), and listing agreements following the same rule. Part B revokes browser SELECT on `commission_rate`, `seller_walkaway_price` and `showing_instructions`, so the other agents of the brokerage stop reading them.
-  - Needs first: m1349, m1375 and m1386 (Part A's step 0 refuses without the last two). Part B waits for the code: 55 session-client sites in 30 files would be refused whole today; the table is in WAVE159-OWNER-SQL-PACKETS.md Packet — m1388 and `test:wave159-b` prints whether Part B is READY or BLOCKED.
+  - What it does: one reach rule for a listing's private terms (its own agent, the team lead, an office broker, compliance, a coordinator ONLY on a listing it is assigned, platform), a reach-gated read door, a coordinator reading only its assigned listings (OC-5), and listing agreements following the same rule. It hides nothing by itself and breaks no reader; the column revoke that hides the terms is m1472 (its former Part B, split 2026-12-15).
+  - Needs first: m1349, m1375, m1386 and m1415 (step 0 refuses without m1375, m1386 and `transaction_assignments.ended_at`).
   - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1388 (3 listings, 0 listing agreements on 2026-12-08).
-  - AFTER: Positive: an agent reads its own listing's terms through `listing_private_terms`, a coordinator reads exactly the one listing it is assigned, and after Part B every agent still reads the public facts of every listing. Negative: a colleague's listing returns no terms, an unassigned coordinator reads 0 listings, a contact or vendor seat reads 0 rows, and after Part B `select commission_rate` and `select *` on listings are refused (42501) for a signed-in browser.
-  - ROLLBACK: the file's own ROLLBACK (Part B first, then Part A; restores the 2026-12-08 text), that packet's "Rollback".
+  - AFTER: Positive: an agent reads its own listing's terms through `listing_private_terms`, and a coordinator reads exactly the one listing it is assigned. Negative: a colleague's listing returns no terms, an unassigned coordinator reads 0 listings (and so does one whose assignment ENDED), and a contact or vendor seat reads 0 rows from the door.
+  - ROLLBACK: the file's own ROLLBACK (m1472's first, if it ran; restores the 2026-12-08 text), that packet's "Rollback".
+- m1472 status: NOT APPLIED — `m1472-a-browser-role-reads-a-listings-private-terms-only-through-the-door.sql` (159W R2E-04, P1, formerly m1388 Part B; register OI-SEC-25); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: revokes browser SELECT on `commission_rate`, `seller_walkaway_price` and `showing_instructions` of `listings`, so m1388's read door is the only way a signed-in session reads them; every other column is granted back by name.
+  - Needs first: m1388 (step 0 refuses without its read door), and the code: 54 session-client sites in 29 files would be refused whole today; the table is in WAVE159-OWNER-SQL-PACKETS.md Packet — m1472 and `test:wave159-b` prints whether it is READY or BLOCKED. Do not run it while BLOCKED.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1472 (the door exists; the three column privileges read t, t, t).
+  - AFTER: Positive: every agent still reads the public facts of every listing, the door returns the agent's own listing's terms, and the service role still reads `commission_rate`. Negative: `select commission_rate` and `select *` on `listings` as an agent are refused (42501), for tenant A's agent and tenant B's agent.
+  - ROLLBACK: the file's own ROLLBACK (run it before m1388's), that packet's "Rollback".
 - m1379 status: NOT APPLIED — `m1379-a-stop-or-consent-flag-is-written-only-by-the-consent-door.sql` (159B from 159A0's P0; register OI-A0-2); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
   - What it does: a stop-calling or consent flag is changed only by the server's consent door; a signed-in or anonymous browser can no longer clear a person's own STOP.
   - Needs first: lane 159A0's server doors, which the file's header says are on the integration branch; without them the ISA hold toggle and the resume button are refused in words.
@@ -826,15 +832,30 @@ says so in its "Today" cell.
   a role that bypasses row-level security and may become `anon` and `authenticated`; the file checks both (row `RUNNER`) and
   prints BLOCKED if either is missing. The connection string stays in the owner's environment variable `N28_DATABASE_URL`; it
   is never written into a file, a sheet or a commit, and neither are the two seat ids.
-- **Before you run it:** choose two demo tenants, A and B, and in each a tenant staff seat (an agent or broker seat, not platform
-  staff). Seed through the product, never by SQL: a few demo rows in each tenant in the tables the packets govern (users, agents,
-  contacts, leads, listings, listing agreements, showings and open houses, vendors, campaigns, commission and fee rows), one
-  vendor seat and one contact seat, and in one tenant two active offices with an office-pinned broker seat that holds no tenant
-  leadership. A table with no demo row prints INCONCLUSIVE, which blocks. The probe writes no row of its own, never writes a
-  consent or permission row, and a demo row never stands in for anyone's consent.
+- **Before you run it:** choose two demo tenants, A and B, and in tenant A a tenant staff seat (an agent or broker seat, not
+  platform staff). The probes need demo rows to observe; there are two ways to give them some.
+  - **With `--fixtures`:** the file writes its own demo rows inside its one transaction, after its helpers and before the first
+    probe, and the rollback at the bottom removes every one of them. It writes tenant B's seat (a demo admin made in the run,
+    never a real person's seat), two active demo offices in tenant A with a demo broker pinned to one of them and holding no
+    leadership, and one demo row per probed table per tenant (a listing with private terms in each office, an unassigned demo
+    deal, and so on). Every text says N28 DEMO, addresses use the reserved example.invalid and the fictional 555-01xx range, no
+    consent, release, marketing or permission flag is ever set true, and a revocable row (a consent ledger, a vendor's access
+    grant) is written already revoked. Pass tenant B instead of a seat: `-v tenant_b=<demo tenant B id>` replaces
+    `-v seat_b=`. The file refuses to start without it, and writes nothing unless tenant B is another existing brokerage. A
+    fixture the schema refuses prints an info row saying why, and the probes that needed it stay INCONCLUSIVE.
+  - **Without `--fixtures`:** choose a tenant staff seat in tenant B too, and seed through the product, never by SQL: a few demo
+    rows in each tenant in the tables the packets govern (users, agents, contacts, leads, listings, listing agreements, showings
+    and open houses, vendors, campaigns, commission and fee rows), one vendor seat and one contact seat, and in one tenant two
+    active offices with an office-pinned broker seat that holds no tenant leadership. Without `--fixtures` the probe writes no
+    row of its own.
+
+  Either way, a table with no demo row prints INCONCLUSIVE, which blocks. Nothing the run writes survives it, and a demo row
+  never stands in for anyone's consent.
 - **Do — three commands, run once BEFORE and once AFTER:**
-  1. Generate: `npx tsx scripts/n28-live-probe.ts --mode before --out <owner folder outside the repository>/n28-before.sql`
-  2. Run: `psql "$N28_DATABASE_URL" -X -v seat_a=<tenant A staff seat id> -v seat_b=<tenant B staff seat id> -f <owner folder>/n28-before.sql -o <owner folder>/n28-before.out`
+  1. Generate: `npx tsx scripts/n28-live-probe.ts --mode before --out <owner folder outside the repository>/n28-before.sql`,
+     adding `--fixtures` for the demo rows above.
+  2. Run: `psql "$N28_DATABASE_URL" -X -v seat_a=<tenant A staff seat id> -v seat_b=<tenant B staff seat id> -f <owner folder>/n28-before.sql -o <owner folder>/n28-before.out`.
+     For a `--fixtures` file, use `-v tenant_b=<demo tenant B id>` in place of `-v seat_b=…`.
   3. Judge: `npx tsx scripts/n28-live-probe.ts --judge <owner folder>/n28-before.out`
 
   Then run the packets of Step 6 in its apply order ("Apply order, safest first"), each with its own BEFORE and AFTER as Step 6
@@ -847,8 +868,9 @@ says so in its "Today" cell.
 - **What the file does:** one transaction that begins at the top and is rolled back at the bottom, with no commit anywhere.
   Every probe runs in its own rolled-back subtransaction as `anon` or as a signed-in seat, whose claims are built from the seat
   id and the role only. Its helper functions and result table live in the session's temporary schema and vanish with the
-  rollback. Probe classes: cross-tenant, office, self-escalation, truncate, storage (the five release blocks), plus privilege,
-  presence and control rows.
+  rollback. With `--fixtures`, the demo rows are written in that same transaction and are rolled back with it, together with
+  anything the tables' own insert triggers write for them. Probe classes: cross-tenant, office, self-escalation, truncate,
+  storage (the five release blocks), plus privilege, presence and control rows.
 - **Reading the output:** one row per probe — id, class, packet, gate or info, expected, observed, verdict, detail — and a last
   row `N28|verdict|<mode>|…`. REFUSED means the seat was turned away (42501, or zero rows while target rows exist); ALLOWED
   means it got through; INCONCLUSIVE means the probe could not observe (no demo row, a seat missing, an unexpected error) and

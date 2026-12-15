@@ -46,7 +46,8 @@ const HEADING = "## N28 — two-tenant live probe (owner-run)"
 const PREFIX = "-- OWNER SQL PACKET — NOT APPLIED"
 const CLASSES = ["cross-tenant", "office", "self-escalation", "truncate", "storage"]
 /** The brief's minimum: the P0/P1 packets whose tables the cross-tenant probes must reach. */
-const SPEC_MIN = ["m1373", "m1374", "m1376", "m1377", "m1379", "m1388A", "m1388B", "m1375", "m1386"]
+// m1388 was two parts (m1388A, m1388B) until 2026-12-15; its Part B is now its own packet, m1472 (lane QS split, integrator decision).
+const SPEC_MIN = ["m1373", "m1374", "m1376", "m1377", "m1379", "m1388", "m1472", "m1375", "m1386"]
 
 let passed = 0, failed = 0
 const fails: string[] = []
@@ -64,6 +65,11 @@ let gen: any = {}, seg: any = {}, strip: any = {}, rules: any = {}, reg: any = {
 /* ══ THE FILE ANALYZER (pure text; the SQL is never run) ═══════════════════════════════════════════════════════════════════ */
 
 const META_OK = /^\\(?:set (?:ON_ERROR_STOP|QUIET) on|if :\{\?seat_[ab]\}|else|endif|quit|echo '[^'\n]*'|pset (?:format unaligned|fieldsep '\|'|tuples_only on|footer off))\s*$/
+/** A --fixtures file names tenant B instead of seat B (its seat is the demo admin the prelude writes): only then. */
+const META_FX = /^\\if :\{\?tenant_b\}\s*$/
+/** The ONE dynamic write a --fixtures file holds: n28_fx_row's demo row, in its own subtransaction, inside the run's one
+ *  transaction. Allowed only with opts.fixtures, only inside n28_fx_row, exactly once. */
+const FX_INSERT = "format('INSERT INTO %s (%s) VALUES (%s) RETURNING id::text'"
 /** The arguments of the call whose `(` is at `open`, split on top-level commas, quotes respected and `ARRAY[a, b]` brackets
  *  nested (a comma inside an array literal is not an argument separator). Null when unbalanced. */
 function callArgs(s: string, open: number): { args: string[]; end: number } | null {
@@ -87,10 +93,10 @@ const trySpans = (code: string) => [...code.matchAll(/pg_temp\.n28_try\(/g)].map
 const inside = (spans: ReadonlyArray<readonly [number, number]>, at: number) => spans.some(([a, b]) => at > a && at < b)
 
 export type Analysis = { problems: string[]; statements: number; commit: number; rollback: number; functions: number; calls: number }
-export function analyze(sql: string, opts: { tempCopy: boolean }): Analysis {
+export function analyze(sql: string, opts: { tempCopy: boolean; fixtures?: boolean }): Analysis {
   const problems: string[] = []
   const lines = sql.split("\n")
-  for (const l of lines.filter((x) => x.startsWith("\\"))) if (!META_OK.test(l)) problems.push(`psql meta-command outside the allowlist: ${l.slice(0, 80)}`)
+  for (const l of lines.filter((x) => x.startsWith("\\"))) if (!META_OK.test(l) && !(opts.fixtures && META_FX.test(l))) problems.push(`psql meta-command outside the allowlist: ${l.slice(0, 80)}`)
   const body = lines.filter((x) => !x.startsWith("\\")).join("\n")
   const stmts: string[] = seg.sqlStatements(body)
   const code: string = seg.stripSqlCommentsDeep(body)
@@ -120,9 +126,15 @@ export function analyze(sql: string, opts: { tempCopy: boolean }): Analysis {
     if (!literal && !tempCopy) problems.push(`TRUNCATE statement outside a pg_temp copy: ${code.slice(m.index!, m.index! + 50)}`)
   }
   const spans = trySpans(code)
+  // --fixtures: the one demo-row INSERT must sit in n28_fx_row, once in the whole file; its bookkeeping row goes to pg_temp.
+  const fxRowCode: string = seg.stripSqlCommentsDeep(stmts.find((s) => /^CREATE FUNCTION pg_temp\.n28_fx_row\(/.test(s)) ?? "")
+  const fxInsertOk = !!opts.fixtures && code.split(FX_INSERT).length === 2 && fxRowCode.split(FX_INSERT).length === 2
+  if (opts.fixtures && !fxInsertOk) problems.push(`--fixtures: the demo-row INSERT is not exactly once, inside n28_fx_row (${code.split(FX_INSERT).length - 1} in the file)`)
   for (const m of code.matchAll(/\binsert\s+into\s+([\w.%"]+)/gi)) {
     if (m[1] === "pg_temp.n28_results") continue
     if (m[1] === "storage.objects" && inside(spans, m.index!)) continue
+    if (opts.fixtures && m[1] === "pg_temp.n28_fx") continue
+    if (fxInsertOk && m[1] === "%s" && code.slice(m.index! - "format('".length, m.index! + FX_INSERT.length - "format('".length) === FX_INSERT) continue
     problems.push(`INSERT into ${m[1]}${m[1] === "storage.objects" ? " outside n28_try" : ""}`)
   }
   for (const m of code.matchAll(/\bupdate\s+(?:%s|[\w."]+)\s+set\b|\bdelete\s+from\b/gi)) if (!inside(spans, m.index!)) problems.push(`a write outside n28_try: ${code.slice(m.index!, m.index! + 40)}`)
@@ -130,6 +142,7 @@ export function analyze(sql: string, opts: { tempCopy: boolean }): Analysis {
     const after = code.slice(m.index! + m[0].length, m.index! + 80)
     if (/^p_sql\b/.test(after)) continue
     if (/^format\(\s*'SELECT\b/i.test(after) || /^\$q\$\s*SELECT\b/i.test(after)) continue
+    if (fxInsertOk && after.startsWith(FX_INSERT)) continue
     if (opts.tempCopy && (/^format\(\s*'CREATE TEMP TABLE %I \(LIKE %s\)'/.test(after) || /^format\(\s*'GRANT TRUNCATE ON TABLE pg_temp\.%I TO %I'/.test(after))) continue
     problems.push(`an owner-side EXECUTE that is not a read: ${code.slice(m.index!, m.index! + 60)}`)
   }
@@ -142,7 +155,7 @@ export function analyze(sql: string, opts: { tempCopy: boolean }): Analysis {
   // set_config: only the claims (from the seat id and the role) and the two seat slots, always transaction-local.
   for (const m of code.matchAll(/\bset_config\(/g)) {
     const a = callArgs(code, m.index! + m[0].length - 1)?.args ?? []
-    const okName = ["'request.jwt.claims'", "'n28.seat_a'", "'n28.seat_b'"].includes(a[0] ?? "")
+    const okName = ["'request.jwt.claims'", "'n28.seat_a'", "'n28.seat_b'", ...(opts.fixtures ? ["'n28.tenant_b'"] : [])].includes(a[0] ?? "")
     const okClaims = a[0] !== "'request.jwt.claims'" || ["json_build_object('sub', p_seat, 'role', p_role)::text", "json_build_object('role', p_role)::text"].includes(a[1] ?? "")
     if (!okName || !okClaims || a[2] !== "true") problems.push(`set_config(${a.join(", ").slice(0, 90)})`)
   }
@@ -249,7 +262,7 @@ function sectionB() {
   const theirs = [...new Set<string>(plan.parts.map((p: any) => p.file))].sort()
   check(`B1 the generator discovers exactly the packets the guard's own directory read finds (${own.length} files, ${plan.parts.length} parts)`, JSON.stringify(own) === JSON.stringify(theirs), { onlyGuard: own.filter((f) => !theirs.includes(f)), onlyGenerator: theirs.filter((f) => !own.includes(f)) })
   const tokens = plan.parts.map((p: any) => p.token)
-  check(`B2 the brief's minimum packets are discovered, m1388 as two parts (${SPEC_MIN.join(", ")})`, SPEC_MIN.every((t) => tokens.includes(t)), SPEC_MIN.filter((t) => !tokens.includes(t)))
+  check(`B2 the brief's minimum packets are discovered, m1388 and its former Part B m1472 included (${SPEC_MIN.join(", ")})`, SPEC_MIN.every((t) => tokens.includes(t)), SPEC_MIN.filter((t) => !tokens.includes(t)))
   const headerOnly = readdirSync(dir).filter((f) => { if (!/^m\d+-.*\.sql$/.test(f) || theirs.includes(f)) return false; const sql = readFileSync(join(dir, f), "utf8"); return sql.startsWith(PREFIX) && status.claimOf(sql) !== "applied" })
   check(`B3 every packet-header file NOT discovered is published as a blind spot (${headerOnly.length}: ${headerOnly.map((f) => f.slice(0, 5)).join(", ") || "none"})`, headerOnly.every((f) => plan.blind.some((b: string) => b.startsWith(`${f.slice(0, 5)}:`))), plan.blind)
   const fx = fixtureRoot()
@@ -432,10 +445,10 @@ function sectionH() {
   check(`H1 the sheet has exactly one heading \`${HEADING}\` (found ${heads})`, heads === 1)
   const at = sheet.indexOf(`${HEADING}\n`)
   const sec = at < 0 ? "" : sheet.slice(at).split(/\n(?=## )/)[0]
-  const must = ["npx tsx scripts/n28-live-probe.ts --mode before --out", "--mode after", "psql \"$N28_DATABASE_URL\" -X -v seat_a=", "-v seat_b=", "-f ", "-o ", "npx tsx scripts/n28-live-probe.ts --judge", "outside the repository", "never committed", "N28=PASS", "N28=BLOCKED", "INCONCLUSIVE", "Step 6", "apply order", "BEFORE", "AFTER", "--applied", "--truncate-temp-copy", "Step 7", "OWNER-HELD"]
+  const must = ["npx tsx scripts/n28-live-probe.ts --mode before --out", "--mode after", "psql \"$N28_DATABASE_URL\" -X -v seat_a=", "-v seat_b=", "-f ", "-o ", "npx tsx scripts/n28-live-probe.ts --judge", "outside the repository", "never committed", "N28=PASS", "N28=BLOCKED", "INCONCLUSIVE", "Step 6", "apply order", "BEFORE", "AFTER", "--applied", "--truncate-temp-copy", "--fixtures", "-v tenant_b=", "rolled back", "Step 7", "OWNER-HELD"]
   check("H2 it gives the three commands, where the output goes, what PASS / BLOCKED / INCONCLUSIVE mean, and the BEFORE → Step 6 apply order → AFTER sequence", sec !== "" && must.every((m) => sec.includes(m)), must.filter((m) => !sec.includes(m)))
   const genSrc = raw(GEN)
-  check("H3 every flag the sheet names is a flag the generator reads", ["--mode", "--out", "--applied", "--truncate-temp-copy", "--judge"].every((f) => genSrc.includes(`"${f}"`) || genSrc.includes(`'${f}'`) || genSrc.includes(`indexOf("${f}")`) || genSrc.includes(`includes("${f}")`) || genSrc.includes(`arg("${f}")`)))
+  check("H3 every flag the sheet names is a flag the generator reads", ["--mode", "--out", "--applied", "--truncate-temp-copy", "--fixtures", "--judge"].every((f) => genSrc.includes(`"${f}"`) || genSrc.includes(`'${f}'`) || genSrc.includes(`indexOf("${f}")`) || genSrc.includes(`includes("${f}")`) || genSrc.includes(`arg("${f}")`)))
   const claims = typeof rules.undatedLiveClaims === "function" ? rules.undatedLiveClaims(sec) : ["finder absent"]
   check("H4 the section makes no undated live claim (scripts/release-rules.ts undatedLiveClaims)", sec !== "" && claims.length === 0, claims)
   check("H5 the section pastes no owner SQL (wave159-o's paste finder) — POSITIVE CONTROL: the finder sees a pasted ALTER POLICY", sec !== "" && !PASTED.test(sec) && PASTED.test("ALTER POLICY x ON public.y"))
@@ -488,10 +501,18 @@ function truncateHits(root: string, tops: string[], strings: any, blank: any): {
 const opensClient = (src: string) => { const code = typeof strip.blankStrings === "function" && typeof strip.blankComments === "function" ? strip.blankStrings(strip.blankComments(src)) : src; return /\bcreate\w*Client\s*\(|\bnew\s+Pool\s*\(/.test(code) }
 
 function sectionJ() {
-  section("§J the R-8 TRUNCATE sweep — owner SQL packet m1414, NOT APPLIED")
+  section("§J the R-8 TRUNCATE sweep — owner SQL packet m1414, judged by state (NOT APPLIED, or the owner's stamp once applied)")
   const sql = raw(M1414)
-  check("J1 the packet file exists, its first line is exactly the owner-packet header every staged-SQL guard admits (packet-register stagedSqlAdmitted compares it whole), and line 2 names round Y, lane Y12",
-    sql.split("\n")[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && sql.split("\n")[1] === "-- Round Y, lane Y12." && typeof reg.stagedSqlAdmitted === "function" && reg.stagedSqlAdmitted(sql) === true, sql.split("\n").slice(0, 2))
+  // By STATE through packet-register (stagedState reads stagedSqlAdmitted; no second regex). Until 2026-12-15 J1 required the NOT
+  // APPLIED header itself, so the integrator's stamp would have turned it red because the work finished (CLAUDE.md §2). m1414 only
+  // revokes a privilege, which no generated cache records, so either state is the admitted head plus J2-J5's shape.
+  const hasState = typeof reg.stagedState === "function" && typeof reg.stagedCacheProblems === "function" && typeof reg.twoStateControl === "function" && typeof reg.schemaCaches === "function"
+  const caches = hasState ? reg.schemaCaches(ROOT) : null
+  const j1 = (c: string, k: unknown): string[] => [...(reg.stagedState(c) === null ? ["the head is neither the NOT APPLIED header nor the owner's stamp"] : []), ...(c.split("\n")[1] === "-- Round Y, lane Y12." ? [] : ["line 2 does not name round Y, lane Y12"]), ...reg.stagedCacheProblems(c, k).problems]
+  check(`J1 the packet file exists, its head is admitted by packet-register stagedState (${hasState ? reg.stagedState(sql) ?? "neither" : "no stagedState"}: the NOT APPLIED header, or the owner's stamp once applied), it creates nothing a cache records, and line 2 names round Y, lane Y12`,
+    hasState && sql.length > 0 && reg.stagedSqlAdmitted(sql) === true && j1(sql, caches).length === 0, sql.split("\n").slice(0, 2))
+  const j1c = hasState && sql ? reg.twoStateControl(sql, caches, j1) as string[] : ["packet-register has no two-state control"]
+  check("J1 POSITIVE CONTROL (both states) — the same rule admits m1414 headed NOT APPLIED and stamped, and refuses every near-miss head", j1c.length === 0, j1c)
   const code: string = typeof seg.stripSqlComments === "function" ? seg.stripSqlComments(sql) : sql
   const stmts: string[] = typeof seg.sqlStatements === "function" ? seg.sqlStatements(code) : []
   check("J2 one transaction: BEGIN is the first statement, COMMIT the last, and neither appears anywhere else (comment-stripped; an EXECUTE string is code)",
@@ -536,7 +557,11 @@ function sectionJ() {
   check("J11 POSITIVE CONTROL — one changed character in LR51's SQL is not found in the packet", lr51.length > 200 && !sql.includes(`--   ${lr51.replace("anon_truncate_tables", "anon_truncate_tablez")}\n`))
   check("J12 AFTER expects 0 and 0 (anon_truncate_tables 0 and authenticated_truncate_tables 0), a service_role positive, and the packet carries a rollback with both GRANT and default-privilege grants",
     /anon_truncate_tables 0 and authenticated_truncate_tables 0/.test(sql) && /service_role still holds TRUNCATE on the same number/.test(sql) && /^-- ROLLBACK/m.test(sql) && /GRANT TRUNCATE ON ALL TABLES IN SCHEMA public TO anon, authenticated;/.test(sql) && /ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT TRUNCATE/.test(sql))
-  check("J13 it is NOT claimed applied anywhere (claimOf reads not_applied) and carries the packet's who-runs-it line", typeof status.claimOf === "function" && status.claimOf(sql) === "not_applied" && /WHO RUNS IT: the OWNER/.test(sql), typeof status.claimOf === "function" ? status.claimOf(sql) : "claimOf absent")
+  // By state, like J1: UNAPPLIED reads not_applied; STAMPED reads applied — never both (a stamp on line 1 with NOT APPLIED left lower in
+  // the header is what test:migration-claim refuses). Until 2026-12-15 J13 required not_applied, a waypoint the stamp would break.
+  const j13 = (c: string) => typeof status.claimOf === "function" && hasState && status.claimOf(c) === (reg.stagedState(c) === "stamped" ? "applied" : reg.stagedState(c) === "unapplied" ? "not_applied" : "neither") && /WHO RUNS IT: the OWNER/.test(c)
+  check(`J13 its claim matches its state (${hasState ? reg.stagedState(sql) ?? "neither" : "?"} → ${typeof status.claimOf === "function" ? status.claimOf(sql) : "claimOf absent"}; never both) and it carries the packet's who-runs-it line`, j13(sql), typeof status.claimOf === "function" ? status.claimOf(sql) : "claimOf absent")
+  check("J13 POSITIVE CONTROL (both states) — re-headed with the owner's stamp the same file reads applied, and a near-miss head is refused", hasState && j13(sql.replace(/^[^\n]*/, reg.STAMP_SPECIMEN)) && !j13(sql.replace(/^[^\n]*/, "-- OWNER SQL PACKET — APPLIED — Wave 159")))
 
   // The generator discovers it as the sweep, so AFTER can PASS once it has run.
   const part = (plan?.parts ?? []).find((p: any) => p.n === 1414)
@@ -580,16 +605,87 @@ function sectionJ() {
   check("J21 POSITIVE CONTROL — opensClient sees a createClient call and a createServiceClient call, and not a fixture string or a comment that only names one", opensClient("const c = createClient(url, key)") && opensClient("const c = createServiceClient()") && !opensClient('const f = "createClient(url, key)" // createClient(a)\nconst x = 1'))
 }
 
+/* ══ §K THE FIXTURE PRELUDE (--fixtures) ══════════════════════════════════════════════════════════════════════════════════ */
+
+/** Every `v := 'true'` the prelude writes must follow the demo-flag rule or the opt-out rule; the consent rule must write
+ *  'false'; no fixture JSON may carry true. Returns what breaks that (empty = holds). */
+export function fixtureTruths(prelude: string): string[] {
+  const out: string[] = []
+  const code: string = seg.stripSqlCommentsDeep(prelude)
+  const lines = code.split("\n")
+  lines.forEach((l, i) => {
+    if (!/\bv\s*:=\s*'true'\s*;/.test(l)) return
+    const prev = lines.slice(0, i).reverse().find((x) => x.trim() !== "") ?? ""
+    const demo = /a\.col IN \('is_demo', 'is_test', 'demo'\) THEN$/.test(prev)
+    const optOut = /a\.col ~ '\(opt_\?out\|unsubscrib\|dnc\|do_not\|suppress\)' THEN$/.test(prev)
+    if (!demo && !optOut) out.push(`line ${i + 1}: 'true' written under ${prev.trim().slice(0, 90)}`)
+  })
+  const consent = lines.findIndex((l) => /a\.col ~ '\(consent\|release\|marketing\|/.test(l) && /tname = 'bool'/.test(l))
+  if (consent < 0 || !/\bv\s*:=\s*'false'\s*;/.test(lines[consent + 1] ?? "")) out.push("the consent / release / marketing / permission rule does not write 'false'")
+  for (const m of code.matchAll(/"\s*:\s*"?true"?/gi)) out.push(`a fixture JSON value true: ${code.slice(m.index!, m.index! + 30)}`)
+  return out
+}
+
+function sectionK() {
+  section("§K the fixture prelude (--fixtures) — demo rows inside the one transaction, before the first probe; no consent; tenant B's seat is seeded")
+  const fx = gen.emitSql(plan, { mode: "before", fixtures: true })
+  const a = analyze(fx, { tempCopy: false, fixtures: true })
+  check(`K1 the --fixtures BEFORE file analyzes clean WITH the fixture allowance (${a.statements} statements, ${a.functions} pg_temp functions, ${a.calls} calls) — and is REFUSED without it`,
+    a.problems.length === 0 && analyze(fx, { tempCopy: false }).problems.length > 0, a.problems.slice(0, 6))
+  check("K2 without --fixtures the file holds no fixture at all (no n28_fx, no n28.tenant_b, no INSERT but the result row and the impersonated storage probe)",
+    !/n28_fx|n28_fixtures|tenant_b/.test(before) && !/n28_fx|tenant_b/.test(after))
+  const pos = (t: string) => fx.indexOf(t)
+  const order = ["\nBEGIN;\n", "CREATE TEMP TABLE n28_results", "CREATE TEMP TABLE n28_fx (", "CREATE FUNCTION pg_temp.n28_fixtures(", "  PERFORM pg_temp.n28_fixtures(", "  PERFORM pg_temp.n28_seats(", "\nROLLBACK;"]
+  const at = order.map(pos)
+  check(`K3 order: BEGIN < engine < fixture table < fixture function < the ONE fixtures call < the first probe < ROLLBACK (${at.join(" < ")})`,
+    at.every((x) => x >= 0) && at.every((x, i) => i === 0 || at[i - 1] < x) && fx.split("PERFORM pg_temp.n28_fixtures(").length === 2)
+  check("K4 placeholders: (:'seat_a') once, (:'tenant_b') once, (:'seat_b') never — tenant B's seat is the demo admin the prelude writes, set with set_config('n28.seat_b', sb::text, true)",
+    (fx.match(/:'seat_a'/g) ?? []).length === 1 && (fx.match(/:'tenant_b'/g) ?? []).length === 1 && (fx.match(/:'seat_b'/g) ?? []).length === 0 && /PERFORM set_config\('n28\.seat_b', sb::text, true\);/.test(fx) && /\\if :\{\?tenant_b\}/.test(fx))
+  const prelude = fx.slice(pos("CREATE TEMP TABLE n28_fx ("), pos("  PERFORM pg_temp.n28_seats("))
+  const truths = fixtureTruths(prelude)
+  const planted = prelude.replace(/(publish\|share\)' THEN\n\s+v := )'false';/, "$1'true';")
+  const plantedJson = prelude.replace(`"user_type": "admin",`, `"user_type": "admin", "marketing_opt_in": "true",`)
+  check("K5 no consent, release, marketing or permission is ever written true: the only `v := 'true'` lines are the demo flag and the opt-out rule, the consent rule writes 'false', no fixture JSON says true — POSITIVE CONTROLS: a consent rule flipped to 'true' and a JSON true are each caught",
+    truths.length === 0 && planted !== prelude && fixtureTruths(planted).length > 0 && plantedJson !== prelude && fixtureTruths(plantedJson).length > 0 && !Object.values(gen.FIXTURE_OVERRIDES ?? {}).some((o: any) => Object.values(o).some((v) => /^true$/i.test(String(v)))), truths)
+  check("K6 a revocable demo row is written already revoked (revoked_at, revoked_by, status 'revoked' where the CHECK admits it); addresses are reserved (example.invalid, 555-01xx); credential-shaped text says N28-DEMO-NOT-A-SECRET",
+    /ELSIF revoking AND a\.col = 'revoked_at' THEN\s+v := now\(\)::text;/.test(prelude) && /ELSIF revoking AND a\.col = 'status' AND 'revoked' = ANY \(vocab\) THEN\s+v := 'revoked';/.test(prelude) && /@example\.invalid'/.test(prelude) && /'\+15555550100'/.test(prelude) && /'N28-DEMO-NOT-A-SECRET-'/.test(prelude))
+  check("K7 the fixture run refuses (writes nothing) unless seat A has a tenant and tenant B is a different, existing brokerage",
+    /IF sa IS NULL OR ta IS NULL OR tb IS NULL OR ta = tb OR NOT EXISTS \(SELECT 1 FROM public\.brokerages b WHERE b\.id = tb\) THEN\s+PERFORM pg_temp\.n28_fx_note\('FX', 'fixtures NOT written[^']*'\);\s+RETURN;/.test(prelude))
+  const lr46 = /fingerprints to `([0-9a-f]{32})`/.exec(raw(reg.READBACK))?.[1] ?? ""
+  check("K8 the --fixtures file carries no e-mail, JWT, uuid, connection string, key or key-shaped literal", secretsIn(fx, [lr46]).length === 0, secretsIn(fx, [lr46]).slice(0, 6))
+  const plantFx = (from: string, to: string) => (fx.includes(from) ? fx.replace(from, to) : null)
+  const caughtFx = (sql: string | null) => sql !== null && analyze(sql, { tempCopy: false, fixtures: true }).problems.length > 0
+  const controls: Array<[string, string | null]> = [
+    ["a COMMIT inside the fixture call", plantFx("  PERFORM pg_temp.n28_fixtures(", "  EXECUTE 'COMMIT';\n  PERFORM pg_temp.n28_fixtures(")],
+    ["a COMMIT statement right after the fixture block", plantFx("\n$n28fx$;\n", "\n$n28fx$;\nCOMMIT;\n")],
+    ["a second dynamic INSERT outside n28_fx_row", plantFx("  PERFORM pg_temp.n28_fixtures(", `  EXECUTE ${FX_INSERT}, 'public.users', 'id', 'NULL');\n  PERFORM pg_temp.n28_fixtures(`)],
+    ["a literal INSERT into a real table in the prelude", plantFx("  PERFORM pg_temp.n28_fixtures(", "  INSERT INTO public.users (id) VALUES (gen_random_uuid());\n  PERFORM pg_temp.n28_fixtures(")],
+    ["an owner-side UPDATE in the prelude", plantFx("  PERFORM pg_temp.n28_fixtures(", "  UPDATE public.contacts SET tcpa_consent = true;\n  PERFORM pg_temp.n28_fixtures(")],
+    ["a set_config of a name the run does not own", plantFx("PERFORM set_config('n28.seat_b', sb::text, true);", "PERFORM set_config('role', 'service_role', true);")],
+  ]
+  const missed = controls.filter(([, sql]) => !caughtFx(sql)).map(([n]) => n)
+  check(`K9 POSITIVE CONTROLS — ${controls.length} planted defects in the --fixtures file are each caught (${controls.map(([n]) => n).join("; ")})`, missed.length === 0, missed)
+  check("K10 POSITIVE CONTROL — the fixture allowance is not a pass in the plain file: n28.tenant_b in a file analyzed WITHOUT --fixtures is caught",
+    analyze(before.replace("  PERFORM pg_temp.n28_seats(", "  PERFORM set_config('n28.tenant_b', 'x', true);\n  PERFORM pg_temp.n28_seats("), { tempCopy: false }).problems.length > 0)
+  check("K11 deterministic: the same tree and options give the same --fixtures bytes", gen.emitSql(gen.buildPlan(ROOT), { mode: "before", fixtures: true }) === fx)
+  const dir = mkdtempSync(join(tmpdir(), "n28-y12-fx-"))
+  try {
+    const out = join(dir, "n28-before.sql")
+    const c = quietly(() => gen.cli(["--mode", "before", "--fixtures", "--root", ROOT, "--out", out]))
+    check("K12 outside the repository the CLI with --fixtures writes the same file emitSql builds", c === 0 && existsSync(out) && readFileSync(out, "utf8") === fx)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
 async function main() {
   console.log(`wave159-y12-guard — ROOT=${ROOT}`)
   const gitBefore = gitStatus()
   let ok = false
   try { ok = await sectionA() } catch (e) { check("§A ran to completion", false, (e as Error)?.stack?.split("\n").slice(0, 3).join(" | ")) }
   if (ok) {
-    for (const [name, fn] of [["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF], ["§G", sectionG]] as Array<[string, () => void]>) {
+    for (const [name, fn] of [["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF], ["§G", sectionG], ["§K", sectionK]] as Array<[string, () => void]>) {
       try { fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, 3).join(" | ")) }
     }
-  } else check("§B–§G need the generator: skipped, which is a failure", false)
+  } else check("§B–§G and §K need the generator: skipped, which is a failure", false)
   for (const [name, fn] of [["§H", sectionH], ["§I", sectionI], ["§J", sectionJ]] as Array<[string, () => void]>) {
     try { fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, 3).join(" | ")) }
   }
@@ -606,7 +702,8 @@ async function main() {
   console.log("  · Probe tables come from the packets' own text and scripts/schema-snapshot.ts: a table a packet creates, a packet with no named BEFORE/AFTER, or a table without brokerage_id + id gets no cross-tenant probe — each is listed in the file header, never hidden.")
   console.log("  · No cross-tenant INSERT probe; office probes cover read / update / delete; a function's own tenant check (m1370) is covered only by its EXECUTE privilege probes; TRUNCATE is judged by privilege (and, with the flag, on pg_temp copies).")
   console.log("  · §J: the TRUNCATE scan reads string literals shaped like the statement and rpc names; SQL assembled from fragments, functions inside the database (LR51 counted 0 on 2026-12-07; the owner repeats it at BEFORE) and anything run as service_role or postgres are not seen. supabase/functions does not exist in this tree, so that directory contributes 0 files. m1414's SQL is judged as text and was parsed with libpg_query outside the repository; it has not been run.")
-  console.log("  · Empty demo tables print INCONCLUSIVE, which blocks: the owner seeds demo rows through the product. The R-8 TRUNCATE sweep is the owner SQL packet m1414 (NOT APPLIED), so an AFTER run stays BLOCKED on TR-anon / TR-authenticated until the owner has run it.")
+  console.log("  · §K judges the --fixtures prelude as TEXT. That its demo rows fit the live schema, fire no trigger with an outside effect and leave nothing behind was shown on a local mock of the live tables, outside this guard; a fixture the live schema refuses prints an info row and its probes stay INCONCLUSIVE.")
+  console.log("  · Without --fixtures, empty demo tables print INCONCLUSIVE, which blocks: the owner seeds demo rows through the product. The R-8 TRUNCATE sweep is the owner SQL packet m1414 (NOT APPLIED), so an AFTER run stays BLOCKED on TR-anon / TR-authenticated until the owner has run it.")
   if (failed) { console.log(`FAILED:\n  - ${fails.join("\n  - ")}`); process.exit(1) }
 }
 

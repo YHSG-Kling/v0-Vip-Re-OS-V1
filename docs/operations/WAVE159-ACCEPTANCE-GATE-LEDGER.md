@@ -87,7 +87,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Named evidence:** `test:wave159-a0` POS `CANARY 1 POSITIVE (OC-1)`, `CANARY 58 POSITIVE` · NEG `CANARY 1 DENIED`, `CANARY 8 DENIED`<br>`test:wave159-f6` POS `POS platform staff (user_type support + platform_role support) admitted by platform_role` · NEG `NEG a staff seat claiming ANOTHER tenant: tenant_mismatch`
 - **Exercised:** driven-door.
 - **Review findings on this gate:**
-  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
+  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packets m1388 and m1472 drafted (NOT APPLIED): m1388 (the reach rule and the read door) is safe to run first; m1472 (the column revoke, formerly m1388 Part B) waits for 54 session-client sites in 29 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
   - R2A-06 (P1) — OPEN — the compliance officer may open a deal through submitOfferToCompliance; left on the review basis pending an owner ruling.
 - **Note:** OPEN P1 R2E-04: every agent reads every listing of the tenant, including commission_rate and seller_walkaway_price (live read 2026-12-07); a TC reads tenant-wide. Owner packet m1388 is DRAFTED (NOT APPLIED, live read 2026-12-08): Part A (one reach rule, an assigned-only coordinator, the listing agreements) is safe to run first, but Part B, the column revoke that hides the terms, is BLOCKED by 55 session-client sites in 30 files (the census in the packets document, re-derived by test:wave159-b section H). The finding stays OPEN until that code moves. Also OPEN: R2A-06 residual (is submitOfferToCompliance the compliance officer's own act?).
 
@@ -98,7 +98,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Named evidence:** `test:wave159-b` POS `no packet claims APPLIED LIVE anywhere in its text` · NEG `POSITIVE CONTROL: the admission predicate refuses a staged file with no header`
 - **Exercised:** source-scan.
 - **Review findings on this gate:**
-  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
+  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packets m1388 and m1472 drafted (NOT APPLIED): m1388 (the reach rule and the read door) is safe to run first; m1472 (the column revoke, formerly m1388 Part B) waits for 54 session-client sites in 29 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
   - R-01 (P0) — OWNER-HELD (m1373) — users: any signed-in user can rewrite their own platform role, tenant or office (live read 2026-12-07).
   - R-02 (P0) — OWNER-HELD (m1374) — agents: an agent can rewrite their own split and fees (live read 2026-12-07).
 - **Note:** Staged packets are honest and not applied; OPEN P1 R2E-04 has its packet (m1388, NOT APPLIED) but its Part B is blocked by code that has not moved. A staged file is never PASS.
@@ -269,7 +269,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Named evidence:** `test:wave159-canaries` POS `J20 POSITIVE` · NEG `J22 NEGATIVE`
 - **Exercised:** driven-door.
 - **Review findings on this gate:**
-  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
+  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packets m1388 and m1472 drafted (NOT APPLIED): m1388 (the reach rule and the read door) is safe to run first; m1472 (the column revoke, formerly m1388 Part B) waits for 54 session-client sites in 29 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
   - R2A-06 (P1) — OPEN — the compliance officer may open a deal through submitOfferToCompliance; left on the review basis pending an owner ruling.
 - **Note:** Open P1 findings remain (R2E-04, R2A-06 residual; R2D-06 closed in code 2026-12-08) and two blind assertions are repaired only if the mutation re-runs below turn red. A gate with an OPEN P0/P1 is FAIL.
 
@@ -414,7 +414,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 
 - **Pass condition (short):** Jake Kennedy and Gerald Key each manage their admin-defined half of one office's deals.
 - **Lane:** Y5.
-- **Named evidence:** `test:wave159-y5` POS `N12 POSITIVE — agent two's waiting deal (D2) goes to Jake Kennedy`, `N12 POSITIVE — Jake on leave 2026-12-01..31` · NEG `N12 NEGATIVE — Jake cannot take Gerald's waiting deal D4 at the deal page door`, `N12 NEGATIVE — Jake at his deal limit and no fallback: D2 is HELD`, `N12 NEGATIVE (owner-held) — m1398 exists, is headed NOT APPLIED`
+- **Named evidence:** `test:wave159-y5` POS `N12 POSITIVE — agent two's waiting deal (D2) goes to Jake Kennedy`, `N12 POSITIVE — Jake on leave 2026-12-01..31` · NEG `N12 NEGATIVE — Jake cannot take Gerald's waiting deal D4 at the deal page door`, `N12 NEGATIVE — Jake at his deal limit and no fallback: D2 is HELD`, `N12 NEGATIVE (owner-held) — m1398 exists, its head is admitted`
 - **Exercised:** driven-door.
 - **Note:** Lane report words N12 PARTIAL: the code half is PASS—CODE, the database half is OWNER-HELD. Shown as OWNER-HELD because the database half is a staged, unapplied packet.
 - **OWNER-HELD — exact owner action:** Owner applies m1398 (a coordinator reads only the deals assigned to it) and m1399 (the roster and assignments are written by admins), then m1415 (a reassigned coordinator's assignment is ended, not deleted).
@@ -600,7 +600,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Named evidence:** `test:wave159-zc` POS `Z02 POSITIVE the rail's authority agrees with the door for every seat`, `Z02 POSITIVE every workspace tile is a page already in that seat's own menu (8 seats)` · NEG `Z02 NEGATIVE the door the rail calls refuses another tenant's decision and another office's — 0 sends reached`, `Z02 NEGATIVE the office-1 broker's queue holds office 1's message only`, `Z02 NEGATIVE platform staff receive COUNTS, never a tenant's draft`
 - **Exercised:** driven-door.
 - **Review findings on this gate:**
-  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
+  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packets m1388 and m1472 drafted (NOT APPLIED): m1388 (the reach rule and the read door) is safe to run first; m1472 (the column revoke, formerly m1388 Part B) waits for 54 session-client sites in 29 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
   - R2A-06 (P1) — OPEN — the compliance officer may open a deal through submitOfferToCompliance; left on the review basis pending an owner ruling.
 - **Note:** OPEN P1 R2E-04: an agent reads every listing of the tenant, another office's private terms included, and a TC reads tenant-wide, through row security (live read 2026-12-07). The same finding holds G159-02 at FAIL, and a gate with an OPEN P0/P1 is FAIL. ZC proves the code side, SIMULATED over the in-memory database: the Command Center rail offers a decision to exactly the seats the door admits (the door was called for 8 seats); the office-1 broker's queue holds neither office 2's nor tenant B's work; review seats and platform staff get counts, never a draft; each workspace tile is a page already in that seat's menu. Not proven: row security (not exercised in memory). A team lead's reach after an agent changes teams has its database half in m1465 (lane ZA2), written, NOT APPLIED. R2A-06 (may the compliance officer open a deal through submitOfferToCompliance) is also still OPEN.
 
@@ -773,7 +773,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Review findings on this gate:**
   - R-01 (P0) — OWNER-HELD (m1373) — users: any signed-in user can rewrite their own platform role, tenant or office (live read 2026-12-07).
   - R-02 (P0) — OWNER-HELD (m1374) — agents: an agent can rewrite their own split and fees (live read 2026-12-07).
-  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
+  - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packets m1388 and m1472 drafted (NOT APPLIED): m1388 (the reach rule and the read door) is safe to run first; m1472 (the column revoke, formerly m1388 Part B) waits for 54 session-client sites in 29 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
 - **Note:** NOT MET. The gate is live and says 'not mock-only': no live two-tenant, two-office negative probe has been run (the owner's N28 probe, G159-N28). The live catalog read of 2026-12-07 and 2026-12-08 still shows the own-row update holes on users (R-01, m1373) and agents (R-02, m1374), and OPEN P1 R2E-04 (another office's listing terms readable through row security) stands. The in-memory checks cited support only the code side (SIMULATED): every new round-Z read and write is pinned to the session's tenant, and another tenant's grant, twin, receipt or callback moves nothing. No storage, marketing, contacts, assignments, deals, payout-queue, media or identity policy was read back live.
 - **OWNER-HELD — exact owner action:** Owner applies m1373, m1374 and the staged packets in docs/operations/WAVE159-OWNER-SQL-PACKETS.md, then runs the N28 two-tenant live probe from docs/operations/WAVE159-OWNER-ACTION-SHEET.md; only N28=PASS clears this gate.
 
@@ -940,7 +940,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 | R2D-06 | P1 | G159-14 | FIXED-IN-CODE | — | `test:wave159-f5` NEG `a LEGACY CTV draft still carrying ZIPs is refused at the broadcast gate` — housing ads: new rows refuse ZIPs; a legacy CTV draft still carrying ZIPs is now refused at the broadcast gate every TV launch door runs (Meta and Google re-validate at launch). |
 | R2E-01 | P0 | G159-01 | OWNER-HELD | m1376 | vendors: tenant update has no role check and the access columns are grantable. |
 | R2E-02 | P1 | G159-01 | OWNER-HELD | m1377 | showings and open-house family: a row can be set to no tenant. |
-| R2E-04 | P1 | G159-02, G159-03, G159-22, G159-Z02, G159-Z23 | OPEN | — | every agent reads every listing's private terms; a TC reads tenant-wide. Packet m1388 drafted (NOT APPLIED): Part A is safe to run first; Part B waits for 55 session-client sites in 30 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built. |
+| R2E-04 | P1 | G159-02, G159-03, G159-22, G159-Z02, G159-Z23 | OPEN | — | every agent reads every listing's private terms; a TC reads tenant-wide. Packets m1388 and m1472 drafted (NOT APPLIED): m1388 (the reach rule and the read door) is safe to run first; m1472 (the column revoke, formerly m1388 Part B) waits for 54 session-client sites in 29 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built. |
 | R2E-13 | P2 | G159-13 | FIXED-IN-CODE | — | `test:wave159-x2` NEG `X2-06c NEGATIVE` — aiSendShowingConfirmation records sent with no dispatch — fixed by 159X2 (X2-06): the ONE dispatcher is called and 'sent' is written only on a provider message id; otherwise 'failed' with the reason and the showing is not confirmed. |
 
 ## What lights up when the owner applies a packet

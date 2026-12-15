@@ -33,6 +33,7 @@ import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
 import { decodeQrMatrix, pdfQrCodes, referenceMatrix } from "./pdf-qr-decode"
 import { makeSimulatedPlaybackFetch } from "./simulated-playback-fetch"
+import { bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 // WAVE 159 (round Y, lane Y1B): the sender now PROBES the stored file before a video rides a touch (readVideoRendition). The
 // probe reads SIMULATED files (scripts/simulated-playback-fetch.ts) — never the network; an address it was not told about is a 404.
 const SIMULATED_PLAYBACK = makeSimulatedPlaybackFetch()
@@ -558,7 +559,14 @@ async function main() {
     check("NEGATIVE (red at base) — a SECOND released series for the same appointment never sends (counted not releasable)", !G.__W159D.sends.some((m: Row) => m.to === "seller5@home.test") && rowsOf(P_DUP2)[0].status === "scheduled" && td.r?.notReleasable >= 1, { r: td.r ?? td.threw })
     const mig = existsSync(join(ROOT, "supabase/migrations")) ? (await import("node:fs")).readdirSync(join(ROOT, "supabase/migrations")).find((f) => /one-presell-reel-per-section-and-appointment/.test(f)) : undefined
     const migText = mig ? readFileSync(join(ROOT, "supabase/migrations", mig), "utf8") : ""
-    check("POSITIVE — the owner SQL packet for the unique keys exists, marked NOT APPLIED, with its pre-flight duplicate queries", /^-- OWNER SQL PACKET — NOT APPLIED — Wave 159/.test(migText) && (migText.match(/create unique index/g) ?? []).length === 3 && /PRE-FLIGHT/.test(migText), mig)
+    // By STATE (scripts/packet-register.ts), never pinned to the NOT APPLIED header — the integrator's stamp would turn that pin red
+    // because the work finished (CLAUDE.md §2). Its three indexes are partial or expression indexes, which no generated cache records
+    // (scripts/unique-indexes.ts holds inferable unique sets only), so either state is the admitted head plus this shape.
+    const CACHES = schemaCaches(ROOT)
+    const stateJudge = (c: string, k: typeof CACHES) => [...stagedCacheProblems(c, k).problems, ...bodyClaimsApplied(c)]
+    check(`POSITIVE — the owner SQL packet for the unique keys exists, in an admitted state (${stagedState(migText) ?? "neither"}: NOT APPLIED, or the owner's stamp once applied), with its pre-flight duplicate queries`, !!migText && stagedState(migText) !== null && stateJudge(migText, CACHES).length === 0 && (migText.match(/create unique index/g) ?? []).length === 3 && /PRE-FLIGHT/.test(migText), mig)
+    const c1354 = migText ? twoStateControl(migText, CACHES, stateJudge) : ["m1354 absent"]
+    check("POSITIVE CONTROL (both states) — the head rule admits m1354 headed NOT APPLIED and stamped, and refuses every near-miss head", c1354.length === 0, c1354)
   }
 
   // ═══ T42 — box kit AND digital, one QR destination ═════════════════════════════════════════════════════════════════
