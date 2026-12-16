@@ -493,7 +493,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE157-FINAL-REPORT.md + owner sheet + DIRECTIVE §11.1 row 157 (157E).
 - Registry ids: `md:earned_commission_survives_a_tenant_change`, `md:sponsor_cancel_self_pay_conversion`, `md:departing_agent_deal_mobility`. Proofs (derived): `test:wave157-e-commission`, `test:wave157-e`, `test:wave158-a`.
 - Chain: deactivation → issueSponsorConversionOffers → respond / activate → settlement route (brokeragePayoutRoute).
-- Evidence (re-read every run): `lib/kernel/sponsor-conversion.ts:590` defines `issueSponsorConversionOffers`; `app/actions/agent-deactivation.ts:120` calls `issueSponsorConversionOffers`; `lib/commission/settlement-ledger.ts:292` defines `brokeragePayoutRoute`; `lib/kernel/financial.ts:1548` calls `brokeragePayoutRoute`.
+- Evidence (re-read every run): `lib/kernel/sponsor-conversion.ts:591` defines `issueSponsorConversionOffers`; `app/actions/agent-deactivation.ts:120` calls `issueSponsorConversionOffers`; `lib/commission/settlement-ledger.ts:292` defines `brokeragePayoutRoute`; `lib/kernel/financial.ts:1548` calls `brokeragePayoutRoute`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Deterministic; complete.
 
 **`closing_gifts`** — Closing gifts by tenant policy, handed off at the final walkthrough.

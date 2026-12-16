@@ -100,6 +100,11 @@ export const PUBLIC_ROUTES = [
   // classifyProxyPath answers public first and the alias prefix would
   // otherwise 307 every share link to /login.
   '/documents/shared',
+  // Token-gated own-plan offer landing (app/own-plan/[token] — wave 159 round QZ, lane QM2). The person it serves is a departing
+  // agent whose seat is switched off: they cannot sign in, so a session check here would bounce the one door they have. The signed,
+  // expiring link bound to their user id and offer id is the gate (lib/kernel/sponsor-conversion.ts verifySponsorOfferLink); the
+  // page reads the offer and nothing of the tenant.
+  '/own-plan',
   '/login',
   '/signup',
   '/auth/callback',

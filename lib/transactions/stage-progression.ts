@@ -6,8 +6,9 @@ import { getMilestones } from "./milestone-service"
 import { resolveMilestoneIdentity } from "./milestone-identity"
 import { transitionLifecycle } from "@/lib/kernel/lifecycle"
 import { seedStageAutoTasks } from "./stage-auto-tasks"
-import { seedTransactionComplianceChecks } from "./compliance-checks-seeder"
-import { canProceedToClosingPrep } from "@/app/actions/transaction-compliance"
+// The INSPECTION seeding calls the action directly (wave 159 round QZ, lane QM2): lib/transactions/compliance-checks-seeder.ts only
+// reshaped these two arguments into an object around this same function, and this module already imports its sibling from here.
+import { canProceedToClosingPrep, seedTransactionComplianceChecks } from "@/app/actions/transaction-compliance"
 
 export interface StageProgressionResult {
   success: boolean
@@ -386,11 +387,7 @@ export async function advanceStage(params: {
 
   // 6. On INSPECTION stage, seed transaction compliance checks
   if (params.targetStage === "INSPECTION") {
-    await seedTransactionComplianceChecks({
-      transactionId: params.transactionId,
-      brokerageId:   params.brokerageId,
-      userId:        params.userId,
-    }).catch(error => {
+    await seedTransactionComplianceChecks(params.transactionId, params.brokerageId).catch(error => {
       console.error("[stage-progression] seedTransactionComplianceChecks failed:", error)
     })
   }

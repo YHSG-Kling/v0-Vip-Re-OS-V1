@@ -218,6 +218,12 @@ export const PARTNER_ROLES: readonly UserDomainRole[] = ["vendor"]
 // moves the count, a broker add DOES, an exempted broker does not, the 11th
 // team producer is refused.
 export const PRODUCER_SEAT_ROLES: readonly UserDomainRole[] = ["agent", "team_lead"]
+/** The ONE seat-off status (users.status): sign-in signs it out (app/actions/auth.ts), the canonical seat count leaves it out
+ *  (lib/kernel/seat-usage.ts resolveSeatUsage), and turning it back on is a seat add, gated (app/actions/admin/update-user.ts,
+ *  app/actions/superadmin/tenant-users.ts). A departed agent's seat takes it (lib/agents/agent-deactivation.ts), and the departure's
+ *  own-plan conversion lifts it in the person's new account (lib/kernel/sponsor-conversion.ts). Moved here from
+ *  lib/agents/agent-deactivation.ts (wave 159 round QZ, lane QM2) so the seat vocabulary has one home both writers read. */
+export const SEAT_OFF_STATUS = "suspended"
 export const LICENSED_SEAT_ROLES: readonly UserDomainRole[] = ["broker", "broker_owner"]
 export const SEAT_BY_PRODUCTION_ROLES: readonly UserDomainRole[] = ["admin"]
 export const FREE_STAFF_ROLES: readonly UserDomainRole[] = ["broker_admin", "tc", "compliance_officer"]

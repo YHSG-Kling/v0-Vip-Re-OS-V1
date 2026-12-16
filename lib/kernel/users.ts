@@ -766,34 +766,15 @@ export async function assignUserToTeam(params: {
   brokerageId: string
   callerUserId: string
 }): Promise<{ success: boolean; error?: string }> {
+  // THE ONE TEAM MOVE (wave 159 round QZ, lane QM2 — QZ11): lib/kernel/tenant-creation.ts moveSeatToTeam writes users.team_id
+  // (compare-and-set, pinned to this tenant — the old write here named the user id alone), agents.team_id, the placement (the old
+  // team's membership revoked, the new one granted), ENDS the person's roster row on the old team, keeps the member_of_team edge
+  // and re-checks the queued work. TOMBSTONE: the two unpinned column writes and the edge derivation that stood here moved into it.
   const service = createServiceClient()
-
-  const { error } = await service
-    .from("users")
-    .update({ team_id: params.teamId, updated_at: new Date().toISOString() })
-    .eq("id", params.userId)
-
-  if (error) return { success: false, error: error.message }
-
-  // READ (lane 87E): a refused agents.team_id left the team board — which reads
-  // the agent row — without the member this reported as assigned.
-  const { error: agentTeamErr } = await service
-    .from("agents")
-    .update({ team_id: params.teamId })
-    .eq("user_id", params.userId)
-  if (agentTeamErr) {
-    return { success: false, error: `The user joined the team, but their agent row was refused: ${agentTeamErr.message}` }
-  }
-
-  // RELATIONSHIP GRAPH (wave 105, lane 105D): the assignment IS a member_of_team fact (agent user →
-  // team). Derived AFTER both survivor columns landed; a lost edge is reported, never thrown.
-  try {
-    const { deriveTeamMembershipEdge } = await import("@/lib/kernel/relationship-graph")
-    const edge = await deriveTeamMembershipEdge(service, { brokerageId: params.brokerageId, teamId: params.teamId, agentUserId: params.userId, source: "users.assignUserToTeam", actorUserId: params.callerUserId })
-    if (edge.errors.length > 0 && !edge.degraded) console.error(`[assignUserToTeam] member_of_team edge not derived: ${edge.errors.join("; ")}`)
-  } catch (e) {
-    console.error("[assignUserToTeam] relationship edge derivation failed (non-blocking)", e)
-  }
+  const { moveSeatToTeam } = await import("@/lib/kernel/tenant-creation")
+  const moved = await moveSeatToTeam(service, { brokerageId: params.brokerageId, userId: params.userId, toTeamId: params.teamId, actorUserId: params.callerUserId, via: "users.assignUserToTeam" })
+  if (!moved.ok) return { success: false, error: moved.error }
+  if (moved.replay) return { success: true }
 
   await emitUserProvisionedEvent({
     userId:       params.userId,

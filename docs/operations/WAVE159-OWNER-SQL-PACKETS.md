@@ -2686,3 +2686,63 @@ File: `supabase/migrations/m1471-a-video-ads-hook-and-hold-are-counted-not-guess
 One more use, which the finder counts as unresolved (the row is built in `toAdPerformanceRow` and inserted through a variable): `lib/ads/ad-performance-ingest.ts` `insertAdPerformanceReading` writes the three counts when a provider reports them. On today's schema the write is refused PGRST204 and the reading is re-written without them; the caller is told `videoCountsDropped`. The reading is never lost. The guard drives this path too, under `RA08 PACKET-ONLY WRITE (m1471 NOT applied)`.
 
 **Owner one-liner.** Once this runs, every video ad shows how many people watched the first three seconds, how many watched to the end, and how many clicked your link. Before it, those numbers are marked "not measured" and are never made up.
+
+---
+
+## Packet — m1510: a roster row left behind by a team move is ended, not deleted (round QZ, lane QM2, QZ11 / QZ36)
+
+File: `supabase/migrations/m1510-a-roster-row-left-behind-by-a-team-move-is-ended-not-deleted.sql` (wave 159 round QZ, lane QM2). Independent of every other packet. It complements m1465: m1465 stops the team lead's contact policy from trusting a stale roster row, and m1510 ends the rows themselves.
+
+**Who runs it** (file line 5): the owner, as `postgres`, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. No lane and no integrator applies it. Step 0 (file lines 84–103) refuses the whole packet, changing nothing, when a column it reads is missing.
+
+**Why** (file lines 9–20). `team_members` is the commission roster: each row carries the split terms. Before this round, the three team writers moved `users.team_id` and `agents.team_id` and left the old team's roster row active, a sponsored seat's conversion left its old tenant's row active, and switching an agent off left their rows active. The code now ends that row in the same action (`lib/kernel/tenant-creation.ts` `moveSeatToTeam`; the `team_members` steps in `lib/kernel/sponsor-conversion.ts` and `lib/agents/agent-deactivation.ts` `executeAgentDeactivation`). Rows left behind earlier still give the old team's lead reach through three readers: `public.agent_team_id()` (its membership step, which wins when `users.team_id` is empty), `lib/kernel/approval-authority.ts` `approverFor`, and the team's member list.
+
+**BEFORE readback** (file lines 44–82): query 1 counts the active rows each rule would end (read only). Query 2 records the active total. Query 3 lists the rows left for the owner: roster-only memberships, and rows on a deleted team. Query 3b lists the rows an adoption left behind: their team and their agent both moved to the adopting brokerage, so they are that team's live roster in the wrong tenant, not stale, and they are not ended. Query 4 confirms the evidence table is absent.
+
+**The change** (file lines 105–151, one transaction). An active row is ended when one of these holds:
+- its agent is gone from the tenant;
+- its person now belongs to another tenant;
+- its person leads another live team of the tenant;
+- its person leads no team and `users.team_id` names another team;
+- its agent row is switched off (`agents.is_active = false`): the agent left, or stopped producing.
+
+"Ended" is exactly what `removeTeamMember` writes: `is_active = false` and `effective_to` = today. Nothing is deleted, and the split terms are untouched. Every ended row is first copied into `public.team_members_ended_by_m1510`, a service-only table: row security is on, it has no policy, and anon and authenticated hold no privilege. A second run changes nothing.
+
+**AFTER readback** (file lines 153–173):
+- **Positive:** the evidence table's counts per rule equal BEFORE query 1. Every saved row reads `is_active = false`. No saved row's `split_percent` changed. The roster-only rows of query 3 and the adopted rows of query 3b are still active.
+- **Negative:** BEFORE query 1 returns 0 rows. No ended row of a working agent still steers `public.agent_team_id()` to its old team (0); a switched-off agent's team columns are history, and its reach ended with the agent row. The evidence table has row security on, and anon and authenticated cannot read it.
+- Then the integrator regenerates `scripts/live-tables.ts` and the schema snapshot (one new service-only table; no CHECK).
+
+**Rollback** (file lines 175–183, exact): re-activate exactly the saved rows with their previous `effective_to`, then drop the evidence table. File lines 185–186 say how to retire the evidence once the owner is satisfied.
+
+**Code waiting on this packet:** none. The code ends the roster row on every new move and every new departure whether or not this packet is applied (`test:wave159-qm2`, QZ11). Until the packet runs, rows left behind earlier keep `approverFor` and the team's member list pointing at the old team.
+
+**Owner one-liner.** When an agent changed teams or left before this fix, their old team still listed them as a member, and the old team lead could still act on their work. This marks those old memberships as ended — keeping the split history — so only the current team lead has reach.
+
+---
+
+## Packet — m1511: a closed deal stays with the brokerage it closed in (round QZ, lane QM2, QZ12)
+
+File: `supabase/migrations/m1511-a-closed-deal-stays-with-the-brokerage-it-closed-in.sql` (wave 159 round QZ, lane QM2). Independent of every other packet.
+
+**Who runs it** (file line 5): the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 8–16). Owner: "closed deals and their commission attribution stay with the origin". The adoption rail (`lib/kernel/brokerage-transfer.ts` `runBrokerageTransferMigration`) used to move every deal of an adopted workspace, closed ones included. The commission records keyed to those deals never moved, so the origin's books named deals that lived in another tenant. The code now keeps closed and funded deals, with their linked rows, in the origin (`planDealRetention`, `moveFamilyKeeping`). The departing-agent rail (`decideOpenDealMobility`) already kept them. This packet makes the database refuse the move for every writer.
+
+**BEFORE readback** (file lines 26–30): the list of triggers on `transactions` (it does not name the new trigger), the count of closed and funded deals, and confirmation that the function is absent.
+
+**The change** (file lines 41–68, one transaction): the function `transactions_closed_deal_stays_home()` (pinned `search_path`; no execute privilege for anon or authenticated) and a `BEFORE UPDATE OF brokerage_id` trigger. Together they refuse (42501) any change to the brokerage of a deal whose status is `closed` or `funded`. They do not refuse:
+- an open deal's move;
+- `brokerage_id` going NULL, or any change made by a foreign key's own action;
+- a deliberate owner repair, made after `SET LOCAL vip.closed_deal_move = 'owner_repair'` in the same transaction. No code sets it.
+
+**AFTER readback** (file lines 70–98; every probe is inside BEGIN … ROLLBACK):
+- **Positive:** the trigger is listed, and the closed and funded counts are unchanged. An open test deal still moves. The owner's repair setting still moves a closed test deal.
+- **Negative:** moving a closed test deal is refused with 42501, and so is a bulk move that includes one closed deal. Nothing moves.
+- The integrator regenerates nothing (no table, column or CHECK).
+
+**Rollback** (file lines 100–105, exact): drop the trigger and the function. The code keeps retaining closed deals without them.
+
+**Code waiting on this packet:** none. The adoption rail already keeps closed deals in the origin (`test:wave159-qm2`, QZ12). The trigger is the database's second line of defense.
+
+**Owner one-liner.** A deal that has closed stays on the books of the brokerage it closed in — even if the agent's workspace later joins another brokerage. The database itself now refuses to move it.

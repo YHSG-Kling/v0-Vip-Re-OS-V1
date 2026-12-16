@@ -12,8 +12,11 @@ import {
   activateSponsorConversion, CONTROLLER_DECIDER_USER_TYPES, decideDepartedDealCustody, exportSponsorOwnItems, issueSponsorConversionOffers,
   listMyJoinInvitations, listMySponsorOffers, listPayerCustodyTasks, listPayerSponsorOffers, planSponsorDepartureCustody,
   requestSponsorItemsRelease, respondToSponsorConversionOffer, sponsorConversionBillingState, SPONSOR_CUSTODY_MATRIX,
+  readSponsorOfferByLink, respondToSponsorOfferByLink, startSponsorOwnPlanByLink, verifySponsorOfferLink, SPONSOR_OFFER_LINK_ROUTE,
   type SponsorConversionBillingState, type SponsorCustodyPlanRow, type SponsorExportBundle, type SponsorOfferRow, type PayerOfferView,
+  type SponsorOfferLinkView,
 } from "@/lib/kernel/sponsor-conversion"
+import { redirect } from "next/navigation"
 
 type Session = { userId: string; brokerageId: string | null; userType: string }
 
@@ -180,4 +183,48 @@ export async function offerSponsorConversionForSeatAction(input: { teamId?: stri
   } else return { ok: false, error: "Choose a team or an agent." }
   const r = await issueSponsorConversionOffers(svc, { payerBrokerageId: s.brokerageId, trigger: "sponsorship_removed", scope, actorUserId: s.userId })
   return { ok: r.ok, error: r.ok ? undefined : "The offer could not be issued — the Finance Manager has the details.", issued: r.issued }
+}
+
+// ── THE OFFER LINK DOORS (wave 159 round QZ, lane QM2 — integrator ruling on the 157E open item) ─────────────────────────────
+// NO SESSION: the person these doors serve may have no seat to sign in with. The SIGNED OFFER LINK is the credential
+// (lib/kernel/sponsor-conversion.ts verifySponsorOfferLink — purpose-bound, expiring, bound to the person and the offer, single use
+// per step). Each door verifies the link FIRST and refuses without it, then reads or writes ONE thing: the offer the link names,
+// through the same kernel functions as the signed-in doors above. Nothing here reads a session, a tenant or a record of the former
+// brokerage, and nothing takes an id from the caller — the person and the offer come from the signed link. The landing page is
+// app/own-plan/[token]/page.tsx, outside the tenant shell.
+
+const linkPage = (token: string, query: string) => `${SPONSOR_OFFER_LINK_ROUTE}/${encodeURIComponent(token)}${query ? `?${query}` : ""}`
+function backToLink(token: string, query: string): never { redirect(linkPage(token, query)) }
+
+/** The landing page's one read: the offer's terms as a projection (no id, no roster, no record). */
+export async function getSponsorOfferByLinkAction(token: string): Promise<SponsorOfferLinkView> {
+  const link = verifySponsorOfferLink(token)
+  if (!link) return { ok: false, code: "link_invalid", error: "This link has expired or is not valid." }
+  return readSponsorOfferByLink(createServiceClient(), String(token))
+}
+
+/** Accept or decline from the landing page's form. An acceptance continues on the 'accepted' link (the one that starts the plan). */
+export async function respondToSponsorOfferByLinkAction(form: FormData): Promise<void> {
+  const token = String(form?.get("token") ?? "")
+  const link = verifySponsorOfferLink(token)
+  if (!link) return backToLink(token, "e=link_invalid")
+  const choice = String(form.get("decision") ?? "")
+  if (choice !== "accept" && choice !== "decline") return backToLink(token, "e=choose")
+  const r = await respondToSponsorOfferByLink(createServiceClient(), {
+    token, decision: choice, termsDigest: String(form.get("termsDigest") ?? "") || null, billingCycle: form.get("billingCycle") === "annual" ? "annual" : "monthly",
+  })
+  if (!r.ok) return backToLink(token, `e=${encodeURIComponent(String(r.code ?? "refused"))}`)
+  if (r.status === "accepted" && r.nextLink) return backToLink(r.nextLink, `done=accepted${r.emailed ? "&emailed=1" : ""}`)
+  return backToLink(token, `done=${r.status === "declined" ? "declined" : "accepted"}`)
+}
+
+/** Start the own plan from the landing page's form (the 'accepted' link): on to Stripe's hosted checkout, or back with the reason. */
+export async function startSponsorOwnPlanByLinkAction(form: FormData): Promise<void> {
+  const token = String(form?.get("token") ?? "")
+  const link = verifySponsorOfferLink(token)
+  if (!link) return backToLink(token, "e=link_invalid")
+  const r = await startSponsorOwnPlanByLink(createServiceClient(), { token })
+  if (!r.ok) return backToLink(token, `e=${encodeURIComponent(String(r.code ?? "refused"))}`)
+  if (r.checkoutUrl) redirect(r.checkoutUrl)
+  return backToLink(token, "done=started")
 }

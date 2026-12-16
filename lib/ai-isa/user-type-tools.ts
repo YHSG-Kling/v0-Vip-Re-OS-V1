@@ -443,16 +443,20 @@ function buildSendTitleMessageToAgentTool(ctx: UserTypeSeatContext) {
 async function ledTeam(svc: Svc, ctx: UserTypeSeatContext): Promise<{ ok: true; teamId: string; agentIds: string[] } | { ok: false; error: string }> {
   // Survivor: lib/kernel/resolve-user-team.ts::resolveLedTeamId — anchored on
   // teams.team_lead_id = users.id (CLAUDE.md §4), deterministic, refusal visible.
-  const { resolveLedTeamId } = await import("@/lib/kernel/resolve-user-team")
+  const { resolveLedTeamId, resolveTeamAgentIds } = await import("@/lib/kernel/resolve-user-team")
   const led = await resolveLedTeamId(svc as never, ctx.userId)
   if (!led.ok) return { ok: false, error: led.error }
   if (!led.teamId) return { ok: false, error: "You do not lead a team on this brokerage" }
   const { data: team, error: tErr } = await svc.from("teams").select("id").eq("id", led.teamId).eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).maybeSingle()
   if (tErr) return { ok: false, error: tErr.message }
   if (!team) return { ok: false, error: "The team you lead is not on this brokerage" }
-  const { data: members, error: mErr } = await svc.from("team_members").select("agent_id").eq("team_id", led.teamId).eq("brokerage_id", ctx.brokerageId).eq("is_active", true)
-  if (mErr) return { ok: false, error: mErr.message }
-  return { ok: true, teamId: led.teamId, agentIds: (members ?? []).map((m: { agent_id: string | null }) => m.agent_id).filter((x): x is string => !!x) }
+  // WHO IS ON THE TEAM is the ONE precedence rule (wave 159 round QZ, lane QM2 — QZ36: "stale … voice access is gone"). This read
+  // the ACTIVE roster rows alone, so an agent moved to another team by their own record (users.team_id) but with a roster row
+  // left on this one stayed on this lead's spoken board — their deals, their lead counts. resolveTeamAgentIds answers what
+  // public.resolve_team_id answers; a refused roster read is a refusal in words, never a partial board.
+  const roster = await resolveTeamAgentIds(svc as never, led.teamId)
+  if (roster.degraded.length) return { ok: false, error: "Your team's roster could not be read right now — try again in a moment." }
+  return { ok: true, teamId: led.teamId, agentIds: roster.agentIds }
 }
 
 function buildGetTeamBoardTool(ctx: UserTypeSeatContext) {

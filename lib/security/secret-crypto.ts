@@ -95,15 +95,32 @@ export function derivedSigningKeys(label: string): Buffer[] {
  */
 const PURPOSE_TOKEN_MAX_TTL_SECONDS = 60 * 60
 
+/**
+ * WAVE 159 round QZ (lane QM2, integrator ruling on the 157E open item): THE DEPARTING AGENT'S OWN-PLAN OFFER LINK. A person whose
+ * seat was switched off cannot sign in (app/actions/auth.ts rejectIfSuspended), yet the offer to continue on their own plan is
+ * theirs, not the tenant's. It reaches them as THIS purpose's token in the offer e-mail: bound to their user id, the offer id and
+ * the offer's state when it was minted (lib/kernel/sponsor-conversion.ts sponsorOfferLink / verifySponsorOfferLink).
+ */
+export const SPONSOR_OFFER_LINK_PURPOSE = "sponsor-conversion-offer-link:v1"
+/**
+ * The ONLY purposes allowed past the hour, each with its own ceiling — a link that has to sit in an inbox. Everything else keeps
+ * the one-hour ceiling. A Map, never an object literal: an inherited key ("constructor", "__proto__") must not read as a ceiling.
+ * The offer link's ceiling is the longest window an offer can stay open: a sponsor's annual period (366 days) plus the 30-day
+ * conversion window. The minting caller bounds every token by THAT offer's own window end, so most live 30 to 60 days.
+ */
+const PURPOSE_TOKEN_TTL_CEILINGS: ReadonlyMap<string, number> = new Map([[SPONSOR_OFFER_LINK_PURPOSE, (366 + 30) * 24 * 60 * 60]])
+
 function purposeTokenSignature(key: Buffer, payload: string): string {
   return createHmac("sha256", key).update(payload).digest().subarray(0, 16).toString("base64url")
 }
 
-/** Mint a token for `purpose` carrying string `claims`, valid for `ttlSeconds` (at most an hour). null = no signing key (refuse). */
+/** Mint a token for `purpose` carrying string `claims`, valid for `ttlSeconds` (at most an hour, or the purpose's named ceiling
+ *  above). null = no signing key (refuse). */
 export function signPurposeToken(purpose: string, claims: Record<string, string>, opts: { ttlSeconds: number; now?: number }): string | null {
   const [key] = derivedSigningKeys(`purpose-token:${purpose}`)
   const ttl = Math.floor(opts.ttlSeconds)
-  if (!key || !purpose || !(ttl > 0) || ttl > PURPOSE_TOKEN_MAX_TTL_SECONDS) return null
+  const ceiling = PURPOSE_TOKEN_TTL_CEILINGS.get(purpose) ?? PURPOSE_TOKEN_MAX_TTL_SECONDS
+  if (!key || !purpose || !(ttl > 0) || ttl > ceiling) return null
   if (Object.values(claims).some((v) => typeof v !== "string")) return null
   const exp = Math.floor((opts.now ?? Date.now()) / 1000) + ttl
   const payload = Buffer.from(JSON.stringify({ v: 1, p: purpose, x: exp, c: claims })).toString("base64url")

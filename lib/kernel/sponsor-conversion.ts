@@ -44,9 +44,10 @@ import { createHash } from "node:crypto"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import type { ChildTransferClass } from "@/lib/kernel/brokerage-transfer"
 import type { TenantCreationInput, TenantCreationResult } from "@/lib/kernel/tenant-creation"
-import { PRODUCER_SEAT_ROLES, normalizeCatalogSeatLimit } from "@/lib/kernel/tier-role-matrix"
+import { PRODUCER_SEAT_ROLES, SEAT_OFF_STATUS, normalizeCatalogSeatLimit } from "@/lib/kernel/tier-role-matrix"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES, TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
+import { SPONSOR_OFFER_LINK_PURPOSE, signPurposeToken, verifyPurposeToken } from "@/lib/security/secret-crypto"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Svc = any
@@ -640,7 +641,11 @@ export async function issueSponsorConversionOffers(svc: Svc, input: IssueSponsor
       const body = `${payer.payerName ?? "Your brokerage"} is ending its payment for your ${d.kind === "team" ? "team's seats" : "seat"} on ${fmtDate(terms.effective_at)}. You can continue on the ${terms.tier_label} plan (${terms.price.configured ? `${money(terms.price.monthly_cents)}/month` : terms.price.custom_priced ? "custom pricing — a person will quote it" : "price not yet set"}) starting then, or decline. Nothing is charged unless you accept and pay. Decide by ${fmtDate(terms.window_ends_at)}.`
       if (await bellSubject(svc, { id: offerId, brokerage_id: payer.payerBrokerageId, subject_user_id: d.subjectUserId }, "sponsor_conversion_offer", title, body)) out.notifications++
       if (d.email) {
-        const link = `${base}/dashboard/admin/billing?offer=${offerId}`
+        // THE OFFER LINK (wave 159 round QZ, lane QM2): the signed, expiring link bound to this person and this offer opens the offer
+        // OUTSIDE the tenant shell, so a person whose seat is switched off can still read and decide it. With no signing key the link
+        // falls back to the in-app billing page, which needs a session (fail closed — nothing is reachable without one).
+        const token = sponsorOfferLink({ id: offerId, subject_user_id: d.subjectUserId, status: "offered", window_ends_at: terms.window_ends_at }, now)
+        const link = token ? `${base}${SPONSOR_OFFER_LINK_ROUTE}/${token}` : `${base}/dashboard/admin/billing?offer=${offerId}`
         const r = await send({
           brokerageId: payer.payerBrokerageId, to: d.email, subject: title, text: `${body}\n\nReview the offer: ${link}`, html: `<p>${body}</p><p><a href="${link}">Review the offer</a></p>`,
           systemSource: "billing_lifecycle", channelPurpose: "transactional",
@@ -670,6 +675,8 @@ export interface SponsorDecisionInput {
    *  invite rail (user_invitations), seated within THAT tenant's cap and paid by it. Joining their team's accepted plan is automatic. */
   choice?: "own_plan" | "join_other"
   invitationId?: string | null
+  /** Where the agreement was given: the signed-in app (default) or the signed offer link (wave 159 round QZ, lane QM2). */
+  channel?: "in_app" | "offer_link"
 }
 export interface SponsorDecisionResult {
   ok: boolean
@@ -766,7 +773,7 @@ export async function respondToSponsorConversionOffer(svc: Svc, input: SponsorDe
     }
   }
   const consent = {
-    user_id: input.actor.userId, at: iso(now), decision: input.decision, channel: "in_app",
+    user_id: input.actor.userId, at: iso(now), decision: input.decision, channel: input.channel === "offer_link" ? "offer_link" : "in_app",
     statement: (input.statement ?? (input.decision === "accept"
       ? (joinTeam ? "I agree to join my team's own plan on the effective date. My team's plan pays for my seat; nothing is charged to me."
         : joinOther ? "I accept the invitation to join the brokerage that invited me, on the effective date. That brokerage's plan pays for my seat; nothing is charged to me."
@@ -812,6 +819,24 @@ export interface ActivateSponsorConversionResult {
   warnings?: string[]
   /** Controller work issued in the FORMER brokerage (tasks), never anything moved. */
   controllerWork?: { dealTasks: number; bookTasks: number }
+  /** The former brokerage's seat-off (a departure) was lifted in the account the seat now sits in — wave 159 round QZ, lane QM2. */
+  seatReactivated?: boolean
+}
+
+/**
+ * WAVE 159 round QZ (lane QM2): THE FORMER BROKERAGE'S SEAT-OFF DOES NOT FOLLOW THE PERSON INTO THE ACCOUNT THEY NOW HOLD. A departure
+ * (trigger sponsorship_removed — app/actions/agent-deactivation.ts issues this offer, then lib/agents/agent-deactivation.ts switches
+ * the seat off with SEAT_OFF_STATUS) leaves users.status at the seat-off value, which sign-in reads before any tenant
+ * (app/actions/auth.ts rejectIfSuspended): the person who just started their own plan could never open it. Lifted ONLY for that
+ * trigger, only from the seat-off value, pinned to the account the seat now sits in (compare-and-set), counted; a refusal is SAID on
+ * the result, never hidden. Any other trigger leaves the status exactly as it is.
+ */
+async function liftDepartureSeatOff(svc: Svc, offer: SponsorOfferRow, seatBrokerageId: string, now: Date): Promise<{ lifted: boolean; warning: string | null }> {
+  if (offer.trigger !== "sponsorship_removed") return { lifted: false, warning: null }
+  const { data, error } = await svc.from("users").update({ status: "active", updated_at: iso(now) })
+    .eq("id", offer.subject_user_id).eq("brokerage_id", seatBrokerageId).eq("status", SEAT_OFF_STATUS).select("id")
+  if (error) return { lifted: false, warning: `Your sign-in could not be switched back on (${error.message}) — contact support before you sign in.` }
+  return { lifted: (data ?? []).length === 1, warning: null }
 }
 
 async function custodyFacts(svc: Svc, sponsor: string, userId: string): Promise<{ openDealRoles: number; heldContacts: number; openLeads: number; queuedSends: number; error: string | null }> {
@@ -971,6 +996,19 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
     const { revokeScopeMemberships } = await import("@/lib/kernel/tenant-creation")
     const rev = await revokeScopeMemberships(svc, { brokerageId: offer.brokerage_id, userId: offer.subject_user_id, actorUserId: input.actor.userId, scopes: ["tenant", "location", "team"], evidence: { reason: "sponsor_conversion", offer_id: offer.id } })
     if (!rev.ok) console.warn("[sponsor-conversion] sponsor memberships not revoked:", rev.error)
+    // THE OLD ROSTER MEMBERSHIP ENDS TOO (wave 159 round QZ, lane QM2 — QZ11: "brokerage-to-brokerage moves mark the old membership
+    // inactive"). The former brokerage's team_members rows for the agent profile left behind stayed ACTIVE, so every roster reader
+    // (the old team lead's voice board, the lead-desk bell, the approval authority, a staff grant's reach) still counted a person
+    // who had left. Ended the way removeTeamMember ends one (is_active false, effective_to today — the split terms stay as history),
+    // pinned to the former tenant, counted. The person has already moved: a refused end is SAID on the result, never undone silently.
+    if (oldAgent) {
+      const { data: ended, error: endErr } = await svc.from("team_members").update({ is_active: false, effective_to: iso(now).slice(0, 10) })
+        .eq("brokerage_id", offer.brokerage_id).eq("agent_id", oldAgent.id).eq("is_active", true).select("id")
+      if (endErr) {
+        console.warn("[sponsor-conversion] former team roster not ended:", endErr.message)
+        warnings.push(`Your team membership at your former brokerage could not be closed (${endErr.message}) — its admin has to end it under Team → Members.`)
+      } else if ((ended ?? []).length) console.info(`[sponsor-conversion] ended ${(ended ?? []).length} former team roster row(s) for ${offer.subject_user_id}`)
+    }
     const recheck = deps.membershipRecheck ?? (async (s: Svc, p: { event: string; brokerageId: string; entityType: string; entityId: string; metadata?: Record<string, unknown> | null }) => (await import("@/lib/kernel/authority-reactions")).reactToMembershipChange(s, p))
     await recheck(svc, { event: "sponsor_conversion.seat_left", brokerageId: offer.brokerage_id, entityType: "user", entityId: offer.subject_user_id, metadata: { offerId: offer.id } })
       .catch((e: unknown) => console.warn("[sponsor-conversion] queue recheck failed (dispatch's billing gate still refuses):", (e as Error)?.message))
@@ -1005,7 +1043,9 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       const { data: done, error: cErr } = await svc.from("sponsor_conversion_offers").update({ status: "converted", converted_brokerage_id: join.brokerageId, converted_subscription_id: null, holds: { departure }, updated_at: iso(now) })
         .eq("id", offer.id).eq("status", "accepted").select("id")
       if (cErr || (done ?? []).length !== 1) return { ok: false, code: "write_refused", error: `conversion record refused: ${cErr?.message ?? "matched no row"}`, billingRelationships: 0 }
-      return { ok: true, brokerageId: join.brokerageId, checkoutUrl: null, arbitration, billingRelationships: 0, controllerWork: work, ...(warnings.length ? { warnings } : {}) }
+      const seatOn = await liftDepartureSeatOff(svc, offer, join.brokerageId, now)
+      if (seatOn.warning) warnings.push(seatOn.warning)
+      return { ok: true, brokerageId: join.brokerageId, checkoutUrl: null, arbitration, billingRelationships: 0, controllerWork: work, seatReactivated: seatOn.lifted, ...(warnings.length ? { warnings } : {}) }
     }
 
     // (c) THEIR OWN TENANT, ONE BILLING RELATIONSHIP: the existing paid-activation door (hosted checkout; paywalled until Stripe
@@ -1033,8 +1073,153 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       .eq("id", offer.id).eq("status", "accepted").select("id")
     if (cErr || (done ?? []).length !== 1) return { ok: false, code: "write_refused", error: `conversion record refused: ${cErr?.message ?? "matched no row"}`, brokerageId: created.brokerageId, billingRelationships: created.subscriptionId ? 1 : 0 }
     await notifyPayer(svc, deps, offer.brokerage_id, "converted", `A ${offer.subject_kind} you sponsored started their own plan. Their records you control stay with you; their billing is private to them.`, offer.id)
-    return { ok: true, brokerageId: created.brokerageId, checkoutUrl: created.checkoutUrl ?? null, arbitration, billingRelationships: created.subscriptionId ? 1 : 0, controllerWork: work, ...(warnings.length ? { warnings } : {}) }
+    const seatOn = await liftDepartureSeatOff(svc, offer, created.brokerageId, now)
+    if (seatOn.warning) warnings.push(seatOn.warning)
+    return { ok: true, brokerageId: created.brokerageId, checkoutUrl: created.checkoutUrl ?? null, arbitration, billingRelationships: created.subscriptionId ? 1 : 0, controllerWork: work, seatReactivated: seatOn.lifted, ...(warnings.length ? { warnings } : {}) }
   }, (why) => ({ ok: false, code: "write_refused", error: `this activation was already recorded (${why})`, billingRelationships: 0 }))
+}
+
+// ── 6b. THE OFFER LINK — the person's own door WITHOUT a seat (wave 159 round QZ, lane QM2) ───────────────────────────────
+//
+// Integrator ruling on the 157E open item: "only active memberships or seats have access" governs the TENANT's data, and a departing
+// agent's own-plan offer is not tenant data. A person whose seat was switched off cannot sign in (app/actions/auth.ts
+// rejectIfSuspended), so the offer reaches them as a SIGNED LINK — the one purpose-token mechanism (lib/security/secret-crypto.ts
+// signPurposeToken / verifyPurposeToken, purpose SPONSOR_OFFER_LINK_PURPOSE), nothing new built:
+//   · bound to the person's user id, the offer id and the offer's STATE when it was minted ('offered' → decide; 'accepted' → start);
+//   · expiring at the offer's own window end (never past the purpose's ceiling);
+//   · SINGLE USE PER STEP without a token store: using it moves the offer out of the state it names, so the same link presented
+//     again is refused ("already used"); the accept step mints the 'accepted' link that starts the plan, and starting retires it;
+//   · its doors (app/actions/sponsor-conversion.ts …ByLinkAction, landing app/own-plan/[token]/page.tsx — outside the tenant shell)
+//     read ONE row, the offer, and return a projection of its terms: no id, no roster, no record of the former brokerage. The
+//     decision and the start run the SAME kernel functions as the signed-in doors (respondToSponsorConversionOffer /
+//     activateSponsorConversion), with the link's user as the actor and no tenant.
+// A link is not a session: it opens no tenant surface, and the seat stays switched off until the person's own account exists.
+
+/** The landing route, outside the tenant shell (app/own-plan/[token]/page.tsx; public by name in app/constants/auth.ts). */
+export const SPONSOR_OFFER_LINK_ROUTE = "/own-plan"
+export type SponsorOfferLinkState = "offered" | "accepted"
+export interface SponsorOfferLinkClaims { userId: string; offerId: string; state: SponsorOfferLinkState }
+
+/** Mint the offer link for the offer's CURRENT state. null = the offer is in no state a link can act in, its window has closed, or
+ *  no signing key is configured (the caller then falls back to a door that needs a session — fail closed). Not exported: both
+ *  minting moments (issuance, acceptance) are in this file. */
+function sponsorOfferLink(offer: Pick<SponsorOfferRow, "id" | "subject_user_id" | "status" | "window_ends_at">, now: Date = new Date()): string | null {
+  if (offer.status !== "offered" && offer.status !== "accepted") return null
+  if (!UUID_RE.test(offer.id ?? "") || !UUID_RE.test(offer.subject_user_id ?? "")) return null
+  const ttlSeconds = Math.floor((Date.parse(offer.window_ends_at) - now.getTime()) / 1000)
+  if (!(ttlSeconds > 0)) return null
+  return signPurposeToken(SPONSOR_OFFER_LINK_PURPOSE, { u: offer.subject_user_id, o: offer.id, s: offer.status }, { ttlSeconds, now: now.getTime() })
+}
+
+/** Verify an offer link: its claims, or null when it is forged, tampered, minted for another purpose, expired or malformed. */
+export function verifySponsorOfferLink(token: string | null | undefined, now: Date = new Date()): SponsorOfferLinkClaims | null {
+  const c = verifyPurposeToken(SPONSOR_OFFER_LINK_PURPOSE, token, { now: now.getTime() })
+  if (!c) return null
+  if (!UUID_RE.test(c.u ?? "") || !UUID_RE.test(c.o ?? "") || (c.s !== "offered" && c.s !== "accepted")) return null
+  return { userId: c.u, offerId: c.o, state: c.s }
+}
+
+export type SponsorOfferLinkRefusal = "link_invalid" | "link_used" | "not_your_offer" | "not_found" | "read_refused"
+
+/** What the landing page may show: the terms the person agrees to, and nothing of the tenant (no id, no roster, no record). */
+export interface SponsorOfferLinkTerms {
+  state: SponsorOfferLinkState
+  kind: SponsorOfferKind
+  sponsorName: string | null
+  subjectName: string
+  tierLabel: string
+  price: { configured: boolean; customPriced: boolean; monthlyCents: number | null; annualCents: number | null; setupFeeCents: number | null }
+  startsAt: string
+  windowEndsAt: string
+  chargeStatement: string
+  continues: string[]
+  staysWithBrokerage: string[]
+  licenceNote: string | null
+  termsDigest: string
+  /** 'accepted' links: the own plan can start now (the paid-through date has passed and the window is open). */
+  canStart: boolean
+}
+export interface SponsorOfferLinkView { ok: boolean; code?: SponsorOfferLinkRefusal; error?: string; status?: SponsorOfferStatus; terms?: SponsorOfferLinkTerms }
+
+async function openOfferLink(svc: Svc, token: string | null | undefined, now: Date): Promise<{ ok: true; link: SponsorOfferLinkClaims; offer: SponsorOfferRow } | { ok: false; code: SponsorOfferLinkRefusal; error: string; status?: SponsorOfferStatus }> {
+  const link = verifySponsorOfferLink(token, now)
+  if (!link) return { ok: false, code: "link_invalid", error: "This link has expired or is not valid." }
+  const { row, error } = await readOffer(svc, link.offerId)
+  if (error) return { ok: false, code: "read_refused", error: `the offer could not be read: ${error}` }
+  if (!row) return { ok: false, code: "not_found", error: "That offer no longer exists." }
+  if (row.subject_user_id !== link.userId) return { ok: false, code: "not_your_offer", error: "This link is addressed to someone else." }
+  // SINGLE USE PER STEP: the link names the state it was minted in; once the offer has left it, the link is spent.
+  if (row.status !== link.state) return { ok: false, code: "link_used", error: `This link was already used — the offer is ${row.status}.`, status: row.status }
+  return { ok: true, link, offer: row }
+}
+
+/** The landing page's ONE read: the offer the link names, as a projection of its terms. */
+export async function readSponsorOfferByLink(svc: Svc, token: string, deps: SponsorConversionDeps = {}): Promise<SponsorOfferLinkView> {
+  const now = (deps.now ?? (() => new Date()))()
+  const opened = await openOfferLink(svc, token, now)
+  if (!opened.ok) return { ok: false, code: opened.code, error: opened.error, ...(opened.status ? { status: opened.status } : {}) }
+  const { offer, link } = opened
+  const t = offer.terms
+  return {
+    ok: true, status: offer.status,
+    terms: {
+      state: link.state, kind: offer.subject_kind, sponsorName: t.sponsor?.name ?? null, subjectName: t.subject_name, tierLabel: t.tier_label,
+      price: { configured: !!t.price?.configured, customPriced: !!t.price?.custom_priced, monthlyCents: t.price?.monthly_cents ?? null, annualCents: t.price?.annual_cents ?? null, setupFeeCents: t.price?.setup_fee_cents ?? null },
+      startsAt: offer.paid_through_at, windowEndsAt: offer.window_ends_at, chargeStatement: t.charge_statement,
+      continues: [...(t.continues ?? [])], staysWithBrokerage: [...(t.stays_with_brokerage ?? [])], licenceNote: t.licence_note ?? null,
+      termsDigest: offer.terms_digest,
+      canStart: link.state === "accepted" && now.getTime() >= Date.parse(offer.paid_through_at) && now.getTime() <= Date.parse(offer.window_ends_at),
+    },
+  }
+}
+
+export interface SponsorOfferLinkDecision { ok: boolean; code?: SponsorOfferLinkRefusal | SponsorDecisionResult["code"]; error?: string; status?: SponsorOfferStatus; nextLink?: string | null; emailed?: boolean; charges: 0 }
+
+/** Accept or decline THROUGH THE LINK: the same decision door as the signed-in card, the link's user as the actor, no tenant. An
+ *  acceptance mints the 'accepted' link (the one that starts the plan on its date) and e-mails it to the person's own address. */
+export async function respondToSponsorOfferByLink(svc: Svc, input: { token: string; decision: "accept" | "decline"; termsDigest?: string | null; billingCycle?: "monthly" | "annual" }, deps: SponsorConversionDeps = {}): Promise<SponsorOfferLinkDecision> {
+  const now = (deps.now ?? (() => new Date()))()
+  const opened = await openOfferLink(svc, input.token, now)
+  if (!opened.ok) return { ok: false, code: opened.code, error: opened.error, ...(opened.status ? { status: opened.status } : {}), charges: 0 }
+  if (opened.link.state !== "offered") return { ok: false, code: "link_used", error: "This link starts your plan — the offer was already decided.", status: opened.offer.status, charges: 0 }
+  const r = await respondToSponsorConversionOffer(svc, {
+    offerId: opened.offer.id, actor: { userId: opened.link.userId, brokerageId: null }, decision: input.decision === "accept" ? "accept" : "decline",
+    termsDigest: input.termsDigest ?? null, billingCycle: input.billingCycle === "annual" ? "annual" : "monthly", choice: "own_plan", channel: "offer_link",
+  }, { ...deps, now: () => now })
+  if (!r.ok || r.status !== "accepted") return { ok: r.ok, code: r.code, error: r.error, status: r.status, nextLink: null, charges: 0 }
+  const nextLink = sponsorOfferLink({ ...opened.offer, status: "accepted" }, now)
+  let emailed = false
+  if (nextLink) {
+    const { data: me, error: meErr } = await svc.from("users").select("email").eq("id", opened.offer.subject_user_id).maybeSingle()
+    const to = meErr ? "" : String((me as { email?: string | null } | null)?.email ?? "")
+    if (to) {
+      const send = deps.sendEmail ?? (async (p: Record<string, unknown>) => (await import("@/lib/providers/dispatch")).dispatchEmail(p as never))
+      const base = deps.siteUrl ? deps.siteUrl() : (await import("@/lib/platform/site-url")).siteUrl()
+      const link = `${base}${SPONSOR_OFFER_LINK_ROUTE}/${nextLink}`
+      const body = `You accepted the ${opened.offer.terms.tier_label} plan. It starts on ${fmtDate(opened.offer.paid_through_at)} — open this link on or after that date (and before ${fmtDate(opened.offer.window_ends_at)}) to start it. Nothing is charged until you pay on the checkout page.`
+      const sent = await send({
+        brokerageId: opened.offer.brokerage_id, to, subject: "Start your own plan", text: `${body}\n\nStart your plan: ${link}`, html: `<p>${body}</p><p><a href="${link}">Start your plan</a></p>`,
+        systemSource: "billing_lifecycle", channelPurpose: "transactional",
+        ledger: { subject: { type: "sponsor_conversion_offer", id: opened.offer.id }, reasonCode: "COMPLIANCE_NOTICE", reasonDetail: "sponsor conversion start link", cycle: `sponsor_offer_start:${opened.offer.id}` },
+      }).catch((e: unknown) => ({ success: false, error: (e as Error)?.message }))
+      emailed = !!sent.success
+    }
+  }
+  return { ok: true, status: "accepted", nextLink, emailed, charges: 0 }
+}
+
+export interface SponsorOfferLinkStart { ok: boolean; code?: SponsorOfferLinkRefusal | ActivateSponsorConversionResult["code"]; error?: string; checkoutUrl?: string | null; started?: boolean; warnings?: string[] }
+
+/** Start the own plan THROUGH THE ('accepted') LINK: the same activation door as the signed-in card. Returns only what the person
+ *  needs next — the checkout page, or the words of a refusal — never the arbitration, the controller work or a record count. */
+export async function startSponsorOwnPlanByLink(svc: Svc, input: { token: string }, deps: SponsorConversionDeps = {}): Promise<SponsorOfferLinkStart> {
+  const now = (deps.now ?? (() => new Date()))()
+  const opened = await openOfferLink(svc, input.token, now)
+  if (!opened.ok) return { ok: false, code: opened.code, error: opened.error }
+  if (opened.link.state !== "accepted") return { ok: false, code: "not_accepted", error: "Accept the offer first." }
+  const r = await activateSponsorConversion(svc, { offerId: opened.offer.id, actor: { userId: opened.link.userId, brokerageId: null } }, { ...deps, now: () => now })
+  if (!r.ok) return { ok: false, code: r.code, error: r.code === "wait" ? `Your own plan starts on ${fmtDate(opened.offer.paid_through_at)} — open this link again on that date.` : r.error }
+  return { ok: true, started: true, checkoutUrl: r.checkoutUrl ?? null, ...(r.warnings?.length ? { warnings: r.warnings } : {}) }
 }
 
 // ── 7. REINSTATEMENT + EXPIRY (the sweep cron_manager runs; the reactor calls reconcile on a restoring event) ───────────

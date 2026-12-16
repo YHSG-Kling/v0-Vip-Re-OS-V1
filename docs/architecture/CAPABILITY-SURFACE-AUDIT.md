@@ -6,7 +6,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 
 **Verdicts.** BUILT — the screen reaches a data path. PARTIAL — it reaches one and says honestly that a part is not available / not configured. UNWIRED — interactive controls, no data path. STATIC — informational, no controls, no data (not a defect). REDIRECT — an alias that lands elsewhere. MISSING — no page serves the href. Dead CONTROLS inside a BUILT screen are `test:ui-wiring-census`'s (hard zero on every journey); page role gates are `test:page-role-gate-roster`'s; colour contrast is `test:ui-palette-contrast`'s.
 
-**Totals:** 884 role-surfaces — BUILT 787 · PARTIAL 80 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 39; contact-portal pages: 31. Expected-coverage gaps: 0.
+**Totals:** 885 role-surfaces — BUILT 788 · PARTIAL 80 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
 
 ## Role × domain (B = BUILT, P = PARTIAL, U = UNWIRED, S = STATIC, R = REDIRECT, M = MISSING; **GAP** = ruling 18 expects this level here and no surface exists; · = not expected, none)
 
@@ -33,7 +33,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 | (journey) agents & vendors | · | · | B2 | B2 | B2 | B1 | · | · | · | S1 |
 | (journey) compliance | B1 | · | B1 | B1 | B1 | B1 | B1 | B1 | · | · |
 | (journey) transactions & closing | · | · | · | · | · | · | · | · | · | S1 |
-| (unclassified) | · | B2 | · | · | · | · | · | · | · | · |
+| (unclassified) | · | B3 | · | · | · | · | · | · | · | · |
 
 ## Expected-coverage gaps (ruling 18) and their owners
 
@@ -203,7 +203,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/privacy/data-subject-requests.ts` | 177 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/revenue-protection.ts` | 230 | server | not configured | implemented-missing-owner-config | code | platform env CRON_SECRET, NEXT_PUBLIC_APP_URL, VERCEL_URL | kept: honest configuration copy (derived) |
 | `app/actions/seller-showings.ts` | 62, 71 | server | not configured | implemented-missing-owner-config | allow-list | ShowingTime credentials are a brokerage connection | kept: honest refusal |
-| `app/actions/sponsor-conversion.ts` | 103, 168 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
+| `app/actions/sponsor-conversion.ts` | 106, 171 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/superadmin/brokerage-management.ts` | 748 | server | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (skipped) | kept: honest refusal |
 | `app/actions/superadmin/plan-catalog.ts` | 171, 382 | server | not configured | implemented-missing-owner-config | code | platform env STRIPE_SECRET_KEY | kept: honest configuration copy (derived) |
 | `app/actions/superadmin/platform-brand.ts` | 116 | server | not configured | implemented-missing-owner-config | code | platform env TAVILY_API_KEY | kept: honest configuration copy (derived) |
@@ -427,10 +427,11 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | vendor marketplace | ↳ from Platform Admin & Overview `/dashboard/superadmin/vendors` | `app/dashboard/superadmin/vendors/page.tsx` | lib/platform/require-capability.ts | BUILT |
 | website · landing pages · lead magnets | ↳ from Brokerages & Users `/site/x` | `app/site/[slug]/page.tsx` | lib/video/public-video.ts · lib/kernel/tenant-creation.ts | BUILT |
 
-### platform prospects · public (39)
+### platform prospects · public (40)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
+| (unclassified) | /own-plan/[token] `/own-plan/[token]` | `app/own-plan/[token]/page.tsx` | app/actions/sponsor-conversion.ts (getSponsorOfferByLinkAction, respondToSponsorOfferByLinkAction, startSponsorOwnPlanByLinkAction) | BUILT |
 | (unclassified) | /unsubscribe `/unsubscribe` | `app/unsubscribe/page.tsx` | fetch /api/unsubscribe | BUILT |
 | (unclassified) | /unsubscribe/[token] `/unsubscribe/[token]` | `app/unsubscribe/[token]/page.tsx` | fetch /api/unsubscribe/token | BUILT |
 | forms | /forms/[slug] `/forms/[slug]` | `app/forms/[slug]/page.tsx` | fetch /api/forms/submit · lib/kernel/lead-magnets.ts | BUILT |
