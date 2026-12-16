@@ -24,7 +24,7 @@ import { Toaster as SonnerToaster } from "@/app/components/ui/sonner"
 // Its value is populated by the canonical hook.
 const AuthContext = createContext<AuthState | undefined>(undefined)
 
-const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+function AuthProvider({ children }: { children: React.ReactNode }) {
   const auth = useCanonicalAuth()
   return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>
 }

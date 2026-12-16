@@ -32,10 +32,12 @@ export interface UpdateUserResult {
   error?: string
 }
 
-// Only platform staff can assign this role. Tenant admins/brokers may promote
-// users to admin/broker WITHIN their own brokerage (the scope guard below
-// rejects any cross-brokerage target), matching the invite path.
-const SUPERADMIN_ONLY_ROLES = new Set(["superadmin"])
+// TOMBSTONE (wave 159 round QZ, integration, test:finance-authority): a module-local SUPERADMIN_ONLY_ROLES set stood here —
+// a role array kept beside the shared finance predicate, and a second copy of the rule lib/kernel/tier-role-matrix.ts:1024
+// already keeps for the invite doors. Its survivor on this surface is roleRefusalReason (lib/kernel/tier-role-matrix.ts:1032),
+// which refuses a platform staff identity ('superadmin', 'support') and every other value that is no workspace seat on any
+// plan, with the sentence the invite path uses. Tenant admins/brokers may still promote users to admin/broker WITHIN their
+// own brokerage (the scope guard below rejects any cross-brokerage target).
 
 export async function updateUser({ userId, updates }: UpdateUserParams): Promise<UpdateUserResult> {
   // ── 1. Auth gate ──────────────────────────────────────────────────────────
@@ -44,33 +46,39 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
   if (!user) return { success: false, error: "Unauthenticated" }
 
   // ── 2. Caller role — use user_type, not legacy role ───────────────────────
-  const { data: caller } = await supabase
+  const { data: caller, error: callerErr } = await supabase
     .from("users")
     .select("user_type, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
+  if (callerErr) return { success: false, error: `Your account could not be read (${callerErr.message}) — nothing was changed.` }
 
   const callerRole = caller?.user_type ?? "agent"
-  // SCOPE LADDER (kept inline — the 'superadmin' branch below hands wider,
-  // cross-tenant scope): dead 'superadmin' removed from the ARRAY only — 0 live
-  // rows store that users.user_type, so it admitted nobody. broker_owner added:
-  // storable seat that owns the brokerage; it takes the tenant-anchored branch.
-  if (!["admin", "broker", "broker_owner"].includes(callerRole)) {
+  // WHO MAY CHANGE A MEMBER (wave 159 round QZ, integration, test:finance-authority): the ONE brokerage roster this module's
+  // other door (revokeMemberAccess below) already asks — lib/auth/resolve-user-role.ts resolveBrokerageFinanceAdmin: broker,
+  // broker_admin, broker_owner, admin, a pinned grant of one, or a team-scale tenant's principal; never a team lead of a
+  // brokerage, never the compliance officer. A role or status change can take or release a billed seat. The inline
+  // ["admin","broker","broker_owner"] that stood here was a second answer to the same question and refused broker_admin.
+  // Fails closed on a refused read; an unanchored caller gets no reach ('superadmin' is not a stored user_type — platform
+  // staff live in platform_role).
+  if (!caller?.brokerage_id) return { success: false, error: "Forbidden: no brokerage scope" }
+  const { resolveBrokerageFinanceAdmin } = await import("@/lib/auth/resolve-user-role")
+  const callerSeat = await resolveBrokerageFinanceAdmin(createServiceClient(), user.id, { user_type: callerRole, brokerage_id: caller.brokerage_id })
+  if (!callerSeat.ok) return { success: false, error: `Your access could not be checked (${callerSeat.error}) — nothing was changed.` }
+  if (!callerSeat.isFinanceAdmin) {
     return { success: false, error: "Forbidden: admin or broker only" }
   }
 
-  // ── 3. Scope guard for non-superadmin callers ─────────────────────────────
-  // Tenant admins/brokers MUST be anchored to a brokerage — an unanchored
-  // caller gets no cross-tenant reach.
-  if (callerRole !== "superadmin" && !caller?.brokerage_id) {
-    return { success: false, error: "Forbidden: no brokerage scope" }
-  }
-  if (callerRole !== "superadmin" && caller?.brokerage_id) {
-    const { data: target } = await supabase
+  // ── 3. Scope guard ────────────────────────────────────────────────────────
+  // Every caller past the gate above is anchored to a brokerage (the dead "non-superadmin" branches that stood here admitted
+  // no one else — no stored user_type is 'superadmin'), so the target must be in that same brokerage.
+  {
+    const { data: target, error: targetErr } = await supabase
       .from("users")
       .select("brokerage_id")
       .eq("id", userId)
       .maybeSingle()
+    if (targetErr) return { success: false, error: `That member could not be read (${targetErr.message}) — nothing was changed.` }
 
     if (target?.brokerage_id !== caller.brokerage_id) {
       return { success: false, error: "Forbidden: user belongs to a different brokerage" }
@@ -81,9 +89,12 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
   }
 
   // ── 4. Role escalation guard ──────────────────────────────────────────────
+  // A value that is no workspace seat on ANY plan (a platform staff identity first among them) is refused before anything is
+  // read for the tier — the shared sentence, lib/kernel/tier-role-matrix.ts roleRefusalReason.
   const newRole = updates.user_type ?? updates.role
-  if (callerRole !== "superadmin" && newRole && SUPERADMIN_ONLY_ROLES.has(newRole)) {
-    return { success: false, error: `Forbidden: cannot assign role '${newRole}'` }
+  const notASeat = newRole ? roleRefusalReason(newRole) : null
+  if (notASeat) {
+    return { success: false, error: `Forbidden: ${notASeat}` }
   }
 
   const service = createServiceClient()

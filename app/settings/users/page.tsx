@@ -60,9 +60,12 @@ export default async function SettingsUsersPage() {
     // The tenant's NAME only, for the heading — through the caller's own role grant (a self read), never used to admit anyone.
     console.error(`[settings/users] own profile read refused for ${user.id}: ${profileError.message}`)
     let tenantName: string | null = null
-    const { data: grant, error: grantError } = await supabase.from("user_role_assignments").select("brokerage_id").eq("user_id", user.id).not("brokerage_id", "is", null).limit(1).maybeSingle()
+    // A seat can hold several grants (CLAUDE.md §4: roles, memberships and seats stay distinct). Picking one with .limit(1)
+    // and no order named an arbitrary tenant; the heading names a tenant only when every grant names the same one.
+    const { data: grants, error: grantError } = await supabase.from("user_role_assignments").select("brokerage_id").eq("user_id", user.id).not("brokerage_id", "is", null)
     if (grantError) console.error(`[settings/users] role grant read refused for ${user.id}: ${grantError.message}`)
-    const grantBrokerageId = (grant as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+    const grantTenants = [...new Set(((grants ?? []) as Array<{ brokerage_id?: string | null }>).map((g) => g.brokerage_id).filter((b): b is string => !!b))]
+    const grantBrokerageId = grantTenants.length === 1 ? grantTenants[0] : null
     if (grantBrokerageId) {
       const { data: b, error: bError } = await supabase.from("brokerages").select("name").eq("id", grantBrokerageId).maybeSingle()
       if (bError) console.error(`[settings/users] brokerage name read refused: ${bError.message}`)

@@ -46,6 +46,7 @@ import { TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/l
 import { resolveTeamLeadContactScope, resolveLeadVisibility, LEAD_DESK_USER_TYPES, type LeadRowScope } from "@/lib/auth/lead-visibility"
 import { resolveRecordGateScope, resolveRecordOffice, recordInScope, pickUserOffice } from "@/lib/kernel/resolve-user-office"
 import { toCanonicalRole } from "@/lib/security/types"
+import { ticketAnsweredBy } from "@/lib/support/ticket-constants"
 
 type Svc = SupabaseClient<any, any, any>
 
@@ -907,7 +908,7 @@ export async function loadAgentWorkBoard(
       scope, { agent: "agent_id", record: "listing" }).order("updated_at", { ascending: false }).limit(limit),
     applyAgentWorkListScope(svc.from("learning_assignments").select("id, agent_user_id, module_id, status, due_at, completed_at, created_at, learning_modules ( title )").eq("brokerage_id", brokerageId).is("dismissed_at", null),
       scope, { user: "agent_user_id" }).order("created_at", { ascending: false }).limit(limit),
-    applyAgentWorkListScope(svc.from("support_tickets").select("id, subject, status, priority, agent_id, submitted_by_user_id, created_at").eq("brokerage_id", brokerageId),
+    applyAgentWorkListScope(svc.from("support_tickets").select("id, subject, status, priority, lane, agent_id, submitted_by_user_id, created_at").eq("brokerage_id", brokerageId),
       scope, { agent: "agent_id", user: "submitted_by_user_id" }).order("created_at", { ascending: false }).limit(limit),
     applyAgentWorkListScope(svc.from("tasks").select("id, title, status, priority, due_date, assigned_to_agent_id, transaction_id, contact_id, listing_id").eq("brokerage_id", brokerageId).is("completed_at", null),
       scope, { agent: "assigned_to_agent_id", records: [{ kind: "deal", column: "transaction_id" }, { kind: "contact", column: "contact_id" }, { kind: "listing", column: "listing_id" }] })
@@ -924,7 +925,13 @@ export async function loadAgentWorkBoard(
   const listings = rowsOf(listingsRes)
   areas.listings = listings ? { ok: true, items: listings.map((l) => { ownerAgent.push(l.agent_id ?? null); return { id: l.id, title: [l.address, l.city].filter(Boolean).join(", ") || "Untitled listing", status: boardWords(l.status), when: l.updated_at ?? null, owner: l.agent_id ?? null, href: `/dashboard/listings/${l.id}` } }) } : refused("Listings")
   const support = rowsOf(supportRes)
-  areas.support = support ? { ok: true, items: support.map((t) => { ownerAgent.push(t.agent_id ?? null); ownerUser.push(t.submitted_by_user_id ?? null); return { id: t.id, title: String(t.subject ?? "Support ticket"), status: boardWords(t.status), when: t.created_at ?? null, owner: t.agent_id ?? (t.submitted_by_user_id ? `u:${t.submitted_by_user_id}` : null), href: "/dashboard/support" } }) } : refused("Support tickets")
+  // The two support conversations have different answerers (lib/support/ticket-constants.ts ticketAnsweredBy): a ticket to
+  // the brokerage office is this office's to answer; a ticket to platform support waits on the platform. The board says
+  // which, instead of listing both as one pile; an unknown lane says so rather than guessing.
+  areas.support = support ? { ok: true, items: support.map((t) => { ownerAgent.push(t.agent_id ?? null); ownerUser.push(t.submitted_by_user_id ?? null)
+    const answerer = ticketAnsweredBy(t.lane)
+    const waitsOn = answerer === "brokerage_office" ? "for your office" : answerer === "platform_support" ? "with platform support" : "lane unknown"
+    return { id: t.id, title: String(t.subject ?? "Support ticket"), status: [boardWords(t.status), waitsOn].filter(Boolean).join(" · "), when: t.created_at ?? null, owner: t.agent_id ?? (t.submitted_by_user_id ? `u:${t.submitted_by_user_id}` : null), href: "/dashboard/support" } }) } : refused("Support tickets")
   const tasks = rowsOf(tasksRes)
   areas.tasks = tasks ? { ok: true, items: tasks.map((t) => { ownerAgent.push(t.assigned_to_agent_id ?? null); return { id: t.id, title: String(t.title ?? "Task"), status: boardWords(t.priority ? `${t.priority} priority` : t.status), when: t.due_date ?? null, owner: t.assigned_to_agent_id ?? null, href: t.transaction_id ? `/dashboard/transactions/${t.transaction_id}` : "/dashboard/tasks" } }) } : refused("Tasks")
   const marketing = rowsOf(marketingRes)
