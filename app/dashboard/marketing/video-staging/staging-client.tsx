@@ -271,7 +271,8 @@ function FramePreview({ f, hook, caption, brokerage }: { f: VideoStudio["plan"][
 /** Notes arrive as clauses; the screen shows them as sentences. */
 const sentence = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
 
-export function VideoStudioPanel({ studio, pending, onSave, onRender, onClose }: { studio: VideoStudio; pending: boolean; onSave: (cut: StudioCutDraft) => void; onRender: () => void; onClose?: () => void }) {
+// Module-private: the staging list below (:573) is its one caller.
+function VideoStudioPanel({ studio, pending, onSave, onRender, onClose }: { studio: VideoStudio; pending: boolean; onSave: (cut: StudioCutDraft) => void; onRender: () => void; onClose?: () => void }) {
   const [draft, setDraft] = useState<StudioCutDraft>(() => draftOf(studio))
   const { plan, video } = studio
   const total = Math.max(plan.durationSeconds, 0.1)
