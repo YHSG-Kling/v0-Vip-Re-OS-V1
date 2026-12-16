@@ -277,7 +277,8 @@ export default async function FinancialsPage() {
               }
             </div>
             <p className="text-xs text-muted-foreground">
-              {financials.commissionSplits.length > 0 ? "Per transaction average" : "No splits yet"}
+              {/* A refused read is not "no splits" (wave 159 QZ, lane FP2 — review C P2-8). */}
+              {!financials.tenantResolved ? "Unavailable" : financials.commissionSplits.length > 0 ? "Per transaction average" : "No splits yet"}
             </p>
           </CardContent>
         </Card>
@@ -288,14 +289,24 @@ export default async function FinancialsPage() {
             <Calendar className="h-4 w-4 text-purple-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
-              {financials.recentTransactions.filter(t => 
-                t.closing_date && new Date(t.closing_date).getMonth() === new Date().getMonth()
-              ).length} deals
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Closed this month
-            </p>
+            {/* …nor is it "0 deals": over a refused read the count is unknown (review C P2-8). */}
+            {financials.tenantResolved ? (
+              <>
+                <div className="text-2xl font-bold">
+                  {financials.recentTransactions.filter(t =>
+                    t.closing_date && new Date(t.closing_date).getMonth() === new Date().getMonth()
+                  ).length} deals
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Closed this month
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="text-2xl font-bold text-muted-foreground">—</div>
+                <p className="text-xs text-muted-foreground">Unavailable</p>
+              </>
+            )}
           </CardContent>
         </Card>
       </div>

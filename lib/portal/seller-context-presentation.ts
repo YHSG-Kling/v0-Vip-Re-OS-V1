@@ -33,9 +33,16 @@ export interface ListingData {
   listing_status: string | null
   listing_date: string | null
   go_live_date: string | null
-  /** Computed DOM (days on market) — derived from go_live_date when this
-   *  row is hydrated. Materialized here so consumers can read it directly
-   *  without re-computing. NULL when go_live_date is unset. */
+  /** The MLS live-date evidence (lib/listings/compute-dom.ts MlsLiveDateColumns) — readSellerListing selects all five so a
+   *  feed-verified listing can say "Live on the MLS" (wave 159 QZ, lane FP2 — review C). Optional: other hydrators omit them. */
+  mls_live_date_actual?: string | null
+  go_live_confirmed_at?: string | null
+  go_live_confirmed_source?: string | null
+  mls_live_date_basis?: string | null
+  mls_live_timezone?: string | null
+  /** Computed DOM (days on market) — computeDaysOnMarketForListing: from the verified MLS live date, else the planned
+   *  go_live_date. Materialized here so consumers can read it directly
+   *  without re-computing. NULL when neither date is set. */
   dom: number | null
   bedrooms: number | null
   bathrooms: number | null

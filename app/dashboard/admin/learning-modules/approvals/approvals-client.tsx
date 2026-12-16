@@ -14,6 +14,7 @@ import {
 } from "@/app/actions/learning-modules-approvals"
 import { CHANNEL_LABEL, WORDS_ONLY, plainLabel } from "@/app/components/layout/plain-label"
 import { LessonBody } from "@/app/academy/module/[id]/module-reader-client"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 
 interface Props {
   initialRows: PendingModuleRow[]
@@ -70,10 +71,14 @@ export function ApprovalsClient({ initialRows, recentDecisions = [] }: Props) {
         )}
       </div>
 
+      {/* The empty queue through the ONE empty-state component (wave 159 QZ, lane FP2 — rendered-empty-states census). */}
       {rows.length === 0 && (
-        <div className="text-sm text-muted-foreground border rounded-md p-6 text-center">
-          Nothing is waiting for review.
-        </div>
+        <SurfaceState
+          kind="empty"
+          title="Nothing is waiting for review right now."
+          detail="A lesson a manager or the AI drafts appears here for approval before agents see it."
+          next={{ label: "Open learning modules", href: "/dashboard/admin/learning-modules" }}
+        />
       )}
 
       <div className="grid grid-cols-1 gap-3">

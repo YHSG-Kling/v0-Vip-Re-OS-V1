@@ -87,7 +87,7 @@ export async function getTransactions(filters?: {
     console.error("Error fetching transactions:", error)
     return { success: false as const, error: "Your transactions could not be read right now. Try again in a moment.", data: [] as unknown[] }
   }
-  return { success: true as const, data: (data ?? []) as any[] }
+  return { success: true as const, data: (data ?? []) as any[], scopeKind: scope.kind } // scopeKind (QZ FP2, review C P2-3): which list the SESSION's seat was served — "assigned" for a coordinator
 }
 // TOMBSTONE (wave 159 round QZ, lane QQ): this door no longer delegates the read to lib/application/transactions.ts
 // getTransactions (a session-client read filtered by user type) — the scoped read above replaced it for this door.

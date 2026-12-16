@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Loader2, X, Clock, CheckCircle2, AlertTriangle, RefreshCw } from "lucide-react"
+import { Loader2, X, Clock, CheckCircle2, AlertTriangle, RefreshCw, Unlock } from "lucide-react"
 import { revokeInvitationAction, resendInvitationAction, type InvitationRow } from "@/app/actions/admin/invitations"
 
 function defaultStatusBadge(s: string) {
@@ -18,6 +18,30 @@ function defaultStatusBadge(s: string) {
   }
 }
 
+/**
+ * WHAT A REVOKE ANSWER MEANS FOR THE ROW (wave 159 round QZ, lane FP2 — review C P2-2). revokeInvitationAction is two writes: the
+ * invitation goes to `revoked`, THEN its seat is released. When the second refuses, the answer is ok:false with revoked:true — the
+ * invitation IS revoked and only the seat is still held (still billed). Reading every ok:false as "Revoke failed" left the row
+ * pending and the seat billed with nothing to finish it. Now: a refusal that revoked nothing keeps the row; a revoked-but-seated
+ * answer marks the row revoked, says so, and leaves a Release seat step (handleReleaseSeat — the same door, which completes the
+ * release on an already-revoked invitation).
+ */
+function revokeOutcome(r: { ok: boolean; error?: string; revoked?: boolean; seatReleased?: boolean; note?: string }): {
+  rowStatus: "revoked" | null
+  seatReleasePending: boolean
+  message: string
+} {
+  if (r.ok) return { rowStatus: "revoked", seatReleasePending: false, message: r.note ?? "Invitation revoked." }
+  if (r.revoked) {
+    return {
+      rowStatus: "revoked",
+      seatReleasePending: true,
+      message: `${r.error ?? "The invitation is revoked, but the seat it held was not released."} The seat is still counted — use Release seat to free it.`,
+    }
+  }
+  return { rowStatus: null, seatReleasePending: false, message: `Revoke failed: ${r.error}` }
+}
+
 export function InvitationsTable({
   initialRows,
   statusBadge = defaultStatusBadge,
@@ -28,7 +52,19 @@ export function InvitationsTable({
   const [rows, setRows] = useState<InvitationRow[]>(initialRows)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
+  // Revoked invitations whose seat is still held (revokeOutcome) — each offers a Release seat step.
+  const [seatReleasePending, setSeatReleasePending] = useState<Record<string, boolean>>({})
   const [isPending, startTransition] = useTransition()
+
+  function applyRevoke(id: string, r: Parameters<typeof revokeOutcome>[0]) {
+    const o = revokeOutcome(r)
+    const status = o.rowStatus
+    if (status) {
+      setRows(prev => prev.map(row => row.id === id ? { ...row, status } : row))
+      setSeatReleasePending(prev => ({ ...prev, [id]: o.seatReleasePending }))
+    }
+    setFeedback(o.message)
+  }
 
   function handleRevoke(id: string) {
     setFeedback(null)
@@ -36,10 +72,38 @@ export function InvitationsTable({
     startTransition(async () => {
       const r = await revokeInvitationAction(id)
       setPendingId(null)
-      if (!r.ok) { setFeedback(`Revoke failed: ${r.error}`); return }
-      setRows(prev => prev.map(row => row.id === id ? { ...row, status: "revoked" } : row))
-      setFeedback(r.note ?? "Invitation revoked.")
+      applyRevoke(id, r)
     })
+  }
+
+  // Finishes a release the revoke could not complete: the ONE revoke door again (on an already-revoked invitation it re-runs only
+  // the seat release — app/actions/admin/invitations.ts), never a second release path.
+  function handleReleaseSeat(id: string) {
+    setFeedback(null)
+    setPendingId(id)
+    startTransition(async () => {
+      const r = await revokeInvitationAction(id)
+      setPendingId(null)
+      applyRevoke(id, r)
+    })
+  }
+
+  function releaseSeatButton(r: InvitationRow, variant: "outline" | "ghost") {
+    if (!(r.status === "revoked" && seatReleasePending[r.id])) return null
+    const name = [r.first_name, r.last_name].filter(Boolean).join(" ") || r.email
+    return (
+      <Button
+        size="sm"
+        variant={variant}
+        aria-label={`Release the seat ${name}'s invitation held`}
+        disabled={isPending && pendingId === r.id}
+        onClick={() => handleReleaseSeat(r.id)}
+      >
+        {isPending && pendingId === r.id
+          ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          : <><Unlock className="h-3.5 w-3.5 mr-1" />Release seat</>}
+      </Button>
+    )
   }
 
   function handleResend(id: string) {
@@ -119,6 +183,7 @@ export function InvitationsTable({
                     : <><X className="h-3.5 w-3.5 mr-1" />Revoke</>}
                 </Button>
               )}
+              {releaseSeatButton(r, "outline")}
             </div>
           </div>
         ))}
@@ -181,6 +246,7 @@ export function InvitationsTable({
                           : <><X className="h-3.5 w-3.5 mr-1" />Revoke</>}
                       </Button>
                     )}
+                    {releaseSeatButton(r, "ghost")}
                   </div>
                 </td>
               </tr>

@@ -226,7 +226,9 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
         <CardContent className="space-y-6">
           {planState === "unread" ? (
             <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              {planError ?? "Your plan could not be read just now."} Nothing was changed. Reload the page to try again.
+              <p>{planError ?? "Your plan could not be read just now."} Nothing was changed. Reload the page to try again.</p>
+              {/* Says what the card withholds — never "you have no plan" (wave 159 QZ, lane FP2 — rendered-empty-states census). */}
+              <p className="mt-1">No details are shown until it can be read.</p>
             </div>
           ) : planState === "none" ? (
             <div className="space-y-3 rounded-lg bg-muted p-4">

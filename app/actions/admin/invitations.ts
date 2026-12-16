@@ -207,13 +207,13 @@ export async function resendInvitationAction(
 
 export async function revokeInvitationAction(
   invitationId: string,
-): Promise<{ ok: boolean; error?: string; seatReleased?: boolean; note?: string }> {
+): Promise<{ ok: boolean; error?: string; revoked?: boolean; seatReleased?: boolean; note?: string }> {
   const auth = await requireBrokerageAdmin()
   if (!auth.ok) return auth
   const inReach = await requireInvitationInReach(createServiceClient(), auth, invitationId)
   if (!inReach.ok) return inReach
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  const lr = await ledgerSessionAction<{ ok: boolean; error?: string; seatReleased?: boolean; note?: string }>({ brokerageId: auth.brokerageId, action: "tenant.invitation.revoke", actor: { type: "user", userId: auth.userId }, subject: { type: "user_invitation", id: invitationId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
+  const lr = await ledgerSessionAction<{ ok: boolean; error?: string; revoked?: boolean; seatReleased?: boolean; note?: string }>({ brokerageId: auth.brokerageId, action: "tenant.invitation.revoke", actor: { type: "user", userId: auth.userId }, subject: { type: "user_invitation", id: invitationId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
   const svc = createServiceClient()
   // WAVE 155 (lane 155S3 — CLAUDE.md §3): COUNT what the update changed. An update that matches nothing resolves exactly like one
   // that worked, so a wrong id, another tenant's invitation or an already-accepted one reported "Invitation revoked." Zero rows
@@ -245,10 +245,10 @@ export async function revokeInvitationAction(
   // release an earlier attempt could not finish.
   const { releaseInvitationSeat, invitationSeatReleaseNote } = await import("@/lib/kernel/users")
   const seat = await releaseInvitationSeat(svc, { brokerageId: auth.brokerageId, invitationId, actorUserId: auth.userId })
-  if (!seat.ok) return { ok: false, error: `The invitation is revoked, but ${seat.error}` }
+  if (!seat.ok) return { ok: false, revoked: true, seatReleased: false, error: `The invitation is revoked, but ${seat.error}` } // QZ FP2 (review C P2-2): the revoke LANDED, only the seat release did not — the table marks the row revoked and offers Release seat
   revalidatePath("/dashboard/admin/users/invitations")
   revalidatePath("/settings/users")
-  return { ok: true, seatReleased: seat.why === "released", note: invitationSeatReleaseNote(seat) ?? undefined }
+  return { ok: true, revoked: true, seatReleased: seat.why === "released", note: invitationSeatReleaseNote(seat) ?? undefined }
   })
   return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This change was not recorded — nothing was saved" }
 }

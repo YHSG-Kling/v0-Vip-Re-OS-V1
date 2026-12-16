@@ -216,7 +216,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         email: ((agentResult.data as any).users as any)?.email ?? null,
       }
     : null
-  const messages = messagesResult.data ?? []
+  // A refused messages read is SAID, never folded into "Nothing new yet in messages" (wave 159 QZ, lane FP2 — review C).
+  const messagesUnavailable = !!messagesResult.error
+  const messages = messagesUnavailable ? [] : (messagesResult.data ?? [])
   const completedLessonKeys = educationResult.data?.map((p: any) => p.module_id) ?? []
   const recentUpdates = (recentUpdatesResult as any).data ?? []
   const hasCompletedLessons = completedLessonKeys.length > 0
@@ -257,7 +259,13 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   const hasMarketPosition = !!marketPosition?.report
   const hasMessages = messages.length > 0
   const showVendorAssignments = !!vendorError || vendorAssignments.length > 0
-  const quietSections = [!hasFeedback && "showing feedback", !hasOffers && "offers", !hasMessages && "messages"].filter(Boolean) as string[]
+  // …and a section whose read was REFUSED is not "nothing new": it leaves the quiet line and is named in its own sentence
+  // (review C, lane FP2 — getSellerDashboardData's feedbackUnavailable / offerSummary.unavailable, and the messages read above).
+  const feedbackUnavailable = !!dashboard.feedbackUnavailable
+  const offersUnavailable = !!offerSummary?.unavailable
+  const quietSections = [!hasFeedback && !feedbackUnavailable && "showing feedback", !hasOffers && !offersUnavailable && "offers", !hasMessages && !messagesUnavailable && "messages"].filter(Boolean) as string[]
+  const unreadSections = [feedbackUnavailable && "showing feedback", offersUnavailable && "offers", messagesUnavailable && "messages"].filter(Boolean) as string[]
+  const sayList = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`)
 
   return (
     <div className="space-y-6">
@@ -500,7 +508,12 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
       )}
       {context.listing && quietSections.length > 0 && (
         <p className="text-sm text-muted-foreground" data-quiet-sections="">
-          Nothing new yet in {quietSections.length === 1 ? quietSections[0] : `${quietSections.slice(0, -1).join(", ")} or ${quietSections[quietSections.length - 1]}`} — each appears here as soon as it arrives.
+          Nothing new yet in {sayList(quietSections)} — each appears here as soon as it arrives.
+        </p>
+      )}
+      {unreadSections.length > 0 && (
+        <p role="status" className="text-sm text-amber-700" data-unread-sections="">
+          We couldn&apos;t load your {sayList(unreadSections)} just now. Nothing was changed — reload the page to try again.
         </p>
       )}
 

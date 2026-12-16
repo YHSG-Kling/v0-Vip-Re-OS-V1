@@ -11,7 +11,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 export * from "./seller-context-presentation"
 // `export *` re-exports for callers but creates no local bindings, so the resolvers
 // below still need these by name.
-import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
+import { computeDaysOnMarketForListing } from "@/lib/listings/compute-dom"
 import type {
   SellerContext, ListingData, ListingMetrics, OfferData, ShowingFeedback,
 } from "./seller-context-presentation"
@@ -32,13 +32,13 @@ export async function readSellerListing(
 ): Promise<{ listing: ListingData | null; error: string | null }> {
   const { data: listings, error } = await supabase
     .from("listings")
-    .select("id, seller_contact_id, address, city, state, list_price, status, listing_status:status, listing_date, go_live_date, bedrooms, bathrooms, square_feet:sqft, description:public_remarks, primary_photo_url")
+    .select("id, seller_contact_id, address, city, state, list_price, status, listing_status:status, listing_date, go_live_date, mls_live_date_actual, go_live_confirmed_at, go_live_confirmed_source, mls_live_date_basis, mls_live_timezone, bedrooms, bathrooms, square_feet:sqft, description:public_remarks, primary_photo_url")
     .eq("seller_contact_id", contactId)
     .order("listing_date", { ascending: false })
     .limit(1)
   if (error) return { listing: null, error: error.message }
   const rawListing = listings?.[0] ?? null
-  return { listing: rawListing ? { ...rawListing, dom: computeDaysOnMarket(rawListing.go_live_date) } : null, error: null }
+  return { listing: rawListing ? { ...rawListing, dom: computeDaysOnMarketForListing(rawListing).days } : null, error: null }
 }
 
 /**
@@ -149,27 +149,28 @@ export async function getShowingStats(
 }
 
 /**
- * Gets recent showing feedback for a listing.
+ * Gets recent showing feedback for a listing, and whether either read was REFUSED (`error`) — never an empty list for a refusal.
  * Uses scheduled_at column and Supabase showing_feedback columns.
  */
-export async function getRecentFeedback(
+export async function readRecentFeedback(
   supabase: SupabaseClient,
   listingId: string,
   limit: number = 3
-): Promise<ShowingFeedback[]> {
+): Promise<{ feedback: ShowingFeedback[]; error: string | null }> {
   // First get showings for this listing - use scheduled_at column
-  const { data: showings } = await supabase
+  const { data: showings, error: showingsError } = await supabase
     .from("showings")
     .select("id, scheduled_at, contact:contacts(first_name)")
     .eq("listing_id", listingId)
     .order("scheduled_at", { ascending: false })
 
-  if (!showings || showings.length === 0) return []
+  if (showingsError) return { feedback: [], error: showingsError.message }
+  if (!showings || showings.length === 0) return { feedback: [], error: null }
 
   const showingIds = showings.map((s) => s.id)
 
   // Get feedback for these showings - use Supabase columns
-  const { data: feedback } = await supabase
+  const { data: feedback, error: feedbackError } = await supabase
     .from("showing_feedback")
     .select(`id, showing_id, created_at,
              presentation_rating, cleanliness_rating,
@@ -181,21 +182,31 @@ export async function getRecentFeedback(
     .order("created_at", { ascending: false })
     .limit(limit)
 
-  if (!feedback) return []
+  if (feedbackError) return { feedback: [], error: feedbackError.message }
+  if (!feedback) return { feedback: [], error: null }
 
   // Attach showing info to each feedback
-  return feedback.map((f) => {
-    const showing = showings.find((s) => s.id === f.showing_id)
-    return {
-      ...f,
-      showing: showing
-        ? {
-            scheduled_at: showing.scheduled_at,
-            contact: showing.contact as any,
-          }
-        : undefined,
-    }
-  })
+  return {
+    error: null,
+    feedback: feedback.map((f) => {
+      const showing = showings.find((s) => s.id === f.showing_id)
+      return {
+        ...f,
+        showing: showing
+          ? {
+              scheduled_at: showing.scheduled_at,
+              contact: showing.contact as any,
+            }
+          : undefined,
+      }
+    }),
+  }
+}
+
+/** The plain list (callers that show feedback only when there is some). A refused read is an empty list HERE — a surface that
+ *  would say "no feedback yet" must ask readRecentFeedback, which keeps the refusal apart (wave 159 QZ, lane FP2 — review C). */
+export async function getRecentFeedback(supabase: SupabaseClient, listingId: string, limit: number = 3): Promise<ShowingFeedback[]> {
+  return (await readRecentFeedback(supabase, listingId, limit)).feedback
 }
 
 /**
@@ -209,13 +220,16 @@ export async function getOfferSummary(
   highest: number | null
   accepted: OfferData | null
   pending: number
+  /** The offers read was REFUSED (wave 159 QZ, lane FP2 — review C): the zeros are not a count, and no surface may say "no offers". */
+  unavailable?: boolean
 }> {
-  const { data: offers } = await supabase
+  const { data: offers, error } = await supabase
     .from("offers")
     .select("id, listing_id, contact_id, offer_amount:offer_price, status, offer_date:submitted_at, expiration_date:response_deadline, buyer:contacts(id, first_name, last_name)")
     .eq("listing_id", listingId)
     .order("offer_price", { ascending: false })
 
+  if (error) return { total: 0, highest: null, accepted: null, pending: 0, unavailable: true }
   if (!offers || offers.length === 0) {
     return { total: 0, highest: null, accepted: null, pending: 0 }
   }

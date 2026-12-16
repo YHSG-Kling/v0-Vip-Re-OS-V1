@@ -30,7 +30,7 @@ import { getAgentPointsAndTier } from "@/app/actions/gamification"
 import { getAcademyViewer, getFeaturedModule, getMyLearningProgress } from "@/app/actions/academy-learning"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
-import { AcademyCommandStrip } from "@/app/academy/components/os/academy-command-strip"
+import { AcademyCommandStrip, academyCategoryState } from "@/app/academy/components/os/academy-command-strip"
 import { LearningPathPanel, FOCUS_AREAS } from "@/app/academy/components/os/learning-path-panel"
 import { ReadinessRadar } from "@/app/academy/components/os/readiness-radar"
 import { TrainingProgressPanel } from "@/app/academy/components/os/training-progress-panel"
@@ -38,6 +38,7 @@ import { AiTutorPanel } from "@/app/academy/components/os/ai-tutor-panel"
 import { EmbeddedLeaderboardWidget } from "@/app/academy/components/os/embedded-leaderboard-widget"
 import { CategoryCard } from "@/app/academy/components/os/academy-command-strip"
 import { designGalleryHref } from "@/lib/design-studio/gallery-link"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 
 
 
@@ -69,7 +70,8 @@ function deriveFocusAreas(performanceData: any | null): string[] {
 
 export default function AcademyPage() {
   const [searchQuery, setSearchQuery] = useState("")
-  const [academyContent, setAcademyContent] = useState<any[]>([])
+  // null = the library could not be READ (getAcademyContent's refusal — wave 159 round QZ, lane FP2, review C P2-1); [] = read, empty.
+  const [academyContent, setAcademyContent] = useState<any[] | null>([])
   const [templates, setTemplates] = useState<any[]>([])
   const [contributors, setContributors] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -100,7 +102,12 @@ export default function AcademyPage() {
   // did nothing when clicked. A click now narrows "Popular Resources" to that type; clicking the
   // active card (or "Show all") clears it. Vocabulary is the academy content `type` column.
   const [resourceType, setResourceType] = useState<"sop" | "loom_link" | "case_study" | null>(null)
-  const visibleResources = resourceType ? academyContent.filter((c) => c.type === resourceType) : academyContent
+  const library = academyContent ?? []
+  const visibleResources = resourceType ? library.filter((c) => c.type === resourceType) : library
+  // The open tab — controlled so the Scripts & Templates card can open the Template Marketplace, where scripts and templates
+  // live (no Academy writer produces that category — see academyCategoryState in academy-command-strip.tsx).
+  const [tab, setTab] = useState("learning")
+  const scriptsState = academyCategoryState("case_study", academyContent)
 
   // ── Template feedback (marketplace reviews) ──────────────────────────────
   // The Community tab's "Recent Feedback" card used to be a hardcoded empty
@@ -264,7 +271,8 @@ export default function AcademyPage() {
       <AcademyCommandStrip
         agentName={agentName}
         completedCount={completedContent.length}
-        totalContent={academyContent.length}
+        totalContent={library.length}
+        contentUnavailable={academyContent === null}
         currentPoints={currentPoints}
         currentTier={currentTier}
         onGenerateLearningPath={handleGenerateLearningPath}
@@ -284,7 +292,7 @@ export default function AcademyPage() {
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* Main Content */}
         <div className="lg:col-span-3">
-          <Tabs defaultValue="learning" className="space-y-4">
+          <Tabs value={tab} onValueChange={setTab} className="space-y-4">
             {/* Wraps onto a second row below sm rather than cutting "My Path" and "AI Tutor" off a phone screen. */}
             <TabsList className="h-auto w-full flex-wrap justify-start gap-1 sm:w-fit">
               <TabsTrigger value="learning">Learning Center</TabsTrigger>
@@ -345,7 +353,8 @@ export default function AcademyPage() {
             <CategoryCard
               icon={FileText}
               title="SOPs & Guides"
-              count={academyContent.filter((c) => c.type === "sop").length}
+              count={library.filter((c) => c.type === "sop").length}
+              state={academyCategoryState("sop", academyContent)}
               description="Step-by-step procedures"
               active={resourceType === "sop"}
               onSelect={() => setResourceType((t) => (t === "sop" ? null : "sop"))}
@@ -353,7 +362,8 @@ export default function AcademyPage() {
             <CategoryCard
               icon={Play}
               title="Video Training"
-              count={academyContent.filter((c) => c.type === "loom_link").length}
+              count={library.filter((c) => c.type === "loom_link").length}
+              state={academyCategoryState("loom_link", academyContent)}
               description="Watch and learn"
               active={resourceType === "loom_link"}
               onSelect={() => setResourceType((t) => (t === "loom_link" ? null : "loom_link"))}
@@ -361,10 +371,11 @@ export default function AcademyPage() {
             <CategoryCard
               icon={BookOpen}
               title="Scripts & Templates"
-              count={academyContent.filter((c) => c.type === "case_study").length}
+              count={library.filter((c) => c.type === "case_study").length}
+              state={scriptsState}
               description="Ready-to-use content"
               active={resourceType === "case_study"}
-              onSelect={() => setResourceType((t) => (t === "case_study" ? null : "case_study"))}
+              onSelect={() => (scriptsState === "elsewhere" ? setTab("marketplace") : setResourceType((t) => (t === "case_study" ? null : "case_study")))}
             />
           </div>
 
@@ -403,6 +414,13 @@ export default function AcademyPage() {
             </div>
             {loading ? (
               <p className="text-muted-foreground">Loading...</p>
+            ) : academyContent === null ? (
+              <SurfaceState
+                kind="error"
+                title="We couldn't load the Academy's courses just now."
+                detail="Nothing was changed. This is not an empty library — the courses could not be read."
+                next={{ label: "Try again", href: "/academy" }}
+              />
             ) : visibleResources.length === 0 ? (
               resourceType ? (
                 <p className="text-muted-foreground">This course is being prepared — it appears here once a manager publishes it.</p>
@@ -575,7 +593,7 @@ export default function AcademyPage() {
               <TrainingProgressPanel
                 completedContent={completedContent}
                 inProgressContent={inProgressContent}
-                totalAvailable={academyContent.length}
+                totalAvailable={library.length}
                 development={development}
               />
             </div>

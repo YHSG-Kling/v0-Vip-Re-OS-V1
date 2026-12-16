@@ -178,6 +178,8 @@ export default async function AdminUsersPage() {
   const setupCheckRefused = !!(agentRes as { error: unknown }).error || !!(tcRes as { error: unknown }).error
   const agentUserIds = new Set(((agentRes.data ?? []) as Array<{ user_id: string }>).map((r) => r.user_id))
   const tcUserIds    = new Set(((tcRes.data ?? []) as Array<{ user_id: string }>).map((r) => r.user_id))
+  // A refused office or team read is said (wave 159 QZ, lane FP2 — review C P2-7): it used to draw every placed person as unplaced.
+  const placementRefused = !!(locationsRes as { error: unknown }).error || !!(teamsRes as { error: unknown }).error
   const officeName = new Map(((locationsRes.data ?? []) as Array<{ id: string; name: string | null }>).map((l) => [l.id, l.name?.trim() || "Unnamed office"]))
   const teamName = new Map(((teamsRes.data ?? []) as Array<{ id: string; name: string | null }>).map((t) => [t.id, t.name?.trim() || "Unnamed team"]))
   const vendorCategory = new Map<string, string | null>()
@@ -256,6 +258,7 @@ export default async function AdminUsersPage() {
   }
 
   function placeOf(u: { location_id: string | null; team_id: string | null }): string | null {
+    if (placementRefused && (u.location_id || u.team_id)) return "Placement could not be loaded"
     const parts = [u.location_id ? officeName.get(u.location_id) : null, u.team_id ? teamName.get(u.team_id) : null].filter(Boolean)
     return parts.length ? parts.join(" · ") : null
   }
@@ -316,6 +319,14 @@ export default async function AdminUsersPage() {
       </div>
 
       {/* Setup gaps — one sentence per kind of gap, each with the action that closes it */}
+      {placementRefused && (
+        <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4" role="status">
+          <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" aria-hidden />
+          <p className="text-sm text-amber-800">
+            Office and team names could not be loaded, so no one is shown as placed or unplaced. Nothing was changed — reload to try again.
+          </p>
+        </div>
+      )}
       {setupCheckRefused && (
         <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4" role="status">
           <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" aria-hidden />

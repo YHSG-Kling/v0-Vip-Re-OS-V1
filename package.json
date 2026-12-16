@@ -1336,6 +1336,7 @@
     "test:wave159-fb": "tsx scripts/wave159-fb-guard.ts",
     "test:wave159-ff": "tsx scripts/wave159-ff-guard.ts",
     "test:wave159-fi": "tsx scripts/wave159-fi-guard.ts",
+    "test:wave159-fp2": "tsx scripts/wave159-fp2-guard.ts",
     "test:preview-harness": "tsx scripts/preview-harness-guard.ts",
     "test:wave159-zd3": "tsx scripts/wave159-zd3-guard.ts",
     "test:wave159-qe": "tsx scripts/wave159-qe-guard.ts",
