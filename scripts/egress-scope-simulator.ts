@@ -11,6 +11,7 @@
  * Run: npx tsx scripts/egress-scope-simulator.ts   (npm run test:egress-scope)
  */
 import { resolveEgressScope, scopeFilter, describeScope } from "../lib/kernel/egress-scope"
+import { scopeWords } from "../app/config/navigation-config"
 
 let passed = 0, failed = 0
 const failures: string[] = []
@@ -64,7 +65,12 @@ function main() {
   check("brokerage filter is tenant-only (sees all)", (() => { const f = scopeFilter(broker); return f.brokerage_id === B && !f.location_id && !f.team_id && !f.agent_user_id })())
 
   console.log("\n[scope labels]")
-  check("labels read for a human header", describeScope(broker) === "Brokerage — all locations" && describeScope(locAdmin) === "This location" && describeScope(teamLead) === "My team" && describeScope(agent) === "My work")
+  // ONE SCOPE VOCABULARY (CLAUDE.md §6): the panel label is the header chip's words for the same scope — derived, never restated.
+  check("labels read for a human header, in the header chip's own words (scopeWords) for every kind",
+    describeScope(broker) === scopeWords("tenant").label && describeScope(locAdmin) === scopeWords("offices", 1).label && describeScope(teamLead) === scopeWords("teams", 1).label && describeScope(agent) === scopeWords("own").label,
+    [describeScope(broker), describeScope(locAdmin), describeScope(teamLead), describeScope(agent)])
+  check("…and the four kinds read four DIFFERENT labels (a team is never labelled as an office, an office never as the brokerage)",
+    new Set([describeScope(broker), describeScope(locAdmin), describeScope(teamLead), describeScope(agent)]).size === 4)
 
   // The multi-location invariant: two location admins NEVER see each other's location.
   const east = resolveEgressScope({ userType: "admin", userId: "ue", brokerageId: B, locationId: "loc-east" })

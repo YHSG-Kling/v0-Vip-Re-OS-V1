@@ -1619,6 +1619,25 @@ export function breadcrumbsFor(pathname: string, items: readonly NavItem[], role
   return crumbs.filter((c) => c.label)
 }
 
+/** PURE — THE ONE SCOPE VOCABULARY (CLAUDE.md §6; round QZ, lane QU0 CROSS-LANE 3). How much of the business a person is
+ *  looking at, in words and counts only (never an office or team name). The header chip below and the Command Center's
+ *  "Showing:" line (lib/kernel/egress-scope.ts describeScope) both speak these words: one screen once said "Your team" in the
+ *  top bar and "My team" in the panel, and "One office" beside "This location". */
+export function scopeWords(kind: 'tenant' | 'offices' | 'teams' | 'own', count?: number | null): { label: string; detail: string } {
+  switch (kind) {
+    case 'tenant': return { label: 'Whole brokerage', detail: 'You see every office in this brokerage.' }
+    case 'offices': {
+      const n = count ?? 0
+      return { label: n === 1 ? 'One office' : `${n} offices`, detail: `You see the office${n === 1 ? '' : 's'} your recorded access covers.` }
+    }
+    case 'teams': {
+      const n = count ?? 1
+      return n > 1 ? { label: `Your ${n} teams`, detail: 'You see your teams’ work.' } : { label: 'Your team', detail: 'You see your team’s work.' }
+    }
+    case 'own': return { label: 'Your own work', detail: 'No office access is recorded for you, so you see your own work.' }
+  }
+}
+
 /** PURE — the scope chip the header shows: how much of the business this person is looking at, in words, counts only
  *  (never an office or team name). From the RECORDED scope the server resolved (nav_scope); for a seat with no roster
  *  scope it is the plain fact of the seat. Null when there is nothing honest to say. Unknown never reads as "everything". */
@@ -1627,13 +1646,8 @@ export function navScopeChip(scope: NavScope | null | undefined, roles: readonly
   if (held.has('superadmin')) return { label: 'Platform', detail: 'Platform staff view: totals across tenants, never a customer’s private records.', state: 'known' }
   if (scope) {
     switch (scope.kind) {
-      case 'tenant': return { label: 'Whole brokerage', detail: 'You see every office in this brokerage.', state: 'known' }
-      case 'offices': {
-        const n = scope.officeCount ?? 0
-        return { label: n === 1 ? 'One office' : `${n} offices`, detail: `You see the office${n === 1 ? '' : 's'} your recorded access covers.`, state: 'known' }
-      }
-      case 'teams': return { label: 'Your team', detail: 'You see your team’s work.', state: 'known' }
-      case 'own': return { label: 'Your own work', detail: 'No office access is recorded for you, so you see your own work.', state: 'known' }
+      case 'tenant': case 'teams': case 'own': return { ...scopeWords(scope.kind), state: 'known' }
+      case 'offices': return { ...scopeWords('offices', scope.officeCount ?? 0), state: 'known' }
       default: return { label: 'Access not confirmed', detail: 'Your access could not be confirmed yet, so office-wide items stay hidden.', state: 'unknown' }
     }
   }

@@ -46,7 +46,7 @@ import { readFileSync, readdirSync, existsSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { stripComments, stringLiterals } from "./strip-comments"
 import { memSupabase } from "./in-memory-supabase"
-import { NAVIGATION_BY_ROLE, getNavigationForRole } from "../app/config/navigation-config"
+import { NAVIGATION_BY_ROLE, getNavigationForRole, scopeWords } from "../app/config/navigation-config"
 import {
   resolveEgressScope, resolveEgressScopeForViewer, scopeFilter, describeScope,
 } from "../lib/kernel/egress-scope"
@@ -155,12 +155,12 @@ async function main() {
     check("CONTROL: the user_type ladder alone would have shown this broker ALL locations (the defect lane 150C named)", ladder.kind === "brokerage" && ladder.seesAllLocations)
     check("a multi-location BROKER without a leadership grant or an office is NOT brokerage-wide (own work, with the reason)", broker.multiLocation && broker.scope.kind === "agent" && !broker.scope.seesAllLocations && (broker.scope.basis ?? []).some((b) => /without a leadership grant/.test(b)), JSON.stringify(broker.scope))
     const lead = await resolveEgressScopeForViewer(db, { userType: "broker", userId: "u-lead-grant", brokerageId: T })
-    check("a tenant LEADERSHIP grant → the whole brokerage, all locations", lead.scope.kind === "brokerage" && lead.scope.seesAllLocations && describeScope(lead.scope) === "Brokerage — all locations")
+    check("a tenant LEADERSHIP grant → the whole brokerage, all locations", lead.scope.kind === "brokerage" && lead.scope.seesAllLocations && describeScope(lead.scope) === scopeWords("tenant").label)
     const head1 = await resolveEgressScopeForViewer(db, { userType: "admin", userId: "u-head1", brokerageId: T })
     check("a managing broker of office 1 → kind 'location', that office only", head1.scope.kind === "location" && head1.scope.locationId === L1 && JSON.stringify(head1.scope.locationIds) === JSON.stringify([L1]) && !head1.scope.seesAllLocations)
     const head2 = await resolveEgressScopeForViewer(db, { userType: "agent", userId: "u-head2", brokerageId: T })
     const f2 = scopeFilter(head2.scope)
-    check("an office head of TWO offices → both (scopeFilter.location_ids, header 'My offices (2)')", head2.scope.kind === "location" && (f2.location_ids ?? []).length === 2 && describeScope(head2.scope) === "My offices (2)", JSON.stringify(f2))
+    check("an office head of TWO offices → both (scopeFilter.location_ids, header '2 offices' — the chip's own words)", head2.scope.kind === "location" && (f2.location_ids ?? []).length === 2 && describeScope(head2.scope) === scopeWords("offices", 2).label && /\b2\b/.test(describeScope(head2.scope)), JSON.stringify(f2))
     const tl = await resolveEgressScopeForViewer(db, { userType: "team_lead", userId: "u-lead", brokerageId: T })
     check("a team lead on a multi-location tenant → their team (the teams.team_lead_id fact)", tl.scope.kind === "team" && tl.scope.teamId === "t1")
     const single = await resolveEgressScopeForViewer(db, { userType: "broker", userId: "u-single", brokerageId: S })

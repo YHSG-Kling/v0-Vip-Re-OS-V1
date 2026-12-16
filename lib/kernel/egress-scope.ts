@@ -10,6 +10,8 @@
 // (egressScopeFromHierarchy, pure; resolveEgressScopeForViewer, the one session-side reader) — the user_type
 // ladder below stays the single-office answer.
 
+import { scopeWords } from "@/app/config/navigation-config"  // THE ONE SCOPE VOCABULARY (pure; types-only imports)
+
 export type EgressScopeKind = "brokerage" | "location" | "team" | "agent"
 
 export interface EgressUser {
@@ -169,12 +171,13 @@ export function scopeFilter(scope: EgressScope): ScopeFilter {
   return f
 }
 
-/** A short human label for the scope (for the Command Center header). Pure. */
+/** A short human label for the scope (for the Command Center header). Pure. It speaks THE ONE SCOPE VOCABULARY — the header
+ *  chip's words (app/config/navigation-config.ts scopeWords) — so the top bar and the panel never name one scope two ways. */
 export function describeScope(scope: EgressScope): string {
   switch (scope.kind) {
-    case "brokerage": return scope.seesAllLocations ? "Brokerage — all locations" : "Brokerage"
-    case "location":  return (scope.locationIds?.length ?? 0) > 1 ? `My offices (${scope.locationIds?.length})` : "This location"
-    case "team":      return (scope.teamIds?.length ?? 0) > 1 ? `My teams (${scope.teamIds?.length})` : "My team"
-    case "agent":     return "My work"
+    case "brokerage": return scopeWords("tenant").label
+    case "location":  return scopeWords("offices", Math.max(1, scope.locationIds?.length ?? 0)).label
+    case "team":      return scopeWords("teams", Math.max(1, scope.teamIds?.length ?? 0)).label
+    case "agent":     return scopeWords("own").label
   }
 }

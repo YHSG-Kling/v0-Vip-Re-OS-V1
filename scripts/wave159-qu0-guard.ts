@@ -218,8 +218,12 @@ async function main() {
     check("QZ01 POSITIVE a team lead pinned to an office (users.location_id) who leads a team is scoped to that TEAM — not the office", lead.kind === "teams" && lead.locationIds.length === 0 && lead.teamIds.length === 1 && lead.teamIds[0] === TEAM, lead)
     check("QZ01 NEGATIVE a team lead pinned to an office who leads no team is NOT widened to the office (fail closed: own work)", leadNoTeam.kind === "own" && leadNoTeam.locationIds.length === 0, leadNoTeam)
     check("QZ01 NEGATIVE POSITIVE CONTROL: an office admin (broker) pinned to the same office still gets exactly that office", officeAdmin.kind === "offices" && officeAdmin.locationIds.length === 1 && officeAdmin.locationIds[0] === OFFICE, officeAdmin)
-    check("QZ01 POSITIVE the chip for a team scope reads \"My team\" (describeScope), and an office scope still reads \"This location\"",
-      ES.describeScope({ kind: "team", teamId: TEAM, teamIds: [TEAM] }) === "My team" && ES.describeScope({ kind: "location", locationId: OFFICE, locationIds: [OFFICE] }) === "This location")
+    // ONE SCOPE VOCABULARY (CROSS-LANE 3, closed at integration): the panel speaks the header chip's words.
+    const NC = await load("app/config/navigation-config.ts")
+    const teamWords = ES.describeScope({ kind: "team", teamId: TEAM, teamIds: [TEAM] }), officeWords = ES.describeScope({ kind: "location", locationId: OFFICE, locationIds: [OFFICE] })
+    check("QZ01 POSITIVE the label for a team scope is the header chip's team words, and an office scope reads the chip's office words — never the same label",
+      teamWords === NC.navScopeChip({ kind: "teams", narrowed: true }, ["team_lead"])?.label && officeWords === NC.navScopeChip({ kind: "offices", narrowed: true, officeCount: 1 }, ["broker"])?.label && teamWords !== officeWords,
+      { teamWords, officeWords })
     check("QZ01 POSITIVE the office pin is the roster minus team_lead BY NAMED SUBTRACTION (spread of TENANT_ADMIN_USER_TYPES), never a restated list",
       /const OFFICE_PIN_USER_TYPES: ReadonlySet<string> = new Set\(\[\.\.\.TENANT_ADMIN_USER_TYPES\]\.filter\(\(t\) => t !== "team_lead"\)\)/.test(code("lib/kernel/resolve-user-office.ts")) && /multi && OFFICE_PIN_USER_TYPES\.has\(/.test(code("lib/kernel/resolve-user-office.ts")))
   } else for (const n of ["team", "no team", "office control", "chip", "subtraction"]) check(`QZ01 POSITIVE team-lead scope — ${n}`, false, absent("resolveHierarchyScope"))
