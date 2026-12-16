@@ -195,6 +195,8 @@ and where its evidence is kept.
 | 51 | m1535 | `20261216042840` `m1535_a_compliance_written_newsletter_is_sent_only_once_a_named_seat_takes_it_over` | `c7a3cf545df4e4d040db808f5f65b4d17b18828343fad00cd8cea94abd23b499` | `3ec37ad8dc6d0e10354cab0415b1938aa24173dfb02a265285ee8dd6ba5c9d84` | 02-applies.md §52 |
 | 52 | m1414 | `20261216043543` `m1414_signed_in_and_anonymous_seats_can_no_longer_truncate_a_table` | `1667e3189da86073e6db9e59111ce057482cc17fe3962916573486ae0a0ac203` | `8adc82c3a0c0010ef5d7548ab7ce64c31f6833989284a1d1fc4badbdfa109428` | 02-applies.md §54 |
 | 53 | m1565 | `20261216064022` `m1565_a_signed_in_read_of_users_asks_one_definer_helper_and_never_loops` | `daab08b768c4d130772b9ab26b7509d7aed32db01a457ea701d7881b03f2a372` | `400fd2d28353d305c3caa24c4737fdff5fefada641c45355dc18642cabd869e1` | 06-m1565-applied.md (review 05: APPLY AS IS) |
+| 54 | m1472 | `20261216144833` `m1472_a_browser_role_reads_a_listings_private_terms_only_through_the_door` | `1f7603d1a324a1cf5e9f4ef1a5ca9a4471d03a8ad8fb6eeb9bda0ddc04959dd5` | `01761d3b8f3e04321a9ccdf61ad78c69d4672e75c87e752b66e102102879bad7` | 08-m1472-m1369-applied.md (census: §H PART B READY, QR §A 0 session readers) |
+| 55 | m1369 (Part 1) | `20261216145025` `m1369_a_stored_secret_is_not_readable_by_a_signed_in_browser` | `cb0c83cd77e934cab6b2e1b8ac18ab9c58234cbfc58fb0a2d132f049bb576be5` | `ddd56d5a567f29006113e64077742f166d69659a4820de9774d2bfb32aba0031` | 08-m1472-m1369-applied.md (Part 2, `config`, HELD — not sent) |
 
 **Also applied, not a packet file:** owner-sheet Step 3 with the R6 correction (R-3) — ledger `20261216033334`
 `step3_r6_five_deal_tables_take_a_row_only_onto_a_deal_the_writer_is_on`: the WAVE156 §3 block (whitespace-collapsed sha256
@@ -204,14 +206,15 @@ literal sha256 `4edb30b56e3dd78f117e735ab45bac5012efc6ea7ac4cbae5d160d9711786887
 
 **Held, not applied (and why):**
 - m1353 — legal-dependent: the exact document approval by counsel is missing, and no counsel sign-off is fabricated.
-- m1369 — the session-client readers of the stored secrets have not all moved to their doors; applying it would break them.
-- m1472 (m1388 Part B) — runs only after every reader migration; m1388 Part A was applied and stamped "Part A only".
+- m1369 and m1472 were held for their code precondition only (the session-client readers had not all moved to their doors).
+  Once `test:wave159-b` §H read PART B READY and `test:wave159-qr` §A/§B traced 0 signed-in readers on the integration head,
+  both were applied (rows 54 and 55 above; ledger 1065 rows, head `20261216145025`). m1369 Part 2 (`config`) stays HELD.
 - m1500 — the owner's call (the support-view audit rows), not made.
 - m1510 — `team_members` holds 0 rows, so there is nothing for it to end; it stays staged.
 
 **After the batch:** ledger 1062 rows, head `20261216043543` (m1414, applied last). The N28 two-tenant probe moved from
 PASS 442 of 1237 gating checks BEFORE to PASS 666 of 1302 AFTER, ALLOWED-where-it-should-be-refused 283 → 56, and stays
-**BLOCKED**: of the 56, 9 are storage policies that need `supabase_storage_admin`, 36 wait on m1369, 8 on m1472, 1 is m1470
+**BLOCKED**: of the 56, 9 are storage policies that need `supabase_storage_admin`, 36 waited on m1369 and 8 on m1472 (both since applied, rows 54–55; the N28 re-run reads them), 1 is m1470
 (the authenticated role still holds SELECT on `on_camera_releases`) and 2 are m1535's null-tenant arm. INCONCLUSIVE 570 (a
 missing target row or a refusal that came before the policy is not a pass). REFUSED-where-allowed 10, unchanged.
 
