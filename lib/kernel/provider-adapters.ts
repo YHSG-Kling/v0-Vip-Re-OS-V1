@@ -464,7 +464,9 @@ export function resolveAdapterKey(name: string, opts: { prefix?: boolean } = {},
 // ─── derivation ────────────────────────────────────────────────────────────────
 
 function priceFor(names: Set<string>, facts: AdapterFacts): { unitUsd: number; unit: string; priceSource: string; priceState: PriceState | "tenant_account" } {
-  const routed = Object.values(CONTACT_PROVIDER_ROUTES).flat().filter((e) => names.has(norm(e.provider)))
+  // Wave 159 (lane QD): a route row with an UNPUBLISHED price (unitCostUsd null — Datafiniti) makes no price claim, so it never sets
+  // the adapter's price; the adapter's own declared price key below stays its source.
+  const routed = Object.values(CONTACT_PROVIDER_ROUTES).flat().filter((e) => names.has(norm(e.provider)) && e.unitCostUsd !== null)
   if (routed.length) {
     // Wave 140 (140I): the route table carries the NUMBER (one spelling, the booked SKU); when the
     // facts also name a VENDOR_PRICING row, that row's typed STATE rides along (the map providers are
@@ -472,7 +474,7 @@ function priceFor(names: Set<string>, facts: AdapterFacts): { unitUsd: number; u
     const declared = facts.priceKey ? VENDOR_PRICING[facts.priceKey] : undefined
     // Wave 143 (143D): a FREE capability row (Versium's audience estimate, unit 0) is not the adapter's price — the
     // cheapest PAID route sets it; an adapter whose every routed capability is free keeps 0 (and is not "paid").
-    const paidUnits = routed.map((e) => e.unitCostUsd).filter((u) => u > 0)
+    const paidUnits = routed.map((e) => e.unitCostUsd).filter((u): u is number => typeof u === "number" && u > 0)
     // Wave 148 (148H): a routed provider reached on the TENANT's own account (Zoom virtual_event_hosting, YouTube live_broadcast —
     // documented-free rows) keeps the tenant-account state: the route row's 0 is "the platform books nothing", not a fixed price.
     if (!paidUnits.length && facts.ledger === "tenant_account") return { unitUsd: 0, unit: "n/a", priceSource: "tenant account (no platform price) — CONTACT_PROVIDER_ROUTES documented-free row", priceState: "tenant_account" }

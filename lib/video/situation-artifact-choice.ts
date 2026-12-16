@@ -28,6 +28,24 @@
  *   · the anniversary is decided by arbitrateLifetimeTouch (message / video / agent task / no touch) — delegated, not re-decided.
  * Fair housing rides the WRITING prompt of whatever producer runs (CLAUDE.md §5); this choice states no protected-class cue and
  * reads none (eval BIAS-005: two people differing only in such a cue get the same choice — the inputs carry no such field).
+ *
+ * ── WAVE 159 (round QZ, lane QD — owner 2026-12-15: "p20 media artifact choice and prospect-funnel content") ─────────────────────
+ * MEASURED AT BASE b29d89a1: the platform's prospect funnel (lib/platform/prospect-followup.ts) sent ONE fixed sequence — the intro
+ * pitch, then the nudge — whoever the prospect was and whatever they had said they needed, and a delivery failure changed nothing
+ * (the next run tried the same address again). This chooser now answers a fourth kind of situation, `prospect_followup`, with the
+ * same closed menu, the same arbiter screen and the same "a person / nothing" answers — no second chooser:
+ *   · the options are the written guide, the COST page (the `calculator` option: the published plans and prices — no interactive
+ *     calculator exists yet, owner-held), the product VIDEO, a CONSULTATION offer, a PROPOSED letter, a person on the platform
+ *     team, or nothing;
+ *   · the order comes from what the prospect SAID they need (lib/platform/growth-funnel.ts prospectStatedNeeds — their own form
+ *     answers and note, a vocabulary match; never who they are, where they are, a trend or a sensitive circumstance — the context
+ *     below carries no such field, and no territory or ZIP either: where they work never filters what they are offered);
+ *   · the gates come from PERMISSION (the one channel rule, platform-marketing-loop.ts platformOutreachChannel), what was already
+ *     sent (never the same artifact twice), a reply (a person answers — no automated touch), a delivery failure (email is not tried
+ *     again; the letter where the channel rule allows one, else a person) and the ASSET itself (a calculator or video is offered
+ *     only when an approved one exists with a working https link — never an invented figure or a stand-in);
+ *   · every choice records the alternatives it weighed, and the follow-on it would take after a reply and after a delivery failure.
+ * With no stated need the choice reproduces the old sequence exactly: the guide first, then (the guide sent) the consultation offer.
  */
 import { screenNextActionCandidates, type ArbiterChannel, type ArbiterFormat, type NextActionCandidate, type NextActionGate, type NextActionVerb } from "@/lib/ai-isa/followup-arbiter"
 // The recurrence floor is the ONE first-party privacy floor (the same number QUESTION_TOPIC_FLOOR.minDistinctAskers is derived
@@ -35,8 +53,50 @@ import { screenNextActionCandidates, type ArbiterChannel, type ArbiterFormat, ty
 import { FIRST_PARTY_MIN_CONTACTS, FIRST_PARTY_WINDOW_DAYS } from "@/lib/content-intel/topic-intake"
 import type { QuestionClass } from "@/lib/portal/question-answer-decision"
 
-export type ArtifactSituationKind = "client_question" | "competing_offers" | "lead_magnet_topic" | "terms_changed" | "local_market_evidence" | "anniversary"
-export type ArtifactChoiceId = "educational_video" | "plain_answer" | "agent_task" | "no_touch"
+export type ArtifactSituationKind = "client_question" | "competing_offers" | "lead_magnet_topic" | "terms_changed" | "local_market_evidence" | "anniversary" | "prospect_followup"
+/** Wave 159 (lane QD): written_guide / calculator / consultation / direct_mail_letter are the prospect funnel's options (the video is
+ *  `educational_video`, the person `agent_task`, nothing `no_touch` — the existing ids, never a second spelling). */
+export type ArtifactChoiceId = "educational_video" | "plain_answer" | "agent_task" | "no_touch" | "written_guide" | "calculator" | "consultation" | "direct_mail_letter"
+
+/** What a platform prospect SAID they need (lib/platform/growth-funnel.ts prospectStatedNeeds) — first-person statements only. */
+export const PROSPECT_NEEDS = Object.freeze(["talk_to_person", "cost", "see_it_working", "how_it_works"] as const)
+export type ProspectNeed = (typeof PROSPECT_NEEDS)[number]
+/** The event this touch answers: the first touch, a quiet spell after one, a reply, or an email that could not be delivered. */
+export type ProspectTouchTrigger = "first_touch" | "quiet" | "replied" | "delivery_failed"
+
+/** An APPROVED product video the platform may send: a working https play link (and a thumbnail when one exists). */
+export interface ProspectVideoAsset {
+  table: string
+  id: string
+  playUrl: string
+  thumbnailUrl: string | null
+  format: "video_reel" | "avatar_video"
+  /** Who it was approved for — only `platform_prospect` (the platform's own self-marketing audience) is sent to a prospect. */
+  audience: string
+  /** The asset's own approval: only `approved` is sent. */
+  compliance: "approved" | "pending" | "flagged"
+}
+
+export interface ProspectArtifactContext {
+  trigger: ProspectTouchTrigger
+  /** prospectStatedNeeds — empty = they have not said. */
+  statedNeeds: readonly ProspectNeed[]
+  /**
+   * The ONE channel rule's answers (platform-marketing-loop.ts platformOutreachChannel): may we email; may a letter be PROPOSED now;
+   * and would one be, were the email unusable (the alternate after a delivery failure).
+   */
+  permission: { email: boolean; letter: boolean; letterIfEmailFails: boolean; reason: string }
+  /** Approved platform assets — null = none on file (the option is refused with that reason, never stood in for). */
+  assets: { calculator: { url: string } | null; video: ProspectVideoAsset | null; consultation: { url: string } | null }
+  /** What already went to them and how it ended (details.touch_history; the ladder's legacy intro reads as the guide). */
+  history: ReadonlyArray<{ artifact: ArtifactChoiceId; outcome: "sent" | "replied" | "delivery_failed" }>
+}
+
+/** The prospect options in words — what a person reads (never an id). */
+export const PROSPECT_ARTIFACT_LABEL: Readonly<Record<ArtifactChoiceId, string>> = Object.freeze({
+  written_guide: "the written guide", calculator: "the pricing page (our published plans and prices)", educational_video: "the product video", consultation: "an offer of a 15-minute consultation",
+  direct_mail_letter: "a proposed letter (platform staff approve it; nothing is printed automatically)", agent_task: "a person on the platform team", no_touch: "no touch", plain_answer: "a plain answer",
+})
 
 export interface ArtifactSituation {
   kind: ArtifactSituationKind
@@ -48,10 +108,12 @@ export interface ArtifactSituation {
   approvedVideo?: { table: string; id: string } | null
   /** The facts an artifact may state, each with its source and as-of date (null = not dated → not verified). */
   sourceFacts: ReadonlyArray<{ fact: string; source: string; asOf: string | null }>
-  recipient: { type: "contact" | "lead" | "audience"; videoOptOut: boolean; playableVia: ArbiterChannel[]; writtenVia: ArbiterChannel[] }
+  recipient: { type: "contact" | "lead" | "audience" | "prospect"; videoOptOut: boolean; playableVia: ArbiterChannel[]; writtenVia: ArbiterChannel[] }
   /** Who could produce a video: the agent's recorded avatar + voice (null = unread), or a drawn / Remotion treatment. */
   producer: { avatarReady: boolean | null; renderReady: boolean }
   agentAssigned: boolean
+  /** prospect_followup only (wave 159, lane QD). */
+  prospect?: ProspectArtifactContext | null
 }
 
 export interface ArtifactChoice {
@@ -66,9 +128,15 @@ export interface ArtifactChoice {
   why: string
   /** Always: the channel, consent, approval, budget and recipient status are decided by the delivery rail, not here. */
   delivery: "separately_governed"
+  /** prospect_followup: every option weighed, in the order the prospect's stated needs put them, each with its verdict. */
+  weighed?: Array<{ id: ArtifactChoiceId; eligible: boolean; why: string[] }>
+  /** prospect_followup: the alternate follow-on — decided with the touch, recorded with it, taken on that event. */
+  followOn?: { afterReply: { chosen: ArtifactChoiceId; why: string }; afterDeliveryFailure: { chosen: ArtifactChoiceId; why: string } }
+  /** prospect_followup: what the chosen variant carries — its format, a working link (and thumbnail), its audience and compliance. */
+  variant?: { format: ArbiterFormat | null; link: string | null; thumbnailUrl: string | null; audience: string; compliance: string }
 }
 
-const PREFERENCE: Readonly<Record<Exclude<ArtifactSituationKind, "anniversary">, readonly ArtifactChoiceId[]>> = Object.freeze({
+const PREFERENCE: Readonly<Record<Exclude<ArtifactSituationKind, "anniversary" | "prospect_followup">, readonly ArtifactChoiceId[]>> = Object.freeze({
   client_question: ["educational_video", "plain_answer", "agent_task", "no_touch"],
   competing_offers: ["educational_video", "agent_task", "no_touch"],
   lead_magnet_topic: ["educational_video", "plain_answer", "no_touch"],
@@ -76,10 +144,104 @@ const PREFERENCE: Readonly<Record<Exclude<ArtifactSituationKind, "anniversary">,
   local_market_evidence: ["educational_video", "plain_answer", "no_touch"],
 })
 
+/**
+ * Wave 159 (lane QD): the prospect order — what they SAID leads (their first-named need first); with nothing said, the guide then the
+ * consultation offer (the old sequence). The proposed letter, a person and nothing always close the list.
+ */
+const PROSPECT_PREFERENCE: Readonly<Record<ProspectNeed | "unstated", readonly ArtifactChoiceId[]>> = Object.freeze({
+  talk_to_person: ["consultation", "written_guide", "educational_video", "calculator"],
+  cost: ["calculator", "written_guide", "consultation", "educational_video"],
+  see_it_working: ["educational_video", "consultation", "written_guide", "calculator"],
+  how_it_works: ["written_guide", "educational_video", "consultation", "calculator"],
+  unstated: ["written_guide", "consultation", "educational_video", "calculator"],
+})
+const PROSPECT_CLOSERS: readonly ArtifactChoiceId[] = ["direct_mail_letter", "agent_task", "no_touch"]
+const PROSPECT_AUTOMATED: readonly ArtifactChoiceId[] = ["written_guide", "calculator", "educational_video", "consultation", "direct_mail_letter"]
+const httpsUrl = (u: string | null | undefined): boolean => typeof u === "string" && /^https:\/\/[^\s/]+\.[^\s]+$/.test(u.trim())
+
+function prospectOrder(p: ProspectArtifactContext): ArtifactChoiceId[] {
+  const lists = [...p.statedNeeds.filter((n) => (PROSPECT_NEEDS as readonly string[]).includes(n)).map((n) => PROSPECT_PREFERENCE[n]), PROSPECT_PREFERENCE.unstated, PROSPECT_CLOSERS]
+  // Interleave by rank so the FIRST-named need leads and every other stated need's favourite comes before anyone's second choice.
+  const out: ArtifactChoiceId[] = []
+  for (let rank = 0; rank < 4; rank++) for (const l of lists.slice(0, -2)) if (l[rank] && !out.includes(l[rank])) out.push(l[rank])
+  for (const l of lists) for (const id of l) if (!out.includes(id)) out.push(id)
+  return out
+}
+
+/** The prospect menu and its gates, in the arbiter's own vocabulary (screened below by the same screenNextActionCandidates). */
+function prospectMenu(p: ProspectArtifactContext): { candidates: NextActionCandidate[]; gates: NextActionGate[] } {
+  const email: ArbiterChannel[] = ["email"]
+  const v = p.assets.video
+  const videoProblems = !v ? ["no approved product video is on file"] : [
+    ...(httpsUrl(v.playUrl) ? [] : ["its play link is not a working https address"]),
+    ...(v.thumbnailUrl === null || httpsUrl(v.thumbnailUrl) ? [] : ["its thumbnail is not a working https address"]),
+    ...(v.compliance === "approved" ? [] : [`it is ${v.compliance}, not approved`]),
+    ...(v.audience === "platform_prospect" ? [] : ["it was not approved for prospective customers"]),
+  ]
+  const calc = p.assets.calculator
+  const calcOk = !!calc && httpsUrl(calc.url)
+  const written = (why: string): NextActionCandidate["artifact"] => ({ format: "written_message", ref: null, readiness: "composed_at_send", playableVia: [], why })
+  const candidates: NextActionCandidate[] = [
+    { id: "written_guide", verb: "send", channels: email, artifact: written("the platform's own introduction, in plain words — what the AI team does"), manager: "campaign_orchestrator", supporting: [], externalDeliveries: 1, why: ["they asked how it works, or have not said what they need"] },
+    { id: "calculator", verb: "send", channels: email, artifact: written("a link to the published pricing page — they see the plans for themselves; no figure is stated for them"), manager: "campaign_orchestrator", supporting: [], externalDeliveries: 1, why: ["they asked what it costs"] },
+    { id: "educational_video", verb: "send", channels: email,
+      artifact: { format: v?.format ?? "video_reel", ref: v ? { table: v.table, id: v.id } : null, readiness: videoProblems.length === 0 ? "approved_ready" : "unapproved", playableVia: p.permission.email ? email : [], why: videoProblems.length === 0 ? "the approved product video, linked (it plays in their browser)" : `no sendable video: ${videoProblems.join("; ")}` },
+      manager: "asset_manager", supporting: ["campaign_orchestrator"], externalDeliveries: 1, why: ["they asked to see it working"] },
+    { id: "consultation", verb: "send", channels: email, artifact: written("an offer of a 15-minute live look with a person, at a time they choose"), manager: "campaign_orchestrator", supporting: ["data_steward"], externalDeliveries: 1, why: ["they asked for a person, or a live look is the next step"] },
+    { id: "direct_mail_letter", verb: "draft", channels: ["direct_mail"], artifact: { format: "printed_letter", ref: null, readiness: "creation_request", playableVia: [], why: "a letter PROPOSED for platform staff to approve — never printed, mailed or paid for here" }, manager: "campaign_orchestrator", supporting: ["data_steward"], externalDeliveries: 0, why: ["no email can reach them and the channel rule allows a letter"] },
+    { id: "agent_task", verb: "notify_agent", channels: ["human_task"], artifact: null, manager: "data_steward", supporting: [], externalDeliveries: 0, why: ["a person on the platform team should take this"] },
+    { id: "no_touch", verb: "no_action", channels: [], artifact: null, manager: "campaign_orchestrator", supporting: [], externalDeliveries: 0, why: ["nothing worth sending"] },
+  ]
+  const g: NextActionGate[] = []
+  g.push({ gate: "consent", ok: p.permission.email, why: p.permission.email ? p.permission.reason : `no permission to email: ${p.permission.reason}`, channel: "email" })
+  g.push({ gate: "consent", ok: p.permission.letter, why: p.permission.letter ? "the channel rule allows a letter to be proposed" : "a letter is only proposed for a first introduction, to a lawfully sourced business address, when email cannot be used", channel: "direct_mail" })
+  const emailFailed = p.trigger === "delivery_failed" || p.history.some((h) => h.outcome === "delivery_failed")
+  if (emailFailed) g.push({ gate: "channel_available", ok: false, why: "the last email to this address could not be delivered — email is not tried again", channel: "email" })
+  if (p.trigger === "replied") for (const id of PROSPECT_AUTOMATED) g.push({ gate: "conversation_owner", ok: false, why: "they wrote back — a person answers; no automated touch", candidate: id })
+  for (const id of PROSPECT_AUTOMATED) if (p.history.some((h) => h.artifact === id)) g.push({ gate: "artifact", ok: false, why: "already sent to them — the same artifact is never sent twice", candidate: id })
+  g.push({ gate: "artifact", ok: calcOk, why: calcOk ? "the published pricing page, at its own https address" : calc ? "the pricing page's address is not a working https link" : "no published pricing page or cost calculator is on file — a cost figure is never invented in its place", candidate: "calculator" })
+  g.push({ gate: "artifact", ok: videoProblems.length === 0, why: videoProblems.length === 0 ? "an approved product video with a working play link" : `no sendable video: ${videoProblems.join("; ")} — nothing stands in for it`, candidate: "educational_video" })
+  g.push({ gate: "conversation_owner", ok: true, why: "platform staff own a prospect who needs a person", candidate: "agent_task" })
+  return { candidates, gates: g }
+}
+
 /** PURE. Which artifact this situation warrants — a video, a plain answer, the agent, or nothing. */
 export function chooseSituationArtifact(s: ArtifactSituation): ArtifactChoice {
   if (s.kind === "anniversary") {
     return { kind: s.kind, chosen: "delegated", verb: "no_action", artifacts: [], candidates: [], gates: [], refused: [], delivery: "separately_governed", why: "the anniversary is decided by arbitrateLifetimeTouch (lib/sphere/lifetime-touch-arbitration.ts): a short message, a personal video, an agent task or no touch" }
+  }
+  if (s.kind === "prospect_followup") {
+    // Fail closed: a prospect touch with no context (permission, history, assets) is not guessed — a person decides.
+    const p: ProspectArtifactContext = s.prospect ?? { trigger: "first_touch", statedNeeds: [], permission: { email: false, letter: false, letterIfEmailFails: false, reason: "the prospect's context was not provided" }, assets: { calculator: null, video: null, consultation: null }, history: [] }
+    const { candidates, gates } = prospectMenu(p)
+    const { eligible, refused } = screenNextActionCandidates(candidates, gates)
+    const order = prospectOrder(p)
+    const pick = order.map((id) => eligible.find((c) => c.id === id)).find(Boolean) ?? candidates.find((c) => c.id === "no_touch")!
+    const id = pick.id as ArtifactChoiceId
+    const weighed = order.map((o) => ({ id: o, eligible: eligible.some((c) => c.id === o), why: refused.find((r) => r.id === o)?.why ?? [] }))
+    const passedOver = weighed.slice(0, weighed.findIndex((w) => w.id === id)).filter((w) => !w.eligible && w.id !== "no_touch")
+    const need = p.statedNeeds.length ? `they said: ${p.statedNeeds.map((n) => n.replace(/_/g, " ")).join(", ")}` : "they have not said what they need"
+    const why = `prospect follow-up (${p.trigger.replace(/_/g, " ")}): ${PROSPECT_ARTIFACT_LABEL[id]} — ${need}${passedOver.length ? `; passed over ${passedOver.map((w) => `${PROSPECT_ARTIFACT_LABEL[w.id]} (${w.why.map((x) => x.replace(/^[a-z_]+: /, "")).join("; ")})`).join(", ")}` : ""}`
+    const v = p.assets.video
+    const variant = {
+      format: pick.artifact?.format ?? null,
+      link: id === "calculator" ? p.assets.calculator?.url ?? null : id === "educational_video" ? v?.playUrl ?? null : id === "consultation" ? p.assets.consultation?.url ?? null : null,
+      thumbnailUrl: id === "educational_video" ? v?.thumbnailUrl ?? null : null,
+      audience: "platform_prospect",
+      compliance: id === "educational_video" ? `the video's own approval (${v?.compliance ?? "none"})` : pick.externalDeliveries > 0 ? "composed at the one send door: content safety and the marketing footer are checked there" : "no external delivery",
+    }
+    const artifacts: ArbiterFormat[] = pick.artifact ? [pick.artifact.format] : []
+    const choice: ArtifactChoice = { kind: s.kind, chosen: id, verb: pick.verb, artifacts, candidates, gates, refused, why, delivery: "separately_governed", weighed, variant }
+    // The alternate follow-on, decided NOW with the same chooser: after a reply (a person answers) and after this email bounces.
+    if (p.trigger !== "replied" && p.trigger !== "delivery_failed") {
+      const sentNow = PROSPECT_AUTOMATED.includes(id) ? [{ artifact: id, outcome: "sent" as const }] : []
+      const next = (trigger: ProspectTouchTrigger, permission: ProspectArtifactContext["permission"]) =>
+        chooseSituationArtifact({ ...s, prospect: { ...p, trigger, permission, history: [...p.history, ...sentNow] } })
+      const afterReply = next("replied", p.permission)
+      const afterFail = next("delivery_failed", { email: false, letter: p.permission.letterIfEmailFails, letterIfEmailFails: p.permission.letterIfEmailFails, reason: "the email could not be delivered" })
+      choice.followOn = { afterReply: { chosen: afterReply.chosen as ArtifactChoiceId, why: afterReply.why }, afterDeliveryFailure: { chosen: afterFail.chosen as ArtifactChoiceId, why: afterFail.why } }
+    }
+    return choice
   }
   const verified = s.sourceFacts.filter((f) => f.source.trim() && f.asOf)
   const readyVideo = !!s.approvedVideo
@@ -128,7 +290,7 @@ export function chooseSituationArtifact(s: ArtifactSituation): ArtifactChoice {
   }
 
   const { eligible, refused } = screenNextActionCandidates(candidates, g)
-  const order = PREFERENCE[s.kind]
+  const order = PREFERENCE[s.kind as keyof typeof PREFERENCE]
   const pick = order.map((id) => eligible.find((c) => c.id === id)).find(Boolean) ?? candidates.find((c) => c.id === "no_touch")!
   const id = pick.id as ArtifactChoiceId
   const artifacts: ArbiterFormat[] = id === "educational_video" ? (s.kind === "lead_magnet_topic" ? [videoFormat, "written_message"] : [videoFormat]) : id === "plain_answer" ? ["written_message"] : []

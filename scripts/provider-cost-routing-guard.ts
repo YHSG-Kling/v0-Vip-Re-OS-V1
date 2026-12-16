@@ -119,12 +119,20 @@ const rc = CONTACT_PROVIDER_ROUTES.reverse_contact
 // append, People Data Labs only when Versium misses"): Versium (an EXISTING vendor) leads both overlap
 // capabilities at its own transport constant; BatchData and PeopleData keep their constants and order.
 const vs = await import("../lib/external/versium-client")
-check("reverse_contact overlaps like owner_contact: VERSIUM FIRST, then BatchData at the SAME skip-trace constant (no second spelling), PeopleData on a miss",
-  rc.length === 3 && rc[0].provider === "versium" && rc[1].provider === "batchdata" && rc[2].provider === "peopledata"
-  && rc[0].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD && rc[1].unitCostUsd === bd.BATCHDATA_SKIP_TRACE_COST_USD && rc[2].unitCostUsd === pdl.PEOPLEDATA_MATCH_COST_USD)
+// Wave 159 (round QZ, lane QD — owner 2026-12-15 "datafiniti is the second"): Datafiniti sits SECOND in both overlaps at an
+// UNPUBLISHED price (null — docs.datafiniti.co states credits, no dollar per credit), behind Versium, ahead of BatchData / PeopleData.
+check("reverse_contact overlaps like owner_contact: VERSIUM FIRST, DATAFINITI second (owner order, price unpublished), then BatchData at the SAME skip-trace constant (no second spelling), PeopleData on a miss",
+  rc.length === 4 && rc[0].provider === "versium" && rc[1].provider === "datafiniti" && rc[2].provider === "batchdata" && rc[3].provider === "peopledata"
+  && rc[0].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD && rc[1].unitCostUsd === null && rc[2].unitCostUsd === bd.BATCHDATA_SKIP_TRACE_COST_USD && rc[3].unitCostUsd === pdl.PEOPLEDATA_MATCH_COST_USD)
+// A null unit = the vendor publishes no per-unit price (wave 159, lane QD). It is a cost ORDER of "unknown", so it sorts LAST in the
+// cheapest-first predicate (never read as $0), and it may sit ONLY on a provider the platform has not activated — an active
+// provider with no price would be bought on a guess.
+const unitOrInf = (u: number | null) => (u === null ? Number.POSITIVE_INFINITY : u)
+const activationOf = (p: string) => (rail.PROVIDER_ACTIVATION as unknown as Record<string, { state: string } | undefined>)[p]?.state ?? null
+const priceOk = (e: { provider: string; unitCostUsd: number | null }) => (e.unitCostUsd === null ? activationOf(e.provider) !== null && activationOf(e.provider) !== "active" : e.unitCostUsd > 0)
 for (const cap of caps) {
   const list = CONTACT_PROVIDER_ROUTES[cap]
-  const sorted = list.every((e, i) => i === 0 || list[i - 1].unitCostUsd <= e.unitCostUsd)
+  const sorted = list.every((e, i) => i === 0 || unitOrInf(list[i - 1].unitCostUsd) <= unitOrInf(e.unitCostUsd))
   // Wave 99: an OWNER-ORDERED capability is exempt from cheapest-first ONLY by carrying its ruling (Layer 10).
   const ruling = OWNER_ORDERED_CAPABILITIES.get(cap)
   check(ruling
@@ -133,7 +141,7 @@ for (const cap of caps) {
     // Wave 143: the price rule is "paid unless DOCUMENTED free" — a zero on a paid capability is a missing price; a zero on a
     // FREE_CAPABILITIES row is the vendor's own statement (and must be EXACTLY zero, with the statement present).
     list.length > 0 && (sorted || (typeof ruling === "string" && /owner/i.test(ruling)))
-      && (FREE_CAPABILITIES.has(cap) ? list.every((e) => e.unitCostUsd === 0) && String(FREE_CAPABILITIES.get(cap)).length > 40 : list.every((e) => e.unitCostUsd > 0)))
+      && (FREE_CAPABILITIES.has(cap) ? list.every((e) => e.unitCostUsd === 0) && String(FREE_CAPABILITIES.get(cap)).length > 40 : list.every(priceOk)))
 }
 // POSITIVE CONTROL for the free-row rule: the predicate refuses a zero on a capability that is NOT declared free, and a non-zero on one that is.
 {
@@ -142,16 +150,21 @@ for (const cap of caps) {
     priceRule("owner_contact", [0]) === false && priceRule("audience_estimate", [0]) === true && priceRule("audience_estimate", [0.05]) === false)
   check(`every FREE_CAPABILITIES member (${[...FREE_CAPABILITIES.keys()].join(", ")}) is routed, and no capability OUTSIDE it carries a zero`,
     [...FREE_CAPABILITIES.keys()].every((c) => caps.includes(c as Capability))
-    && caps.filter((c) => !FREE_CAPABILITIES.has(c)).every((c) => CONTACT_PROVIDER_ROUTES[c].every((e) => e.unitCostUsd > 0)))
+    && caps.filter((c) => !FREE_CAPABILITIES.has(c)).every((c) => CONTACT_PROVIDER_ROUTES[c].every(priceOk)))
+  // Wave 159 (lane QD) POSITIVE CONTROL for the unpublished-price rule: a null unit on an ACTIVE provider (Versium) is refused; on a
+  // pending-rights provider (Datafiniti) it is accepted; a $0 on that same provider is still refused (a zero is a price claim).
+  check("POSITIVE CONTROL: a null (unpublished) unit is accepted ONLY on a provider the platform has not activated — refused on Versium (active), accepted on Datafiniti (pending rights); a $0 Datafiniti row is refused",
+    priceOk({ provider: "versium", unitCostUsd: null }) === false && priceOk({ provider: "datafiniti", unitCostUsd: null }) === true && priceOk({ provider: "datafiniti", unitCostUsd: 0 }) === false
+    && activationOf("datafiniti") === "dormant_pending_rights")
 }
-check("the cheapest-first exemption is NARROW: only property_valuation and property_facts (RentCast first, owner rulings) are owner-ordered (every other capability stays cost-sorted)",
-  [...OWNER_ORDERED_CAPABILITIES.keys()].join(",") === "property_valuation,property_facts") // wave 157 (157K): + property_facts (RentCast record first)
+check("the cheapest-first exemption is NARROW: property_valuation and property_facts (RentCast first) and the two contact overlaps (owner 2026-12-15: Datafiniti second) are owner-ordered; every other capability stays cost-sorted",
+  [...OWNER_ORDERED_CAPABILITIES.keys()].join(",") === "property_valuation,property_facts,owner_contact,reverse_contact") // wave 157 (157K): + property_facts; wave 159 (QD): + owner_contact, reverse_contact
 const oc = CONTACT_PROVIDER_ROUTES.owner_contact
-check("owner_contact is THE overlap: three providers, VERSIUM FIRST ($0.05/matched output) < BatchData $0.07/match < PeopleData $0.25/match",
-  oc.length === 3 && oc[0].provider === "versium" && oc[1].provider === "batchdata" && oc[2].provider === "peopledata"
-  && oc[0].unitCostUsd < oc[1].unitCostUsd && oc[1].unitCostUsd < oc[2].unitCostUsd)
-check("owner_contact costs ARE the transport constants (VERSIUM_MATCH_CREDIT_USD, BATCHDATA_SKIP_TRACE_COST_USD, PEOPLEDATA_MATCH_COST_USD) — no second spelling",
-  oc[0].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD && oc[1].unitCostUsd === bd.BATCHDATA_SKIP_TRACE_COST_USD && oc[2].unitCostUsd === pdl.PEOPLEDATA_MATCH_COST_USD)
+check("owner_contact is THE overlap: four providers in OWNER order — VERSIUM FIRST ($0.05/matched output), DATAFINITI second (price unpublished, null), then BatchData $0.07/match < PeopleData $0.25/match",
+  oc.length === 4 && oc[0].provider === "versium" && oc[1].provider === "datafiniti" && oc[2].provider === "batchdata" && oc[3].provider === "peopledata"
+  && oc[1].unitCostUsd === null && unitOrInf(oc[0].unitCostUsd) < unitOrInf(oc[2].unitCostUsd) && unitOrInf(oc[2].unitCostUsd) < unitOrInf(oc[3].unitCostUsd))
+check("owner_contact costs ARE the transport constants (VERSIUM_MATCH_CREDIT_USD, BATCHDATA_SKIP_TRACE_COST_USD, PEOPLEDATA_MATCH_COST_USD) — no second spelling; Datafiniti's is the ONE unpublished constant (DATAFINITI_ROUTE_UNIT_USD)",
+  oc[0].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD && oc[1].unitCostUsd === rail.DATAFINITI_ROUTE_UNIT_USD && oc[2].unitCostUsd === bd.BATCHDATA_SKIP_TRACE_COST_USD && oc[3].unitCostUsd === pdl.PEOPLEDATA_MATCH_COST_USD)
 check("dnc_tcpa / property_facts book MCP_TOOL_CALL_COST_USD; email_validation books PEOPLEDATA_EMAIL_VALIDATE_COST_USD; motivated_seller_list books BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD",
   CONTACT_PROVIDER_ROUTES.dnc_tcpa[0].unitCostUsd === aiTools.MCP_TOOL_CALL_COST_USD
   && CONTACT_PROVIDER_ROUTES.property_facts.find((e) => e.provider === "batchdata")?.unitCostUsd === aiTools.MCP_TOOL_CALL_COST_USD // wave 157: RentCast heads the route (owner order)
@@ -245,9 +258,10 @@ console.log("\n[Layer 2b · VERSIUM FIRST — executed; PeopleData only after a 
   check("POSITIVE CONTROL: the same call with the gate ALLOWING asks Versium and answers (the gate discriminates, it does not strip)",
     allowedLeg.answered && asked.join(",") === "email")
   const railSrc = stripped("lib/ai-isa/property-lookup-rail.ts"), hfSrc = stripped("lib/enrichment/household-financials.ts")
-  const GATE = /import\("@\/lib\/vendor-governance\/budget-gate"\)\)\.checkVendorBudget\(p\)/
-  check("the contact leg and the financial rung default to the SAME gate function (budget-gate.ts::checkVendorBudget), asked before appendVersiumContact",
-    GATE.test(railSrc) && GATE.test(hfSrc) && railSrc.indexOf("checkVendorBudget(p)") < railSrc.indexOf("await appendVersiumContact("))
+  // Wave 159 (round QZ, lane QD): both paid-data doors ask the SAME gate FAIL CLOSED (`{ ...p, failClosed: true }`).
+  const GATE = /import\("@\/lib\/vendor-governance\/budget-gate"\)\)\.checkVendorBudget\(\{ \.\.\.p, failClosed: true \}\)/
+  check("the contact leg and the financial rung default to the SAME gate function (budget-gate.ts::checkVendorBudget, asked fail closed), asked before appendVersiumContact",
+    GATE.test(railSrc) && GATE.test(hfSrc) && railSrc.indexOf("checkVendorBudget({ ...p, failClosed: true })") < railSrc.indexOf("await appendVersiumContact("))
 
   // The two enrichment paths: PeopleData is reached ONLY after a Versium miss.
   const orchS = stripped("lib/lead-pipeline/enrichment-orchestrator.ts")

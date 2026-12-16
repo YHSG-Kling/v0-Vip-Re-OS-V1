@@ -422,10 +422,12 @@ export async function processEnrichmentQueue(
       // checkVendorBudget is imported DYNAMICALLY for the reason stated at the
       // top of this file: lib/vendor-governance/budget-gate.ts is `server-only`
       // and a static import here would crash the plain-tsx guard simulators that
-      // reach this module. It fails OPEN (a ledger read error returns allowed)
-      // so a broken budget system never stops enrichment.
+      // reach this module. WAVE 159 (round QZ, lane QD — EV-SPEND-01): it is asked
+      // FAIL CLOSED here (failClosed): this verdict opens the PAID lanes only, so an
+      // unreadable tier or spend ledger, or a tenant with no approved cap, means no
+      // paid call — the FREE lane below still runs, so enrichment is never stopped.
       const { checkVendorBudget } = await import('@/lib/vendor-governance/budget-gate')
-      const budget = await checkVendorBudget({ brokerageId, addCost: PEOPLEDATA_UNIT_COST })
+      const budget = await checkVendorBudget({ brokerageId, addCost: PEOPLEDATA_UNIT_COST, failClosed: true })
 
       const freeInput = freeLaneInputFor(entity)
       const plan = planEnrichmentLane({
@@ -434,7 +436,9 @@ export async function processEnrichmentQueue(
         paidAllowed: budget.allowed,
         paidBlockedReason: budget.allowed
           ? null
-          : `brokerage vendor budget exhausted ($${budget.spent.toFixed(2)} of $${budget.budget.toFixed(2)} this month)`,
+          : budget.refusal
+            ? `paid enrichment held — ${budget.refusal}`
+            : `brokerage vendor budget exhausted ($${budget.spent.toFixed(2)} of $${budget.budget.toFixed(2)} this month)`,
       })
 
       // Step 4a: FREE LANE — zero cost, no key, runs before any spend.
@@ -648,9 +652,12 @@ export async function processEnrichmentQueue(
       // ledger (vendor_usage_tracking) and the leads that ledger names (property-lookup-rail.ts rankContactRouteByMeasuredYield).
       // Read once per drain, only when a contact point is being bought and both overlapping providers are licensed on the route;
       // below the sample floor or on a refused read the documented price order stands, and the reason says which.
+      // Wave 159 (round QZ, lane QD): the measurement is read whenever TWO OR MORE of the overlapping paid providers (Versium,
+      // Datafiniti once licensed, BatchData) are on the licensed route — the ranking reorders only among them.
+      const rankable = licensedRoute.providers.filter((p) => p === 'versium' || p === 'datafiniti' || p === 'batchdata').length
       const routeByYield = rankContactRouteByMeasuredYield(
         licensedRoute,
-        contactPointLegs && licensedRoute.providers.includes('versium') && licensedRoute.providers.includes('batchdata')
+        contactPointLegs && rankable >= 2
           ? await (contactYieldMemo = contactYieldMemo ?? measureContactProviderYield(supabase, brokerageId))
           : null,
       )
@@ -679,7 +686,10 @@ export async function processEnrichmentQueue(
       // thrown into the catch below, which retries on the ladder because nothing was reserved or charged.
       if (route.providers.length > 0) {
         const { error: reserveErr } = await supabase.from('lead_enrichment_queue')
-          .update({ enrichment_cost: ENRICHMENT_CHARGE_RESERVATION_USD, enrichment_results: { charge: 'reserved', reserved_usd: ENRICHMENT_CHARGE_RESERVATION_USD, route: route.providers.join('>'), route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why } })
+          // Wave 159 (round QZ, lane QD): the SOURCE DECISION is persisted whole — the order walked, whether measurement or the
+          // owner order decided it and why, and every provider the route table named but skipped with its reason (Datafiniti
+          // while its licensing is pending) — so the outcome written later sits beside the decision that produced it.
+          .update({ enrichment_cost: ENRICHMENT_CHARGE_RESERVATION_USD, enrichment_results: { charge: 'reserved', reserved_usd: ENRICHMENT_CHARGE_RESERVATION_USD, route: route.providers.join('>'), route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why, route_skipped: (licensedRoute.skipped ?? []).map((x) => ({ provider: x.provider, reason: x.reason })) } })
           .eq('id', entry.id)
         if (reserveErr) throw new Error(`charge reservation refused — no paid call made: ${reserveErr.message}`)
         chargeReserved = true
@@ -1201,6 +1211,7 @@ export async function processEnrichmentQueue(
               peopledata: enriched as unknown as Record<string, unknown>,
               // ZD1 (P20): why the contact providers were asked in this order — measured yield or the documented price.
               route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why,
+              route_skipped: (licensedRoute.skipped ?? []).map((x) => ({ provider: x.provider, reason: x.reason })), // QZ13 (lane QD): the decision beside its outcome
             },
             completed_at: new Date().toISOString(),
           })
@@ -1543,6 +1554,7 @@ export async function processEnrichmentQueue(
                 note: `${batchDataFallback.via === 'versium' ? 'Versium contact append' : `BatchData ${batchDataFallback.via === 'reverse' ? 'REVERSE' : 'V3'} skip trace`} (cheapest adequate provider, route ${route.providers.join('>')}) found a contact point; PeopleData ${askPeopleData ? 'demographics: no match ($0)' : 'not asked'}`,
                 // ZD1 (P20): why the contact providers were asked in this order — measured yield or the documented price.
                 route_order: routeByYield.measured ? 'measured_yield' : 'documented_price', route_why: routeByYield.why,
+                route_skipped: (licensedRoute.skipped ?? []).map((x) => ({ provider: x.provider, reason: x.reason })), // QZ13 (lane QD)
               },
               completed_at: new Date().toISOString(),
             })

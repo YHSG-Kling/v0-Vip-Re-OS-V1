@@ -257,16 +257,22 @@ export function platformOutreachChannel(a: {
   if (platformOptedOut(d) || d.do_not_contact === true) return none("This person opted out of the platform's marketing; no other channel is used to get around that.")
   const rule = PLATFORM_SEND_KIND_RULES[a.kind]
   const optIn = platformOptInRecorded(d)
-  if (a.hasEmail && (optIn || (!rule.needsRecordedOptIn && platformProspectAskedThemselves(a.source)))) {
+  // Wave 159 (round QZ, lane QD): an address the provider refused PERMANENTLY (details.email_undeliverable — stamped by the follow-up
+  // sweep, lib/platform/prospect-followup.ts) is not a usable email; the rule answers as if none were on file — a proposed letter for a
+  // first introduction where lawful, otherwise nothing (a person may reach them). The opt-out above still decides first.
+  const undeliverable = a.hasEmail && d.email_undeliverable !== undefined && d.email_undeliverable !== null
+  const hasEmail = a.hasEmail && !undeliverable
+  if (hasEmail && (optIn || (!rule.needsRecordedOptIn && platformProspectAskedThemselves(a.source)))) {
     return { channel: "email", proposalOnly: false, reason: `Email is permitted: ${optIn ? "a recorded marketing opt-in given on approved wording" : rule.basis}.` }
   }
-  if (a.kind !== "prospect_intro") return none("There is no permission to email, and a letter is only ever proposed for a first introduction.")
+  const noEmail = undeliverable ? "Their email address could not be delivered to" : "There is no permission to email"
+  if (a.kind !== "prospect_intro") return none(`${noEmail}, and a letter is only ever proposed for a first introduction.`)
   const addr = businessMailingAddress(d)
-  if (!addr) return none("There is no permission to email and no business mailing address on file. Platform staff may reach out in person; the platform never texts or calls automatically.")
-  if (!addr.lawful) return none(`There is no permission to email. ${addr.problem}`)
+  if (!addr) return none(`${undeliverable ? `${noEmail}, and there is` : `${noEmail} and`} no business mailing address on file. Platform staff may reach out in person; the platform never texts or calls automatically.`)
+  if (!addr.lawful) return none(`${noEmail}. ${addr.problem}`)
   const company = (a.brand.legalName ?? "").trim() || PLATFORM_CONTROLLER_NAME, postal = (a.brand.postalAddress ?? "").trim()
-  if (!postal) return none("There is no permission to email, and a letter cannot be proposed until the company's postal address is on file — a letter must say who sent it.")
-  return { channel: "direct_mail", proposalOnly: true, reason: `There is no permission to email. A letter from ${company} to ${addr.sourceLabel} is proposed for platform staff to approve; nothing is printed or paid for automatically.` }
+  if (!postal) return none(`${noEmail}, and a letter cannot be proposed until the company's postal address is on file — a letter must say who sent it.`)
+  return { channel: "direct_mail", proposalOnly: true, reason: `${noEmail}. A letter from ${company} to ${addr.sourceLabel} is proposed for platform staff to approve; nothing is printed or paid for automatically.` }
 }
 
 /**

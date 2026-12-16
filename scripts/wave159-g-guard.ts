@@ -209,7 +209,8 @@ const DB_OPTS = { uuidIds: true, stampCreatedAt: true, unique: { agent_action_le
 function world(seed: Record<string, Row[]>): MemClient {
   const w = memSupabase({
     subscriptions: [{ brokerage_id: B1, status: "active" }, { brokerage_id: B2, status: "active" }],
-    brokerages: [{ id: B1, status: "active", state: "fl" }, { id: B2, status: "active", state: "fl" }],
+    // Wave 159 (lane QD): a paid data purchase needs an APPROVED CAP (no cap ⇒ no paid call) — each tenant carries a priced plan tier.
+    brokerages: [{ id: B1, status: "active", state: "fl", plan_tier: "brokerage" }, { id: B2, status: "active", state: "fl", plan_tier: "brokerage" }],
     lead_scraping_markets: [
       { id: id(), brokerage_id: B1, is_active: true, city: "Pace", state: "FL", zip_codes: ["32571"] },
       { id: id(), brokerage_id: B2, is_active: true, city: "Milton", state: "FL", zip_codes: ["32570"] },

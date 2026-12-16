@@ -10,6 +10,8 @@
 // WAVE 159 (lane 159I, owner OC-27): the product has no name yet, so an unnamed brand falls back to the ONE configurable default
 // (lib/platform/product-brand.ts DEFAULT_PRODUCT_BRAND.name) — never a second literal here.
 import { DEFAULT_PRODUCT_BRAND } from "./product-brand"
+// Wave 159 (lane QD): the need vocabulary is the chooser's (one spelling); a TYPE edge only — erased, no module on any page graph.
+import type { ProspectNeed } from "@/lib/video/situation-artifact-choice"
 
 // 'demo_scheduled' (lane 76B, m654 — WRITTEN, NOT APPLIED until the integrator
 // runs it): a demo is booked on a platform sales rep's calendar. Sits between
@@ -249,4 +251,72 @@ export function composeProspectOutreach(p: { name?: string | null; roleInterest?
       `Worth a 15-minute look? I'll show you the AI team handing a real deal between managers, live.\n\n` +
       "— The " + productName + " team",
   }
+}
+
+// ── WAVE 159 (round QZ, lane QD) — WHAT THE PROSPECT SAID, AND THE TOUCH FOR EACH ARTIFACT ─────────────────────────────────────
+// The funnel used to send one fixed pair (composeProspectOutreach, then composeProspectNudge) whatever the prospect had told us.
+// The ARTIFACT is now chosen per prospect by THE chooser (lib/video/situation-artifact-choice.ts chooseSituationArtifact, kind
+// prospect_followup); these two pure helpers are its inputs and its copy. Both are platform-scope and read no tenant data.
+
+/** Their own words, by need. A vocabulary match on what THEY wrote — never a reading of who they are or what happened to them. */
+const NEED_PATTERNS: ReadonlyArray<readonly [ProspectNeed, RegExp]> = [
+  ["talk_to_person", /\b(call me|call back|talk to (a|someone|somebody|a person|a human|sales)|speak (to|with)|a real person|human being|consultation|book a (call|meeting|time))\b/i],
+  ["cost", /\b(price|prices|pricing|cost|costs|budget|afford|per seat|fees?|subscription|how much|roi|cheaper|expensive)\b/i],
+  ["see_it_working", /\b(demo|see it|show me|walk ?through|video|in action|live look|watch)\b/i],
+  ["how_it_works", /\b(how (it|this|does it|does this) works?|how does it work|features?|integrat\w*|migrat\w*|set ?up|onboard\w*|switch(ing)? from|replace (my|our))\b/i],
+]
+const PATH_NEED: Readonly<Record<string, ProspectNeed>> = Object.freeze({ callback: "talk_to_person", demo: "see_it_working", paid: "cost", trial: "how_it_works" })
+
+/**
+ * PURE — what a platform prospect SAID they need, read ONLY from what they told us: their own "what next" choice
+ * (details.qualification.preferred_path), the pain they described, the tools they named, and their own note (interest_note).
+ * Their choice leads; then their words, in a fixed order. EV-BIAS-01: no pattern here names a protected or sensitive circumstance
+ * (military orders, health, religion, family) or a trend — a note that mentions one is read for none of it, and a need is never a
+ * targeting attribute. EV-BIAS-02: where they work (territory, ZIP) is not read at all — it never changes what they are offered.
+ */
+export function prospectStatedNeeds(details: Record<string, unknown> | null | undefined, interestNote: string | null | undefined): ProspectNeed[] {
+  const q = ((details ?? {}) as Record<string, unknown>).qualification
+  const qual = (q && typeof q === "object" ? q : {}) as Record<string, unknown>
+  const str = (v: unknown) => (typeof v === "string" ? v : "")
+  const out: ProspectNeed[] = []
+  const path = PATH_NEED[str(qual.preferred_path)]
+  if (path) out.push(path)
+  const said = [str(qual.pain), str(qual.current_tools), str(interestNote)].join(" \n ").slice(0, 2000)
+  for (const [need, re] of NEED_PATTERNS) if (re.test(said) && !out.includes(need)) out.push(need)
+  return out
+}
+
+/**
+ * PURE — the email for ONE chosen artifact, at the intro or the single nudge. The guide at the intro is composeProspectOutreach and
+ * the consultation at the nudge is composeProspectNudge (the sweep calls those two directly — the old sequence, unchanged); this
+ * composes the others. EV-FACT: no figure, no result, no client story, no event, and never "you asked …" (the chooser may pick an
+ * artifact for a reason the prospect did not state) — the cost touch states no price (it links the published pricing page), the
+ * video is linked as it is. null = the artifact needs a link and has none (no touch).
+ */
+export function composeProspectArtifactTouch(p: {
+  artifact: "written_guide" | "calculator" | "educational_video" | "consultation"
+  rung: "intro" | "nudge"
+  name?: string | null; roleInterest?: string | null; company?: string | null; brandName?: string | null
+  /** The approved asset's own https link (the pricing page, the video, the demo-request page) — never composed here. */
+  link?: string | null
+}): { subject: string; body: string } | null {
+  const productName = (p.brandName ?? "").trim() || DEFAULT_PRODUCT_BRAND.name
+  const first = (p.name ?? "").trim().split(" ")[0] || "there"
+  const hook = ROLE_HOOK[(p.roleInterest ?? "unknown")] ?? ROLE_HOOK.unknown
+  const co = (p.company ?? "").trim() || "your business"
+  const link = (p.link ?? "").trim()
+  const open = p.rung === "nudge" ? `Hi ${first},\n\nFollowing up once — no pressure. ` : `Hi ${first},\n\n`
+  const close = (p.rung === "nudge" ? "Reply if a person can help, or ignore this and we won't keep nudging.\n\n" : "Reply if a person can help.\n\n") + "— The " + productName + " team"
+  if (p.artifact === "calculator") {
+    if (!link) return null
+    return { subject: "Our plans and prices, in one place", body: `${open}Rather than quote a number that may not fit, here are our published plans and prices — see which one fits ${co}:\n\n${link}\n\n${close}` }
+  }
+  if (p.artifact === "educational_video") {
+    if (!link) return null
+    return { subject: `A short look at the ${productName} AI team at work`, body: `${open}Here is a short video of the ${productName} AI team at work:\n\n${link}\n\nIf you would rather see it live, reply with a time and a person will give you a 15-minute look.\n\n${close}` }
+  }
+  if (p.artifact === "consultation") {
+    return { subject: "15 minutes with a person, whenever suits you", body: `${open}Would a person help? Reply with a time that works${link ? `, or pick one here: ${link}` : ""} — someone from the ${productName} team will give you a 15-minute live look, so you can judge for yourself whether it helps you ${hook}.\n\n— The ${productName} team` }
+  }
+  return { subject: "How the AI team works, in plain words", body: `${open}In plain words: ${productName} gives you an AI team of managers that work together — leads, deals, marketing, recruiting, vendors and reporting — overseen from one command center, so you can ${hook}.\n\n${close}` }
 }

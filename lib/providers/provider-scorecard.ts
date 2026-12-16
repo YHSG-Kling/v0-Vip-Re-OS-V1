@@ -548,9 +548,12 @@ export function planProviderWaterfall(req: {
   if (missing.size === 0) { out.noCallReason = "nothing is missing — no provider is asked"; return out }
   const rowsFor = (p: ScorecardProvider) => PROVIDER_FIELD_SCORECARD.filter((r) => r.provider === p && r.capability === req.capability && missing.has(r.field))
   const routed = new Set<string>()
+  // Wave 159 (lane QD): a provider the router already skipped WITH its reason (Datafiniti: licensing pending) is not skipped a
+  // second time below in live mode; offline it still appears as a dormant candidate.
+  const routeSkipped = new Set<string>()
   if (req.capability in CONTACT_PROVIDER_ROUTES) {
     const route = routeCapability(req.capability as ProviderCapability, req.health ?? {})
-    for (const s of route.skipped) out.skipped.push(s)
+    for (const s of route.skipped) { out.skipped.push(s); routeSkipped.add(s.provider) }
     for (const p of route.providers) {
       routed.add(p)
       const a = (PROVIDER_ACTIVATION as Partial<Record<string, ProviderActivation>>)[p]
@@ -571,7 +574,7 @@ export function planProviderWaterfall(req: {
     if (rows.length === 0) continue
     const a = PROVIDER_ACTIVATION[p]
     if (a.state !== "dormant_pending_rights") { out.skipped.push({ provider: p, reason: `${a.state} — not in this capability's route row (reached through its own door, e.g. the property-lookup rungs)` }); continue }
-    if (req.mode === "live") { out.skipped.push({ provider: p, reason: `${a.state} — not in the route table; license / rights unverified blocks activation` }); continue }
+    if (req.mode === "live") { if (!routeSkipped.has(p)) out.skipped.push({ provider: p, reason: `${a.state} — not in the route table; license / rights unverified blocks activation` }); continue }
     out.steps.push({ provider: p, fields: rows.map((r) => r.field), unitUsd: rows[0].unitUsd, unit: rows[0].unit, source: "dormant_candidate", mayCallLive: false, why: `${a.state} — offline simulation only (no transport, no spend)` })
   }
   if (out.steps.length === 0) out.noCallReason = req.mode === "live" ? "no active, licensed provider sells the missing fields" : "no provider sells the missing fields"

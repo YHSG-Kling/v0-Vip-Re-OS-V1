@@ -439,7 +439,7 @@ async function cachedRentcastRead<T>(
  * (a public property fact), so the claim is PLATFORM-scoped: paidLookupKey({ brokerageId: "platform", provider: "rentcast", purpose,
  * subject: the cache key, windowDays: the cache's own TTL }). The claim SITS ON agent_action_ledger.idempotency_key — UNIQUE across the
  * whole table (supabase/migrations/m687-action-ledger-and-event-causation.sql:54) — through withActionLedger, the same rail runPaidEgress
- * composes (lib/vendor-governance/paid-egress.ts:83; the budget step is not repeated: RentCast's own gate already ran). The row is
+ * composes (lib/vendor-governance/paid-egress.ts:144; the budget step is not repeated: RentCast's own gate already ran). The row is
  * filed under the FIRST asking tenant (agent_action_ledger.brokerage_id is NOT NULL); a second instance — any tenant — loses the
  * 23505 race and re-reads the winner (lib/kernel/action-ledger.ts rereadWinner): `in_flight` → it waits briefly for the shared cache;
  * `replay` → it reads the shared cache; it never buys. The previous window's receipt inside the TTL counts too (the window edge).
