@@ -20,14 +20,15 @@ export function TransactionCommandStrip() {
         <Link href="/dashboard/transactions?view=timeline">
           <Button variant="outline" size="sm" className="gap-2 min-h-touch sm:min-h-0">
             <Calendar className="h-4 w-4" />
+            {/* A word on every width — an icon-only button at 390 left a person guessing (wave 159 round QZ, lane FQ4). */}
             <span className="hidden sm:inline">Timeline View</span>
-            <span className="sm:hidden sr-only">Timeline</span>
+            <span className="sm:hidden">Timeline</span>
           </Button>
         </Link>
         <Link href="/dashboard/financials/reports">
           <Button variant="outline" size="sm" className="gap-2 min-h-touch sm:min-h-0">
             <BarChart3 className="h-4 w-4" />
-            <span className="hidden sm:inline">Reports</span>
+            <span>Reports</span>
           </Button>
         </Link>
         <div className="flex-1 hidden sm:block" />
@@ -35,6 +36,7 @@ export function TransactionCommandStrip() {
           <Button variant="ghost" size="sm" className="gap-2 text-primary min-h-touch sm:min-h-0">
             <Sparkles className="h-4 w-4" />
             <span className="hidden sm:inline">Deal Health AI</span>
+            <span className="sm:hidden">Deal health</span>
           </Button>
         </Link>
       </div>

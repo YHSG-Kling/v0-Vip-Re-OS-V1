@@ -123,12 +123,16 @@ export async function listPendingOfferIntentsForAgent(): Promise<
   if (rows.length === 0) return { success: true, intents: [] }
 
   const contactIds = [...new Set(rows.map((r) => r.contact_id).filter(Boolean))]
-  const { data: contacts } = await svc
+  // The ERROR is read (wave 159 round QZ, lane FQ4): a refused names read used to fall through to "Buyer" on every row —
+  // a failure drawn as a set of nameless buyers. The requests still list (they were read); each says its name is unavailable.
+  const { data: contacts, error: contactsError } = await svc
     .from("contacts").select("id, first_name, last_name")
     .eq("brokerage_id", scope.brokerageId)
     .in("id", contactIds.length ? contactIds : ["00000000-0000-0000-0000-000000000000"])
+  if (contactsError) console.error("[offer-intents] listPendingOfferIntentsForAgent contact names read refused:", contactsError.message)
+  const missingName = contactsError ? "Name unavailable" : "Buyer"
   const nameById = new Map(
-    ((contacts ?? []) as any[]).map((c) => [c.id, [c.first_name, c.last_name].filter(Boolean).join(" ") || "Buyer"]),
+    ((contactsError ? [] : (contacts ?? [])) as any[]).map((c) => [c.id, [c.first_name, c.last_name].filter(Boolean).join(" ") || "Buyer"]),
   )
 
   return {
@@ -136,7 +140,7 @@ export async function listPendingOfferIntentsForAgent(): Promise<
     intents: rows.map((r) => ({
       id: r.id,
       contact_id: r.contact_id,
-      contact_name: nameById.get(r.contact_id) ?? "Buyer",
+      contact_name: nameById.get(r.contact_id) ?? missingName,
       listing_id: r.listing_id ?? null,
       property_address: r.property_address ?? null,
       status: r.status,

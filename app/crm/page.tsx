@@ -79,7 +79,6 @@ import {
   Phone,
   MapPin,
   Loader2,
-  RefreshCw,
   ArrowLeft,
   Brain,
   MessageSquare,
@@ -3384,7 +3383,7 @@ export default function CRMPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            className="order-first sm:order-last bg-blue-600 hover:bg-blue-700 text-white min-h-touch sm:min-h-0"
+            className="order-first sm:order-last min-h-touch sm:min-h-0"
             onClick={handleOpenAddDialog}
           >
             <Plus className="h-4 w-4 mr-2" />
@@ -3416,20 +3415,8 @@ export default function CRMPage() {
               Rank who to call next
             </Button>
           )}
-          {showBookActions && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-touch sm:min-h-0"
-              onClick={loadContacts}
-              disabled={loading}
-            >
-              <RefreshCw
-                className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`}
-              />
-              Refresh
-            </Button>
-          )}
+          {/* The header's own Refresh is gone (wave 159 round QZ, lane FQ4): it sat beside the book strip's refresh, two
+              buttons for one act. The strip's button now reloads the list too (ContactsAnalyticsStrip onRefresh). */}
         </div>
       </div>
 
@@ -3442,14 +3429,15 @@ export default function CRMPage() {
           you filtered to, this is the shape of the whole book you may see. The
           endpoint scopes itself from the SESSION (§4), so nothing on this page
           is passed to it. */}
-      <ContactsAnalyticsStrip />
+      <ContactsAnalyticsStrip onRefresh={showBookActions ? loadContacts : undefined} />
 
       {!error && (<>
       {/* Search */}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
         <Input
-          placeholder="Search by name, email, phone, or city..."
+          placeholder="Search name, email, phone, city"
+          aria-label="Search contacts by name, email, phone or city"
           value={search}
           onChange={(e) => handleSearchChange(e.target.value)}
           className="pl-10 pr-10"
@@ -3465,8 +3453,28 @@ export default function CRMPage() {
         </p>
       )}
 
-      {/* Contact type filter tabs — scroll sideways on a phone rather than clip the last tab */}
-      <div className="flex items-center gap-1 border-b overflow-x-auto">
+      {/* Contact type filter — on a phone ONE labeled picker (five tabs ran off the edge with no sign they scrolled, wave
+          159 round QZ, lane FQ4); from sm up, the tabs. Both say CONTACT_TYPE_LABELS and set the same filter. */}
+      <div className="flex items-center gap-2 sm:hidden">
+        <label htmlFor="crm-type-filter" className="text-sm font-medium text-muted-foreground shrink-0">Show</label>
+        <select
+          id="crm-type-filter"
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)}
+          className="min-h-touch flex-1 min-w-0 rounded-md border border-input bg-background px-3 text-sm"
+        >
+          {(["all", "buyer", "seller", "both", "lifetime_customer"] as const).map((t) => (
+            <option key={t} value={t}>{t === "all" ? "All Contacts" : CONTACT_TYPE_LABELS[t]}</option>
+          ))}
+        </select>
+        {(typeFilter === "buyer" || typeFilter === "seller") && (
+          <Link href="/dashboard/buyers/fatigue" className="inline-flex min-h-touch shrink-0 items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Fatigue
+          </Link>
+        )}
+      </div>
+      <div className="hidden sm:flex items-center gap-1 border-b overflow-x-auto">
         {(["all", "buyer", "seller", "both", "lifetime_customer"] as const).map((t) => (
           <button
             key={t}
@@ -3746,7 +3754,7 @@ export default function CRMPage() {
                 <div className="flex-1 min-w-0">
                   {/* Name + badges */}
                   <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                    <span className="font-semibold text-sm truncate max-w-[170px]">
+                    <span className="font-semibold text-sm truncate max-w-full">
                       {contact.first_name} {contact.last_name}
                     </span>
                     {contact.contact_type && (
@@ -3756,7 +3764,8 @@ export default function CRMPage() {
                     )}
                     {contact.status && (
                       <Badge className={cn("text-[10px] px-1.5 py-0 h-[18px] leading-none", STATUS_COLORS[contact.status] ?? "bg-gray-100 text-gray-600")}>
-                        {contact.status.replace(/_/g, " ")}
+                        {/* The ONE status label (CONTACT_STATUS_LABELS) — the chip said "qualified" beside "Qualified · 2" (lane FQ4). */}
+                        {CONTACT_STATUS_LABELS[contact.status as ContactStatus] ?? contact.status.replace(/_/g, " ")}
                       </Badge>
                     )}
                     {(contact as any).ai_isa_enabled && (
@@ -3796,7 +3805,8 @@ export default function CRMPage() {
                     {(contact.city || contact.state) && (
                       <span className="flex items-center gap-0.5">
                         <MapPin className="h-3 w-3 shrink-0" />
-                        {[contact.city, contact.state].filter(Boolean).join(", ")}
+                        {/* The place stays on one line ("Port Wren, FL" broke after "Port" with the row's right half empty). */}
+                        <span className="whitespace-nowrap">{[contact.city, contact.state].filter(Boolean).join(", ")}</span>
                       </span>
                     )}
                   </div>
@@ -3830,12 +3840,15 @@ export default function CRMPage() {
                     </div>
                   )}
 
-                  {/* Quick actions — fade in on hover */}
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  {/* Quick actions — fade in on hover or keyboard focus. Not drawn on a phone: there is no hover there, so they
+                      were invisible yet held ~80px of the row, truncating the email and wrapping the city beside empty
+                      space (wave 159 round QZ, lane FQ4). On a phone the row opens the contact, where every channel is. */}
+                  <div className="hidden sm:flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                     {contact.phone && !contact.phone_opt_out && (
                       <button
                         type="button"
                         title="Call"
+                        aria-label={`Call ${contact.first_name ?? "this contact"}`}
                         className="h-6 w-6 rounded-full border bg-background flex items-center justify-center text-muted-foreground hover:text-green-600 hover:border-green-400 transition-colors"
                         onClick={(e) => { e.stopPropagation(); window.location.href = `tel:${contact.phone}` }}
                       >
@@ -3846,6 +3859,7 @@ export default function CRMPage() {
                       <button
                         type="button"
                         title="Email"
+                        aria-label={`Email ${contact.first_name ?? "this contact"}`}
                         className="h-6 w-6 rounded-full border bg-background flex items-center justify-center text-muted-foreground hover:text-blue-600 hover:border-blue-400 transition-colors"
                         onClick={(e) => { e.stopPropagation(); handleSelectContact(contact.id) }}
                       >
@@ -3856,6 +3870,7 @@ export default function CRMPage() {
                       <button
                         type="button"
                         title="SMS"
+                        aria-label={`Text ${contact.first_name ?? "this contact"}`}
                         className="h-6 w-6 rounded-full border bg-background flex items-center justify-center text-muted-foreground hover:text-purple-600 hover:border-purple-400 transition-colors"
                         onClick={(e) => { e.stopPropagation(); handleSelectContact(contact.id) }}
                       >

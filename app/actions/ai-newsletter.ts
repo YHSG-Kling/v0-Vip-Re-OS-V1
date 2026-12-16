@@ -15,6 +15,8 @@ import { handleError } from "@/lib/errors"
 import { z } from "zod"
 import { mayUseFeature } from "@/lib/billing/billing-access"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+// The ONE per-contact gate (own / team / office / assigned / compliance read-only) — manageSubscriberBatch asks it per contact.
+import { assertCanActOnContact } from "@/lib/auth/contact-access"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
 import { KernelEvent } from "@/lib/kernel/events"
@@ -1483,6 +1485,28 @@ export async function manageSubscriberBatch(params: {
     for (const contactId of contactIds) {
       if (!isValidUUID(contactId)) {
         skipped.push({ contactId, reason: "not a valid contact id" })
+        continue
+      }
+
+      // WAVE 159 · ROUND QZ · LANE FQ4 — THE SAME CONTACT RULE AS EVERY OTHER CONTACT WRITE. The brokerage check below was
+      // the only gate, and the read before it goes through the session client, so row security alone decided whose
+      // subscription this endpoint (a "use server" export — a public door) may change. That is not the app's contact rule:
+      // RLS admits a team lead by the contact's stale team_id until the m1465 twin is applied, and it applies neither the
+      // per-office scope of a broker nor the assigned-only reach of a coordinator or ISA, nor the compliance officer's
+      // read-only seat. A subscription change is a write to the person's mail, so it asks the ONE gate
+      // (lib/auth/contact-access.ts assertCanActOnContact, intent "write") per contact — the gate the contact's own
+      // screen, enrichment and agreements use — and a contact it refuses is SKIPPED with the reason, never changed.
+      // (manageSubscribers above takes a typed address and reads no contacts row, so it has no contact to gate.)
+      const gate = await assertCanActOnContact(contactId, { intent: "write" })
+      if (!gate.ok) {
+        skipped.push({
+          contactId,
+          reason: gate.code === "compliance_act"
+            ? "a compliance officer does not change a contact's subscriptions"
+            : /^Could not load/.test(gate.error)
+              ? "could not be checked right now — nothing was changed"
+              : "not one of the contacts you work — nothing was changed",
+        })
         continue
       }
 

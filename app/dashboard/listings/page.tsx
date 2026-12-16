@@ -11,6 +11,12 @@ import { resolveUserTeam } from "@/lib/kernel/resolve-user-team"
 import { ListingStatusSelect } from "@/app/components/dashboard/listings/listing-status-select"
 import { MassCMAButton } from "@/app/components/dashboard/listings/mass-cma-button"
 import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+// ONE deal vocabulary (CLAUDE.md §6) — the same three the transactions board reads: which statuses are a deal under
+// contract (lib/transactions/transaction-status.ts), the label each status is shown with (lib/kernel/status-override.ts),
+// and the closing day a deal is expected on (lib/transactions/closing-dates.ts).
+import { isInEscrow } from "@/lib/transactions/transaction-status"
+import { statusLabel } from "@/lib/kernel/status-override"
+import { resolveClosingDates } from "@/lib/transactions/closing-dates"
 import {
   Home,
   DollarSign,
@@ -38,12 +44,13 @@ function daysOnMarket(stageUpdatedAt: string | null | undefined): number | null 
 /** The page header — one name for the screen: "My Listings", the same words as the nav item, top bar and breadcrumb. */
 function ListingsHeader({ brokerageName }: { brokerageName: string | null }) {
   return (
-    <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-      <div className="min-w-0">
+    <div className="min-w-0">
+      {/* The brokerage's name sits beside the title on its baseline (as My Contacts does), not floating alone at the right. */}
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 className="text-2xl font-bold text-foreground">My Listings</h1>
-        <p className="text-muted-foreground">Your property inventory and how it is performing</p>
+        {brokerageName && <span className="text-sm font-medium text-muted-foreground">{brokerageName}</span>}
       </div>
-      {brokerageName && <p className="text-sm font-medium text-muted-foreground sm:shrink-0 sm:pt-1">{brokerageName}</p>}
+      <p className="text-muted-foreground">Your property inventory and how it is performing</p>
     </div>
   )
 }
@@ -64,6 +71,54 @@ function ListingsLoadFailure({ brokerageName }: { brokerageName: string | null }
         detail="Nothing has been changed — your listings are still on file. Try again in a moment, or tell your broker if it keeps happening."
         next={{ label: "Try again", href: "/dashboard/listings" }}
       />
+    </div>
+  )
+}
+
+/** A YYYY-MM-DD day shown as itself (no timezone shift) — the transactions board's own format. */
+function formatDay(d: string): string {
+  const t = new Date(`${d}T12:00:00Z`)
+  return Number.isFinite(t.getTime()) ? t.toLocaleDateString("en-US", { timeZone: "UTC" }) : d
+}
+
+/** The deal a listing is under contract on — the facts the row shows in place of the listing's own status. */
+type ListingDeal = { id: string; status: string; price: number | null; closingDay: string | null; closingExpected: boolean }
+
+/**
+ * WAVE 159 · ROUND QZ · LANE FQ4 — THE LISTING SAYS WHAT ITS DEAL SAYS.
+ * `listings.status` moves only through the listing's own lifecycle machine (lib/kernel/lifecycle.ts statusForStage) and on
+ * close (lib/kernel/transactions.ts sets "sold"). An accepted offer moves the TRANSACTION to under contract
+ * (lib/transactions/offer-bridge.ts, entityType "transaction") and leaves the listing row where it was — so the same house
+ * read "Active · $450,500" here and "Under Contract · $446,000 · closing 12/28" on Transactions. The real model allows that
+ * divergence, so the board derives the row from the deal: a listing with a deal IN ESCROW shows the deal's status label,
+ * contract price and closing day, counts under Pending/Contract, and leaves Active Listings, Total Volume and the days-on-
+ * market average. The listing row itself is not rewritten here (a page render is not a lifecycle transition).
+ */
+function dealsByListing(rows: Array<Record<string, any>>): Record<string, ListingDeal> {
+  const out: Record<string, ListingDeal> = {}
+  for (const t of rows) {
+    const status = String(t.status ?? "").toLowerCase()
+    if (!t.listing_id || !isInEscrow(status) || out[t.listing_id]) continue
+    const c = resolveClosingDates(t)
+    const day = c.anticipated?.date ?? c.contractual?.date ?? null
+    const price = t.purchase_price == null ? null : Number(t.purchase_price)
+    out[t.listing_id] = { id: String(t.id), status, price: price != null && Number.isFinite(price) ? price : null, closingDay: day, closingExpected: !!c.anticipated && day === c.anticipated.date }
+  }
+  return out
+}
+
+/** The listing's own cover when no photo is on file: its street number and street over the brand color — a title, never a
+ *  grey box with a house glyph — with the brokerage's logo in the corner when one is on file. */
+function ListingCover({ address, logoUrl }: { address: string | null; logoUrl: string | null }) {
+  const a = String(address ?? "").split(",")[0].trim()
+  const m = /^(\d+[A-Za-z]?)\s+(.*)$/.exec(a)
+  const number = m ? m[1] : null
+  const street = (m ? m[2] : a) || "Address not set"
+  return (
+    <div className="relative flex h-full w-full flex-col items-center justify-center bg-primary px-1 text-center text-primary-foreground" data-listing-cover>
+      {number && <span className="text-sm font-bold leading-none sm:text-base">{number}</span>}
+      <span className="mt-0.5 line-clamp-2 text-[9px] font-medium leading-tight opacity-90 sm:text-[10px]">{street}</span>
+      {logoUrl && <img src={logoUrl} alt="" className="absolute bottom-0.5 right-0.5 h-2.5 w-auto max-w-[60%] object-contain opacity-80" />}
     </div>
   )
 }
@@ -109,9 +164,10 @@ export default async function ListingsPage() {
   // The brokerage's name beside the H1 (identity — the transactions page already shows it). The tenant is the session's
   // own users row. A refused or empty read omits the label; it is a name, never a number.
   const { data: brokerageRow, error: brokerageError } = brokerageId
-    ? await supabase.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+    ? await supabase.from("brokerages").select("name, logo_url").eq("id", brokerageId).maybeSingle()
     : { data: null, error: null }
   const brokerageName = !brokerageError ? ((brokerageRow as { name?: string | null } | null)?.name ?? null) : null
+  const brokerageLogoUrl = !brokerageError ? ((brokerageRow as { logo_url?: string | null } | null)?.logo_url ?? null) : null
   // ONE ANSWER for "which team is this agent on" (lib/kernel/resolve-user-team.ts)
   // — threaded to FormWizard.teamId (via ListingsNewButton), which scopes
   // e-sign template/provider resolution to the agent's team.
@@ -156,11 +212,24 @@ export default async function ListingsPage() {
     offerCountByListing[offer.listing_id] = (offerCountByListing[offer.listing_id] ?? 0) + 1
   }
 
-  // Calculate stats
-  const activeListings = board.filter(l => l.status === "active")
+  // The deals on these listings (wave 159 round QZ, lane FQ4 — see dealsByListing). The ERROR is read: a refused read is a
+  // PARTIAL failure — the listings render with their own status, and the board says contract status is unavailable.
+  const { data: dealRows, error: dealsError } = listingIds.length > 0
+    ? await supabase
+        .from("transactions")
+        .select("id, listing_id, status, purchase_price, estimated_close_date, close_date, actual_close_date, contract_closing_date, contract_closing_terms, contract_closing_source")
+        .in("listing_id", listingIds)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+    : { data: [], error: null }
+  const dealsUnavailable = !!dealsError
+  const dealByListing = dealsUnavailable ? {} : dealsByListing((dealRows ?? []) as Array<Record<string, any>>)
+
+  // Calculate stats. A listing whose deal is in escrow is under contract whatever its own row still says.
+  const activeListings = board.filter(l => l.status === "active" && !dealByListing[l.id])
   // `under_contract` is a DEAL status, never a listings.status (the live CHECK: scripts/check-vocabularies.ts) — a listing
-  // under contract reads "pending", so that is the one value this count can match.
-  const pendingListings = board.filter(l => l.status === "pending")
+  // under contract reads "pending" on its own row, or carries a deal in escrow; either counts here, once.
+  const pendingListings = board.filter(l => l.status === "pending" || !!dealByListing[l.id])
   const comingSoonListings = board.filter(
     l => l.lifecycle_stage === "COMING_SOON_PREP" || l.lifecycle_stage === "COMING_SOON_ACTIVE"
   )
@@ -173,6 +242,7 @@ export default async function ListingsPage() {
     ? Math.round(knownDoms.reduce((sum, d) => sum + d, 0) / knownDoms.length)
     : null
   const hasListings = board.length > 0
+  const aiConfigured = !!process.env.AI_GATEWAY_API_KEY
 
   return (
     <div className="space-y-6">
@@ -198,7 +268,7 @@ export default async function ListingsPage() {
           </Button>
         </Link>
         <div className="flex-1 hidden sm:block" />
-        {hasListings ? (
+        {hasListings && aiConfigured ? (
           <>
             <Link href="/dashboard/listings/ai-pricing">
               <Button variant="ghost" size="sm" className="gap-2 text-primary min-h-touch sm:min-h-0">
@@ -208,6 +278,13 @@ export default async function ListingsPage() {
             </Link>
             {agentRecord?.id && <MassCMAButton />}
           </>
+        ) : hasListings ? (
+          /* Both tools write with an AI model; with no provider configured they could only fail, so the strip says why they
+             are not here instead of offering two buttons that end in an error (wave 159 round QZ, lane FQ4). */
+          <p className="flex items-center gap-2 self-center text-xs text-muted-foreground">
+            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+            AI price analysis and opportunity scans are off — no AI provider is configured.
+          </p>
         ) : (
           /* Nothing to analyze yet. The agent still learns both tools exist, from one visible line that says why they are not
              here — not from two buttons that can never be pressed (a title-only reason never shows on a phone, and the UI wiring
@@ -275,6 +352,10 @@ export default async function ListingsPage() {
                       from {knownDoms.length} of {activeListings.length} active listings with a start date
                     </p>
                   )}
+                  {/* "—" with a reason: active listings with no start date on file are not averaged as 0 (lane FQ4). */}
+                  {avgDaysOnMarket == null && activeListings.length > 0 && (
+                    <p className="text-xs text-muted-foreground">No start date on file</p>
+                  )}
                 </div>
                 <TrendingUp className="h-8 w-8 text-purple-500 opacity-50" />
               </div>
@@ -314,6 +395,12 @@ export default async function ListingsPage() {
                 Offers unavailable right now — a listing may have offers that are not shown here.
               </p>
             )}
+            {dealsUnavailable && (
+              <p role="status" className="flex items-center gap-1.5 text-xs text-amber-700">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                Contract status unavailable right now — a listing may be under contract without it showing here.
+              </p>
+            )}
           </CardHeader>
           <CardContent className="p-0">
             {hasListings ? (
@@ -322,11 +409,14 @@ export default async function ListingsPage() {
                     const isComingSoon =
                       listing.lifecycle_stage === "COMING_SOON_PREP" ||
                       listing.lifecycle_stage === "COMING_SOON_ACTIVE"
-                    const statusConfig = isComingSoon
+                    const deal = dealByListing[listing.id] ?? null
+                    const statusConfig = deal
+                      ? { ...STATUS_CONFIG.under_contract, label: statusLabel("transaction", deal.status) }
+                      : isComingSoon
                       ? STATUS_CONFIG.coming_soon
                       : STATUS_CONFIG[listing.status] || STATUS_CONFIG.active
                     const pendingOffers = offerCountByListing[listing.id] ?? 0
-                    const dom = daysOnMarket(listing.stage_updated_at)
+                    const dom = deal ? null : daysOnMarket(listing.stage_updated_at)
                     return (
                       /* MOBILE ADAPTS: below sm the row stacks — address (wrapping, never truncated to nothing), then the
                          facts, then price, then the controls on their own line — so nothing overlaps at 360–390. */
@@ -336,11 +426,12 @@ export default async function ListingsPage() {
                           className="flex-1 p-4 pb-2 sm:pb-4 flex items-start sm:items-center gap-3 sm:gap-4 min-w-0"
                         >
                           <div className="flex-shrink-0 w-12 h-12 sm:w-16 sm:h-16 bg-muted rounded-lg overflow-hidden flex items-center justify-center">
-                            {/* The listing's own photo where one is on file; the house glyph only when none is. */}
+                            {/* The listing's own photo where one is on file; its titled cover (street number and street over
+                                the brand color) when none is — never a generic house glyph (wave 159 round QZ, lane FQ4). */}
                             {listing.primary_photo_url ? (
                               <img src={listing.primary_photo_url} alt="" className="h-full w-full object-cover" />
                             ) : (
-                              <Home className="h-6 w-6 text-muted-foreground" />
+                              <ListingCover address={listing.address} logoUrl={brokerageLogoUrl} />
                             )}
                           </div>
                           <div className="flex-1 min-w-0 flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
@@ -368,9 +459,22 @@ export default async function ListingsPage() {
                               </div>
                             </div>
                             <div className="sm:flex-shrink-0 sm:text-right">
-                              <p className="text-lg font-bold text-foreground">
-                                {listing.list_price != null ? `$${listing.list_price.toLocaleString()}` : "Price not set"}
-                              </p>
+                              {deal ? (
+                                <>
+                                  <p className="text-lg font-bold text-foreground" data-contract-price>
+                                    {deal.price != null ? `$${deal.price.toLocaleString()}` : "Contract price not set"}
+                                  </p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {deal.price != null ? "Contract price" : ""}
+                                    {deal.price != null && listing.list_price != null ? ` · listed at $${listing.list_price.toLocaleString()}` : ""}
+                                    {deal.closingDay ? `${deal.price != null ? " · " : ""}closing ${formatDay(deal.closingDay)}${deal.closingExpected ? " (expected)" : ""}` : ""}
+                                  </p>
+                                </>
+                              ) : (
+                                <p className="text-lg font-bold text-foreground">
+                                  {listing.list_price != null ? `$${listing.list_price.toLocaleString()}` : "Price not set"}
+                                </p>
+                              )}
                               <div className="flex items-center sm:justify-end gap-3 mt-0.5 text-xs text-muted-foreground">
                                 {listing.showing_count != null && listing.showing_count > 0 && (
                                   <span className="flex items-center gap-1">
@@ -384,17 +488,17 @@ export default async function ListingsPage() {
                               </div>
                             </div>
                           </div>
-                          <ArrowRight className="hidden sm:block h-4 w-4 shrink-0 text-muted-foreground" />
+                          <ArrowRight className="hidden sm:block h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          <span className="sr-only">Open the listing</span>
                         </Link>
                         <div className="flex flex-wrap items-center gap-1 px-4 pb-3 sm:p-0 sm:pr-3 sm:flex-nowrap">
                           {/* The one obvious next step: an offer on the listing is a link to the seller's decision room,
                               not a passive chip. Outside the row link (a link inside a link is invalid HTML). */}
                           {pendingOffers > 0 && (
-                            <Link
-                              href={`/dashboard/listings/${listing.id}/offers`}
-                              className="inline-flex min-h-touch sm:min-h-0 items-center rounded-md bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-200"
-                            >
-                              Review {pendingOffers} offer{pendingOffers !== 1 ? "s" : ""} →
+                            <Link href={`/dashboard/listings/${listing.id}/offers`}>
+                              <Button size="sm" className="min-h-touch sm:min-h-0">
+                                Review {pendingOffers} offer{pendingOffers !== 1 ? "s" : ""}
+                              </Button>
                             </Link>
                           )}
                           <ListingStatusSelect
@@ -445,7 +549,7 @@ export default async function ListingsPage() {
               city={refListing.city}
               state={refListing.state}
               agentId={agentId}
-              aiConfigured={!!process.env.AI_GATEWAY_API_KEY}
+              aiConfigured={aiConfigured}
             />
           )
         })()}

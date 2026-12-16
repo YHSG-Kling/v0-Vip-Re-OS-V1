@@ -76,8 +76,8 @@ export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = t
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* Action buttons */}
-        <div className="flex gap-2">
+        {/* Action buttons — they WRAP: side by side they made the page 401px wide at 390 (wave 159 round QZ, lane FQ4). */}
+        <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="outline"

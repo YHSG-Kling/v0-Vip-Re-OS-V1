@@ -38,7 +38,7 @@ export default async function BuyerOfferRequestsPage() {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold">Buyer Offer Requests</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Buyers who hit "submit an offer" in their portal. They never see the forms — acknowledge, dismiss, or start the offer yourself.
+            When a buyer asks for an offer in their portal, the request lands here. You write the offer — acknowledge the request, dismiss it, or start the offer yourself.
           </p>
         </div>
         <div className="shrink-0">

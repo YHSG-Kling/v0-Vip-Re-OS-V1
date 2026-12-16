@@ -25,6 +25,9 @@ import { SurfaceState, RoleGateNotice } from "@/app/components/shared/role-gate-
 import { isOpenDeal } from "@/lib/transactions/transaction-status"
 import { statusLabel } from "@/lib/kernel/status-override"
 import { resolveClosingDates } from "@/lib/transactions/closing-dates"
+// Whole calendar days to a closing day — the closing war room's ONE day count (lib/kernel/closing-war-room.ts:200).
+import { daysToClose } from "@/lib/kernel/closing-war-room"
+import { pluralize } from "@/lib/utils"
 
 export const dynamic = "force-dynamic"
 
@@ -70,7 +73,8 @@ function closingOf(tx: Record<string, any>): ClosingCell {
 
 function TransactionsHeader({ brokerageInfo }: { brokerageInfo: { name?: string | null; logo_url?: string | null } | null }) {
   return (
-    <div className="flex items-start justify-between gap-4">
+    /* Stacks below sm: the brokerage mark beside the title squeezed the subtitle onto two lines at 390 (lane FQ4). */
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
       <div className="min-w-0">
         {/* One name for the screen — the nav item, the top bar and the H1 all say "Transactions". */}
         <h1 className="text-xl sm:text-2xl font-bold text-foreground text-balance">Transactions</h1>
@@ -202,13 +206,29 @@ export default async function TransactionsPage() {
     return rl === "high" || rl === "critical" || rl === "medium" || rl === "at_risk" || health.overall_score < 60
   })
 
+  // WAVE 159 · ROUND QZ · LANE FQ4 — "Not scored" is not "0 at risk". An open deal with no health score has not been
+  // checked; counting it as not-at-risk drew "At Risk 0" beside rows that each said "Not scored yet". The tile counts only
+  // SCORED open deals and says how many were scored; with none scored it says so instead of a number.
+  const scoredOpenDeals = openDeals.filter(t => !!healthByTxId[t.id])
+  const unscoredOpen = openDeals.length - scoredOpenDeals.length
+  const atRiskValue: string | number = healthUnavailable ? "—" : openDeals.length > 0 && scoredOpenDeals.length === 0 ? "Not scored" : atRiskDeals.length
+  const atRiskNote: string | null = healthUnavailable
+    ? "Health scores unavailable"
+    : unscoredOpen > 0
+      ? scoredOpenDeals.length === 0
+        ? `${pluralize(unscoredOpen, "open deal")} not scored yet`
+        : `of ${scoredOpenDeals.length} scored · ${unscoredOpen} not scored yet`
+      : null
+
   // Days to the expected closing day for open deals (the ONE closing-date model — an open deal's day is its anticipated
-  // or contractual date; close_date alone is empty on a deal that has not closed).
-  const todayMs = Date.now()
+  // or contractual date; close_date alone is empty on a deal that has not closed). The count is WHOLE CALENDAR DAYS from
+  // today (the war room's daysToClose): 12/16 → 12/28 is 12 days. It used to ceil the hours to 23:59:59 on the closing
+  // day, which said 13 (wave 159 round QZ, lane FQ4).
+  const today = new Date()
   const upcomingClosings = openDeals
     .map(t => ({ ...t, closing: closingOf(t) }))
     .filter(t => t.closing)
-    .map(t => ({ ...t, daysToClose: Math.ceil((new Date(`${t.closing!.day}T23:59:59Z`).getTime() - todayMs) / (1000 * 60 * 60 * 24)) }))
+    .map(t => ({ ...t, daysToClose: daysToClose(t.closing!.day, today) ?? -1 }))
     .filter(t => t.daysToClose >= 0 && t.daysToClose <= 30)
     .sort((a, b) => a.daysToClose - b.daysToClose)
 
@@ -217,12 +237,15 @@ export default async function TransactionsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Page Header FIRST — the screen's name leads, then its actions (the strip used to sit above the H1). */}
+      <div className="px-4 sm:px-6 pt-6">
+        <TransactionsHeader brokerageInfo={brokerageInfo} />
+      </div>
+
       {/* Command Strip */}
       <TransactionCommandStrip />
 
       <div className="px-4 sm:px-6 space-y-6">
-        {/* Page Header */}
-        <TransactionsHeader brokerageInfo={brokerageInfo} />
 
         {/* Status Radar */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -267,8 +290,8 @@ export default async function TransactionsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm text-muted-foreground">At Risk</p>
-                  <p className="text-2xl font-bold text-foreground" data-at-risk>{healthUnavailable ? "—" : atRiskDeals.length}</p>
-                  {healthUnavailable && <p className="text-xs text-muted-foreground">Health scores unavailable</p>}
+                  <p className={`${typeof atRiskValue === "number" ? "text-2xl" : "text-lg"} font-bold text-foreground`} data-at-risk>{atRiskValue}</p>
+                  {atRiskNote && <p className="text-xs text-muted-foreground" data-at-risk-note>{atRiskNote}</p>}
                 </div>
                 <AlertTriangle className={`h-8 w-8 opacity-50 ${atRiskDeals.length > 0 ? "text-red-500" : "text-purple-500"}`} />
               </div>
@@ -276,27 +299,19 @@ export default async function TransactionsPage() {
           </Card>
         </div>
 
-        {/* Upcoming Closings Alert */}
+        {/* Upcoming closings — one line, the days written out ("in 12 days"), each address a link to its deal. */}
         {upcomingClosings.length > 0 && (
-          <Card className="border-amber-200 bg-amber-50/50">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-amber-800 flex items-center gap-2">
-                <Calendar className="h-4 w-4" />
-                Upcoming Closings
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="flex flex-wrap gap-2">
-                {upcomingClosings.slice(0, 5).map(tx => (
-                  <Link key={tx.id} href={`/dashboard/transactions/${tx.id}`}>
-                    <Badge variant="outline" className="bg-white hover:bg-amber-100 cursor-pointer">
-                      {tx.property_address?.split(",")[0] || "TBD"} - {tx.daysToClose}d
-                    </Badge>
-                  </Link>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-amber-200 bg-amber-50/50 px-3 py-2 text-sm text-amber-900" data-upcoming-closings>
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Calendar className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {upcomingClosings.length === 1 ? "Next closing:" : "Next closings:"}
+            </span>
+            {upcomingClosings.slice(0, 5).map(tx => (
+              <Link key={tx.id} href={`/dashboard/transactions/${tx.id}`} className="underline-offset-2 hover:underline">
+                {tx.property_address?.split(",")[0] || "Address not set"} {tx.daysToClose === 0 ? "today" : tx.daysToClose === 1 ? "tomorrow" : `in ${tx.daysToClose} days`}
+              </Link>
+            ))}
+          </p>
         )}
 
         {/* Transactions Table */}
@@ -328,12 +343,12 @@ export default async function TransactionsPage() {
                 <FileText className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
                 <p className="text-base font-medium text-foreground mb-1">No transactions yet</p>
                 <p className="text-sm text-muted-foreground mb-6">
-                  A transaction starts from a contact you are working with — open the contact and start the deal there.
+                  Use New transaction above, or open a contact you are working with and start the deal from there.
                 </p>
                 <div className="flex flex-col items-center gap-3">
-                  {/* /dashboard/transactions/new does not exist — link to contacts to start a transaction */}
+                  {/* The toolbar's "New transaction" is the one primary action; this is the secondary route through a contact. */}
                   <Link href="/crm">
-                    <Button>
+                    <Button variant="outline">
                       <Plus className="h-4 w-4 mr-2" />
                       Create from Contact
                     </Button>
@@ -367,7 +382,7 @@ export default async function TransactionsPage() {
                             <div className="flex items-center gap-2 flex-wrap">
                               <Badge className={STATUS_TONE[status] ?? NEUTRAL_TONE}>{statusLabel("transaction", status)}</Badge>
                               <span className="text-xs text-muted-foreground">
-                                {healthUnavailable ? "Health unavailable" : healthScore !== undefined ? `Health ${healthScore}/100${riskLevel ? ` · ${riskLevel.replace(/_/g, " ")}` : ""}` : "Health not scored yet"}
+                                {healthUnavailable ? "Health unavailable" : healthScore !== undefined ? `Health ${healthScore}/100${riskLevel ? ` · ${riskLevel.replace(/_/g, " ")}` : ""}` : isOpenDeal(status) ? "Health not scored yet" : null}
                               </span>
                             </div>
                           </div>
@@ -457,8 +472,11 @@ export default async function TransactionsPage() {
                                     </TooltipContent>
                                   </Tooltip>
                                 </TooltipProvider>
-                              ) : (
+                              ) : isOpenDeal(status) ? (
                                 <ScoreDealButton transactionId={tx.id} />
+                              ) : (
+                                /* A closed or lost deal is not scored — nothing to act on, so no "Score now". */
+                                <span className="text-xs text-muted-foreground">—<span className="sr-only">No health score for a deal that is not open</span></span>
                               )}
                             </td>
                             <td className="px-4 py-3 text-sm text-muted-foreground">

@@ -854,15 +854,9 @@ export default function LeadsPage() {
     return colors[status]
   }
 
-  const getLeadStatusBadge = (lead: any): { label: string; color: string } => {
-    if (!lead.agent_id && !lead.assigned_agent_id) return { label: "Unassigned", color: "bg-amber-100 text-amber-800" }
-    if (lead.lifecycle_state === "isa_qualifying") return { label: "AI-ISA Qualifying", color: "bg-purple-100 text-purple-800" }
-    if (lead.reengagement_status === "active") return { label: "Ghost Recovery", color: "bg-red-100 text-red-800" }
-    if (lead.lead_stage === "stale") return { label: "Stale", color: "bg-gray-100 text-gray-600" }
-    if (lead.lead_stage === "claimed") return { label: "Claimed", color: "bg-blue-100 text-blue-800" }
-    if (lead.lead_stage === "qualified") return { label: "Qualified", color: "bg-green-100 text-green-800" }
-    return { label: lead.lead_stage || "New", color: "bg-slate-100 text-slate-700" }
-  }
+  // TOMBSTONE (wave 159 round QZ, lane FQ4 — CLAUDE.md §1 case 3, §6): a local `getLeadStatusBadge(lead)` stood here, a
+  // second stage vocabulary ("AI-ISA Qualifying", "Ghost Recovery") that nothing on this page called. The one stage chip is
+  // app/components/leads/LeadStatusBadge.tsx (leadStatusChips), which every row renders.
 
   /** One lead's row actions — the same controls in the table (md and up) and on the stacked phone card. */
   const renderLeadActions = (lead: Lead) => (
@@ -891,6 +885,8 @@ export default function LeadsPage() {
         ) : (
           <Sparkles className="h-4 w-4" />
         )}
+        {/* A word beside the icon on the phone card — three bare icons left a person guessing (lane FQ4). */}
+        <span className="md:hidden">Enrich</span>
       </Button>
       {/* Converted badge */}
       {convertedIds.has(lead.id) && convertSuccessMap[lead.id] ? (
@@ -928,6 +924,7 @@ export default function LeadsPage() {
           title="Convert to a contact"
         >
           <UserPlus className="h-4 w-4" />
+          <span className="md:hidden">Convert</span>
         </Button>
       )}
       <Button
@@ -939,6 +936,7 @@ export default function LeadsPage() {
         title="Reject this lead"
       >
         <X className="h-4 w-4" />
+        <span className="md:hidden">Reject</span>
       </Button>
     </>
   )
@@ -1024,6 +1022,13 @@ export default function LeadsPage() {
     setScoreFilter("all"); setIntentFilter("all"); setStatusFilter("all"); setSourceFilter("all"); setIsaFilter("all"); setSearch("")
   }
   const emptyKind = leadDeskEmptyKind({ total, filtersActive, error: leadsError })
+  // WIDTH (wave 159 round QZ, lane FQ4): twelve columns pushed Created and Actions off the right edge at 1440. Email and phone
+  // share one Contact cell, the AI-ISA column folded into the Stage chips (leadStatusChips), and a column with NO value on
+  // any row of this page (AI score, intent, readiness) is not drawn — an empty column of dashes is width, not information.
+  const showAiScoreCol = leads.some((l) => formatAiScore(l.ai_score).scored)
+  const showIntentCol = leads.some((l) => !!l.intent)
+  const showReadinessCol = leads.some((l) => !!readiness[l.id])
+  const leadTableColumns = 7 + (showAiScoreCol ? 1 : 0) + (showIntentCol ? 1 : 0) + (showReadinessCol ? 1 : 0)
 
   // Non-admin agents: show gate screen instead of leads table
   if (roleResolved && !isAdminOrBroker) {
@@ -1193,9 +1198,9 @@ export default function LeadsPage() {
           </div>
         )}
 
-        {/* Filters Card */}
-        <Card>
-          <CardContent className="pt-6">
+        {/* Filters Card — the Card already pads itself (py-6); a second pt-6 left a band of blank space above the search. */}
+        <Card className="py-4">
+          <CardContent>
             <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
               {/* Search */}
               <div className="md:col-span-2">
@@ -1270,7 +1275,8 @@ export default function LeadsPage() {
               </Select>
             </div>
 
-            {/* Active Filters */}
+            {/* Active Filters — a row only when a filter is set (it was an empty 16px band under every unfiltered desk). */}
+            {(scoreFilter !== "all" || intentFilter !== "all" || statusFilter !== "all" || isaFilter !== "all") && (
             <div className="flex items-center gap-2 mt-4 flex-wrap">
               {scoreFilter !== "all" && (
                 <Badge variant="secondary" className="gap-1">
@@ -1305,6 +1311,7 @@ export default function LeadsPage() {
                 </Badge>
               )}
             </div>
+            )}
 
             {/* THE LIST REFUSED. Shown instead of an empty table that reads as
                 "this brokerage has no leads". */}
@@ -1988,7 +1995,8 @@ export default function LeadsPage() {
             <div className="flex flex-col items-start gap-1 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
               <span className="text-xs text-blue-700 font-medium">Assigned</span>
               <span className="text-2xl font-bold text-blue-900">{pipelineStats.assigned}</span>
-              <span className="text-xs text-blue-600">Active leads</span>
+              {/* "Active leads" sat under 0 beside rows whose Status read "Active" — this tile counts leads WITH AN AGENT. */}
+              <span className="text-xs text-blue-600">With an agent</span>
             </div>
             {/* ISA Working */}
             <button
@@ -2020,6 +2028,12 @@ export default function LeadsPage() {
               <span className="text-2xl font-bold text-orange-900">{pipelineStats.ghost_recovery}</span>
               <span className="text-xs text-orange-700">Review leads</span>
             </button>
+            {/* The tiles OVERLAP and now say so (wave 159 round QZ, lane FQ4): 24 Unassigned and 13 ISA Working read as 37
+                leads when they share most of one pool. Unassigned + Assigned is the whole pool; the other three are views of it. */}
+            <p className="col-span-full text-xs text-muted-foreground" data-lead-tiles-overlap>
+              Unassigned and Assigned together are every active lead. ISA Working, Stale and Ghost Recovery are leads from that
+              same pool, so one lead can be on two tiles.
+            </p>
           </div>
         )}
 
@@ -2054,17 +2068,18 @@ export default function LeadsPage() {
 
         <Card>
           <CardContent className="p-0">
-            {/* Says why the AI Property Match control in each row is inert, rather
-                than leaving an agent to discover it by clicking. */}
-            <div className="flex items-start gap-2 border-b bg-muted/40 px-4 py-2.5">
-              <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                <span className="font-medium text-foreground">AI Property Match runs on contacts, not on this screen.</span>{" "}
-                Property search reads the brokerage&apos;s IDX Broker feed, which is a contact capability — convert a
-                record here and open it in the CRM to use it. The control in each row is disabled for that reason, not
-                because it is unavailable.
-              </p>
-            </div>
+            {/* Says once where AI Property Match lives (the row control was REMOVED — see renderLeadActions), and only when
+                there are rows it would have been on. The old text still described "the control in each row … disabled". */}
+            {!loading && leads.length > 0 && (
+              <div className="flex items-start gap-2 border-b bg-muted/40 px-4 py-2.5">
+                <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  <span className="font-medium text-foreground">Matching homes to a buyer works on contacts.</span>{" "}
+                  Convert a lead, then open it in My Contacts to run AI Property Match.
+                  {!showAiScoreCol && " AI scores show here once scoring has run on these leads."}
+                </p>
+              </div>
+            )}
             {/* PHONE LAYOUT — below md the twelve-column table becomes one stacked card per lead (name, source, stage,
                 status, score, and the same actions), so nothing is cut off at the screen's edge. */}
             <div className="md:hidden divide-y" data-lead-cards>
@@ -2132,21 +2147,21 @@ export default function LeadsPage() {
                         <ArrowUpDown className="h-3 w-3" />
                       </button>
                     </TableHead>
-                    <TableHead>Email</TableHead>
-                    <TableHead>Phone</TableHead>
-                    <TableHead>
-                      <button
-                        onClick={() => handleSort("ai_score")}
-                        className="flex items-center gap-1 hover:text-foreground"
-                      >
-                        AI Score
-                        <ArrowUpDown className="h-3 w-3" />
-                      </button>
-                    </TableHead>
-                    <TableHead>Intent</TableHead>
+                    <TableHead>Contact</TableHead>
+                    {showAiScoreCol && (
+                      <TableHead>
+                        <button
+                          onClick={() => handleSort("ai_score")}
+                          className="flex items-center gap-1 hover:text-foreground"
+                        >
+                          AI Score
+                          <ArrowUpDown className="h-3 w-3" />
+                        </button>
+                      </TableHead>
+                    )}
+                    {showIntentCol && <TableHead>Intent</TableHead>}
                     <TableHead>Stage</TableHead>
-                    <TableHead>Readiness</TableHead>
-                    {isAdminOrBroker && <TableHead>AI-ISA</TableHead>}
+                    {showReadinessCol && <TableHead>Readiness</TableHead>}
                     <TableHead>
                       <button
                         onClick={() => handleSort("status")}
@@ -2171,14 +2186,14 @@ export default function LeadsPage() {
                 <TableBody>
                   {loading ? (
                     <TableRow>
-                      <TableCell colSpan={isAdminOrBroker ? 12 : 11} className="text-center py-12">
+                      <TableCell colSpan={leadTableColumns} className="text-center py-12">
                         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground mx-auto" />
                         <p className="text-sm text-muted-foreground mt-2">Loading leads...</p>
                       </TableCell>
                     </TableRow>
                   ) : leads.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={isAdminOrBroker ? 12 : 11} className="text-center py-16">
+                      <TableCell colSpan={leadTableColumns} className="text-center py-16">
                         {/* Two different empties: a desk with NO leads (no filter set) gets its first action; a filtered
                             view that matches nothing gets "clear the filters". A refused list shows its refusal above. */}
                         {emptyKind ? (
@@ -2198,30 +2213,37 @@ export default function LeadsPage() {
                         <TableCell className="font-medium">
                           {lead.first_name} {lead.last_name}
                         </TableCell>
-                        <TableCell className="text-muted-foreground">{lead.email || "—"}</TableCell>
-                        <TableCell className="text-muted-foreground">{lead.phone || "—"}</TableCell>
-                        <TableCell>
-                          {/* A lead with no AI score says so — never a bare "/5". */}
-                          {formatAiScore(lead.ai_score).scored ? (
-                            <Badge variant={getScoreBadgeVariant(lead.ai_score)} className={getScoreColor(lead.ai_score)}>
-                              {formatAiScore(lead.ai_score).text}
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground" data-ai-score-unscored>{formatAiScore(lead.ai_score).text}</span>
-                          )}
+                        <TableCell className="text-sm text-muted-foreground">
+                          <span className="block max-w-[220px] truncate" title={lead.email || undefined}>{lead.email || "No email"}</span>
+                          <span className="block text-xs whitespace-nowrap">{lead.phone || "No phone"}</span>
                         </TableCell>
-                        <TableCell>
-                          {lead.intent ? (
-                            <Badge variant="outline" className="capitalize">
-                              {lead.intent}
-                            </Badge>
-                          ) : (
-                            "—"
-                          )}
-                        </TableCell>
+                        {showAiScoreCol && (
+                          <TableCell>
+                            {/* A lead with no AI score says so — never a bare "/5". */}
+                            {formatAiScore(lead.ai_score).scored ? (
+                              <Badge variant={getScoreBadgeVariant(lead.ai_score)} className={getScoreColor(lead.ai_score)}>
+                                {formatAiScore(lead.ai_score).text}
+                              </Badge>
+                            ) : (
+                              <span className="text-xs text-muted-foreground" data-ai-score-unscored>{formatAiScore(lead.ai_score).text}</span>
+                            )}
+                          </TableCell>
+                        )}
+                        {showIntentCol && (
+                          <TableCell>
+                            {lead.intent ? (
+                              <Badge variant="outline" className="capitalize">
+                                {lead.intent}
+                              </Badge>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                        )}
                         <TableCell>
                           <LeadStatusBadge lead={lead} />
                         </TableCell>
+                        {showReadinessCol && (
                         <TableCell>
                           {readiness[lead.id] ? (
                             <Badge
@@ -2238,32 +2260,15 @@ export default function LeadsPage() {
                             <span className="text-xs text-muted-foreground">—</span>
                           )}
                         </TableCell>
-                        {isAdminOrBroker && (
-                          <TableCell>
-                            {lead.reengagement_status === "active" ? (
-                              <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 border border-purple-200">
-                                <Bot className="h-3 w-3" />
-                                Active
-                              </span>
-                            ) : lead.reengagement_status === "completed" ? (
-                              <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                Recovered
-                              </span>
-                            ) : lead.reengagement_status === "paused" ? (
-                              <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-100 text-amber-800 border border-amber-200">
-                                Paused
-                              </span>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            )}
-                          </TableCell>
                         )}
+                        {/* The AI-ISA column (Active / Recovered / Paused) is gone: the Stage chips carry the same three
+                            states from reengagement_status (leadStatusChips), once per row instead of twice. */}
                         <TableCell>
                           <Badge variant={getStatusColor(lead.status)} className="capitalize">
                             {lead.status}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-muted-foreground">
+                        <TableCell className="text-muted-foreground whitespace-nowrap">
                           {new Date(lead.created_at).toLocaleDateString()}
                         </TableCell>
                         <TableCell className="text-right">

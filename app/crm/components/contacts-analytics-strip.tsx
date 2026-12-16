@@ -107,7 +107,9 @@ function Breakdown({ label, counts, labelFor = humanize }: { label: string; coun
   )
 }
 
-export function ContactsAnalyticsStrip() {
+/** `onRefresh` — the page's own list reload, run with the book's: ONE refresh control for the screen (wave 159 round QZ,
+ *  lane FQ4 — the CRM header carried a second "Refresh" beside this one). */
+export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void } = {}) {
   const [analytics, setAnalytics] = useState<ContactAnalytics | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -157,13 +159,13 @@ export function ContactsAnalyticsStrip() {
               the type tabs below.
             </CardDescription>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => void load()} disabled={loading}>
+          <Button variant="ghost" size="sm" className="min-h-touch sm:min-h-0" onClick={() => { void load(); onRefresh?.() }} disabled={loading}>
             {loading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}
-            <span className="sr-only">Refresh book analytics</span>
+            <span className="sr-only">{onRefresh ? "Refresh your contacts and book analytics" : "Refresh book analytics"}</span>
           </Button>
         </div>
       </CardHeader>

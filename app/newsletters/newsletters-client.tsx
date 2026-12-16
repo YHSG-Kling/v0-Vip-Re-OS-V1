@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { StagedDraftBanner } from "@/app/components/shared/staged-draft-banner"
 import {
@@ -147,7 +147,13 @@ interface NewslettersClientProps {
     totalSubscribers: number
     avgOpenRate: number | null
     totalCampaigns: number
+    /** Sent issues; with an open rate of null it tells "no sends yet" from "sent, opens not measured yet". */
+    sentCampaigns?: number
   }
+  /** The subscriber and personalization panels (server-read), drawn UNDER THE CAMPAIGN LIST, inside its container — never
+   *  under the wizard. They used to render beside this component, so with the wizard open they sat in the DOM below it and
+   *  the page scrolled ~1,150px into what read as blank space at 390 (wave 159 round QZ, lane FQ4). */
+  belowList?: ReactNode
 }
 
 interface GeneratedSection {
@@ -602,7 +608,7 @@ function StepIndicator({ current, total, labels }: { current: number; total: num
               </div>
               <span
                 className={`text-[10px] font-medium ${active ? "block" : "hidden sm:block"} ${
-                  active ? "text-primary" : done ? "text-muted-foreground" : "text-muted-foreground/50"
+                  active ? "text-primary" : "text-muted-foreground"
                 }`}
               >
                 {labels[i]}
@@ -648,6 +654,8 @@ export function ContentStepIntro({
           <div className="space-y-1">
             <p className="font-medium">AI writing didn&apos;t run, so no content was written.</p>
             <p>{unavailable}</p>
+            {/* The retry is a CHECK, not a promise: AI writing is a workspace setting, so say who turns it on (lane FQ4). */}
+            <p className="text-xs">Your broker can turn AI writing on for the workspace — &ldquo;Try AI writing again&rdquo; checks whether it is on now.</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -700,6 +708,7 @@ export function NewslettersClient({
   brokerageId,
   campaigns: initialCampaigns,
   stats,
+  belowList,
 }: NewslettersClientProps) {
   const router = useRouter()
   const [campaigns, setCampaigns] = useState<Campaign[]>(initialCampaigns)
@@ -1358,15 +1367,24 @@ export function NewslettersClient({
 
   if (wizardOpen) {
     return (
-      <div className="min-h-screen bg-background">
+      <div className="bg-background">
         <div className="container mx-auto py-6 px-4 max-w-3xl">
-          {/* Wizard header */}
-          <div className="flex items-center justify-between mb-6">
-            <div>
+          {/* Wizard header — names the issue being written and, from the content step on, its sections in order, so a
+              person three steps in can see WHAT they are making (wave 159 round QZ, lane FQ4). */}
+          <div className="flex items-start justify-between gap-3 mb-6">
+            <div className="min-w-0">
               <h1 className="text-xl font-bold tracking-tight">{wizard.fixingCampaignId ? "Fix newsletter issue" : "Create Newsletter"}</h1>
+              {wizard.campaignName.trim() && (
+                <p className="text-sm font-medium text-foreground break-words" data-wizard-issue-name>{wizard.campaignName.trim()}</p>
+              )}
               <p className="text-sm text-muted-foreground">Step {step} of 6 — {STEP_LABELS[step - 1]}</p>
+              {step >= 3 && wizard.sections.length > 0 && (
+                <p className="mt-1 text-xs text-muted-foreground break-words" data-wizard-sections>
+                  Sections: {wizard.sections.join(" · ")}
+                </p>
+              )}
             </div>
-            <Button variant="ghost" size="sm" onClick={closeWizard} className="gap-1 text-muted-foreground">
+            <Button variant="ghost" size="sm" onClick={closeWizard} className="shrink-0 gap-1 text-muted-foreground">
               <X className="h-4 w-4" />
               Cancel
             </Button>
@@ -1531,7 +1549,8 @@ export function NewslettersClient({
           {/* ── STEP 3: AI CONTENT GENERATION ── */}
           {step === 3 && (
             <div className="space-y-4">
-              <Card>
+              {/* gap-3: the Card's own gap-6 under a one-line title read as a blank band at 390 (lane FQ4). */}
+              <Card className="gap-3">
                 <CardHeader>
                   <CardTitle className="text-base">AI Content Generation</CardTitle>
                 </CardHeader>
@@ -1627,8 +1646,8 @@ export function NewslettersClient({
               </Card>
 
               {/* ── Pull Local News ── */}
-              <Card>
-                <CardHeader className="pb-3">
+              <Card className="gap-3">
+                <CardHeader>
                   <CardTitle className="text-base flex items-center gap-2">
                     <Newspaper className="h-4 w-4 text-sky-500" />
                     Pull Local News
@@ -1643,7 +1662,7 @@ export function NewslettersClient({
                     <div className="space-y-1.5">
                       <Label className="text-xs">Market ZIP Codes</Label>
                       <Input
-                        placeholder="5-digit ZIP codes, separated by commas"
+                        placeholder="ZIP codes, comma-separated"
                         value={localNewsZips}
                         onChange={(e) => setLocalNewsZips(e.target.value)}
                       />
@@ -1651,7 +1670,7 @@ export function NewslettersClient({
                     <div className="space-y-1.5">
                       <Label className="text-xs">Market Name (optional)</Label>
                       <Input
-                        placeholder="The name your readers use for the area"
+                        placeholder="Area name"
                         value={localNewsMarket}
                         onChange={(e) => setLocalNewsMarket(e.target.value)}
                       />
@@ -2230,7 +2249,8 @@ export function NewslettersClient({
           {
             icon: TrendingUp,
             label: "Avg. Open Rate",
-            value: stats.avgOpenRate !== null ? `${stats.avgOpenRate.toFixed(1)}%` : "--",
+            // Never "--": say WHY there is no rate — nothing sent yet, or sent with no opens measured (lane FQ4).
+            value: stats.avgOpenRate !== null ? `${stats.avgOpenRate.toFixed(1)}%` : (stats.sentCampaigns ?? 0) > 0 ? "Not measured" : "No sends yet",
           },
         ].map(({ icon: Icon, label, value }) => (
           <Card key={label}>
@@ -2240,7 +2260,7 @@ export function NewslettersClient({
                   <Icon className="h-4 w-4 text-primary" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-lg font-bold sm:text-2xl">{value}</div>
+                  <div className={`font-bold ${typeof value === "string" && /[a-z]/.test(value) ? "text-sm sm:text-base" : "text-lg sm:text-2xl"}`}>{value}</div>
                   <p className="text-xs text-muted-foreground leading-tight">{label}</p>
                 </div>
               </div>
@@ -2372,9 +2392,13 @@ export function NewslettersClient({
                         className={`text-xs ${STATUS_COLORS[campaign.status] ?? "bg-muted text-muted-foreground"}`}
                         variant="secondary"
                       >
-                        {STATUS_LABELS[campaign.status] ?? "Saved"}
+                        {/* ONE chip: a held issue awaiting review reads "Held for review" — "Held" and "In review" sat side by
+                            side saying the same thing twice (wave 159 round QZ, lane FQ4). */}
+                        {campaign.status === "deferred" && campaign.approval_status === "pending_review"
+                          ? "Held for review"
+                          : STATUS_LABELS[campaign.status] ?? "Saved"}
                       </Badge>
-                      {campaign.approval_status === "pending_review" && (
+                      {campaign.approval_status === "pending_review" && campaign.status !== "deferred" && (
                         <Badge variant="outline" className="text-xs">In review</Badge>
                       )}
                     </div>
@@ -2415,12 +2439,12 @@ export function NewslettersClient({
                   <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
                     {campaign.status === "draft" && (
                       <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
-                        <Label htmlFor={`schedule-${campaign.id}`} className="sr-only">Send date and time</Label>
+                        {/* A visible label and room for the whole date and time (the unlabeled 176px box clipped the time). */}
+                        <Label htmlFor={`schedule-${campaign.id}`} className="text-xs text-muted-foreground">Send on</Label>
                         <Input
                           id={`schedule-${campaign.id}`}
                           type="datetime-local"
-                          aria-label="Send date and time"
-                          className="h-8 text-xs w-full sm:w-44"
+                          className="h-8 text-xs w-full sm:w-auto sm:min-w-[220px]"
                           value={scheduleDate}
                           onChange={(e) => setScheduleDate(e.target.value)}
                         />
@@ -2521,6 +2545,7 @@ export function NewslettersClient({
           ))}
         </div>
       )}
+      {belowList && <div className="mt-8 space-y-6">{belowList}</div>}
     </div>
   )
 }
