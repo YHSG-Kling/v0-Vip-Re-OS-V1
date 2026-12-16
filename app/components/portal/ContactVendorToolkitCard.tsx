@@ -157,7 +157,9 @@ export async function ContactVendorToolkitCard({ contactId, portalView, compact,
       {/* Two columns only when the CARD is wide enough (a container query), not the viewport: in the seller home's one-third
           column at 1440 a viewport breakpoint drew two columns 150 px wide and cut every name ("Harborline Lendin"). */}
       <CardContent className="@container">
-        <div className={`grid gap-2 ${compact ? "" : "@md:grid-cols-2"}`}>
+        {/* @3xl: three columns when the card spans a wide row alone (wave 159 round QZ, lane FQ3 — the seller home's bottom row
+            now gives a lone card the whole width instead of a third of it beside two empty columns). */}
+        <div className={`grid gap-2 ${compact ? "" : "@md:grid-cols-2 @3xl:grid-cols-3"}`}>
           {top.map((v) => (
             <Link
               key={v.id}

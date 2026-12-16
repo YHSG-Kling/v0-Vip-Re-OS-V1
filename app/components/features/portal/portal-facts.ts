@@ -14,6 +14,11 @@
 //   sellerVendorTeam     an ACTIVE listing's card said "Pre-Listing Vendor Team — stagers, photographers, cleaners" and
 //                        listed a lender and a title company. (Its raw lowercase categories now read through THE portal
 //                        label map — plainLabel(VENDOR_CATEGORY_LABELS, …), as lifetime-home.tsx already does — in the card.)
+//   buyerCriteria /      (lane FQ3) a $758,000 home was badged "Best fit for you" under the page's own "$380,000 – $640,000"
+//   homeFitForBuyer      budget card, and Coming Soon showed Cedar Hills homes to a buyer whose areas are three other towns:
+//                        the budget card, the fit badges and the Coming Soon row now read ONE criteria object.
+//   sellerListingActivity (lane FQ3) "buyers are seeing it" sat beside 0 views / 0 showings / 0 inquiries that nobody had
+//                        measured. A count nobody took says so; the sentence follows the counts.
 
 import { computeDaysOnMarketForListing, resolveMlsLiveDates, type MlsLiveDateColumns, type MlsLiveBasis } from "@/lib/listings/compute-dom"
 import { VENDOR_CATEGORY_GROUPS } from "@/lib/kernel/vendor-categories"
@@ -56,13 +61,28 @@ const rangeText = (lo: number | null, hi: number | null): string | null =>
 const positive = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null)
 
 /**
- * PURE. The budget range and the areas the buyer has ALREADY given — their own saved searches first (they own their
- * searches), else what was learned from their behavior above the page's display threshold. Keyed by the persona widgets'
- * dataKeys (`budget_display`, `preferred_areas`), so the "at a glance" strip shows the fact instead of asking for it.
- * Nothing is invented: a key with no source is absent.
+ * The buyer's budget and areas AS NUMBERS AND NAMES — the ONE source (wave 159 round QZ, lane FQ3) that the "Target budget" /
+ * "Preferred areas" cards print (buyerSearchFacts below is this, worded), that every fit badge is judged against
+ * (homeFitForBuyer) and that sorts the Coming Soon row. The reviewer read a $758,000 home badged "Best fit for you" under a
+ * budget card that capped the buyer at $640,000: the badge had never been told the budget the card printed.
  */
-export function buyerSearchFacts(input: BuyerSearchFactInputs): Record<string, BuyerSearchFact> {
-  const out: Record<string, BuyerSearchFact> = {}
+export interface BuyerCriteria {
+  /** Lowest minimum / highest maximum across the buyer's active saved searches, else what was learned (above the threshold). */
+  minPrice: number | null
+  maxPrice: number | null
+  /** Where the budget came from ("Across your saved searches", …) — null when there is no budget. */
+  budgetSource: string | null
+  /** The areas the buyer named (saved searches first, else learned), as written, de-duplicated. */
+  areas: string[]
+  areasSource: string | null
+}
+
+/**
+ * PURE. The budget range and the areas the buyer has ALREADY given — their own saved searches first (they own their
+ * searches), else what was learned from their behavior above the page's display threshold. Nothing is invented: a figure
+ * with no source is null, and the areas are empty.
+ */
+export function buyerCriteria(input: BuyerSearchFactInputs): BuyerCriteria {
   const searches = (input.smartSearches ?? []).filter((s) => s && s.is_active !== false)
   const mins = searches.map((s) => positive(s.min_price)).filter((n): n is number => n !== null)
   const maxes = searches.map((s) => positive(s.max_price)).filter((n): n is number => n !== null)
@@ -73,15 +93,157 @@ export function buyerSearchFacts(input: BuyerSearchFactInputs): Record<string, B
   const learned = !!p && (p.confidence_score ?? 0) > LEARNED_PREFERENCE_MIN_CONFIDENCE
   const learnedSource = "Learned from your search and viewing history"
 
-  const searchBudget = rangeText(mins.length ? Math.min(...mins) : null, maxes.length ? Math.max(...maxes) : null)
-  const learnedBudget = learned ? rangeText(positive(p!.inferred_min_price), positive(p!.inferred_max_price)) : null
-  if (searchBudget) out.budget_display = { value: searchBudget, source: searchSource }
-  else if (learnedBudget) out.budget_display = { value: learnedBudget, source: learnedSource }
+  const sMin = mins.length ? Math.min(...mins) : null, sMax = maxes.length ? Math.max(...maxes) : null
+  const lMin = learned ? positive(p!.inferred_min_price) : null, lMax = learned ? positive(p!.inferred_max_price) : null
+  const fromSearch = sMin !== null || sMax !== null
+  const fromLearned = !fromSearch && (lMin !== null || lMax !== null)
 
   const learnedCities = learned ? [...new Set((p!.inferred_cities ?? []).map((c) => String(c).trim()).filter(Boolean))] : []
-  if (searchCities.length) out.preferred_areas = { value: searchCities.join(", "), source: searchSource }
-  else if (learnedCities.length) out.preferred_areas = { value: learnedCities.join(", "), source: learnedSource }
+  return {
+    minPrice: fromSearch ? sMin : fromLearned ? lMin : null,
+    maxPrice: fromSearch ? sMax : fromLearned ? lMax : null,
+    budgetSource: fromSearch ? searchSource : fromLearned ? learnedSource : null,
+    areas: searchCities.length ? searchCities : learnedCities,
+    areasSource: searchCities.length ? searchSource : learnedCities.length ? learnedSource : null,
+  }
+}
+
+/** PURE. The criteria above, worded for the persona widgets' dataKeys (`budget_display`, `preferred_areas`). */
+function buyerSearchFactsFrom(criteria: BuyerCriteria): Record<string, BuyerSearchFact> {
+  const out: Record<string, BuyerSearchFact> = {}
+  const budget = rangeText(criteria.minPrice, criteria.maxPrice)
+  if (budget && criteria.budgetSource) out.budget_display = { value: budget, source: criteria.budgetSource }
+  if (criteria.areas.length && criteria.areasSource) out.preferred_areas = { value: criteria.areas.join(", "), source: criteria.areasSource }
   return out
+}
+
+/**
+ * PURE. The budget range and the areas the buyer has ALREADY given, keyed by the persona widgets' dataKeys, so the "at a
+ * glance" strip shows the fact instead of asking for it. It is buyerCriteria, worded — never a second reading of the inputs.
+ */
+export function buyerSearchFacts(input: BuyerSearchFactInputs): Record<string, BuyerSearchFact> {
+  return buyerSearchFactsFrom(buyerCriteria(input))
+}
+
+// ─── how one home sits against the buyer's own criteria ──────────────────────────────────────────────────────────────
+
+/** "$118k", "$179.5k", "$1.25M" — a dollar gap said the way a person says it. */
+function compactUsd(n: number): string {
+  const abs = Math.abs(n)
+  const trim = (s: string) => s.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1")
+  if (abs >= 1_000_000) return `$${trim((n / 1_000_000).toFixed(2))}M`
+  if (abs >= 1_000) return `$${trim((n / 1_000).toFixed(1))}k`
+  return usd(n)
+}
+
+export interface HomeFit {
+  /** Dollars above the buyer's own maximum; null when within it, or when the price or the maximum is unknown. */
+  overBudgetBy: number | null
+  /** True when the home's city is known, the buyer named areas, and the city is none of them. */
+  outsideAreas: boolean
+  /** True when nothing the buyer told us rules the home out — only then may a stored fit score read as a fit. */
+  withinCriteria: boolean
+  /** What rules the home out, in plain words ("Over your budget by $118k", "Outside your areas"); [] when nothing does. */
+  notes: string[]
+  /** The fit score the page may SHOW: the stored score while the home is inside the buyer's criteria, else null. */
+  score: number | null
+  /** What the same criteria say FOR the home ("In Port Wren, one of your areas", "Inside your budget"); [] when unknown. */
+  reasons: string[]
+}
+
+const cityKey = (s: unknown) => String(s ?? "").trim().toLowerCase()
+
+/**
+ * PURE. One home against the buyer's OWN criteria (buyerCriteria). A home above the buyer's maximum, or in a city that is
+ * none of their areas, is said to be so, and its stored fit score is withheld — a matcher's 77 "Good fit" beside "$758,000"
+ * under a $640,000 budget card is the page contradicting itself. A home with no criteria to judge it keeps its score.
+ */
+export function homeFitForBuyer(
+  home: { price?: unknown; city?: unknown; score?: unknown } | null | undefined,
+  criteria: BuyerCriteria | null | undefined,
+): HomeFit {
+  const price = positive(typeof home?.price === "string" ? Number(home.price) : home?.price)
+  const stored = typeof home?.score === "number" && Number.isFinite(home.score) ? home.score : null
+  const max = criteria?.maxPrice ?? null
+  const overBudgetBy = price !== null && max !== null && price > max ? price - max : null
+  const areas = (criteria?.areas ?? []).map(cityKey).filter(Boolean)
+  const city = String(home?.city ?? "").trim()
+  const known = areas.length > 0 && city !== ""
+  const outsideAreas = known && !areas.includes(cityKey(city))
+  const notes = [overBudgetBy !== null ? `Over your budget by ${compactUsd(overBudgetBy)}` : null, outsideAreas ? "Outside your areas" : null].filter((n): n is string => !!n)
+  const withinCriteria = notes.length === 0
+  const reasons = withinCriteria
+    ? [known ? `In ${city}, one of your areas` : null, price !== null && max !== null ? "Inside your budget" : null].filter((r): r is string => !!r)
+    : []
+  return { overBudgetBy, outsideAreas, withinCriteria, notes, score: withinCriteria ? stored : null, reasons }
+}
+
+// ─── the seller's listing activity: a count nobody took is never printed as 0 ──────────────────────────────────────
+
+export type ActivityCount = { state: "measured"; value: number } | { state: "not_measured" } | { state: "unavailable" }
+
+export interface SellerListingActivity {
+  views: ActivityCount
+  showings: ActivityCount
+  inquiries: ActivityCount
+  /** What the status card says about an ACTIVE listing — it follows the three counts above, never ahead of them. */
+  activeLine: string
+}
+
+const counted = (v: unknown): ActivityCount => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? { state: "measured", value: v } : { state: "not_measured" })
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`
+const andList = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`)
+
+/**
+ * PURE. The seller's three activity counts and the sentence beside them (wave 159 round QZ, lane FQ3). The reviewer read
+ * "Your listing is active and buyers are seeing it" next to 0 views, 0 showings and 0 inquiries six weeks in — the counters
+ * were a listing_metrics rollup that no one had written (null printed as 0), and the sentence was a constant.
+ *   views / inquiries  the listing_metrics rollup: a row → its count; no row → NOT MEASURED; a refused read → unavailable.
+ *   showings           the live showings read (getShowingStats — the same count the showing strip prints) when given,
+ *                      else the rollup's.
+ *   activeLine         activity → the counts; measured and all zero → said, with what the agent does about it; not
+ *                      measured → said; a refused read → said. Never "buyers are seeing it" on a number nobody took.
+ */
+export function sellerListingActivity(input: {
+  metrics?: { total_views?: number | null; showing_count?: number | null; inquiry_count?: number | null } | null
+  metricsUnavailable?: boolean
+  showings?: { total: number; unavailable?: boolean } | null
+  daysOnMarket?: number | null
+}): SellerListingActivity {
+  const m = input.metrics ?? null
+  const fromRollup = (v: unknown): ActivityCount => (input.metricsUnavailable ? { state: "unavailable" } : m ? counted(v) : { state: "not_measured" })
+  const views = fromRollup(m?.total_views)
+  const inquiries = fromRollup(m?.inquiry_count)
+  const showings: ActivityCount = input.showings
+    ? input.showings.unavailable ? { state: "unavailable" } : counted(input.showings.total)
+    : fromRollup(m?.showing_count)
+  const rows: Array<[ActivityCount, string, string, string]> = [
+    [views, "view", "views", "no views have been recorded"],
+    [showings, "showing", "showings", "no showings have been booked"],
+    [inquiries, "inquiry", "inquiries", "no inquiries have come in"],
+  ]
+  const live = "Your listing is live"
+  const positives = rows.filter(([c]) => c.state === "measured" && c.value > 0).map(([c, one, many]) => plural((c as { value: number }).value, one, many))
+  const zeros = rows.filter(([c]) => c.state === "measured" && c.value === 0)
+  const unmeasured = rows.filter(([c]) => c.state === "not_measured").map(([, , many]) => many)
+  const refused = rows.some(([c]) => c.state === "unavailable")
+  const days = typeof input.daysOnMarket === "number" && input.daysOnMarket > 0 ? input.daysOnMarket : null
+  let activeLine: string
+  if (positives.length) {
+    activeLine = `${live}, and buyers are responding: ${andList(positives)} so far.`
+  } else if (refused) {
+    activeLine = `${live}. We couldn't load its buyer activity just now — reload the page to try again.`
+  } else if (zeros.length === rows.length) {
+    activeLine = `${live}, but no buyer views, showings or inquiries have been recorded ${days ? `in ${days} days on the market` : "yet"}. ` +
+      "Your agent watches this activity and will go over the price, photos and marketing with you — you can ask for a price review below at any time."
+  } else if (zeros.length) {
+    const zeroText = andList(zeros.map(([, , , none]) => none))
+    activeLine = `${live}. So far ${zeroText}${days ? ` in ${days} days on the market` : ""}; ${andList(unmeasured)} ${unmeasured.length === 1 ? "is" : "are"} not measured for this listing. ` +
+      "Your agent watches this activity and will go over the price, photos and marketing with you — you can ask for a price review below at any time."
+  } else {
+    activeLine = `${live}. Buyer views, showings and inquiries are not measured for this listing yet — your agent will share buyer activity as it comes in.`
+  }
+  return { views, showings, inquiries, activeLine }
 }
 
 const stated = (v: unknown) => v !== undefined && v !== null && v !== ""

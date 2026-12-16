@@ -3,15 +3,24 @@ import { type NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { createCallbackTask } from "@/lib/ai-isa/callback-task"
+import { accessRefusal, requireContactAccess } from "@/lib/portal/require-contact-access"
+
+const REFUSAL_STATUS = { Unauthorized: 401, Forbidden: 403, "Contact not found": 404, "Access check failed": 503 } as const
 
 export async function POST(request: NextRequest) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  // Portal contacts are authenticated as contact users — allow unauthenticated too
-  // (portal uses contactId from session context)
 
-  const { contactId, requestType = "callback", lastMessage } = await request.json()
-  if (!contactId) return NextResponse.json({ error: "contactId required" }, { status: 400 })
+  const { contactId, requestType = "callback", lastMessage } = await request.json().catch(() => ({}))
+  if (!contactId || typeof contactId !== "string") return NextResponse.json({ error: "contactId required" }, { status: 400 })
+
+  // GATE FIRST, then the service client (CLAUDE.md §4; wave 159 round QZ, lane FQ3). This route used to admit ANYONE —
+  // "allow unauthenticated too" — and then read the contact, wrote a callback task and rang the agent's bell on the
+  // service client for whatever contactId the BODY named: an unauthenticated stranger could queue AI callbacks to any
+  // contact's phone in any tenant. The caller must now be admitted to THIS contact by THE portal gate the portal pages
+  // use (lib/portal/require-contact-access.ts — the contact themselves, or staff of the contact's own brokerage), on this
+  // request's session. A refused or unreadable check refuses (fail closed), in words the client can act on.
+  const gate = await requireContactAccess(contactId, { client: supabase })
+  if (!gate.ok) return NextResponse.json({ ok: false, error: accessRefusal(gate.error) }, { status: REFUSAL_STATUS[gate.error] ?? 403 })
 
   const serviceClient = createServiceClient()
 
