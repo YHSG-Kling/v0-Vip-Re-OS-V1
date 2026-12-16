@@ -90,15 +90,26 @@ async function reservePaidEgressBudget(brokerageId: string, estimatedCostUsd: nu
     const { createServiceClient } = await import("@/lib/supabase/service")
     // Read through the untyped door (a JSON-path filter on `detail`); the rows are narrowed below.
     const svc = createServiceClient() as unknown as { from: (table: string) => any }
-    const { data, error } = await svc.from("agent_action_ledger")
-      .select("id, idempotency_key, status, detail, created_at, updated_at, settled_at")
-      .eq("brokerage_id", brokerageId)
-      .in("status", ["proposed", "executed"])
-      .not("detail->>reserved_usd", "is", null)
-      .gte("created_at", monthStart)
-    if (error) return refused(`the purchases already in flight could not be read (${error.message}) — no paid call is made`)
+    // EVERY CLAIM THAT CAN STILL HOLD BUDGET, PAGED (wave 159 round QZ, fix lane FP1 — independent review B). This read took every
+    // reservation of the month in one unordered request, and PostgREST answers at most its max-rows: past 1,000 settled claims a
+    // purchase in flight right now was not seen, and the cap let a second purchase through. Only a claim touched inside the
+    // longest hold window can hold anything (in flight: proposed and active within staleClaimMinutes; unbooked: settled within
+    // callerBookGraceMinutes), so the read asks for those — and pages to the end (readRosterPages), refusing on any refused page.
+    const windowStart = new Date(now.getTime() - Math.max(PAID_RESERVATION_POLICY.staleClaimMinutes, PAID_RESERVATION_POLICY.callerBookGraceMinutes) * 60_000).toISOString()
+    const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+    const claims = await readRosterPages<{ idempotency_key: string | null; status: string; detail: Record<string, unknown> | null; created_at: string | null; updated_at: string | null; settled_at: string | null }>((from, to) =>
+      svc.from("agent_action_ledger")
+        .select("id, idempotency_key, status, detail, created_at, updated_at, settled_at")
+        .eq("brokerage_id", brokerageId)
+        .in("status", ["proposed", "executed"])
+        .not("detail->>reserved_usd", "is", null)
+        .gte("created_at", monthStart)
+        .or(`created_at.gte.${windowStart},updated_at.gte.${windowStart},settled_at.gte.${windowStart}`)
+        .order("id", { ascending: true })
+        .range(from, to))
+    if (!claims.ok) return refused(`the purchases already in flight could not be read (${claims.error}) — no paid call is made`)
     const at = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null)
-    for (const r of (data ?? []) as Array<{ idempotency_key: string | null; status: string; detail: Record<string, unknown> | null; created_at: string | null; updated_at: string | null; settled_at: string | null }>) {
+    for (const r of claims.rows as Array<{ idempotency_key: string | null; status: string; detail: Record<string, unknown> | null; created_at: string | null; updated_at: string | null; settled_at: string | null }>) {
       if (ownKey && r.idempotency_key === ownKey) continue
       const usd = Number(r.detail?.reserved_usd)
       if (!(usd > 0)) continue

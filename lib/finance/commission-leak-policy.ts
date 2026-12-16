@@ -302,18 +302,26 @@ export async function loadOwnCommissionTotals(
 ): Promise<{ ok: true; totals: OwnCommissionTotals } | { ok: false; error: string }> {
   const { agentId, brokerageId } = seat
   if (!agentId || !brokerageId) return { ok: false, error: "No agent on this session." }
-  const statuses = [...CLOSED_COLUMN, ...IN_ESCROW]
-  const { data, error } = await db
+  // EVERY DEAL THE TILES COUNT, PAGED (wave 159 round QZ, fix lane FP1 — independent review B). One unordered read of every
+  // closed and in-escrow deal the agent ever had, capped at 1,000: an agent with a long history saw this year's closings and
+  // their open escrows silently dropped — a confident $0. Now two reads, each narrowed to what the tiles fold (closings since
+  // the first of the year; deals in escrow now), ordered and paged to the end (readRosterPages); a refused page refuses.
+  type DealRow = OwnDealMoneyRow & { agent_id?: string | null; brokerage_id?: string | null }
+  const since = yearStartOf(now)
+  const deals = () => db
     .from("transactions")
     .select("id, status, close_date, estimated_close_date, property_address, commission_amount, estimated_commission, commission_percentage, purchase_price, agent_id, brokerage_id")
     .eq("agent_id", agentId)
     .eq("brokerage_id", brokerageId)
-    .in("status", statuses)
-    .limit(1000)
-  if (error) return { ok: false, error: `Your deals could not be read: ${String(error.message ?? error)}` }
-  const mine = ((Array.isArray(data) ? data : []) as Array<OwnDealMoneyRow & { agent_id?: string | null; brokerage_id?: string | null }>)
-    .filter((r) => r.agent_id === agentId && r.brokerage_id === brokerageId)
-  return { ok: true, totals: foldOwnCommission(mine, yearStartOf(now)) }
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const [closed, escrow] = await Promise.all([
+    readRosterPages<DealRow>((from, to) => deals().in("status", [...CLOSED_COLUMN]).gte("close_date", since).order("id", { ascending: true }).range(from, to)),
+    readRosterPages<DealRow>((from, to) => deals().in("status", [...IN_ESCROW]).order("id", { ascending: true }).range(from, to)),
+  ])
+  if (!closed.ok) return { ok: false, error: `Your deals could not be read: ${closed.error}` }
+  if (!escrow.ok) return { ok: false, error: `Your deals could not be read: ${escrow.error}` }
+  const mine = [...closed.rows, ...escrow.rows].filter((r) => r.agent_id === agentId && r.brokerage_id === brokerageId)
+  return { ok: true, totals: foldOwnCommission(mine, since) }
 }
 
 export function classifyCommissionLeak(input: CommissionLeakInput): CommissionLeakAction {

@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 196 · `registry-only` 0 · `proof-unregistered` 0 — of 1615 rows, over 5526 source files.
+Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 197 · `registry-only` 0 · `proof-unregistered` 0 — of 1616 rows, over 5526 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 119 domains
 
@@ -1380,7 +1380,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `membership_transfer_and_closed_history_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qm2` |
 | `round_y_review_coaching_and_knowledge` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrd` |
 
-## Compliance Officer (`compliance_officer`) — 135 domains
+## Compliance Officer (`compliance_officer`) — 136 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1513,6 +1513,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `platform_tenant_explorer_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qp` |
 | `reddit_authorization_is_platform_level` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y10` |
 | `release_certification_reads_the_newest_owner_sheet` | guard-only | — | — | — | — | — | — | — | — | `test:wave158-n` |
+| `review_ab_server_followups_fp1` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fp1` |
 | `review_repairs_portal_artifacts_video_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zra` |
 | `round_y_review_consent_voice_marketing` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrb` |
 | `route_manifest_and_shared_shell_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qu0` |

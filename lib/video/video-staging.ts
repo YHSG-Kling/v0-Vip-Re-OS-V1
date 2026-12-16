@@ -965,24 +965,37 @@ export async function saveVideoStudioCut(svc: Db, input: { brokerageId: string; 
       const flags = deps.screen ? deps.screen(words) : (await import("./script-compliance")).detectFairHousingRedFlags(words, "seller")
       if (flags.length) return { ok: false, error: `Not saved — the words failed the fair-housing check: ${flags.join("; ")}` }
     }
-    const { data, error } = await svc.from("ai_video_projects").select("id, approval_status, is_published, provider_metadata").eq("id", input.videoId).eq("brokerage_id", input.brokerageId).maybeSingle()
-    if (error) return { ok: false, error: `the video could not be read (${error.message ?? "unknown"})` }
-    if (!data) return { ok: false, error: "no such video in this brokerage" }
-    const row = data as Record<string, any>
-    if (row.approval_status === "approved" || row.approval_status === "published" || row.is_published === true) return { ok: false, error: "this video is approved — its cut is locked. Ask the approver to reopen it before changing it." }
-    const pm = (row.provider_metadata && typeof row.provider_metadata === "object" ? row.provider_metadata : {}) as Record<string, unknown>
-    if (typeof pm.composition_id !== "string") return { ok: false, error: "this video was not made from a studio layout, so it has no cut to save" }
-    const stored = mvc.studioCutOf(pm)?.revision ?? 0
+    // THE WHOLE RECORD IS COMPARED, NOT ONLY THE CUT (wave 159 round QZ, fix lane FP1 — independent review B). provider_metadata is
+    // one jsonb the render pipeline writes too (job ids, render status). The revision filter caught a second SAVE, but a render
+    // write that landed between this read and this write was replaced by the object read before it. The write now also holds
+    // ai_video_projects.updated_at to the version it read (stamped with lib/settings/brokerage-settings-merge.ts nextVersion):
+    // matched nothing → re-read; the cut's revision moved → the same conflict as before (nothing overwritten); only another key
+    // moved → merge the cut onto the CURRENT record and try again, a bounded number of times.
+    const { nextVersion } = await import("@/lib/settings/brokerage-settings-merge")
     const expected = Number(input.expectedRevision)
-    if (!Number.isInteger(expected) || expected !== stored) return { ok: false, conflict: true, error: `This cut changed elsewhere (now revision ${stored}, you started from ${Number.isFinite(expected) ? expected : "an unknown revision"}). Nothing was overwritten — reload it.` }
-    const revision = stored + 1
-    const studio = { ...v.cut, revision, savedAt: (deps.now ?? new Date()).toISOString(), savedBy: input.userId }
-    const { data: upd, error: updErr } = await svc.from("ai_video_projects").update({ provider_metadata: { ...pm, studio } })
-      .eq("id", input.videoId).eq("brokerage_id", input.brokerageId)
-      .filter("provider_metadata->studio->>revision", stored === 0 ? "is" : "eq", stored === 0 ? null : String(stored)).select("id")
-    if (updErr) return { ok: false, error: `the cut was not saved (${updErr.message ?? "unknown"})` }
-    if (!Array.isArray(upd) || upd.length !== 1) return { ok: false, conflict: true, error: "Another save reached this cut first. Nothing was overwritten — reload it." }
-    return { ok: true, revision }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data, error } = await svc.from("ai_video_projects").select("id, approval_status, is_published, provider_metadata, updated_at").eq("id", input.videoId).eq("brokerage_id", input.brokerageId).maybeSingle()
+      if (error) return { ok: false, error: `the video could not be read (${error.message ?? "unknown"})` }
+      if (!data) return { ok: false, error: "no such video in this brokerage" }
+      const row = data as Record<string, any>
+      if (row.approval_status === "approved" || row.approval_status === "published" || row.is_published === true) return { ok: false, error: "this video is approved — its cut is locked. Ask the approver to reopen it before changing it." }
+      const pm = (row.provider_metadata && typeof row.provider_metadata === "object" ? row.provider_metadata : {}) as Record<string, unknown>
+      if (typeof pm.composition_id !== "string") return { ok: false, error: "this video was not made from a studio layout, so it has no cut to save" }
+      const stored = mvc.studioCutOf(pm)?.revision ?? 0
+      if (!Number.isInteger(expected) || expected !== stored) return { ok: false, conflict: true, error: `This cut changed elsewhere (now revision ${stored}, you started from ${Number.isFinite(expected) ? expected : "an unknown revision"}). Nothing was overwritten — reload it.` }
+      const revision = stored + 1
+      const now = deps.now ?? new Date()
+      const studio = { ...v.cut, revision, savedAt: now.toISOString(), savedBy: input.userId }
+      const version = typeof row.updated_at === "string" ? row.updated_at : null
+      let q = svc.from("ai_video_projects").update({ provider_metadata: { ...pm, studio }, updated_at: nextVersion(version, new Date()) })
+        .eq("id", input.videoId).eq("brokerage_id", input.brokerageId)
+        .filter("provider_metadata->studio->>revision", stored === 0 ? "is" : "eq", stored === 0 ? null : String(stored))
+      q = version === null ? q.is("updated_at", null) : q.eq("updated_at", version)
+      const { data: upd, error: updErr } = await q.select("id")
+      if (updErr) return { ok: false, error: `the cut was not saved (${updErr.message ?? "unknown"})` }
+      if (Array.isArray(upd) && upd.length === 1) return { ok: true, revision }
+    }
+    return { ok: false, conflict: true, error: "This video kept changing while the cut was being saved. Nothing was overwritten — reload it." }
   } catch (e) {
     return { ok: false, error: `the cut could not be saved (${e instanceof Error ? e.message : String(e)})` }
   }

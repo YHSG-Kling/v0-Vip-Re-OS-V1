@@ -24,9 +24,44 @@ type Svc = { from: (table: string) => any }
 
 /**
  * Resolve one brokerage's phone allowance: its plan tier (brokerages.plan_tier),
- * folded with the tier catalog's features.limits overrides. Fails SAFE — any read
- * error resolves to the tightest (solo) bundle rather than handing out a free
- * upgrade, and never throws.
+ * folded with the tier catalog's features.limits overrides — STRICT: every read's
+ * error is read, and a refused read is `ok:false` with the reason, never a default
+ * (wave 159 round QZ, fix lane FP1 — independent review A, P2-9: a refused
+ * subscription_tiers read used to resolve to the code's default bundle for the
+ * tier, so the purchase door judged a paid number against an allowance the owner
+ * may have overridden). A null plan_tier is the solo plan; a tier with no catalog
+ * row has no overrides — both are facts read, not guesses.
+ */
+async function readTenantPhoneAllowance(
+  svc: Svc,
+  brokerageId: string,
+): Promise<{ ok: true; tier: string; allowance: PhoneAllowance } | { ok: false; error: string }> {
+  const { data: brokerage, error: bErr } = await svc
+    .from("brokerages")
+    .select("plan_tier")
+    .eq("id", brokerageId)
+    .maybeSingle()
+  if (bErr) return { ok: false, error: `your plan could not be read (${bErr.message ?? "refused"})` }
+  if (!brokerage) return { ok: false, error: "your brokerage's plan was not found" }
+  const tier: string = brokerage.plan_tier ?? "solo_agent"
+
+  // The owner-tunable overrides live on the tier catalog row (features.limits).
+  const { data: tierRow, error: tErr } = await svc
+    .from("subscription_tiers")
+    .select("features")
+    .eq("tier_name", tier)
+    .maybeSingle()
+  if (tErr) return { ok: false, error: `your plan's phone allowance could not be read (${tErr.message ?? "refused"})` }
+  const limits = ((tierRow?.features as any)?.limits ?? null) as Record<string, unknown> | null
+
+  return { ok: true, tier, allowance: resolvePhoneAllowance(tier, limits) }
+}
+
+/**
+ * The same allowance for the surfaces that must answer something (the provisioning
+ * status card, the finance P&L rollup). Fails SAFE — any read error resolves to the
+ * tightest (solo) bundle rather than handing out a free upgrade, and never throws.
+ * The PURCHASE door does not use this: readTelephoneSpend reads strictly and refuses.
  */
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche).
 async function resolveTenantPhoneAllowance(
@@ -34,25 +69,12 @@ async function resolveTenantPhoneAllowance(
   brokerageId: string,
 ): Promise<{ tier: string; allowance: PhoneAllowance }> {
   try {
-    const { data: brokerage } = await svc
-      .from("brokerages")
-      .select("plan_tier")
-      .eq("id", brokerageId)
-      .maybeSingle()
-    const tier: string = brokerage?.plan_tier ?? "solo_agent"
-
-    // The owner-tunable overrides live on the tier catalog row (features.limits).
-    const { data: tierRow } = await svc
-      .from("subscription_tiers")
-      .select("features")
-      .eq("tier_name", tier)
-      .maybeSingle()
-    const limits = ((tierRow?.features as any)?.limits ?? null) as Record<string, unknown> | null
-
-    return { tier, allowance: resolvePhoneAllowance(tier, limits) }
+    const r = await readTenantPhoneAllowance(svc, brokerageId)
+    if (r.ok) return { tier: r.tier, allowance: r.allowance }
   } catch {
-    return { tier: "solo_agent", allowance: resolvePhoneAllowance("solo_agent", null) }
+    /* fall through to the tightest bundle */
   }
+  return { tier: "solo_agent", allowance: resolvePhoneAllowance("solo_agent", null) }
 }
 
 /**
@@ -221,7 +243,11 @@ export async function readTelephoneSpend(
   brokerageId: string,
   adding = 1,
 ): Promise<{ ok: true; verdict: TelephoneSpendVerdict; activeNumbers: number; includedNumbers: number } | { ok: false; error: string }> {
-  const { allowance } = await resolveTenantPhoneAllowance(svc, brokerageId)
+  // STRICT (fix lane FP1 — review A, P2-9): this verdict is what the purchase door buys on, so a plan or allowance that cannot be
+  // read refuses — it never falls back to a default bundle.
+  const plan = await readTenantPhoneAllowance(svc, brokerageId)
+  if (!plan.ok) return { ok: false, error: `${plan.error.charAt(0).toUpperCase()}${plan.error.slice(1)} — nothing was bought.` }
+  const { allowance } = plan
   const { count, error: countErr } = await svc
     .from("tenant_phone_numbers")
     .select("id", { count: "exact", head: true })
