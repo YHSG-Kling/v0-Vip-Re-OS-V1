@@ -264,7 +264,10 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   const feedbackUnavailable = !!dashboard.feedbackUnavailable
   const offersUnavailable = !!offerSummary?.unavailable
   const quietSections = [!hasFeedback && !feedbackUnavailable && "showing feedback", !hasOffers && !offersUnavailable && "offers", !hasMessages && !messagesUnavailable && "messages"].filter(Boolean) as string[]
-  const unreadSections = [feedbackUnavailable && "showing feedback", offersUnavailable && "offers", messagesUnavailable && "messages"].filter(Boolean) as string[]
+  // A refused showings read hides the activity strip (it shows only once there is a showing to count) — so it is named here,
+  // never left looking like "no showings yet" (FP2 residual: getShowingStats now says `unavailable`).
+  const showingsUnavailable = !!showingStats?.unavailable
+  const unreadSections = [showingsUnavailable && "showing activity", feedbackUnavailable && "showing feedback", offersUnavailable && "offers", messagesUnavailable && "messages"].filter(Boolean) as string[]
   const sayList = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`)
 
   return (
@@ -393,6 +396,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           thisWeek={showingStats.thisWeek}
           total={showingStats.total}
           avgRating={showingStats.avgRating}
+          ratingUnavailable={showingStats.ratingUnavailable}
           contactId={contactId}
         />
       )}

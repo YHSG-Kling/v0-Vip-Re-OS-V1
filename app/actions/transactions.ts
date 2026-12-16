@@ -64,7 +64,9 @@ export async function getTransactions(filters?: {
   if (!listed.ok) return { success: false as const, error: listed.error, data: [] as unknown[] }
   const scope = listed.scope
   if (scope.kind === "none" || scope.kind === "lead_desk") {
-    return { success: false as const, error: "Your seat does not work on transactions.", data: [] as unknown[] }
+    // seatRefused: a ROLE answer, not a failed read — the page says the surface is not open to this seat instead of
+    // "we couldn't load your transactions" (FP2 residual: an ISA landed on the failure card).
+    return { success: false as const, error: "Your seat does not work on transactions.", data: [] as unknown[], seatRefused: true as const }
   }
   if (requestedAgentId && scope.kind !== "tenant" && !scope.agentIds.includes(requestedAgentId)) {
     return { success: false as const, error: "That agent's deals are outside your team or office.", data: [] as unknown[] }

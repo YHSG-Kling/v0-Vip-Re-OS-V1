@@ -38,7 +38,7 @@ export function ScoreDealButton({ transactionId }: { transactionId: string }) {
   return (
     <div className="flex flex-col items-start gap-1" data-score-deal>
       <span className="text-xs text-muted-foreground">Not scored yet</span>
-      <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={score} disabled={isPending}>
+      <Button type="button" size="sm" variant="outline" className="min-h-touch px-3 text-xs" onClick={score} disabled={isPending}>
         {isPending ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : null}
         {isPending ? "Scoring…" : "Score now"}
       </Button>

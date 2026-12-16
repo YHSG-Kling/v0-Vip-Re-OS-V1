@@ -72,7 +72,7 @@ export interface SellerDashboardData extends SellerContext {
  */
 export async function getSellerDashboardData(contactId: string): Promise<SellerDashboardData> {
   const emptyExtras = {
-    showingStats:   { thisWeek: 0, total: 0, avgRating: null },
+    showingStats:   { thisWeek: 0, total: 0, avgRating: null, unavailable: false, ratingUnavailable: false },
     recentFeedback: [] as ShowingFeedback[], feedbackUnavailable: false,
     offerSummary:   { total: 0, highest: null, accepted: null, pending: 0 },
   }

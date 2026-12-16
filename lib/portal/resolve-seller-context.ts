@@ -110,15 +110,18 @@ export async function resolveSellerContext(
 export async function getShowingStats(
   supabase: SupabaseClient,
   listingId: string
-): Promise<{ thisWeek: number; total: number; avgRating: number | null }> {
+): Promise<{ thisWeek: number; total: number; avgRating: number | null; unavailable: boolean; ratingUnavailable: boolean }> {
   const now = new Date()
   const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
 
   // Get all showings for this listing - use scheduled_at column
-  const { data: showings } = await supabase
+  const { data: showings, error: showingsError } = await supabase
     .from("showings")
     .select("id, scheduled_at")
     .eq("listing_id", listingId)
+
+  // A REFUSED read is not "0 showings" (wave 159 QZ, FP2 residual): the counts are unknown, and the caller says so.
+  if (showingsError) return { thisWeek: 0, total: 0, avgRating: null, unavailable: true, ratingUnavailable: true }
 
   const total = showings?.length ?? 0
   const thisWeek = showings?.filter(
@@ -128,15 +131,18 @@ export async function getShowingStats(
   // Get average feedback rating from presentation_rating and cleanliness_rating
   const showingIds = showings?.map((s) => s.id) ?? []
   let avgRating: number | null = null
+  let ratingUnavailable = false
 
   if (showingIds.length > 0) {
-    const { data: feedback } = await supabase
+    const { data: feedback, error: feedbackError } = await supabase
       .from("showing_feedback")
       .select("presentation_rating, cleanliness_rating")
       .in("showing_id", showingIds)
       .not("presentation_rating", "is", null)
 
-    if (feedback && feedback.length > 0) {
+    // The counts above are real; only the rating is unknown — never "no rating yet".
+    if (feedbackError) ratingUnavailable = true
+    else if (feedback && feedback.length > 0) {
       const sum = feedback.reduce((acc, f) => {
         const avg = ((f.presentation_rating ?? 0) + (f.cleanliness_rating ?? 0)) / 2
         return acc + avg
@@ -145,7 +151,7 @@ export async function getShowingStats(
     }
   }
 
-  return { thisWeek, total, avgRating }
+  return { thisWeek, total, avgRating, unavailable: false, ratingUnavailable }
 }
 
 /**
@@ -203,11 +209,10 @@ export async function readRecentFeedback(
   }
 }
 
-/** The plain list (callers that show feedback only when there is some). A refused read is an empty list HERE — a surface that
- *  would say "no feedback yet" must ask readRecentFeedback, which keeps the refusal apart (wave 159 QZ, lane FP2 — review C). */
-export async function getRecentFeedback(supabase: SupabaseClient, listingId: string, limit: number = 3): Promise<ShowingFeedback[]> {
-  return (await readRecentFeedback(supabase, listingId, limit)).feedback
-}
+// TOMBSTONE (wave 159 QZ, FP2 residual): getRecentFeedback — the plain-list wrapper that folded a REFUSED feedback read into
+// an empty list — is retired. Its last caller, the seller listing page (app/portal/[contactId]/listing/page.tsx), now reads
+// through the survivor readRecentFeedback above (this file), which keeps the refusal apart so the card says "couldn't load"
+// instead of "No feedback yet". Every feedback reader goes through readRecentFeedback.
 
 /**
  * Gets offer summary for a listing.

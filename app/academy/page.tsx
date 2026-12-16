@@ -72,7 +72,8 @@ export default function AcademyPage() {
   const [searchQuery, setSearchQuery] = useState("")
   // null = the library could not be READ (getAcademyContent's refusal — wave 159 round QZ, lane FP2, review C P2-1); [] = read, empty.
   const [academyContent, setAcademyContent] = useState<any[] | null>([])
-  const [templates, setTemplates] = useState<any[]>([])
+  // null = the marketplace could not be read (getMarketplaceTemplates) — said, never "No templates found"
+  const [templates, setTemplates] = useState<any[] | null>([])
   const [contributors, setContributors] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const { toast } = useToast()
@@ -481,6 +482,15 @@ export default function AcademyPage() {
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
             {loading ? (
               <p className="text-muted-foreground col-span-full">Loading templates...</p>
+            ) : templates === null ? (
+              <div className="col-span-full">
+                <SurfaceState
+                  kind="error"
+                  title="We couldn't load the Template Marketplace just now."
+                  detail="Nothing was changed. This is not an empty marketplace — the templates could not be read."
+                  next={{ label: "Try again", href: "/academy" }}
+                />
+              </div>
             ) : templates.length === 0 ? (
               <p className="text-muted-foreground col-span-full">
                 {showMineOnly

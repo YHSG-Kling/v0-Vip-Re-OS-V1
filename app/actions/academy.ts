@@ -180,7 +180,9 @@ export async function getMarketplaceTemplates(filters?: {
   const { data, error } = await query
   if (error) {
     console.error("getMarketplaceTemplates:", error)
-    return []
+    // null = could NOT be read (wave 159 QZ, FP2 residual — the same rule as getAcademyContent): [] drew a refusal as
+    // "No templates found", which reads as an empty marketplace.
+    return null
   }
   return data || []
 }

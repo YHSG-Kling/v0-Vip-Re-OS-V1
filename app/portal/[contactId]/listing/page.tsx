@@ -4,7 +4,7 @@ import { clientTransactionFilter, portalDealClient, scopeToDealTenant } from "@/
 import { isPositiveShowingInterest } from "@/lib/behavior-learning/signal-mapping"
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { resolveSellerContext, getShowingStats, getRecentFeedback, getOfferSummary } from "@/lib/portal/resolve-seller-context"
+import { resolveSellerContext, getShowingStats, readRecentFeedback, getOfferSummary } from "@/lib/portal/resolve-seller-context"
 import { getOpenHouseDashboard } from "@/app/actions/seller-open-house"
 import { getSellerDocuments } from "@/app/actions/portal-seller"
 import { resolvePersonaContext } from "@/lib/agents/persona-context"
@@ -73,7 +73,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
   // Parallel data fetches for listing details
   const [
     showingStats,
-    recentFeedback,
+    feedbackRead,
     offerSummary,
     openHouseData,
     metricsResult,
@@ -87,7 +87,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
     // Showing statistics
     getShowingStats(supabase, listing.id),
     // Recent feedback
-    getRecentFeedback(supabase, listing.id, 10),
+    readRecentFeedback(supabase, listing.id, 10),
     // Offer summary
     getOfferSummary(supabase, listing.id),
     // Open house data
@@ -268,7 +268,9 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
     .order("created_at", { ascending: false }).limit(50)
   const sellerTeamTimeline = narrateSignalsForClient((teamSignals ?? []) as any[])
 
-  // Build feedback summary
+  // Build feedback summary. A REFUSED feedback read is not "no feedback yet" (FP2 residual): the card says it could not load.
+  const recentFeedback = feedbackRead.feedback
+  const feedbackUnavailable = feedbackRead.error !== null
   const feedbackSummary = {
     positivePatterns: extractPositivePatterns(recentFeedback),
     commonConcerns: extractConcerns(recentFeedback),
@@ -438,6 +440,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
             listingStatus={listing.status}
             showingsThisWeek={showingStats.thisWeek}
             totalShowings={showingStats.total}
+            showingsUnavailable={showingStats.unavailable}
             totalViews={metrics.total_views}
             photoCount={photoCount}
             isPublished={listing.status === "active"}
@@ -511,6 +514,7 @@ export default async function ListingPage({ params }: { params: Promise<{ contac
         <ShowingFeedbackSummaryCard
           contactId={contactId}
           summary={feedbackSummary}
+          unavailable={feedbackUnavailable}
         />
 
         {/* Agent Update Video */}

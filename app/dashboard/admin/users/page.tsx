@@ -15,7 +15,7 @@ import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
 import { resolveSeatUsage, resolveCatalogSeatLimits } from "@/lib/kernel/seat-usage"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
-import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
+import { RoleGateNotice, SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { pluralize } from "@/lib/utils"
 
 export const dynamic = "force-dynamic"
@@ -81,11 +81,26 @@ export default async function AdminUsersPage() {
   // brokerage invite, or a staff user whose brokerage comes from their org.
   await ensureAgentContextInPlace()
   // Auth gate — use user_type (canonical), check maybeSingle to avoid throwing
-  const { data: profile } = await supabase
+  const { data: profile, error: profileError } = await supabase
     .from("users")
     .select("user_type, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
+
+  // A REFUSED profile read is not "you are an agent" (FP2 residual): the role is unknown, so the page shows nothing it gates
+  // (fail closed) and SAYS it could not check, instead of telling an admin they lack access.
+  if (profileError) {
+    return (
+      <div className="p-6 max-w-2xl mx-auto">
+        <SurfaceState
+          kind="error"
+          title="We couldn't check your access to User administration just now."
+          detail="Nothing was changed and nothing is shown until your role can be read. This is not a refusal — reload to try again."
+          next={{ label: "Try again", href: "/dashboard/admin/users" }}
+        />
+      </div>
+    )
+  }
 
   const callerType = profile?.user_type ?? "agent"
   if (!isAdminOrBroker({ user_type: callerType })) {

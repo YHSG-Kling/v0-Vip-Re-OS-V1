@@ -18,7 +18,7 @@ import {
 } from "lucide-react"
 import { TransactionCommandStrip } from "./components/transaction-command-strip"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+import { SurfaceState, RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 // ONE deal vocabulary (CLAUDE.md §6): which statuses are an open deal (lib/transactions/transaction-status.ts), the label
 // every status is shown with (lib/kernel/status-override.ts — a label for EVERY value the CHECK admits), and the closing
 // day a deal is expected on (lib/transactions/closing-dates.ts — actual, else anticipated, else the contract's date).
@@ -148,6 +148,11 @@ export default async function TransactionsPage() {
   // page no longer hands them in, because an argument the action ignores reads
   // as though it were honoured.
   const txResult = await getTransactions()
+  // A seat that does not work deals (the lead desk, a seat with no deal scope) is told the page is not open to its role — a role
+  // answer, never the failure card ("we couldn't load your transactions … Your seat does not work on transactions").
+  if (txResult && txResult.success !== true && "seatRefused" in txResult && txResult.seatRefused) {
+    return <RoleGateNotice surface="Transactions" audience="agents, team leads, transaction coordinators, compliance officers and brokerage admins" fallbackHref="/dashboard" fallbackLabel="dashboard" />
+  }
   if (!txResult || txResult.success !== true) {
     const reason = txResult && "error" in txResult && typeof txResult.error === "string" ? txResult.error : null
     return <TransactionsLoadFailure reason={reason && reason !== GENERIC_READ_FAILURE ? reason : null} brokerageInfo={brokerageInfo} />

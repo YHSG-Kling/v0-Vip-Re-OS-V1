@@ -27,10 +27,10 @@
  * Writes nothing.
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync } from "node:fs"
+import { readFileSync, existsSync, statSync, readdirSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
-import { stripComments } from "./strip-comments"
+import { stripComments, blankComments } from "./strip-comments"
 
 const ROOT = process.env.W159FP2_ROOT || process.cwd()
 const AT_BASE = ROOT !== process.cwd()
@@ -260,6 +260,18 @@ async function main() {
     const read = (await drive(library)) as any
     check("I1a POSITIVE CONTROL — a readable library comes back as rows in the page's vocabulary (2 sop, 1 loom_link)",
       Array.isArray(read) && read.filter((r: Row) => r.type === "sop").length === 2 && read.filter((r: Row) => r.type === "loom_link").length === 1, read)
+    // FP2 residual: the Template Marketplace read follows the same rule — null = could not be read, never [].
+    {
+      const getTpl = fn(AA, "getMarketplaceTemplates")
+      G.__FP2.actor = { isAuthenticated: true, userId: U_AGENT, brokerageId: B1, userType: "agent", agentId: "ag-1" }
+      G.__FP2.db = fakeDb({ template_marketplace: [] }, new Set(["template_marketplace"]))
+      const tplRefused = getTpl ? await quiet(() => getTpl({ searchQuery: "" })) : { threw: absent("getMarketplaceTemplates") }
+      G.__FP2.db = fakeDb({ template_marketplace: [{ id: "tpl-1", template_name: "Price objection reply", template_body: "x", template_type: "script", visibility: "global", rating: 4, usage_count: 3, metadata: null, created_at: "2026-11-01T00:00:00Z", updated_at: null }] })
+      const tplRead = getTpl ? ((await quiet(() => getTpl({ searchQuery: "" }))) as any) : null
+      check("I1i NEGATIVE — a REFUSED template_marketplace read returns null (\"could not be read\"), never [] (\"No templates found\")", tplRefused === null, tplRefused)
+      check("I1i POSITIVE CONTROL — a readable marketplace comes back as its rows", Array.isArray(tplRead) && tplRead.length === 1 && tplRead[0].id === "tpl-1", tplRead)
+      G.__FP2.actor = null
+    }
 
     const DF = await load("lib/education/delivery-format.ts")
     const authored = fn(DF, "isAuthoredAcademyType")
@@ -407,6 +419,18 @@ async function main() {
     check("I3d POSITIVE CONTROL — an AGENT seat whose agents row is still missing is still told \"Finishing your account setup\"", /Finishing your account setup/.test(visible(ownHtml)), visible(ownHtml).slice(0, 200))
     const agentHtml = await drive({ success: true, data: [deal], scopeKind: "own" }, [{ id: "ag-1", user_id: U_TC, brokerage_id: B1 }])
     check("I3d POSITIVE CONTROL — an agent WITH an agents row and an open deal still gets the portfolio scan", /AI Portfolio Risk Scan/.test(visible(agentHtml)) && /41 Harbor Lane/.test(visible(agentHtml)), visible(agentHtml).slice(0, 200))
+    // FP2 residual: a seat that works no deals (the lead desk) is told the page is not open to its role — never the failure card.
+    G.__FP2.actor = { isAuthenticated: true, userId: U_ISA, brokerageId: B1, userType: "isa", agentId: null }
+    G.__FP2.scope = { ok: true, scope: { brokerageId: B1, kind: "lead_desk", canWrite: false, agentIds: [] } }
+    G.__FP2.db = fakeDb({ transactions: [deal] })
+    const isaTx = getTx ? ((await quiet(() => getTx())) as any) : null
+    check("I3e NEGATIVE — getTransactions for a lead-desk seat answers a ROLE refusal (seatRefused: true), with no deal", isaTx?.success === false && isaTx.seatRefused === true && (isaTx.data ?? []).length === 0, isaTx)
+    const isaPage = visible(await drive({ success: false, error: "Your seat does not work on transactions.", data: [], seatRefused: true }))
+    check("I3e NEGATIVE — the page tells that seat Transactions is not open to its role, never \"We couldn't load your transactions\"",
+      /Transactions is not open to your role/.test(isaPage) && !/couldn.t load your transactions/i.test(isaPage), isaPage.slice(0, 300))
+    const outage = visible(await drive({ success: false, error: "Your transactions could not be read right now. Try again in a moment.", data: [] }))
+    check("I3e POSITIVE CONTROL — a refused READ (no seatRefused) still gets the failure card, not a role notice",
+      /couldn.t load your transactions/i.test(outage) && !/not open to your role/.test(outage), outage.slice(0, 300))
   }
 
   // ═══ I4. OWN PLAN ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -487,6 +511,14 @@ async function main() {
     const ok = await drive([])
     check("I7 POSITIVE CONTROL — with both reads succeeding Ava's row names \"Harbor Office · Bayside Team\" and no could-not-load line",
       /Harbor Office · Bayside Team/.test(ok) && !/could not be loaded/.test(ok), ok.slice(0, 400))
+    // FP2 residual: a REFUSED read of the caller's own profile is not "you are an agent" — the page says it could not check.
+    const profileRefused = await drive(["users"])
+    check("I7c NEGATIVE — a refused profile read says it couldn't check access, never \"User administration is not open to your role\"",
+      /couldn.t check your access to User administration/.test(profileRefused) && !/is not open to your role/.test(profileRefused) && !/Ava Cole/.test(profileRefused), profileRefused.slice(0, 300))
+    G.__FP2.authUser = { id: U_AGENT }
+    const agentSeat = await drive([])
+    check("I7c POSITIVE CONTROL — a readable AGENT profile still gets the role notice (the gate is unchanged)", /User administration is not open to your role/.test(agentSeat), agentSeat.slice(0, 300))
+    G.__FP2.authUser = { id: U_OWN }
   }
 
   // ═══ I8. FINANCIALS ════════════════════════════════════════════════════════════════════════════════════════════════
@@ -533,8 +565,26 @@ async function main() {
     check("I10a NEGATIVE (red at base) — readRecentFeedback reports a refused feedback read (error set), the feedback list empty", !!fbRefused && typeof fbRefused.error === "string" && fbRefused.feedback?.length === 0, fbRefused ?? absent("readRecentFeedback"))
     G.__FP2.db = fakeDb(fbTables())
     const fbOk = readFb ? ((await quiet(() => readFb(G.__FP2.db, L1, 3))) as any) : null
-    const fbLegacy = fn(RS, "getRecentFeedback") ? ((await quiet(() => RS.getRecentFeedback(G.__FP2.db, L1, 3))) as any) : null
-    check("I10a POSITIVE CONTROL — a readable feedback list comes back with no error, and getRecentFeedback still answers the plain list", fbOk?.error === null && fbOk.feedback?.length === 1 && Array.isArray(fbLegacy) && fbLegacy.length === 1, { fbOk, fbLegacy })
+    check("I10a POSITIVE CONTROL — a readable feedback list comes back with no error and the one row", fbOk?.error === null && fbOk.feedback?.length === 1, { fbOk })
+    // The plain-list wrapper that folded a refusal into [] is retired (its last caller, the seller listing page, moved to
+    // readRecentFeedback). The RULE, read from stripped source so a tombstone naming it is not a call: no app/ or lib/ file
+    // calls getRecentFeedback, and the listing page reads through readRecentFeedback and hands the card its refusal.
+    {
+      const walk = (d: string): string[] => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? (e.name === "node_modules" ? [] : walk(join(d, e.name))) : /\.(ts|tsx)$/.test(e.name) ? [join(d, e.name)] : [])
+      const callers = ["app", "lib"].flatMap(walk).filter((f) => /\bgetRecentFeedback\s*\(/.test(blankComments(readFileSync(join(ROOT, f), "utf8"))))
+      const LP = blankComments(readFileSync(join(ROOT, "app/portal/[contactId]/listing/page.tsx"), "utf8"))
+      check("I10a NEGATIVE — no app/lib surface calls the refusal-swallowing getRecentFeedback (survivor: readRecentFeedback)", callers.length === 0, callers)
+      check("I10a POSITIVE — the seller listing page reads feedback through readRecentFeedback and passes the refusal to the card", /readRecentFeedback\s*\(/.test(LP) && /unavailable=\{feedbackUnavailable\}/.test(LP) && /showingsUnavailable=\{showingStats\.unavailable\}/.test(LP), null)
+      // POSITIVE CONTROL for the finder: the same regex DOES see a live call in a specimen.
+      check("I10a POSITIVE CONTROL — the caller finder recognises a live getRecentFeedback( call", /\bgetRecentFeedback\s*\(/.test(blankComments("const x = await getRecentFeedback(db, id)")) && !/\bgetRecentFeedback\s*\(/.test(blankComments("// getRecentFeedback(db, id) retired")), null)
+    }
+    // getShowingStats over a refused showings read says unavailable; over a readable list it does not (FP2 residual).
+    G.__FP2.db = fakeDb(fbTables(), new Set(["showings"]))
+    const stRefused = fn(RS, "getShowingStats") ? ((await quiet(() => RS.getShowingStats(G.__FP2.db, L1))) as any) : null
+    G.__FP2.db = fakeDb(fbTables())
+    const stOk = fn(RS, "getShowingStats") ? ((await quiet(() => RS.getShowingStats(G.__FP2.db, L1))) as any) : null
+    check("I10c NEGATIVE — getShowingStats over a REFUSED showings read says unavailable: true (never a silent 0 showings)", stRefused?.unavailable === true && stRefused.total === 0, stRefused)
+    check("I10c POSITIVE CONTROL — over a readable list it counts the showing and says nothing is unavailable", stOk?.unavailable === false && stOk.total === 1, stOk)
     G.__FP2.db = fakeDb({ offers: [] }, new Set(["offers"]))
     const offRefused = fn(RS, "getOfferSummary") ? ((await quiet(() => RS.getOfferSummary(G.__FP2.db, L1))) as any) : null
     G.__FP2.db = fakeDb({ offers: [] })
