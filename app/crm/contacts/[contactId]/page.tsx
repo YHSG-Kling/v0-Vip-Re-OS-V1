@@ -37,6 +37,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge }                    from "@/components/ui/badge"
 import { Route, PanelsTopLeft }     from "lucide-react"
 import Link                         from "next/link"
+import { designGalleryHref }        from "@/lib/design-studio/gallery-link"
 
 /**
  * CONSOLIDATED agent-facing contact dashboard — the SINGLE entry point for every contact type:
@@ -352,10 +353,10 @@ export default async function ContactDetailPage({ params }: PageProps) {
           <PanelsTopLeft className="h-3.5 w-3.5" />
           Open in full CRM workspace (portal, inbox, channels, credit, activity)
         </Link>
-        {/* WAVE 159 round QZ (lane QT): a printed or digital piece for this client starts from the Design Studio gallery — the link shape is lib/design-studio/design-document.ts designGalleryHref (test:wave159-qt reads this href back through readDesignGalleryRequest). The
+        {/* WAVE 159 round QZ (lane QT): a printed or digital piece for this client starts from the Design Studio gallery — the link is built by lib/design-studio/gallery-link.ts designGalleryHref (test:wave159-qt reads it back through readDesignGalleryRequest). The
             gallery opens on the templates for the client's side (seller, buyer, or staying in touch). */}
         <Link
-          href={`/dashboard/marketing/studio?tab=command&design=gallery&for=${designFor}`}
+          href={designGalleryHref(designFor)}
           className="ml-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
         >
           Design a piece for this client

@@ -36,6 +36,7 @@ import { ReadinessRadar } from "@/app/academy/components/os/readiness-radar"
 import { TrainingProgressPanel } from "@/app/academy/components/os/training-progress-panel"
 import { AiTutorPanel } from "@/app/academy/components/os/ai-tutor-panel"
 import { EmbeddedLeaderboardWidget } from "@/app/academy/components/os/embedded-leaderboard-widget"
+import { designGalleryHref } from "@/lib/design-studio/gallery-link"
 
 
 
@@ -300,15 +301,15 @@ export default function AcademyPage() {
         {/* Learning Center Tab */}
         <TabsContent value="learning" className="space-y-6">
           {/* Wave 159 round QZ (lane QT): what an agent learns here, a client can be handed in print — the seller and buyer guides,
-              booklets and worksheets in the Design Studio gallery (the link shape is lib/design-studio/design-document.ts
-              designGalleryHref; test:wave159-qt reads this href back through readDesignGalleryRequest). */}
+              booklets and worksheets in the Design Studio gallery (the link is built by lib/design-studio/gallery-link.ts
+              designGalleryHref; test:wave159-qt reads it back through readDesignGalleryRequest). */}
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
               <div>
                 <CardTitle className="text-base">Print a guide for a client</CardTitle>
                 <CardDescription>The seller guide, the buyer guide and the planning worksheets, in your brand kit, ready to edit and print.</CardDescription>
               </div>
-              <a href="/dashboard/marketing/studio?tab=command&design=gallery&for=learning" className="text-sm font-medium underline underline-offset-4">Open the guides</a>
+              <a href={designGalleryHref("learning")} className="text-sm font-medium underline underline-offset-4">Open the guides</a>
             </CardHeader>
           </Card>
           {/* Featured Section — real top-priority published module */}
