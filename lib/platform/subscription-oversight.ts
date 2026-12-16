@@ -203,7 +203,7 @@ export async function loadSubscriptionOversight(client?: Svc, now: Date = new Da
     }, now)
     rows.push({
       brokerageId: b.id, name: (b.name ?? "").trim() || "Unnamed brokerage",
-      tier: isCanonicalTier(b.plan_tier) ? TIER_LABELS[b.plan_tier] : (tier?.display ?? "Plan not set"),
+      tier: isCanonicalTier(b.plan_tier) ? TIER_LABELS[b.plan_tier as keyof typeof TIER_LABELS] : (tier?.display ?? "Plan not set"),
       state: c.state, mrrCents: tier?.priceCents ?? 0, priceOnRecord: (tier?.priceCents ?? 0) > 0,
       renewsOn: sub?.current_period_end ?? null, trialEndsOn: sub?.trial_end ?? b.trial_ends_at ?? null,
       daysToTrialEnd: c.daysToTrialEnd, daysToRenewal: c.daysToRenewal, attention: c.attention, reason: c.reason,
