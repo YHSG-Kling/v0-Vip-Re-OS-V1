@@ -113,7 +113,7 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
             </nav>
           )}
           <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-            <p className="truncate text-sm font-semibold text-foreground sm:text-base">{current ?? 'Workspace'}</p>
+            <p title={current ?? 'Workspace'} className="min-w-0 line-clamp-2 break-words text-sm font-semibold leading-tight text-foreground sm:text-base">{current ?? 'Workspace'}</p>
             {/* The chip shows at every width now that the title has a row of its own below 768px; a long office or team
                 name shortens with an ellipsis (its full name and the sentence behind it are the tooltip and the
                 screen-reader text) rather than pushing the title out. Hidden on a denial (globals.css, [data-role-gate]). */}
@@ -123,8 +123,8 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
                 title={`${chip.label} — ${chip.detail}`}
                 className={
                   chip.state === 'known'
-                    ? 'inline-flex min-w-0 max-w-[55%] shrink items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground'
-                    : 'inline-flex min-w-0 max-w-[55%] shrink items-center rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning'
+                    ? 'inline-flex min-w-0 max-w-[55%] shrink-[3] items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground'
+                    : 'inline-flex min-w-0 max-w-[55%] shrink-[3] items-center rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning'
                 }
               >
                 <span className="sr-only">Viewing: </span>
