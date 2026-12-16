@@ -209,6 +209,10 @@ and where its evidence is kept.
 | 63 | m1584 | `20261216170231` `m1584_a_vendor_seat_reaches_a_deal_or_a_contact_only_in_its_own_tenant` | `1a302f30f32be55e1a95e24816d135d1d3aa9589cddb80207ccd1c6281cbd91b` | `8d95e0815cea31354d3c76219e8e6b5b368829ff4cf9b40cfccd7fb719fb35b2` | 12-policy-residue-applied.md (review: APPLY; closes F7 (b)) |
 | 64 | m1585 | `20261216170253` `m1585_a_vendor_seat_reads_no_agents_row_and_still_sees_the_agent_who_assigned_it` | `910659d926581898e7c78f2ed3feaf399024b801fcda15f4cf967111a4d0dd4b` | `af523e13b54e8f744cfc0a965d9125606f87b45a8d97cbd122e65374e12be884` | 12-policy-residue-applied.md (review: APPLY after the vendor portals' agent card moved behind the gate — lib/portal/deal-agent-card.ts; closes F7 (c)) |
 | 65 | m1573 | `20261216180942` `m1573_a_filled_offer_copy_is_reached_only_by_a_seat_that_may_read_its_offer` | `06593a82e95455f37d69c0957e013668b4ed0b6566d7d8309a696123fbed13ba` | `e1cca766bd3e9a0450d2db199dca4c9e4609014cf2b5ceab51ff7cfd941e0f07` | 13-m1573-applied.md (review: P1-1 and P2-3 fixed before apply; AFTER probe 33/33 against the live rule) |
+| 66 | m1586 | `20261216195238` `m1586_an_offer_request_is_written_only_by_the_server_never_by_a_signed_in_seat` | `d04271c1a8477e9be6e50b659d92957339567c67ac5925bd635d5c7e982e8f60` | `c6c06a0b7f932843bf626cd7aa5f5c25f79cf220987dc9fc2a456ce4622335a3` | 14-m1586-m1589-applied.md (review sqr2/REVIEW-independent.md: APPLY; closes SQ-RS P2-1 for `offer_intents`; AFTER probe 14/14 against the live rule) |
+| 67 | m1587 | `20261216195302` `m1587_an_office_admin_reaches_a_contact_or_listing_through_its_agents_current_office` | `a329708465ee8dd3593a369ad1dd759082c9f8e70c0d43bd85b4dd0fe03c474b` | `b388c265145432e088e07d2a8df0f5c91a99153f121e301cb05e705350f02ca7` | 14-m1586-m1589-applied.md (review: APPLY; closes SQ-RS P2-2; AFTER probe 19/19, two offices, two tenants) |
+| 68 | m1588 | `20261216195307` `m1588_a_vendor_seat_reads_only_the_contact_assignments_of_its_own_tenant` | `3b221943fafa9b76cd17991da98d1f44b0eca1e53d1f6ec5561d4d05d038fead` | `8340599af776d184f0c4f8d8d5a17e1ed388ac7ac71903401a0d4d44b071981d` | 14-m1586-m1589-applied.md (review: APPLY; E-1, the service-client twin, closed in code first; closes SQ-RS P2-4 (a); AFTER probe 13/13) |
+| 69 | m1589 | `20261216195323` `m1589_a_video_project_stays_in_the_tenant_of_the_seat_that_writes_it` | `462dc9a3d76d2371cb684bda38486bdb3ca3b270f1214d6b85ef70fd98ec063d` | `47712cf6a28e42797ba514a658077698afa21a5a97738603c38102e834851be6` | 14-m1586-m1589-applied.md (review: APPLY; D-3 lock + in-transaction re-check added and re-proven 25/25 before apply; closes SQ-RS P2-4 (b); AFTER probe 22/22) |
 
 **Also applied, older-wave files (not Wave 159 packets, so not register rows — each file's line 1 carries `APPLIED LIVE`):**
 - m739 (wave 137, lane 137D: drop the three skill-listing indexes m738 re-keyed) — ledger `20261216170304`
@@ -270,23 +274,54 @@ fixtures; (c) `agents_read_brokerage` admits `vendor` seats to every agents row 
 `ytd_gci`, against CLAUDE.md §5. Live data holds 0 target rows for each today. Hardening of m1565 itself (F1 tenant-filter the
 helper's RPC output, F2 assert the copied policies in step 0, F5 one shared type list) is a follow-up packet too.
 
-**Found by the SQ-RS review (round QZ sqrs/REVIEW-independent.md), open after the apply — each with its next action:**
+**Found by the SQ-RS review (round QZ sqrs/REVIEW-independent.md) — P2-2, P2-3 and P2-4 CLOSED 2026-12-16 (rows 66–69 and the
+lane SQ-R2 code fix); one half of P2-1 stays open as an owner question:**
 - (P2-1) m1582 widens two INSERTs it did not name: `offer_intents_insert` and `client_portal_activity_insert` admit a row when the
   writer can see the contact, so an office admin / broker_admin can now insert both for its office's contacts (in tenant, in office).
-  m1582's "no write is widened" sentence does not cover them. Next action: a follow-up packet pins both INSERTs to the seats the
-  code writes them for, or the owner accepts admin inserts there; the packet text is corrected either way.
-- (P2-2) Office precedence disagrees between the database and the code. m1375 (brokers) and now m1582 (admin seats) take a
-  contact's office from its stored `location_id` first; `lib/auth/contact-access.ts:213-220` (Z11) takes the assigned agent's office
-  NOW and treats the stamp as history. After an agent moves offices, the old office's admin keeps RLS reach the code refuses, and the
-  new office's admin is refused what the code admits. Next action: one follow-up packet makes `broker_office_reaches_contact` read the
-  agent's current office first, as the code does (the code is the owner's Z11 ruling).
-- (P2-3, pre-existing, narrowed by m1580) The render check reads release ids from `video_metadata`, which the session can write: a
-  same-tenant agent who knows another agent's release UUID can point a video at it, and the hold text echoes `subject_name` /
-  `revoked_reason`. After m1580 no session can list release ids. Next action: the render check refuses a release not attached by
-  the video's own agent (a code change in `lib/video/video-staging.ts`).
-- (P2-4, outside these packets) `vca_vendor_read_own` on `vendor_contact_assignments` has the same tenant-less shape F7 (a) had;
-  `ai_video_projects` keeps a null-tenant arm on all four of its policies. Next action: one follow-up packet each, the same shape as
-  m1583 and m1581.
+  **`offer_intents` CLOSED by m1586 (row 66):** the only writer is the server (`requestOfferHelp` → `recordOfferIntent` on the
+  service client), so the signed-in INSERT admits the platform arm only; the AFTER probe read the tenant admin, broker, the contact's
+  agent, the contact's portal seat (in and out of tenant) and the other tenant's admin all 42501, the platform admin and the service
+  role still writing. **`client_portal_activity_insert` OPEN — owner question:** `requestShowing` (app/actions/showings.ts) writes it
+  on the SESSION client after `requireContactAccess(intent "write")`, which admits the office admin m1582 widened. Next action: the
+  owner rules whether an office admin may log a showing request for a contact of its office; then either a packet pins the INSERT to
+  the contact's portal seat and the contact's agent, or m1582's sentence is corrected to name the widening as intended.
+- (P2-2) Office precedence disagreed between the database and the code. **CLOSED by m1587 (row 67):**
+  `broker_office_reaches_contact` now reads the assigned agent's current office (and team) first, the stamp only when the agent has
+  no placement — the code's `resolveAssignedRecordOffice` (lib/kernel/resolve-user-office.ts), which `lib/auth/contact-access.ts` and
+  `lib/auth/agent-work-oversight.ts` now share. AFTER probe: the old office's admin reads and updates 0 of the moved agent's contact and
+  0 of its listing; the new office's broker reaches both; an admin still reaches no private term.
+- (P2-3, pre-existing, narrowed by m1580) The render check read release ids from `video_metadata`, which the session can write.
+  **CLOSED in code (lane SQ-R2 and its review's C-1, steps 1, 3 and 4):** `verifyOnCameraReleases` (lib/video/video-staging.ts) counts a
+  release only by its own server-written pin to THIS video — an unpinned release (its video deleted) and a release pinned to another
+  video cover nothing, and the session-writable `agent_id` / `attached_by` are never evidence; `recordOnCameraRelease` refuses a release
+  with no video, `attachOnCameraReleaseToVideo` refuses an unpinned one; the D-ID render door renders a seat onto its own video only
+  (app/api/did/generate-video/route.ts, "WHOSE VIDEO"). Guards: test:wave159-zra (vLost, vRewritten, hR, positive control on the marked
+  line), test:wave159-zv, test:wave157-g (a seat rendering a colleague's video: 403 `video_not_yours`, nothing charged) — each proven red
+  at the pre-fix tree (zra 81/11, wave157-g rendered the colleague's video). Fields of a release are echoed only after it is proven this
+  video's (review Q2).
+- (P2-4) **(a) CLOSED by m1588 (row 68)** with its code twin (`listVendorAssignedContactsAction` and the assignment gate read only the
+  seat's own tenant — review E-1; test:wave159-a1 T66, test:vendor-service-area A7b–d): a vendor seat of another tenant linked to the
+  same shared vendor reads 0. **(b) CLOSED by m1589 (row 69):** `ai_video_projects` dropped the null-tenant arm on all four policies
+  (m1581's texts, word for word); a seat can no longer move its video out of its tenant or insert one with none.
+
+**Found by the SQ-R2 review (round QZ sqr2/REVIEW-independent.md: all four packets APPLY, no P1), open after the apply — each with
+its next action:**
+- (D-1, owner question; C-1 step 2) `ai_video_projects` writes stay tenant-wide: any staff seat of the tenant may UPDATE or DELETE
+  another agent's video row, an INSERT names any `agent_id` (the FK does not pin the agent's tenant), and `agent_id` is writable by the
+  session. The code no longer trusts `agent_id` for releases or renders (P2-3 above), so this is an edit-rights question, not a leak.
+  Next action: the owner rules who may edit or delete a video (its agent, the admin roster, a team lead for the team's agents); then
+  one packet scopes UPDATE / DELETE to that set and makes `agent_id` server-only (a BEFORE UPDATE trigger modelled on
+  `agents_privileged_columns_are_server_only`).
+- (B-1, P2, fails closed) The code's owner-of-record arm (`isOwnerOfRecord`, `brokerages.billing_metadata.provisioning.owner_user_id`,
+  lib/kernel/resolve-user-office.ts) has no SQL twin in `broker_office_reaches_contact`, so in a two-office tenant an owner of record
+  holding no tenant-scope leadership grant and no office of its own reads less through RLS than the code admits. Live: 0 tenants have both an owner of
+  record and two active offices. Next action: a follow-up packet adds the owner-of-record arm (review B-1 gives the text).
+- (P3, recorded, no action needed before launch) A-1 (Step 0 does not assert the INSERT policy is the only permissive one; it is),
+  A-2 / E-2 (`is_platform_admin()` and `current_user_brokerage_id()` are SECURITY DEFINER with no pinned `search_path` — pre-existing),
+  B-2 (the own-work arm has no tenant pin — inherited, and `agents.user_id` is one person), B-3..B-7 (proof and header precision; an
+  archived office's agents leave every office scope, as the code does), C-2 (pre-proof hold reasons reveal whether a same-tenant
+  release id exists — ids are random), D-2 (the lane proof probed admin seats only — the AFTER probe added the server role).
+  0.3 (Step 0 before `BEGIN;`) is mitigated in the live flow: Step 0 and the body ran in ONE `apply_migration` transaction.
 
 **Privileged steps NOT performed** (postgres is not a member of either role, and none was attempted):
 - ~~Storage Steps 1 and 2 (the storage policies) need `supabase_storage_admin`.~~ CORRECTED 2026-12-16: that was never measured,

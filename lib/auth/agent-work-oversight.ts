@@ -44,7 +44,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveTeamLeadContactScope, resolveLeadVisibility, LEAD_DESK_USER_TYPES, type LeadRowScope } from "@/lib/auth/lead-visibility"
-import { resolveRecordGateScope, resolveRecordOffice, recordInScope, pickUserOffice } from "@/lib/kernel/resolve-user-office"
+import { resolveRecordGateScope, resolveRecordOffice, resolveAssignedRecordOffice, recordInScope, pickUserOffice } from "@/lib/kernel/resolve-user-office"
 import { toCanonicalRole } from "@/lib/security/types"
 import { ticketAnsweredBy } from "@/lib/support/ticket-constants"
 
@@ -1492,7 +1492,10 @@ export async function withComplianceWrite<T>(
 //   (2) a team lead — resolveTeamLeadContactScope: the tenant when their team IS the tenant, else the listing's team or its
 //       agent among the led teams' agents;
 //   (3) a broker / broker_owner — m1375's office arm (`me.user_type IN ('broker', 'broker_owner')`): resolveRecordGateScope and
-//       recordInScope over resolveRecordOffice (the listing's office, else its team's, else its agent's — m1375's `rec`);
+//       recordInScope over resolveAssignedRecordOffice — the office and team the listing's agent works out of NOW, the stamp
+//       (listings.location_id / team_id) deciding only a listing whose agent has no office and no team on record (the Z11 rule
+//       the contact gate and this file's list scope apply; round QZ, lane SQ-R2 — owner packet m1587 moves the database's
+//       `rec` to it; until m1587 runs, listing_private_terms_reachable() still reads the stamp first);
 //   (4) a compliance officer — tenant-wide (OC-4 review);
 //   (5) a coordinator — ONLY a listing assigned to it (OC-5: resolveAssignedWork's listingIds). A human ISA has no listing
 //       assignment and reads no term.
@@ -1560,7 +1563,7 @@ export async function readListingPrivateTerms(
     if (!gate.ok) return held("Your office assignment")
     for (const l of pending) {
       if (gate.scope.kind === "tenant") { admit(l.id, gate.scope.basis.join("; ") || "tenant-wide"); continue }
-      const office = await resolveRecordOffice(svc, brokerageId, { locationId: l.location_id, teamId: l.team_id, agentId: l.agent_id })
+      const office = await resolveAssignedRecordOffice(svc, brokerageId, { locationId: l.location_id, teamId: l.team_id, agentId: l.agent_id })
       if (!office.ok) return held("The listing's office")
       if (recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork: false })) admit(l.id, gate.scope.basis.join("; ") || "the listing's office")
     }

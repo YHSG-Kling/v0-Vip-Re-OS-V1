@@ -364,6 +364,13 @@ async function main() {
     db = reset(); asUser(U1, T1, A1)
     const rv = await drive(() => route.POST(post({ video_project_id: "vp-1", script: "Hi.", elevenlabs_voice_id: "clone-cal", agent_photo_url: "https://bucket.example.test/ada.jpg" })))
     check("NEG (route) · a body naming another tenant's VOICE clone → 403, 0 ElevenLabs calls, 0 D-ID calls", rv.r?.status === 403 && G.__G.el === 0 && G.__G.didPosts.length === 0, { status: rv.r?.status, el: G.__G.el, posts: G.__G.didPosts.length })
+    // WAVE 159 round QZ (lane SQ-R2, review C-1) — WHOSE VIDEO: a seat's own render names a video; it must be the seat's own.
+    db = reset(); asUser(U2, T1, A2)
+    const notMine = await drive(() => route.POST(post({ video_project_id: "vp-1", script: "Hi.", elevenlabs_voice_id: RACHEL, agent_photo_url: "https://bucket.example.test/ben.jpg" })))
+    const notMineBody = notMine.r instanceof Response ? await notMine.r.clone().json().catch(() => null) : null
+    check("NEG (route) · a seat naming ANOTHER agent's video of its own tenant on its own render → 403 video_not_yours, 0 ElevenLabs calls, 0 D-ID calls, the project not claimed",
+      notMine.r?.status === 403 && notMineBody?.refused === "video_not_yours" && G.__G.el === 0 && G.__G.didPosts.length === 0 && db.tables.ai_video_projects.find((x) => x.id === "vp-1")?.status === "draft",
+      { status: notMine.r?.status, body: notMineBody, el: G.__G.el, posts: G.__G.didPosts.length })
     db = reset(); asUser(U1, T1, A1)
     const ok = await drive(() => route.POST(post({ video_project_id: "vp-1", script: "Hi.", elevenlabs_voice_id: RACHEL, did_avatar_id: "avt-ada" })))
     check("POSITIVE CONTROL (route) · the agent's OWN ready avatar renders", ok.r?.status === 200 && G.__G.didPosts.length === 1 && G.__G.didPosts[0]?.body?.avatar_id === "avt-ada", { status: ok.r?.status, threw: ok.threw })

@@ -10,7 +10,11 @@
  *   A5  the channel planner plans only for a contact the person reaches, and a private file only for the contact it is addressed to.
  *   A4  an on-camera release is withdrawn only by whoever reaches its video (or, for one that names no video, its recorder or a
  *       brokerage-wide admin).
- *   B5  a release covers only the video and the person it was signed for; one tied to neither covers a video only once attached.
+ *   B5  a release covers only the video and the person it was signed for.
+ *       P2-3 (round QZ, lane SQ-R2) and its review C-1: only when it is PINNED to that video — a release tied to no video covers
+ *       nothing, attached or not, whoever recorded it (the subject list and ai_video_projects.agent_id are both session-writable);
+ *       a hold never reads another agent's release back. With a POSITIVE CONTROL: a temporary copy of the reader whose pin test
+ *       lets a release pinned to no video through must accept the forged release and the lost-pin release.
  *   B2  m1470's referential actions run: erasing a referenced contact / video / user, or a tenant, is not aborted by the finality
  *       trigger. (The review's rollback-order sub-claim is NOT REAL — PostgreSQL skips a DROP TRIGGER IF EXISTS on a missing
  *       table with a NOTICE — and is kept as a CONTROL that holds on both trees.)
@@ -35,7 +39,7 @@
  * Postgres:     the newest /usr/lib/postgresql/<n>/bin, or W159ZRA_PG_BIN. Absent → the B2 driven checks FAIL (fail closed).
  */
 import { registerHooks, createRequire } from "node:module"
-import { readFileSync, existsSync, statSync, readdirSync, mkdtempSync, rmSync, chownSync } from "node:fs"
+import { readFileSync, existsSync, statSync, readdirSync, mkdtempSync, rmSync, chownSync, writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
@@ -553,7 +557,7 @@ async function sellerCopy() {
 // A4 + B5 — on-camera releases: who may withdraw one, and which video and person one covers
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 const VA = id("f", 1), VX = id("f", 2), VY = id("f", 3)
-const R_PIN = id("5", 1), R_FREE = id("5", 2), R_VX = id("5", 3), R_CA = id("5", 4), R_NONE = id("5", 5)
+const R_PIN = id("5", 1), R_FREE = id("5", 2), R_VX = id("5", 3), R_CA = id("5", 4), R_NONE = id("5", 5), R_VY = id("5", 9)
 const CA = id("c", 31), CB = id("c", 32)
 
 async function releases() {
@@ -638,7 +642,9 @@ async function releases() {
       { id: VX, brokerage_id: B1, agent_id: AGA, video_type: "testimonial", video_metadata: { on_camera_subjects: [{ release_id: R_VX, name: "Sample Client", contact_id: CA, attached_by: UA }] } },
       { id: VY, brokerage_id: B1, agent_id: AGA, video_type: "testimonial", video_metadata: { on_camera_subjects: subjectsVY, brand: "kept" } },
     ],
-    on_camera_releases: [rel(R_VX, { video_project_id: VX, subject_contact_id: CA }), rel(R_CA, { subject_contact_id: CA }), rel(R_NONE)],
+    // Round QZ (lane SQ-R2, review C-1): a release covers only the video it is pinned to, so the person-pinned release (R_CA) and
+    // the contact-less one (R_VY) are recorded FOR video Y; R_NONE is a release whose video is gone (pinned to none).
+    on_camera_releases: [rel(R_VX, { video_project_id: VX, subject_contact_id: CA }), rel(R_CA, { video_project_id: VY, subject_contact_id: CA }), rel(R_VY, { video_project_id: VY }), rel(R_NONE)],
   })
   const verify = async (subjects: any[], videoId: string | null, use = "paid") => { G.__ZRA.mem = relWorld(); return (await drive(() => fn(vs, "verifyOnCameraReleases")(G.__ZRA.mem, { brokerageId: B1, subjects, use, videoId }))).r }
   const sub = (releaseId: string, o: Row = {}) => ({ releaseId, name: "Sample Client", ...o })
@@ -646,15 +652,17 @@ async function releases() {
   check("B5 NEGATIVE a release signed for video X does not cover video Y (refused, naming why)", wrongVideo?.ok === false && /signed for a different video/.test((wrongVideo.reasons ?? []).join(" ")), wrongVideo)
   const wrongPerson = await verify([sub(R_CA, { contactId: CB, attachedBy: UA })], VY)
   check("B5 NEGATIVE a release signed by contact A does not cover the person this video names (contact B)", wrongPerson?.ok === false && /different person/.test((wrongPerson.reasons ?? []).join(" ")), wrongPerson)
-  const wrongName = await verify([{ releaseId: R_NONE, name: "Someone Else", attachedBy: UA }], VY)
+  const wrongName = await verify([{ releaseId: R_VY, name: "Someone Else", attachedBy: UA }], VY)
   check("B5 NEGATIVE a release signed in another person's name does not cover the person on camera", wrongName?.ok === false && /signed by someone else/.test((wrongName.reasons ?? []).join(" ")), wrongName)
   const unattached = await verify([sub(R_NONE)], VY)
-  check("B5 NEGATIVE a release that names no video and no person, and that nobody attached to this video, covers nothing", unattached?.ok === false && /nobody attached it/.test((unattached.reasons ?? []).join(" ")), unattached)
+  const attachedNone = await verify([sub(R_NONE, { attachedBy: UA })], VY)
+  check("B5 NEGATIVE (round QZ, SQ-R2 review C-1) a release tied to no video covers nothing — whether or not anyone attached it to this video (round Z let an attached one count)",
+    unattached?.ok === false && attachedNone?.ok === false && [unattached, attachedNone].every((x) => /tied to no video/.test((x?.reasons ?? []).join(" "))), { unattached, attachedNone })
   const rightVideo = await verify([sub(R_VX, { contactId: CA })], VX)
   const rightPerson = await verify([sub(R_CA, { contactId: CA })], VY)
-  const attached = await verify([sub(R_NONE, { attachedBy: UA })], VY)
-  check("B5 POSITIVE the release signed for this video, the release signed by this person, and an unpinned release someone attached to this video each verify for paid use",
-    rightVideo?.ok === true && rightPerson?.ok === true && attached?.ok === true, { rightVideo, rightPerson, attached })
+  const pinnedNoContact = await verify([sub(R_VY, { attachedBy: UA })], VY)
+  check("B5 POSITIVE the release signed for this video, the release this person signed for this video, and a release signed for this video that names no contact each verify for paid use",
+    rightVideo?.ok === true && rightPerson?.ok === true && pinnedNoContact?.ok === true, { rightVideo, rightPerson, pinnedNoContact })
   // THE RENDER DOOR — every render path passes through it.
   const runHold = async (projectId: string) => { G.__ZRA.mem = relWorld(); return (await drive(() => fn(hold, "evaluateVideoRenderHold")({ supabase: G.__ZRA.mem, actor: { userId: UA, brokerageId: B1 }, script: "In their own words, three weeks after closing.", projectId, fileEscalation: false, catalogue: { state: "loaded", rows: [] } }))).r }
   const onCam = (d: any) => (d?.reasons ?? []).filter((r: string) => /on-camera release/.test(r)).join(" ")
@@ -670,12 +678,111 @@ async function releases() {
   }
   const aPinned = await attach(R_VX, UA)
   check("B5 NEGATIVE naming video X's release on video Y is refused, and video Y is untouched", aPinned.r?.ok === false && /different video/.test(aPinned.r.error ?? "") && aPinned.unchanged, aPinned.r)
-  const aNobody = await attach(R_NONE, null)
+  const aUnpinned = await attach(R_NONE, UA)
+  check("B5 NEGATIVE (round QZ, SQ-R2 review C-1) naming a release tied to no video on video Y is refused in the check's own words, and video Y is untouched",
+    aUnpinned.r?.ok === false && /tied to no video/.test(aUnpinned.r.error ?? "") && aUnpinned.unchanged, aUnpinned.r)
+  const aNobody = await attach(R_VY, null)
   check("B5 NEGATIVE an attach that does not say who made it is refused, and the video is untouched", aNobody.r?.ok === false && aNobody.unchanged, aNobody.r)
-  const aOk = await attach(R_NONE, UA)
-  const added = (aOk.after?.on_camera_subjects ?? []).find((s: any) => s.release_id === R_NONE)
-  check("B5 POSITIVE attaching an unpinned release records WHO attached it (and the person it names) beside the release, keeping the rest of the video's metadata",
+  const aOk = await attach(R_VY, UA)
+  const added = (aOk.after?.on_camera_subjects ?? []).find((s: any) => s.release_id === R_VY)
+  check("B5 POSITIVE naming video Y's own release on it records WHO attached it beside the release, keeping the rest of the video's metadata",
     aOk.r?.ok === true && added?.attached_by === UA && aOk.after?.brand === "kept", { r: aOk.r, added })
+
+  // ── P2-3 (wave 159 round QZ, lane SQ-R2 — the SQ-RS independent review). The subject list the reader judges is SESSION-writable
+  // (ai_video_projects.video_metadata, under the tenant's update policy), and with it `attached_by` and `contact_id`. So a release
+  // counts only when it is THIS video's — and a hold never reads another agent's release back (its signer's name, why it was
+  // withdrawn). P2-3 first let a release pinned to none count when the video's own agent had RECORDED it; the SQ-R2 review (C-1)
+  // showed that rests on ai_video_projects.agent_id, which the same session can rewrite, and that a release keeps no pin once its
+  // video is deleted. Now ONLY the release's own server-written pin counts: pinned to this video, or it covers nothing.
+  section("B5 / P2-3 — a release named on a video counts only when it is pinned to that video, and a hold reads no one else's release back")
+  const R_FOREIGN = id("5", 6), R_FOREIGN_REV = id("5", 7), R_ELSEWHERE = id("5", 8), R_LOST = id("5", 10)
+  const VF = id("f", 4), VB = id("f", 5), VR = id("f", 6)
+  const FOREIGN_NAME = "Quentin Foreignsigner", FOREIGN_WHY = "moved away, private family reason ZR-41", ELSEWHERE_NAME = "Wilma Elsewhere"
+  const p23World = (opts: Record<string, unknown> = {}) => mkMem({
+    brokerages: [{ id: B1, name: "Fixture Realty" }],
+    users: [{ id: UA, brokerage_id: B1, user_type: "agent" }, { id: UB, brokerage_id: B1, user_type: "agent" }],
+    agents: [{ id: AGA, user_id: UA, brokerage_id: B1, is_active: true }, { id: AGB, user_id: UB, brokerage_id: B1, is_active: true }],
+    ai_video_projects: [
+      { id: VX, brokerage_id: B1, agent_id: AGA, video_type: "testimonial", video_metadata: {} },
+      { id: VY, brokerage_id: B1, agent_id: AGA, video_type: "testimonial", video_metadata: {} },
+      // the session wrote this list: agent B's release, with attached_by forged to this video's own agent
+      { id: VF, brokerage_id: B1, agent_id: AGA, video_type: "testimonial", video_metadata: { on_camera_subjects: [{ release_id: R_FOREIGN, name: FOREIGN_NAME, attached_by: UA }] } },
+      { id: VB, brokerage_id: B1, agent_id: AGB, video_type: "testimonial", video_metadata: {} },
+      // agent A's session REWROTE this video's agent_id to agent B (the tenant's update policy lets it), then named B's release
+      { id: VR, brokerage_id: B1, agent_id: AGB, video_type: "testimonial", video_metadata: { on_camera_subjects: [{ release_id: R_FOREIGN, name: null, attached_by: UB }] } },
+    ],
+    on_camera_releases: [
+      rel(R_NONE),
+      rel(R_VY, { video_project_id: VY }),
+      // recorded by agent A for a video that was later DELETED — ON DELETE SET NULL took its pin
+      rel(R_LOST, { video_project_id: null, recorded_by: UA }),
+      rel(R_FOREIGN, { recorded_by: UB, subject_name: FOREIGN_NAME, signed_name: FOREIGN_NAME }),
+      rel(R_FOREIGN_REV, { recorded_by: UB, subject_name: FOREIGN_NAME, signed_name: FOREIGN_NAME, revoked_at: "2026-12-02T00:00:00.000Z", revoked_by: UB, revoked_reason: FOREIGN_WHY }),
+      rel(R_ELSEWHERE, { video_project_id: VX, subject_name: ELSEWHERE_NAME, signed_name: ELSEWHERE_NAME }),
+    ],
+  }, opts)
+  const verifyIn = async (mod: any, subjects: any[], videoId: string | null, opts: Record<string, unknown> = {}) => { G.__ZRA.mem = p23World(opts); return (await drive(() => fn(mod, "verifyOnCameraReleases")(G.__ZRA.mem, { brokerageId: B1, subjects, use: "paid", videoId }))).r }
+  const said = (v: any): string => (v?.reasons ?? []).join(" ")
+  const forged = [{ releaseId: R_FOREIGN, name: null, attachedBy: UA }]
+  const vForeign = await verifyIn(vs, forged, VY)
+  check("P2-3 NEGATIVE agent B's release (pinned to no video), named on agent A's video with attached_by forged to agent A, covers nothing — refused, and the reason names no one from that release",
+    vForeign?.ok === false && /tied to no video/.test(said(vForeign)) && !said(vForeign).includes(FOREIGN_NAME), vForeign)
+  const vForeignRev = await verifyIn(vs, [{ releaseId: R_FOREIGN_REV, name: null, attachedBy: UA }], VY)
+  check("P2-3 NEGATIVE a hold never reads another agent's WITHDRAWN release back — neither the signer's name nor why it was withdrawn",
+    vForeignRev?.ok === false && !said(vForeignRev).includes(FOREIGN_NAME) && !said(vForeignRev).includes(FOREIGN_WHY) && !/withdrawn/.test(said(vForeignRev)), vForeignRev)
+  const vElsewhere = await verifyIn(vs, [{ releaseId: R_ELSEWHERE, name: null }], VY)
+  check("P2-3 NEGATIVE a release pinned to another video is refused before any of its fields is read back (no signer name in the reason)",
+    vElsewhere?.ok === false && /different video/.test(said(vElsewhere)) && !said(vElsewhere).includes(ELSEWHERE_NAME), vElsewhere)
+  const vOtherAgentsVideo = await verifyIn(vs, [{ releaseId: R_NONE, name: "Sample Client", attachedBy: UB }], VB)
+  check("P2-3 NEGATIVE agent A's release tied to no video does not cover agent B's video, whoever attached it",
+    vOtherAgentsVideo?.ok === false && /tied to no video/.test(said(vOtherAgentsVideo)), vOtherAgentsVideo)
+  const vNoVideo = await verifyIn(vs, [{ releaseId: R_VY, name: "Sample Client", attachedBy: UA }], null)
+  check("P2-3 NEGATIVE a check that names no video is held — even for a release pinned to a real video (fail closed)", vNoVideo?.ok === false && /no video is named/.test(said(vNoVideo)), vNoVideo)
+  // C-1 (the SQ-R2 review) — the two ways P2-3's "recorded by the video's own agent" let a release pinned to no video count.
+  // Each was ACCEPTED by the P2-3 reader (red at base) and is refused now.
+  const vLost = await verifyIn(vs, [{ releaseId: R_LOST, name: "Sample Client", attachedBy: UA }], VY)
+  check("C-1 NEGATIVE the PIN LOST THROUGH DELETION: agent A's release for a video that was deleted does not cover agent A's other video, though agent A recorded it and attached it",
+    vLost?.ok === false && /tied to no video/.test(said(vLost)), vLost)
+  const vRewritten = await verifyIn(vs, [{ releaseId: R_FOREIGN, name: null, attachedBy: UB }], VR)
+  check("C-1 NEGATIVE the SESSION-REWRITTEN agent_id: a video whose agent_id the session rewrote to agent B does not borrow agent B's release, and the reason names no one from it",
+    vRewritten?.ok === false && /tied to no video/.test(said(vRewritten)) && !said(vRewritten).includes(FOREIGN_NAME), vRewritten)
+  const vPinned = await verifyIn(vs, [{ releaseId: R_VY, name: "Sample Client", attachedBy: UA }], VY)
+  check("C-1 POSITIVE the release recorded FOR this video still verifies for paid use", vPinned?.ok === true && vPinned?.state === "verified", vPinned)
+  const noAgentsPinned = await verifyIn(vs, [{ releaseId: R_VY, name: "Sample Client" }], VY, { missingTables: ["agents"] })
+  const noAgentsLost = await verifyIn(vs, [{ releaseId: R_LOST, name: "Sample Client", attachedBy: UA }], VY, { missingTables: ["agents"] })
+  check("C-1 POSITIVE coverage rests on the release's own pin, never on who the video's agent is: with the agents table unreadable, the pinned release still verifies and the lost one is still refused",
+    noAgentsPinned?.ok === true && noAgentsLost?.ok === false && /tied to no video/.test(said(noAgentsLost)), { noAgentsPinned, noAgentsLost })
+  G.__ZRA.mem = p23World()
+  const hF = (await drive(() => fn(hold, "evaluateVideoRenderHold")({ supabase: G.__ZRA.mem, actor: { userId: UA, brokerageId: B1 }, script: "In their own words, three weeks after closing.", projectId: VF, fileEscalation: false, catalogue: { state: "loaded", rows: [] } }))).r
+  check("P2-3 NEGATIVE the render door HOLDS a video whose session-written subject list names another agent's release", hF?.hold === true && /tied to no video/.test(onCam(hF)), hF?.reasons)
+  G.__ZRA.mem = p23World()
+  const hR = (await drive(() => fn(hold, "evaluateVideoRenderHold")({ supabase: G.__ZRA.mem, actor: { userId: UA, brokerageId: B1 }, script: "In their own words, three weeks after closing.", projectId: VR, fileEscalation: false, catalogue: { state: "loaded", rows: [] } }))).r
+  check("C-1 NEGATIVE the render door HOLDS the video whose agent_id the session rewrote to borrow another agent's release", hR?.hold === true && /tied to no video/.test(onCam(hR)), hR?.reasons)
+  // POSITIVE CONTROL — the negatives above must be able to SEE a reader that accepts a release pinned to no video. A copy of the
+  // real reader, written to a temporary directory OUTSIDE the repo (removed afterwards), with ONE marked line mutated (the pin
+  // test relaxed to "pinned elsewhere" only — the round-Z / P2-3 shape), must ACCEPT the forged release the real reader refuses.
+  // A marker that is not exactly once fails the control.
+  {
+    const MARK = "if (!r.video_project_id || r.video_project_id !== videoId) {"
+    const real = src("lib/video/video-staging.ts")
+    const marks = real.split(MARK).length - 1
+    let mutated: any = "not run", mutatedLost: any = "not run", cleaned = false
+    if (marks === 1) {
+      const dir = mkdtempSync(join(tmpdir(), "zra-p23-"))
+      try {
+        const body = real.replace(MARK, "if (r.video_project_id && r.video_project_id !== videoId) {")
+          .replace(/from\s+"\.\/([\w-]+)"/g, (_m, f: string) => `from ${JSON.stringify(realUrl(`lib/video/${f}.ts`))}`)
+          .replace(/import\(\s*"\.\/([\w-]+)"\s*\)/g, (_m, f: string) => `import(${JSON.stringify(realUrl(`lib/video/${f}.ts`))})`)
+        const file = join(dir, "staging-reader-mutated.ts")
+        writeFileSync(file, body)
+        const mod: any = await quiet(() => import(pathToFileURL(file).href)).catch((e: unknown) => ({ __err: String((e as Error)?.message ?? e).slice(0, 300) }))
+        mutated = mod.__err ? { loadError: mod.__err } : await verifyIn(mod, forged, VY)
+        mutatedLost = mod.__err ? { loadError: mod.__err } : await verifyIn(mod, [{ releaseId: R_LOST, name: "Sample Client", attachedBy: UA }], VY)
+      } finally { rmSync(dir, { recursive: true, force: true }); cleaned = !existsSync(dir) }
+    }
+    check("P2-3 / C-1 POSITIVE CONTROL — a copy of the reader whose pin test lets a release pinned to no video through (one marked line) ACCEPTS the forged foreign release and the lost-pin release the real reader refuses: the negatives above can see the defect they guard (temporary copy removed)",
+      marks === 1 && mutated?.ok === true && mutatedLost?.ok === true && vForeign?.ok === false && vLost?.ok === false && cleaned, { marks, mutated, mutatedLost, cleaned })
+  }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════

@@ -42,7 +42,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { READ_ONLY_ACTING_ERROR } from "@/lib/platform/acting-context"
 import { resolveTeamLeadContactScope, teamContactInScope } from "@/lib/auth/lead-visibility"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
-import { resolveRecordGateScope, resolveRecordOffice, recordInScope } from "@/lib/kernel/resolve-user-office"
+import { resolveRecordGateScope, resolveAssignedRecordOffice, recordInScope } from "@/lib/kernel/resolve-user-office"
 import { assertAssignedWork, assignedSeatOf } from "@/lib/auth/agent-work-oversight"
 
 export interface ContactAccessRow {
@@ -214,12 +214,12 @@ export async function assertCanActOnContact(
     // the rule the list scope already applies (lib/auth/agent-work-oversight.ts judges a row by its owner agent's current office).
     // The stamp on the row (contacts.location_id, written at conversion) is history, not reach: read first, it kept the OLD
     // office's broker on every contact of an agent who had moved, while the new office's broker could not open them. The stamp
-    // still decides an UNASSIGNED contact, and an assigned one whose agent has no office on record.
-    const byAgent = c.agent_id ? await resolveRecordOffice(svc as never, ctx.brokerageId, { agentId: c.agent_id }) : null
-    if (byAgent && !byAgent.ok) return { ok: false, error: "This contact's office could not be read — access is held until it can." }
-    const office = byAgent && byAgent.ok && (byAgent.locationId || byAgent.teamId)
-      ? byAgent
-      : await resolveRecordOffice(svc as never, ctx.brokerageId, { locationId: c.location_id ?? null, teamId: c.team_id ?? null, agentId: c.agent_id })
+    // still decides an UNASSIGNED contact, and an assigned one whose agent has no office on record. The rule is ONE kernel
+    // function, lib/kernel/resolve-user-office.ts resolveAssignedRecordOffice (round QZ, lane SQ-R2), which the listing
+    // private-terms door asks too and owner packet m1587 writes into the database's broker_office_reaches_contact(). A refused
+    // read of the agent's office is returned as a refusal and holds the contact — it never falls back to the stamp (fail closed);
+    // the stamp is asked only when that read succeeded and the agent has neither an office nor a team on record.
+    const office = await resolveAssignedRecordOffice(svc as never, ctx.brokerageId, { locationId: c.location_id ?? null, teamId: c.team_id ?? null, agentId: c.agent_id })
     if (!office.ok) return { ok: false, error: "This contact's office could not be read — access is held until it can." }
     const ownWork = !!ctx.agentId && c.agent_id === ctx.agentId
     if (recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork })) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "office" }

@@ -1556,7 +1556,7 @@ export async function endScopedResponsibility(svc: Svc, p: { brokerageId: string
 }
 
 // MOVED (wave 159 round QZ, lane QA): listResponsibilityHolders — every holder in force, primary first — is
-// lib/kernel/resolve-user-office.ts:598. Its callers read it there: app/dashboard/settings/offices/actions.ts
+// lib/kernel/resolve-user-office.ts:633. Its callers read it there: app/dashboard/settings/offices/actions.ts
 // getResponsibilityBoardAction and lib/kernel/approval-authority.ts loadAuthorityContext.
 
 // ── Provisioning ──────────────────────────────────────────────────────────────────────────────────────────────
