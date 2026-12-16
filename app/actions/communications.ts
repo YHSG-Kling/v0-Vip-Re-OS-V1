@@ -204,7 +204,7 @@ export async function logCall(params: {
 }) {
   // SESSION GATE + TENANT ANCHOR (added when this action was wired to the CRM
   // contact pane, lane E2 2026-08-28 — it previously had "no gate of its own",
-  // as the behavioural-event note below records). Tenant from the SESSION,
+  // as the behavioral-event note below records). Tenant from the SESSION,
   // never from params (§4): the contact must belong to the caller's brokerage
   // or the log is refused.
   const ctx = await getAgentContext()
@@ -254,7 +254,7 @@ export async function logCall(params: {
   const result = { success: true, activityId, crmSync, callId: crmSync?.externalNoteId ?? null }
 
   if (result.success) {
-    // ── BEHAVIOURAL EVENT (orphan burn-down, lane O — trackBehavioralEvent WIRED) ──
+    // ── BEHAVIORAL EVENT (orphan burn-down, lane O — trackBehavioralEvent WIRED) ──
     // `call_answered` is worth 20 points in the scored vocabulary
     // (lib/lead-scoring/behavioral-events.ts:60) and is one of the four REPLY
     // events that drive the responsiveness factor — and NOTHING in the tree
@@ -269,7 +269,7 @@ export async function logCall(params: {
     // recorder is unauthenticated by contract and requires the caller to have
     // resolved tenant server-side, and `logCall` has no gate of its own. The
     // action resolves user + brokerage from the SESSION (never from these
-    // params) and refuses when there is no tenant, so the behavioural write is
+    // params) and refuses when there is no tenant, so the behavioral write is
     // gated even though the call log around it is not.
     //
     // Only "answered" is recorded. A voicemail, a busy signal or a no-answer is
@@ -285,7 +285,7 @@ export async function logCall(params: {
           eventData: { direction: params.direction, duration_seconds: params.duration ?? null },
         })
       } catch (behaviouralErr) {
-        console.error("[communications] behavioural call_answered event failed:", behaviouralErr)
+        console.error("[communications] behavioral call_answered event failed:", behaviouralErr)
       }
     }
   }

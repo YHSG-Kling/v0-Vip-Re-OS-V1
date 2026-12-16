@@ -5,8 +5,8 @@
 // that managers COORDINATE; this makes that coordination GOVERNED: every signal a manager publishes is
 // declared here with its disposition (does a manager CONSUME it, or is it surfaced for a HUMAN on the
 // feed?) and the coordination KIND the feed renders it as. test:signal-integrity then proves zero
-// orphans — every published signal_type is catalogued, every "handled" type has a real handler, every
-// handler is catalogued, and the declared kind matches the live classifier. Pure data (no I/O).
+// orphans — every published signal_type is cataloged, every "handled" type has a real handler, every
+// handler is cataloged, and the declared kind matches the live classifier. Pure data (no I/O).
 
 import type { CoordinationKind } from "./coordination-kind"
 
@@ -25,7 +25,7 @@ export interface SignalSpec {
 
 /**
  * Every inter-manager signal_type, declared. Add a row here when you publish a new signal_type —
- * test:signal-integrity fails on any published type that isn't catalogued (the orphan guard).
+ * test:signal-integrity fails on any published type that isn't cataloged (the orphan guard).
  */
 export const SIGNAL_REGISTRY: Record<string, SignalSpec> = {
   // ── Missions (wave 104, lane 104D) — lib/kernel/missions.ts publishes TO the mission's owner
@@ -321,7 +321,7 @@ export const SIGNAL_REGISTRY: Record<string, SignalSpec> = {
   esign_envelope_id_ambiguous:  { consumers: [], disposition: "feed_only", kind: "update", what: "a provider envelope id matched rows in more than one brokerage — the e-sign execution loop refused to act on it; Compliance Officer must see which tenant's packet it really belongs to (lib/forms/esign-execution-loop.ts resolveEnvelopeBrokerageId)" },
   // ── Wave 152 (lane 152F) — the proposed-addendum signature door (lib/esign/addendum-signature-request.ts). Every one of these
   //    leaves the CONTRACT UNCHANGED and asks a person to decide; none has an automated consumer by design (an executed
-  //    addendum is never inferred by a manager). Catalogued by the integrator after test:signal-integrity found them orphaned. ──
+  //    addendum is never inferred by a manager). Cataloged by the integrator after test:signal-integrity found them orphaned. ──
   addendum_signature_request_stopped: { consumers: [], disposition: "feed_only", kind: "update", what: "a proposed-addendum signature request was declined, voided, failed to deliver or expired before every party signed — Compliance Officer → Deal Coordinator; the contract is unchanged and the agent decides whether to send a new request" },
   addendum_signed_copy_mismatch:      { consumers: [], disposition: "feed_only", kind: "update", what: "a signed addendum copy arrived whose hash does not match the copy first retrieved from the e-sign provider — it was NOT recorded (the first pinned copy stands); Deal Coordinator → Compliance Officer for review before anything else is filed" },
   addendum_execution_held:            { consumers: [], disposition: "feed_only", kind: "update", what: "a fully signed addendum was not recorded as executed (unpinned copy, refused read, or a failed executed-version write) — Deal Coordinator → Compliance Officer; the contract is unchanged until a person resolves it" },
@@ -508,11 +508,11 @@ export const SIGNAL_REGISTRY: Record<string, SignalSpec> = {
   equity_milestone:               { consumers: ["sphere_of_influence"], disposition: "handled", kind: "update", what: "the equity-trigger wealth scan found a cash-out-equity milestone for a lifetime contact — Data Steward (the scan owner, same class as deal_health_score_updated/buyer_fatigue_detected) hands it to Sphere of Influence, whose registered handler EVALUATES it (wave 144, lane 144Z — owner ruling 11: a life change TRIGGERS a governed evaluation and next-best action): sphere_of_influence:equity_milestone answers it through the ONE life-change responder (lib/ai-isa/followup-arbiter.ts respondToLifeChangeSignal — lifetime → the Sphere's gated re-engagement; a contact → the ISA's governed engagement under the arbiter); the agent-facing transparency card + portal-stream wealth.* translation already fire synchronously in the same call (lib/kernel/equity-trigger.ts runEquityTrigger) — WAVE 145 (lane 145F, ruling 14): for a LIFETIME client the recorded signal row then gets the LIFETIME CHANGE ACTION on the same manager-signals tick (lib/ai-isa/lifetime-change-action.ts runLifetimeChangeActions): the in-app equity check (an estimate from verified inputs via requestPropertyValuation, labelled not-an-appraisal, no rate quoted) on the portal + the homeowner playbook (refinance education, a licensed-professional introduction via professional_referral, market review, listing consultation) as ONE governed post-close moment the arbiter decides" },
   refinance_opportunity:          { consumers: ["sphere_of_influence"], disposition: "handled", kind: "update", what: "the equity-trigger wealth scan found a rate-improvement refinance opportunity for a lifetime contact — same shape as equity_milestone: HANDLED by sphere_of_influence:refinance_opportunity through the ONE life-change responder (wave 144, lane 144Z), whose next-best menu includes the professional_referral experience (an agent-offered lender introduction the client chooses — RESPA §8) (lib/kernel/equity-trigger.ts runEquityTrigger) — WAVE 145 (lane 145F, ruling 14): for a LIFETIME client the recorded signal row then gets the LIFETIME CHANGE ACTION on the same manager-signals tick (lib/ai-isa/lifetime-change-action.ts runLifetimeChangeActions): the in-app equity check (an estimate from verified inputs via requestPropertyValuation, labelled not-an-appraisal, no rate quoted) on the portal + the homeowner playbook (refinance education, a licensed-professional introduction via professional_referral, market review, listing consultation) as ONE governed post-close moment the arbiter decides" },
   // ── WAVE 144 (lane 144Z — owner rulings 10 + 11): lane 144E's provider-backed INTENT SOURCES (lib/enrichment/intent-signal-sources.ts
-  //    INTENT_SIGNAL_SOURCES) PUSHED onto the bus when a write lands a NEW behaviour / life-event fact on a contact
+  //    INTENT_SIGNAL_SOURCES) PUSHED onto the bus when a write lands a NEW behavior / life-event fact on a contact
   //    (publishNewIntentFacts, called by the writers: online-presence-store.ts persistRealEstateIndicators, contact-enrichment-core.ts
   //    enrichContactRecord + runLifeChangeCheck). Before this the facts were only PULLED on the contact's next evaluation (lane 144F
   //    Still open 11), so a new fact triggered nothing by itself. ──
-  online_intent_detected:         { consumers: ["ai_isa"], disposition: "handled", kind: "update", what: "a provider we already use (Versium online-presence indicators, PeopleData job / location history, the OSINT life-event check) landed a NEW behaviour or life-event fact on a contact — the Data Steward (the enrichment writer) hands it to the AI ISA, whose registered handler answers it through the ONE life-change responder (lib/ai-isa/followup-arbiter.ts respondToLifeChangeSignal: a lead → the nurture loop's signal row; a lifetime client → the Sphere's gated loop; a contact → the governed engagement under consent / DNC / TCPA / frequency). The fact's source declares its sensitivity (lane 144E): an age fact or a stored property fact is never published; a life event is a service topic answered only by a person. WAVE 145 (lane 145F, ruling 11 — THE WATCHER): one line PER NEW FACT (no open-line absorption), each behind a durable, consumed-once agent_action_ledger event (enrichment.intent_fact.observed, keyed by provider + key + value — a re-captured unchanged value is not a change) carrying source, field, provenance and freshness (inside the provider window AND the tenant's life-event window); published by the writers' push AND the 15-minute sweep after the enrichment drain (watchEnrichmentFactChanges, lib/enrichment/intent-signal-sources.ts) over contacts and leads — a lead with a contact_id is routed as that contact (contract C2), a lead without one is answered by the same responder with subject lead (no bus line). WAVE 147 (147B, C9): also published by lib/intent/movement-signals.ts when the movement manager decides offer_help for a contact — payload { key: movement:<relevance>, provider: movement_signals, field: <source_key>, intents, sensitivity, movement_signal_ids, score, band, helper_keys }; the handler's intentFactSignalType maps it back to the responder spelling. The arbiter also READS the same C9 evidence directly (lib/ai-isa/followup-arbiter.ts MOVEMENT_SIGNAL_CONSUMER → movementSignalsForArbiter, verified / reported only; wired by lane 147Z)" },
+  online_intent_detected:         { consumers: ["ai_isa"], disposition: "handled", kind: "update", what: "a provider we already use (Versium online-presence indicators, PeopleData job / location history, the OSINT life-event check) landed a NEW behavior or life-event fact on a contact — the Data Steward (the enrichment writer) hands it to the AI ISA, whose registered handler answers it through the ONE life-change responder (lib/ai-isa/followup-arbiter.ts respondToLifeChangeSignal: a lead → the nurture loop's signal row; a lifetime client → the Sphere's gated loop; a contact → the governed engagement under consent / DNC / TCPA / frequency). The fact's source declares its sensitivity (lane 144E): an age fact or a stored property fact is never published; a life event is a service topic answered only by a person. WAVE 145 (lane 145F, ruling 11 — THE WATCHER): one line PER NEW FACT (no open-line absorption), each behind a durable, consumed-once agent_action_ledger event (enrichment.intent_fact.observed, keyed by provider + key + value — a re-captured unchanged value is not a change) carrying source, field, provenance and freshness (inside the provider window AND the tenant's life-event window); published by the writers' push AND the 15-minute sweep after the enrichment drain (watchEnrichmentFactChanges, lib/enrichment/intent-signal-sources.ts) over contacts and leads — a lead with a contact_id is routed as that contact (contract C2), a lead without one is answered by the same responder with subject lead (no bus line). WAVE 147 (147B, C9): also published by lib/intent/movement-signals.ts when the movement manager decides offer_help for a contact — payload { key: movement:<relevance>, provider: movement_signals, field: <source_key>, intents, sensitivity, movement_signal_ids, score, band, helper_keys }; the handler's intentFactSignalType maps it back to the responder spelling. The arbiter also READS the same C9 evidence directly (lib/ai-isa/followup-arbiter.ts MOVEMENT_SIGNAL_CONSUMER → movementSignalsForArbiter, verified / reported only; wired by lane 147Z)" },
   portal_accessed:                { consumers: [], disposition: "feed_only", kind: "update", what: "a contact accessed their client portal — Data Steward (the portal-access audit-log writer) hands it to the contact's own manager, branching on contact_type; unresolved/unset publishes nothing (lib/kernel/portal.ts logPortalAccess)" },
   portal_module_viewed:           { consumers: [], disposition: "feed_only", kind: "update", what: "a portal module was viewed — Data Steward hands a seller-portal view (entityType contact) to Listing Concierge and a vendor's own job-note module view (entityType vendor_job) to Deal Coordinator (app/actions/portal-seller.ts, app/actions/vendor-portal.ts addVendorJobNote)" },
   client_portal_message_sent:     { consumers: [], disposition: "feed_only", kind: "update", what: "a portal message was sent, either direction — Data Steward hands it to the contact's own manager, branching on contact_type; the correct party is already notified directly in the same call (app/actions/portal-messages.ts)" },
@@ -555,7 +555,7 @@ export const SIGNAL_REGISTRY: Record<string, SignalSpec> = {
   // context-tools.ts::buildBookListingAppointmentTool now books a REAL slot
   // on the agent's connected calendar via lib/ai-isa/listing-appointment.ts
   // and publishes listing_appointment_pending_confirmation instead (below).
-  // Entry kept catalogued (never deleted to move a number) — no code path
+  // Entry kept cataloged (never deleted to move a number) — no code path
   // publishes this type any more.
   qualification_appointment_handoff:{ consumers: ["listing_concierge"], disposition: "handled", kind: "handoff", what: "RETIRED — the AI qualified a person who wants a no-obligation in-person/video visit from the agent — the assigned agent's queue is notified (formerly lib/ai-isa/customer-context-tools.ts::buildBookAgentAppointmentTool, now buildBookListingAppointmentTool — see listing_appointment_pending_confirmation)" },
   // wave 75C — the owner ruling that the no-obligation visit IS a listing
@@ -568,7 +568,7 @@ export const SIGNAL_REGISTRY: Record<string, SignalSpec> = {
   // one-click confirm calls.
   listing_appointment_pending_confirmation: { consumers: ["listing_concierge"], disposition: "handled", kind: "handoff", what: "a listing appointment was booked live on the agent's connected calendar (tentative) and is pending the agent's one-click confirmation — the agent's queue is notified and a gated client confirmation is proposed (lib/ai-isa/listing-appointment.ts::bookListingAppointment)" },
 
-  // ── Lane 75B — the capability catalogue's THREE new follow-up actions
+  // ── Lane 75B — the capability catalog's THREE new follow-up actions
   // (lib/ai-isa/capability-catalogue.ts). feed_only: each tool already made
   // its own durable write (newsletter_subscribers / the report call itself /
   // ai_video_projects) and already notified what it needed to synchronously —
@@ -586,12 +586,12 @@ export const SIGNAL_REGISTRY: Record<string, SignalSpec> = {
   family_feedback_received: { consumers: [], disposition: "feed_only", kind: "update", what: "a family collaborator left a notable opinion (love / dislike / pass, or a comment) on a home the buyer shared — the Shopping Agent's visibility into the buyer's family conversation (app/actions/collaborative-search.ts recordFamilyOpinionAction → lib/portal/collaborative-share.ts recordCollaboratorOpinion); the words travel only when the buyer consented (C28, m938)" },
 }
 
-/** Look up a signal's spec (undefined = uncatalogued, which test:signal-integrity fails on). */
+/** Look up a signal's spec (undefined = uncataloged, which test:signal-integrity fails on). */
 export function signalSpec(signalType: string): SignalSpec | undefined {
   return SIGNAL_REGISTRY[signalType]
 }
 
-/** Every catalogued signal_type.
+/** Every cataloged signal_type.
  *  CENSUS NOTE: guard-consumed — scripts/signal-integrity-simulator.ts:20 (guard chain).
  *  @proofSeam see CENSUS NOTE above */
 export function registeredSignalTypes(): string[] {

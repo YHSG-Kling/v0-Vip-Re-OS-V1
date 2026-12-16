@@ -491,7 +491,7 @@ async function sectionE() {
   check("§E two IDX leads on one email → refused (a shared address names no individual; never the first)", two.status === "refused")
   script({ "/leads/lead": { ok: true, status: 200, data: "<html>maintenance</html>" } })
   const weird = await client.fetchLeadActivity("x@example.test")
-  check("§E an unrecognised shape → `unavailable` WITH the reason (a capped retry), never 'no activity'", weird.status === "unavailable" && /unrecognised/.test(weird.error), weird)
+  check("§E an unrecognized shape → `unavailable` WITH the reason (a capped retry), never 'no activity'", weird.status === "unavailable" && /unrecognized/.test(weird.error), weird)
   script({ "/leads/lead": { ok: true, status: 200, data: [{ id: 42 }] }, "/leads/property/42": { ok: true, status: 200, data: [{ foo: 1 }] } })
   const weird2 = await client.fetchLeadActivity("x@example.test")
   check("§E a saved-property row with no id and no property → `unavailable`, not an empty success", weird2.status === "unavailable", weird2)

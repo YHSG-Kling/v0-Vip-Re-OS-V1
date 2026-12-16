@@ -274,6 +274,13 @@ export const NEWSLETTER_COPY = Object.freeze({
   ] as TemplateCard[]),
   cta: "Thinking about a move, or curious what your home could sell for? Ask for a review of your options. There is no obligation.",
   ctaQr: "Scan to ask for your review",
+  /** What the review is, said to the reader under the offer on the back page (round QZ, lane QU: the offer stood alone in a panel
+   *  two-thirds of a page tall). A process, never a figure or a promise of an outcome. */
+  ctaSteps: Object.freeze([
+    { title: "1 · A short conversation", text: "Your timing, your next home and what matters most to you, in your own words." },
+    { title: "2 · The sales behind it", text: "The recent sales near you that a value range rests on, each one named with its date." },
+    { title: "3 · Your options in writing", text: "A summary to keep and read in your own time. Nothing is decided until you decide." },
+  ] as TemplateCard[]),
   /** The email edition carries the one-click unsubscribe link (lib/kernel/communications/assemble-email.ts); the printed edition
    *  names it and the reply that works without it. */
   unsubscribe: "You are receiving this because you asked to hear from us. To stop, use the unsubscribe link at the foot of the email edition, or reply with the word unsubscribe, and you will be removed.",

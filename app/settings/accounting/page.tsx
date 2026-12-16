@@ -171,7 +171,7 @@ export default async function AccountingSettingsPage() {
                 companyName={providerStatus.xero.companyName}
                 lastSyncedAt={providerStatus.xero.lastSyncedAt}
                 connectPath="/api/integrations/oauth/xero"
-                note="Connect the brokerage's Xero organisation to sync commissions and expenses."
+                note="Connect the brokerage's Xero organization to sync commissions and expenses."
                 brokerageId={profile.brokerage_id}
               />
             </Suspense>

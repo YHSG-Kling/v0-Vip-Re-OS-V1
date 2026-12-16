@@ -655,7 +655,7 @@ function readGoal(goal: string | null, input: Pick<ThesisInput, "personas" | "ci
   return { text: goal, personas, personasOnFile, city, cityReaders: onFile ? onFile.count : 0 }
 }
 
-/** PURE — the issue's thesis and why. Deterministic (ties fall to catalogue order); every input that moved the choice is
+/** PURE — the issue's thesis and why. Deterministic (ties fall to catalog order); every input that moved the choice is
  *  named in whyChosen, and every alternative considered is kept with its score. */
 /** "a", "a and b", "a, b and c" — a list as a sentence writes it. */
 function listAnd(xs: readonly string[]): string {
@@ -1343,7 +1343,7 @@ export function scoreEditorialIssue(a: {
     if (a.frame.tenantId !== a.tenantId) crit("brand_fit", "cross_tenant_brand")
     if (!clean(a.frame.brandName)) crit("brand_fit", "no_brand_name")
     brand = 3 + (a.frame.primaryColor ? 1 : 0) + (a.frame.logoUrl ? 1 : 0)
-    if (!a.frame.primaryColor) note.brand_fit.push("no brand colour recorded — the neutral masthead is used")
+    if (!a.frame.primaryColor) note.brand_fit.push("no brand color recorded — the neutral masthead is used")
   } else if (a.stage === "send") crit("brand_fit", "no_brand_frame")
   else note.brand_fit.push("the brand frame is applied at send")
 

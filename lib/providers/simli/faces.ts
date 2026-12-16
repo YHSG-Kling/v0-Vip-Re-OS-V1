@@ -34,7 +34,7 @@
  *     (JPEG/PNG/WEBP < 5 MB, ≥ 512×512, one camera-facing head ≥ 15 % of the
  *     image height — the /faces/trinity/preprocess endpoint reframes a portrait
  *     to that framing and is NOT called here: the twin's D-ID still is already
- *     a centred head-and-shoulders render.)
+ *     a centered head-and-shoulders render.)
  *   GET  https://api.simli.ai/faces/trinity/generation_status?face_id=<id>
  *   Generation is ASYNC — Simli's own "Create Avatar" page says it "can take a
  *   couple of hours". The legacy POST /faces/legacy (ex-/generateFaceID) is
@@ -107,7 +107,7 @@ const SIMLI_FACE_MODELS = ["GSA_2.0", "GSA_1.0"] as const
 type SimliFaceModel = (typeof SIMLI_FACE_MODELS)[number]
 
 /** PURE — the model version a face is built with: SIMLI_FACE_MODEL when it names a documented version, else GSA_2.0.
- *  Whitelisted: an unrecognised value is ignored, never forwarded to the provider. */
+ *  Whitelisted: an unrecognized value is ignored, never forwarded to the provider. */
 function simliFaceModel(env: string | undefined = process.env.SIMLI_FACE_MODEL): SimliFaceModel {
   const v = (env ?? "").trim()
   return (SIMLI_FACE_MODELS as readonly string[]).includes(v) ? (v as SimliFaceModel) : "GSA_2.0"
@@ -129,7 +129,7 @@ function readinessFromGenerationStatus(status: unknown): SimliFaceReadiness | "a
     case "pending": case "processing": return { state: "generating", basis: `generation ${status}` }
     case "failed": return { state: "failed", basis: "generation failed" }
     case "not_found": return "ask_face"
-    default: return { state: "unknown", basis: `unrecognised generation status ${JSON.stringify(status ?? null).slice(0, 40)}` }
+    default: return { state: "unknown", basis: `unrecognized generation status ${JSON.stringify(status ?? null).slice(0, 40)}` }
   }
 }
 

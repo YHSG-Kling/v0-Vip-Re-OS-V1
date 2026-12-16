@@ -86,7 +86,7 @@ export function imageRightsProblem(img: Pick<ArtifactImage, "rights" | "caption"
   const name = img.caption ? `"${img.caption.slice(0, 60)}"` : "an image"
   const r = img.rights
   if (!r) return `${name} has no recorded right to use it — upload it with its license, or leave it out`
-  if (!(IMAGE_RIGHTS_BASES as readonly string[]).includes(String(r.basis))) return `${name} has an unrecognised rights basis '${String(r.basis)}' — only ${IMAGE_RIGHTS_BASES.join(", ")} may be printed`
+  if (!(IMAGE_RIGHTS_BASES as readonly string[]).includes(String(r.basis))) return `${name} has an unrecognized rights basis '${String(r.basis)}' — only ${IMAGE_RIGHTS_BASES.join(", ")} may be printed`
   if (!String(r.holder ?? "").trim()) return `${name} names no rights holder`
   if (r.basis === "licensed" && !String(r.licenseRef ?? "").trim()) return `${name} is marked licensed but carries no license reference`
   return null
@@ -270,8 +270,8 @@ function attributionLine(brand: ClientPdfBrand): string {
 }
 
 /**
- * THE ATTRIBUTION FOOTER, never cutting a licence number (a client-facing piece must carry the licence whole). In `width`:
- * the full line; else without the phone / e-mail; else TWO lines — name · brokerage (ellipsized if it must be), then the licence
+ * THE ATTRIBUTION FOOTER, never cutting a license number (a client-facing piece must carry the license whole). In `width`:
+ * the full line; else without the phone / e-mail; else TWO lines — name · brokerage (ellipsized if it must be), then the license
  * line whole (wrapped, never ellipsized, if it is itself wider than the page). Returns the lines top-down.
  * (Lane 157X3: a fifth parameter, `fullWidth`, was removed — both callers passed the same value as `width` and nothing read it.)
  */
@@ -285,7 +285,7 @@ function footerLines(k: Kit, brand: ClientPdfBrand, size: number, width: number)
 }
 
 /**
- * THE NAMES RULE (round 4): the agent's name, the brokerage's name and the licence line are NEVER ellipsized — a printed
+ * THE NAMES RULE (round 4): the agent's name, the brokerage's name and the license line are NEVER ellipsized — a printed
  * advertisement carries them whole. Greedy lines of "a  ·  b  ·  c", breaking BETWEEN parts; a part wider than the line is
  * itself wrapped at word boundaries. Returns the lines top-down.
  */
@@ -432,13 +432,13 @@ function embedFaceInto(k: Kit, encoder: PDFFont, facts: TtfFace, name: string, f
 }
 
 /**
- * THE PRINT FONT FILE — the repository's own first-party font with a known licence: Inter (SIL Open Font Licence 1.1, the
- * licence text beside it at public/fonts/inter/OFL.txt). Read from the repository root (process.cwd() — the function root in
+ * THE PRINT FONT FILE — the repository's own first-party font with a known license: Inter (SIL Open Font License 1.1, the
+ * license text beside it at public/fonts/inter/OFL.txt). Read from the repository root (process.cwd() — the function root in
  * a deployment) by THIS path, which next.config.ts outputFileTracingIncludes ships to every function that renders an artifact
  * (scripts/wave157-d-guard.ts holds the path and the tracing entry together). @proofSeam
  */
 export const PRINT_FONT_PATH = "public/fonts/inter/inter-latin-wght-normal.woff2"
-/** @proofSeam the licence file that must ship beside PRINT_FONT_PATH — scripts/wave157-d-guard.ts §F holds the two together and reads the SIL OFL text at this path. */
+/** @proofSeam the license file that must ship beside PRINT_FONT_PATH — scripts/wave157-d-guard.ts §F holds the two together and reads the SIL OFL text at this path. */
 export const PRINT_FONT_LICENSE_PATH = "public/fonts/inter/OFL.txt"
 
 /**
@@ -462,13 +462,13 @@ export async function loadPrintFont(root: string = process.cwd()): Promise<Uint8
 
 /**
  * THE DISPLAY FONT FILE (round Z, lane ZT2) — Newsreader, the Design Studio's editorial serif for headlines: SIL Open Font
- * License 1.1 (Copyright 2020 The Newsreader Project Authors), the licence text beside it. Committed to the repository (no
+ * License 1.1 (Copyright 2020 The Newsreader Project Authors), the license text beside it. Committed to the repository (no
  * network at build or render), read from the repository root like PRINT_FONT_PATH, and shipped to the studio's function by the
- * same next.config.ts outputFileTracingIncludes entry. scripts/wave159-zt2-guard.ts holds the file, its licence, its metrics
+ * same next.config.ts outputFileTracingIncludes entry. scripts/wave159-zt2-guard.ts holds the file, its license, its metrics
  * and the tracing entry together. @proofSeam
  */
 export const DISPLAY_FONT_PATH = "public/fonts/newsreader/newsreader-latin-wght-normal.woff2"
-/** @proofSeam the licence that ships beside DISPLAY_FONT_PATH (scripts/wave159-zt2-guard.ts reads the SIL OFL text at this path). */
+/** @proofSeam the license that ships beside DISPLAY_FONT_PATH (scripts/wave159-zt2-guard.ts reads the SIL OFL text at this path). */
 export const DISPLAY_FONT_LICENSE_PATH = "public/fonts/newsreader/OFL.txt"
 /** The display font as embeddable TrueType, or null when the file is missing or does not decode (the studio then refuses to
  *  print a display-face line rather than set it in a face it did not measure). */
@@ -636,7 +636,7 @@ export interface BookArtifactChapter {
 }
 
 /**
- * The book, as structured content. `brand` carries the AUTHOR IDENTITY (agent, brokerage, licence, contact) and the colours /
+ * The book, as structured content. `brand` carries the AUTHOR IDENTITY (agent, brokerage, license, contact) and the colors /
  * logo / approved tagline (client-pdf's ClientPdfBrand). Every date is a label the caller supplies — this module reads no clock.
  */
 export interface BookArtifactInput {
@@ -726,7 +726,7 @@ export async function renderBookPdf(input: BookArtifactInput, opts: { font?: Uin
   if (input.tagline) for (const ln of wrap(k, input.tagline, g.size, g.body).slice(0, 2)) { cy -= 4; text(k, cover, ln, g.mx, cy, g.size, { color: WHITE }); cy -= g.size * 1.4 }
   const authorLine = [input.brand.agentName, input.brand.brokerageName].filter(Boolean).join(" · ")
   // The brand's approved tagline prints ONCE: not again when the caller passed the same words as the book's tagline.
-  // THE NAMES RULE: agent · brokerage (bold) and the licence line are wrapped, never cut — stacked up from the bottom margin.
+  // THE NAMES RULE: agent · brokerage (bold) and the license line are wrapped, never cut — stacked up from the bottom margin.
   const licLines = input.brand.licenseLine ? wrap(k, input.brand.licenseLine, 8.5, g.body) : []
   const whoLines = nameLines(k, [input.brand.agentName, input.brand.brokerageName], 12, g.body)
   let by = g.bottom + (licLines.length - 1) * 10.5
@@ -1249,14 +1249,14 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
 //
 // The owner's box kit is seven printed pieces — a letter-size presentation and questionnaire, a half-letter booklet, a tri-fold
 // brochure, a box lid, a postcard and a yard sign. None of them is a slide or a book, so this is the THIRD entry point of the same
-// engine (same embedded face, same vector QR, same footer rule that never cuts a licence), not a second renderer.
+// engine (same embedded face, same vector QR, same footer rule that never cuts a license), not a second renderer.
 //
 // THE HIERARCHY the owner's reference pages use (ref-pre-listing-presentation.pdf, ref-seller-discovery.pdf, ref-home-description-
 // booklet.pdf, ref-box-lid-…pdf, trifold-reference.webp — ONE subscriber's brand, never copied): a cover with the brand's mark,
-// the title, a subtitle in the accent colour and a band naming the agent; then one idea per page — a small capitalised SECTION
-// label, a heading, a one-line subheading, and three to six cards with a coloured rule at their left; a footer with the imprint and
-// the page number. Every colour, the logo, every name, number and line of text is an INPUT (the tenant's brand kit and the
-// seller's own facts) — this module holds no tenant's words, colours or pictures.
+// the title, a subtitle in the accent color and a band naming the agent; then one idea per page — a small capitalised SECTION
+// label, a heading, a one-line subheading, and three to six cards with a colored rule at their left; a footer with the imprint and
+// the page number. Every color, the logo, every name, number and line of text is an INPUT (the tenant's brand kit and the
+// seller's own facts) — this module holds no tenant's words, colors or pictures.
 //
 // PURE like the rest of the file: no database, no network, no clock. A panel or face whose content does not fit is REFUSED with
 // the reason — a printed piece never loses a line silently.
@@ -1296,6 +1296,11 @@ export interface PrintPieceInput {
   /** pages: a cover + flowing pages (presentation, questionnaire, booklet) · panels: three panels a side (tri-fold) · faces: one
    *  face per page, nothing flows (lid, postcard, sign). */
   layout: "pages" | "panels" | "faces"
+  /** `pages` only. "sections" (round QZ, lane QU — a booklet that read one short section a page, most of each sheet blank): a
+   *  section follows the one before it on the SAME page, under a divider, when the whole section fits below it (a section taller
+   *  than a page follows when its heading and first two items fit); otherwise it starts a new page. Absent = one section a page
+   *  (a questionnaire's "one topic a page", where the seller writes on the sheet). */
+  flow?: "sections" | null
   cover?: { title: string; subtitle?: string | null; preparedFor?: string | null; address?: string | null; band?: string | null } | null
   pages: PrintPiecePage[]
   disclaimers: string[]
@@ -1528,10 +1533,20 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
       return { p, y: TOP - head.h }
     }
     let st: { p: PDFPage; y: number } | null = null
+    // The gap a flowed section keeps above its heading, with a hairline divider in the middle of it.
+    const GAP = 30 * s, BODY = TOP - FOOT - 12
     for (const pg of input.pages) {
-      st = newPage(pg, false)
+      const units = pg.blocks.flatMap((b) => unitsOf(b, CW))
+      const head = headOf(pg, CW, false)
+      const whole = head.h + units.reduce((a, u) => a + u.h, 0)
+      const need = whole <= BODY ? whole : head.h + units.slice(0, 2).reduce((a, u) => a + u.h, 0)
+      if (input.flow === "sections" && st && st.y - GAP - need >= FOOT + 12) {
+        st.p.drawRectangle({ x: MX, y: st.y - GAP / 2, width: CW, height: 0.6, color: FAINT })
+        head.draw(st.p, MX, st.y - GAP)
+        st.y -= GAP + head.h
+      } else st = newPage(pg, false)
       toc.push({ title: printableText(pg.heading), page: pages.length })
-      for (const b of pg.blocks) for (const u of unitsOf(b, CW)) {
+      for (const u of units) {
         if (u.h > TOP - FOOT - 60 * s) throw new ArtifactRenderRefused(`"${pg.heading}": one item is taller than a page — shorten it.`)
         if (st.y - u.h < FOOT + 12) st = newPage(pg, true)
         u.draw(st.p, MX, st.y); st.y -= u.h
@@ -1570,7 +1585,7 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
     const bandH = (input.layout === "panels" ? 22 : 34) * s
     // THE FINE PRINT NEVER CROSSES A FOLD (owner, 2026-12-11: "be sure that the fine print doesn't interfere with the dimension").
     // A face is one surface, so its imprint runs the face's width. A tri-fold sheet is THREE surfaces: an imprint set across the
-    // sheet's width ran over both folds, so the licence line broke across the crease onto three different faces of the folded
+    // sheet's width ran over both folds, so the license line broke across the crease onto three different faces of the folded
     // piece. On panels the imprint is wrapped to ONE panel's measure and set on the middle panel (the back of the folded piece on
     // the outside sheet), whole; the band under it stays sheet-wide art. The y2 guard reads every rendered tri-fold back and
     // refuses any word that crosses a fold.
@@ -1639,7 +1654,7 @@ const PRINT_MARKS_TAG = "VipPrintMarks"
  * (PrintPieceInput.marks): the page grows a slug around its bleed (the MediaBox gains a negative origin, so nothing on the page
  * moves), and in that slug go crop marks at the four trim corners, starting just past the bleed so no mark prints into the art,
  * and a short dashed fold mark at each crease of THAT sheet, above and below it (a tri-fold's outside and inside creases differ).
- * Every mark is in registration colour (all four inks) and sits inside one marked-content block tagged PRINT_MARKS_TAG; a
+ * Every mark is in registration color (all four inks) and sits inside one marked-content block tagged PRINT_MARKS_TAG; a
  * tri-fold's slug also carries the roll fold's spec for the press (from the one geometry, template-copy). The TrimBox and the
  * BleedBox are kept, so the imposition software still finds the trim. Without `marks` a bleed sheet stays MediaBox = BleedBox.
  */

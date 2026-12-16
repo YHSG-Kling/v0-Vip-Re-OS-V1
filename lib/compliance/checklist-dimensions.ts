@@ -205,7 +205,7 @@ export const asRepresentation = (v: unknown): Representation | null => oneOf(REP
  * Wave 144A: the value is first resolved to its PLATFORM type — an alias ("All Cash") or a brokerage
  * term that rolls up to `cash` is cash; before this, "all cash" read as FINANCED, so a cash-only rule
  * (proof of funds) did not apply to it. `platformTypeOf` defaults to the platform list; a caller that
- * holds the tenant vocabulary passes adaptive-vocabulary.ts's resolver. An unrecognised non-empty
+ * holds the tenant vocabulary passes adaptive-vocabulary.ts's resolver. An unrecognized non-empty
  * label keeps the historical rule (anything that is not cash is financing) — never loosened to unknown.
  */
 export function financingKindFor(
@@ -345,7 +345,7 @@ export function describeRowScope(
     const raw = row[column]
     if (typeof raw !== "string" || !raw.trim()) continue
     // An uninterpretable stored value is shown AS STORED, flagged — never hidden.
-    parts.push((vocabulary.label(column, raw.trim()) ?? `${raw.trim()} (unrecognised)`).toLowerCase())
+    parts.push((vocabulary.label(column, raw.trim()) ?? `${raw.trim()} (unrecognized)`).toLowerCase())
   }
   return parts.join(" · ")
 }

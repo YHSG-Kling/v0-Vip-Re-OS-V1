@@ -899,7 +899,7 @@ async function fetchNextdoorPageThroughCheckpoint(
  *  the way out (`.then(r => r.data)`), so budget gating here uses a stated estimate
  *  rather than a fabricated exact figure. */
 // Wave 157 (157K round 3): the BatchData address lookup this priced is retired from these doors (they read RentCast's record through
-// requestPropertyFacts, which meters its own request). The behaviour run's pre-flight now estimates RentCast's per-request price.
+// requestPropertyFacts, which meters its own request). The behavior run's pre-flight now estimates RentCast's per-request price.
 const RENTCAST_RECORD_ESTIMATE_USD = 0.074
 const APIFY_ACTOR_CALL_COST_USD = 0.5
 
@@ -1364,7 +1364,7 @@ async function searchOnlineActivity(leadId: string, lead: any, brokerageId: stri
   try {
     // TOMBSTONE (orphan doctrine §1.3; owner ruling 2026-11-16, wave 153 B3: Zyte / ZenRows only for public real-estate-need
     // chatter and FSBO listings). The loop that stood here ran three ZenRows Google searches on the lead's NAME and stored the
-    // result as `google_search_activity` — a search ABOUT a person recorded as that person's own search behaviour, which it never
+    // result as `google_search_activity` — a search ABOUT a person recorded as that person's own search behavior, which it never
     // was. Public mentions of a named person are found, cited and grounded by the Exa person-mention search
     // (lib/providers/exa — the people-hunt survivor lane 153N wired to the RawData door); nothing here writes
     // google_search_activity any more.
@@ -1747,7 +1747,7 @@ async function updateIntelligenceProfile(
 
   // TOMBSTONE (orphan doctrine §1.3; wave 153): the lead_property_searches read that stood here had no writer left — its only
   // writer (searchRealEstateSites) scraped portal pages outside the owner's scraping scope and never produced a row. A person's
-  // own property-search behaviour is the Contact's consented portal / IDX activity (lib/lead-intelligence/behavioral-summary.ts).
+  // own property-search behavior is the Contact's consented portal / IDX activity (lib/lead-intelligence/behavioral-summary.ts).
   // Survivor (wave 154, lane 154B): the Contact's stated criteria, read below (lib/lead-intelligence/first-party-search.ts).
 
   // IDX property interactions are NOT read here any more (wave 18). Property
@@ -2236,7 +2236,7 @@ export async function analyzeGoogleSearchIntent(
  * ── LAWFUL BASIS ──────────────────────────────────────────────────────────
  * This used to take `{ source, email, phone }` straight from the caller,
  * which made it an unbounded profiling endpoint: type any stranger's email
- * into a "use server" action and the OS would open a behavioural profile on
+ * into a "use server" action and the OS would open a behavioral profile on
  * them. It now takes a contactId and resolves the subject FROM the contacts
  * table INSIDE the caller's brokerage — so the only people who can be profiled
  * are people the brokerage already lawfully holds a record for, and the
@@ -2754,7 +2754,7 @@ export async function scrapeExternalBehavior(
       const looked = property.address && missing.length
         ? await requestPropertyFacts({ brokerageId: auth.brokerageId, address: [property.address, targetLocation.city, targetLocation.state].filter(Boolean).join(", "), wanted: missing, systemSource: "lead_intelligence" })
         : null
-      if (looked?.notAvailable) console.info("[lead-intelligence] behaviour enrichment facts not looked up:", looked.detail)
+      if (looked?.notAvailable) console.info("[lead-intelligence] behavior enrichment facts not looked up:", looked.detail)
       const propertyDetails = (looked?.facts ?? {}) as Record<string, any>
 
       // TOMBSTONE (wave 157, lane 157H — CLAUDE.md §1 case 3, the functionality lives elsewhere): an `external_behavior` row
@@ -2764,7 +2764,7 @@ export async function scrapeExternalBehavior(
       //   the source site + address + the whole listing payload → the RawData observation pushed below
       //     (sourceRecordId `${source}:${address}`, rawPayload, ingested by ingestRawSourceBatch → raw_scraped_leads);
       //   scraped_at → raw_scraped_leads.created_at; "property_view" / "researching" were labels, not observations (nobody viewed).
-      // Readers: none for a row with no contact_id and no behavioral_signal_id — the behavioural reader keys on the Contact
+      // Readers: none for a row with no contact_id and no behavioral_signal_id — the behavioral reader keys on the Contact
       // (lib/lead-intelligence/behavioral-summary.ts), the privacy selector on the visitor / contact (lib/privacy/visitor-data-erasure.ts);
       // brokerage-transfer copies whatever rows exist. Cost: none of its own (the Apify / BatchData spend is booked above).
       // Parity is proven by scripts/wave157-h-guard.ts §S2 (no external_behavior writer remains; the two survivors stay).
@@ -2830,7 +2830,7 @@ export async function scrapeExternalBehavior(
 // ── MOVED (wave 157, lane 157H — owner: "wire external activity action"; ratified D19 + D25): trackExternalActivity ──────────
 //
 // SURVIVOR: lib/intent/external-activity.ts trackExternalActivity (a library function, NOT a server action). It stood here as
-// an exported member of this "use server" file — a PUBLIC HTTP endpoint — taking a caller-supplied visitorId, source, behaviour
+// an exported member of this "use server" file — a PUBLIC HTTP endpoint — taking a caller-supplied visitorId, source, behavior
 // type, property address and search criteria (and, through requireCallerOrCron's cron arm, a caller-named brokerageId), and it
 // attached them to a website VISITOR's behavioral_signals row and raised that visitor's intent score by 10. Nothing verified
 // that any such off-site activity was observed; its only caller (the intent-campaign territory phase) fabricated city-match

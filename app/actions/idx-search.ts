@@ -175,7 +175,7 @@ export async function smartSearch(data: {
     // Survivor: lib/buyer-search/parse-buyer-criteria.ts parseBuyerCriteria —
     // rules first (free), the Haiku lane buyer_criteria_parse only for a gap,
     // every model value re-checked against the buyer's words. The buyer
-    // context the prompt carried is honoured where it is a FACT the buyer gave
+    // context the prompt carried is honored where it is a FACT the buyer gave
     // us: the contact's saved budget fills a price the query did not state.
     const parsed = await parseBuyerCriteria(data.naturalLanguageQuery, {
       brokerageId: spendActor.brokerageId,
@@ -346,7 +346,7 @@ export async function saveProperty(data: {
       return { success: false, error: insertErr.message }
     }
 
-    // BEHAVIOURAL EVENT LOG — a favorite is a scored intent signal
+    // BEHAVIORAL EVENT LOG — a favorite is a scored intent signal
     // (property_save, 12 points in lib/lead-scoring/behavioral-events). The
     // recorder runs on the service client, so the tenant is NOT taken from the
     // body or the contact row this action read under RLS: it goes through
@@ -370,10 +370,10 @@ export async function saveProperty(data: {
           },
         })
       } else {
-        console.error("[idx-search] property_save behavioural event NOT recorded — caller is not on this contact:", access.error)
+        console.error("[idx-search] property_save behavioral event NOT recorded — caller is not on this contact:", access.error)
       }
     } catch (e) {
-      console.error("[idx-search] property_save behavioural event NOT recorded:", e)
+      console.error("[idx-search] property_save behavioral event NOT recorded:", e)
     }
 
     // Repointed off the DELETED /properties/saved (orphan-route sweep, lane G):
@@ -570,7 +570,7 @@ export async function trackPropertyView(data: {
       }
     }
 
-    // BEHAVIOURAL EVENT LOG — the stream the canonical scorer's 30% behavioural
+    // BEHAVIORAL EVENT LOG — the stream the canonical scorer's 30% behavioral
     // refinement actually reads (lead_behavioral_data, folded by
     // lib/lead-scoring/behavioral-events). property_views feeds the analytics
     // surface; without this second write a buyer could view a hundred homes and

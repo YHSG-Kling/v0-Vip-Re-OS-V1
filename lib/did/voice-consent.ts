@@ -97,7 +97,7 @@ export function grantRowIsLive(r: Pick<TwinGrantLedgerRow, "revokedAt" | "consen
 }
 
 /** Wave 159 round Y review: a row whose twin_grant is PRESENT but cannot be read (corrupt, or a shape this code does not know)
- *  is NOT a pre-ledger consent - twinGrantTermsOf's null used to make it one, and a pre-ledger consent is honoured everywhere
+ *  is NOT a pre-ledger consent - twinGrantTermsOf's null used to make it one, and a pre-ledger consent is honored everywhere
  *  but a named website, so a grant that was meant to narrow widened. These terms name nothing: every channel is a gap. */
 const UNREADABLE_GRANT_TERMS: TwinGrantTerms = {
   grantVersion: "unreadable", channels: [], domains: [], recipientClasses: [], scriptClasses: [],
@@ -554,7 +554,7 @@ function validateTwinGrantInput(t: Omit<TwinGrantInput, "device" | "recordingMet
   if (!inVocab(t.scriptClasses, TWIN_SCRIPT_CLASSES)) return { ok: false, code: "twin_grant_scope_invalid", error: "Choose what kind of words your twin may say. Nothing was recorded." }
   const raw = (t.domains ?? []).map((d) => String(d ?? "").trim()).filter(Boolean)
   const domains = raw.map((d) => normalizeGrantDomain(d))
-  if (domains.some((d) => d === null)) return { ok: false, code: "twin_grant_domain_invalid", error: "One of the websites isn't a web address we can recognise (for example: example.com). Nothing was recorded." }
+  if (domains.some((d) => d === null)) return { ok: false, code: "twin_grant_domain_invalid", error: "One of the websites isn't a web address we can recognize (for example: example.com). Nothing was recorded." }
   if (t.channels.includes("website_embed") && domains.length === 0) return { ok: false, code: "twin_grant_domain_invalid", error: "Name the website(s) your twin may appear on. Nothing was recorded." }
   if (!t.channels.includes("website_embed") && domains.length > 0) return { ok: false, code: "twin_grant_domain_invalid", error: "Websites are named only when the website widget is ticked. Nothing was recorded." }
   const likenessIds = [...new Set((t.likenessIds ?? []).map((x) => String(x ?? "").trim()).filter(Boolean))]

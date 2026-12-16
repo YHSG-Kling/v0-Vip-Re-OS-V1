@@ -97,11 +97,11 @@ export const PRESENTER_CAPABILITIES: Record<DidPresenterType, PresenterCapabilit
 export function capabilitiesFor(type: DidPresenterType | null | undefined): PresenterCapabilities {
   const t = (type ?? "") as DidPresenterType
   return PRESENTER_CAPABILITIES[t] ?? {
-    // Unknown presenter type: offer NOTHING optional. An unrecognised family is
+    // Unknown presenter type: offer NOTHING optional. An unrecognized family is
     // not a reason to guess a capability on — the same allow-list discipline the
     // status classifier uses.
     microphone: false, interrupt: false, sentiment: false, streamOptions: true,
-    why: "Unrecognised presenter type — optional capabilities are withheld rather than guessed.",
+    why: "Unrecognized presenter type — optional capabilities are withheld rather than guessed.",
   }
 }
 

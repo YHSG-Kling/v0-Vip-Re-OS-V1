@@ -52,7 +52,7 @@ export function MailUnsubscribeClient({ token }: { token: string }) {
         const data = await res.json()
         setFirstName(typeof data.firstName === "string" ? data.firstName : null)
         // An already-used code goes straight to the confirmed state rather than
-        // asking a second time for a decision already made and honoured.
+        // asking a second time for a decision already made and honored.
         setStage(data.alreadyUnsubscribed ? "done" : "confirm")
       } catch {
         if (!cancelled) {
@@ -93,7 +93,7 @@ export function MailUnsubscribeClient({ token }: { token: string }) {
     return (
       <PageShell>
         <AlertTriangle className="h-12 w-12 text-amber-600 mx-auto mb-4" />
-        <h1 className="text-xl font-semibold text-foreground mb-2">We didn&apos;t recognise that code</h1>
+        <h1 className="text-xl font-semibold text-foreground mb-2">We didn&apos;t recognize that code</h1>
         <p className="text-muted-foreground text-sm max-w-sm leading-relaxed">
           Please check the code printed on the mail piece and enter it exactly. It is 14 characters long and is not
           case-sensitive.

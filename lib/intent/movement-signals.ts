@@ -27,7 +27,7 @@
 //   protected      lib/lead-governance/protected-class-signals.ts protectedClassReasonFor (the ONE classifier)
 //   policy window  lib/ai-isa/followup-policy.ts loadFollowupPolicy (sphere.lifeEventWindowDays — no window invented here)
 //
-// PRIVACY, AT THE RECORD (not the reader): no intimate inference from private behaviour (a divorce / probate can only be a public
+// PRIVACY, AT THE RECORD (not the reader): no intimate inference from private behavior (a divorce / probate can only be a public
 // record or the person's own disclosure — an inferred one is REFUSED, and m892 refuses it again in the database); a third party's
 // claim about a named person's intimate life is refused; a source whose terms forbid automated capture refuses an automated
 // record; a source not permitted on standard terms refuses entirely. Protected proxies are STORED (ruling 2: research is
@@ -233,7 +233,7 @@ function buildMovementSignal(input: MovementSignalInput): MovementBuild {
     // A third party's POST about a named person's intimate life is gossip, never evidence; a PUBLISHED notice (a court notice, an
     // obituary — reference kind news / court_record) is a public record and stays name-only until a person confirms the identity.
     if (e.confidence === "reported" && e.reportedBy === "third_party" && e.reference.kind === "public_post") return no("third_party_intimate", `a third party's post about a named person's ${input.eventRelevance} is not evidence`)
-    if (src.kind === "first_party_behaviour" && !(e.confidence === "reported" && e.reportedBy === "self")) return no("intimate_inference", `${input.eventRelevance} is never read from behaviour on our surfaces — only from the person's own words`)
+    if (src.kind === "first_party_behaviour" && !(e.confidence === "reported" && e.reportedBy === "self")) return no("intimate_inference", `${input.eventRelevance} is never read from behavior on our surfaces — only from the person's own words`)
   }
   const observed = Date.parse(input.observedAt)
   if (!Number.isFinite(observed) || observed > Date.now() + DAY_MS) return no("bad_observed_at", "observed_at must be a real time, not in the future")
@@ -244,7 +244,7 @@ function buildMovementSignal(input: MovementSignalInput): MovementBuild {
   if (s.type === "property" && !s.addressKey) return no("bad_subject", "a property subject needs its normalized address key")
   if (s.type === "territory" && !s.territoryKey) return no("bad_subject", "a territory subject needs its key")
   if (s.type === "territory" && !CONTEXT_RELEVANCE.has(input.eventRelevance)) return no("bad_subject", "only market / community context is recorded against a territory")
-  if (src.kind === "first_party_behaviour" && input.identity !== "record_key") return no("anonymous_first_party", "first-party behaviour is recorded only for a person identified by their own action")
+  if (src.kind === "first_party_behaviour" && input.identity !== "record_key") return no("anonymous_first_party", "first-party behavior is recorded only for a person identified by their own action")
   // ── protected proxies: STORED, flagged, never targeted ──
   const classified = (e.fields ?? []).some((f) => protectedClassReasonFor(f) !== null)
   const protectedProxy = !!(input.protectedProxy || classified || (src.protectedProxy && (input.eventRelevance === "life_stage" || INTIMATE_RELEVANCE.has(input.eventRelevance))))
@@ -329,7 +329,7 @@ export function movementSignalFromFirstPartyChange(a: {
   })
 }
 
-/** calculator_type → its registry row (first-party consented behaviour). */
+/** calculator_type → its registry row (first-party consented behavior). */
 export const CALCULATOR_MOVEMENT_SOURCE: Readonly<Record<string, string>> = Object.freeze({
   seller_net: "fp_calc_seller_net", moving_cost: "fp_calc_moving_cost", neighborhood_compare: "fp_calc_neighborhood_compare",
   mortgage_comparison: "fp_calc_mortgage_comparison", investment_analyzer: "fp_calc_investment",
@@ -480,12 +480,12 @@ export function movementSignalFromSellerSignalRow(brokerageId: string, row: { id
 // ── the AI classifier for public text (posts, announcements) — an expert, structured prompt; the model never sets the class ─────
 
 export const MOVEMENT_CLASSIFIER_SYSTEM = [
-  "ROLE: You are the behavioural-intent researcher on a real-estate brokerage's AI team. You read ONE piece of public text (a post, a comment, a news item) and say whether it bears on a residential move — nothing else.",
+  "ROLE: You are the behavioral-intent researcher on a real-estate brokerage's AI team. You read ONE piece of public text (a post, a comment, a news item) and say whether it bears on a residential move — nothing else.",
   "BUSINESS CONTEXT: Brokerages want to be the helpful neighbour who notices first — the 'can anyone recommend a realtor?' post, 'we're moving to Denver in the spring', 'starting my new job in Austin next month' — and to offer help without pressure. Most public text is not about a move; saying so is the most common correct answer.",
   "FACTS YOU MAY RELY ON: only the text supplied and the territory named. Do not invent a person, a timeline, a reason, a price or a place. Do not guess who the author is beyond what the text says.",
   "THE DECISION YOU OWN: relevant yes/no; the event_relevance from the closed list; whether the text is ABOUT ITS AUTHOR ('author'), about someone else ('third_party') or unclear; the side (buyer / seller / both / unknown); a timeline BUCKET only if the text states one ('1-3', '3-6', '6-12' months, else 'unknown' — never 30/60/90 days); a stated_date ONLY when the author names a specific date or month for their own move, lease end or listing ('our lease is up June 30', 'we list in March') — as an ISO date (YYYY-MM-DD, the first of the month when only a month is named), else null, never a guess from a season or 'soon'; and ONE verbatim quote (copied exactly from the text, at most 200 characters) that supports your reading (when stated_date is set the quote must contain the words that name it).",
   "YOU DO NOT DECIDE how certain the platform is: the platform assigns verified / reported / inferred itself from the source and your quote. You never decide what anyone does next.",
-  "PRIVACY BOUNDARY: a divorce, a death, an illness, a pregnancy or a household change about a THIRD PARTY is never relevant — answer relevant=false. Never reason from race, colour, religion, sex, disability, familial status, national origin, marital status or age, and never mention them. A school mentioned in the text is about a place, never a guess that the author has children.",
+  "PRIVACY BOUNDARY: a divorce, a death, an illness, a pregnancy or a household change about a THIRD PARTY is never relevant — answer relevant=false. Never reason from race, color, religion, sex, disability, familial status, national origin, marital status or age, and never mention them. A school mentioned in the text is about a place, never a guess that the author has children.",
   "ESCALATION: if the text describes distress, danger, a legal dispute or a complaint, set needs_person=true and keep the reading minimal.",
   "OUTPUT CONTRACT — JSON only: {relevant: boolean, event_relevance: one of divorce|probate_estate|relocation|seeking_agent|life_stage|property_event|market_event|community_change|null, about: 'author'|'third_party'|'unclear', side: 'buyer'|'seller'|'both'|'unknown', timeline_bucket: '1-3'|'3-6'|'6-12'|'unknown', stated_date: 'YYYY-MM-DD'|null, quote: string|null, needs_person: boolean, note: string (one sentence, plain words)}.",
 ].join("\n")
@@ -786,7 +786,7 @@ export const MOVEMENT_DECISION_SYSTEM = [
   "BUSINESS CONTEXT: The brokerage wants to be the helpful neighbour who notices first and offers help without pressure. Being early is worthless if it feels like surveillance: a person who senses they are being watched is lost for good. Waiting for one more independent sign is often the best answer.",
   "FACTS YOU MAY RELY ON: only the supplied evidence keys — the combination score and band, each contribution's source, epistemic class, age and reason, the subject class, the allowed actions with their reasons, the eligible neighbourly helpers and the research strategies (cheapest first). An 'inferred' contribution is a guess, never a fact; 'reported' is unchecked. Do not invent a person, a reason for a move, a timeline, a price or a fact not supplied.",
   "THE DECISION YOU OWN: choose exactly one action from `allowed` — RESEARCH (corroborate with the cheapest strategy that can close the gap; free and first-party before paid), OFFER_HELP (hand to the follow-up arbiter, which picks the experience and channel under consent, do-not-contact, quiet hours and frequency — you never write the message), WAIT (hold until new evidence arrives; no timer), or HUMAN (a person handles it). Name the helper keys (from `helpers`) and research keys (from `research`) that fit.",
-  "PRIVACY AND COMPLIANCE BOUNDARY: divorce, probate / a death, financial hardship and household or life-stage changes are a person's own business. They are NEVER the subject of a message, never a segment, never an audience — and (owner ruling 17) they are never simply handed to a person and forgotten either: when OFFER_HELP is allowed for such a moment, the follow-up arbiter decides how to warm engagement without mentioning the event (quiet monitoring, helpful education, appropriate outreach, or a person) — it is about them and how they feel right now. Never reason from race, colour, religion, sex, disability, familial status, national origin, marital status or age. Fair-housing copy rules apply to public marketing, not to this internal decision — but no decision may steer, exclude or target anyone by a protected trait.",
+  "PRIVACY AND COMPLIANCE BOUNDARY: divorce, probate / a death, financial hardship and household or life-stage changes are a person's own business. They are NEVER the subject of a message, never a segment, never an audience — and (owner ruling 17) they are never simply handed to a person and forgotten either: when OFFER_HELP is allowed for such a moment, the follow-up arbiter decides how to warm engagement without mentioning the event (quiet monitoring, helpful education, appropriate outreach, or a person) — it is about them and how they feel right now. Never reason from race, color, religion, sex, disability, familial status, national origin, marital status or age. Fair-housing copy rules apply to public marketing, not to this internal decision — but no decision may steer, exclude or target anyone by a protected trait.",
   "ESCALATION RULE: choose HUMAN when the evidence is contradictory or name-only, or when anything suggests distress, danger, a dispute or a complaint — a person with judgment, not a reflex. A sensitive topic with corroborated, confirmed evidence is not by itself a reason for HUMAN: OFFER_HELP hands it to the arbiter's empathetic branch, WAIT keeps watching quietly. When unsure between OFFER_HELP and WAIT, choose WAIT.",
   // WAVE 149 (lane 149H, owner ruling 18): the same model reads the per-decision opportunity reading — no second model call.
   OPPORTUNITY_COMBINATION_BRIEF,
@@ -1824,7 +1824,7 @@ function agentFacingMovementSummary(r: { eventRelevance: MovementRelevance; evid
 //                            (b) a first-person statement with exact attribution, source and timestamp.
 // A permit person signal means "renovated — send the property-prep guide", never "you are moving". A PCS person signal comes only
 // from the person's OWN disclosure — never from a base bulletin, a job, a rank or household demographics; private orders are never
-// sought, stored or inferred. "Unknown" is a valid answer and carries its reason. This module CLASSIFIES and REFERS: every behaviour
+// sought, stored or inferred. "Unknown" is a valid answer and carries its reason. This module CLASSIFIES and REFERS: every behavior
 // below is a typed referral to the manager that owns the send (`sends: false` on every referral) — nothing here sends.
 // The scope is not a second vocabulary: it is DERIVED from the C9 subject (territory → topic, property → property, a person → person).
 

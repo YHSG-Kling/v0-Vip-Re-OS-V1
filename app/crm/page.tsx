@@ -372,7 +372,7 @@ export default function CRMPage() {
   const [autoSending, setAutoSending] = useState(false)
 
   // Log Call dialog (lane E2 2026-08-28: logCall WIRED — the manual phone-call
-  // log an agent files after hanging up; "answered" also feeds the behavioural
+  // log an agent files after hanging up; "answered" also feeds the behavioral
   // call_answered scoring event inside the action)
   const [callDialogOpen, setCallDialogOpen] = useState(false)
   const [callDirection, setCallDirection] = useState<"inbound" | "outbound">("outbound")
@@ -1710,7 +1710,7 @@ export default function CRMPage() {
 
                 {/* Log Call Dialog — writes the call to the contact record via
                     logCall (session-gated in the action; "answered" also lands
-                    the behavioural call_answered scoring event) */}
+                    the behavioral call_answered scoring event) */}
                 <Dialog open={callDialogOpen} onOpenChange={setCallDialogOpen}>
                   <DialogContent>
                     <DialogHeader>
@@ -3144,7 +3144,7 @@ export default function CRMPage() {
                             No intelligence profile has been built for this contact yet.
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            Analyzes the behavioural and property signals this brokerage
+                            Analyzes the behavioral and property signals this brokerage
                             already holds for this contact. The run is recorded in the
                             intelligence signal ledger, and an outreach recommendation is
                             suppressed for a contact on DNC or opted out of every channel.

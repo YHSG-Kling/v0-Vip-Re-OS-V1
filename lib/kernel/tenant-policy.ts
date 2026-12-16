@@ -70,7 +70,7 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // saveSenderAddress / approveSenderAddress → appendTenantPolicyVersion). The value is the approved address row
   // (scope, name, lines, city/state/zip, CASS verdict, approver) — the evidence a mailed piece carries it under (LAW 5).
   direct_mail_sender_address: { label: "Direct-mail sender (return) address", store: "direct_mail_sender_addresses", defaultNote: "none approved — the dispatcher refuses the send by name (never the platform's address)" },
-  ai_agent_capabilities:   { label: "AI agent capabilities (enabled / custom tools)", store: "brokerage_settings.settings", defaultNote: "every catalogue capability enabled, no custom tools" },
+  ai_agent_capabilities:   { label: "AI agent capabilities (enabled / custom tools)", store: "brokerage_settings.settings", defaultNote: "every catalog capability enabled, no custom tools" },
   lead_routing:            { label: "Lead routing switches (mailbox-owner preference)", store: "brokerage_settings.settings", defaultNote: "mailbox-owner preference ON" },
   // Wave 159 round Y (lane Y5, G159-N11): which of the tenant's agent ZIP territories (Settings → Territories, the agent-grain
   // rows of subscriber_service_areas) ROUTE leads, and on what terms — { claims: { [claimId]: { eligible, officeId, startsOn,

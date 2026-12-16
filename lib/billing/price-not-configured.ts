@@ -59,7 +59,7 @@ export async function raisePriceNotConfiguredIncident(
     const notified = await notify(svc, {
       type: PRICE_NOT_CONFIGURED,
       title: `[${refusal.surface}] A price is not configured — a purchase was refused`,
-      body: `${refusal.what} is not set, so the move was refused (nothing charged, nothing provisioned)${ctx.brokerageId ? ` for tenant ${ctx.brokerageId}` : ""}. Fix: publish the price in the plan catalogue (Superadmin → Plans / Stripe) and tell the tenant to retry. No price is ever guessed in code.`,
+      body: `${refusal.what} is not set, so the move was refused (nothing charged, nothing provisioned)${ctx.brokerageId ? ` for tenant ${ctx.brokerageId}` : ""}. Fix: publish the price in the plan catalog (Superadmin → Plans / Stripe) and tell the tenant to retry. No price is ever guessed in code.`,
       entityType: ctx.brokerageId ? "brokerage" : null,
       entityId: ctx.brokerageId,
       priority: "high",

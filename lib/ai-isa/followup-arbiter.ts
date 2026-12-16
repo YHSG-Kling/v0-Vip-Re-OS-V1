@@ -21,7 +21,7 @@
 //                            wait, HOW LONG. It cannot name an option that is not on the menu, a channel that is not
 //                            permitted, or a wait outside the policy's bounds; anything invalid keeps the planner's own
 //                            verdict (source "deterministic", reason stated) — so a model outage degrades to the old
-//                            behaviour, never to an unchecked send.
+//                            behavior, never to an unchecked send.
 //   EVIDENCE                 every decision carries its rationale, the fact keys it used, its confidence and its source;
 //                            the callers write it onto the action ledger (recordAndExecuteExperience → detail.arbitration;
 //                            recordArbitration for the cadence). Spend is booked by generateObjectRouted
@@ -38,7 +38,7 @@
 // OWNER RULINGS 11-13: "The arbiter's channel space is missing DIRECT MAIL (and must consider voice call, voice drop where lawful,
 // AI avatar/personalized video, social, ads, portal, human task, other registered channels) … Never conflate a creative format
 // with a delivery channel. Follow-up timing is dynamic (… → ACT NOW / WAIT / EDUCATE / NOTIFY HUMAN / CHANGE CHANNEL).
-// Explicit exceptions: speed-to-lead and the ONE fixed send." and "If a customer's life changes or online intent behaviour shows
+// Explicit exceptions: speed-to-lead and the ONE fixed send." and "If a customer's life changes or online intent behavior shows
 // they are thinking of moving, possibly refinancing … that TRIGGERS an action … through a governed evaluation and next-best action."
 //
 // WHAT WAS MEASURED AT 967a4866 (the defect this section fixes):
@@ -354,7 +354,7 @@ const KIND_FORMAT: Readonly<Partial<Record<ExperienceKind, ArbiterFormat>>> = Ob
  *  path both send email / SMS today). A caller that can deliver more passes its own list (CONTACT_ENGAGEMENT_DELIVERABLE). */
 const DEFAULT_COMMUNICATION_DELIVERABLE: readonly ArbiterChannel[] = ["email", "sms"]
 /** Every channel app/actions/ai-isa/engage-contact.ts dispatchContactChannel can deliver for a contact (email / sms / direct mail /
- *  AI call / voice drop) — the list that caller passes once it honours the arbiter's channel (wave 144 Outside-lane note). */
+ *  AI call / voice drop) — the list that caller passes once it honors the arbiter's channel (wave 144 Outside-lane note). */
 export const CONTACT_ENGAGEMENT_DELIVERABLE: readonly ArbiterChannel[] = Object.freeze(["email", "sms", "phone", "voice_drop", "direct_mail"])
 
 /** The ArbiterChannel → the TouchChannel spelling engage-contact's dispatcher uses (lib/ai-isa/next-best-touch.ts). */
@@ -450,7 +450,7 @@ function planWithLifeChangeSignals(
   signals: readonly LifeChangeSignal[],
   /** WAVE 150 (lane 150QTV, applying lane 150JNAD's C37 input shape — owner ruling R2: "intent / readiness is NOT derived from
    *  contact_type"). The segments are the MOVING MOMENT's (lib/intent/moving-moments.ts — the person's words, authorized observed
-   *  behaviour, verified property events and market context), never contacts.contact_type. Null / empty = unknown. */
+   *  behavior, verified property events and market context), never contacts.contact_type. Null / empty = unknown. */
   person: { segments: readonly string[] | null },
   /** The planner's OWN tables (lib/ai-isa/lead-action-plan.ts EXPERIENCE_EXECUTORS + EXPERIENCE_KINDS) — never a second copy. */
   planner: { executors: Readonly<Record<ExperienceKind, { manager: RankedExperience["manager"]; capability: RankedExperience["capability"] }>>; kinds: readonly ExperienceKind[] },
@@ -581,7 +581,7 @@ export type HelpfulAction = (typeof HELPFUL_ACTIONS)[number]
 export interface HelpfulActionFrame {
   options: Record<HelpfulAction, { eligible: boolean; why: string }>
   weighed: { channelConsent: string; relationshipFatigue: string; timeSinceLastResponse: string; statedPreference: string; messageSuitability: string; humanApproval: string }
-  /** The person stated how they want to be reached (channel / time / language / format / frequency) — honoured first. */
+  /** The person stated how they want to be reached (channel / time / language / format / frequency) — honored first. */
   preferencesStated: boolean
   /** `person_stated` only when they told us how often; otherwise the ARBITER decides the timing from the evidence — no default cadence. */
   cadence: "arbiter_decides" | "person_stated"
@@ -653,7 +653,7 @@ export interface ArbiterDecision {
   /** Why the planner's verdict stood instead of a model choice (locked / disabled / budget / invalid / outage). */
   fallbackReason: string | null
   menu: string[]
-  /** Wave 148 (148F, ruling 17): the life-event guard every downstream writer honours — the mode chosen, the canonical event (or
+  /** Wave 148 (148F, ruling 17): the life-event guard every downstream writer honors — the mode chosen, the canonical event (or
    *  null), the words a draft may never contain and the tone. Present only when the decisive signal was a life event. */
   lifeEvent?: LifeEventDecisionGuard
   /** WAVE 150 (lane 150QTV, C38 — lane 150JNAD Outside-lane 1): the screened briefs the WRITER receives for the chosen option —
@@ -747,7 +747,7 @@ interface ChannelContext {
 /**
  * PURE. The channels an experience may ride for THIS person. With readiness: the kind's channels that every check cleared
  * (and, for a communication the CALLER delivers, that the caller can deliver). Without readiness (an unreadable person row —
- * published as a blind spot): the tenant's settings alone, exactly the pre-144 behaviour minus the dead spellings.
+ * published as a blind spot): the tenant's settings alone, exactly the pre-144 behavior minus the dead spellings.
  */
 function channelsForKind(kind: ExperienceKind, ctx: ChannelContext): ArbiterChannel[] {
   const deliverable = new Set(ctx.deliverable ?? DEFAULT_COMMUNICATION_DELIVERABLE)
@@ -816,7 +816,7 @@ export function decisiveLifeChangeSignal(signals: readonly LifeChangeSignal[]): 
   return best
 }
 
-/** Wave 148 (148F): whether the tenant has EXPLICITLY granted the AI ISA autonomy (the same grant the inbound responder honours —
+/** Wave 148 (148F): whether the tenant has EXPLICITLY granted the AI ISA autonomy (the same grant the inbound responder honors —
  *  lib/managers/autonomy-gate.ts posture `autonomous` + the authority ladder + no halt). Unreadable = not granted (fail closed). */
 export interface LifeEventAuthority { allowed: boolean; reason: string | null }
 
@@ -887,7 +887,7 @@ export const ARBITER_SYSTEM = [
   "Prefer being useful over selling. Prefer waiting over pestering. Route to a human when the situation needs judgment (a complaint, distress, a complicated question, a high-stakes moment).",
   "Never invent facts, never mention prices, commissions or costs, and never reason from any personal characteristic — only from the evidence keys supplied.",
   "evidence.relationship.type is what the person TOLD US they are doing (buyer, seller, both) — a relationship label, never a readiness signal. Readiness comes only from their own words, what they did, verified property events and market context; when that evidence is thin or mixed, waiting or one kind question is the honest answer.",
-  "evidence.preferences are the person's OWN words about how to reach them — honour them first: their channel, their time, their language, their format. contact_frequency 'fewer' or 'pause' means they asked us to slow down: prefer WAIT unless they asked a question. A barrier (financing, a lease, selling first, cost, timing) means care before pace — explain or ask one kind question, never push. explanation_style 'plain_language' or 'step_by_step' means short, plain, one step at a time. A scenario_choice is the path they chose; respect it.",
+  "evidence.preferences are the person's OWN words about how to reach them — honor them first: their channel, their time, their language, their format. contact_frequency 'fewer' or 'pause' means they asked us to slow down: prefer WAIT unless they asked a question. A barrier (financing, a lease, selling first, cost, timing) means care before pace — explain or ask one kind question, never push. explanation_style 'plain_language' or 'step_by_step' means short, plain, one step at a time. A scenario_choice is the path they chose; respect it.",
   "A channel marked unavailable because the provider said the last message on it did not arrive (bounced, undelivered, returned) is not offered — choose another permitted way to reach them, or a person.",
   "Your choice is one of five stances: ACT NOW (a useful touch on the best permitted channel), WAIT (a bounded hold), EDUCATE (a lesson), NOTIFY HUMAN (a task for the agent), or CHANGE CHANNEL (a touch on a different permitted channel than the last one).",
   "A channel is HOW a message travels (email, text, call, voice drop, mail, the portal, a task for a person); a video is a FORMAT that rides email, text or the portal — never name it as a channel. Consider every channel in `channels` with its reasons; choose only one marked available.",
@@ -939,7 +939,7 @@ export const ARBITER_LIFE_EVENT_SYSTEM = [
   "WHAT 'WARM' MEANS HERE. Lead with usefulness and choice, never urgency. No congratulations, no condolences used as an opener, no 'I noticed', no 'heard about', no valuation nudge, no 'now is a great time'. The person must never be able to infer that we know about the event. Consider timing: a fresh, painful event usually calls for quiet monitoring; an older or upbeat one (a new job) may welcome gentle, useful help. Frequency matters: if they were touched recently, prefer quiet monitoring.",
   "AUTONOMY AND EVIDENCE. Automated help appears on the menu only when the evidence is grounded with a CONFIRMED identity AND the tenant explicitly granted the AI ISA autonomy; when evidence.lifeEvent.automatedHelpOffered is false, choose between quiet monitoring and a person — and do not choose a person merely because the topic is sensitive.",
   "ESCALATION RULE (choose agent_intervention). Signs of distress, danger, grief expressed TO US, a dispute or a legal matter; contradictory or confusing evidence; a person who asked to speak to someone; a relationship where the agent clearly knows them personally and a human note is what a friend would send; anything you are unsure a machine should touch. Estate-solicitation and outreach rules vary by state — when in doubt about the law, a person.",
-  "COMPLIANCE BOUNDARY. Never reason from race, colour, religion, sex, disability, familial status, national origin, marital status or age, and never let a protected trait or its proxy (a marriage, a baby, a retirement) steer a housing offer — a household change never selects homes or neighbourhoods. Consent, opt-out, do-not-contact, quiet hours and fatigue are enforced around you and cannot be changed. Fair-housing copy screening applies to public marketing; your decision rests only on the evidence keys supplied.",
+  "COMPLIANCE BOUNDARY. Never reason from race, color, religion, sex, disability, familial status, national origin, marital status or age, and never let a protected trait or its proxy (a marriage, a baby, a retirement) steer a housing offer — a household change never selects homes or neighbourhoods. Consent, opt-out, do-not-contact, quiet hours and fatigue are enforced around you and cannot be changed. Fair-housing copy screening applies to public marketing; your decision rests only on the evidence keys supplied.",
   "OUTPUT CONTRACT. Reply with JSON only: {\"optionId\": one menu id, \"channel\": one of that option's channels or null, \"format\": null, \"waitHours\": hours to hold when optionId is 'wait' (within the bounds given) else null, \"rationale\": 1-3 plain sentences a broker would accept, written WITHOUT naming the event, \"evidence\": [the top-level evidence keys you relied on, e.g. \"lifeEvent\", \"signals\", \"history\"], \"confidence\": 0..1}.",
 ].join("\n")
 
@@ -1214,7 +1214,7 @@ function buildArbiterPrompt(a: { facts: ArbiterFacts; menu: ArbiterOption[]; pol
 
 type ArbiterValidation = { ok: true; decision: Omit<ArbiterDecision, "source" | "fallbackReason" | "menu" | "stance"> } | { ok: false; why: string }
 
-/** PURE. The model's reply → a decision the platform will honour, or the reason it will not. (Module-private: scripts/intent-driven-followup-guard.ts drives every refusal THROUGH arbitrateAndRecordExperience.) */
+/** PURE. The model's reply → a decision the platform will honor, or the reason it will not. (Module-private: scripts/intent-driven-followup-guard.ts drives every refusal THROUGH arbitrateAndRecordExperience.) */
 function validateArbiterReply(raw: ArbiterRaw | null | undefined, menu: ArbiterOption[], facts: ArbiterFacts, policy: FollowupPolicy): ArbiterValidation {
   if (!raw || typeof raw !== "object") return { ok: false, why: "no reply" }
   const opt = menu.find((o) => o.id === raw.optionId)
@@ -3239,7 +3239,7 @@ export function evidenceFires(evidence: ProviderEvidence): FollowOnTrigger[] {
   }
 }
 
-/** PURE. A provider / ledger status word → the evidence vocabulary, WITHOUT upgrading it. Unrecognised → `unknown`. */
+/** PURE. A provider / ledger status word → the evidence vocabulary, WITHOUT upgrading it. Unrecognized → `unknown`. */
 export function normalizeProviderEvidence(raw: string | null | undefined): ProviderEvidence {
   const s = String(raw ?? "").trim().toLowerCase()
   if (["accepted", "queued", "sent", "submitted", "processed", "executed"].includes(s)) return "accepted"

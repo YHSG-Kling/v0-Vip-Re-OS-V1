@@ -52,12 +52,12 @@ export async function trackBehavior(sessionData: {
   // readable by EVERY brokerage on the platform — and the rows this function
   // writes are a named visitor's IP address, user agent and inferred intent.
   // The previous `?? null` stamped exactly that. Refuse instead: an untenanted
-  // behavioural row is a cross-tenant PII leak, not a slightly worse row.
+  // behavioral row is a cross-tenant PII leak, not a slightly worse row.
   if (!isValidUUID(sessionData.brokerage_id)) {
     return {
       success: false,
       error:
-        "brokerage_id is required. An untenanted behavioural signal is readable by every brokerage under this table's RLS policy.",
+        "brokerage_id is required. An untenanted behavioral signal is readable by every brokerage under this table's RLS policy.",
     }
   }
   const brokerageId = sessionData.brokerage_id

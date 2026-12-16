@@ -21,7 +21,7 @@ type Svc = ReturnType<typeof createServiceClient>
  * the portal's own deal surfaces under their own gates, not in a lesson every band may receive.
  */
 export const CLIENT_LESSON_COMPLIANCE_RULES =
-  "Fair Housing (42 U.S.C. §3604): never describe a neighbourhood, school, community or buyer/seller by race, colour, religion, national origin, sex, familial status or disability, and never steer toward or away from an area on those grounds — say nothing like 'family-friendly', 'good schools' or 'safe neighbourhood'. Do not state or estimate any dollar figure about THIS client's deal (price, proceeds, commission, loan terms, net sheet); refer them to their agent, lender or attorney for their own numbers."
+  "Fair Housing (42 U.S.C. §3604): never describe a neighbourhood, school, community or buyer/seller by race, color, religion, national origin, sex, familial status or disability, and never steer toward or away from an area on those grounds — say nothing like 'family-friendly', 'good schools' or 'safe neighbourhood'. Do not state or estimate any dollar figure about THIS client's deal (price, proceeds, commission, loan terms, net sheet); refer them to their agent, lender or attorney for their own numbers."
 
 /** Author a warm, plain-language client module with the model. Throws if the model is unavailable. */
 export async function authorClientModule(topic: ClientTopic, opts: { voiceBrief?: string | null } = {}): Promise<Curriculum> {

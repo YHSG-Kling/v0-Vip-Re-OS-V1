@@ -33,7 +33,7 @@ interface FormRow {
   form_code?:   string | null
   license_note?: string | null
   license_expires_at?: string | null
-  /** Set when the packet was added from the VIPAgents catalogue (the copy is the brokerage's own). */
+  /** Set when the packet was added from the VIPAgents catalog (the copy is the brokerage's own). */
   source_platform_packet_id?: string | null
 }
 
@@ -52,7 +52,7 @@ export default function TransactionFormsClient({ initialForms }: { initialForms:
   const [forms, setForms] = useState<FormRow[]>(initialForms)
   const [creating, setCreating] = useState(false)
   const [filter, setFilter] = useState<{ state: string; packetType: string }>({ state: "", packetType: "" })
-  // Who this person may share with (the brokerage, and/or the teams they lead or oversee) and what the VIPAgents catalogue offers.
+  // Who this person may share with (the brokerage, and/or the teams they lead or oversee) and what the VIPAgents catalog offers.
   const [shareTeams, setShareTeams] = useState<ShareTeam[]>([])
   const [mayShareBrokerageWide, setMayShareBrokerageWide] = useState(false)
   const [catalogue, setCatalogue] = useState<CatalogueRow[]>([])
@@ -186,7 +186,7 @@ export default function TransactionFormsClient({ initialForms }: { initialForms:
               <CardContent className="space-y-2">
                 <div className="flex flex-wrap gap-1">
                   <Badge variant="secondary" className="text-[10px]">Shared with: {scopeLabel(f)}</Badge>
-                  {f.source_platform_packet_id && <Badge variant="outline" className="text-[10px]">From the VIPAgents catalogue</Badge>}
+                  {f.source_platform_packet_id && <Badge variant="outline" className="text-[10px]">From the VIPAgents catalog</Badge>}
                   {f.form_code && <Badge variant="outline" className="text-[10px]">{f.form_code}</Badge>}
                 </div>
                 {f.description && <p className="text-xs text-muted-foreground">{f.description}</p>}
@@ -229,7 +229,7 @@ export default function TransactionFormsClient({ initialForms }: { initialForms:
   )
 }
 
-// ─── The VIPAgents catalogue — a SOURCE the brokerage adds from (owner ruling 3: packets are the brokerage's, not the platform's) ──
+// ─── The VIPAgents catalog — a SOURCE the brokerage adds from (owner ruling 3: packets are the brokerage's, not the platform's) ──
 
 function CataloguePanel({ rows, error, shareTeams, mayShareBrokerageWide, onAdd }: {
   rows: CatalogueRow[]
@@ -245,14 +245,14 @@ function CataloguePanel({ rows, error, shareTeams, mayShareBrokerageWide, onAdd 
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm">VIPAgents form catalogue</CardTitle>
+        <CardTitle className="text-sm">VIPAgents form catalog</CardTitle>
         <p className="text-xs text-muted-foreground">
           Licensed fillable packets the platform provides. Agents do not see these until you add one to your own library. The copy
           becomes your brokerage&apos;s packet, shared with the scope you choose, carrying the license it was provided under.
         </p>
       </CardHeader>
       <CardContent className="space-y-2">
-        {error && <p className="text-xs text-red-600">The catalogue could not be read: {error}</p>}
+        {error && <p className="text-xs text-red-600">The catalog could not be read: {error}</p>}
         {rows.map(r => {
           const scope = scopeFor[r.id] ?? defaultScope
           return (
@@ -433,12 +433,12 @@ function CreateFormDialog({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <Label htmlFor="form-licence">License basis</Label>
-              <Input id="form-licence" value={licenseNote} onChange={e => setLicenseNote(e.target.value)} placeholder="e.g., association member license, forms-provider agreement, our own form" />
+              <Label htmlFor="form-license">License basis</Label>
+              <Input id="form-license" value={licenseNote} onChange={e => setLicenseNote(e.target.value)} placeholder="e.g., association member license, forms-provider agreement, our own form" />
             </div>
             <div>
-              <Label htmlFor="form-licence-exp">License expires</Label>
-              <Input id="form-licence-exp" type="date" value={licenseExpiresAt} onChange={e => setLicenseExpiresAt(e.target.value)} />
+              <Label htmlFor="form-license-exp">License expires</Label>
+              <Input id="form-license-exp" type="date" value={licenseExpiresAt} onChange={e => setLicenseExpiresAt(e.target.value)} />
             </div>
           </div>
 

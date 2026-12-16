@@ -283,7 +283,7 @@ Provide a comprehensive analysis including:
       .eq("id", params.documentId)
 
     if (analysisError) {
-      return { success: false, error: `Analysed, but the result could not be saved: ${analysisError.message}` }
+      return { success: false, error: `Analyzed, but the result could not be saved: ${analysisError.message}` }
     }
 
     return { success: true, analysis: object }

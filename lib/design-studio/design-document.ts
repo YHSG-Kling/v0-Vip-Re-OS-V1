@@ -18,7 +18,7 @@
  * kit from the same layer list and the same text layout.
  *
  * ROUND Z (lane ZS) — THE PROFESSIONAL EDITOR'S MODEL, added, never replacing: rotation, opacity and blend on every layer; groups;
- * styled text runs (bold, italic, size, colour, letter spacing per run) with a text-fit check; photo frames (rounded, ellipse, arch)
+ * styled text runs (bold, italic, size, color, letter spacing per run) with a text-fit check; photo frames (rounded, ellipse, arch)
  * with the existing crop and focal point; linear and radial gradients with brand-token stops; triangle, polygon, star, arch, line
  * and frame shapes with dashed or dotted outlines. Each draws the same in pageSvg and in the store's PDF. A layer that uses none of
  * them draws byte-for-byte as before. The pure operations the editor runs (resize and rotate in a rotated frame, snapping with
@@ -30,7 +30,7 @@
  * newsletter, and the fuller box pieces, whose explanatory words come from the ONE shared copy lib/design-studio/template-copy.ts
  * that the printed seller box also reads). They take structure and
  * hierarchy lessons from the owner's reference pieces (a strong cover panel with a large photo, curved brand bands, icon rows, a
- * readable contact block, a small capitalised section label over a heading) and NOTHING else: every colour is a brand token,
+ * readable contact block, a small capitalised section label over a heading) and NOTHING else: every color is a brand token,
  * every name, phone, License # and logo comes from the tenant's brand kit at render time, and no reference words, photos or
  * marks are carried. No Etsy listing's design, text or image is used.
  */
@@ -182,9 +182,9 @@ function requiredDisclaimers(type: DesignArtifactType): DesignDisclaimerKey[] {
   return out
 }
 
-// ─── Colours, fonts, fields ──────────────────────────────────────────────────────────────────────────────────────────────────
+// ─── Colors, fonts, fields ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A colour is a BRAND TOKEN (resolved from the tenant's brand kit at render) or a literal #rrggbb. */
+/** A color is a BRAND TOKEN (resolved from the tenant's brand kit at render) or a literal #rrggbb. */
 export const BRAND_COLOR_TOKENS = ["brand:primary", "brand:secondary", "brand:accent", "ink", "paper", "muted", "white"] as const
 export type DesignColor = (typeof BRAND_COLOR_TOKENS)[number] | `#${string}`
 export const COLOR_TOKEN_LABEL: Record<(typeof BRAND_COLOR_TOKENS)[number], string> = { "brand:primary": "Brand primary", "brand:secondary": "Brand secondary", "brand:accent": "Brand accent", ink: "Ink", paper: "Paper", muted: "Muted", white: "White" }
@@ -297,12 +297,12 @@ export interface DesignListingFacts { id: string; address: string | null; city: 
 // ─── Layers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Blend modes a layer may use — exactly the ones BOTH renderers draw the same way (SVG mix-blend-mode, which the editor's browser
- *  and the PNG rasteriser honour, and the PDF ExtGState /BM). Round Z, lane ZS. */
+ *  and the PNG rasteriser honor, and the PDF ExtGState /BM). Round Z, lane ZS. */
 export const DESIGN_BLEND_MODES = ["normal", "multiply", "screen", "overlay", "darken", "lighten"] as const
 export type DesignBlend = (typeof DESIGN_BLEND_MODES)[number]
 export const BLEND_LABEL: Record<DesignBlend, string> = { normal: "Normal", multiply: "Multiply", screen: "Screen", overlay: "Overlay", darken: "Darken", lighten: "Lighten" }
 /**
- * Round Z (lane ZS) — every layer can be ROTATED (degrees clockwise about its box centre), faded (`opacity`, the whole layer — for a
+ * Round Z (lane ZS) — every layer can be ROTATED (degrees clockwise about its box center), faded (`opacity`, the whole layer — for a
  * shape, its fill and its outline, which is what a shape's long-standing `opacity` already did to an outline-less shape), blended,
  * and GROUPED (layers sharing a `groupId` select, move, resize and rotate as one; the page's `groups` list names them). The
  * compliance imprint stays upright, full strength, unblended and ungrouped; a QR code stays upright, full strength and unblended
@@ -315,7 +315,7 @@ interface LayerBase { id: string; name: string; x: number; y: number; w: number;
 export interface TextRun { text: string; bold?: boolean; italic?: boolean; size?: number; color?: DesignColor; tracking?: number }
 /**
  * THE TWO PRINT FACES (round Z, lane ZT2). Absent `face` = the TEXT face, Inter — every layer drawn before ZT2 keeps it byte for
- * byte. `face: "display"` = the DISPLAY face, Newsreader (SIL OFL 1.1, public/fonts/newsreader — the licence beside it): the
+ * byte. `face: "display"` = the DISPLAY face, Newsreader (SIL OFL 1.1, public/fonts/newsreader — the license beside it): the
  * editorial serif the galleries set their headlines in. Both are measured here on their own advance widths, embedded in the PDF
  * (lib/documents/artifact-pdf.ts), loaded by the editor (@font-face) and, in an export PNG, drawn as the font's own outlines so
  * the raster never depends on what the server's font configuration happens to hold.
@@ -362,9 +362,9 @@ export const MASK_LABEL: Record<DesignMask, string> = { rect: "Rectangle", round
 const SHAPE_KINDS = ["rect", "ellipse", "band", "rule", "icon", "triangle", "polygon", "star", "arch", "line", "frame"] as const
 export type DesignShapeKind = (typeof SHAPE_KINDS)[number]
 export const SHAPE_LABEL: Record<DesignShapeKind, string> = { rect: "Rectangle", ellipse: "Ellipse", band: "Curved band", rule: "Rule", icon: "Icon", triangle: "Triangle", polygon: "Polygon", star: "Star", arch: "Arch", line: "Line", frame: "Frame" }
-/** A gradient fill (round Z, lane ZS): linear at an angle (0° = left to right, 90° = top to bottom) or radial from a centre (0..1 of
+/** A gradient fill (round Z, lane ZS): linear at an angle (0° = left to right, 90° = top to bottom) or radial from a center (0..1 of
  *  the box) with a radius (a multiple of the half diagonal). Stops are brand tokens or #rrggbb, each with its own opacity — so a
- *  photo scrim (brand colour → clear) is one shape. Drawn the same in SVG and in the PDF (an axial / radial shading). */
+ *  photo scrim (brand color → clear) is one shape. Drawn the same in SVG and in the PDF (an axial / radial shading). */
 export interface DesignGradient { type: "linear" | "radial"; angle?: number; cx?: number; cy?: number; r?: number; stops: Array<{ at: number; color: DesignColor; opacity?: number }> }
 export const DESIGN_ICONS = ["home", "check", "camera", "phone", "mail", "globe", "key", "calendar", "star", "tag", "sparkle", "tools", "box", "pin"] as const
 export type DesignIcon = (typeof DESIGN_ICONS)[number]
@@ -605,7 +605,7 @@ export function fitTextToBox(l: TextLayer): TextLayer {
   }
   return scaled(4)
 }
-/** PURE — STYLE A RANGE of a text layer's characters [start, end) (bold, italic, size, colour, tracking; `null` clears an override).
+/** PURE — STYLE A RANGE of a text layer's characters [start, end) (bold, italic, size, color, tracking; `null` clears an override).
  *  Runs split at the range ends, adjacent runs that end up alike merge, and a layer whose runs all carry no override is plain again.
  *  The words never change, so `text` stays the runs' words joined. */
 export function styleTextRange(l: TextLayer, start: number, end: number, style: { bold?: boolean | null; italic?: boolean | null; size?: number | null; color?: DesignColor | null; tracking?: number | null }): TextLayer {
@@ -662,7 +662,7 @@ export function retextRuns(l: TextLayer, next: string): TextLayer {
   return withRuns(l, chars)
 }
 
-// ─── Resolution: colours, fields, imprint ───────────────────────────────────────────────────────────────────────────────────
+// ─── Resolution: colors, fields, imprint ───────────────────────────────────────────────────────────────────────────────────
 
 const HEX = /^#[0-9a-fA-F]{6}$/
 export function resolveColor(c: DesignColor | null | undefined, brand: Pick<DesignBrand, "primary" | "secondary" | "accent">): string | null {
@@ -842,7 +842,7 @@ function fitSentences(text: string, size: number, w: number, maxH: number, lh: n
   for (const sn of text.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) ?? [text]) { const c = (out + sn).trim(); if (fits(c)) out = `${c} `; else break }
   return out.trim() || oneLine(text, size, w)
 }
-/** THE HELD STATE of a record-shaped field: a small tag and the sentence a reader sees, centred in the box. */
+/** THE HELD STATE of a record-shaped field: a small tag and the sentence a reader sees, centered in the box. */
 function heldNoteLayers(l: FieldLayer, sentence: string, floor: number): DesignLayer[] {
   const { t } = partsOf(l, floor)
   const FS = l.fontSize, tagFs = Math.max(7, FS * 0.72), gap = FS * 0.45
@@ -867,7 +867,7 @@ function cmaSalesLayers(l: FieldLayer, facts: DesignBoundFacts | null, floor: nu
   const comps = facts?.cma?.comps ?? []
   const FS = l.fontSize, x = l.x, w = l.w
   if (!comps.length) {
-    // the panel fills the box and its words sit at its optical centre (a held state is a designed page, not a gap)
+    // the panel fills the box and its words sit at its optical center (a held state is a designed page, not a gap)
     const PH = Math.max(FS * 10, l.h - FS), y0 = l.y, pad = FS * 1.6, tx = x + pad + 22, bw = Math.min(w * 0.56, w - 2 * pad)
     const label0 = t("held label", C.cmaHeldEyebrow, tx, 0, bw, FS * 0.68, { bold: true, caps: true, color: "brand:primary" })
     const title0 = t("held title", C.cmaHeldTitle, tx, 0, bw, FS * 1.8, { face: "display", color: "ink" })
@@ -904,7 +904,7 @@ function cmaSalesLayers(l: FieldLayer, facts: DesignBoundFacts | null, floor: nu
       t(`price ${i + 1}`, c.price, x + TW - PW, cy - PFS * 0.4, PW, PFS, { face: "display", color: "brand:primary", align: "right" }),
       s(`rule ${i + 1}`, "rect", ax, ry + ROW - 0.5, TW - (ax - x), 1, "muted", { opacity: 0.35 }))
   })
-  // the strip: each sale's dot at its recorded price between the lowest and the highest (an equal price shares the centre)
+  // the strip: each sale's dot at its recorded price between the lowest and the highest (an equal price shares the center)
   const cx = x + TW + G, P = FS * 1.45, ix = cx + P, iw = CW - 2 * P
   const head = t("strip label", n === 1 ? C.cmaOneEyebrow : C.cmaStripEyebrow, ix, y0 + P, iw, FS * 0.68, { bold: true, caps: true, color: "white" })
   const count = t("strip count", `${countWord(n).charAt(0).toUpperCase()}${countWord(n).slice(1)} recorded sale${n === 1 ? "" : "s"}`, ix, head.y + head.h + FS * 0.4, iw, FS * 1.7, { face: "display", color: "white" })
@@ -1012,7 +1012,7 @@ export function effectivePpi(l: Pick<ImageLayer, "x" | "y" | "w" | "h" | "fit" |
 export const PRINT_PPI_REFUSE = 150
 export const PRINT_PPI_WARN = 240
 
-// ─── Transform geometry (round Z, lane ZS): rotation is degrees CLOCKWISE about the box centre, y downward ────────────────────
+// ─── Transform geometry (round Z, lane ZS): rotation is degrees CLOCKWISE about the box center, y downward ────────────────────
 
 type Box = { x: number; y: number; w: number; h: number }
 /** PURE — an angle in degrees folded into (-180, 180]. */
@@ -1056,7 +1056,7 @@ export function resizeBox(box: Box, rotation: number, handle: ResizeHandle, poin
   const t = (normAngle(rotation) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t)
   const ux = { x: c, y: s }, vy = { x: -s, y: c }
   const cx = box.x + box.w / 2, cy = box.y + box.h / 2
-  // the fixed point: the opposite handle (or the centre)
+  // the fixed point: the opposite handle (or the center)
   const ax = opts.fromCenter ? cx : cx + (-hx * box.w) / 2 * ux.x + (-hy * box.h) / 2 * vy.x
   const ay = opts.fromCenter ? cy : cy + (-hx * box.w) / 2 * ux.y + (-hy * box.h) / 2 * vy.y
   const dx = pointer.x - ax, dy = pointer.y - ay
@@ -1075,7 +1075,7 @@ export function resizeBox(box: Box, rotation: number, handle: ResizeHandle, poin
     const ou = hx ? (hx * w) / 2 : 0, ov = hy ? (hy * h) / 2 : 0
     ncx = ax + ou * ux.x + ov * vy.x
     ncy = ay + ou * ux.y + ov * vy.y
-    // an edge handle with the aspect locked keeps the box centred on the opposite edge's mid-line (ax/ay sit on it already)
+    // an edge handle with the aspect locked keeps the box centered on the opposite edge's mid-line (ax/ay sit on it already)
   }
   return { x: ncx - w / 2, y: ncy - h / 2, w, h }
 }
@@ -1164,9 +1164,9 @@ export function maskOutline(l: Pick<ImageLayer, "x" | "y" | "w" | "h" | "mask" |
     case "rect": default: return `M ${n2(x)} ${n2(y)} L ${n2(x + w)} ${n2(y)} L ${n2(x + w)} ${n2(y + h)} L ${n2(x)} ${n2(y + h)} Z`
   }
 }
-/** PURE — a gradient's geometry in PAGE coordinates (y down) for a box: the axis of a linear gradient (through the centre, long
- *  enough that the end stops reach the far corners, as CSS does) or the centre and radius of a radial one, with the stops sorted,
- *  clamped and resolved to colours. The SVG gradient and the PDF shading are both built from this one answer. */
+/** PURE — a gradient's geometry in PAGE coordinates (y down) for a box: the axis of a linear gradient (through the center, long
+ *  enough that the end stops reach the far corners, as CSS does) or the center and radius of a radial one, with the stops sorted,
+ *  clamped and resolved to colors. The SVG gradient and the PDF shading are both built from this one answer. */
 export function gradientGeometry(g: DesignGradient, box: { x: number; y: number; w: number; h: number }, brand: Pick<DesignBrand, "primary" | "secondary" | "accent">):
   { type: "linear"; x1: number; y1: number; x2: number; y2: number; stops: Array<{ at: number; color: string; opacity: number }> } | { type: "radial"; cx: number; cy: number; r: number; stops: Array<{ at: number; color: string; opacity: number }> } {
   const stops = [...(g.stops ?? [])].map((s) => ({ at: Math.max(0, Math.min(1, Number(s.at) || 0)), color: resolveColor(s.color, brand) ?? "#000000", opacity: Math.max(0, Math.min(1, s.opacity ?? 1)) })).sort((a, b) => a.at - b.at)
@@ -1276,7 +1276,7 @@ export function ehoMarkPath(x: number, y: number, s: number): string {
 
 /** PURE — ONE layer as SVG markup (absolute page coordinates). Every string is escaped; an image href must be https or a data
  *  image; anything else draws the placeholder. Round Z (lane ZS): a rotated or blended layer is wrapped in one group that rotates
- *  it about its centre and blends it; with neither, the markup is exactly what it always was. */
+ *  it about its center and blends it; with neither, the markup is exactly what it always was. */
 function layerSvg(l: DesignLayer, ctx: SvgContext): string {
   if (l.hidden && l.kind !== "imprint") return ""
   const body = layerBodySvg(l, ctx)
@@ -1412,17 +1412,17 @@ function textStyleErrors(l: TextLayer | FieldLayer, name: string, errors: string
   if (l.italic != null && typeof l.italic !== "boolean") errors.push(`${name}: italic is on or off.`)
   if (l.tracking != null && !(typeof l.tracking === "number" && l.tracking >= -200 && l.tracking <= 1000)) errors.push(`${name}: letter spacing is out of range.`)
 }
-/** Round Z: a gradient fill — linear or radial, 2 to 6 stops of brand colours (or #rrggbb), each placed 0–100% with its opacity. */
+/** Round Z: a gradient fill — linear or radial, 2 to 6 stops of brand colors (or #rrggbb), each placed 0–100% with its opacity. */
 function gradientErrors(g: DesignGradient, name: string, errors: string[]): void {
   if (!g || typeof g !== "object" || (g.type !== "linear" && g.type !== "radial")) { errors.push(`${name}: a gradient is linear or radial.`); return }
-  if (!Array.isArray(g.stops) || g.stops.length < 2 || g.stops.length > DESIGN_LIMITS.gradientStops) { errors.push(`${name}: a gradient has 2 to ${DESIGN_LIMITS.gradientStops} colour stops.`); return }
+  if (!Array.isArray(g.stops) || g.stops.length < 2 || g.stops.length > DESIGN_LIMITS.gradientStops) { errors.push(`${name}: a gradient has 2 to ${DESIGN_LIMITS.gradientStops} color stops.`); return }
   for (const s of g.stops) {
-    if (!s || !isDesignColor(s.color)) { errors.push(`${name}: a gradient stop's colour is not a brand colour or #rrggbb.`); return }
+    if (!s || !isDesignColor(s.color)) { errors.push(`${name}: a gradient stop's color is not a brand color or #rrggbb.`); return }
     if (!(typeof s.at === "number" && s.at >= 0 && s.at <= 1)) { errors.push(`${name}: a gradient stop sits outside the shape.`); return }
     if (s.opacity != null && !(typeof s.opacity === "number" && s.opacity >= 0 && s.opacity <= 1)) { errors.push(`${name}: a gradient stop's opacity runs from 0 to 100%.`); return }
   }
   if (g.angle != null && !(typeof g.angle === "number" && Number.isFinite(g.angle))) errors.push(`${name}: the gradient's angle is not an angle.`)
-  for (const kk of ["cx", "cy"] as const) if (g[kk] != null && !(typeof g[kk] === "number" && (g[kk] as number) >= 0 && (g[kk] as number) <= 1)) errors.push(`${name}: the gradient's centre must sit inside the shape.`)
+  for (const kk of ["cx", "cy"] as const) if (g[kk] != null && !(typeof g[kk] === "number" && (g[kk] as number) >= 0 && (g[kk] as number) <= 1)) errors.push(`${name}: the gradient's center must sit inside the shape.`)
   if (g.r != null && !(typeof g.r === "number" && g.r > 0 && g.r <= 4)) errors.push(`${name}: the gradient's reach is out of range.`)
 }
 
@@ -1449,7 +1449,7 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
     const where = `Page ${pi + 1}`
     if (!p || !Array.isArray(p.layers)) { errors.push(`${where} has no layers.`); return }
     if (p.layers.length > DESIGN_LIMITS.layersPerPage) errors.push(`${where} has more than ${DESIGN_LIMITS.layersPerPage} layers.`)
-    if (!isDesignColor(p.background)) errors.push(`${where}'s background colour is not a brand colour or a #rrggbb colour.`)
+    if (!isDesignColor(p.background)) errors.push(`${where}'s background color is not a brand color or a #rrggbb color.`)
     const imprints = p.layers.filter((l) => l?.kind === "imprint") as ImprintLayer[]
     if (imprints.length !== 1) errors.push(imprints.length === 0 ? `${where} has no compliance imprint — it was removed, and a page cannot be saved without it.` : `${where} has more than one compliance imprint.`)
     // GROUPS (round Z): a page names its groups; a layer may belong to one of them.
@@ -1490,7 +1490,7 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
         case "text":
           if (typeof l.text !== "string" || l.text.length > DESIGN_LIMITS.textChars) errors.push(`${name}: text up to ${DESIGN_LIMITS.textChars} characters.`)
           if (!(l.fontSize >= 4 && l.fontSize <= 400)) errors.push(`${name}: font size out of range.`)
-          if (!isDesignColor(l.color)) errors.push(`${name}: colour is not a brand colour or #rrggbb.`)
+          if (!isDesignColor(l.color)) errors.push(`${name}: color is not a brand color or #rrggbb.`)
           textStyleErrors(l, name, errors)
           // RUNS (round Z): the styled words ARE the box's words — every reader of `text` (the fair-housing gate, the approval's
           // content gate, the preview) reads exactly what prints.
@@ -1501,7 +1501,7 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
               if (l.runs.map((r) => r.text).join("") !== l.text) errors.push(`${name}: the styled words do not match the box's words — undo the last change and try again.`)
               for (const r of l.runs) {
                 if (r.size != null && !(typeof r.size === "number" && r.size >= 4 && r.size <= 400)) { errors.push(`${name}: a styled word's size is out of range.`); break }
-                if (r.color != null && !isDesignColor(r.color)) { errors.push(`${name}: a styled word's colour is not a brand colour or #rrggbb.`); break }
+                if (r.color != null && !isDesignColor(r.color)) { errors.push(`${name}: a styled word's color is not a brand color or #rrggbb.`); break }
                 if (r.tracking != null && !(typeof r.tracking === "number" && r.tracking >= -200 && r.tracking <= 1000)) { errors.push(`${name}: a styled word's letter spacing is out of range.`); break }
                 if ((r.bold != null && typeof r.bold !== "boolean") || (r.italic != null && typeof r.italic !== "boolean")) { errors.push(`${name}: a styled word's bold or italic is not on or off.`); break }
               }
@@ -1516,13 +1516,13 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
         case "field":
           if (!isDesignFieldKey(l.field)) errors.push(`${name}: binds to a field the studio does not know.`)
           if (!(l.fontSize >= 4 && l.fontSize <= 400)) errors.push(`${name}: font size out of range.`)
-          if (!isDesignColor(l.color)) errors.push(`${name}: colour is not a brand colour or #rrggbb.`)
+          if (!isDesignColor(l.color)) errors.push(`${name}: color is not a brand color or #rrggbb.`)
           textStyleErrors(l, name, errors)
           break
         case "shape":
           if (!(SHAPE_KINDS as readonly string[]).includes(l.shape)) errors.push(`${name}: unknown shape.`)
-          if (l.fill != null && !isDesignColor(l.fill)) errors.push(`${name}: fill is not a brand colour or #rrggbb.`)
-          if (l.stroke != null && !isDesignColor(l.stroke)) errors.push(`${name}: outline is not a brand colour or #rrggbb.`)
+          if (l.fill != null && !isDesignColor(l.fill)) errors.push(`${name}: fill is not a brand color or #rrggbb.`)
+          if (l.stroke != null && !isDesignColor(l.stroke)) errors.push(`${name}: outline is not a brand color or #rrggbb.`)
           if (l.shape === "icon" && !(DESIGN_ICONS as readonly string[]).includes(String(l.icon))) errors.push(`${name}: unknown icon.`)
           if (l.gradient != null) gradientErrors(l.gradient, name, errors)
           if (l.sides != null && !(Number.isInteger(l.sides) && l.sides >= 3 && l.sides <= 12)) errors.push(`${name}: a polygon has 3 to 12 sides.`)
@@ -1670,13 +1670,13 @@ function luminance(hex: string): number {
   const [r, g, b] = rgbOf(hex).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
-/** WCAG 2 contrast ratio of two #rrggbb colours (1 to 21). */
+/** WCAG 2 contrast ratio of two #rrggbb colors (1 to 21). */
 function contrastRatio(a: string, b: string): number {
   const la = luminance(a), lb = luminance(b)
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
 }
 const blend = (top: string, under: string, a: number) => `#${rgbOf(top).map((c, i) => Math.round((c * a + rgbOf(under)[i] * (1 - a)) * 255).toString(16).padStart(2, "0")).join("")}`
-/** PURE — a gradient's colour and opacity at a page point (linear: projected on the axis; radial: the distance over the reach;
+/** PURE — a gradient's color and opacity at a page point (linear: projected on the axis; radial: the distance over the reach;
  *  padded flat past the ends, as both renderers extend it). */
 function gradientAt(g: ReturnType<typeof gradientGeometry>, px: number, py: number): { color: string; opacity: number } {
   let t: number
@@ -1706,8 +1706,8 @@ function shapeCovers(s: ShapeLayer, px: number, py: number): boolean {
   if (s.shape === "band") { const top = bandTopAt(s.w, s.h, px - s.x), ly = py - s.y; return s.flip ? ly <= s.h - top : ly >= top }
   return s.shape === "rect" || (s.shape === "rule" && s.h >= 4)
 }
-/** The colour printed under a point of layer `li` on a page: the topmost earlier filled shape (translucent ones blended), else the
- *  page. null = a photo is under it (its colours are not known here). */
+/** The color printed under a point of layer `li` on a page: the topmost earlier filled shape (translucent ones blended), else the
+ *  page. null = a photo is under it (its colors are not known here). */
 function colourUnder(page: DesignPage, li: number, px: number, py: number, brand: DesignBrand): string | null {
   const bg = resolveColor(page.background, brand) ?? "#ffffff"
   const at = (i: number): string | null => {
@@ -1715,8 +1715,8 @@ function colourUnder(page: DesignPage, li: number, px: number, py: number, brand
       const o = page.layers[j]
       if (!o || o.hidden || !finite(o)) continue
       if (o.kind === "image" && o.role === "photo" && px >= o.x && px <= o.x + o.w && py >= o.y && py <= o.y + o.h) return null
-      // ZT2: a GRADIENT (a photo scrim) is read at the point — its colour and opacity there, on the same axis and stops the
-      // renderers draw — so words on the solid end of a scrim are judged against that colour, and words where it is still clear
+      // ZT2: a GRADIENT (a photo scrim) is read at the point — its color and opacity there, on the same axis and stops the
+      // renderers draw — so words on the solid end of a scrim are judged against that color, and words where it is still clear
       // enough to show the photo read as "on a photo".
       const grad = o.kind === "shape" && o.gradient && Array.isArray(o.gradient.stops) && o.gradient.stops.length >= 2 ? gradientAt(gradientGeometry(o.gradient, o, brand), px, py) : null
       if (o.kind !== "shape" || o.shape === "icon" || (!o.fill && !grad) || !shapeCovers(o, px, py)) continue
@@ -1740,7 +1740,7 @@ function foldWords(side: DesignSide | null, f: number): string {
   return `a fold (${(f / 72).toFixed(4).replace(/0+$/, "").replace(/\.$/, "")} in from the left edge${a && b ? `, between ${a} and ${b}` : ""})`
 }
 
-/** PURE — every print finding for a design (see the header above). The brand may be null (the colour, field and License # checks
+/** PURE — every print finding for a design (see the header above). The brand may be null (the color, field and License # checks
  *  then report themselves as not run). */
 function printQaFindings(doc: DesignDocument, brand: DesignBrand | null, opts: QaOpts = {}): PrintQaFinding[] {
   const out: PrintQaFinding[] = []
@@ -1871,12 +1871,12 @@ function printQaFindings(doc: DesignDocument, brand: DesignBrand | null, opts: Q
             const pts: Array<[number, number]> = [[x0 + 2, top + l.fontSize * 0.5], [x0 + inkW / 2, (top + bottom) / 2], [Math.min(x0 + inkW, l.x + l.w) - 2, bottom - l.fontSize * 0.4]]
             const under = pts.map(([x, y]) => colourUnder(p, li, x, y, brand))
             const known = under.filter((c): c is string => !!c)
-            if (known.length < under.length) add("warning", "layout", "photo_text", pi, l, `${name}: the words sit on a photo — how well they read depends on the picture. Put a panel or a band of colour behind them.`)
+            if (known.length < under.length) add("warning", "layout", "photo_text", pi, l, `${name}: the words sit on a photo — how well they read depends on the picture. Put a panel or a band of color behind them.`)
             if (known.length) {
               const worst = Math.min(...known.map((c) => contrastRatio(color, c)))
               const ptEq = size.print ? l.fontSize : (l.fontSize * 480) / W
               const need2 = ptEq >= 18 || (l.bold && ptEq >= 14) ? 3 : 4.5
-              if (worst < need2 - 0.005) add("warning", "layout", "contrast", pi, l, `${name}: the words are ${worst.toFixed(1)}:1 against what is behind them — ${need2}:1 reads for everyone. Pick a darker or lighter colour, or a panel behind them.`)
+              if (worst < need2 - 0.005) add("warning", "layout", "contrast", pi, l, `${name}: the words are ${worst.toFixed(1)}:1 against what is behind them — ${need2}:1 reads for everyone. Pick a darker or lighter color, or a panel behind them.`)
             }
           }
         }
@@ -1929,9 +1929,9 @@ function printQa(doc: DesignDocument, brand: DesignBrand | null, opts: Omit<QaOp
   const pages = Array.isArray(doc?.pages) ? doc.pages : []
   const all = pages.flatMap((p) => (Array.isArray(p?.layers) ? p.layers : []))
   const notChecked = [
-    ...(brand ? [] : ["colour contrast, empty brand fields and the License # (no brand kit was read)"]),
+    ...(brand ? [] : ["color contrast, empty brand fields and the License # (no brand kit was read)"]),
     ...(all.some((l) => l?.kind === "image" && l.role === "photo" && !(opts.imageSizes?.[l.id] || (l.naturalWidth && l.naturalHeight))) ? ["the print resolution of photos whose pixel size is not known yet (the export reads every file and refuses under 150 ppi)"] : []),
-    ...(isDesignSizeKey(doc?.size) && DESIGN_SIZES[doc.size].print ? ["ink, paper, colour on press and the physical fold — a proof print is the only check of those"] : []),
+    ...(isDesignSizeKey(doc?.size) && DESIGN_SIZES[doc.size].print ? ["ink, paper, color on press and the physical fold — a proof print is the only check of those"] : []),
     "what is inside a photo (a face or a subject is judged from the focal point and the portrait mask only)",
   ]
   return {
@@ -2014,7 +2014,7 @@ function printSpreadSvg(doc: DesignDocument, pageIndex: number, ctx: SvgContext,
 }
 
 /** PURE — the editor's PRINT CHECK panel as escaped markup (the editor mounts it with one line). Each finding is a button carrying
- *  its page and layer, so a click selects the layer it names. Colours are the app's theme tokens (light and dark). */
+ *  its page and layer, so a click selects the layer it names. Colors are the app's theme tokens (light and dark). */
 /** PURE — how many print blockers this design carries: the number on the print-check pill below ("N to fix before export") and
  *  the editor's export verdict read this ONE count. Measured by lane ZP on the running app (wave 159 round Z): the trifold editor
  *  said "Ready to export · Every check the export runs passes" directly above "Print check · 6 to fix before export" — the verdict
@@ -2092,14 +2092,14 @@ export function removeLayer(doc: DesignDocument, pageIndex: number, id: string |
   return withPage(doc, pageIndex, (p) => normalizeGroups({ ...p, layers: p.layers.filter((l) => !set.has(l.id) || l.kind === "imprint") }))
 }
 /** A guide the editor draws while snapping: the line (`axis` x = vertical at x=`at`), how far it runs (`from`..`to` on the other
- *  axis — page-long for the page, its margins and centre; layer-to-layer otherwise) and what it snapped to. */
+ *  axis — page-long for the page, its margins and center; layer-to-layer otherwise) and what it snapped to. */
 export interface SnapGuide { axis: "x" | "y"; at: number; from?: number; to?: number; kind?: "page" | "margin" | "center" | "layer" }
 /** An EQUAL-SPACING hint: a gap of `size` from `from` to `to` along `axis`, drawn at `at` on the other axis. */
 export interface SpacingHint { axis: "x" | "y"; from: number; to: number; at: number; size: number }
-/** Snap a moving box to the page edges and centre, the safe area, and the other layers' edges/centres (within `tol`). Round Z
- *  (lane ZS): each guide also says how far to draw it and what it met, and the box snaps to EQUAL SPACING — centred between its
+/** Snap a moving box to the page edges and center, the safe area, and the other layers' edges/centers (within `tol`). Round Z
+ *  (lane ZS): each guide also says how far to draw it and what it met, and the box snaps to EQUAL SPACING — centered between its
  *  neighbours on a row or column, or repeating a gap already on the page — reported as `gaps` the editor labels. The snap to edges
- *  and centres is exactly what it was (same targets, same order, same tie rule). */
+ *  and centers is exactly what it was (same targets, same order, same tie rule). */
 export function snapBox(box: { x: number; y: number; w: number; h: number }, others: Array<{ x: number; y: number; w: number; h: number }>, size: DesignSize, tol = 6): { x: number; y: number; guides: SnapGuide[]; gaps: SpacingHint[] } {
   type T = { v: number; kind: NonNullable<SnapGuide["kind"]>; span?: [number, number] }
   const xs: T[] = [{ v: 0, kind: "page" }, { v: size.safe, kind: "margin" }, { v: size.width / 2, kind: "center" }, { v: size.width - size.safe, kind: "margin" }, { v: size.width, kind: "page" }, ...others.flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w].map((v): T => ({ v, kind: "layer", span: [o.y, o.y + o.h] })))]
@@ -2145,7 +2145,7 @@ export function snapBox(box: { x: number; y: number; w: number; h: number }, oth
   if (by && !useSy) guides.push({ axis: "y", at: by.at, kind: by.t.kind, from: by.t.span ? Math.min(by.t.span[0], x) : 0, to: by.t.span ? Math.max(by.t.span[1], x + box.w) : size.width })
   return { x, y, guides, gaps: [...(useSx ? sx!.gaps : []), ...(useSy ? sy!.gaps : [])] }
 }
-/** Align a layer to the page (left/centre/right/top/middle/bottom), inside the safe area for the edges. Round Z (lane ZS): it
+/** Align a layer to the page (left/center/right/top/middle/bottom), inside the safe area for the edges. Round Z (lane ZS): it
  *  aligns the box the layer actually COVERS, so a turned layer's corners land on the safe line rather than its unturned frame (an
  *  upright layer moves exactly as before — its covering box is its own box, and the offset added is 0). It is the ONE page-align
  *  rule: `alignLayers` below calls it for a lone group, the editor for a lone layer. */
@@ -2160,8 +2160,8 @@ export function alignToPage<L extends Box & { rotation?: number }>(l: L, size: D
     case "bottom": return { ...l, y: size.height - size.safe - b.h + (l.y - b.y) }
   }
 }
-/** "Apply my brand kit": every literal colour becomes its brand token by role (fills → primary, accents → accent, text → ink
- *  on light and white on dark), so the tenant's colours govern the whole piece again. */
+/** "Apply my brand kit": every literal color becomes its brand token by role (fills → primary, accents → accent, text → ink
+ *  on light and white on dark), so the tenant's colors govern the whole piece again. */
 export function applyBrandKit(doc: DesignDocument): DesignDocument {
   const tok = (c: DesignColor | null | undefined, fallback: DesignColor): DesignColor | null => (c == null ? null : (BRAND_COLOR_TOKENS as readonly string[]).includes(c) ? c : fallback)
   return {
@@ -2285,7 +2285,7 @@ export function nudgeLayers(doc: DesignDocument, pi: number, ids: string[], key:
   return moveLayers(doc, pi, ids, key === "ArrowLeft" ? -d : key === "ArrowRight" ? d : 0, key === "ArrowUp" ? -d : key === "ArrowDown" ? d : 0)
 }
 /**
- * PURE — RESIZE A SELECTION OR A GROUP AS ONE: every member is mapped from the selection's old box to its new one (its centre and
+ * PURE — RESIZE A SELECTION OR A GROUP AS ONE: every member is mapped from the selection's old box to its new one (its center and
  * its size scale with the box). `scaleText` scales type and outlines with it (a group, and a single box resized from a corner with
  * Shift); otherwise a text box reflows. A member turned a quarter turn scales with the axes swapped; one at another angle scales
  * uniformly (the box it covers grows exactly as the selection does).
@@ -2313,7 +2313,7 @@ export function transformLayers(doc: DesignDocument, pi: number, ids: string[], 
     }),
   }))
 }
-/** PURE — ROTATE layers by `delta` degrees about `pivot` (a group turns about its own centre). A QR code and the imprint travel with
+/** PURE — ROTATE layers by `delta` degrees about `pivot` (a group turns about its own center). A QR code and the imprint travel with
  *  the turn but stay upright. */
 export function rotateLayers(doc: DesignDocument, pi: number, ids: string[], delta: number, pivot: { x: number; y: number }): DesignDocument {
   if (!delta) return doc
@@ -2346,7 +2346,7 @@ export function setRotation(doc: DesignDocument, pi: number, id: string, deg: nu
   })
 }
 export type AlignHow = "left" | "center" | "right" | "top" | "middle" | "bottom"
-/** PURE — ALIGN: two or more layers align to the selection's own edges or centre (each by the box it actually covers); a single
+/** PURE — ALIGN: two or more layers align to the selection's own edges or center (each by the box it actually covers); a single
  *  layer aligns to the page's safe area. A group aligns as one block. */
 export function alignLayers(doc: DesignDocument, pi: number, ids: string[], how: AlignHow): DesignDocument {
   const p = pageAt(doc, pi)
@@ -2546,7 +2546,7 @@ export function mergeDesignDocuments(base: DesignDocument, mine: DesignDocument,
   const doc: DesignDocument = { ...theirs, title: top("title", "The design's title"), size: top("size", "The page size"), bindings: top("bindings", "The listing or issue it is bound to"), template: theirs.template, artifactType: theirs.artifactType, pages }
   return { doc, conflicts: out, clean: out.length === 0 }
 }
-const LAYER_PROP_LABEL: Record<string, string> = { text: "its words and styles", x: "its position", y: "its position", w: "its size", h: "its size", rotation: "its rotation", fontSize: "its type size", color: "its colour", fill: "its fill", stroke: "its outline", gradient: "its gradient", opacity: "its opacity", blend: "its blend", hidden: "shown or hidden", locked: "locked or unlocked", name: "its name", groupId: "its group", align: "its alignment", field: "the data it shows", mask: "its frame", assetRef: "its photo", zoom: "its crop", focusX: "its focal point", focusY: "its focal point", fit: "fit or fill", disclaimers: "its disclaimers" }
+const LAYER_PROP_LABEL: Record<string, string> = { text: "its words and styles", x: "its position", y: "its position", w: "its size", h: "its size", rotation: "its rotation", fontSize: "its type size", color: "its color", fill: "its fill", stroke: "its outline", gradient: "its gradient", opacity: "its opacity", blend: "its blend", hidden: "shown or hidden", locked: "locked or unlocked", name: "its name", groupId: "its group", align: "its alignment", field: "the data it shows", mask: "its frame", assetRef: "its photo", zoom: "its crop", focusX: "its focal point", focusY: "its focal point", fit: "fit or fill", disclaimers: "its disclaimers" }
 function mergeLayer(b: DesignLayer, m: DesignLayer, t: DesignLayer, where: string, keyBase: string, out: MergeConflict[], choose: Choose): DesignLayer {
   if (b.kind !== m.kind || b.kind !== t.kind) return pick3(b, m, t, () => ({ key: `${keyBase}:kind`, label: `${where}: what kind of layer it is`, mine: m.kind, theirs: t.kind }), out, choose)
   const unit = (l: DesignLayer) => { const r: Record<string, unknown> = { ...l }; if (l.kind === "text") { r.text = { text: l.text, runs: l.runs ?? null }; delete r.runs } if (l.kind === "image") { r.assetRef = { assetRef: l.assetRef, src: l.src, rights: l.rights ?? null, naturalWidth: l.naturalWidth ?? null, naturalHeight: l.naturalHeight ?? null }; delete r.src; delete r.rights; delete r.naturalWidth; delete r.naturalHeight } if (l.kind === "qr") { r.destinationUrl = { destinationUrl: l.destinationUrl, scanUrl: l.scanUrl, qrCodeId: l.qrCodeId, slug: l.slug }; delete r.scanUrl; delete r.qrCodeId; delete r.slug } return r }
@@ -2566,7 +2566,7 @@ function mergeLayer(b: DesignLayer, m: DesignLayer, t: DesignLayer, where: strin
 }
 /**
  * PURE — COMPARE two versions in plain words (the version compare and the conflict dialog): pages added, removed or renamed, layers
- * added, removed, moved, resized, rotated, re-worded, re-coloured, re-styled, hidden or shown, and the order changed. At most `max`
+ * added, removed, moved, resized, rotated, re-worded, re-colored, re-styled, hidden or shown, and the order changed. At most `max`
  * lines, then a count of the rest.
  */
 export function diffDesignDocuments(a: DesignDocument, b: DesignDocument, max = 40): string[] {
@@ -2584,7 +2584,7 @@ export function diffDesignDocuments(a: DesignDocument, b: DesignDocument, max = 
     const pa = hit.p
     const where = `Page ${i + 1}`
     if (pa.name !== pb.name) lines.push(`${where} was renamed “${pb.name}”.`)
-    if (!same(pa.background, pb.background)) lines.push(`${where}: the background colour changed.`)
+    if (!same(pa.background, pb.background)) lines.push(`${where}: the background color changed.`)
     const LA = new Map(pa.layers.map((l) => [l.id, l])), LB = new Map(pb.layers.map((l) => [l.id, l]))
     for (const l of pb.layers) if (!LA.has(l.id)) lines.push(`${where}: “${l.name}” was added.`)
     for (const l of pa.layers) if (!LB.has(l.id)) lines.push(`${where}: “${l.name}” was removed.`)
@@ -2597,7 +2597,7 @@ export function diffDesignDocuments(a: DesignDocument, b: DesignDocument, max = 
       if (normAngle(la.rotation ?? 0) !== normAngle(lb.rotation ?? 0)) what.push("rotated")
       if (la.kind === "text" && lb.kind === "text") { if (la.text !== lb.text) what.push("re-worded"); else if (!same(la.runs ?? null, lb.runs ?? null) || la.bold !== lb.bold || la.italic !== lb.italic || la.fontSize !== lb.fontSize || la.tracking !== lb.tracking) what.push("re-styled") }
       const colours = (l: DesignLayer) => canon([(l as { color?: unknown }).color, (l as { fill?: unknown }).fill, (l as { stroke?: unknown }).stroke, (l as { gradient?: unknown }).gradient])
-      if (colours(la) !== colours(lb)) what.push("re-coloured")
+      if (colours(la) !== colours(lb)) what.push("re-colored")
       if (!!la.hidden !== !!lb.hidden) what.push(lb.hidden ? "hidden" : "shown")
       if (!!la.locked !== !!lb.locked && la.kind !== "imprint") what.push(lb.locked ? "locked" : "unlocked")
       if ((la.opacity ?? 1) !== (lb.opacity ?? 1) || (la.blend ?? "normal") !== (lb.blend ?? "normal")) what.push("faded or blended differently")
@@ -2751,7 +2751,7 @@ function writeIns(labels: readonly string[], x: number, y: number, w: number, st
   ])
 }
 /** A 16:9 worksheet slide (the buyer consultation worksheet's grammar): heading, one line, three numbered cards, a chapter panel.
- *  Round Z (lane ZT2, round 2): the cards stopped two-thirds of the way down the slide; the block is now centred in the room under
+ *  Round Z (lane ZT2, round 2): the cards stopped two-thirds of the way down the slide; the block is now centered in the room under
  *  the heading, the numerals are the serif, and the chapter panel counts the chapters (03 of 16) — where the reader is in the story. */
 function slidePage(t: DesignTemplate, s: TemplateSection, n: number, total: number): DesignPage {
   const TOP = 236, BOT = 616, CW = 300, GAP = 30
@@ -2950,7 +2950,7 @@ function agentCard(x: number, y: number, w: number, h: number, fs: number, label
 // (the blocks below); the logo sits on paper or a white plate in each piece, and the curved band remains a shape kind any design can
 // add (SHAPE_KINDS "band"). No caller remains.
 /** A photo SCRIM: the brand primary rising from clear to solid along `angle` (90° = top to bottom, 180° = right to left). It is
- *  solid (≥ 0.93) from `solidAt` of its run, and words sit only there — so they are judged against the brand colour, never "on a
+ *  solid (≥ 0.93) from `solidAt` of its run, and words sit only there — so they are judged against the brand color, never "on a
  *  photo", and read on any picture. */
 const scrim = (x: number, y: number, w: number, h: number, angle = 90, solidAt = 0.66): ShapeLayer => shp("Photo scrim", "rect", x, y, w, h, null, {
   gradient: { type: "linear", angle, stops: [{ at: 0, color: "brand:primary", opacity: 0 }, { at: solidAt * 0.55, color: "brand:primary", opacity: 0.5 }, { at: solidAt, color: "brand:primary", opacity: 0.93 }, { at: 1, color: "brand:primary", opacity: 1 }] },
@@ -2994,7 +2994,7 @@ function prepTrifoldPages(t: DesignTemplate): DesignPage[] {
     // prints at 245 ppi on the 7.5 in panel instead of 213
     photo("Cover photo", cx, 0, cw, 470, { focusY: 0.42 }),
     shp("Cover field", "rect", cx, 460, cw, 152, "brand:primary"),
-    // the scrim runs 10 pt past the photograph's edge, so that edge sits under the solid colour (no hairline seam on screen)
+    // the scrim runs 10 pt past the photograph's edge, so that edge sits under the solid color (no hairline seam on screen)
     scrim(cx, 120, cw, 360, 90, 0.5),
     ...cc.layers,
     ...agentCard(ix, 500, iw, 84, 12, C.presentedBy),
@@ -3720,16 +3720,32 @@ function newsletterPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
       return { half: false, grow: 1, minH: (w) => HEAD + Math.max(tH(NEWSLETTER_COPY.cta, 15, tw(w), 1.3), QS + 18) + P,
         build: (x, y, w, h) => {
           // ROUND 2 (ZT2): given the back page's room, the offer is set in the serif at the size the room carries and the code grows,
-          // each centred on the panel — never a line of bold words at the top of an empty field
-          const big = h - HEAD - P > 200, qs = big ? 128 : QS, ww = w - 2 * P - qs - (big ? 40 : 24), room = h - HEAD - P
+          // each centered on the panel — never a line of bold words at the top of an empty field
+          const big = h - HEAD - P > 200, qs = big ? 128 : QS, ww = w - 2 * P - qs - (big ? 40 : 24)
+          // ROUND QZ (lane QU): with a back page's room, the offer is followed by what the review IS — three steps in a row along
+          // the panel's foot (NEWSLETTER_COPY.ctaSteps) — so the panel carries the offer, the code and its meaning, never one
+          // sentence in a field two-thirds of a page tall. The steps print only when the offer and the code still fit above them.
+          const steps = NEWSLETTER_COPY.ctaSteps ?? [], SFS = 9.5, STF = 11, SG = 16
+          const sw = (w - 2 * P - (steps.length - 1) * SG) / Math.max(1, steps.length)
+          const stepTitleH = (c: { title: string }) => tH(c.title, STF, sw, 1.25)
+          const stepH = steps.length ? Math.max(...steps.map((c) => stepTitleH(c) + 4 + tH(c.text, SFS, sw, 1.35))) : 0
+          const withSteps = big && steps.length > 0 && h - HEAD - P - stepH - 28 >= qs + 18 + 24
+          const room = h - HEAD - P - (withSteps ? stepH + 28 : 0)
           let fs = big ? 26 : 15
           const need = (f: number) => layoutText(NEWSLETTER_COPY.cta, f, ww, big ? "display" : null).length * f * (big ? 1.2 : 1.3)
           while (fs > 15 && need(fs) > room * 0.72) fs -= 1
           const ty = y + HEAD + Math.max(0, (room - need(fs)) / 2), qy = y + HEAD + Math.max(0, (room - qs - 18) / 2)
+          const sy = y + h - P - stepH
           return [shp(`Panel: ${nlLabel(d)}`, "rect", x, y, w, h, "brand:primary", { radius: 10 }), head(d, x, y, w, "white"),
             ...(big ? [shp("Call to action rule", "rect", x + P, ty - 18, 40, 3, "brand:secondary")] : []),
             txt("Call to action text", NEWSLETTER_COPY.cta, x + P, ty, ww, Math.ceil(need(fs)) + 2, fs, big ? { ...SERIF, color: "white", lineHeight: 1.2 } : { bold: true, color: "white", lineHeight: 1.3 }),
-            qr(x + w - P - qs, qy, qs), txt("QR caption", NEWSLETTER_COPY.ctaQr, x + w - P - qs - 20, qy + qs + 4, qs + 40, 14, 8.5, { align: "center", color: "white" })]
+            qr(x + w - P - qs, qy, qs), txt("QR caption", NEWSLETTER_COPY.ctaQr, x + w - P - qs - 20, qy + qs + 4, qs + 40, 14, 8.5, { align: "center", color: "white" }),
+            ...(withSteps ? [shp("Review steps rule", "rect", x + P, sy - 16, w - 2 * P, 1, "white", { opacity: 0.45 }),
+              ...steps.flatMap((c, i) => {
+                const sx = x + P + i * (sw + SG), th = stepTitleH(c)
+                return [txt(`Review step ${i + 1}`, c.title, sx, sy, sw, th, STF, { bold: true, color: "white", lineHeight: 1.25 }),
+                  txt(`Review step ${i + 1} text`, c.text, sx, sy + th + 4, sw, tH(c.text, SFS, sw, 1.35), SFS, { color: "white", lineHeight: 1.35 })]
+              })] : [])]
         } }
     },
   }
@@ -3904,7 +3920,7 @@ const DISCOVERY_PAGES: ReadonlyArray<{ name: string; label: string; title: strin
 function discoveryPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
   const C = SELLER_DISCOVERY_COPY, M = 48, W = z.width - 2 * M, FOOT = z.height - z.safe - 6.5 * 1.3 * 4 - 40, N = DISCOVERY_PAGES.length
   const im = () => pImprint(t.artifactType, z)
-  // the progress strip: one segment per chapter, the current one in the brand colour, the ones before it in its tint
+  // the progress strip: one segment per chapter, the current one in the brand color, the ones before it in its tint
   const strip = (cur: number, y: number): L[] => {
     const seg = (W - (N - 1) * 6) / N
     return [...DISCOVERY_PAGES.map((_, i) => shp(`Progress ${i + 1}`, "rect", M + i * (seg + 6), y, seg, 4, i === cur ? "brand:primary" : i < cur ? "brand:secondary" : "muted", { radius: 2, opacity: i === cur ? 1 : i < cur ? 0.8 : 0.25 })),
@@ -4302,7 +4318,7 @@ export function designGalleryThumbnail(doc: DesignDocument, brand: DesignBrand, 
 
 /** The kinds the editor's "Add" menu offers (round Z adds the vector shapes, the frame, the line and the brand gradient scrim). */
 export type NewLayerKind = "text" | "field" | "photo" | "shape" | "band" | "ellipse" | "icon" | "qr" | "triangle" | "polygon" | "star" | "arch" | "line" | "frame" | "gradient" | "heading"
-/** A fresh empty layer of a kind, centred on the page (the editor's "Add" menu). */
+/** A fresh empty layer of a kind, centered on the page (the editor's "Add" menu). */
 export function newLayer(kind: NewLayerKind, size: DesignSize, existing: Set<string>): DesignLayer {
   let id = ""
   do { id = `${kind.slice(0, 2)}${Math.random().toString(36).slice(2, 8)}` } while (existing.has(id))

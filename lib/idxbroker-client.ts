@@ -30,7 +30,7 @@ export interface NormalizedIdxListing {
    *
    * Kept SEPARATE from externalId on purpose: externalId is a feed-local
    * identity used for dedupe, the MLS number is the industry identity a
-   * consumer and a compliance officer both recognise. Collapsing them loses
+   * consumer and a compliance officer both recognize. Collapsing them loses
    * the second.
    */
   mlsNumber: string | null
@@ -143,7 +143,7 @@ export class IDXBrokerClient {
    *     `created` (else `updated`), never by now(); HTTP 204 = no saved listings (a real answer).
    *   · `leadtraffic` (page views WITH the visitor's IP and referrer) is deliberately NOT read: a view is not explicit interest and
    *     an IP is never an identity here.
-   * ANY UNRECOGNISED SHAPE is `unavailable` WITH the reason (the caller holds a capped retry) — never silently "no activity".
+   * ANY UNRECOGNIZED SHAPE is `unavailable` WITH the reason (the caller holds a capped retry) — never silently "no activity".
    * The documentation gives no example body for the saved-property list; field names beyond `propertyName` / `property` /
    * `created` / `updated` / `id` are therefore not read (UNVERIFIED LIVE until a tenant's account answers).
    */
@@ -169,9 +169,9 @@ export class IDXBrokerClient {
       }
       if (leadResponse.data == null || (Array.isArray(leadResponse.data) && leadResponse.data.length === 0)) return { status: "not_found" }
       const leads = rowsOf(leadResponse.data)
-      if (!leads) return { status: "unavailable", error: "IDX Broker lead lookup answered in an unrecognised shape — held for a retry, not read as \"no activity\"" }
+      if (!leads) return { status: "unavailable", error: "IDX Broker lead lookup answered in an unrecognized shape — held for a retry, not read as \"no activity\"" }
       const ids = [...new Set(leads.map((l) => l.id).filter((v) => v != null && String(v).trim() !== "").map(String))]
-      if (ids.length === 0) return { status: "unavailable", error: "IDX Broker lead lookup answered without a lead id — unrecognised shape, held for a retry" }
+      if (ids.length === 0) return { status: "unavailable", error: "IDX Broker lead lookup answered without a lead id — unrecognized shape, held for a retry" }
       if (ids.length > 1) return { status: "refused", reason: `${ids.length} IDX leads share this email — a shared address names no one individual; nothing is read` }
       const propertyResponse = await this.request<unknown>(`/leads/property/${encodeURIComponent(ids[0])}`)
       if (propertyResponse.status === 204) return { status: "ok", items: [] }
@@ -181,7 +181,7 @@ export class IDXBrokerClient {
       if (propertyResponse.data == null || (Array.isArray(propertyResponse.data) && propertyResponse.data.length === 0)) return { status: "ok", items: [] }
       const saved = rowsOf(propertyResponse.data)
       if (!saved || saved.some((p) => p.id == null && !isObj(p.property))) {
-        return { status: "unavailable", error: "IDX Broker saved properties answered in an unrecognised shape (a row with no id and no property) — held for a retry, not read as \"no activity\"" }
+        return { status: "unavailable", error: "IDX Broker saved properties answered in an unrecognized shape (a row with no id and no property) — held for a retry, not read as \"no activity\"" }
       }
       return {
         status: "ok",

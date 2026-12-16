@@ -125,7 +125,7 @@ export function PlatformPacketsClient({ packets, packetTypes }: { packets: Packe
                         />
                         <Button size="sm" disabled={pending || draft.note.trim().length < 20}
                           onClick={() => run(() => approvePlatformPacketAction({ packetId: p.id, licenseNote: draft.note, licenseExpiresAt: draft.expires || null }))}>
-                          Approve for the catalogue
+                          Approve for the catalog
                         </Button>
                       </div>
                     )}

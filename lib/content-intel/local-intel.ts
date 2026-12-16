@@ -125,8 +125,8 @@ const MIN_CONFIDENCE = 0.5
 const HORIZON_DAYS_EXPLICIT = 120
 const HORIZON_DAYS_INFERRED = 45
 const DAY_MS = 86_400_000
-/** Identified, honest UA — a feed's robots.txt rules for this token are honoured. */
-export const LOCAL_INTEL_USER_AGENT = "VipReOS-LocalIntel/1.0 (community calendar & local news facts; honours robots.txt)"
+/** Identified, honest UA — a feed's robots.txt rules for this token are honored. */
+export const LOCAL_INTEL_USER_AGENT = "VipReOS-LocalIntel/1.0 (community calendar & local news facts; honors robots.txt)"
 
 const BASE_CONFIDENCE: Readonly<Record<LocalSourceClass, number>> = { official: 0.85, configured_feed: 0.75, news: 0.65, web: 0.55 }
 const DATE_ADJUST: Readonly<Record<DateBasis, number>> = { ics: 0, text_explicit_year: -0.05, text_inferred_year: -0.15, published: 0, observed: -0.1 }

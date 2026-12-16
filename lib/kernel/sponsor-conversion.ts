@@ -8,7 +8,7 @@
 // client / legal / deal archives are preserved; only consented or authorized portable information moves; no dual unrestricted
 // access.
 //
-// THIS IS A SPONSOR / TENANT-BILLING LIFECYCLE, NOT cancel-then-delete-seats. Payer, tenant, membership, office, licence
+// THIS IS A SPONSOR / TENANT-BILLING LIFECYCLE, NOT cancel-then-delete-seats. Payer, tenant, membership, office, license
 // affiliation, data controller and commission payable are separate relationships, and this module only ever touches TWO of them:
 // the payer relationship (who pays for the seat) and — at the person's own activation — the membership (which tenant the seat sits
 // in). It never moves a client record, a deal, a document, a commission row or a token.
@@ -18,7 +18,7 @@
 //     is its writer from Stripe; app/actions/billing.ts cancelSubscription writes cancel_at). One payer = one tenant = one row; a
 //     second tenant's row is never read here except to prove a person is not already paying somewhere (one payment relationship).
 //   · THE SEAT MODEL: lib/kernel/tier-role-matrix.ts PRODUCER_SEAT_ROLES (agent, team_lead — who a sponsor pays a seat for) and the
-//     catalogue caps (subscription_tiers.max_agents via normalizeCatalogSeatLimit); prices are the catalogue's own cents, and an
+//     catalog caps (subscription_tiers.max_agents via normalizeCatalogSeatLimit); prices are the catalog's own cents, and an
 //     unset price is lib/billing/subscription-activation.ts planPriceNotConfigured — never a $0 plan (wave 139/140J).
 //   · THE NEW TENANT + ITS ONE BILLING RELATIONSHIP: lib/kernel/tenant-creation.ts createTenantCore, billing {mode:"paid"} with
 //     adoptExistingOwner — the hosted checkout is lib/billing/subscription-activation.ts createActivationCheckout, and the row stays
@@ -198,7 +198,7 @@ interface SponsorDependent {
   /** Team offers: the users.id of every active member seated under it (lead included). */
   seatUserIds: string[]
   licensed: boolean
-  /** The licence as the product RECORDS it (agents.license_*), or null where nothing is recorded. */
+  /** The license as the product RECORDS it (agents.license_*), or null where nothing is recorded. */
   licence: { number: string | null; state: string | null; expiry: string | null } | null
 }
 
@@ -458,7 +458,7 @@ async function computeSponsorDependentGraph(svc: Svc, p: { payerBrokerageId: str
 
 interface TierRow { tier_name: string; display_name: string | null; max_agents: number | null; monthly_price_cents: number | null; annual_price_cents: number | null; setup_fee_cents: number | null; is_active: boolean | null }
 
-/** PURE: the existing tier that seats this many producers (catalogue caps; a team never lands on solo). */
+/** PURE: the existing tier that seats this many producers (catalog caps; a team never lands on solo). */
 function tierForDependent(kind: SponsorOfferKind, seats: number, catalog: TierRow[]): { tier: string; cap: number | null } | null {
   const start = kind === "team" ? 1 : 0
   for (const name of TIER_WALK.slice(start)) {
@@ -470,7 +470,7 @@ function tierForDependent(kind: SponsorOfferKind, seats: number, catalog: TierRo
   return null
 }
 
-/** PURE: the licence sentence comes FROM THE RECORD (agents.license_number / license_state / license_expiry). The product records no
+/** PURE: the license sentence comes FROM THE RECORD (agents.license_number / license_state / license_expiry). The product records no
  *  supervising-broker affiliation for a person outside a brokerage, so that half is said plainly as NOT checked here. */
 function licenceNoteFromRecord(lic: SponsorDependent["licence"], formerName: string | null, now: string | null): string {
   if (!lic) return "Your license affiliation is not recorded here — confirm it with your broker before you practice under your own account."
@@ -601,7 +601,7 @@ export async function issueSponsorConversionOffers(svc: Svc, input: IssueSponsor
   const graph = await computeSponsorDependentGraph(svc, { payerBrokerageId: payer.payerBrokerageId, payerTier: payer.payerTier, scope: input.scope ?? { kind: "tenant" }, actorUserId: input.actorUserId })
   if (!graph.ok) return { ok: false, code: "graph_unreadable", error: graph.error, ...empty }
   const { data: catalog, error: cErr } = await svc.from("subscription_tiers").select("tier_name, display_name, max_agents, monthly_price_cents, annual_price_cents, setup_fee_cents, is_active")
-  if (cErr) return { ok: false, code: "catalog_unreadable", error: `plan catalogue read refused: ${cErr.message}`, ...empty }
+  if (cErr) return { ok: false, code: "catalog_unreadable", error: `plan catalog read refused: ${cErr.message}`, ...empty }
   const gen = await currentCycleGeneration(svc, payer.payerBrokerageId, payer.subscriptionId, paidThrough)
   if (!gen.ok) return { ok: false, code: "graph_unreadable", error: gen.error, ...empty }
   const cycleKey = gen.cycleKey
@@ -612,7 +612,7 @@ export async function issueSponsorConversionOffers(svc: Svc, input: IssueSponsor
     actor: input.actorUserId ? { type: "user", userId: input.actorUserId } : { type: "manager", managerKey: "finance_manager" },
     subjectId: payer.subscriptionId, key: `sponsor_conversion:issue:${payer.payerBrokerageId}:${cycleKey}:${input.scope?.kind ?? "tenant"}:${input.scope && input.scope.kind !== "tenant" ? (input.scope.kind === "team" ? input.scope.teamId : input.scope.userId) : "*"}`,
     riskClass: "LOW_RISK_WRITE", reasonCode: "SUBSCRIPTION_LIFECYCLE",
-    detail: { trigger: input.trigger, cycle: cycleKey, paid_through_at: paidThrough, dependents: graph.dependents.length, excluded: graph.excluded.length, decided_by: "computeSponsorDependentGraph + catalogue tiers" },
+    detail: { trigger: input.trigger, cycle: cycleKey, paid_through_at: paidThrough, dependents: graph.dependents.length, excluded: graph.excluded.length, decided_by: "computeSponsorDependentGraph + catalog tiers" },
   }, async () => {
     const send = deps.sendEmail ?? (async (p: Record<string, unknown>) => (await import("@/lib/providers/dispatch")).dispatchEmail(p as never))
     const base = deps.siteUrl ? deps.siteUrl() : (await import("@/lib/platform/site-url")).siteUrl()

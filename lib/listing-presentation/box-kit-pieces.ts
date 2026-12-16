@@ -289,7 +289,7 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
         { eyebrow: "Resources", heading: "Your resources", subheading: next ? next.text : "Scan the code to open your guide online and tell us anything we have missed.", blocks: [{ kind: "cards", items: resources }, q] },
       ].filter((x): x is PrintPiecePage => !!x)
       out.push({ piece, ok: true, blanks, sources: ["The seller's own answers (seller intake), each with who gave it and when", ...(recSrc ? [`Property record: ${recSrc}`] : []), ...(closed.length ? ["The comparative market analysis's recorded sales"] : []), ...(target ? ["The closing-cost estimate (state, county and city rules)"] : [])],
-        input: { ...base, title: `Seller Prep Booklet — ${address ?? "your home"}`, size: "letter", layout: "pages", disclaimers: [priceNote, statedNote],
+        input: { ...base, title: `Seller Prep Booklet — ${address ?? "your home"}`, size: "letter", layout: "pages", flow: "sections", disclaimers: [priceNote, statedNote],
           cover: { title: "Seller Prep Booklet", subtitle: address ? `Getting ${address} ready to sell` : "Getting your home ready to sell", preparedFor: seller, address, band }, pages } })
     }
   }

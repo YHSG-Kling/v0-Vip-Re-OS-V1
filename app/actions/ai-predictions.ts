@@ -60,7 +60,7 @@ async function requirePredictionAgent(agentId: string) {
 // row would be lost, not just the attribution (§3, PGRST/FK trap).
 //
 // FAILS TO NULL, NOT TO A GUESS: an unreadable or unowned entity yields null,
-// which is exactly the desk-wide behaviour every row has today. Attribution
+// which is exactly the desk-wide behavior every row has today. Attribution
 // improves; nothing regresses.
 // ─────────────────────────────────────────────────────────────────────────────
 async function resolveInsightOwnerAgentId(
@@ -1550,7 +1550,7 @@ Provide ACTIONABLE coaching. Respond with JSON:
     // last_contacted_at and nothing else, and this lane is wiring the CONDITION,
     // not widening the write. (`contacts.lead_temperature` does exist — verified
     // live against information_schema, so PGRST204 is not the reason; mirroring
-    // the temperature onto contacts would be a behaviour change and belongs to
+    // the temperature onto contacts would be a behavior change and belongs to
     // whoever owns that column's writers, not here.)
     if (!leadTempError && (leadTempRows ?? []).length === 0) {
       const { data: contactStampRows, error: contactStampError } = await supabase
@@ -1871,7 +1871,7 @@ ${savedProps
 
 PROPERTIES VIEWED BUT NOT SAVED: NOT AVAILABLE. The only viewed-not-saved record
 in this system is keyed to the pre-conversion identity class, so a contact has no
-such record — not an empty one, none at all. Treat browsing behaviour as UNKNOWN
+such record — not an empty one, none at all. Treat browsing behavior as UNKNOWN
 and widen your confidence accordingly; do NOT read this as "they viewed nothing".
 
 FAMILY RATINGS (${familyRatings?.length || 0}):
@@ -1888,7 +1888,7 @@ ${(familyRatings || [])
 
 STATED PREFERENCES: NOT AVAILABLE. This deployment has no stated-preference
 record for a contact (the table the old prompt read is absent from the live
-schema), so there is nothing here to compare behaviour against. Say the
+schema), so there is nothing here to compare behavior against. Say the
 stated-vs-actual comparison is unavailable rather than reporting "none specified",
 which reads as a client who stated no requirements.
 
@@ -4085,7 +4085,7 @@ listings, and they are not competitors' listings. Nothing here names an agent,
 attributes a listing to a brokerage, counts total market inventory, or reports any
 sold price.
 
-Consequences you MUST honour:
+Consequences you MUST honor:
 - You CANNOT identify competitor agents. Return "competitorRankings": [].
 - You CANNOT compute market share. Return "marketShare": null wherever it appears.
 - You CANNOT call a listing overpriced or underpriced: that needs sold comparable

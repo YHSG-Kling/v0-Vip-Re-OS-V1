@@ -396,7 +396,7 @@ function normalizeHex(raw: string, label: string): FieldResult {
   if (!t) return { ok: true, value: null }
   const withHash = t.startsWith("#") ? t : `#${t}`
   if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(withHash)) {
-    return { ok: false, error: `${label} must be a hex colour like #1d4ed8 — "${t}" is not one.` }
+    return { ok: false, error: `${label} must be a hex color like #1d4ed8 — "${t}" is not one.` }
   }
   return { ok: true, value: withHash.toLowerCase() }
 }
@@ -511,7 +511,7 @@ function normalizeDate(raw: string, label: string): FieldResult {
 //     is refused BY NAME so the author can fix it.
 //
 // Deliberately NOT allowed, and the panel says so: `style` and `class` (inline
-// style is a real vector in older mail clients and a team's colours are set on
+// style is a real vector in older mail clients and a team's colors are set on
 // this same screen), `<table>` layout, comments and conditional comments,
 // `data:` URLs, and every `on*` handler.
 
@@ -625,7 +625,7 @@ function normalizeSignatureHtml(raw: string): FieldResult {
         if (name === "style" || name === "class") {
           return {
             ok: false,
-            error: `Inline ${name} is not allowed in a signature. Set your team's colours in Team Brand above; mail clients rewrite inline styling anyway.`,
+            error: `Inline ${name} is not allowed in a signature. Set your team's colors in Team Brand above; mail clients rewrite inline styling anyway.`,
           }
         }
         if (!allowedAttrs.includes(name)) {
@@ -927,8 +927,8 @@ export async function saveTeamBranding(input: TeamBrandingInput): Promise<SaveTe
   const checks: Array<[(typeof TEAM_BRAND_COLUMNS)[number], FieldResult]> = []
   checks.push(["logo_url", normalizeUrl(input.logoUrl ?? "", "Team logo URL")])
   checks.push(["website", normalizeUrl(input.website ?? "", "Team website")])
-  checks.push(["primary_color", normalizeHex(input.primaryColor ?? "", "Primary colour")])
-  checks.push(["accent_color", normalizeHex(input.accentColor ?? "", "Accent colour")])
+  checks.push(["primary_color", normalizeHex(input.primaryColor ?? "", "Primary color")])
+  checks.push(["accent_color", normalizeHex(input.accentColor ?? "", "Accent color")])
   checks.push(["tagline", normalizeText(input.tagline ?? "", "Tagline", 160)])
   checks.push(["phone", normalizeText(input.phone ?? "", "Team phone", 32)])
   checks.push(["bio_text", normalizeParagraph(input.bioText ?? "", "Team bio", 2000)])
@@ -943,7 +943,7 @@ export async function saveTeamBranding(input: TeamBrandingInput): Promise<SaveTe
   if (!wrote.ok) return { success: false, error: wrote.error }
 
   // Every surface that reads the cascade: the panel itself, the settings control
-  // centre (setup readiness counts hasTeamBrand), and the public team site.
+  // center (setup readiness counts hasTeamBrand), and the public team site.
   revalidatePath("/dashboard/settings/teams")
   revalidatePath("/dashboard/settings")
 

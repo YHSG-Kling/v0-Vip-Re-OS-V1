@@ -464,7 +464,7 @@ async function sectionA2() {
   const licensedText = licensed?.bytes ? (await pageTexts(licensed.bytes)).join("\n") : ""
   const viaProducer = await quiet(() => pr.produceArtifact({ brokerageId: B1, kind: "book_edition", title: "x", source: { table: "book_projects", id: BOOK1 }, privacyClass: "public_marketing", principalUserId: U_A1, principalAgentId: AG_A1, preparedBy: U_A1, purpose: "guide", audience: "a", rights: { sources: [] }, render: () => pdf.renderBookPdf({ ...base, chapters: [{ heading: "One", body: "Text.", images: [{ bytes: png, kind: "png", caption: "MLS photo", rights: { basis: "scraped", holder: "someone" } }] }] }) }, { client: m }))
   check("UNLICENSED PHOTO · an image with no recorded right is refused (the render fails with the reason); a bogus basis is refused through the producer (render_failed, no row)",
-    !!refused && /Unlicensed image refused/.test(refused) && !viaProducer.ok && viaProducer.state === "render_failed" && /unrecognised rights basis/.test(viaProducer.error) && docs(m).length === 0, { refused, viaProducer })
+    !!refused && /Unlicensed image refused/.test(refused) && !viaProducer.ok && viaProducer.state === "render_failed" && /unrecognized rights basis/.test(viaProducer.error) && docs(m).length === 0, { refused, viaProducer })
   check("POSITIVE CONTROL · an image with a recorded right (owned, holder named) prints, and its credit appears in the text", !!licensed?.bytes && /Photo © Dana Reyes/.test(licensedText), licensed?.error ?? licensedText.slice(0, 200))
 
   // Version 1 → approve → regenerate ONE chapter (the real reviseBookChapter) → others stay approved → v2 needs its own approval.

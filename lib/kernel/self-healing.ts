@@ -670,7 +670,7 @@ function owningRailExecutors(s: RemediationServices): Partial<Record<PlaybookKey
     reroute: async (svc, i, p) => {
       const { APP_CAPABILITY_REGISTRY } = await import("@/lib/agentic-os/app-capability-registry")
       const cap = String(p.capability ?? "")
-      if (!hasOwn(APP_CAPABILITY_REGISTRY, cap)) return { ok: false, outcome: `"${cap.slice(0, 60)}" is not a catalogued app capability (APP_CAPABILITY_REGISTRY)` }
+      if (!hasOwn(APP_CAPABILITY_REGISTRY, cap)) return { ok: false, outcome: `"${cap.slice(0, 60)}" is not a cataloged app capability (APP_CAPABILITY_REGISTRY)` }
       const { routeDarkCapability, darkCapabilityBrief } = await import("@/lib/agentic-os/capability-ownership")
       const capability = cap as keyof typeof APP_CAPABILITY_REGISTRY
       const provider = typeof (i.evidence as Record<string, unknown>).provider === "string" ? String((i.evidence as Record<string, unknown>).provider) : null
@@ -1214,7 +1214,7 @@ async function runDeclaredUnowned(svc: Svc, i: HealthIncident, sel: { playbook: 
   if (!policy.readable) return { kind: "escalate", reason: `self-healing policy unreadable (${policy.note ?? "no detail"}) — a human decides`, diagnosis: null, gate: null, proposalId: null, costUsd: 0 }
   const attemptCap = policy.maxAttemptsPerDay
 
-  // 2. THE BOUND — the same cap the model path honours; exhausted → proposal + human, never a loop.
+  // 2. THE BOUND — the same cap the model path honors; exhausted → proposal + human, never a loop.
   if (ctx.playbookAttempts24h >= attemptCap) {
     const reason = `declared remediation ${sel.playbook} exhausted (${ctx.playbookAttempts24h}/${attemptCap} in 24h, policy) — a healing proposal for platform staff + a human, not another loop`
     return { kind: "escalate", reason, diagnosis: null, gate: null, proposalId: await tools.proposeToHuman(reason, null), costUsd: 0 }

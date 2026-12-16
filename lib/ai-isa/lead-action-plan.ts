@@ -100,7 +100,7 @@ import { permittedLeadChannels, decideNextChannel } from "./next-best-touch"
 import type { GenerationalCohort } from "@/lib/kernel/education"
 import type { DecayedIntent } from "@/lib/lead-intelligence/behavioral-summary"
 import type { recordNonAction as recordNonActionType } from "@/lib/kernel/action-ledger"
-// Wave 106 (106B) — type-only (erased): the experience executors are manager keys + catalogue capabilities.
+// Wave 106 (106B) — type-only (erased): the experience executors are manager keys + catalog capabilities.
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import { isLifetimeRelationshipType } from "@/lib/contact-types"
 import type { AppCapability } from "@/lib/agentic-os/app-capability-registry"
@@ -1975,7 +1975,7 @@ export type ExperienceExecutor = Extract<ManagerKey, "ai_isa" | "shopping_agent"
 
 export interface ExperienceExecution {
   manager: ExperienceExecutor
-  /** The catalogue capability the ISA delegates through (lib/kernel/manager-delegation.ts
+  /** The catalog capability the ISA delegates through (lib/kernel/manager-delegation.ts
    *  requestDelegation — owned by `manager` per CAPABILITY_MANAGER). null = the executor acts on
    *  its own rail (named in `rail`) and the planner only hands it the request. */
   capability: AppCapability | null
@@ -2404,7 +2404,7 @@ export async function prepareProfessionalIntroduction(
 /**
  * ONE chosen experience → ONE ledger row (`journey.experience.<kind>`, detail.experience for
  * outcome attribution — lib/intelligence/roi-ledger.ts byExperience) + ONE audit event
- * (NEXT_BEST_EXPERIENCE_CHOSEN) + the hand-off to its executor: a catalogue capability owned
+ * (NEXT_BEST_EXPERIENCE_CHOSEN) + the hand-off to its executor: a catalog capability owned
  * by another manager is DELEGATED (lib/kernel/manager-delegation.ts, lazy — a refused delegation
  * is returned as `unexecuted` with its reason, never thrown, never pretended); an ai_isa kind is
  * returned as `caller` (the engage path / the sequence delivers it); `wait` executes nothing.
@@ -2439,7 +2439,7 @@ export async function recordAndExecuteExperience(
         : { mode: "unexecuted", manager: exec.manager, reason: t.reason }
     }
     if (exec.manager === "ai_isa") return { mode: "caller", manager: exec.manager, rail: exec.rail }
-    if (!exec.capability) return { mode: "unexecuted", manager: exec.manager, reason: `no catalogue capability — ${exec.manager} executes on its own rail (${exec.rail}); the request is on the ledger` }
+    if (!exec.capability) return { mode: "unexecuted", manager: exec.manager, reason: `no catalog capability — ${exec.manager} executes on its own rail (${exec.rail}); the request is on the ledger` }
     try {
       // A lifetime contact's experience is requested BY the Sphere Manager (chosen.via), not the ISA.
       const requester: ManagerKey = chosen.via ?? "ai_isa"

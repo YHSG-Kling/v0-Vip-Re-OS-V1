@@ -7,7 +7,7 @@
 //
 // THE FOUR REAL PATHS (traced from code, 2026-11-30 — every one already existed; this module is where they are CHOSEN):
 //
-//   did_integrated           D-ID speaks a voice from ITS OWN catalogue: `script.type="text"` with `provider.type=
+//   did_integrated           D-ID speaks a voice from ITS OWN catalog: `script.type="text"` with `provider.type=
 //                            "elevenlabs"` (a premade voice) or no provider at all (D-ID's default voice), and NO
 //                            x-api-key-external header. Calls: 1 (D-ID). Billed: D-ID, in D-ID credits — whether a premium
 //                            ElevenLabs voice is included or surcharged is a PLAN TERM nobody here has verified, so the row
@@ -29,10 +29,10 @@
 // invoices; a route is never picked on a price nobody confirmed.
 //
 // VOICE OWNERSHIP decides what is ELIGIBLE before cost decides what is CHEAPEST:
-//   · a stock voice (an ElevenLabs premade, or an id recorded nowhere here) rides D-ID's own catalogue — it never needs,
+//   · a stock voice (an ElevenLabs premade, or an id recorded nowhere here) rides D-ID's own catalog — it never needs,
 //     and is never sent, our ElevenLabs key. An unrecorded id therefore cannot borrow our account: if it is a clone we lost
 //     track of, D-ID cannot find it in ITS account and refuses — never a stranger's voice;
-//   · a clone must belong to THIS tenant (and, when the speaker is named, to THAT agent), carry its licence (a ready
+//   · a clone must belong to THIS tenant (and, when the speaker is named, to THAT agent), carry its license (a ready
 //     voice profile / twin asset, or the tenant's own ISA voice), a RECORDED, un-withdrawn consent (m1125,
 //     lib/did/voice-consent.ts — round 2), and needs our ElevenLabs key — a missing key is a
 //     refusal, never a silent fall-back to D-ID's stock voice;
@@ -171,7 +171,7 @@ const LEDGER_OFF_SITE_REFUSAL = "Twins on websites need a grant that names the s
 /**
  * PURE (wave 159, Y8 — DG-02). The ledger's answer for one live consent at one use: a grant row (m1406 `twin_grant`) is judged
  * by contract.ts twinGrantGap on every dimension; a row with no grant — recorded before the ledger, or the ledger's columns are
- * not applied yet — is honoured as it was (PRE_LEDGER_CONSENT_DECISION) except on a named website, which only a grant can reach.
+ * not applied yet — is honored as it was (PRE_LEDGER_CONSENT_DECISION) except on a named website, which only a grant can reach.
  * null = covered.
  */
 function twinGrantRefusal(f: VoiceConsentFacts, uses: readonly ClonedVoiceUse[], ctx: TwinUseContext): { code: SpeechRefusalCode; tenantMessage: string } | null {
@@ -190,7 +190,7 @@ function twinGrantRefusal(f: VoiceConsentFacts, uses: readonly ClonedVoiceUse[],
 }
 
 /**
- * PURE (wave 158, lane 158G). May THIS clone speak for THIS tenant, speaker and use — ownership, licence, the recorded consent,
+ * PURE (wave 158, lane 158G). May THIS clone speak for THIS tenant, speaker and use — ownership, license, the recorded consent,
  * then (new) its expiry, the use granted, and the provider attestation it was recorded under. The ONE eligibility rule behind
  * chooseSpeechRoute (D-ID) and gateClonedVoice (ElevenLabs direct, the phone, cached narration). null = eligible.
  * `self_preview` is the owner hearing their own voice: any live consent, but only the owner (or, for a tenant voice, the tenant).
@@ -278,7 +278,7 @@ const EL_VIA_DID: BilledOperation = { vendor: "elevenlabs", operation: "tts_char
 const refuse = (code: SpeechRefusalCode, tenantMessage: string): SpeechRouteDecision => ({ ok: false, code, tenantMessage })
 
 /**
- * PURE. Pick the speech route for one render. Eligibility first (ownership, licence, keys), then the fewest separately
+ * PURE. Pick the speech route for one render. Eligibility first (ownership, license, keys), then the fewest separately
  * billed operations. Never substitutes a voice: the voice that comes back is the voice that went in (or the speaker's
  * own clone, resolved upstream), or the decision is a refusal the tenant can act on.
  */
@@ -295,13 +295,13 @@ export function chooseSpeechRoute(input: SpeechRouteInput): SpeechRouteDecision 
       ok: true, route: "did_integrated", voiceId: v.kind === "stock" ? v.voiceId : null,
       sendExternalKey: false, callsElevenLabsDirectly: false, billedOperations: [DID], planTerms: "unverified",
       reason: v.kind === "stock"
-        ? `a ${v.catalog === "elevenlabs_premade" ? "premade" : "catalogue"} voice — D-ID speaks it from its own integrated catalogue, no ElevenLabs key sent or needed`
+        ? `a ${v.catalog === "elevenlabs_premade" ? "premade" : "catalog"} voice — D-ID speaks it from its own integrated catalog, no ElevenLabs key sent or needed`
         : "no voice named and the speaker has no clone — D-ID's default voice",
     }
   }
-  // A clone: ownership, then licence, then the RECORDED consent (wave 157 round 2, m1125) — and, wave 158, its expiry, the use
+  // A clone: ownership, then license, then the RECORDED consent (wave 157 round 2, m1125) — and, wave 158, its expiry, the use
   // granted and the provider attestation — all in decideCloneEligibility, the one rule every route shares. Checked before
-  // EVERY route a clone can take — the cached-audio route included, so a withdrawal is honoured by the very next render even
+  // EVERY route a clone can take — the cached-audio route included, so a withdrawal is honored by the very next render even
   // when the narration was already bought. A clone enrolled before consent was recorded is NOT grandfathered.
   const ineligible = decideCloneEligibility(v, { tenantId: input.tenantId, speakerUserId: input.speakerUserId, use: input.use ?? "video_narration", now: input.now, context: input.context })
   if (ineligible) return refuse(ineligible.code, ineligible.tenantMessage)
@@ -403,7 +403,7 @@ export async function resolveVoiceOwnership(
     ...isaBrokerages.map((r) => r.id), ...identities.map((r) => r.brokerage_id), ...isaSettings.map((r) => r.brokerage_id),
   ].filter((x): x is string => typeof x === "string" && x.length > 0)
   const ownerUserIds = [...new Set(agentRows.map((r) => r.user_id).filter((x): x is string => typeof x === "string"))]
-  // THE LICENCE: the agent enrolled the clone themselves and it finished (a READY profile or twin asset), or it is the
+  // THE LICENSE: the agent enrolled the clone themselves and it finished (a READY profile or twin asset), or it is the
   // tenant's own ISA voice. A bare promoted copy (agents.voice_id) whose profile was cleared is a REVOKED voice.
   const evidence =
     profiles.some((p) => p.training_status === "ready") ? "agent_voice_profiles.training_status=ready"
@@ -435,7 +435,7 @@ function isPublicPresenter(actorId: string): boolean {
 /**
  * Whose face is this D-ID avatar id? Every tenant's avatars live in the ONE platform D-ID account, so an id a caller hands
  * in could be another tenant's agent. A recorded avatar must be THIS tenant's, READY (a revoked / failed twin is not a
- * licence), and — when the speaker is named — that speaker's own (or the tenant's AI identity). An id recorded nowhere
+ * license), and — when the speaker is named — that speaker's own (or the tenant's AI identity). An id recorded nowhere
  * (a D-ID gallery presenter) is allowed and said so. A refused read refuses.
  */
 export async function resolveLikenessOwnership(
@@ -694,7 +694,7 @@ export type ClonedVoiceGateDecision =
  * narration (lib/video/reel-voiceover.ts). D-ID renders reach the same rule through chooseSpeechRoute.
  *
  * `direct: true` — the caller will speak the id through OUR ElevenLabs key. Then an id recorded nowhere here is REFUSED: every
- * tenant's clones live in that one account, so an unrecorded id could be anyone's clone (D-ID's integrated catalogue, by
+ * tenant's clones live in that one account, so an unrecorded id could be anyone's clone (D-ID's integrated catalog, by
  * contrast, cannot find our clones without our key, which is why chooseSpeechRoute may let an unrecorded id through).
  * A refusal names the permitted neutral voice; the caller either speaks THAT, labelled as such, or holds — never the clone.
  */
@@ -737,7 +737,7 @@ export interface TwinPresentation {
 export const STOCK_VOICE_DISCLOSURE = "You're speaking with an AI assistant, not a person."
 export const TWIN_DISCLOSURE = "You're hearing an AI digital twin, made and used with this person's permission."
 
-/** PURE. The presentation of a stock (licensed catalogue) voice: discloses automation, never the agent. @proofSeam scripts/wave159-y8-guard.ts asserts that a stock voice discloses automation and never names the agent; decideLiveAgentSpeech and checkTwinGrant in this file are its only product callers. */
+/** PURE. The presentation of a stock (licensed catalog) voice: discloses automation, never the agent. @proofSeam scripts/wave159-y8-guard.ts asserts that a stock voice discloses automation and never names the agent; decideLiveAgentSpeech and checkTwinGrant in this file are its only product callers. */
 export function stockPresentation(): TwinPresentation {
   return { discloseAutomation: true, mayPresentAsAgent: false, persona: "agents_ai_assistant", voiceLabel: NEUTRAL_STOCK_VOICE_LABEL, disclosure: STOCK_VOICE_DISCLOSURE }
 }
@@ -782,7 +782,7 @@ export type TwinGrantDecision =
 /**
  * THE GRANT CHECK (DG-02). Every door that renders, calls with, or plays back a twin's voice or face asks this AT USE TIME —
  * never "it was allowed when it was queued". Composes the survivors, never a second gate: the voice through gateClonedVoice
- * (ownership → licence → the person's own live consent → uses → provider attestation → the grant's reach), the face through
+ * (ownership → license → the person's own live consent → uses → provider attestation → the grant's reach), the face through
  * resolveLikenessOwnership (tenant → ready → agent still active → its grant's reach). A licensed stock voice needs no clone
  * consent — only a resolved tenant — and is presented as an AI assistant, never as the agent. A refusal names the permitted
  * neutral stock voice; the caller speaks THAT (labelled) or holds — never the refused clone, never the refused face.
@@ -792,7 +792,7 @@ export async function checkTwinGrant(svc: SupabaseClient<any, any, any>, req: Tw
   const phase = req.phase ?? null
   const refuse = (code: SpeechRefusalCode, tenantMessage: string): TwinGrantDecision =>
     ({ allowed: false, code, tenantMessage, neutralVoiceId: NEUTRAL_STOCK_VOICE_ID, neutralVoiceLabel: NEUTRAL_STOCK_VOICE_LABEL, presentation: stockPresentation(), phase })
-  // ELIGIBLE TENANT: the stock catalogue is licensed to the PLATFORM for its tenants — an output with no resolved tenant is
+  // ELIGIBLE TENANT: the stock catalog is licensed to the PLATFORM for its tenants — an output with no resolved tenant is
   // nobody's, and is refused (fail closed), stock voice included.
   if (!req.tenantId) return refuse("twin_tenant_unresolved", "We couldn't tell which account this is for, so nothing was rendered, played or charged.")
   if (req.channel === "website_embed" && !normalizeGrantDomain(req.domain)) {

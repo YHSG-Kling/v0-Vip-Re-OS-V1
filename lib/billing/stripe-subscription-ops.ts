@@ -79,9 +79,9 @@ export async function stripeSwapPrice(subscriptionId: string | null | undefined,
   } catch (err: any) { return { applied: false, skipped: false, error: err?.message ?? String(err) } }
 }
 
-// ── SEAT PACKAGES + CATALOGUE READS (wave 79A) ───────────────────────────────
+// ── SEAT PACKAGES + CATALOG READS (wave 79A) ───────────────────────────────
 // The only Stripe calls the seat door, the daily reconcile and the superadmin
-// catalogue sync make. They live HERE — beside stripeSwapPrice — because this
+// catalog sync make. They live HERE — beside stripeSwapPrice — because this
 // file is already on the platform-client roster (scripts/stripe-account-scope-
 // simulator.ts PLATFORM_CLIENT_IMPORTERS: platform_payee), so no new importer
 // of the platform key is minted for them.
@@ -112,7 +112,7 @@ export async function stripeSetSeatPackages(
   opts?: { prorationDate?: number | null; expectLivemode?: boolean | null },
 ): Promise<SeatItemOpResult> {
   if (!isStripeConfigured() || !subscriptionId) return skip()
-  if (!seatPriceId) return { applied: false, skipped: false, error: "this plan has no Stripe seat-package price linked — seats cannot be sold until the catalogue is synced" }
+  if (!seatPriceId) return { applied: false, skipped: false, error: "this plan has no Stripe seat-package price linked — seats cannot be sold until the catalog is synced" }
   const qty = Math.max(0, Math.floor(quantity))
   const proration = { proration_behavior: "create_prorations" as const, ...(opts?.prorationDate ? { proration_date: Math.floor(opts.prorationDate) } : {}) }
   try {
@@ -152,7 +152,7 @@ export async function stripeRetrieveSubscription(subscriptionId: string): Promis
 }
 
 /** List every ACTIVE recurring price with its product expanded, newest first
- *  (Stripe's default order) — the catalogue source for the superadmin sync. */
+ *  (Stripe's default order) — the catalog source for the superadmin sync. */
 export async function stripeListActivePrices(): Promise<{ ok: true; prices: any[] } | { ok: false; skipped: boolean; error?: string }> {
   if (!isStripeConfigured()) return { ok: false, skipped: true }
   try {
@@ -377,7 +377,7 @@ export function reminderCycle(kind: LifecycleReminderKind, aboutIso: string): st
 
 /** @proofSeam the lifecycle sweep below is its runtime caller; scripts/billing-access-simulator.ts Layer 1d asserts the windows directly.
  *  PURE: the reminder due for this row right now — or null. `tenantTrialEnd` is the
- *  brokerages.trial_ends_at fallback loadBillingAccess also honours. */
+ *  brokerages.trial_ends_at fallback loadBillingAccess also honors. */
 export function planLifecycleReminder(
   sub: Pick<LifecycleSubRow, "status" | "trial_end" | "current_period_end" | "cancel_at" | "stripe_subscription_id">,
   now: Date,
@@ -581,7 +581,7 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
   const list = (rows ?? []) as LifecycleSubRow[]
   out.scanned = list.length
 
-  // brokerages.trial_ends_at — the fallback loadBillingAccess honours for a NULL trial_end.
+  // brokerages.trial_ends_at — the fallback loadBillingAccess honors for a NULL trial_end.
   const trialIds = [...new Set(list.filter((r) => normalizeStripeStatus(r.status) === "trialing" && !r.trial_end).map((r) => r.brokerage_id))]
   const tenantTrialEnd = new Map<string, string | null>()
   if (trialIds.length > 0) {

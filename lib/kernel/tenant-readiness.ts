@@ -16,7 +16,7 @@
 //     (HEALTH_DETECTORS tenant_readiness → the retry rail → runDeclaredPlaybook).
 //   · scripts/tenant-provisioning-loops-simulator.ts  a PROOF of the four provisioning loops, not a reader.
 // So this file is the MISSING half: every check reads the OWNING service's truth (the brokerage row,
-// billing-access, the plan catalogue, tenant capabilities, the healing / tenant policy, settings, the tier
+// billing-access, the plan catalog, tenant capabilities, the healing / tenant policy, settings, the tier
 // snapshot, the storefront slug, the admin seat + the provisioning spec, seat usage, managed agents, the
 // carrier-registration loop, Stripe linkage on the subscription row, provider posture, secret-crypto).
 //
@@ -187,28 +187,28 @@ const CHECKS: Record<ReadinessKey, Check> = {
     const tier = c.tier
     if (!tier) return blocked("no canonical plan tier on the brokerage row", {})
     const { data: tierRow, error } = await c.svc.from("subscription_tiers").select("id, tier_name, is_active").eq("tier_name", tier).eq("is_active", true).maybeSingle()
-    if (error) return blocked(`plan catalogue unreadable: ${error.message}`, { tier })
-    if (!tierRow) return blocked(`no active subscription_tiers row for "${tier}" — the platform catalogue is incomplete`, { tier })
+    if (error) return blocked(`plan catalog unreadable: ${error.message}`, { tier })
+    if (!tierRow) return blocked(`no active subscription_tiers row for "${tier}" — the platform catalog is incomplete`, { tier })
     if (!c.sub?.tier_id) return blocked("the subscription row names no tier — Finance decides", { tier, subscriptionId: c.sub?.id ?? null })
     const { data: subTier, error: stErr } = await c.svc.from("subscription_tiers").select("id, tier_name").eq("id", c.sub.tier_id).maybeSingle()
     if (stErr) return blocked(`subscription tier unreadable: ${stErr.message}`, { tier })
     const billedTier = (subTier as { tier_name?: string } | null)?.tier_name ?? null
     if (billedTier !== tier) return blocked(`plan drift — brokerage says "${tier}", the subscription bills "${billedTier ?? "unknown"}"; an entitlement-vs-invoice question, Finance decides`, { tier, billedTier })
-    return pass(`plan ${tier} — catalogue row active, subscription bills the same tier`, { tier, tierId: (tierRow as { id: string }).id })
+    return pass(`plan ${tier} — catalog row active, subscription bills the same tier`, { tier, tierId: (tierRow as { id: string }).id })
   },
 
   entitlements: async (c) => {
     const tier = c.tier
     if (!tier) return blocked("no canonical plan tier — entitlements cannot be resolved", {})
     const { data: flags, error } = await c.svc.from("feature_flags").select("feature_key").eq("enabled", true).eq(`${tier}_access`, true).limit(500)
-    if (error) return blocked(`feature catalogue unreadable: ${error.message}`, { tier })
+    if (error) return blocked(`feature catalog unreadable: ${error.message}`, { tier })
     const keys = ((flags ?? []) as Array<{ feature_key: string }>).map((f) => f.feature_key)
-    if (!keys.length) return blocked(`the feature catalogue grants the ${tier} tier nothing — a platform catalogue gap (feature_flags.${tier}_access)`, { tier, catalogued: 0 })
+    if (!keys.length) return blocked(`the feature catalog grants the ${tier} tier nothing — a platform catalog gap (feature_flags.${tier}_access)`, { tier, catalogued: 0 })
     const { resolveTenantCapabilities } = await import("@/lib/entitlements/tenant-capabilities")
     const r = await resolveTenantCapabilities(c.svc, c.b, keys)
     if (!r.ok) return blocked(`entitlements unresolvable: ${r.reason}`, { tier, catalogued: keys.length })
-    if (r.allowed.size === 0) return blocked("every catalogued feature is refused for this tenant (overrides) — Finance reviews", { tier, catalogued: keys.length, refused: [...r.refusedBecause.entries()].slice(0, 5) })
-    return pass(`${r.allowed.size}/${keys.length} catalogued ${tier} features entitled`, { tier, catalogued: keys.length, allowed: r.allowed.size })
+    if (r.allowed.size === 0) return blocked("every cataloged feature is refused for this tenant (overrides) — Finance reviews", { tier, catalogued: keys.length, refused: [...r.refusedBecause.entries()].slice(0, 5) })
+    return pass(`${r.allowed.size}/${keys.length} cataloged ${tier} features entitled`, { tier, catalogued: keys.length, allowed: r.allowed.size })
   },
 
   policies: async (c) => {
@@ -232,7 +232,7 @@ const CHECKS: Record<ReadinessKey, Check> = {
     const tier = c.tier
     if (!tier) return blocked("no canonical plan tier — no snapshot can be chosen", {})
     const snap = await (c.deps.snapshotForTier ?? (async (t, s) => (await import("@/lib/platform/trial-funnel")).snapshotForTier(t, s)))(tier, c.svc)
-    if (!snap) return blocked(`no canonical config snapshot catalogued for the ${tier} tier (platform_config_snapshots payload.recommendedTier) — platform staff capture one`, { tier })
+    if (!snap) return blocked(`no canonical config snapshot cataloged for the ${tier} tier (platform_config_snapshots payload.recommendedTier) — platform staff capture one`, { tier })
     const [brand, voice] = await Promise.all([
       c.svc.from("brokerage_brand_settings").select("id").eq("brokerage_id", c.b).maybeSingle(),
       c.svc.from("brand_voice_profile").select("id").eq("brokerage_id", c.b).is("agent_id", null).is("team_id", null).eq("is_active", true).limit(1),
@@ -386,7 +386,7 @@ async function defaultSeatPosture(svc: Svc, brokerageId: string, tier: string, s
   const { effectiveSeatLimit } = await import("@/lib/kernel/tier-role-matrix")
   const [usage, catalog, terms] = await Promise.all([resolveSeatUsage(svc, brokerageId), resolveCatalogSeatLimits(svc), resolveTenantSeatTerms(svc, brokerageId)])
   if (!usage.ok) return { ok: false, seatCount: 0, limit: null, error: "seat count refused" }
-  if (!catalog.ok) return { ok: false, seatCount: usage.seatCount, limit: null, error: catalog.error ?? "catalogue refused" }
+  if (!catalog.ok) return { ok: false, seatCount: usage.seatCount, limit: null, error: catalog.error ?? "catalog refused" }
   if (!terms.ok) return { ok: false, seatCount: usage.seatCount, limit: null, error: terms.error ?? "seat terms refused" }
   return { ok: true, seatCount: usage.seatCount, limit: effectiveSeatLimit(tier, seatOverride, catalog.limits, terms.terms).limit, error: null }
 }

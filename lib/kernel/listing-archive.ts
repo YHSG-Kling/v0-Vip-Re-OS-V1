@@ -217,7 +217,7 @@ export const LISTING_CHILD_RULES: readonly ChildRule[] = [
   { table: "showing_requests", column: "listing_id", disposition: "block", why: "contacts, showings, tours" },
   { table: "tour_stops", column: "listing_id", disposition: "block", why: "belongs to a tour" },
   { table: "journey_states", column: "listing_id", disposition: "block", why: "a contact's journey, also keyed to transactions" },
-  { table: "buyer_behavior_log", column: "listing_id", disposition: "block", why: "a contact's behaviour trail" },
+  { table: "buyer_behavior_log", column: "listing_id", disposition: "block", why: "a contact's behavior trail" },
   // listing_engagement left this list when m581 dropped the table (2026-08-28;
   // its engagement feed lives on the written primitives — see the migration).
   { table: "smart_landing_sessions", column: "listing_id", disposition: "block", why: "a contact's session" },

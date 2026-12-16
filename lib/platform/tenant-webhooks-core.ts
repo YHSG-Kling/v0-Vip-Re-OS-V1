@@ -42,7 +42,7 @@ export interface WebhookEventDef {
    * canonical names (wave 137B): a KernelEvent value (emitKernelEvent's vocabulary,
    * lib/kernel/events.ts) or a `lifecycle.<eventType>` row written by transitionLifecycle
    * (lib/kernel/lifecycle.ts:278). A renamed or invented internal name does not compile —
-   * the APPROVED catalogue is derived from the kernel's names, never a parallel spelling.
+   * the APPROVED catalog is derived from the kernel's names, never a parallel spelling.
    */
   internalTypes: ReadonlyArray<KernelEvent | `lifecycle.${string}`>
   /** Optional lifecycle_events.entity_type restriction. */
@@ -166,9 +166,9 @@ export function isKnownWebhookEvent(event: string): boolean {
 
 /**
  * Pure: the ONE event-filter validator both the create and the update door run (wave 137B).
- * A filter may name ONLY approved catalogue events — never an internal kernel name, never a
+ * A filter may name ONLY approved catalog events — never an internal kernel name, never a
  * wildcard (a legacy "*" row still matches through subscriptionMatchesEvent, which is itself
- * catalogue-bounded, but no door mints a new one).
+ * catalog-bounded, but no door mints a new one).
  */
 export function validateWebhookEventFilter(
   requested: readonly string[] | null | undefined,
@@ -221,13 +221,13 @@ export interface WebhookPayload {
   data: Record<string, unknown>
 }
 
-/** The test ping's projection — the one non-catalogue event a door sends. */
+/** The test ping's projection — the one non-catalog event a door sends. */
 const PING_PAYLOAD_FIELDS: readonly string[] = ["note"]
 
 /**
  * Pure: the EXTERNAL projection of an internal row's metadata (wave 137B). Allow-list only:
  * a key not named in the event's `payloadFields` never leaves, and only primitive values pass.
- * An event with no catalogue entry projects to `{}` — fail closed, never the raw metadata.
+ * An event with no catalog entry projects to `{}` — fail closed, never the raw metadata.
  */
 function projectWebhookData(event: string, metadata: Record<string, unknown> | null | undefined): Record<string, unknown> {
   const fields = event === "ping" ? PING_PAYLOAD_FIELDS : WEBHOOK_EVENT_CATALOG.find((d) => d.event === event)?.payloadFields
@@ -495,7 +495,7 @@ export const TENANT_MINTABLE_SCOPES: ReadonlyArray<{ scope: string; description:
   { scope: "mission:read",       description: "Read active missions (v1 API)" },
   { scope: "action:read",        description: "Read the action ledger (v1 API)" },
   { scope: "event:read",         description: "Read kernel events (v1 API)" },
-  { scope: "capability:read",    description: "Read the capability catalogue (v1 API)" },
+  { scope: "capability:read",    description: "Read the capability catalog (v1 API)" },
   { scope: "capability:request", description: "Request a capability through its owning manager (v1 API)" },
 ]
 

@@ -1009,7 +1009,7 @@ export async function analyzeOffer(offerId: string, _userId?: string) {
   // reservation, the usage meter and the model call. Any seat of the tenant spent the model on any colleague's offer before.
   {
     const { data: o, error: oErr } = await createServiceClient().from("offers").select("listing_id").eq("id", offerId).eq("brokerage_id", auth.brokerageId).maybeSingle()
-    if (oErr) return { success: false, error: "The offer could not be read — nothing was analysed." }
+    if (oErr) return { success: false, error: "The offer could not be read — nothing was analyzed." }
     const offerListingId = (o as { listing_id?: string | null } | null)?.listing_id ?? null
     if (!o || !offerListingId || !await verifyListingInCallerBrokerage(offerListingId, auth)) return { success: false, error: "Offer not found" }
   }

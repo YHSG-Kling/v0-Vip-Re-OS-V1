@@ -48,7 +48,7 @@
 //                 (platform-OWNED content — canShareToTenants "owned").
 //   public_page — the Zillow property page with its Zestimate (the ONLY public
 //                 host since 81D) found through the search tool. ToS-aware:
-//                 robots.txt honoured, host allowlist, per-host rate limit,
+//                 robots.txt honored, host allowlist, per-host rate limit,
 //                 cached by URL+day, source + captured_at recorded. Rows land
 //                 approval_status='pending'; since 84B (owner: "only the
 //                 zillow zestimate screenshot can be used for marketing
@@ -234,8 +234,8 @@ export function unsatisfiedReadyLabels(rules: readonly PublicPageReadyRule[], sa
   return rules.map((r) => r.label).filter((l) => !have.has(l))
 }
 
-/** Identified, honest UA — robots.txt rules for this token are honoured. */
-export const SCREENSHOT_USER_AGENT = "VipReOS-DemoStillBot/1.0 (demo/training material capture; honours robots.txt)"
+/** Identified, honest UA — robots.txt rules for this token are honored. */
+export const SCREENSHOT_USER_AGENT = "VipReOS-DemoStillBot/1.0 (demo/training material capture; honors robots.txt)"
 
 /** Per-host ceiling on public-page captures (the rate limiter's window). */
 export const PUBLIC_PAGE_RATE = { limit: 3, windowMs: 60_000 } as const
@@ -578,7 +578,7 @@ export function assertDemoTenantOnly(
  * PURE: the longest-match rule for `path` under the most specific user-agent
  * group (our token, else `*`). Missing/empty robots.txt allows. Only the
  * Allow/Disallow/User-agent directives are read — `$`-anchors and `*`
- * wildcards are honoured, sitemaps and crawl-delay ignored.
+ * wildcards are honored, sitemaps and crawl-delay ignored.
  */
 export function isRobotsAllowed(robotsTxt: string | null | undefined, path: string, userAgentToken: string): boolean {
   if (!robotsTxt || !robotsTxt.trim()) return true

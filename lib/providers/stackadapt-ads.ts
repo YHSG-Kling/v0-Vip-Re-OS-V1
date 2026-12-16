@@ -196,7 +196,7 @@ export async function launchStackadaptCampaign(campaignId: string, opts: { trans
       const hit = g.geos?.nodes?.[0]
       if (hit?.id) locationIds.push(hit.id); else unresolved.push(place)
     }
-    if (locationIds.length === 0 && zips.length === 0) return { dispatched: false, reason: `no StackAdapt location resolved for ${places.join(" / ")} — add a 5-digit ZIP or a DMA/city StackAdapt recognises` }
+    if (locationIds.length === 0 && zips.length === 0) return { dispatched: false, reason: `no StackAdapt location resolved for ${places.join(" / ")} — add a 5-digit ZIP or a DMA/city StackAdapt recognizes` }
 
     // 3 · campaign group carrying the daily budget flight.
     const group = await saGraphql<{ createCampaignGroup?: { campaignGroup?: { id?: string } | null; userErrors?: GqlUserError[] } }>(conn,

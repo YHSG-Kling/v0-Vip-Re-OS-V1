@@ -958,7 +958,7 @@ export async function getDirectMailAnalytics(params: {
  *
  * TOMBSTONE — the `params?: { agentId?: string; brokerageId?: string }` argument that
  * stood here is DELETED. It was accepted and read by NOTHING, which was correct
- * behaviour wearing a dangerous signature: every export of a "use server" file is a
+ * behavior wearing a dangerous signature: every export of a "use server" file is a
  * public HTTP endpoint (CLAUDE.md §4), and an identity-shaped argument that the body
  * silently ignores is an open invitation for the next person to "finish wiring it up"
  * and re-open exactly the cross-tenant read the note above records closing. The one
@@ -993,12 +993,12 @@ export async function aiAnalyzeCampaignPerformance() {
 
     // Do not pay for a model call on a read that was refused — a blocked query
     // and an empty campaign list are the same shape here, and only one of them
-    // is worth analysing.
+    // is worth analyzing.
     if (campaignsError) {
       return { success: false, error: `Could not read campaigns: ${campaignsError.message}` }
     }
     if (!campaigns || campaigns.length === 0) {
-      return { success: false, error: "No mailed campaigns yet — nothing to analyse." }
+      return { success: false, error: "No mailed campaigns yet — nothing to analyze." }
     }
 
     const { object: analysis } = await generateObjectRouted({

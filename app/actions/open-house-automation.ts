@@ -449,7 +449,7 @@ export async function generatePersonalizedInvite(params: { contactId: string; ev
 
 YOU OWN: the wording of one invitation (email subject + body, and a short text message).
 FACTS YOU MAY RELY ON: only the RECIPIENT, PROPERTY, MATCH and OPEN HOUSE facts in the message. A value shown as "not specified" is UNKNOWN — never fill it in, never guess a feature, price, school, commute or neighbourhood claim the facts do not state.
-COMPLIANCE (Fair Housing Act §3604(c) — this is public marketing copy): describe the HOME and the person's stated criteria only. Never mention or imply race, colour, religion, sex, disability, familial status, national origin, age or life stage, marital status, a life event, or who a home or area is "perfect for"; no school-quality claims (name a district only if the facts give it); no "exclusive"/"private community" wording that implies who is welcome.
+COMPLIANCE (Fair Housing Act §3604(c) — this is public marketing copy): describe the HOME and the person's stated criteria only. Never mention or imply race, color, religion, sex, disability, familial status, national origin, age or life stage, marital status, a life event, or who a home or area is "perfect for"; no school-quality claims (name a district only if the facts give it); no "exclusive"/"private community" wording that implies who is welcome.
 VOICE: warm, specific, conversational; no "great opportunity", no "don't miss out"; gentle, honest — if the match is weak, say plainly why it may still be worth a look.
 ESCALATE: if the facts are too thin to write something honest and specific, set "needs_human": true and explain in "reasoning" instead of padding.
 OUTPUT: JSON only — {"email_subject": string, "email_body": string, "sms_message": string (≤ 300 chars, include the date), "reasoning": string, "needs_human": boolean}.`
@@ -1731,7 +1731,7 @@ function parseTime(timeStr: string): number {
 // app/actions/seller-open-house.ts:661 checkInAttendee — the kiosk check-in the event-day tab calls: event-derived
 // brokerage, refuses a completed / cancelled event, REQUIRES TCPA consent, dedupes on (event, email), records the
 // consent on contact_consent_events and emits OPEN_HOUSE_ATTENDEE_CAPTURED. This twin had no importer. Its only
-// behaviours the survivor lacks were not merged, on purpose: it DEFAULTED tcpa_consent to true when optInFollowUp was
+// behaviors the survivor lacks were not merged, on purpose: it DEFAULTED tcpa_consent to true when optInFollowUp was
 // omitted (consent without an affirmative act — the survivor refuses that), and it stamped an interest level at
 // sign-in, which the survivor deliberately leaves NULL ("at sign-in we have not assessed them yet"; the follow-up
 // path scores interest). mapInterestLevelText stays — recordVisitor above still uses it.

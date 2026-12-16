@@ -17,7 +17,7 @@
  *     is_compliance_officer_role(). One surface would have locked out the role the
  *     database was written to admit.
  *
- * THE FEDERAL CATALOGUE IS SHOWN BUT NEVER OFFERED FOR EDITING. Its 25 rows carry
+ * THE FEDERAL CATALOG IS SHOWN BUT NEVER OFFERED FOR EDITING. Its 25 rows carry
  * `brokerage_id IS NULL` and RLS refuses a tenant write against them — so drawing
  * an Edit button there would draw a button that cannot work. They are listed
  * because a broker adding words needs to see what is already covered, and because
@@ -119,8 +119,8 @@ export function ProhibitedPhrasesPanel({ className }: { className?: string }) {
     const res = await listCompliancePhrases()
     setCanManage(res.canManage)
     if (!res.ok) {
-      // A refusal is NOT an empty catalogue. Say which one happened.
-      setLoadError(res.error ?? "The phrase catalogue could not be read.")
+      // A refusal is NOT an empty catalog. Say which one happened.
+      setLoadError(res.error ?? "The phrase catalog could not be read.")
       setFederal([])
       setOwn([])
       setLoading(false)
@@ -457,7 +457,7 @@ export function ProhibitedPhrasesPanel({ className }: { className?: string }) {
           </div>
         )}
 
-        {/* ── THE FEDERAL CATALOGUE — READ-ONLY, NO CONTROLS DRAWN ────────── */}
+        {/* ── THE FEDERAL CATALOG — READ-ONLY, NO CONTROLS DRAWN ────────── */}
         <div className="space-y-2 border-t pt-3">
           <div className="flex items-center justify-between gap-3">
             <Label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
