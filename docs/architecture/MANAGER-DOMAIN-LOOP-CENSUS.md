@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 193 · `registry-only` 0 · `proof-unregistered` 0 — of 1610 rows, over 5525 source files.
+Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 194 · `registry-only` 0 · `proof-unregistered` 0 — of 1611 rows, over 5526 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 118 domains
 
@@ -28,7 +28,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `client_decisions_tile` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1042 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `client_offer_decision` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1042 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `client_story_drafts` | loop-complete | action `actions/tour-planner.ts` | DGP | `tour-planner.ts` +78 | ad_lead_form_legal_content, agent_client_messages, buyer_behavior_log +30 | 1104 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
-| `closing_gift_policy_and_walkthrough_handoff` | loop-complete | cron `api/cron/closing-orchestration` (+1) | — | `closing-gift-handoff.ts` +2 | business_expenses, client_gifts, tasks +1 | 97 reader(s) | ✓ | ✓ | ✓ | `test:wave157-n` |
+| `closing_gift_policy_and_walkthrough_handoff` | loop-complete | cron `api/cron/closing-orchestration` (+1) | — | `closing-gift-handoff.ts` +2 | business_expenses, client_gifts, tasks +1 | 98 reader(s) | ✓ | ✓ | ✓ | `test:wave157-n` |
 | `closing_orchestration_integrity` | loop-complete | action `actions/title-portal.ts` (+1) | — | `milestone-identity.ts` +1 | calendar_events, transaction_deadlines, transaction_milestones | 93 reader(s) | ✓ | — | — | `test:closing-orchestration-integrity` |
 | `closing_overdue_reaper` | loop-complete | cron `api/cron/manager-signals` (+2) | — | `closing-overdue-policy.ts` +1 | notifications | 86 reader(s) | ✓ | ✓ | — | `test:closing-overdue-reaper` |
 | `deadline_watcher` | loop-complete | cron `api/cron/deadline-watcher` (+1) | — | `calendar-deadline-watcher.ts` | calendar_events | 42 reader(s) | ✓ | — | — | `test:deadline-watcher` |
@@ -81,7 +81,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `transaction_writers_ride_the_seam` | loop-complete | action `actions/ai-closing-workflow.ts` (+1) | — | `transactions.ts` | agent_cap_tracking, client_friendly_updates, closing_checklist_items +21 | 427 reader(s) | ✓ | — | — | `test:act-as-read-path` |
 | `trid_disclosure_clock` | loop-complete | cron `api/cron/compliance-monitoring` (+1) | CG | `trid-disclosure-clock-evidence.ts` +2 | notifications, transaction_compliance_log, transaction_tasks +2 | 115 reader(s) | ✓ | — | — | `test:trid-clock` |
 | `vendor_booking_vocabulary` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1042 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
-| `vendor_match_availability` | loop-complete | action `actions/multi-persona.ts` | A | `multi-persona.ts` +1 | agent_reviews, compliance_flags, property_interests +7 | 272 reader(s) | ✓ | — | — | `test:vendor-match` |
+| `vendor_match_availability` | loop-complete | action `actions/multi-persona.ts` | A | `multi-persona.ts` +1 | agent_reviews, compliance_flags, property_interests +7 | 273 reader(s) | ✓ | — | — | `test:vendor-match` |
 | `vendor_request_rail` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1042 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `walkthrough_outcome` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1042 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `wire_fraud_sentinel` | loop-complete | cron `api/cron/wire-fraud-sentinel` (+1) | G | `wire-fraud-runner.ts` +1 | notifications | 86 reader(s) | ✓ | — | — | `test:wire-fraud` |
@@ -751,7 +751,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `office_chat_and_kb_recall` | guard-only | — | — | — | — | — | — | — | — | `test:knowledge-lead-wiring` |
 | `spend_lead_and_portal_doors_use_the_one_gate` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-f3` |
 
-## Data Steward (`data_steward`) — 542 domains
+## Data Steward (`data_steward`) — 543 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -996,7 +996,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `decision_receipts` | read-surface | route `api/agent-assistant/tool-call` (+2) | — | `decision-receipts.ts` | — | — | — | — | — | `test:decision-receipts` |
 | `deconflict_channel` | read-surface | cron `api/cron/ads-manager-sweep` (+2) | — | `buyer-stage.ts` +2 | — | — | — | — | — | `test:deconflict-channel` |
 | `dedup_merge` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
-| `delivery_format` | read-surface | action `actions/learning-modules.ts` (+1) | — | `delivery-format.ts` | — | — | — | — | — | `test:delivery-format` |
+| `delivery_format` | read-surface | action `actions/academy.ts` (+1) | — | `delivery-format.ts` | — | — | — | — | — | `test:delivery-format` |
 | `direct_mail_identity_class` | read-surface | action `actions/ai-direct-mail.ts` | A | `ai-direct-mail.ts` +2 | — | — | — | — | — | `test:direct-mail-identity-class` |
 | `dispatcher_load` | read-surface | cron `lib/kernel/cron-dispatch.ts` | — | `cron-dispatch.ts` | — | — | — | — | — | `test:dispatcher-load` |
 | `dry_run_cockpit` | read-surface | action `actions/steer-my-day.ts` (+3) | — | `dry-run-cockpit.ts` | — | — | — | — | — | `test:dry-run-cockpit` |
@@ -1260,6 +1260,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `retrospective_capability_maturity_audit` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-za` |
 | `rls_public_grant` | guard-only | — | — | — | — | — | — | — | — | `test:rls-public-grant` |
 | `round_y_review_identity_and_tenancy` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yra` |
+| `running_app_followups_fl` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fl` |
 | `running_app_people_roles_coordinator_compliance_support_fi` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fi` |
 | `schema_cache_provenance` | guard-only | — | — | — | — | — | — | — | — | `test:schema-cache-drift` |
 | `seat_gate_census_session_and_tenant_is_not_a_seat` | guard-only | — | — | — | — | — | — | — | — | `test:seat-gate-census` |
@@ -1545,7 +1546,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `coupons_and_billing_handoff` | loop-complete | action `actions/auth/signup-brokerage.ts` | AD | `signup-brokerage.ts` +10 | activities, audit_log, brokerages +5 | 534 reader(s) | ✓ | ✓ | — | `test:coupons-and-handoff` |
 | `economic_graph` | loop-complete | cron `api/cron/manager-signals` (+1) | — | `reconcile-tracking.ts` +5 | agent_commissions, commission_distributions, notifications +1 | 144 reader(s) | ✓ | ✓ | — | `test:economic-graph` |
 | `executed_contract_change_consequences` | loop-complete | action `actions/admin/agent-360.ts` (+1) | C | `agent-agreements.ts` +14 | agent_cap_tracking, agent_commission_profiles, agents +13 | 945 reader(s) | ✓ | — | — | `test:agreement-governance` |
-| `expense_office_rollup` | loop-complete | action `actions/financials.ts` | A | `financials.ts` +2 | business_expense_allocations, business_expenses | 16 reader(s) | ✓ | — | ✓ | `test:expense-office-rollup` |
+| `expense_office_rollup` | loop-complete | action `actions/financials.ts` | A | `financials.ts` +2 | business_expense_allocations, business_expenses | 17 reader(s) | ✓ | — | ✓ | `test:expense-office-rollup` |
 | `financial_export` | loop-complete | action `actions/cda-portal.ts` (+1) | — | `financial.ts` | activities, agent_cap_tracking, agent_commissions +4 | 154 reader(s) | ✓ | — | — | `test:financial-export` |
 | `kpi_kernel` | loop-complete | action `actions/acquisition-plan.ts` (+1) | — | `agent-work-oversight.ts` +4 | activities, agent_performance_reports, ai_assistant_notes +1 | 105 reader(s) | ✓ | ✓ | — | `test:autonomy-report` |
 | `local_number_selection` | loop-complete | action `actions/phone-provisioning.ts` | — | `phone-provisioning.ts` +6 | brokerages, phone_number_events, platform_credentials +2 | 469 reader(s) | — | ✓ | — | `test:local-number-selection` |
@@ -1559,7 +1560,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `provider_tenancy_matrix` | loop-complete | cron `api/cron/ai-callback-dispatch` (+1) | AR | `call-intelligence.ts` +13 | activities, call_analyses, call_whisper_logs +7 | 333 reader(s) | ✓ | ✓ | — | `test:voice-lane` |
 | `quarterly_business_review` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1042 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `quarterly_tax_concierge` | loop-complete | cron `api/cron/quarterly-tax-concierge` (+1) | — | `quarterly-tax-concierge.ts` +1 | notifications | 86 reader(s) | ✓ | — | — | `test:quarterly-tax-concierge` |
-| `receipt_to_books` | loop-complete | action `actions/financials.ts` | ACR | `financials.ts` +6 | brokerage_earnings, brokerage_p_l, business_expenses +2 | 83 reader(s) | ✓ | — | ✓ | `test:receipt-intelligence` |
+| `receipt_to_books` | loop-complete | action `actions/financials.ts` | ACR | `financials.ts` +6 | brokerage_earnings, brokerage_p_l, business_expenses +2 | 84 reader(s) | ✓ | — | ✓ | `test:receipt-intelligence` |
 | `referral_agreement_of_record` | loop-complete | action `actions/admin/agent-360.ts` (+1) | C | `agent-agreements.ts` +14 | agent_cap_tracking, agent_commission_profiles, agents +13 | 945 reader(s) | ✓ | — | — | `test:agreement-governance` |
 | `seat_bands_and_paid_activation` | loop-complete | action `actions/billing.ts` | AD | `billing.ts` +11 | agents, audit_log, billing_invoices +13 | 1366 reader(s) | ✓ | ✓ | — | `test:seat-bands` |
 | `seat_packages_and_stripe_sync` | loop-complete | cron `lib/kernel/cron-dispatch.ts` | AD | `billing.ts` +13 | audit_log, billing_invoices, billing_usage +9 | 551 reader(s) | ✓ | ✓ | — | `test:seat-packages` |
@@ -1578,7 +1579,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `vendor_payout_completion` | loop-complete | action `actions/vendor-payments.ts` | D | `vendor-payments.ts` +2 | vendor_earnings, vendor_invoices, vendor_payouts | 13 reader(s) | — | — | ✓ | `test:vendor-payout-completion` |
 | `vendor_subscription_billing` | loop-complete | action `actions/vendor-payments.ts` | D | `vendor-payments.ts` +2 | vendor_earnings, vendor_invoices, vendor_payouts +1 | 85 reader(s) | — | — | ✓ | `test:vendor-subscription` |
 | `vendor_w9` | loop-complete | cron `api/cron/approval-push` (+1) | ADR | `critical-setup.ts` +2 | leads, vendor_tax_documents | 185 reader(s) | — | ✓ | ✓ | `test:vendor-w9` |
-| `wave157_open_items_have_a_disposition` | loop-complete | cron `api/cron/closing-orchestration` (+1) | — | `gate.ts` +1 | activities, business_expenses, client_gifts +2 | 217 reader(s) | ✓ | ✓ | ✓ | `test:wave158-m` |
+| `wave157_open_items_have_a_disposition` | loop-complete | cron `api/cron/closing-orchestration` (+1) | — | `gate.ts` +1 | activities, business_expenses, client_gifts +2 | 218 reader(s) | ✓ | ✓ | ✓ | `test:wave158-m` |
 | `cda_process_chain` | read-surface | action `actions/cda-portal.ts` (+1) | C | `final-compliance-check.ts` | — | — | — | — | — | `test:cda-process-chain` |
 | `commission_disclosure` | read-surface | action `actions/buyer-offer/acknowledge-commission.ts` (+1) | — | `commission-disclosure.ts` | — | — | — | — | — | `test:commission-disclosure` |
 | `commission_forecaster` | read-surface | cron `api/cron/commission-forecaster` (+1) | G | `commission-forecaster.ts` | — | — | ✓ | — | — | `test:commission-forecaster` |
@@ -1617,7 +1618,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `residual_economics` | partial (no closure) | cron `api/cron/onboarding-health` (+1) | — | `resolve-user-role.ts` +4 | agent_commissions, commission_distributions, relationship_edges | 53 reader(s) | — | — | — | `test:residual-economics` |
 | `revenue_share_distribution_model` | partial (no closure) | action `actions/settings/revenue-share-setting.ts` | P | `revenue-share-setting.ts` +4 | brokerages | 418 reader(s) | — | — | — | `test:revenue-share-board` |
 | `seller_decision_override_authority` | partial (no closure) | cron `api/cron/onboarding-health` (+1) | — | `resolve-user-role.ts` +1 | activities | 99 reader(s) | — | — | — | `test:seller-decision-authority` |
-| `team_pl_rollup` | partial (no closure) | cron `api/cron/brokerage-pl-rollup` (+1) | — | `brokerage-earnings-writer.ts` +2 | brokerage_earnings, brokerage_p_l, team_earnings +1 | 9 reader(s) | — | — | — | `test:team-pl` |
+| `team_pl_rollup` | partial (no closure) | cron `api/cron/brokerage-pl-rollup` (+1) | — | `brokerage-earnings-writer.ts` +2 | brokerage_earnings, brokerage_p_l, team_earnings +1 | 10 reader(s) | — | — | — | `test:team-pl` |
 | `tenant_seat_cap_enforcement` | partial (no closure) | action `actions/admin/invitations.ts` (+1) | — | `plan-tier.ts` +2 | brokerages | 418 reader(s) | — | — | — | `test:seat-cap` |
 | `the_overage_rate_is_administered_like_the_tier_price` | partial (no closure) | cron `api/cron/ai-overage-billing` (+1) | — | `ai-overage.ts` +1 | ai_overage_invoices | 1 reader(s) | — | — | — | `test:ai-overage` |
 | `vendor_scope_charging` | partial (no closure) | action `actions/billing.ts` (+1) | — | `vendor-scope.ts` | vendors | 78 reader(s) | — | — | — | `test:vendor-scope-charging` |
