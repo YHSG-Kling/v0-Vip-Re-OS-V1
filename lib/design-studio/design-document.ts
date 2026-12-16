@@ -36,7 +36,7 @@
  */
 import QRCode from "qrcode"
 import { hasFairHousingViolation } from "@/lib/compliance/client-text-guard"
-import { SELLER_SECTIONS, BUYER_SECTIONS, PRESENTATION_SECTION_KEYS, PREP_STEPS, AGENT_TEAM, NEWSLETTER_COPY, BUYER_PLANNING_ROWS, BUYER_COMPARISON_ROWS, HOME_DESCRIPTION_COPY, SELLER_DISCOVERY_COPY, type TemplateSection } from "./template-copy"
+import { SELLER_SECTIONS, BUYER_SECTIONS, PRESENTATION_SECTION_KEYS, PREP_STEPS, SELLER_PREP_BRING, AGENT_TEAM, NEWSLETTER_COPY, BUYER_PLANNING_ROWS, BUYER_COMPARISON_ROWS, HOME_DESCRIPTION_COPY, SELLER_DISCOVERY_COPY, type TemplateSection } from "./template-copy"
 // Round Z (lane ZT): the tri-fold sheet's real printer geometry and the premium families' words — the same pure leaf.
 import { TRIFOLD_LETTER_SHEET, trifoldFoldsPt, trifoldPanelWidthsPt, PREP_TRIFOLD_COPY, LISTING_TRIFOLD_COPY, FAMILY_COPY, type TrifoldPanelRole, type TemplateCard } from "./template-copy"
 // Round Y follow-up (integrator, 2026-12-09): the newsletter's sections are the ONE section model, and a printed QR code is held to
@@ -124,7 +124,7 @@ export const DESIGN_ARTIFACT_TYPES = {
   buyer_presentation: { label: "Buyer consultation slides", audience: "buyer", listing: false, mailed: false },
   infographic: { label: "Infographic", audience: "general", listing: false, mailed: false },
   email_header: { label: "Email header", audience: "general", listing: false, mailed: false },
-  pre_listing_presentation: { label: "Pre-listing presentation (box kit)", audience: "seller", listing: false, mailed: false },
+  seller_prep_booklet: { label: "Seller prep booklet (box kit)", audience: "seller", listing: false, mailed: false },
   seller_discovery: { label: "Seller discovery (box kit)", audience: "seller", listing: false, mailed: false },
   vip_pre_listing_experience_lid: { label: "Pre-listing box lid (box kit)", audience: "seller", listing: false, mailed: false },
   home_description_brochure: { label: "Home description brochure (box kit)", audience: "seller", listing: true, mailed: false },
@@ -142,9 +142,22 @@ export const DESIGN_ARTIFACT_TYPES = {
 } as const satisfies Record<string, { label: string; audience: "seller" | "buyer" | "general"; listing: boolean; mailed: boolean }>
 export type DesignArtifactType = keyof typeof DESIGN_ARTIFACT_TYPES
 const isDesignArtifactType = (v: unknown): v is DesignArtifactType => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_ARTIFACT_TYPES, v)
+/** TOMBSTONE (wave 159 round QZ, lane QT — owner 2026-12-15: "presentation deck is for a presentation for the agent and doesn't
+ *  actually go in the kit"): the box's first piece was the design type `pre_listing_presentation` (template
+ *  fp-box-pre-listing-presentation — the agent's presentation printed for the seller, with a page filled in together at the
+ *  meeting). Survivor: `seller_prep_booklet` (template fp-box-seller-prep-booklet, below), the same key as the box's piece
+ *  (lib/listing-presentation/presell-policy.ts BOX_KIT_PIECES). A design SAVED under the old key is the tenant's own work, so it
+ *  is read under the survivor's key — never refused as a type the studio does not make, never silently re-laid-out. */
+const RETIRED_DESIGN_ARTIFACT_TYPES: Readonly<Record<string, DesignArtifactType>> = Object.freeze({ pre_listing_presentation: "seller_prep_booklet" })
+/** PURE — a stored design document under its current artifact type (a retired key reads as its survivor; anything else unchanged). */
+export function withCurrentArtifactType<T>(doc: T): T {
+  const d = doc as { artifactType?: unknown } | null
+  if (!d || typeof d !== "object" || typeof d.artifactType !== "string" || !Object.prototype.hasOwnProperty.call(RETIRED_DESIGN_ARTIFACT_TYPES, d.artifactType)) return doc
+  return { ...d, artifactType: RETIRED_DESIGN_ARTIFACT_TYPES[d.artifactType] } as T
+}
 /** The seven box-kit pieces (OC-30), in the owner's order.
  *  @proofSeam scripts/wave159-s-guard.ts asserts all seven have a gallery template and are listed here; this mirrors the survivor lib/listing-presentation/presell-policy.ts:324 BOX_KIT_PIECES, kept as its own literal because this module is pure and client-reached. */
-export const BOX_KIT_DESIGN_TYPES = ["pre_listing_presentation", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"] as const
+export const BOX_KIT_DESIGN_TYPES = ["seller_prep_booklet", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"] as const
 
 // ─── The imprint (locked compliance footer) ──────────────────────────────────────────────────────────────────────────────────
 
@@ -164,7 +177,7 @@ function requiredDisclaimers(type: DesignArtifactType): DesignDisclaimerKey[] {
   const out: DesignDisclaimerKey[] = []
   if (t.listing) out.push("listing_facts")
   if (type === "cma_slides") out.push("cma")
-  if (type === "pre_listing_presentation" || type === "seller_discovery") out.push("estimates")
+  if (type === "seller_prep_booklet" || type === "seller_discovery") out.push("estimates")
   if (t.mailed || type === "lead_magnet" || type === "seller_guide") out.push("not_solicitation")
   return out
 }
@@ -1419,7 +1432,7 @@ function gradientErrors(g: DesignGradient, name: string, errors: string[]): void
  */
 export function validateDesignStructure(doc: unknown, brand: DesignBrand | null): { ok: boolean; errors: string[]; warnings: string[]; doc: DesignDocument | null } {
   const errors: string[] = [], warnings: string[] = []
-  const d = doc as DesignDocument
+  const d = withCurrentArtifactType(doc) as DesignDocument
   if (!d || typeof d !== "object" || d.schema !== DESIGN_SCHEMA) return { ok: false, errors: ["This is not a Design Studio document."], warnings, doc: null }
   if (!isDesignArtifactType(d.artifactType)) errors.push("The design's type is not one the studio makes.")
   if (!isDesignSizeKey(d.size)) errors.push("The page size is not one the studio prints.")
@@ -2663,32 +2676,72 @@ const copyOf = (k: string, from: readonly TemplateSection[] = SELLER_SECTIONS): 
   if (!section) throw new Error(`template-copy has no section "${k}"`)
   return section
 }
-/** A letter teaching page from one shared section. Round Z (lane ZT2, round 2): the heading, its line and three cards sat at the
- *  top of a white page over a third of a page of nothing, with no voice beyond the title. Now the chapter OPENS on the brand field
- *  (its label in the secondary, the heading in the serif, the chapter numeral set large — the guides' signature), and the three
- *  cards are numbered rows that share the rest of the page, each centred in its band, so no page ends on an empty half. */
-function teachPage(t: DesignTemplate, z: DesignSize, s: Pick<TemplateSection, "eyebrow" | "heading" | "sub" | "cards">, n: number | null = null): DesignPage {
-  const M = 48, W = z.width - 2 * M, FOOT = z.height - z.safe - 6.5 * 1.3 * 4 - 28, NUMW = n != null ? 128 : 0
-  const head = column(M, 54, W - NUMW - (NUMW ? 16 : 0)).label(s.eyebrow, 9, "brand:secondary").gap(10).serif("Heading", s.heading, 30, { color: "white", lineHeight: 1.1 }).gap(12).text("Subheading", s.sub, 13, { color: "white", lineHeight: 1.4 })
-  const FH = Math.max(head.y + 40, n != null ? 176 : 0), top = FH + 34, rowH = (FOOT - top) / s.cards.length, RING = 38
-  const rows = s.cards.flatMap((c, i) => {
-    const y = top + i * rowH, tx = M + RING + 22, tw = W - RING - 22
-    // ROUND 2 review: the rows were airy (a 15 pt title and 12 pt words in a third of the page); the title is the serif at 20 and
-    // the words 13.5, so each row carries its share of the page
-    const TFS = 20, BFS = 13.5
-    const th = tHeight(c.title, TFS, tw, 1.15, "display") + 4, bh = tHeight(c.text, BFS, tw, 1.45) + 3, cy = y + Math.max(0, (rowH - 18 - (th + 6 + bh)) / 2)
-    return [...(i ? [shp(`Card divider ${i}`, "rule", tx, y - 9, tw, 0.6, "muted")] : []),
-      shp(`Card ring ${i + 1}`, "ellipse", M, cy - 4, RING, RING, null, { stroke: "brand:accent", strokeWidth: 1.4 }),
-      txt(`Card numeral ${i + 1}`, String(i + 1), M, cy - 4 + RING / 2 - 10, RING, 22, 18, { ...SERIF, align: "center", color: "brand:primary" }),
-      txt(`Card title: ${c.title}`, c.title, tx, cy, tw, th, TFS, { ...SERIF, color: "brand:primary", lineHeight: 1.15 }),
-      txt(`Card text: ${c.title}`, c.text, tx, cy + th + 6, tw, bh, BFS, { color: "ink", lineHeight: 1.45 })]
-  })
-  return page(s.heading, [
-    shp("Chapter field", "rect", 0, 0, z.width, FH, "brand:primary"), shp("Chapter rule", "rect", 0, FH, z.width, 4, "brand:accent"),
-    ...(n != null ? [txt("Chapter number", String(n).padStart(2, "0"), z.width - M - NUMW, 36, NUMW, 100, 88, { ...SERIF, color: "brand:secondary", align: "right", lineHeight: 1 })] : []),
-    ...head.layers, ...rows,
-    pImprint(t.artifactType, z),
-  ])
+/** Teaching pages from the shared sections, TWO CHAPTERS TO A LETTER PAGE (wave 159 round QZ, lane QT — the guides and the prep
+ *  booklet read thin at one chapter a page: a band, three rows and a third of a page of air, twenty pages of it). Each chapter
+ *  opens on its own brand band — the chapter numeral in the serif, its label in the secondary, the heading in the serif — then
+ *  its line, then its three cards side by side (a serif title over plain words), so two chapters fill the page the way a printed
+ *  handbook does. An odd last chapter shares its page with a ruled notes panel, never with blank paper. Every heading of every
+ *  section prints (the guides' chapter rule), and the words are still template-copy's — one vocabulary with the box. */
+function teachPages(t: DesignTemplate, z: DesignSize, sections: ReadonlyArray<Pick<TemplateSection, "eyebrow" | "heading" | "sub" | "cards">>, firstNumber: number | null = 1): DesignPage[] {
+  const out: DesignPage[] = []
+  for (let i = 0; i < sections.length; i += 2) out.push(teachPair(t, z, sections.slice(i, i + 2), firstNumber == null ? null : firstNumber + i))
+  return out
+}
+function teachPair(t: DesignTemplate, z: DesignSize, secs: ReadonlyArray<Pick<TemplateSection, "eyebrow" | "heading" | "sub" | "cards">>, n0: number | null): DesignPage {
+  const M = 48, W = z.width - 2 * M, TOP = 30, FOOT = z.height - z.safe - 6.5 * 1.3 * 4 - 16, GAP = 24, CG = 18, CW = (W - 2 * CG) / 3
+  const HALF = (FOOT - TOP - GAP) / 2
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const layers: L[] = [shp("Top bar", "rect", 0, 0, z.width, 12, "brand:primary")]
+  const block = (s: Pick<TemplateSection, "eyebrow" | "heading" | "sub" | "cards">, n: number | null, y0: number) => {
+    const NUM = n != null ? 74 : 0, hx = M + (NUM ? NUM + 14 : 22), hw = W - (hx - M) - 22
+    const hH = tHeight(s.heading, 23, hw, 1.1, "display"), bandH = Math.max(80, Math.ceil(18 + 8.5 * 1.2 + 7 + hH + 16))
+    const sub = tHeight(s.sub, 13, W, 1.4)
+    // the largest card type that fits the chapter's half of the page (a long card steps the words down, never over the next band)
+    let TFS = 18, BFS = 13.5, th = 0, bh = 0
+    for (;;) {
+      th = Math.max(...s.cards.map((c) => tHeight(c.title, TFS, CW, 1.15, "display"))) + 3
+      bh = Math.max(...s.cards.map((c) => tHeight(c.text, BFS, CW, 1.45))) + 3
+      if (bandH + 3 + 12 + sub + 14 + 14 + th + 6 + bh <= HALF || BFS <= 10.5) break
+      BFS -= 0.5; TFS -= 0.5
+    }
+    const cardsH = 14 + th + 6 + bh, room = HALF - (bandH + 3 + 12 + sub + 14), cTop = y0 + bandH + 3 + 12 + sub + 14 + Math.max(0, Math.min(24, (room - cardsH) / 2))
+    layers.push(shp("Chapter field", "rect", M, y0, W, bandH, "brand:primary"), shp("Chapter rule", "rect", M, y0 + bandH, W, 3, "brand:accent"))
+    if (n != null) layers.push(
+      txt("Chapter number", pad(n), M + 12, y0 + (bandH - 48) / 2, NUM - 12, 50, 44, { ...SERIF, color: "brand:secondary", lineHeight: 1, align: "center" }),
+      shp("Chapter number rule", "rect", M + NUM + 2, y0 + 16, 1, bandH - 32, "brand:secondary", { opacity: 0.7 }))
+    const headH = 8.5 * 1.2 + 7 + hH
+    layers.push(...column(hx, y0 + (bandH - headH) / 2, hw).label(s.eyebrow, 8.5, "brand:secondary").gap(7).serif("Heading", s.heading, 23, { color: "white", lineHeight: 1.1 }).layers)
+    layers.push(txt("Subheading", s.sub, M, y0 + bandH + 3 + 12, W, sub + 2, 13, { color: "muted", lineHeight: 1.4 }))
+    s.cards.forEach((c, i) => {
+      const x = M + i * (CW + CG)
+      layers.push(shp(`Card rule ${i + 1}`, "rect", x, cTop, 30, 2.5, "brand:accent"),
+        txt(`Card title: ${c.title}`, c.title, x, cTop + 14, CW, th, TFS, { ...SERIF, color: "brand:primary", lineHeight: 1.15 }),
+        txt(`Card text: ${c.title}`, c.text, x, cTop + 14 + th + 6, CW, bh, BFS, { color: "ink", lineHeight: 1.45 }))
+    })
+  }
+  block(secs[0], n0, TOP)
+  if (secs[1]) block(secs[1], n0 == null ? null : n0 + 1, TOP + HALF + GAP)
+  else {
+    // an odd last chapter: the lower half is the reader's own — a notes panel ruled to the foot, on the family's band grammar
+    const y0 = TOP + HALF + GAP
+    layers.push(shp("Notes field", "rect", M, y0, W, 40, "brand:primary"), shp("Notes rule", "rect", M, y0 + 40, W, 3, "brand:accent"),
+      txt("Notes label", "Your notes", M + 22, y0 + 10, W - 44, 22, 17, { ...SERIF, color: "white", lineHeight: 1.1 }))
+    const lines = Math.floor((HALF - 64) / 30)
+    for (let k = 0; k < lines; k++) layers.push(shp(`Notes line ${k + 1}`, "rule", M, y0 + 64 + k * 30 + 22, W, 0.7, "muted"))
+  }
+  return page(n0 == null ? secs.map((s) => s.heading).join(" · ") : `Chapters ${pad(n0)}${secs[1] ? `–${pad(n0 + 1)}` : ""}`, [...layers, pImprint(t.artifactType, z)])
+}
+/** The prep checklist page (the seller guide's worksheet, and the prep booklet's — one page, two templates). */
+function prepChecklistPage(t: DesignTemplate, z: DesignSize): DesignPage {
+  return page("Prep checklist", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your prep checklist", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
+    shp("Heading rule", "rect", 36, 108, 48, 3, "brand:accent"),
+    txt("Column who", "Who", 404, 124, 80, 14, 9, { bold: true, caps: true, tracking: TRACK, color: "muted" }), txt("Column when", "By when", 500, 124, 76, 14, 9, { bold: true, caps: true, tracking: TRACK, color: "muted" }),
+    // round QZ (lane QT): the six steps fill the page to the fine print, each with a line for who does it and by when
+    ...PREP_STEPS.flatMap((x, i) => { const step = (z.height - z.safe - 6.5 * 1.3 * 4 - 24 - 146) / PREP_STEPS.length, y = 146 + i * step
+      return [...(i ? [shp(`Divider ${i}`, "rule", 36, y - 14, 540, 0.6, "muted")] : []), shp(`Box ${i + 1}`, "rect", 36, y + 2, 20, 20, null, { stroke: "brand:primary", strokeWidth: 1.3 }),
+        txt(`Step ${i + 1}`, x.title, 70, y, 320, 24, 17, { ...SERIF, color: "brand:primary" }), txt(`Detail ${i + 1}`, x.text, 70, y + 26, 320, 34, 12.5, { color: "ink", lineHeight: 1.4 }),
+        shp(`Who line ${i + 1}`, "rule", 404, y + 26, 84, 0.8, "muted"), shp(`When line ${i + 1}`, "rule", 500, y + 26, 76, 0.8, "muted")] }),
+    pImprint(t.artifactType, z)])
 }
 /** Write-in questions: a bold prompt and a line to write on, `step` apart. */
 function writeIns(labels: readonly string[], x: number, y: number, w: number, step: number, fs = 12): L[] {
@@ -2752,25 +2805,56 @@ function agentTeamFront(t: DesignTemplate, z: DesignSize): DesignPage {
     fld("License", "agent.license", 36, 136, 340, 18, 11, { color: "white" }),
     fld("Brokerage", "brokerage.name", 36, 158, 340, 18, 11, { color: "white" }),
     txt("Promise", AGENT_TEAM.meetSub, 36, 192, 340, 50, 12, { color: "white", lineHeight: 1.35 }),
-    // ROUND 2 review: each card is as tall as its words (an accent bar no longer runs down an empty box), set at 15 pt, and the
-    // page closes on a signed foot — the agent's name in the serif above the brand, the logo opposite — instead of an empty band
-    ...fittedCard(AGENT_TEAM.decisions.title, AGENT_TEAM.decisions.text, 36, 372, 540, 15),
-    ...fittedCard(AGENT_TEAM.tools.title, AGENT_TEAM.tools.text, 36, 372 + fittedCardH(AGENT_TEAM.decisions.title, AGENT_TEAM.decisions.text, 540, 15) + 40, 540, 15),
+    // Round QZ (lane QT): the two promises stood stacked in the top of the white half with a dead band above the sign-off (scored
+    // 21). They are now a headed, numbered pair set side by side — serif numeral, rule, title, text — so the half reads as one
+    // section and the page closes on the signed foot without a gap.
+    ...agentTeamWork(),
     shp("Sign-off rule", "rule", 36, 616, 540, 0.8, "muted"),
     fld("Sign-off", "agent.name", 36, 630, 340, 30, 24, { ...SERIF, color: "brand:primary" }), fld("Sign-off brand", "brand.display_name", 36, 664, 340, 16, 10.5, { color: "muted" }),
     logo(426, 630, 150, 56),
     pImprint(t.artifactType, z),
   ])
 }
+/** The front's white half: a headed pair of numbered columns (how decisions are made, what the tools do). */
+function agentTeamWork(): L[] {
+  const M = 36, GAP = 36, CW = (540 - GAP) / 2
+  const [head, y1] = fit("Work heading", AGENT_TEAM.workHeading, M, 384, 540, 22, { ...SERIF, color: "brand:primary", lineHeight: 1.15 })
+  const top = y1 + 26
+  return [
+    eyebrow(AGENT_TEAM.workEyebrow, M, 364, 400, 10), head, shp("Work heading rule", "rect", M, y1 + 6, 44, 2.5, "brand:accent"),
+    ...[AGENT_TEAM.decisions, AGENT_TEAM.tools].flatMap((c, i) => {
+      const x = M + i * (CW + GAP)
+      const [title, ty] = fit(`Card title: ${c.title}`, c.title, x, top + 50, CW, 15, { bold: true, color: "brand:primary", lineHeight: 1.2 })
+      const [body] = fit(`Card text: ${c.title}`, c.text, x, ty + 6, CW, 12.5, { color: "ink", lineHeight: 1.45 })
+      return [txt(`Number ${i + 1}`, `0${i + 1}`, x, top, 60, 36, 32, { ...SERIF, color: "brand:accent", lineHeight: 1 }), shp(`Rule ${i + 1}`, "rule", x, top + 40, CW, 0.8, "brand:primary"), title, body]
+    }),
+  ]
+}
+/** The back: who does what (four roles, each card as tall as the taller of its row), then what a client can expect — ruled rows
+ *  spaced to the foot — beside the agent's contact block and a QR. Round QZ (lane QT): the role cards were a fixed 130 pt, so an
+ *  accent bar ran down empty space under two-line roles, and the promise list stopped half way down the page (scored 21). */
 function agentTeamBack(t: DesignTemplate, z: DesignSize): DesignPage {
+  const M = 36, GAP = 28, CW = (540 - GAP) / 2, FS = 14, ROW_GAP = 30
+  const roles = AGENT_TEAM.roles
+  const rows = [0, 2].map((i) => Math.max(fittedCardH(roles[i].title, roles[i].text, CW, FS), fittedCardH(roles[i + 1].title, roles[i + 1].text, CW, FS)))
+  const ys = [122, 122 + rows[0] + ROW_GAP]
+  const expectTop = ys[1] + rows[1] + 44
+  const FOOT = z.height - z.safe - 6.5 * 1.3 * 4 - 22
+  const listTop = expectTop + 30, LW = 318, rowH = (FOOT - listTop) / AGENT_TEAM.promises.length
   return page("The team", [
-    shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("The team behind your sale", 36, 44, 400, 10),
-    txt("Heading", "Who does what", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
-    ...AGENT_TEAM.roles.flatMap((r, i) => card(r.title, r.text, 36 + (i % 2) * 280, 120 + Math.floor(i / 2) * 150, 260, 130, 12)),
-    eyebrow("What you can expect", 36, 432, 400, 10),
-    ...AGENT_TEAM.promises.flatMap((x, i) => [ico("check", 36, 452 + i * 40, 18), txt(`Promise ${i + 1}`, x, 62, 454 + i * 40, 300, 32, 12)]),
-    ...contactBlock(380, 452, 196, 10), qr(440, 560, 96),
-    txt("QR caption", "Scan to reach your agent", 400, 660, 176, 24, 9, { align: "center", color: "muted" }),
+    shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("The team behind your sale", M, 44, 400, 10),
+    txt("Heading", "Who does what", M, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
+    ...roles.flatMap((r, i) => card(r.title, r.text, M + (i % 2) * (CW + GAP), ys[Math.floor(i / 2)], CW, rows[Math.floor(i / 2)], FS)),
+    shp("Expect rule", "rule", M, expectTop - 18, 540, 0.8, "muted"),
+    eyebrow("What you can expect", M, expectTop, 400, 10),
+    ...AGENT_TEAM.promises.flatMap((x, i) => {
+      const y = listTop + i * rowH, th = tHeight(x, 13.5, LW - 34, 1.3)
+      return [ico("check", M, y + (rowH - 20) / 2, 20), txt(`Promise ${i + 1}`, x, M + 34, y + (rowH - th) / 2, LW - 34, th + 4, 13.5, { lineHeight: 1.3 }),
+        ...(i < AGENT_TEAM.promises.length - 1 ? [shp(`Promise rule ${i + 1}`, "rule", M + 34, y + rowH - 0.5, LW - 34, 0.5, "muted")] : [])]
+    }),
+    shp("Contact divider", "rule", 390, listTop, 0.8, FOOT - listTop, "muted"),
+    ...contactBlock(414, listTop + 4, 162, 11.5), qr(432, FOOT - 132, 118),
+    txt("QR caption", "Scan to reach your agent", 414, FOOT - 10, 162, 16, 9.5, { align: "center", color: "muted" }),
     pImprint(t.artifactType, z),
   ])
 }
@@ -2979,15 +3063,24 @@ function listingTrifoldPages(t: DesignTemplate): DesignPage[] {
   // cover, the beds, baths and size on the flap, the description inside — and no photo competes with the cover's.
   const fx = flap.x + P, fw = flap.w - 2 * P
   const fc = chapterHead(1, C.flapEyebrow, fx, 48, fw, true).gap(8).serif("Flap heading", C.flapTitle, 24, { color: "white", lineHeight: 1.06 }).gap(12).rule(32, "brand:secondary")
-  // the flap's facts share its height evenly (no dead band between the facts and the foot of the panel)
+  // round QZ (lane QT): the three facts sat in tall empty bands down the whole flap (integrator: 21). They are a ruled block of
+  // three now, and the flap's lower half says when to come (the open-house date the listing desk set — an invitation when none is
+  // set, never an invented day) and what to ask for, closed by the flap's rule at the foot
   const facts: L[] = []
-  const f0 = fc.y + 26, rh = (FOOT - f0) / 3
+  const f0 = fc.y + 22, rh = 50
   ;(["listing.beds", "listing.baths", "listing.sqft"] as const).forEach((f, i) => {
     const top = f0 + i * rh
     facts.push(shp(`Fact rule ${i + 1}`, "rect", fx, top, fw, 0.6, "white", { opacity: 0.45 }),
-      fld(DESIGN_FIELDS[f], f, fx, top + (rh - 36) / 2, fw, 38, 30, { ...SERIF, color: "white", lineHeight: 1.05 }))
+      fld(DESIGN_FIELDS[f], f, fx, top + (rh - 30) / 2, fw, 32, 25, { ...SERIF, color: "white", lineHeight: 1.05 }))
   })
-  facts.push(shp("Fact rule 4", "rect", fx, FOOT, fw, 0.6, "white", { opacity: 0.45 }))
+  facts.push(shp("Fact rule 4", "rect", fx, f0 + 3 * rh, fw, 0.6, "white", { opacity: 0.45 }))
+  const visit = column(fx, f0 + 3 * rh + 26, fw).label(C.flapVisitLabel, 7.5, "brand:secondary").gap(6)
+    .field("Open house", "listing.open_house", 15, 2, { ...SERIF, color: "white", lineHeight: 1.15 }).gap(18)
+    .label(C.flapAskLabel, 7.5, "brand:secondary").gap(8)
+  const askTop = visit.y
+  C.flapAsk.forEach((a, i) => facts.push(ico("check", fx, askTop + i * 24, 12, "brand:secondary"),
+    txt(`Ask ${i + 1}`, a, fx + 20, askTop + i * 24 - 1, fw - 20, 16, 10, { color: "white", lineHeight: 1.3 })))
+  facts.push(...visit.layers, shp("Fact rule 5", "rect", fx, FOOT, fw, 0.6, "white", { opacity: 0.45 }))
   // the back: who to call, then the code — the gaps between the words, the contact lines and the code are equal
   const bx = back.x + P, bw = back.w - 2 * P
   const bc = chapterHead(5, C.backEyebrow, bx, 112, bw).gap(8).serif("Back heading", C.backTitle, 24, { lineHeight: 1.06 }).gap(10).text("Back words", C.backBody, 9.5, { lineHeight: 1.45 }).gap(12).rule()
@@ -3229,17 +3322,20 @@ function marketSlides(t: DesignTemplate): DesignPage[] {
 /** 2 · MARKET PULSE — the email header: the logo on a white plate, the brand and the section line on the brand field. */
 function marketEmailHeader(t: DesignTemplate): DesignPage[] {
   return [page("Header", [
-    // the masthead field (section line, brand in the serif) framed by a corner of the secondary colour, with the logo plate and a
+    // the masthead field (section line, brand in the serif) framed by a corner of the secondary color, with the logo plate and a
     // quiet legal strip forming one white L around it: 14 px is the smallest type a phone reads (the save gate's floor), and set
-    // in muted ink on white across the full width the compliance line stays legible without competing with the brand
-    shp("Plate", "rect", 0, 0, 140, 110, "white"),
-    logo(16, 25, 108, 60),
-    shp("Legal strip", "rect", 0, 110, 600, 90, "white"),
-    shp("Rule", "rect", 140, 0, 4, 110, "brand:secondary"),
-    shp("Base rule", "rect", 140, 106, 460, 4, "brand:secondary"),
-    txt("Section label", FAMILY_COPY.market.emailLine, 164, 16, 420, 18, 14, { bold: true, caps: true, tracking: TRACK, color: "brand:secondary" }),
-    fld("Brand", "brand.display_name", 164, 38, 420, 40, 32, { ...SERIF, color: "white", lineHeight: 1.08 }),
-    imprint(t.artifactType, 16, 122, 568, 68, 14, "muted"),
+    // in muted ink on white across the full width the compliance line stays legible without competing with the brand.
+    // Round QZ (lane QT): the strip was 90 px and most brands' imprint takes two 14 px lines, so a band of empty white sat
+    // under the legal line (scored 21). The field now takes 124 px; the strip keeps room for a three-line imprint (a brokerage
+    // License # line makes three) and no more.
+    shp("Plate", "rect", 0, 0, 150, 124, "white"),
+    logo(18, 30, 114, 64),
+    shp("Legal strip", "rect", 0, 124, 600, 76, "white"),
+    shp("Rule", "rect", 150, 0, 4, 124, "brand:secondary"),
+    shp("Base rule", "rect", 150, 120, 450, 4, "brand:secondary"),
+    txt("Section label", FAMILY_COPY.market.emailLine, 178, 26, 404, 18, 14, { bold: true, caps: true, tracking: TRACK, color: "brand:secondary" }),
+    fld("Brand", "brand.display_name", 178, 50, 404, 48, 34, { ...SERIF, color: "white", lineHeight: 1.08 }),
+    imprint(t.artifactType, 16, 132, 568, 64, 14, "muted"),
   ], "brand:primary")]
 }
 
@@ -3844,7 +3940,7 @@ function discoveryPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
 }
 
 /** The welcome note's letter (lane Y2's words; ZT2 round 2 lifted it out so the signature can follow the letter's own last line). */
-const WELCOME_LETTER = "Thank you for asking me to help you plan the sale of your home. Selling a home is a personal decision, and this plan starts from what you have told me so far.\n\nInside you will find your pre-listing presentation, a short questionnaire about the home, an introduction to who will work with you and a guide to preparing for photos. Read them when it suits you, and answer the questions only as far as you are comfortable.\n\nWhen we meet, we will go through your timing, the home itself, how buyers will find it and what selling could mean for you financially. Nothing is decided until you decide it.\n\nWith thanks,"
+const WELCOME_LETTER = "Thank you for asking me to help you plan the sale of your home. Selling a home is a personal decision, and this plan starts from what you have told me so far.\n\nInside you will find your seller prep booklet, a short questionnaire about the home and your goals, a description of the home for you to check and a guide to preparing it for photos. Read them when it suits you, and answer the questions only as far as you are comfortable.\n\nWhen we meet, we will go through your timing, the home itself, how buyers will find it and what selling could mean for you financially. Nothing is decided until you decide it.\n\nWith thanks,"
 
 const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> & { author?: typeof DESIGN_TEMPLATE_AUTHOR_Y2 | typeof DESIGN_TEMPLATE_AUTHOR_ZT; pages: (t: DesignTemplate, z: DesignSize) => DesignPage[] }> = [
   { id: "fp-flyer-feature", artifactType: "flyer", label: "Feature flyer", description: "Signature Listing family. A full-bleed photograph under a brand scrim with the address and price set in the editorial serif, the beds, baths and size as a serif strip, the listing's own description, your contact lines and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
@@ -3920,29 +4016,27 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
   { id: "fp-email-header", artifactType: "email_header", label: "Email header", description: "Market Pulse family. Your logo on a white plate, the section line and your brand name in the serif on the brand field for the top of an email; the imprint sits beneath a hairline.", size: "email_header_600x200", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => marketEmailHeader(t) },
   // ── THE SELLER BOX KIT (OC-30) — seven pieces, each with a QR to the seller's digital kit ────────────────────────────────
-  { id: "fp-box-pre-listing-presentation", artifactType: "pre_listing_presentation", label: "Pre-listing presentation", description: "Cover, welcome, meet your agent, the process, then pricing, preparation, marketing, showings, offers, closing and money explained one page at a time, a plan to fill in together and the QR to the digital kit.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+  // Round QZ (lane QT): the box's first piece is the SELLER's prep booklet, not the agent's presentation (the tombstone at
+  // RETIRED_DESIGN_ARTIFACT_TYPES). The chapters are the presentation's explanatory sections (template-copy
+  // PRESENTATION_SECTION_KEYS — the same headings the box's printed booklet sets), two to a page; no "meet your agent" page, no
+  // page filled in together at the meeting, and no figure of the seller's anywhere.
+  { id: "fp-box-seller-prep-booklet", artifactType: "seller_prep_booklet", label: "Seller prep booklet", description: "The seller's own guide for the box: a cover that says who prepared it, contents, how a sale runs from today to the closing table, seventeen chapters on pricing, preparation, marketing, showings, offers and closing set two to a page, a prep checklist, what to bring to our meeting, and a resources page with the QR to the digital kit. No price, estimate or figure of the seller's is printed.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => {
       const im = () => pImprint(t.artifactType, z)
-      const chapters = PRESENTATION_SECTION_KEYS.map((k, i) => teachPage(t, z, copyOf(k), i + 1))
+      const sections = PRESENTATION_SECTION_KEYS.map((k) => copyOf(k))
       return [
-        // ROUND 2 review: the cover opens on the brand field with the family's ring motif (the lid's), the title in the serif and
-        // the photograph breaking the field's edge on a white ring — then who prepared it, and the logo on paper where it reads
         page("Cover", [shp("Cover field", "rect", 0, 0, 612, 420, "brand:primary"),
           shp("Cover ring", "ellipse", 352, -150, 470, 470, null, { stroke: "brand:secondary", strokeWidth: 1.2 }), shp("Cover ring inner", "ellipse", 432, -70, 310, 310, null, { stroke: "brand:secondary", strokeWidth: 0.8, opacity: 0.6 }),
-          eyebrow("Pre-listing", 36, 74, 300, 10, "brand:secondary"),
-          txt("Title", "Your pre-listing plan", 36, 96, 330, 112, 46, { ...SERIF, color: "white", lineHeight: 1.05 }),
-          shp("Title rule", "rect", 36, 222, 48, 3, "brand:secondary"),
-          txt("Subtitle", "Built around your goals and your home", 36, 240, 300, 44, 15, { color: "white", lineHeight: 1.35 }),
-          shp("Photo ring", "ellipse", 338, 297, 246, 246, "white"), photo("Agent or home photo", 346, 305, 230, 230, { mask: "circle" }),
+          eyebrow("Seller prep", 36, 74, 300, 10, "brand:secondary"),
+          txt("Title", "Getting your home ready to sell", 36, 96, 330, 150, 40, { ...SERIF, color: "white", lineHeight: 1.05 }),
+          shp("Title rule", "rect", 36, 248, 48, 3, "brand:secondary"),
+          txt("Subtitle", "How a home is prepared, priced, marketed and sold, and what to bring to our meeting.", 36, 264, 290, 66, 14, { color: "white", lineHeight: 1.35 }),
+          shp("Photo ring", "ellipse", 338, 297, 246, 246, "white"), photo("Home photo", 346, 305, 230, 230, { mask: "circle" }),
           txt("Prepared by", "Prepared by", 36, 452, 260, 12, 8, { bold: true, caps: true, tracking: TRACK, color: "muted" }),
           fld("Agent", "agent.name", 36, 468, 280, 32, 26, { ...SERIF, color: "brand:primary" }),
           fld("License", "agent.license", 36, 506, 280, 15, 10.5, { color: "muted" }), fld("Brokerage", "brokerage.name", 36, 524, 280, 15, 10.5, { color: "muted" }),
           shp("Logo rule", "rule", 36, 588, 540, 0.8, "muted"), logo(36, 606, 160, 60), im()]),
-        // ZT2 round 2: the welcome opens on the same brand field as every chapter (teachPage), so the story starts in its own voice
-        { ...teachPage(t, z, { eyebrow: "Welcome", heading: "We start with you", sub: "A plan, not a pitch.", cards: [{ title: "Your goals", text: "Timing, price expectations and what success means to you — in your words." }, { title: "Your options", text: "The choices in front of you and their trade-offs, before anything is signed." }, { title: "Your next step", text: "A short questionnaire so our meeting is about your home, not general talk." }] }), name: "Welcome" },
-        agentTeamFront(t, z),
-        // ROUND 2 review: the five steps fill the page as one timeline — the rings joined by the accent line, each step numbered in
-        // the serif — instead of five rows on the top half over an empty band
+        contentsPage(t, z, sections, ["Your prep checklist", "What to bring to our meeting", "Your resources"]),
         (() => {
           const steps: Array<[DesignIcon, string, string]> = [["home", "Understand the home", "Its story, its updates, what a buyer will ask."], ["tag", "Price it with evidence", "Recent nearby sales and today's competition."], ["camera", "Prepare and present", "Repairs, staging and photography."], ["calendar", "Market and show", "Launch, showings and feedback."], ["key", "Negotiate and close", "Offers, inspections and the hand-over."]]
           const TOP = 150, S = 56, FOOT = z.height - z.safe - 6.5 * 1.3 * 4 - 24, ROW = (FOOT - TOP - S * 1.7) / (steps.length - 1)
@@ -3955,12 +4049,20 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
                 txt(`Step number ${i + 1}`, String(i + 1).padStart(2, "0"), 506, top, 70, 40, 32, { ...SERIF, color: "brand:primary", align: "right", opacity: 0.35 })]
             }), im()])
         })(),
-        ...chapters,
-        page("Your plan", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Consultation", 36, 48, 300, 10), txt("Heading", "Your plan, filled in together", 36, 66, 540, 44, 28, { color: "brand:primary" }), txt("Subheading", "We complete this page at our meeting. Nothing on it is decided before then.", 36, 116, 540, 24, 13, { color: "muted" }), ...writeIns(["Target date to list", "Price range we agree on", "Work to finish before photos", "Next actions, and who does each", "Questions to answer before you decide"], 36, 170, 540, 100), im()]),
-        // ZT2 round 2: the close was a heading, a line and a code over half a page of white; it is the back cover now — the brand
-        // field with the invitation in the serif and the code on a white plate, then your card and your logo on paper
-        page("Next step", [shp("Close field", "rect", 0, 0, 612, 420, "brand:primary"), shp("Close rule", "rect", 0, 420, 612, 4, "brand:accent"),
-          ...column(48, 120, 330).label("Your next step", 9, "brand:secondary").gap(12).serif("Heading", "See your plan online", 40, { color: "white" }).gap(16).text("Body", "Scan the code to open the same plan as this box, with each short video and its words.", 14, { color: "white", lineHeight: 1.45 }).layers,
+        ...teachPages(t, z, sections),
+        prepChecklistPage(t, z),
+        // What to bring: the papers a buyer, a lender or a title company will ask for — the box's own list is built from what is
+        // still missing for THIS seller (box-kit-pieces); the gallery's is the general list, with lines for the seller's questions
+        page("What to bring", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Before we meet", 36, 44, 300, 10),
+          txt("Heading", "What to bring to our meeting", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }), shp("Heading rule", "rect", 36, 108, 48, 3, "brand:accent"),
+          txt("Subheading", "Gathering these now saves days once a buyer is found. Bring what you have; we will find the rest together.", 36, 122, 540, 36, 12.5, { color: "muted", lineHeight: 1.4 }),
+          ...SELLER_PREP_BRING.flatMap((x, i) => { const col = i % 2, row = Math.floor(i / 2), x0 = 36 + col * 280, y0 = 178 + row * 78
+            return [shp(`Box ${i + 1}`, "rect", x0, y0 + 2, 15, 15, null, { stroke: "brand:primary", strokeWidth: 1.2 }), txt(`Item ${i + 1}`, x.title, x0 + 26, y0, 234, 20, 13.5, { bold: true, color: "brand:primary" }), txt(`Why ${i + 1}`, x.text, x0 + 26, y0 + 21, 234, 46, 11.5, { color: "ink", lineHeight: 1.38 })] }),
+          shp("Questions field", "rect", 36, 178 + Math.ceil(SELLER_PREP_BRING.length / 2) * 78 + 8, 540, 34, "brand:primary"),
+          txt("Questions label", "Questions you want answered", 54, 178 + Math.ceil(SELLER_PREP_BRING.length / 2) * 78 + 17, 500, 18, 13, { ...SERIF, color: "white" }),
+          ...[0, 1, 2, 3, 4].map((k) => shp(`Question line ${k + 1}`, "rule", 36, 178 + Math.ceil(SELLER_PREP_BRING.length / 2) * 78 + 72 + k * 30, 540, 0.7, "muted")), im()]),
+        page("Your resources", [shp("Close field", "rect", 0, 0, 612, 420, "brand:primary"), shp("Close rule", "rect", 0, 420, 612, 4, "brand:accent"),
+          ...column(48, 120, 330).label("Your resources", 9, "brand:secondary").gap(12).serif("Heading", "Your prep guide online", 40, { color: "white" }).gap(16).text("Body", "Scan the code to open this booklet online, the short videos with their words, and the questions to answer before we meet.", 14, { color: "white", lineHeight: 1.45 }).layers,
           shp("Code plate", "rect", 404, 120, 160, 160, "white", { radius: 12 }), qr(416, 132, 136),
           ...contactRows(48, 470, 330, 13).layers, logo(404, 478, 160, 60), im()]),
       ]
@@ -4025,7 +4127,7 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
       ...contactBlock(390, 530, 186, 9), qr(476, 610, 90),
       pImprint(t.artifactType, z),
     ])] },
-  { id: "fp-seller-guide", artifactType: "seller_guide", label: "Seller guide", description: "A 24-page guide for sellers: a cover, contents, nineteen one-page chapters from first goals to moving day, a prep checklist, a goals worksheet and a back page with your contact block and QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+  { id: "fp-seller-guide", artifactType: "seller_guide", label: "Seller guide", description: "A guide for sellers: a cover, contents, nineteen chapters from first goals to moving day set two to a page, each opened on its own numbered band with three short cards, a prep checklist, a goals worksheet and a back page with your contact block and QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => {
       const im = () => pImprint(t.artifactType, z)
       return [
@@ -4038,15 +4140,14 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
           txt("Subtitle", "What happens, in what order, and what you decide at each step.", 36, 548, 540, 40, 15, { color: "muted" }),
           fld("Agent", "agent.name", 36, 620, 360, 26, 16, { ...SERIF, color: "brand:primary" }), fld("Brand", "brand.display_name", 36, 648, 360, 18, 11, { color: "muted" }), im()]),
         contentsPage(t, z, SELLER_SECTIONS, ["Your prep checklist", "Your goals worksheet"]),
-        ...SELLER_SECTIONS.map((sec, i) => teachPage(t, z, sec, i + 1)),
-        page("Prep checklist", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your prep checklist", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
-          ...PREP_STEPS.flatMap((x, i) => [shp(`Box ${i + 1}`, "rect", 36, 130 + i * 84, 18, 18, null, { stroke: "brand:primary", strokeWidth: 1.2 }), txt(`Step ${i + 1}`, x.title, 66, 128 + i * 84, 500, 22, 14, { bold: true, color: "brand:primary" }), txt(`Detail ${i + 1}`, x.text, 66, 152 + i * 84, 500, 20, 11, { color: "muted" })]), im()]),
+        ...teachPages(t, z, SELLER_SECTIONS),
+        prepChecklistPage(t, z),
         page("Goals worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your goals worksheet", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
           ...writeIns(["When do you need to move?", "Is your next home secured?", "What must the sale cover?", "What would make this sale a success?", "What worries you most?", "Questions for your agent"], 36, 120, 540, 96), im()]),
         page("Back", [shp("Back field", "rect", 0, 0, 612, 300, "brand:primary"), txt("Back title", "Questions at any step? Ask a person.", 36, 110, 540, 80, 34, { ...SERIF, color: "white", lineHeight: 1.1 }), ...contactBlock(36, 340, 330, 13), qr(420, 340, 150), fld("License", "agent.license", 36, 470, 330, 18, 10, { color: "muted" }), logo(36, 560, 160, 60), im()]),
       ]
     } },
-  { id: "fp-buyer-guide", artifactType: "buyer_guide", label: "Buyer guide", description: "A guide for buyers: a cover, contents, sixteen one-page chapters from representation to the first months of owning, three worksheets (home search, budget, tour and compare) and a back page with your contact block and QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+  { id: "fp-buyer-guide", artifactType: "buyer_guide", label: "Buyer guide", description: "A guide for buyers: a cover, contents, sixteen chapters from representation to the first months of owning set two to a page, three worksheets (home search, budget, tour and compare) and a back page with your contact block and QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => {
       const im = () => pImprint(t.artifactType, z)
       const cols = ["Home A", "Home B", "Home C"]
@@ -4056,7 +4157,7 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
           txt("Subtitle", "Representation, money, the search, the offer and closing, one step at a time.", 36, 596, 540, 40, 14, { color: "muted" }),
           fld("Agent", "agent.name", 36, 650, 300, 24, 15, { ...SERIF, color: "brand:primary" }), logo(430, 640, 146, 54), im()]),
         contentsPage(t, z, BUYER_SECTIONS, ["Your home search worksheet", "Your budget worksheet", "Tour and compare"]),
-        ...BUYER_SECTIONS.map((sec, i) => teachPage(t, z, sec, i + 1)),
+        ...teachPages(t, z, BUYER_SECTIONS),
         page("Search worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your home search worksheet", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }), ...writeIns(BUYER_PLANNING_ROWS, 36, 120, 540, 110), im()]),
         page("Budget worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your budget worksheet", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
           txt("Note", "Fill this in with your lender. Your own comfort, not the approval amount, sets the number.", 36, 104, 540, 20, 11, { color: "brand:primary" }),
@@ -4112,6 +4213,92 @@ export const DESIGN_TEMPLATES: readonly DesignTemplate[] = TEMPLATE_DEFS.map((d)
   return t
 })
 export const designTemplateById = (id: string) => DESIGN_TEMPLATES.find((t) => t.id === id) ?? null
+
+// ═══ THE GALLERY IN THE APP (wave 159 round QZ, lane QT — owner: "template gallery should be used in the app.") ════════════════
+// The gallery is opened from wherever a printed or digital piece starts — a listing, a contact, the brand kit, the Academy,
+// the command palette — by ONE link shape, read back by ONE reader. A purpose orders the gallery (that purpose's templates first, the
+// rest after, nothing hidden); a listing (when the link carries one) is read by the store through the actor's listing scope.
+
+/** The purposes a gallery link may carry, in the order the gallery's filter shows them. Membership is DERIVED from each artifact
+ *  type's own facts (DESIGN_ARTIFACT_TYPES: listing, audience, mailed) wherever a fact says it; the two lists below are the rest. */
+export const DESIGN_GALLERY_PURPOSES = {
+  listing: { label: "Market a listing", line: "Flyers, brochures, sheets, signs, posts and mailers bound to a listing's own facts." },
+  seller: { label: "For a seller", line: "The seller's box, the prep booklet, the discovery questions and the market analysis slides." },
+  buyer: { label: "For a buyer", line: "The buyer guide, the consultation slides and the planning worksheet." },
+  stay_in_touch: { label: "Stay in touch", line: "Newsletters, postcards, email headers and posts for your sphere and your farm." },
+  brand: { label: "Your brand", line: "Your agent and team brochure, slide deck, booklet and email header in your brand kit." },
+  learning: { label: "Guides and learning", line: "Guides, booklets and worksheets that teach a client the steps." },
+} as const satisfies Record<string, { label: string; line: string }>
+export type DesignGalleryPurpose = keyof typeof DESIGN_GALLERY_PURPOSES
+const GALLERY_BRAND_TYPES: readonly DesignArtifactType[] = ["agent_team_brochure", "email_header", "slide_deck", "book", "lead_magnet", "thumbnail"]
+const GALLERY_LEARNING_TYPES: readonly DesignArtifactType[] = ["seller_guide", "buyer_guide", "buyer_consultation_worksheet", "lead_magnet", "book", "infographic"]
+const GALLERY_TOUCH_TYPES: readonly DesignArtifactType[] = ["newsletter", "market_newsletter", "email_header", "social_post", "infographic"]
+/** PURE — the purposes an artifact type serves (every type serves at least one; the gallery guard holds that). */
+export function designGalleryPurposesOf(type: DesignArtifactType): DesignGalleryPurpose[] {
+  const t = DESIGN_ARTIFACT_TYPES[type]
+  const out: DesignGalleryPurpose[] = []
+  if (t.listing) out.push("listing")
+  if (t.audience === "seller") out.push("seller")
+  if (t.audience === "buyer") out.push("buyer")
+  if (t.mailed || GALLERY_TOUCH_TYPES.includes(type)) out.push("stay_in_touch")
+  if (GALLERY_BRAND_TYPES.includes(type)) out.push("brand")
+  if (GALLERY_LEARNING_TYPES.includes(type)) out.push("learning")
+  return out
+}
+const isGalleryPurpose = (v: unknown): v is DesignGalleryPurpose => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_GALLERY_PURPOSES, v)
+const GALLERY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** PURE — THE ONE LINK into the gallery: the Design Studio on the Marketing Studio's Command tab, opened on its gallery. */
+export function designGalleryHref(purpose: DesignGalleryPurpose | null = null, o: { listingId?: string | null } = {}): string {
+  const q = ["tab=command", "design=gallery"]
+  if (purpose && isGalleryPurpose(purpose)) q.push(`for=${purpose}`)
+  if (o.listingId && GALLERY_UUID.test(o.listingId)) q.push(`listing=${o.listingId}`)
+  return `/dashboard/marketing/studio?${q.join("&")}`
+}
+/** PURE — THE ONE READER of that link: a purpose outside the vocabulary reads as none (the whole gallery), a listing that is not a
+ *  uuid reads as none (the store then reads a uuid through the listing scope and refuses one the actor may not use). */
+export function readDesignGalleryRequest(q: { purpose?: unknown; listingId?: unknown } | null | undefined): { purpose: DesignGalleryPurpose | null; listingId: string | null } {
+  const purpose: unknown = q?.purpose, listingId: unknown = q?.listingId
+  return { purpose: isGalleryPurpose(purpose) ? purpose : null, listingId: typeof listingId === "string" && GALLERY_UUID.test(listingId) ? listingId : null }
+}
+/** PURE — the gallery's templates in the order a purpose asks for: that purpose's first (catalog order), then every other one. */
+export function designGalleryOrder<T extends { artifactType: DesignArtifactType }>(templates: readonly T[], purpose: DesignGalleryPurpose | null): { first: T[]; rest: T[] } {
+  if (!purpose) return { first: [], rest: [...templates] }
+  const first = templates.filter((t) => designGalleryPurposesOf(t.artifactType).includes(purpose))
+  return { first, rest: templates.filter((t) => !first.includes(t)) }
+}
+
+/** THE GALLERY'S SAMPLE (round QZ, lane QT — the integrator scored the gallery 19–20: every thumbnail showed "Choose a photo",
+ *  "[Listing address]" and no logo). A thumbnail now previews the piece FINISHED: the tenant's brand kit and logo, the listing the
+ *  gallery was opened for (else a sample listing that says it is one), sample photographs, and a sample code. Every sample is
+ *  LABELED as one where it is shown (the gallery's "Sample" tag), never saved: a design created from the template starts from
+ *  the template, not from this preview. The photographs are synthetic images that carry their generator's provenance in their own
+ *  metadata (IPTC digital source type "trainedAlgorithmicMedia") — no stock or third-party photograph is used. */
+export const DESIGN_GALLERY_SAMPLE = {
+  listing: { id: "sample", address: "24 Sample Lane", city: "Sample City", state: "ST", price: 485000, beds: 3, baths: 2, sqft: 1840, zip: null,
+    description: "Sample description. A bright, open plan with a renovated kitchen, a covered porch and a fenced yard, set on a quiet street.", openHouse: null } satisfies DesignListingFacts,
+  photos: [{ path: "/modern-house-exterior.png", width: 1024, height: 612 }, { path: "/modern-house-with-pool.png", width: 1024, height: 680 }],
+  portrait: { path: "/professional-real-estate-agent.png", width: 1024, height: 680 },
+  scanUrl: "https://example.com/sample",
+} as const
+/** PURE — a template's thumbnail, finished: the page as `pageSvg` draws it for print (no editor placeholder anywhere), with the
+ *  brand kit's logo, the given listing's facts (else the sample listing), sample photographs at `origin` and a sample code.
+ *  `sample` says what the caller must label: true whenever any sample stands in (a sample photo always does). */
+export function designGalleryThumbnail(doc: DesignDocument, brand: DesignBrand, o: { listing: DesignListingFacts | null; origin: string; pixelWidth: number; pageIndex?: number }): { svg: string; sampleListing: boolean } {
+  const pi = Math.max(0, Math.min(doc.pages.length - 1, o.pageIndex ?? 0))
+  const origin = /^https:\/\/[^\s"'<>/]+$/.test(o.origin) ? o.origin : null
+  const images: NonNullable<SvgContext["images"]> = {}
+  let k = 0
+  for (const l of doc.pages[pi].layers) {
+    if (l.kind !== "image") continue
+    if (l.role === "logo") { if (brand.logoUrl && SAFE_HREF.test(brand.logoUrl)) images[l.id] = { href: brand.logoUrl, width: l.naturalWidth || l.w, height: l.naturalHeight || l.h }; continue }
+    const person = /agent|portrait|headshot|team|you\b/i.test(`${l.name} ${l.alt ?? ""}`)
+    const p = person ? DESIGN_GALLERY_SAMPLE.portrait : DESIGN_GALLERY_SAMPLE.photos[k++ % DESIGN_GALLERY_SAMPLE.photos.length]
+    if (origin) images[l.id] = { href: `${origin}${p.path}`, width: p.width, height: p.height }
+  }
+  const shown: DesignDocument = { ...doc, pages: doc.pages.map((p, i) => i !== pi ? p : { ...p, layers: p.layers.map((l) => (l.kind === "qr" && !l.scanUrl ? { ...l, scanUrl: DESIGN_GALLERY_SAMPLE.scanUrl } : l)) }) }
+  const listing = o.listing ?? DESIGN_GALLERY_SAMPLE.listing
+  return { svg: pageSvg(shown, pi, { brand, listing, images, mode: "export" }, { pixelWidth: o.pixelWidth }), sampleListing: !o.listing }
+}
 
 /** The kinds the editor's "Add" menu offers (round Z adds the vector shapes, the frame, the line and the brand gradient scrim). */
 export type NewLayerKind = "text" | "field" | "photo" | "shape" | "band" | "ellipse" | "icon" | "qr" | "triangle" | "polygon" | "star" | "arch" | "line" | "frame" | "gradient" | "heading"

@@ -336,6 +336,9 @@ export default async function ContactDetailPage({ params }: PageProps) {
   if (campaignsResult.error) console.error(`[crm/contact] running campaigns unreadable — bundles send unattributed: ${campaignsResult.error.message}`)
   const bundleCampaigns: CampaignOption[] = ((campaignsResult.data ?? []) as Array<{ id: string; campaign_name: string | null }>).map((c) => ({ id: c.id, name: c.campaign_name ?? "Untitled campaign" }))
 
+  // Wave 159 round QZ (lane QT): the gallery opens on the templates for this client's side of a sale
+  const designFor = contact.contact_type === "seller" || contact.contact_type === "both" ? "seller" : contact.contact_type === "buyer" ? "buyer" : "stay_in_touch"
+
   return (
     <div className="flex flex-col h-full min-h-screen bg-background">
       {/* Route parity: explicit cross-link to the full CRM workspace (portal /
@@ -348,6 +351,14 @@ export default async function ContactDetailPage({ params }: PageProps) {
         >
           <PanelsTopLeft className="h-3.5 w-3.5" />
           Open in full CRM workspace (portal, inbox, channels, credit, activity)
+        </Link>
+        {/* WAVE 159 round QZ (lane QT): a printed or digital piece for this client starts from the Design Studio gallery — the link shape is lib/design-studio/design-document.ts designGalleryHref (test:wave159-qt reads this href back through readDesignGalleryRequest). The
+            gallery opens on the templates for the client's side (seller, buyer, or staying in touch). */}
+        <Link
+          href={`/dashboard/marketing/studio?tab=command&design=gallery&for=${designFor}`}
+          className="ml-4 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+        >
+          Design a piece for this client
         </Link>
       </div>
 

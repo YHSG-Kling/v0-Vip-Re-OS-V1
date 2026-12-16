@@ -163,11 +163,14 @@ async function sectionTemplates() {
   const byType = new Map<string, number>()
   for (const t of D.DESIGN_TEMPLATES) byType.set(t.artifactType, (byType.get(t.artifactType) ?? 0) + 1)
   check(`exactly one template per artifact type (${types.length} types, ${D.DESIGN_TEMPLATES.length} templates)`, types.length >= 23 && D.DESIGN_TEMPLATES.length === types.length && types.every((t) => byType.get(t) === 1), Object.fromEntries(byType))
-  const boxKit = ["pre_listing_presentation", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"]
-  check("the seven seller box-kit pieces (OC-30, lane 159D's piece keys) each have a template", boxKit.every((k) => byType.get(k) === 1) && boxKit.every((k) => (D.BOX_KIT_DESIGN_TYPES as string[]).includes(k)))
+  // Rule, not waypoint (round QZ, lane QT): the box's pieces are DERIVED from the survivor (presell-policy BOX_KIT_PIECES — the
+  // first piece was renamed to the Seller Prep Booklet in round QZ), never restated here, so a rename cannot leave this list behind.
+  const boxKit: string[] = [...((await load("lib/listing-presentation/presell-policy.ts")).BOX_KIT_PIECES ?? [])]
+  check(`the seller box-kit pieces (OC-30, read from presell-policy BOX_KIT_PIECES: ${boxKit.length}) each have a template, and the studio's box list is exactly that list in that order`,
+    boxKit.length === 7 && boxKit.every((k) => byType.get(k) === 1) && JSON.stringify([...D.BOX_KIT_DESIGN_TYPES]) === JSON.stringify(boxKit), { boxKit, studio: D.BOX_KIT_DESIGN_TYPES })
   // Rule, not waypoint (wave 159 round Y, lane Y2 added and rewrote templates): every first-party template names the wave-159 lane
   // that wrote it, and the original 159S gallery keeps its author on every template Y2 did not rewrite.
-  const Y2_IDS = new Set(["fp-box-pre-listing-presentation", "fp-box-seller-discovery", "fp-box-home-description", "fp-box-welcome-note", "fp-agent-team-brochure", "fp-property-showcase", "fp-seller-guide", "fp-buyer-guide", "fp-buyer-consultation-worksheet", "fp-newsletter-market-letter"])
+  const Y2_IDS = new Set(["fp-box-seller-prep-booklet", "fp-box-seller-discovery", "fp-box-home-description", "fp-box-welcome-note", "fp-agent-team-brochure", "fp-property-showcase", "fp-seller-guide", "fp-buyer-guide", "fp-buyer-consultation-worksheet", "fp-newsletter-market-letter"])
   // Round Z (lane ZT) rebuilt the two tri-folds on the printer's real sheet and the six families in place (same ids, same types).
   const ZT_IDS = new Set(["fp-box-prep-trifold", "fp-brochure-trifold-listing", "fp-flyer-feature", "fp-social-square-listing", "fp-story-cover-arch", "fp-thumb-bold", "fp-property-sheet", "fp-infographic-glance", "fp-cma-slides", "fp-email-header", "fp-postcard-neighbor", "fp-box-just-listed-postcard", "fp-book-booklet", "fp-lead-magnet-guide", "fp-deck-clean", "fp-buyer-consult", "fp-open-house-sign", "fp-box-just-listed-sign"])
   check("every template is tagged origin: first-party with its author lane (159S, 159Y2 for the round-Y templates, 159ZT for the round-Z rebuilds)", D.DESIGN_TEMPLATES.every((t: any) => t.origin === "first-party" && /^lane 159[A-Z0-9]+$/.test(t.author) && t.build().template?.author === t.author && (ZT_IDS.has(t.id) ? t.author === "lane 159ZT" : Y2_IDS.has(t.id) || t.author === "lane 159S")))

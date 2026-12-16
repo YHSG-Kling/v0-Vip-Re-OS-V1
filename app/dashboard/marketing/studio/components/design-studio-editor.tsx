@@ -34,6 +34,8 @@ import {
   type DesignDocument, type DesignLayer, type DesignBrand, type DesignListingFacts, type DesignBoundFacts, type DesignColor, type DesignFieldKey, type DesignIcon,
   type DesignHistory, type SnapGuide, type SpacingHint, type ResizeHandle, type DesignGradient, type DesignMask, type DesignBlend, type MergeConflict,
   type AlignHow, type NewLayerKind,
+  // round QZ (lane QT): the gallery in the app — one link, one reader, the purposes and the finished thumbnail
+  DESIGN_GALLERY_PURPOSES, designGalleryOrder, designGalleryThumbnail, readDesignGalleryRequest, type DesignGalleryPurpose,
 } from "@/lib/design-studio/design-document"
 import { Button } from "@/components/ui/button"
 import {
@@ -46,7 +48,7 @@ import {
 } from "lucide-react"
 
 type MediaItem = { table: "marketing_assets" | "listing_media"; id: string; label: string; url: string; thumbUrl: string | null; rights: { basis: string; holder: string; credit?: string | null; licenseRef?: string | null }; listingId: string | null }
-type Studio = { brand: DesignBrand; templates: Array<{ id: string; label: string; description: string; artifactType: string; size: string; origin: string; author: string }>; tenantTemplates: Array<{ id: string; label: string; artifactType: string; shared: boolean; doc: DesignDocument }>; designs: Array<{ id: string; title: string; artifactType: string; revision: number; updatedAt: string | null; approval: string }> }
+type Studio = { brand: DesignBrand; context?: { listing: DesignListingFacts | null }; templates: Array<{ id: string; label: string; description: string; artifactType: string; size: string; origin: string; author: string }>; tenantTemplates: Array<{ id: string; label: string; artifactType: string; shared: boolean; doc: DesignDocument }>; designs: Array<{ id: string; title: string; artifactType: string; revision: number; updatedAt: string | null; approval: string }> }
 type VersionRow = { n: number; name: string; at: string; revision: number; auto?: boolean; byYou?: boolean }
 type Opened = {
   id: string; revision: number; savedAt: string | null; versions: VersionRow[]; exports: Array<{ format: string; revision: number; sha256: string; at: string; byteSize: number }>
@@ -100,7 +102,7 @@ const GRADIENT_PRESETS: Array<{ label: string; g: DesignGradient }> = [
 const SHORTCUTS: Array<[string, Array<[string, string[]]>]> = [
   ["Edit", [["Undo", ["Ctrl", "Z"]], ["Redo", ["Ctrl", "Shift", "Z"]], ["Save now", ["Ctrl", "S"]], ["Duplicate", ["Ctrl", "D"]], ["Delete", ["Del"]], ["Edit the words on the page", ["Enter"]], ["Bold / italic while editing", ["Ctrl", "B / I"]], ["Stop editing, deselect", ["Esc"]]]],
   ["Arrange", [["Select the top layer", ["Enter"]], ["Next layer (Shift: previous)", ["Tab"]], ["Select all", ["Ctrl", "A"]], ["Choose several", ["Shift", "click"]], ["Group", ["Ctrl", "G"]], ["Ungroup", ["Ctrl", "Shift", "G"]], ["Lock / unlock", ["Ctrl", "L"]], ["Hide / show", ["Ctrl", "Shift", "H"]], ["Forward / backward", ["Ctrl", "] / ["]], ["To front / to back", ["Ctrl", "Shift", "] / ["]]]],
-  ["Move and size", [["Nudge 1 pt (Shift: 10)", ["Arrows"]], ["Resize 1 pt (Shift: 10)", ["Alt", "Arrows"]], ["Keep proportions", ["Shift", "drag"]], ["Resize from the centre", ["Alt", "drag"]], ["Turn in 15° steps", ["Shift", "rotate"]], ["Move without snapping", ["Ctrl", "drag"]], ["Zoom in / out / fit", ["+", "−", "0"]], ["This list", ["?"]]]],
+  ["Move and size", [["Nudge 1 pt (Shift: 10)", ["Arrows"]], ["Resize 1 pt (Shift: 10)", ["Alt", "Arrows"]], ["Keep proportions", ["Shift", "drag"]], ["Resize from the center", ["Alt", "drag"]], ["Turn in 15° steps", ["Shift", "rotate"]], ["Move without snapping", ["Ctrl", "drag"]], ["Zoom in / out / fit", ["+", "−", "0"]], ["This list", ["?"]]]],
 ]
 
 function downloadBase64(base64: string, mime: string, fileName: string) {
@@ -216,7 +218,11 @@ function setCaret(el: HTMLElement, start: number, end: number) {
   s?.removeAllRanges(); s?.addRange(r)
 }
 
-export default function DesignStudioEditor({ initialDesignId, onClose }: { initialDesignId?: string | null; onClose: () => void }) {
+export default function DesignStudioEditor({ initialDesignId, initialGallery = null, onClose }: { initialDesignId?: string | null; initialGallery?: { purpose: string | null; listingId: string | null } | null; onClose: () => void }) {
+  // round QZ (lane QT): the gallery link's purpose and listing, read by the gallery's one reader (a word outside the vocabulary
+  // or a malformed id reads as none)
+  const galleryRequest = useMemo(() => readDesignGalleryRequest(initialGallery), [initialGallery])
+  const [purpose, setPurpose] = useState<DesignGalleryPurpose | null>(galleryRequest.purpose)
   const [studio, setStudio] = useState<Studio | null>(null)
   const [studioError, setStudioError] = useState<string | null>(null)
   const [opened, setOpened] = useState<Opened | null>(null)
@@ -282,10 +288,17 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
 
   // ── load the studio (brand kit, gallery, my designs) ──────────────────────────────────────────────────────────────────────
   const loadStudio = useCallback(async () => {
-    const r = await loadDesignStudioAction()
+    const r = await loadDesignStudioAction(galleryRequest.listingId)
+    if (!r.ok && galleryRequest.listingId) {
+      // the listing the link named is refused (out of scope, gone, or unreadable): say so, and open the gallery WITHOUT it
+      const r2 = await loadDesignStudioAction(null)
+      if (!r2.ok) { setStudioError(r2.error); return }
+      setStudio(r2 as unknown as Studio); setStudioError(null); setMessage(`${r.error} The gallery opened without it.`)
+      return
+    }
     if (!r.ok) { setStudioError(r.error); return }
     setStudio(r as unknown as Studio); setStudioError(null)
-  }, [])
+  }, [galleryRequest.listingId])
   useEffect(() => { void loadStudio() }, [loadStudio])
 
   const openDesign = useCallback(async (id: string) => {
@@ -310,7 +323,10 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
 
   const createFrom = async (templateId: string) => {
     setBusy("create"); setMessage(null)
-    const r = await createDesignAction(templateId)
+    // a piece about a listing starts bound to the listing the gallery was opened for (the store re-reads it through the scope)
+    const type = DESIGN_TEMPLATES.find((t) => t.id === templateId)?.artifactType ?? studio?.tenantTemplates.find((t) => t.id === templateId)?.artifactType
+    const bindTo = studio?.context?.listing && type && DESIGN_ARTIFACT_TYPES[type as keyof typeof DESIGN_ARTIFACT_TYPES]?.listing ? studio.context.listing.id : null
+    const r = await createDesignAction(templateId, bindTo)
     setBusy(null)
     if (!r.ok) { setMessage(r.error); return }
     await openDesign(r.id)
@@ -970,14 +986,10 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
             {studio.tenantTemplates.length > 0 ? (
               <section aria-labelledby="ds-tenant">
                 <h3 id="ds-tenant" className="text-base font-semibold">Your workspace&apos;s templates</h3>
-                <TemplateGrid brand={studio.brand} busy={!!busy} onPick={createFrom} items={studio.tenantTemplates.map((t) => ({ id: t.id, label: t.label, sub: `${t.shared ? "Shared with the workspace" : "Yours"} · ${DESIGN_ARTIFACT_TYPES[t.artifactType as keyof typeof DESIGN_ARTIFACT_TYPES]?.label ?? t.artifactType}`, doc: t.doc }))} />
+                <TemplateGrid brand={studio.brand} listing={studio.context?.listing ?? null} busy={!!busy} onPick={createFrom} items={studio.tenantTemplates.map((t) => ({ id: t.id, label: t.label, sub: `${t.shared ? "Shared with the workspace" : "Yours"} · ${DESIGN_ARTIFACT_TYPES[t.artifactType as keyof typeof DESIGN_ARTIFACT_TYPES]?.label ?? t.artifactType}`, doc: t.doc }))} />
               </section>
             ) : null}
-            <section aria-labelledby="ds-gallery">
-              <h3 id="ds-gallery" className="text-base font-semibold">Start from an original template</h3>
-              <p className="text-sm text-muted-foreground">Each one is drawn in your brand kit&apos;s colours. Every template is original to this platform (first-party) — none is copied from a marketplace.</p>
-              <TemplateGrid brand={studio.brand} busy={!!busy} onPick={createFrom} items={DESIGN_TEMPLATES.map((t) => ({ id: t.id, label: t.label, sub: `${DESIGN_ARTIFACT_TYPES[t.artifactType].label} · ${DESIGN_SIZES[t.size].label} · original (${t.author})`, doc: t.build() }))} />
-            </section>
+            <GalleryView brand={studio.brand} listing={studio.context?.listing ?? null} purpose={purpose} onPurpose={setPurpose} busy={!!busy} onPick={createFrom} />
           </div>
         )}
       </Shell>
@@ -1381,7 +1393,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
           {brand.logoUrl ? <img src={brand.logoUrl} alt={`${brand.displayName} logo`} className="h-10 max-w-[140px] rounded bg-white object-contain p-1" /> : <span className="rounded border border-dashed border-white/20 px-2 py-1.5 text-[11px] text-white/60">No logo on file — add one in brand settings</span>}
         </div>
       </div>
-      <PanelSection title="Colours">
+      <PanelSection title="Colors">
         <ul className="grid grid-cols-3 gap-2">
           {(["brand:primary", "brand:secondary", "brand:accent"] as const).map((t) => (
             <li key={t}>
@@ -1423,7 +1435,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
   )
 
   // ── the inspector ────────────────────────────────────────────────────────────────────────────────────────────────────────
-  const swatchRow = (value: DesignColor | null | undefined, set: (c: DesignColor | null) => void, allowNone = false, label = "Colour") => <Swatches label={label} value={value ?? null} brand={brand} allowNone={allowNone} onChange={set} />
+  const swatchRow = (value: DesignColor | null | undefined, set: (c: DesignColor | null) => void, allowNone = false, label = "Color") => <Swatches label={label} value={value ?? null} brand={brand} allowNone={allowNone} onChange={set} />
   const textControls = (l: TextL | FieldL) => {
     const st = currentStyle(l)
     const set = (s: TextStyle) => (l.kind === "text" ? styleText(l, s) : styleField(l, s))
@@ -1442,7 +1454,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         {l.kind === "text" ? <Slider label="Line height" value={l.lineHeight ?? 1.25} min={0.9} max={2.2} step={0.05} unit="×" onChange={(v) => patch(l.id, (x) => (x.kind === "text" ? { ...x, lineHeight: v } : x), `lh:${l.id}`)} /> : null}
         {/* ZT2: the face — Inter for words and facts, the Newsreader serif (regular weight) for display lines; both print embedded */}
         <Seg label="Typeface" value={l.face === "display" ? "display" : "text"} options={DESIGN_FACES.map((f): [string, string] => [f, FACE_LABEL[f]])} onChange={(v) => patch(l.id, (x) => (x.kind === "text" || x.kind === "field" ? (v === "display" ? { ...x, face: "display" as const, bold: false } : (() => { const { face: _f, ...rest } = x; void _f; return rest as typeof x })()) : x))} />
-        <Seg label="Alignment" value={l.align ?? "left"} options={[["left", <AlignLeft key="l" className="h-4 w-4" aria-label="Left" />], ["center", <AlignCenter key="c" className="h-4 w-4" aria-label="Centre" />], ["right", <AlignRight key="r" className="h-4 w-4" aria-label="Right" />]]} onChange={(a) => patch(l.id, (x) => (x.kind === "text" || x.kind === "field" ? { ...x, align: a as "left" | "center" | "right" } : x))} />
+        <Seg label="Alignment" value={l.align ?? "left"} options={[["left", <AlignLeft key="l" className="h-4 w-4" aria-label="Left" />], ["center", <AlignCenter key="c" className="h-4 w-4" aria-label="Center" />], ["right", <AlignRight key="r" className="h-4 w-4" aria-label="Right" />]]} onChange={(a) => patch(l.id, (x) => (x.kind === "text" || x.kind === "field" ? { ...x, align: a as "left" | "center" | "right" } : x))} />
       </div>
     )
   }
@@ -1537,7 +1549,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
       </PanelSection>
       <PanelSection title={selUnits > 1 ? "Align to the selection" : "Align to the page"}>
         <div role="group" aria-label="Align" className="flex gap-1">
-          {([["left", AlignStartVertical, "Align left"], ["center", AlignCenterVertical, "Align centres"], ["right", AlignEndVertical, "Align right"], ["top", AlignStartHorizontal, "Align top"], ["middle", AlignCenterHorizontal, "Align middles"], ["bottom", AlignEndHorizontal, "Align bottom"]] as const).map(([how, Icon, label]) => (
+          {([["left", AlignStartVertical, "Align left"], ["center", AlignCenterVertical, "Align centers"], ["right", AlignEndVertical, "Align right"], ["top", AlignStartHorizontal, "Align top"], ["middle", AlignCenterHorizontal, "Align middles"], ["bottom", AlignEndHorizontal, "Align bottom"]] as const).map(([how, Icon, label]) => (
             <button key={how} type="button" onClick={() => doAlign(how)} disabled={lockedSel} aria-label={label} title={label} className={`${btnToggle} min-w-0 flex-1 max-lg:h-10`}><Icon className="h-4 w-4" aria-hidden /></button>
           ))}
         </div>
@@ -1642,7 +1654,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
             <span className="mx-0.5 h-5 w-px bg-white/10" aria-hidden />
             <button type="button" aria-label="Bold" aria-pressed={st.bold} onClick={() => set({ bold: !st.bold })} className={`${btnTb} ${st.bold ? "bg-white/10 text-vip-champagne" : ""}`}><Bold className="h-4 w-4" aria-hidden /></button>
             <button type="button" aria-label="Italic" aria-pressed={st.italic} onClick={() => set({ italic: !st.italic })} className={`${btnTb} ${st.italic ? "bg-white/10 text-vip-champagne" : ""}`}><Italic className="h-4 w-4" aria-hidden /></button>
-            {(["brand:primary", "brand:accent", "ink", "white"] as const).map((c) => <button key={c} type="button" aria-label={`Colour: ${COLOR_TOKEN_LABEL[c]}`} aria-pressed={st.color === c} onClick={() => set({ color: c })} className={`${btnTb}`}><span className={`h-4 w-4 rounded-full ring-1 ring-white/25 ${st.color === c ? "outline outline-2 outline-offset-1 outline-vip-champagne" : ""}`} style={{ background: resolveColor(c, brand) ?? "#000" }} /></button>)}
+            {(["brand:primary", "brand:accent", "ink", "white"] as const).map((c) => <button key={c} type="button" aria-label={`Color: ${COLOR_TOKEN_LABEL[c]}`} aria-pressed={st.color === c} onClick={() => set({ color: c })} className={`${btnTb}`}><span className={`h-4 w-4 rounded-full ring-1 ring-white/25 ${st.color === c ? "outline outline-2 outline-offset-1 outline-vip-champagne" : ""}`} style={{ background: resolveColor(c, brand) ?? "#000" }} /></button>)}
             {tbText.kind === "text" ? <button type="button" onClick={() => (editing === tbText.id ? endEdit() : beginEdit(tbText.id))} className={`${btnTb} w-auto px-2 text-xs`}>{editing === tbText.id ? "Done" : "Edit"}</button> : null}
             <span className="mx-0.5 h-5 w-px bg-white/10" aria-hidden />
           </>
@@ -2022,7 +2034,7 @@ function Swatches({ label, value, brand, allowNone, onChange }: { label: string;
         {custom ? <span role="radio" aria-checked="true" aria-label={`Custom ${custom}`} tabIndex={rovingStop(at, opts.length - 1)} onKeyDown={keys(opts.length - 1)} className={`h-6 w-6 rounded-full outline outline-2 outline-offset-2 outline-vip-champagne ${ringCls}`} style={{ background: custom }} /> : null}
       </div>
       <div className="mt-1.5 flex gap-1">
-        <input value={hex} onChange={(e) => setHex(e.target.value)} placeholder="#1a2b3c" aria-label={`${label}: custom colour (hex)`} className={`${inputCls} h-7 font-mono text-xs`} />
+        <input value={hex} onChange={(e) => setHex(e.target.value)} placeholder="#1a2b3c" aria-label={`${label}: custom color (hex)`} className={`${inputCls} h-7 font-mono text-xs`} />
         <button type="button" disabled={!isDesignColor(hex.trim())} onClick={() => onChange(hex.trim().toLowerCase() as DesignColor)} className={`${btnSmall} max-lg:h-10`}>Use</button>
       </div>
     </div>
@@ -2065,13 +2077,13 @@ function ShapeControls({ l, brand, set }: { l: ShapeL; brand: DesignBrand; set: 
         <PanelSection title="Fill">
           <Seg label="Fill type" value={g ? g.type : "solid"} options={[["solid", "Solid"], ["linear", "Linear"], ["radial", "Radial"]]} onChange={(v) => (v === "solid" ? setG(null) : setG({ ...(g ?? GRADIENT_PRESETS[1].g), type: v as "linear" | "radial", ...(v === "radial" ? { cx: g?.cx ?? 0.5, cy: g?.cy ?? 0.5, r: g?.r ?? 1 } : { angle: g?.angle ?? 90 }) }))} />
           <div className="mt-3">
-            {!g ? <Swatches label="Colour" value={l.fill} brand={brand} allowNone onChange={(c) => set((x) => ({ ...x, fill: c }))} /> : (
+            {!g ? <Swatches label="Color" value={l.fill} brand={brand} allowNone onChange={(c) => set((x) => ({ ...x, fill: c }))} /> : (
               <div className="space-y-3">
                 <GradientStops g={g} brand={brand} onChange={setG} />
                 {g.type === "linear" ? <Slider label="Angle" value={g.angle ?? 0} min={0} max={360} step={1} unit="°" onChange={(v) => setG({ ...g, angle: v }, "angle")} /> : (
                   <>
-                    <Slider label="Centre across" value={g.cx ?? 0.5} min={0} max={1} step={0.01} unit="" onChange={(v) => setG({ ...g, cx: v }, "cx")} />
-                    <Slider label="Centre down" value={g.cy ?? 0.5} min={0} max={1} step={0.01} unit="" onChange={(v) => setG({ ...g, cy: v }, "cy")} />
+                    <Slider label="Center across" value={g.cx ?? 0.5} min={0} max={1} step={0.01} unit="" onChange={(v) => setG({ ...g, cx: v }, "cx")} />
+                    <Slider label="Center down" value={g.cy ?? 0.5} min={0} max={1} step={0.01} unit="" onChange={(v) => setG({ ...g, cy: v }, "cy")} />
                     <Slider label="Reach" value={g.r ?? 1} min={0.1} max={2} step={0.05} unit="×" onChange={(v) => setG({ ...g, r: v }, "r")} />
                   </>
                 )}
@@ -2081,7 +2093,7 @@ function ShapeControls({ l, brand, set }: { l: ShapeL; brand: DesignBrand; set: 
         </PanelSection>
       ) : null}
       <PanelSection title={outlineOnly ? "Line" : "Outline"}>
-        <Swatches label="Colour" value={l.stroke ?? null} brand={brand} allowNone={!outlineOnly} onChange={(c) => set((x) => ({ ...x, stroke: c }))} />
+        <Swatches label="Color" value={l.stroke ?? null} brand={brand} allowNone={!outlineOnly} onChange={(c) => set((x) => ({ ...x, stroke: c }))} />
         {l.stroke ? (
           <div className="mt-3 space-y-3">
             <Slider label="Weight" value={l.strokeWidth ?? 1} min={0.25} max={24} step={0.25} unit=" pt" onChange={(v) => set((x) => ({ ...x, strokeWidth: v }), "sw")} />
@@ -2119,7 +2131,7 @@ function GradientStops({ g, brand, onChange }: { g: DesignGradient; brand: Desig
       {s ? (
         <div className="mt-3 space-y-3 rounded-lg border border-white/10 bg-black/20 p-2.5">
           <div className="flex items-center justify-between text-xs"><span className="font-medium text-vip-porcelain">Stop {i + 1} · {Math.round(s.at * 100)}%</span>{g.stops.length > 2 ? <button type="button" onClick={() => { onChange({ ...g, stops: g.stops.filter((_, k) => k !== i) }); setActive(0) }} className={`${btnSmall} max-lg:h-10`}><Trash2 className="h-3.5 w-3.5" aria-hidden />Remove</button> : null}</div>
-          <Swatches label={`Stop ${i + 1} colour`} value={s.color} brand={brand} onChange={(c) => { if (c) setStop(i, { color: c }) }} />
+          <Swatches label={`Stop ${i + 1} color`} value={s.color} brand={brand} onChange={(c) => { if (c) setStop(i, { color: c }) }} />
           <Slider label="Strength" value={Math.round((s.opacity ?? 1) * 100)} min={0} max={100} step={1} unit="%" onChange={(v) => setStop(i, { opacity: v / 100 }, `stop-op:${i}`)} />
         </div>
       ) : null}
@@ -2170,23 +2182,78 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
   )
 }
 
-function TemplateGrid({ items, brand, busy, onPick }: { items: Array<{ id: string; label: string; sub: string; doc: DesignDocument }>; brand: DesignBrand; busy: boolean; onPick: (id: string) => void }) {
+/** THE GALLERY (round QZ, lane QT): every first-party template, grouped by the purpose the gallery was opened for (that purpose's
+ *  templates first, then everything else — nothing hidden), with a filter to change purpose, and each thumbnail drawn FINISHED in
+ *  the tenant's brand kit (designGalleryThumbnail: the logo, the listing's facts or a labeled sample listing, sample photographs,
+ *  a sample code) instead of the editor's placeholders. */
+function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick }: { brand: DesignBrand; listing: DesignListingFacts | null; purpose: DesignGalleryPurpose | null; onPurpose: (p: DesignGalleryPurpose | null) => void; busy: boolean; onPick: (id: string) => void }) {
+  const items = (ts: typeof DESIGN_TEMPLATES) => ts.map((t) => ({ id: t.id, label: t.label, sub: `${DESIGN_ARTIFACT_TYPES[t.artifactType].label} · ${DESIGN_SIZES[t.size].label}`, doc: t.build() }))
+  const { first, rest } = designGalleryOrder(DESIGN_TEMPLATES, purpose)
+  const chips: Array<[DesignGalleryPurpose | null, string]> = [[null, "All templates"], ...(Object.entries(DESIGN_GALLERY_PURPOSES) as Array<[DesignGalleryPurpose, { label: string }]>).map(([k, v]) => [k, v.label] as [DesignGalleryPurpose, string])]
+  return (
+    <section aria-labelledby="ds-gallery" className="space-y-4">
+      <div>
+        <h3 id="ds-gallery" className="text-base font-semibold">Start from a template</h3>
+        <p className="text-sm text-muted-foreground">Every template is drawn in your brand kit&apos;s colors and fonts, and every one is original to this platform. Previews use {listing ? "this listing's facts with" : "a sample listing and"} sample photos; your design starts from the template, and you choose its photos.</p>
+      </div>
+      {listing ? (
+        <p role="status" className="rounded-xl border border-border bg-muted/40 p-3 text-sm">Listing pieces start filled in with <span className="font-semibold">{[listing.address, listing.city].filter(Boolean).join(", ") || "this listing"}</span>: its address, price and facts.</p>
+      ) : null}
+      <div role="group" aria-label="Show templates for" className="flex flex-wrap gap-2">
+        {chips.map(([k, label]) => (
+          <button key={k ?? "all"} type="button" aria-pressed={purpose === k} onClick={() => onPurpose(k)} className={`min-h-touch rounded-full border px-3 text-sm ${purpose === k ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:border-primary"} ${focusRing}`}>{label}</button>
+        ))}
+      </div>
+      {purpose ? (
+        <>
+          <div>
+            <h4 className="text-sm font-semibold">{DESIGN_GALLERY_PURPOSES[purpose].label}</h4>
+            <p className="text-xs text-muted-foreground">{DESIGN_GALLERY_PURPOSES[purpose].line}</p>
+            <TemplateGrid brand={brand} listing={listing} busy={busy} onPick={onPick} items={items(first)} />
+          </div>
+          <div>
+            <h4 className="text-sm font-semibold">Everything else</h4>
+            <TemplateGrid brand={brand} listing={listing} busy={busy} onPick={onPick} items={items(rest)} />
+          </div>
+        </>
+      ) : <TemplateGrid brand={brand} listing={listing} busy={busy} onPick={onPick} items={items(rest)} />}
+    </section>
+  )
+}
+
+function TemplateGrid({ items, brand, listing, busy, onPick }: { items: Array<{ id: string; label: string; sub: string; doc: DesignDocument }>; brand: DesignBrand; listing: DesignListingFacts | null; busy: boolean; onPick: (id: string) => void }) {
+  const origin = typeof window === "undefined" ? "" : window.location.origin
   return (
     <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {items.map((t) => (
-        <li key={t.id}>
-          <button type="button" disabled={busy} onClick={() => onPick(t.id)} className={`flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-2 text-left hover:border-primary ${focusRing}`} aria-label={`Start from ${t.label}`}>
-            <span aria-hidden className="block overflow-hidden rounded-md bg-muted ring-1 ring-border [&>svg]:h-auto [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: pageSvg(t.doc, 0, { brand, listing: null, images: {}, mode: "editor" }, { pixelWidth: 240 }) }} />
-            <span className="text-sm font-medium leading-tight">{t.label}</span>
-            <span className="text-xs text-muted-foreground">{t.sub}</span>
-          </button>
-        </li>
-      ))}
+      {items.map((t) => {
+        // Only a piece ABOUT a listing previews the listing's facts — the one createFrom binds; any other piece previews the
+        // labeled sample, so no card shows a listing its design would not carry.
+        const ownListing = listing && DESIGN_ARTIFACT_TYPES[t.doc.artifactType as keyof typeof DESIGN_ARTIFACT_TYPES]?.listing ? listing : null
+        const thumb = designGalleryThumbnail(t.doc, brand, { listing: ownListing, origin, pixelWidth: 240 })
+        // Every card's SVG is inlined into ONE page, and templates reuse layer ids ("p1"), so an unscoped url(#c-p1) clips
+        // a card's photo by ANOTHER card's clip path — the photo vanished from one card of the seller view. Scoped the way
+        // the page strip scopes its thumbnails (scopeIds above).
+        const svg = scopeIds(thumb.svg, `g-${t.id}-`)
+        return (
+          <li key={t.id}>
+            <button type="button" disabled={busy} onClick={() => onPick(t.id)} className={`flex h-full w-full flex-col gap-2 rounded-xl border border-border bg-card p-2 text-left hover:border-primary ${focusRing}`} aria-label={`Start from ${t.label}`}>
+              {/* one frame per card so every row lines up, whatever the piece's shape; the piece sits whole inside it */}
+              <span aria-hidden className="flex aspect-[4/5] items-center justify-center overflow-hidden rounded-md bg-muted p-2 [&>svg]:h-auto [&>svg]:max-h-full [&>svg]:w-auto [&>svg]:max-w-full [&>svg]:shadow-sm [&>svg]:ring-1 [&>svg]:ring-border" dangerouslySetInnerHTML={{ __html: svg }} />
+              <span className="text-sm font-medium leading-tight">{t.label}</span>
+              <span className="text-xs text-muted-foreground">{t.sub}</span>
+              {/* the tag sits under the piece, never over it, so it cannot hide a heading */}
+              <span className="mt-auto w-fit rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{thumb.sampleListing ? "Sample listing" : "Sample photos"}</span>
+            </button>
+          </li>
+        )
+      })}
     </ul>
   )
 }
 
 // ── the round Z review repairs, driven by their guard (C2 merge base, C4 restore conflict, C8 radio keys, C7 slider token) ──────
 /** The conflict rules and two controls this editor renders, handed to scripts/wave159-zrc-guard.ts so it drives the SAME code.
- *  @proofSeam test:wave159-zrc (wave 159 round Z review repair) drives designStudioEditorProofSeam directly on fixture inputs; its production caller is in this file. */
-export const designStudioEditorProofSeam = { mergeForConflict, conflictAfterRefusal, restoreConflict, conflictChoices, CHOICE_LABEL, radioKeyDown, rovingStop, Seg, Slider, Swatches }
+ *  @proofSeam test:wave159-zrc (wave 159 round Z review repair) and test:wave159-qt (round QZ, the gallery) drive designStudioEditorProofSeam directly on fixture inputs; its production caller is in this file. */
+export const designStudioEditorProofSeam = { mergeForConflict, conflictAfterRefusal, restoreConflict, conflictChoices, CHOICE_LABEL, radioKeyDown, rovingStop, Seg, Slider, Swatches,
+  // round QZ (lane QT): the gallery as the studio shows it — test:wave159-qt renders it to static markup and reads its thumbnails
+  GalleryView }
