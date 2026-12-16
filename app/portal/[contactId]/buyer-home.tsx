@@ -8,7 +8,6 @@ import { redirect } from "next/navigation"
 import Link from "next/link"
 import { resolveContactOwnerAgent } from "@/lib/identity/resolve-contact-owner"
 import { portalDealClient, scopeToDealTenant, selectClientMilestones } from "@/lib/kernel/portal"
-import { getPersonaMessagingGuidelines } from "@/lib/buyer-search/persona-inference"
 import { DealTeamCard } from "@/app/components/portal/DealTeamCard"
 import { OfferStatusCard } from "@/app/components/portal/OfferStatusCard"
 import { MilestoneProgressBar, type TransactionMilestone } from "@/app/components/portal/MilestoneProgressBar"
@@ -89,10 +88,11 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     }
   }
 
-  // Derive persona guidelines for messaging
-  const personaGuidelines = contact.contact_persona
-    ? getPersonaMessagingGuidelines(contact.contact_persona as any)
-    : getPersonaMessagingGuidelines('first_time_buyer')
+  // WAVE 159 QZ20 — TOMBSTONE: this home used to read getPersonaMessagingGuidelines (lib/buyer-search/persona-inference.ts:221),
+  // defaulting to 'first_time_buyer' for a buyer with no persona, and printed its WRITER guidance to the buyer: an example
+  // phrase ("This home is perfect for starting your homeownership journey", with no home on screen) and "Focus: neighborhood
+  // safety", a preference the buyer never stated. What this person's situation needs now comes from their own kernel persona
+  // and contact type, in PortalPersonaGuide (app/components/portal/milestone-education-panel.tsx:56, "What we will focus on").
 
   // Get active transaction for this buyer.
   // Schema: transactions has `contract_date` (not under_contract_date) and
@@ -373,7 +373,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     BUYER_SEARCH_CONFIGURED: {
       headline: 'Your Search Is Set',
       whatMeans: "Your criteria are saved, so new listings that match get to you first instead of after everyone else has seen them.",
-      whatNext: "Browse your AI picks and save the ones worth a closer look — your agent works from what you save.",
+      whatNext: "Browse the homes that match your search and save the ones worth a closer look — your agent works from what you save.",
       responsible: 'You + Your Agent',
     },
     BUYER_SEARCHING: {
@@ -448,10 +448,6 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     responsible: 'Your Agent',
   }
 
-  // Persona wording adjustment — uses getPersonaMessagingGuidelines output
-  const personaNote = personaGuidelines.examplePhrases[0] || null
-  const personaEmphasis = personaGuidelines.emphasisOn[0] || null
-
   const body = (
       <div className={embedded ? "max-w-2xl mx-auto px-4 pt-2 pb-12 space-y-5" : "max-w-2xl mx-auto px-4 -mt-4 pb-12 space-y-5"}>
 
@@ -483,13 +479,13 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
                                              an under-contract buyer needs. */}
             {contact.buyer_stage === 'BUYER_SEARCH_CONFIGURED' && (
               <Button size="sm" asChild>
-                <Link href={`/portal/${contactId}/properties`}>Browse AI Picks</Link>
+                <Link href={`/portal/${contactId}/properties`}>Browse your matches</Link>
               </Button>
             )}
             {contact.buyer_stage === 'BUYER_SEARCHING' && (
               <>
                 <Button size="sm" asChild>
-                  <Link href={`/portal/${contactId}/properties`}>Browse AI Picks</Link>
+                  <Link href={`/portal/${contactId}/properties`}>Browse your matches</Link>
                 </Button>
                 <Button size="sm" variant="outline" asChild>
                   <Link href={`/portal/${contactId}/showings`}>View My Showings</Link>
@@ -572,18 +568,12 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
         <MilestoneEducationPanel contactId={contactId} view="buyer" />
         <EducationTutorCard contactId={contactId} />
 
-        {/* What This Means — persona-aware */}
+        {/* What This Means — by stage (the persona's focus is in PortalPersonaGuide above) */}
         <Card className="shadow-lg border-0">
           <CardContent className="p-5 space-y-4">
             <div>
               <p className="text-xs font-semibold text-blue-600 uppercase tracking-wide mb-1">What This Means</p>
               <p className="text-sm text-foreground leading-relaxed">{stageCtx.whatMeans}</p>
-              {personaNote && (
-                <p className="text-xs text-muted-foreground mt-1 italic">{personaNote}</p>
-              )}
-              {personaEmphasis && (
-                <p className="text-xs text-blue-700 mt-1">Focus: {personaEmphasis}</p>
-              )}
             </div>
             <div className="border-t pt-3 space-y-2">
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">What Happens Next</p>
@@ -616,7 +606,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             preApprovalAmount={financialProfile.pre_approval_amount}
             downPaymentPercent={financialProfile.down_payment_percent}
             isCashBuyer={financialProfile.is_cash_buyer}
-            personaTone={personaGuidelines.greetingStyle}
+            personaTone={contact.contact_persona ?? undefined /* the stored persona: the card's notes test for "first_time_buyer" / "investor" */}
             teamHref={`/portal/${contactId}/team`}
           />
         )}

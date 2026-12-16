@@ -431,7 +431,7 @@
 | `/dashboard/admin/lead-intake` | broker, brokerage admin, platform staff | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
 | `/dashboard/admin/lead-lineage` | brokerage admin, platform staff | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
 | `/dashboard/admin/learning-modules` | brokerage admin, platform staff | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
-| `/dashboard/admin/learning-modules/approvals` | brokerage admin, platform staff | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
+| `/dashboard/admin/learning-modules/approvals` | broker, brokerage admin, platform staff, team lead | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
 | `/dashboard/admin/locations` | brokerage admin, platform staff | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
 | `/dashboard/admin/manager-trust` | brokerage admin, platform staff | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
 | `/dashboard/admin/marketing-agent-actions` | brokerage admin, platform staff | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | **no** — no gate found in the page or its layouts | capturable |
@@ -715,12 +715,12 @@
 
 | route | seats that reach it | empty | error | denied | capture |
 |---|---|---|---|---|---|
-| `/academy` | agent | yes — empty-state copy | yes — in-page (boundary /error.tsx) | **no** — no gate found in the page or its layouts | planned: `academy` |
+| `/academy` | agent, team lead | yes — empty-state copy | yes — in-page (boundary /error.tsx) | **no** — no gate found in the page or its layouts | planned: `academy` |
 | `/academy/module/[id]` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/error.tsx) | yes — redirect | needs a fixture id |
 | `/dashboard/challenges` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
-| `/dashboard/coaching` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | planned: `coaching` |
-| `/dashboard/coaching/practice` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
-| `/dashboard/coaching/sessions` | agent | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
+| `/dashboard/coaching` | agent, team lead | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | planned: `coaching` |
+| `/dashboard/coaching/practice` | agent, team lead | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
+| `/dashboard/coaching/sessions` | agent, team lead | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/education` | broker, brokerage admin | **no** — no empty branch found | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | capturable |
 | `/dashboard/goals` | agent | **no** — no empty branch found | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/jobs` | none in a menu (linked from inside a page) | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
@@ -746,7 +746,7 @@
 | `/dashboard/ai-tools` | agent | **no** — no empty branch found | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/calculators` | agent | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/calendar` | agent, broker, team lead | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — tenant-admin gate | capturable |
-| `/dashboard/help` | agent, broker | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
+| `/dashboard/help` | agent, broker, team lead | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/profile` | agent | **no** — no empty branch found | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/tasks` | none in a menu (linked from inside a page) | **no** — no empty branch found | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/tasks/[taskId]` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — notFound() | needs a fixture id |

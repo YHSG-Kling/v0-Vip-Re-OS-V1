@@ -39,7 +39,7 @@
 
 import { classifyQuestion } from "@/lib/education/question-gap"
 import { FIRST_PARTY_MIN_CONTACTS, FIRST_PARTY_WINDOW_DAYS } from "@/lib/content-intel/search-demand"
-import { classifyPortalQuestion, KNOWLEDGE_REPAIR_TASK_SOURCE } from "@/lib/portal/question-answer-decision"
+import { classifyPortalQuestion, knowledgeIsConfident, KNOWLEDGE_REPAIR_TASK_SOURCE } from "@/lib/portal/question-answer-decision"
 import type { TopicIdea, TopicIntakeResult } from "@/lib/content-intel/topic-intake"
 
 type Db = { from: (t: string) => any }
@@ -174,7 +174,7 @@ type CustomerQuestionResult = CustomerQuestionOutcome & { faqAnswer?: FaqAnswerR
  * `refused` = the draft was not written and the reason is said (the topic itself is still submitted).
  */
 type FaqDraftOutcome =
-  | { status: "created"; id: string }
+  | { status: "created"; id: string; answered?: FaqVerifiedSource | null; asked?: FaqAsked }
   | { status: "existing"; id: string; articleStatus: string | null }
   | { status: "refused"; reason: string }
 
@@ -189,7 +189,7 @@ interface CustomerQuestionDeps {
   /** The F3 hold. Default: the open knowledge-repair task for the theme in this tenant (tasks). */
   openRepair?: (db: Db, brokerageId: string, topic: string) => Promise<{ id: string } | { error: string } | null>
   /** The FAQ draft (P15). Default: draftFaqArticle — one learning_modules draft per tenant + topic. */
-  draftFaq?: (db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date }) => Promise<FaqDraftOutcome>
+  draftFaq?: (db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date; askerContactIds?: string[] }) => Promise<FaqDraftOutcome>
   /** Phase 2: the knowledge-repair task a revise / retire verdict opens. Default: markKnowledgeForRepair (the F3 rail). */
   markRepair?: (db: Db, a: { brokerageId: string; agentId: string | null; theme: string; reason: string; sources: string[]; now?: Date }) => Promise<{ filed: boolean; deduped: boolean; taskId: string | null; error?: string }>
 }
@@ -320,38 +320,190 @@ async function reviewFaqAnswerOnQuestion(db: Db, a: { brokerageId: string; topic
   return { ...m, action: { kind: "repair_task", taskId: r.taskId, deduped: r.deduped } }
 }
 
+/** WAVE 159 round QZ (lane QE, RA11): the verified help-base row an FAQ draft's answer was quoted from (its version recorded). */
+type FaqVerifiedSource = { source: "article" | "kb"; id: string; title: string; version: string | null; scope: "brokerage" | "platform" }
+/** Who was asked to write or review the answer: tasks for the agents whose own contacts asked, in-app notices for the reviewers. */
+type FaqAsked = { tasks: number; notices: number; note: string | null }
+/** The task an agent gets when their own customers keep asking a question the help base cannot answer (one per agent + topic). */
+const FAQ_ANSWER_TASK_SOURCE = "faq_answer_request"
+const FAQ_ANSWER_REVIEW_NOTICE = "knowledge.faq_answer_review"
+const FAQ_ANSWER_NEEDED_NOTICE = "knowledge.faq_answer_needed"
+/** Where an agent writes scoped knowledge (app/dashboard/coaching, "Your articles" — createKnowledgeDraftAction) and where a reviewer
+ *  decides, by the names the navigation shows (app/config/navigation-config.ts): a task or notice is read by a person, so it names
+ *  the page rather than printing its path. */
+const KNOWLEDGE_WRITE_PAGE = "Training & Coaching (under Your articles)"
+const KNOWLEDGE_REVIEW_PAGE = "Learning Module Approvals"
+
+/** PURE — a verified answer quoted whole when it is short, else cut at a sentence end (never mid-word), marked as cut. */
+function quoteVerified(text: string, max = 2400): string {
+  const t = text.trim()
+  if (t.length <= max) return t
+  const cut = t.slice(0, max)
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"))
+  return `${end > max / 2 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, "")} (continued in the source)`
+}
+
 /**
- * WAVE 159 round Z (lane ZD3, P15 / RA11) — A RECURRING QUESTION BECOMES A KNOWLEDGE-ARTICLE DRAFT, NOT AN ANSWER.
- *
- * Before this, a theme several customers asked about became a content TOPIC (content_topic_bank) and nothing on the knowledge
- * rail: nobody was handed "write the answer to this". Now the same crossing also drafts ONE customer-audience article on the
- * existing learning_modules rail (the same table the Academy and client education read), idempotent per tenant + topic:
- *   · status 'draft' — never published, never assigned; the education admin's module list shows it, a person writes the answer
- *     and submits it, and an allowed publisher reviews it (lib/knowledge/article-publication.ts reviewRefusal);
- *   · the ANSWER IS NOT WRITTEN HERE — the body is the authored consumer question and a blank answer section. Nothing is invented,
- *     no model is called, authored_by is null (a system draft), is_ai_generated false;
- *   · no asker's words, session or identity is stored — the count and the window only, the same discipline as the topic.
+ * RA11 — the VERIFIED answer to a consumer FAQ, if the tenant's help base already holds one: the ONE ranker
+ * (lib/support/ticket-triage.ts findHelpCandidates — published articles and active help topics, the tenant's own or the
+ * platform's), CONFIDENT only when a row's title carries every word of the question (knowledgeIsConfident, the portal answer's own
+ * bar), then that row re-read whole. A refused read is an ERROR, never "no answer".
+ */
+async function verifiedFaqAnswer(db: Db, brokerageId: string, question: string): Promise<{ answer: (FaqVerifiedSource & { text: string }) | null } | { error: string }> {
+  const { findHelpCandidates, rankHelpCandidates } = await import("@/lib/support/ticket-triage")
+  const refusals: string[] = []
+  const found = await findHelpCandidates(db as never, brokerageId, question, 3, refusals)
+  if (refusals.length > 0) return { error: refusals.join("; ") }
+  const maxScore = rankHelpCandidates(question, [{ id: "self", source: "kb", title: question, body: "" }], 1)[0]?.score ?? 0
+  const best = found.find((c) => knowledgeIsConfident({ id: c.id, source: c.source, title: c.title, excerpt: c.excerpt, version: c.version ?? null, score: c.score, maxScore }))
+  if (!best) return { answer: null }
+  const scope = `brokerage_id.is.null,brokerage_id.eq.${brokerageId}`
+  const { data, error } = best.source === "article"
+    ? await db.from("knowledge_articles").select("id, title, content, excerpt, updated_at, brokerage_id, status").eq("id", best.id).eq("status", "published").or(scope).maybeSingle()
+    : await db.from("help_topics_kb").select("id, title, content, updated_at, brokerage_id, is_active").eq("id", best.id).eq("is_active", true).or(scope).maybeSingle()
+  if (error) return { error: error.message }
+  const row = data as { id: string; title?: string | null; content?: string | null; excerpt?: string | null; updated_at?: string | null; brokerage_id?: string | null } | null
+  const text = String(row?.content ?? row?.excerpt ?? "").trim()
+  if (!row || !text) return { answer: null }
+  return { answer: { source: best.source, id: row.id, title: row.title ?? best.title, version: row.updated_at ?? null, scope: row.brokerage_id ? "brokerage" : "platform", text: quoteVerified(text) } }
+}
+
+/** The tenant's reviewers (lib/kernel/approval-authority.ts approverFor — a brokerage publication), each told once per draft. */
+async function noticeReviewers(db: Db, a: { brokerageId: string; moduleId: string; type: string; title: string; body: string }): Promise<{ notices: number; note: string | null }> {
+  const { approverFor } = await import("@/lib/kernel/approval-authority")
+  const who = await approverFor({ brokerageId: a.brokerageId, assetKind: "publication", scope: {}, client: db as never })
+  if (!who.ok) return { notices: 0, note: `nobody could be told yet: ${who.reason}` }
+  const { data: had, error: hadErr } = await db.from("notifications").select("user_id").eq("brokerage_id", a.brokerageId).eq("type", a.type).eq("entity_id", a.moduleId).limit(500)
+  if (hadErr) return { notices: 0, note: "whether the reviewers were already told could not be checked, so nobody was told twice" }
+  const already = new Set(((had ?? []) as Array<{ user_id: string | null }>).map((r) => r.user_id))
+  let notices = 0
+  for (const userId of who.permittedUserIds) {
+    if (already.has(userId)) continue
+    const { error } = await db.from("notifications").insert({ brokerage_id: a.brokerageId, user_id: userId, type: a.type, title: a.title, body: a.body, entity_type: "learning_module", entity_id: a.moduleId, channel: "in_app", priority: "medium", is_read: false })
+    if (error) console.error(`[website-question-topics] reviewer notice NOT saved: ${error.message}`)
+    else notices++
+  }
+  return { notices, note: null }
+}
+
+/**
+ * RA11 — NOTIFY THE AGENT: no verified answer exists, so the agents whose OWN contacts asked are each given one task to write it
+ * (deduped per agent + topic while open). The task carries the question, the count and the window — never which customer asked,
+ * nor their words. Anonymous askers (website visitors) and contacts with no agent go to the tenant's reviewers instead.
+ */
+async function askForAnswer(db: Db, a: { brokerageId: string; moduleId: string; topic: string; title: string; askers: number; now: Date; askerContactIds: string[]; helpBaseUnread: boolean }): Promise<FaqAsked> {
+  const why = a.helpBaseUnread ? "your help base could not be checked for a verified answer just now" : "your help base has no verified answer yet"
+  const tag = `faq_answer:${a.topic}`
+  let tasks = 0
+  const notes: string[] = []
+  const ids = [...new Set(a.askerContactIds)].slice(0, 200)
+  let agentIds: string[] = []
+  let unrouted = ids.length === 0 || a.askers > ids.length
+  if (ids.length > 0) {
+    const { data: cs, error: cErr } = await db.from("contacts").select("id, agent_id").eq("brokerage_id", a.brokerageId).in("id", ids)
+    if (cErr) { notes.push("the asking contacts' agents could not be read"); unrouted = true }
+    else {
+      const owners = ((cs ?? []) as Array<{ agent_id: string | null }>).map((c) => c.agent_id)
+      if (owners.some((x) => !x) || owners.length < ids.length) unrouted = true
+      const wanted = [...new Set(owners.filter((x): x is string => !!x))]
+      if (wanted.length > 0) {
+        const { data: ag, error: aErr } = await db.from("agents").select("id").eq("brokerage_id", a.brokerageId).in("id", wanted)
+        if (aErr) { notes.push("the agents could not be confirmed in this brokerage"); unrouted = true }
+        else agentIds = ((ag ?? []) as Array<{ id: string }>).map((r) => r.id)
+        if (!aErr && agentIds.length < wanted.length) unrouted = true
+      }
+    }
+  }
+  if (agentIds.length > 0) {
+    const { data: open, error: oErr } = await db.from("tasks").select("assigned_to_agent_id").eq("brokerage_id", a.brokerageId).eq("source", FAQ_ANSWER_TASK_SOURCE).contains("tags", [tag]).neq("status", "completed").limit(500)
+    if (oErr) notes.push("open answer requests could not be checked, so no agent was asked twice")
+    else {
+      const have = new Set(((open ?? []) as Array<{ assigned_to_agent_id: string | null }>).map((r) => r.assigned_to_agent_id))
+      for (const agentId of agentIds) {
+        if (have.has(agentId)) continue
+        const { data: t, error } = await db.from("tasks").insert({
+          brokerage_id: a.brokerageId, assigned_to_agent_id: agentId, assignee_type: "agent", auto_generated: true, source: FAQ_ANSWER_TASK_SOURCE,
+          status: "pending", priority: "medium", tags: [FAQ_ANSWER_TASK_SOURCE, tag], due_date: new Date(a.now.getTime() + 72 * 3_600_000).toISOString(),
+          title: `Customers keep asking: ${a.title}`.slice(0, 200),
+          description: `${a.askers} different customers asked this in the last ${QUESTION_TOPIC_FLOOR.windowDays} days, including some of your own contacts, and ${why}. Write the answer as a knowledge article on ${KNOWLEDGE_WRITE_PAGE} and submit it; a reviewer approves it before customers see it. No customer's name or words are attached.`,
+        }).select("id")
+        if (error) notes.push(`a task was not saved (${error.message})`)
+        else if ((t ?? []).length > 0) tasks++
+      }
+    }
+  }
+  let notices = 0
+  if (unrouted || agentIds.length === 0) {
+    const r = await noticeReviewers(db, { brokerageId: a.brokerageId, moduleId: a.moduleId, type: FAQ_ANSWER_NEEDED_NOTICE, title: `Customers keep asking: ${a.title}`, body: `${a.askers} different customers asked this in the last ${QUESTION_TOPIC_FLOOR.windowDays} days and ${why}. A draft is waiting in your Academy modules: write the answer, or ask an agent to, then approve it on ${KNOWLEDGE_REVIEW_PAGE}. No customer's name or words are attached.` })
+    notices = r.notices
+    if (r.note) notes.push(r.note)
+  }
+  return { tasks, notices, note: notes.length > 0 ? notes.join("; ") : null }
+}
+
+/**
+ * WAVE 159 round Z (lane ZD3, P15 / RA11) — A RECURRING QUESTION BECOMES ONE KNOWLEDGE-ARTICLE DRAFT, idempotent per tenant +
+ * topic, on the existing learning_modules rail (the same table the Academy and client education read). Wave 159 round QZ (lane
+ * QE, RA11) completes the directive's "answer from verified memory or notify the agent":
+ *   · VERIFIED ANSWER: when the tenant's help base (its own published articles and active help topics, or the platform's) holds a
+ *     row the ONE ranker is confident answers this exact question (verifiedFaqAnswer), the draft QUOTES it, names the source and
+ *     its version, and goes to 'pending_review' — the tenant's reviewers are told (approverFor) and decide it through the existing
+ *     door, which applies the regulated-text reviewer rule. Nothing is paraphrased and no model is called;
+ *   · NO VERIFIED ANSWER (or the help base could not be read — said so, never taken as "none"): the draft keeps a BLANK answer
+ *     section (status 'draft'), and the agents whose OWN contacts asked each get one task to write it (askForAnswer); anonymous
+ *     askers route to the reviewers. Nothing is invented;
+ *   · authored_by is null (a system draft), is_ai_generated false; no asker's words, session or identity is stored — the count
+ *     and the window only, the same discipline as the topic. The FQ measurement (measureFaqAnswers) later judges whether the
+ *     published answer reduced repeat askers and opens a repair task to update it when it did not.
  * A refused read or insert drafts nothing and says so; the topic is still submitted (one failure never hides the other).
  */
-async function draftFaqArticle(db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date }): Promise<FaqDraftOutcome> {
+async function draftFaqArticle(db: Db, a: { brokerageId: string; topic: string; title: string; askers: number; now: Date; askerContactIds?: string[] }): Promise<FaqDraftOutcome> {
   const tag = faqDraftTag(a.topic)
   const { data: found, error: readErr } = await db.from("learning_modules").select("id, status").eq("brokerage_id", a.brokerageId).contains("gap_tags", [tag]).limit(1)
   if (readErr) return { status: "refused", reason: `knowledge drafts read refused (${readErr.message}) — no draft written` }
   const prior = ((found ?? []) as Array<{ id: string; status: string | null }>)[0]
   if (prior) return { status: "existing", id: prior.id, articleStatus: prior.status ?? null }
-  const body = [
-    `# ${a.title}`, "",
-    `_FAQ draft — the answer is not written yet. Drafted ${a.now.toISOString().slice(0, 10)} because ${a.askers} different customers asked this within ${QUESTION_TOPIC_FLOOR.windowDays} days. No customer's words or identity are kept. Nothing here is published until a person writes the answer and a reviewer approves it._`, "",
-    "## The answer", "_Write the answer in plain language, for your market. Answer about the home and the process — never about who lives in a neighborhood._", "",
-    "## Where the answer comes from", "_Name the source: the contract form, the state rule, the lender or the title company._",
-  ].join("\n")
+  let verified: (FaqVerifiedSource & { text: string }) | null = null
+  let helpBaseUnread = false
+  try {
+    const v = await verifiedFaqAnswer(db, a.brokerageId, a.title)
+    if ("error" in v) { helpBaseUnread = true; console.error(`[website-question-topics] help base not checked for ${a.topic}: ${v.error}`) }
+    else verified = v.answer
+  } catch (e) { helpBaseUnread = true; console.error(`[website-question-topics] help base check threw for ${a.topic}:`, e instanceof Error ? e.message : e) }
+  const drafted = `Drafted ${a.now.toISOString().slice(0, 10)} because ${a.askers} different customers asked this within ${QUESTION_TOPIC_FLOOR.windowDays} days. No customer's words or identity are kept.`
+  const body = verified
+    ? [
+        `# ${a.title}`, "",
+        `_FAQ draft — answered from your ${verified.scope === "brokerage" ? "brokerage's" : "platform"} verified help base. ${drafted} A reviewer in your brokerage approves it before customers see it._`, "",
+        "## The answer", verified.text, "",
+        "## Where the answer comes from", `- "${verified.title}", a ${verified.source === "article" ? "published help article" : "help topic"} in the ${verified.scope === "brokerage" ? "brokerage's" : "platform's"} help base${verified.version ? `, version of ${verified.version.slice(0, 10)}` : ""}.`,
+      ].join("\n")
+    : [
+        `# ${a.title}`, "",
+        `_FAQ draft — the answer is not written yet. ${drafted} Nothing here is published until a person writes the answer and a reviewer approves it._`, "",
+        "## The answer", "_Write the answer in plain language, for your market. Answer about the home and the process — never about who lives in a neighborhood._", "",
+        "## Where the answer comes from", "_Name the source: the contract form, the state rule, the lender or the title company._",
+      ].join("\n")
   const { data, error } = await db.from("learning_modules").insert({
-    brokerage_id: a.brokerageId, title: a.title, summary: `A question ${a.askers} of your customers asked. Write the answer, then submit it for review.`, body,
-    status: "draft", is_ai_generated: false, authored_by: null, required: false, audience_roles: ["customer"], channels: ["portal"],
+    brokerage_id: a.brokerageId, title: a.title, body,
+    summary: verified ? `A question ${a.askers} of your customers asked, answered from your verified help base. Review it, then approve it.` : `A question ${a.askers} of your customers asked. Write the answer, then submit it for review.`,
+    status: verified ? "pending_review" : "draft", is_ai_generated: false, authored_by: null, required: false, audience_roles: ["customer"], channels: ["portal"],
     gap_tags: [tag, "source:customer_questions"],
   }).select("id").single()
   if (error || !data) return { status: "refused", reason: `knowledge draft not written (${error?.message ?? "no row returned"})` }
-  return { status: "created", id: (data as { id: string }).id }
+  const id = (data as { id: string }).id
+  const source = verified ? { source: verified.source, id: verified.id, title: verified.title, version: verified.version, scope: verified.scope } : null
+  let asked: FaqAsked = { tasks: 0, notices: 0, note: null }
+  try {
+    if (verified) {
+      const r = await noticeReviewers(db, { brokerageId: a.brokerageId, moduleId: id, type: FAQ_ANSWER_REVIEW_NOTICE, title: `An answer is ready for review: ${a.title}`, body: `${a.askers} different customers asked this in the last ${QUESTION_TOPIC_FLOOR.windowDays} days. The draft quotes "${verified.title}" from the verified help base. Check it fits your market, then approve or decline it on ${KNOWLEDGE_REVIEW_PAGE}.` })
+      asked = { tasks: 0, notices: r.notices, note: r.note }
+    } else {
+      asked = await askForAnswer(db, { brokerageId: a.brokerageId, moduleId: id, topic: a.topic, title: a.title, askers: a.askers, now: a.now, askerContactIds: a.askerContactIds ?? [], helpBaseUnread })
+    }
+  } catch (e) { asked = { tasks: 0, notices: 0, note: e instanceof Error ? e.message : String(e) } }
+  if (asked.note) console.error(`[website-question-topics] FAQ ${a.topic}: ${asked.note}`)
+  return { status: "created", id, answered: source, asked }
 }
 
 /**
@@ -468,8 +620,10 @@ async function considerTopicCrossing(db: Db, a: { brokerageId: string; topic: st
     const r = await intake(db, { brokerageId: a.brokerageId, ideas: [idea], now })
     if (!r.ok && r.inserted === 0 && r.merged === 0 && r.excluded.length === 0) return { status: "refused", reason: "the topic intake stored nothing" }
     // P15 / RA11 (wave 159 ZD3): the same crossing hands a person the article to write (draft only; see draftFaqArticle).
+    // RA11 (wave 159 QZ): the contacts who asked (signed-in askers only), so the draft can ask THEIR agents for an answer.
+    const askerContactIds = [...new Set(read.rows.filter((r) => r.askerKey?.startsWith("c:") && classifyQuestion(r.content)?.topic === topic && classifyPortalQuestion(r.content).topicEligible).map((r) => r.askerKey.slice(2)))]
     let faqDraft: FaqDraftOutcome
-    try { faqDraft = await (deps.draftFaq ?? draftFaqArticle)(db, { brokerageId: a.brokerageId, topic: topic, title: CONSUMER_FAQ_TITLES[topic], askers, now }) }
+    try { faqDraft = await (deps.draftFaq ?? draftFaqArticle)(db, { brokerageId: a.brokerageId, topic: topic, title: CONSUMER_FAQ_TITLES[topic], askers, now, askerContactIds }) }
     catch (e) { faqDraft = { status: "refused", reason: e instanceof Error ? e.message : String(e) } }
     if (faqDraft.status === "refused") console.error(`[website-question-topics] FAQ draft not written for ${topic}: ${faqDraft.reason}`)
     return { status: "submitted", topic: topic, askers, inserted: r.inserted, merged: r.merged, excluded: r.excluded.length, faqDraft }

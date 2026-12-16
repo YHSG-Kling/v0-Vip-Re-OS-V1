@@ -183,15 +183,16 @@ export function rankHelpCandidates(text: string, rows: Array<{ id: string; sourc
 
 /** The help rows this tenant may read (platform-wide OR its own) — the same visibility rule as searchHelp. Exported (wave 155,
  *  lane 155F): the portal answer decision (lib/portal/question-answer-decision.ts) answers general questions from this ONE
- *  help base, never a second retrieval. */
-export async function findHelpCandidates(svc: Svc, brokerageId: string, text: string, limit = 5): Promise<HelpCandidate[]> {
+ *  help base, never a second retrieval. WAVE 159 round QZ (lane QE, RA11): `refusals`, when given, collects each refused read in
+ *  words — a caller that must not read "the help base could not be read" as "it has no answer" (the FAQ drafter) checks it. */
+export async function findHelpCandidates(svc: Svc, brokerageId: string, text: string, limit = 5, refusals?: string[]): Promise<HelpCandidate[]> {
   const scope = `brokerage_id.is.null,brokerage_id.eq.${brokerageId}`
   const [{ data: articles, error: aErr }, { data: topics, error: tErr }] = await Promise.all([
     svc.from("knowledge_articles").select("id, title, excerpt, content, brokerage_id, updated_at").eq("status", "published").or(scope).limit(200),
     svc.from("help_topics_kb").select("id, title, content, brokerage_id, updated_at").eq("is_active", true).or(scope).limit(200),
   ])
-  if (aErr) console.error("[ticket-triage] knowledge_articles read refused:", aErr.message)
-  if (tErr) console.error("[ticket-triage] help_topics_kb read refused:", tErr.message)
+  if (aErr) { console.error("[ticket-triage] knowledge_articles read refused:", aErr.message); refusals?.push(`help articles: ${aErr.message}`) }
+  if (tErr) { console.error("[ticket-triage] help_topics_kb read refused:", tErr.message); refusals?.push(`help topics: ${tErr.message}`) }
   const rows = [
     ...((articles ?? []) as Array<Record<string, unknown>>).map((a) => ({ id: String(a.id), source: "article" as const, title: String(a.title ?? ""), body: String(a.excerpt ?? a.content ?? ""), version: (a.updated_at as string | null) ?? null })),
     ...((topics ?? []) as Array<Record<string, unknown>>).map((t) => ({ id: String(t.id), source: "kb" as const, title: String(t.title ?? ""), body: String(t.content ?? ""), version: (t.updated_at as string | null) ?? null })),

@@ -162,7 +162,7 @@ function wiringLayer() {
     !/\.select\("id, team_id, /.test('.select("id, title, summary")') && !/if \(!rowInTeamScope\(r\.team_id, actorTeamId\)\) continue/.test("for (const r of rows) { const hit = scoreLearningModule(r, ctx) }"))
   check("the router still has ONE scorer and matches gap_tags against the context's gapTags", /export function scoreLearningModule\(/.test(composer) && /r\.gap_tags\.filter\(\(t\) => ctx\.gapTags\.includes\(t\)\)/.test(composer))
   const author = code("lib/education/curriculum-author.ts")
-  check("the curriculum author stamps 'objection:<key>' — the same tag the model emits for a weak scenario (loop closed on one vocabulary)", /topicKey: `objection:\$\{key\}`/.test(author) && /gap_tags: \[gap\.topicKey\]/.test(author) && /gapTags\.add\(`objection:\$\{sc\.key\}`\)/.test(model))
+  check("the curriculum author stamps 'objection:<key>' — the same tag the model emits for a weak scenario (loop closed on one vocabulary)", /topicKey: `objection:\$\{key\}`/.test(author) && /topicKey: gap\.topicKey\b/.test(author) && /gap_tags: \[d\.topicKey\b/.test(author) &&/gapTags\.add\(`objection:\$\{sc\.key\}`\)/.test(model))
 
   const coaching = code("lib/kernel/agent-coaching.ts")
   check("COACHING: buildCoachingStats loads the profile per agent; composeCoachingBrief CITES the gap (label, score, evidence) as a leak + the focus", /loadAgentCompetency\(supabase, \{ id: a\.id/.test(coaching) && /Competency gap: \$\{g\.label\} scores \$\{g\.score\}\/100 — \$\{g\.evidence\}/.test(coaching) && /Close the \$\{g\.label\.toLowerCase\(\)\} gap/.test(coaching))

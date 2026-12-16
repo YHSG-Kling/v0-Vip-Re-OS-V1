@@ -12,7 +12,7 @@ import { getBuyerCoaching } from "@/app/actions/buyer-coaching"
 // Weekly Report card is now fed by the OUTCOME-BASED agent-coaching loop (single source
 // of truth). getAgentWeeklyReport returns the exact dashboard shape the retired
 // getLatestWeeklyReport did ({overall_score, headline, wins, gaps, ...id, created_at}).
-import { getAgentWeeklyReport, listMyCoachingMoments, listClientsSharedWithMe } from "@/lib/kernel/agent-coaching"
+import { getAgentWeeklyReport, listMyCoachingMoments, listClientsSharedWithMe, listTeamCoachingMoments } from "@/lib/kernel/agent-coaching"
 import { MentorSharePanel, MyArticlesPanel, SharedWithMePanel } from "./coaching-extras"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getSellerCoaching } from "@/lib/seller-coaching/coaching-generator"
@@ -137,6 +137,10 @@ export default async function CoachingPage() {
   const moments = brokerageId
     ? await listMyCoachingMoments(createServiceClient(), { brokerageId, userId: user.id })
     : []
+  // WAVE 159 round QZ (lane QE, QZ20): a team lead sees the coaching of the agents on the teams they lead (topics and progress,
+  // never a client's detail) so they can step in. Anyone who leads no team gets nothing extra.
+  const teamCoaching = brokerageId ? await listTeamCoachingMoments(createServiceClient(), { brokerageId, leadUserId: user.id }) : null
+  const teamMoments = teamCoaching && (!teamCoaching.ok || teamCoaching.teams > 0) ? (teamCoaching.ok ? { rows: teamCoaching.rows, error: null } : { rows: [], error: teamCoaching.error }) : null
 
   // The agent's own clients (for the mentor share), what is shared WITH them as a mentor, and their own articles. All three are
   // read for the SESSION user in the SESSION tenant; none carries another person's record.
@@ -180,6 +184,7 @@ export default async function CoachingPage() {
       brokerageId={brokerageId}
       userId={user.id}
       weeklyReport={weeklyReportResult}
+      teamMoments={teamMoments}
       buyerCoaching={buyerCoachingResults}
       buyerCoachingUnread={buyerCoachingUnread}
       buyerListUnread={buyerListUnread}
@@ -189,7 +194,7 @@ export default async function CoachingPage() {
       callCoachingTips={coachingTipsResult?.tips ?? []}
       moments={moments}
     />
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 pb-10">
+    <div className="flex flex-col gap-6 px-6 pb-10">
       <MentorSharePanel moments={shareable} contacts={ownContacts} liveShares={liveShares} />
       <SharedWithMePanel items={sharedWithMe} />
       <MyArticlesPanel articles={myArticles} />
