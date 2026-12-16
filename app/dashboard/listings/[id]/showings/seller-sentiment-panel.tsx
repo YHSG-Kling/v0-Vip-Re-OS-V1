@@ -64,7 +64,7 @@ export function SellerSentimentPanel({ listingId }: { listingId: string }) {
   const round = (n: number | null) => (n === null || Number.isNaN(n) ? "—" : n.toFixed(1))
 
   return (
-    <Card className="mb-4">
+    <Card>
       <CardHeader className="pb-2">
         <div className="flex items-start justify-between gap-3">
           <div>

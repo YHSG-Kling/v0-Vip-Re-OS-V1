@@ -68,7 +68,9 @@ console.log("\n── SOURCE: governance + wiring ──")
     action.includes("authorizeForContact") && action.includes("toLowerCase()"))
   const ui = src("app/portal/[contactId]/properties/[propertyId]/PropertyDetailIntelligenceClient.tsx")
   check("portal UI: live slots render + one-tap booking + stale-slot refresh + fallback form kept",
-    ui.includes("getBookableSlotsAction") && ui.includes("handleBookSlot") && ui.includes('"slot_gone"') && ui.includes("Request Showing"))
+    // The fallback form's button text is the portal's ONE showing-request verb now (wave 159 round QZ, lane FE:
+    // app/components/features/portal/portal-facts.ts SHOWING_REQUEST_VERB) — the pin follows the sentence, same assertion.
+    ui.includes("getBookableSlotsAction") && ui.includes("handleBookSlot") && ui.includes('"slot_gone"') && ui.includes(': SHOWING_REQUEST_VERB}'))
   check("registry burn domain client_self_booking (shopping_agent)",
     "client_self_booking" in MAINTENANCE_DOMAINS && MAINTENANCE_DOMAINS.client_self_booking.manager === "shopping_agent")
   const lifecycle = src("lib/kernel/showing-lifecycle.ts")

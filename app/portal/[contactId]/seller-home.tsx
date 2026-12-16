@@ -44,12 +44,16 @@ import {
 } from "lucide-react"
 // WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
 import { plainLabel, STAGE_LABEL, STATUS_LABEL } from "@/app/components/layout/plain-label"
+import { listingMarketLine } from "@/app/components/features/portal/portal-facts"
 
 // ─── SELLER STAGE MEANING ─────────────────────────────────────────────────────
 
+// WAVE 159 round QZ (lane FE, measured on the running app): the seller home led with a glossary, and its "Your plan to sell,
+// step by step — what you need to do next" named no next step for the seller. Each stage now carries ONE "Next for you" line
+// (`forYou`), shown directly under the listing status card at the top of the page.
 const SELLER_STAGE_MEANING: Record<
   string,
-  { headline: string; whatMeans: string; whatNext: string; responsible: string }
+  { headline: string; whatMeans: string; whatNext: string; responsible: string; forYou: string }
 > = {
   pre_listing: {
     headline: "Getting Your Home Ready",
@@ -58,6 +62,7 @@ const SELLER_STAGE_MEANING: Record<
     whatNext:
       "Media capture, pricing review, and launch preparations are underway.",
     responsible: "Your Agent",
+    forYou: "Get the home ready for photos and showings — your agent will confirm the dates with you.",
   },
   active: {
     headline: "Your Home Is Live",
@@ -66,6 +71,7 @@ const SELLER_STAGE_MEANING: Record<
     whatNext:
       "Your agent will send updates after showings and when offers arrive.",
     responsible: "Your Agent + Market",
+    forYou: "Keep the home ready for showings. Nothing else is needed from you today — your agent will tell you when an offer arrives.",
   },
   pending: {
     headline: "You Have an Accepted Offer!",
@@ -74,6 +80,7 @@ const SELLER_STAGE_MEANING: Record<
     whatNext:
       "Your agent and the transaction team are working through the contract milestones.",
     responsible: "Your Agent + Transaction Team",
+    forYou: "Watch for the inspection and appraisal dates, and answer your agent's document requests quickly.",
   },
   under_contract: {
     headline: "You Have an Accepted Offer!",
@@ -82,6 +89,7 @@ const SELLER_STAGE_MEANING: Record<
     whatNext:
       "Your agent and the transaction team are working through the contract milestones.",
     responsible: "Your Agent + Transaction Team",
+    forYou: "Watch for the inspection and appraisal dates, and answer your agent's document requests quickly.",
   },
   closed: {
     headline: "Congratulations — Sold!",
@@ -90,6 +98,7 @@ const SELLER_STAGE_MEANING: Record<
     whatNext:
       "Your agent will follow up. You're now a valued lifetime customer.",
     responsible: "Completed",
+    forYou: "Keep your closing statement with your tax records.",
   },
 }
 
@@ -219,9 +228,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   // Computed values
   const unreadMessageCount = messages.filter((m: any) => m.direction === "inbound" && !m.read_at).length
 
-  // Derived values — use already-fetched context (DOM is pre-computed from
-  // go_live_date by resolveSellerContext; this is just the read).
-  const daysOnMarket: number | null = context.listing?.dom ?? null
+  // Days on market — THE one reader (portal-facts.ts listingMarketLine), the same one the status card prints beside its date
+  // line, so this tile can never show a count that the card above it does not (null when no live date is known).
+  const daysOnMarket: number | null = context.listing ? listingMarketLine(context.listing).days : null
   const dashboardOfferCount: number = offerSummary?.total ?? 0
 
   // Derived values from getShowingInsights
@@ -237,46 +246,35 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
     whatMeans: "Your agent is managing your listing and working to get you the best result.",
     whatNext: "Check in with your agent for the latest updates.",
     responsible: "Your Agent",
+    forYou: "Ask your agent in Messages what they need from you this week.",
   }
+
+  // OWNER RULING (wave 159 round QZ): sections with nothing new are not shown. Five empty cards (feedback, offers, market
+  // position, messages, vendor assignments) took more room than the facts; each now renders only when it has something.
+  // A vendor read that FAILED still renders (it says so) — a refused read must never look like "nothing yet".
+  const hasFeedback = (recentFeedback?.length ?? 0) > 0
+  const hasOffers = (offerSummary?.total ?? 0) > 0
+  const hasMarketPosition = !!marketPosition?.report
+  const hasMessages = messages.length > 0
+  const showVendorAssignments = !!vendorError || vendorAssignments.length > 0
+  const quietSections = [!hasFeedback && "showing feedback", !hasOffers && "offers", !hasMessages && "messages"].filter(Boolean) as string[]
 
   return (
     <div className="space-y-6">
       {/* Analytics: fires once on the client after mount — never during SSR/prefetch */}
       <SellerPortalViewTracker contactId={contactId} page="seller_home" />
 
-      {/* Sprint 8 — Negotiation mirror: when a strategy exists for an
-          offer on this seller's listing, the customer-mirror panel
-          renders here. Hides on empty. */}
-      <NegotiationMirrorPanel contactId={contactId} />
-
-      {/* Milestone-gated education for sellers. Lessons unlock as the
-          listing moves through stages (listing_live → first_showing →
-          offer_received → under_contract → closing_prep). Hides on empty. */}
-      <MilestoneEducationPanel contactId={contactId} view="seller" />
-        <EducationTutorCard contactId={contactId} />
-
-      {/* 0. WHAT'S NEW — kernel fan-out feeds milestones from listing
-           transitions (LISTING_PUBLISHED, OFFER_ACCEPTED, OPEN_HOUSE_SCHEDULED).
-           Hidden when nothing client-visible yet. */}
-      <RecentUpdatesFeed contactId={contactId} updates={recentUpdates} hideWhenEmpty />
-
-      {/* 0b. THE HOME VALUE REPORT — the seller asked "what's my home worth",
-           got a report, and this is where it lives in the portal. Carries the
-           portal's way in to the ≥7-day listing appointment. Renders nothing
-           when this contact has no home_value_estimates row, so it is invisible
-           to every seller who arrived by another door. */}
-      <HomeValueReportCard contactId={contactId} />
-
-      {/* 1. LISTING STATUS BANNER */}
+      {/* 1. LISTING STATUS BANNER — the seller's main fact LEADS the page (wave 159 round QZ, lane FE: it sat ~1,130 px down
+           at 1440 and ~1,880 px down at 390, under a glossary). */}
       <ListingStatsCard
         listing={context.listing}
         metrics={context.metrics}
         contactId={contactId}
       />
 
-      {/* 1b. WHAT THIS MEANS — seller plain-language stage card */}
+      {/* 1b. WHAT THIS MEANS + ONE "NEXT FOR YOU" LINE — directly under the status card */}
       <Card>
-        <CardContent className="p-5 space-y-4">
+        <CardContent className="p-5 space-y-3">
           <div>
             <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wide mb-1">
               What This Means For You
@@ -286,6 +284,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
               {sellerStageCtx.whatMeans}
             </p>
           </div>
+          <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" data-next-for-you="">
+            <span className="font-semibold">Next for you:</span> {sellerStageCtx.forYou}
+          </p>
           <div className="border-t pt-3 space-y-2">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
               What Happens Next
@@ -299,6 +300,23 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           </div>
         </CardContent>
       </Card>
+
+      {/* Sprint 8 — Negotiation mirror: when a strategy exists for an
+          offer on this seller's listing, the customer-mirror panel
+          renders here. Hides on empty. */}
+      <NegotiationMirrorPanel contactId={contactId} />
+
+      {/* 0. WHAT'S NEW — kernel fan-out feeds milestones from listing
+           transitions (LISTING_PUBLISHED, OFFER_ACCEPTED, OPEN_HOUSE_SCHEDULED).
+           Hidden when nothing client-visible yet. */}
+      <RecentUpdatesFeed contactId={contactId} updates={recentUpdates} hideWhenEmpty />
+
+      {/* 0b. THE HOME VALUE REPORT — the seller asked "what's my home worth",
+           got a report, and this is where it lives in the portal. Carries the
+           portal's way in to the ≥7-day listing appointment. Renders nothing
+           when this contact has no home_value_estimates row, so it is invisible
+           to every seller who arrived by another door. */}
+      <HomeValueReportCard contactId={contactId} />
 
       {/* CLIENT-AS-ACTOR (manager-registry.ts:778) — the seller asks for a price
           review or listing change and it is PROPOSED into the agent's approval
@@ -361,8 +379,8 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         </Card>
       )}
 
-      {/* 2. SHOWING ACTIVITY STRIP */}
-      {context.listing && (
+      {/* 2. SHOWING ACTIVITY STRIP — once there is a showing to count (the status card above already says 0 showings) */}
+      {context.listing && showingStats.total > 0 && (
         <ShowingActivityStrip
           thisWeek={showingStats.thisWeek}
           total={showingStats.total}
@@ -447,15 +465,19 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         </Card>
       )}
 
-      {/* Main Content Grid */}
+      {/* Main Content Grid — each card only when it has something (owner ruling above) */}
+      {(hasFeedback || hasOffers || hasMarketPosition) && (
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {/* 3. SHOWING FEEDBACK SUMMARY */}
+        {hasFeedback && (
         <ShowingFeedbackCard
           feedback={recentFeedback}
           contactId={contactId}
         />
+        )}
 
         {/* 4. OFFER STATUS CARD */}
+        {hasOffers && (
         <SellerOfferCard
           total={offerSummary.total}
           highest={offerSummary.highest}
@@ -464,14 +486,23 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           contactId={contactId}
           listPrice={context.listing?.list_price}
         />
+        )}
 
         {/* 7. MARKET POSITION CARD */}
+        {hasMarketPosition && (
         <MarketPositionCard
           report={marketPosition.report}
           comparison={marketPosition.comparison}
           listPrice={context.listing?.list_price ?? null}
         />
+        )}
       </div>
+      )}
+      {context.listing && quietSections.length > 0 && (
+        <p className="text-sm text-muted-foreground" data-quiet-sections="">
+          Nothing new yet in {quietSections.length === 1 ? quietSections[0] : `${quietSections.slice(0, -1).join(", ")} or ${quietSections[quietSections.length - 1]}`} — each appears here as soon as it arrives.
+        </p>
+      )}
 
       {/* 5. MILESTONE PROGRESS BAR */}
       {context.transactionId && milestones.length > 0 && (
@@ -491,7 +522,8 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
 
       {/* Bottom Row */}
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {/* 8. MESSAGES PREVIEW */}
+        {/* 8. MESSAGES PREVIEW — only when there is a message (owner ruling above) */}
+        {hasMessages && (
         <Card>
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
@@ -511,26 +543,21 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
             </div>
           </CardHeader>
           <CardContent>
-            {messages.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-4">
-                No messages yet
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {messages.slice(0, 2).map((msg: any) => (
-                  <div key={msg.id} className="p-2 rounded-lg bg-muted/50">
-                    <p className="text-sm line-clamp-2">
-                      {msg.body?.substring(0, 80)}{msg.body?.length > 80 ? "..." : ""}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {new Date(msg.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="space-y-2">
+              {messages.slice(0, 2).map((msg: any) => (
+                <div key={msg.id} className="p-2 rounded-lg bg-muted/50">
+                  <p className="text-sm line-clamp-2">
+                    {msg.body?.substring(0, 80)}{msg.body?.length > 80 ? "..." : ""}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {new Date(msg.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                  </p>
+                </div>
+              ))}
+            </div>
           </CardContent>
         </Card>
+        )}
 
         {/* 9. EDUCATION SPOTLIGHT */}
         <Card>
@@ -557,13 +584,15 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           </CardContent>
         </Card>
 
-        {/* 10a. PRE-LISTING TOOLKIT — persona+stage-filtered marketplace
-                  preview surfaces stagers, photographers, cleaners, and
-                  prep pros the agent has curated for sellers. */}
-        <ContactVendorToolkitCard contactId={contactId} portalView="seller" />
+        {/* 10a. VENDOR TOOLKIT — persona+stage-filtered marketplace preview. Titled by the LISTING's stage: the prep team
+                  (stagers, photographers, cleaners — no lender or title company) before the home is listed, the sale team
+                  once it is (portal-facts.ts sellerVendorTeam). */}
+        <ContactVendorToolkitCard contactId={contactId} portalView="seller" listingStatus={context.listing?.status ?? null} />
 
         {/* 10b. ACTIVE VENDOR ASSIGNMENTS — pros already engaged on this
-                  listing/transaction (assignment-status focused). */}
+                  listing/transaction (assignment-status focused). Shown when
+                  someone is assigned, or when the read FAILED (it says so). */}
+        {showVendorAssignments && (
         <Card>
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
@@ -584,10 +613,6 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
               <p className="text-sm text-muted-foreground text-center py-4">
                 We could not load your vendors just now. Your agent can confirm who is on this deal.
               </p>
-            ) : vendorAssignments.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-4">
-                Vendor assignments will appear here
-              </p>
             ) : (
               <div className="space-y-2">
                 {vendorAssignments.slice(0, 3).map((va: any) => (
@@ -603,6 +628,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
             )}
           </CardContent>
         </Card>
+        )}
       </div>
 
       {/* 11. QUICK ACTIONS ROW */}
@@ -645,6 +671,13 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           contactId={contactId}
         />
       )}
+
+      {/* 13. EDUCATION — after the facts, not before them (wave 159 round QZ, lane FE). The seller's guide keeps its focus
+           list and folds the glossary behind "Words you will hear" (PortalPersonaGuide); milestone-gated lessons unlock as the
+           listing moves through stages (listing_live → first_showing → offer_received → under_contract → closing_prep) and
+           the panel hides on empty. */}
+      <MilestoneEducationPanel contactId={contactId} view="seller" />
+      <EducationTutorCard contactId={contactId} />
     </div>
   )
 }

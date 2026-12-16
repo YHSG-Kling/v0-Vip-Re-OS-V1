@@ -5,7 +5,7 @@
 // with the BEST in each row flagged as a strength (them-first — never a "worst"). "Get my agent's
 // take" is the only thing that pings the agent — using the tool itself is quiet (signal, not noise).
 
-import { useMemo, useState, useTransition } from "react"
+import { useMemo, useState, useTransition, type CSSProperties } from "react"
 import { Scale, CheckCircle2, Users } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -13,7 +13,8 @@ import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
 import { compareHomes, type ComparisonHomeInput } from "@/lib/buyer-offers/home-comparison"
 // Wave 156 (156H round 2): payments are compared only on the buyer's OWN loan figures (no default rate).
-import { LoanAssumptionsFields, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
+import { LoanAssumptionsFields, loanAssumptionsHint, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
+import { buyerPaymentFor } from "@/lib/calculators/buyer-payment"
 import { requestComparisonReview } from "@/app/actions/buyer-offer-tools"
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`
@@ -38,8 +39,6 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
   // Default to the first two finalists selected.
   const [selected, setSelected] = useState<string[]>(() => candidates.slice(0, 2).map((h) => h.id))
 
-  if (candidates.length < 2) return null
-
   function toggle(id: string) {
     setSelected((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= 4 ? prev : [...prev, id],
@@ -54,6 +53,17 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
     }))
   const loan = useLoanAssumptions()
   const comparison = useMemo(() => compareHomes(inputs, loan.values), [JSON.stringify(inputs), loan.values])
+  // WAVE 159 round QZ (lane FE, measured on the running app): the hint printed the ENGINE's input labels —
+  // "To compare monthly payments: Enter a value: Down payment ($); Enter a value: …" — five times "Enter a value", and a
+  // dollar unit under the field labelled "Down payment (%)". It now names the form's own fields, units and all.
+  const firstPrice = comparison.homes[0]?.price ?? null
+  const paymentHint = useMemo(
+    () => (firstPrice != null && comparison.paymentNeeds.length > 0 ? loanAssumptionsHint(buyerPaymentFor(firstPrice, loan.values)) : null),
+    [firstPrice, comparison.paymentNeeds.length, loan.values],
+  )
+
+  // After every hook (it used to return before useLoanAssumptions / useMemo, so the hook count changed with the props).
+  if (candidates.length < 2) return null
 
   function getAgentTake() {
     const addresses = comparison.homes.map((h) => h.address)
@@ -83,7 +93,8 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
               <button
                 key={h.id}
                 onClick={() => toggle(h.id)}
-                className={`text-xs rounded-full px-3 py-1 border transition ${on ? "bg-teal-700 text-white border-teal-600" : "bg-background text-muted-foreground border-input hover:border-teal-300"}`}
+                aria-pressed={on}
+                className={`max-w-full break-words text-left text-xs rounded-full px-3 py-1 border transition ${on ? "bg-teal-700 text-white border-teal-600" : "bg-background text-muted-foreground border-input hover:border-teal-300"}`}
               >
                 {h.property_address ?? "Saved home"}
               </button>
@@ -92,14 +103,19 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
         </div>
         <p className="text-[11px] text-muted-foreground">Pick 2–4 homes to line them up. Estimates only — your agent and lender confirm the real numbers.</p>
         <LoanAssumptionsFields values={loan.values} set={loan.set} idPrefix="compare" />
-        {comparison.paymentNeeds.length > 0 && comparison.homes.length > 0 && (
-          <p className="text-[11px] text-muted-foreground">To compare monthly payments: {comparison.paymentNeeds.join("; ")}</p>
+        {paymentHint && comparison.homes.length > 0 && (
+          <p className="text-xs text-muted-foreground" data-compare-payment-hint="">{paymentHint}</p>
         )}
 
-        {/* Side-by-side */}
-        <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, comparison.homes.length)}, minmax(0, 1fr))` }}>
+        {/* Side-by-side. One column below 400 px (at 360 two columns were ~150 px and "Price$389,000" ran together); from 400 px
+            one column per home. Each home is its own size container, so a narrow card stacks label over value. */}
+        <div
+          className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-[repeat(var(--compare-cols),minmax(0,1fr))]"
+          style={{ ["--compare-cols" as string]: String(Math.max(1, comparison.homes.length)) } as CSSProperties}
+          data-compare-grid=""
+        >
           {comparison.homes.map((h) => (
-            <div key={h.id} className="rounded-lg border p-3 space-y-2">
+            <div key={h.id} className="@container min-w-0 rounded-lg border p-3 space-y-2">
               <p className="text-sm font-medium truncate" title={h.address}>{h.address}</p>
               <div className="space-y-1 text-xs">
                 <Row label="Price" value={money(h.price)} />
@@ -112,7 +128,8 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
               {h.highlights.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-1">
                   {h.highlights.map((hl) => (
-                    <Badge key={hl} className="bg-green-100 text-green-800 text-[10px] flex items-center gap-1">
+                    // The Badge primitive is nowrap + shrink-0: "Best value per sq ft" ran past the card edge at 360 / 390.
+                    <Badge key={hl} className="bg-green-100 text-green-800 text-[10px] flex items-center gap-1 h-auto max-w-full shrink whitespace-normal text-left">
                       <CheckCircle2 className="h-3 w-3" />{hl}
                     </Badge>
                   ))}
@@ -131,10 +148,11 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
 }
 
 function Row({ label, value }: { label: string; value: string }) {
+  // Label over value in a narrow card; side by side once the card is 11rem wide. The value never breaks ("3 /" then "3").
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex flex-col @[11rem]:flex-row @[11rem]:items-center @[11rem]:justify-between @[11rem]:gap-2" data-compare-row="">
       <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium">{value}</span>
+      <span className="font-medium whitespace-nowrap">{value}</span>
     </div>
   )
 }
