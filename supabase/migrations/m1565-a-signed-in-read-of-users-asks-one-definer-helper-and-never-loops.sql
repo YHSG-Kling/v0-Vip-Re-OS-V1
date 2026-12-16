@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after its independent review (APPLY AS IS) — ledger 20261216064022 m1565_a_signed_in_read_of_users_asks_one_definer_helper_and_never_loops; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 06-m1565-applied.md). — Wave 159
 -- round QZ, live-SQL lane (the P0 the N28 AFTER run found: round QZ evidence 02-applies.md §55, 03-n28-after.md)
 -- m1565 — A SIGNED-IN READ OF USERS NO LONGER LOOPS BACK INTO USERS (42P17). THE USERS READ POLICY ASKS ONE DEFINER HELPER
 --          FOR A VENDOR SEAT'S COUNTERPARTS INSTEAD OF READING FOUR TABLES AS THE CALLER. IT ADMITS EXACTLY THE SAME ROWS.

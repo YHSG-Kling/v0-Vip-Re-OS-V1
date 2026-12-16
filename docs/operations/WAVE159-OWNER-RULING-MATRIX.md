@@ -194,6 +194,7 @@ and where its evidence is kept.
 | 50 | m1511 | `20261216042731` `m1511_a_closed_deal_stays_with_the_brokerage_it_closed_in` | `02849e93d4e506a93e813fb51f88eecf4214fcc08d1f0006191d2ba28a166ee9` | `19be448c9456ff07739dd8117e0b54018c4715c569dbaa9c06dd228a578d15fa` | 02-applies.md §51 |
 | 51 | m1535 | `20261216042840` `m1535_a_compliance_written_newsletter_is_sent_only_once_a_named_seat_takes_it_over` | `c7a3cf545df4e4d040db808f5f65b4d17b18828343fad00cd8cea94abd23b499` | `3ec37ad8dc6d0e10354cab0415b1938aa24173dfb02a265285ee8dd6ba5c9d84` | 02-applies.md §52 |
 | 52 | m1414 | `20261216043543` `m1414_signed_in_and_anonymous_seats_can_no_longer_truncate_a_table` | `1667e3189da86073e6db9e59111ce057482cc17fe3962916573486ae0a0ac203` | `8adc82c3a0c0010ef5d7548ab7ce64c31f6833989284a1d1fc4badbdfa109428` | 02-applies.md §54 |
+| 53 | m1565 | `20261216064022` `m1565_a_signed_in_read_of_users_asks_one_definer_helper_and_never_loops` | `daab08b768c4d130772b9ab26b7509d7aed32db01a457ea701d7881b03f2a372` | `400fd2d28353d305c3caa24c4737fdff5fefada641c45355dc18642cabd869e1` | 06-m1565-applied.md (review 05: APPLY AS IS) |
 
 **Also applied, not a packet file:** owner-sheet Step 3 with the R6 correction (R-3) — ledger `20261216033334`
 `step3_r6_five_deal_tables_take_a_row_only_onto_a_deal_the_writer_is_on`: the WAVE156 §3 block (whitespace-collapsed sha256
@@ -220,7 +221,20 @@ for relation users" (21 of 21 reads, three product seats). It fails closed — n
 tables are broken. The cycle starts at m964's `users_same_brokerage_select` and runs through `user_role_assignments` and
 `agents`; m1374, m1375, m1386–m1388, m1398, m1400 and m1465 added policies that now reach it. The fix is a NEW reviewed packet
 (SECURITY DEFINER helpers on `auth.uid()` only): m1565, proven 2026-12-16 in one rolled-back transaction on the live database
-(round QZ evidence 04-recursion-fix.md) and NOT applied until the independent review passes.
+(round QZ evidence 04-recursion-fix.md), independently reviewed (05-m1565-independent-review.md: APPLY AS IS — the reviewer
+measured the real blast radius at 117 tables per seat, not 7) and **APPLIED 2026-12-16** (row 53 above; ledger 1063 rows, head
+`20261216064022`). AFTER, read back live (06-m1565-applied.md): 814 RLS tables × 4 signed-in seats raise 42P17 **0** times; 11 seats
+over the 2 demo tenants read **0** rows of the other tenant in users, agents, contacts, listings, listing_agreements, transactions
+and showing_requests; staff read their whole tenant's users (18 of 18), a vendor or contact seat with no link reads only itself.
+The vendor arm is INCONCLUSIVE on live data (0 vendor bookings, assignments or links live) and was proven only with the reviewer's
+rolled-back fixtures.
+
+**Found by the m1565 review, NOT fixed, each needs its own packet (review F7, pre-existing):** (a) `vendor_bookings_vendor_read_own`
+has no tenant predicate, so a shared platform vendor's seats read every tenant's bookings of it; (b) `vendor_has_transaction_access`
+pins the assignment's tenant to the deal's, not to the seat's own tenant, so a tenant-B vendor seat read a tenant-A transaction under
+fixtures; (c) `agents_read_brokerage` admits `vendor` seats to every agents row of the tenant, including `commission_split` and
+`ytd_gci`, against CLAUDE.md §5. Live data holds 0 target rows for each today. Hardening of m1565 itself (F1 tenant-filter the
+helper's RPC output, F2 assert the copied policies in step 0, F5 one shared type list) is a follow-up packet too.
 
 **Privileged steps NOT performed** (postgres is not a member of either role, and none was attempted):
 - Storage Steps 1 and 2 (the storage policies) need `supabase_storage_admin`.
