@@ -7,7 +7,7 @@
  * Generates seller-ready CMA with quality enforcement and mandatory disclaimer.
  * DOES NOT advance journey state - only emits completion signals.
  */
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
 
@@ -88,7 +88,7 @@ export async function generateCMA(input: CMAGenerationInput): Promise<CMAResult>
     // Load listing for property data — IN THE SESSION'S TENANT, before anything is written.
     const { data: listing, error: listingError } = await supabase
       .from("listings")
-      .select("*")
+      .select(LISTING_PUBLIC_COLUMNS)
       .eq("id", input.listingId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()

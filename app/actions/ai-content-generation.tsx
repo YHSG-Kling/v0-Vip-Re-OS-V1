@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 import { generateAIResponse } from "@/lib/ai"
@@ -1088,7 +1088,7 @@ export async function generateListingDescription(params: {
     let propertyData = params.propertyDetails
     if (params.propertyId && isValidUUID(params.propertyId)) {
       const { data, error: listingError } = await supabase
-        .from("listings").select("*").eq("id", params.propertyId).eq("brokerage_id", agentContext.brokerageId).maybeSingle()
+        .from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", params.propertyId).eq("brokerage_id", agentContext.brokerageId).maybeSingle()
       if (listingError) {
         console.error("[generateListingDescription] Listing read failed:", listingError.message)
         if (!propertyData) return { success: false, error: "Property not found" }
@@ -3069,7 +3069,7 @@ export async function enhancedGenerateListingDescription(params: {
     } else if (params.propertyId && isValidUUID(params.propertyId)) {
       const { data, error: listingError } = await supabase
         .from('listings')
-        .select('*')
+        .select(LISTING_PUBLIC_COLUMNS)
         .eq('id', params.propertyId)
         .maybeSingle()
 

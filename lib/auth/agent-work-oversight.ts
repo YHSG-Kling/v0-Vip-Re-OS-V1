@@ -1254,3 +1254,131 @@ export async function withComplianceWrite<T>(
     { client: svc },
   )
 }
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// A LISTING'S PRIVATE TERMS — THE READ DOOR ON THE SERVICE PATH (wave 159 round QZ, lane QR — finding R2E-04, OWNER SQL m1388).
+//
+// m1388 Part B takes SELECT on commission_rate, seller_walkaway_price and showing_instructions away from the end-user roles; every
+// other column stays readable (lib/constants/index.ts LISTING_PUBLIC_COLUMNS). A page or action that needs a term asks HERE, with
+// the service client, after its own gate — never a session-client select of the column. The rule is the packet's
+// listing_private_terms_reachable(), arm for arm, through the survivors that already answer each arm:
+//   (1) the listing's own agent — listings.agent_id is one of the viewer's agents rows (crossed through agents.user_id), any seat;
+//   (2) a team lead — resolveTeamLeadContactScope: the tenant when their team IS the tenant, else the listing's team or its
+//       agent among the led teams' agents;
+//   (3) a broker / broker_owner — m1375's office arm (`me.user_type IN ('broker', 'broker_owner')`): resolveRecordGateScope and
+//       recordInScope over resolveRecordOffice (the listing's office, else its team's, else its agent's — m1375's `rec`);
+//   (4) a compliance officer — tenant-wide (OC-4 review);
+//   (5) a coordinator — ONLY a listing assigned to it (OC-5: resolveAssignedWork's listingIds). A human ISA has no listing
+//       assignment and reads no term.
+// NOT here, by design: (6) platform staff — the packet admits is_platform_admin() in any tenant; this door is pinned to the
+// SESSION tenant and admits no platform arm (narrower, never wider). An admin / broker_admin seat is NOT in m1375's office arm,
+// so it reads a term only of its own listing — exactly what the database door will answer once m1388 runs.
+// The viewer's seat is READ here (users.user_type inside the session tenant), never taken from the caller. FAIL CLOSED: any refused
+// read is { ok: false } and the caller holds the term in words; a listing out of reach is in `withheld`, never a silent null.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+export interface ListingPrivateTerms { commission_rate: number | null; seller_walkaway_price: number | null; showing_instructions: string | null }
+export type ListingPrivateTermsRead =
+  | { ok: true; terms: Map<string, ListingPrivateTerms>; withheld: string[]; basis: Map<string, string> }
+  | { ok: false; error: string }
+
+/** m1375 broker_office_reaches_contact's seat list — the office arm of the packet's rule (scripts/wave159-qr-guard.ts holds the two
+ *  equal). A subset of OFFICE_ADMIN_USER_TYPES: admin and broker_admin are office admins elsewhere but not in this arm. */
+const PRIVATE_TERMS_OFFICE_SEATS: ReadonlySet<string> = new Set([...OFFICE_ADMIN_USER_TYPES].filter((t) => t === "broker" || t === "broker_owner"))
+
+export async function readListingPrivateTerms(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string },
+  listingIds: ReadonlyArray<string | null | undefined>,
+): Promise<ListingPrivateTermsRead> {
+  const { userId, brokerageId } = viewer
+  if (!userId || !brokerageId) return { ok: false, error: "Your seat could not be confirmed — the listing's private terms are held." }
+  const terms = new Map<string, ListingPrivateTerms>()
+  const basis = new Map<string, string>()
+  const ids = [...new Set(listingIds.filter((x): x is string => typeof x === "string" && x.length > 0))]
+  if (ids.length === 0) return { ok: true, terms, withheld: [], basis }
+  const held = (what: string): ListingPrivateTermsRead => ({ ok: false, error: `${what} could not be read — the listing's private terms are held until it can.` })
+
+  const me = await svc.from("users").select("id, user_type").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (me.error) return held("Your seat")
+  if (!me.data) return { ok: false, error: "Your seat is not in this brokerage — the listing's private terms are held." }
+  const seatType = String((me.data as { user_type?: string | null }).user_type ?? "")
+
+  const [rowsRes, ownRes] = await Promise.all([
+    svc.from("listings").select("id, agent_id, team_id, location_id").eq("brokerage_id", brokerageId).in("id", ids),
+    svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId),
+  ])
+  if (rowsRes.error) return held("The listing")
+  if (ownRes.error) return held("Your agent profile")
+  const own = new Set(((ownRes.data ?? []) as Array<{ id: string }>).map((r) => r.id))
+  type Row = { id: string; agent_id: string | null; team_id: string | null; location_id: string | null }
+  const pending: Row[] = []
+  const admit = (id: string, why: string) => { if (!basis.has(id)) basis.set(id, why) }
+  for (const l of (rowsRes.data ?? []) as Row[]) {
+    if (l.agent_id && own.has(l.agent_id)) admit(l.id, "own listing")
+    else pending.push(l)
+  }
+
+  const seat = listSeatOf(seatType)
+  if (pending.length && seat === "compliance") {
+    for (const l of pending) admit(l.id, "compliance officer — tenant-wide review")
+  } else if (pending.length && seat === "team_lead") {
+    const res = await resolveTeamLeadContactScope(svc, { userId, brokerageId })
+    if (!res.ok) return held("Your team")
+    if (res.scope.kind === "brokerage") for (const l of pending) admit(l.id, "team lead whose team is the tenant")
+    else if (res.scope.kind === "team") {
+      const teams = new Set(res.scope.teamIds), agents = new Set(res.scope.agentIds)
+      for (const l of pending) if ((l.team_id && teams.has(l.team_id)) || (l.agent_id && agents.has(l.agent_id))) admit(l.id, "leads the listing's team")
+    }
+  } else if (pending.length && seat === "office_admin" && PRIVATE_TERMS_OFFICE_SEATS.has(seatType)) {
+    const gate = await resolveRecordGateScope(svc, { userId, brokerageId })
+    if (!gate.ok) return held("Your office assignment")
+    for (const l of pending) {
+      if (gate.scope.kind === "tenant") { admit(l.id, gate.scope.basis.join("; ") || "tenant-wide"); continue }
+      const office = await resolveRecordOffice(svc, brokerageId, { locationId: l.location_id, teamId: l.team_id, agentId: l.agent_id })
+      if (!office.ok) return held("The listing's office")
+      if (recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork: false })) admit(l.id, gate.scope.basis.join("; ") || "the listing's office")
+    }
+  } else if (pending.length && assignedSeatOf(seatType) === "tc") {
+    const a = await resolveAssignedWork(svc, { userId, brokerageId, userType: seatType })
+    if (!a.ok) return held("Your assigned work")
+    for (const l of pending) if (a.scope.listingIds.includes(l.id)) admit(l.id, "assigned coordinator")
+  }
+
+  const admitted = [...basis.keys()]
+  if (admitted.length) {
+    const t = await readListingPrivateTermsAsSystem(svc, brokerageId, admitted)
+    if (!t.ok) return held("The listing's private terms")
+    for (const [id, v] of t.terms) terms.set(id, v)
+  }
+  for (const id of [...basis.keys()]) if (!terms.has(id)) basis.delete(id)
+  return { ok: true, terms, withheld: ids.filter((id) => !terms.has(id)), basis }
+}
+
+/**
+ * THE ONE READER of the three private columns on the service path, pinned to the tenant. The door above calls it for the
+ * listings its rule admitted. A SYSTEM step calls it directly — a check that compares or tests a term and runs on whatever client
+ * its caller holds, after that client has read the listing row itself inside the same tenant (the activation readiness check, the
+ * compliance comparison of an executed agreement against the record): it is not a viewer, so it has no seat to admit, and a
+ * session client could not read the column once m1388 Part B runs. Never call it to SHOW a term to a person — that is the door.
+ * Fail closed: a refused read is { ok: false }; a listing outside the tenant is simply absent from `terms`.
+ */
+export async function readListingPrivateTermsAsSystem(
+  svc: Svc,
+  brokerageId: string,
+  listingIds: ReadonlyArray<string | null | undefined>,
+): Promise<{ ok: true; terms: Map<string, ListingPrivateTerms> } | { ok: false; error: string }> {
+  const terms = new Map<string, ListingPrivateTerms>()
+  if (!brokerageId) return { ok: false, error: "no tenant — the listing's private terms are not read without one" }
+  const ids = [...new Set(listingIds.filter((x): x is string => typeof x === "string" && x.length > 0))]
+  if (ids.length === 0) return { ok: true, terms }
+  const t = await svc.from("listings").select("id, commission_rate, seller_walkaway_price, showing_instructions").eq("brokerage_id", brokerageId).in("id", ids)
+  if (t.error) return { ok: false, error: `the listing's private terms could not be read: ${t.error.message}` }
+  for (const r of (t.data ?? []) as Array<{ id: string } & Partial<ListingPrivateTerms>>) {
+    terms.set(r.id, {
+      commission_rate: r.commission_rate == null ? null : Number(r.commission_rate),
+      seller_walkaway_price: r.seller_walkaway_price == null ? null : Number(r.seller_walkaway_price),
+      showing_instructions: r.showing_instructions ?? null,
+    })
+  }
+  return { ok: true, terms }
+}

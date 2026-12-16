@@ -1,3 +1,4 @@
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { bestEffort } from "@/lib/db/best-effort"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
@@ -11,7 +12,6 @@ import { syncStampToAgentLedger } from "@/lib/commission/ledger-sync"
 import { TRANSACTION_STATUSES_IN_ESCROW, TRANSACTION_STATUSES_TERMINAL, inPipelineColumn } from "@/lib/transactions/transaction-status"
 import { TXN_STATUSES_AFTER, TXN_STAGES_AFTER } from "@/lib/enrichment/deal-vocabulary"
 import { rosterForPrincipal } from "@/lib/notifications/transaction-parties-packet"
-
 // ============================================
 // HELPERS
 // ============================================
@@ -3132,7 +3132,7 @@ export async function loadAgentDashboard() {
   const { data: transactions } = agentId
     ? await supabase
         .from("transactions")
-        .select(`*, contacts!transactions_contact_id_fkey(*), listings(*)`)
+        .select(`*, contacts!transactions_contact_id_fkey(*), listings(${LISTING_PUBLIC_COLUMNS})`)
         .eq("agent_id", agentId)
         .order("created_at", { ascending: false })
     : { data: [] as any[] }
@@ -3156,7 +3156,7 @@ export async function getAgentTransactionKanban() {
   const { data: transactions } = agentId
     ? await supabase
         .from("transactions")
-        .select(`*, contacts!transactions_contact_id_fkey(*), listings(*)`)
+        .select(`*, contacts!transactions_contact_id_fkey(*), listings(${LISTING_PUBLIC_COLUMNS})`)
         .eq("agent_id", agentId)
         // Terminal deals are done — closed/funded/lost/archived, from the ONE vocabulary
         // (lib/transactions/transaction-status.ts:76). This was `.neq("status","closed")`,

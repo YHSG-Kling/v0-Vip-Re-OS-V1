@@ -918,11 +918,21 @@ export async function resolveAssignedCoordinators(db: Db, p: { brokerageId: stri
  */
 export async function loadAndDecideListingRepresentation(db: Db, p: { brokerageId: string; listingId: string; gate: { allowed: boolean; refusals: GateRefusal[] } }):
   Promise<{ ok: true; decision: RepresentationDecision } | { ok: false; error: string }> {
-  const { data: listing, error: lErr } = await db.from("listings")
-    .select("id, brokerage_id, address, city, state, zip, list_price, expiration_date, legal_description, commission_rate, seller_contact_id, contact_id")
+  const { data: listingRow, error: lErr } = await db.from("listings")
+    .select("id, brokerage_id, address, city, state, zip, list_price, expiration_date, legal_description, seller_contact_id, contact_id")
     .eq("id", p.listingId).eq("brokerage_id", p.brokerageId).maybeSingle()
   if (lErr) return { ok: false, error: `the listing could not be read: ${lErr.message}` }
-  if (!listing) return { ok: false, error: "no such listing in this account" }
+  if (!listingRow) return { ok: false, error: "no such listing in this account" }
+  // commission_rate is a PRIVATE TERM of the listing (OWNER SQL m1388, R2E-04). This loader runs on whatever client its caller
+  // holds — a session client from launchListing / activateMLS (lib/listings/listing-compliance-loop.ts) — and a session client
+  // cannot read the column once Part B runs, which would turn every review into "could not run". The row above was read on that
+  // client inside the tenant; the term is read for this comparison through the one system reader on the service path, pinned to
+  // the same listing and tenant. A refused read stops the review in words (fail closed), never compares against a missing rate.
+  const { readListingPrivateTermsAsSystem } = await import("@/lib/auth/agent-work-oversight")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const termRead = await readListingPrivateTermsAsSystem(createServiceClient(), p.brokerageId, [p.listingId])
+  if (!termRead.ok) return { ok: false, error: termRead.error }
+  const listing = { ...(listingRow as Record<string, unknown>), commission_rate: termRead.terms.get(p.listingId)?.commission_rate ?? null }
   const { data: agreements, error: aErr } = await db.from("listing_agreements")
     .select("id, effective_date, expiration_date, listing_commission_rate, total_commission_rate, agent_signed_at, seller_signed_at, created_at")
     .eq("listing_id", p.listingId).eq("brokerage_id", p.brokerageId).order("created_at", { ascending: false }).limit(1)

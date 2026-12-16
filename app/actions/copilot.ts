@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { revalidatePath } from "next/cache"
 import { createServerClient, createClient } from "@/lib/supabase/server"
 import { agentIdForUser } from "@/lib/agents/agent-for-user"
@@ -1022,7 +1022,7 @@ async function sendPropertyMatches(contactId: string) {
   // tenant anchor (scope burn-down): matches come from the contact's own brokerage
   let query = supabase
     .from("listings")
-    .select("*")
+    .select(LISTING_PUBLIC_COLUMNS)
     .eq("brokerage_id", contact.brokerage_id)
     .eq("status", "active")
 

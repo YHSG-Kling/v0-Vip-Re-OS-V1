@@ -555,7 +555,7 @@ function main() {
     const block = packetBlocks.find((b) => b.includes(m.file))
     const doc = block ? rowsOfCensus(block) : null
     check(`${m.file}: its own section carries the census heading "${CENSUS_H}" with a table`, !!doc && doc.size > 0, doc?.size)
-    const found = files.flatMap((f) => restrictedReadsIn(f, readFileSync(join(ROOT, f), "utf8"), r.table, r.restricted)).filter((u) => u.client !== "service")
+    const found = files.flatMap((f) => restrictedReadsIn(f, readFileSync(join(ROOT, f), "utf8"), r.table, r.restricted, ROOT)).filter((u) => u.client !== "service")
     const derived = new Map<string, { sites: number; clients: Set<string> }>()
     for (const u of found) { const d = derived.get(u.file) ?? { sites: 0, clients: new Set<string>() }; d.sites++; d.clients.add(u.client); derived.set(u.file, d) }
     const nSession = found.filter((u) => u.client === "session").length

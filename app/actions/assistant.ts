@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createServerClient } from "@/lib/supabase/server"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 // THE SPEND ACTOR. Every export in this "use server" file is a public HTTP
@@ -683,7 +683,7 @@ async function getListingSuggestions(listingId: string): Promise<RuleSuggestion[
   // Errors READ (§3) — these three reads discarded theirs, so a refused read
   // was "nothing to suggest". RLS-bound: a listing outside the caller's tenant
   // reads as absent here, which is the refusal we want.
-  const { data: listing, error: listingError } = await supabase.from("listings").select("*").eq("id", listingId).maybeSingle()
+  const { data: listing, error: listingError } = await supabase.from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", listingId).maybeSingle()
   if (listingError) {
     console.error("[assistant] listing suggestions read failed:", listingError.message)
     return []

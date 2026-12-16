@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { bestEffort } from "@/lib/db/best-effort"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
@@ -238,7 +238,7 @@ export async function optimizeOpenHouseTiming(params: { propertyId: string; agen
   const supabase = await createClient()
 
   try {
-    const { data: property } = await supabase.from("listings").select("*").eq("id", params.propertyId).eq("brokerage_id", timingBrokerageId).maybeSingle()
+    const { data: property } = await supabase.from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", params.propertyId).eq("brokerage_id", timingBrokerageId).maybeSingle()
     if (!property) {
       return { success: false, error: "Property not found" }
     }
@@ -349,7 +349,7 @@ async function calculateMatchScore(contactId: string, propertyId: string): Promi
   try {
     const { data: contact } = await supabase.from("contacts").select("*").eq("id", contactId).maybeSingle()
 
-    const { data: property } = await supabase.from("listings").select("*").eq("id", propertyId).maybeSingle()
+    const { data: property } = await supabase.from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", propertyId).maybeSingle()
 
     if (!contact || !property) return 0
 
@@ -417,7 +417,7 @@ export async function generatePersonalizedInvite(params: { contactId: string; ev
 
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.eventId)
       .maybeSingle()
 
@@ -865,7 +865,7 @@ export async function predictAttendance(eventId: string) {
   try {
     const { data: event, error: eventError } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", eventId)
       .eq("brokerage_id", forecastTenant)
       .maybeSingle()
@@ -1184,7 +1184,7 @@ export async function getOpenHouseEvents(agentId: string) {
 
   const { data, error } = await supabase
     .from("open_house_events")
-    .select("*, property:listings(*), analytics:open_house_analytics(*)")
+    .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS}), analytics:open_house_analytics(*)`)
     .eq("agent_id", agentId)
     .order("event_date", { ascending: false })
 
@@ -1227,7 +1227,7 @@ export async function fetchWeatherForEvent(eventId: string) {
   try {
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", eventId)
       .maybeSingle()
 
@@ -1471,7 +1471,7 @@ export async function sendFeedbackRequestToAttendee(attendeeId: string) {
 
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", attendee.event_id)
       .maybeSingle()
 
@@ -1659,7 +1659,7 @@ export async function monitorCompetingEvents(eventId: string) {
   try {
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", eventId)
       .eq("brokerage_id", competitionTenant)
       .maybeSingle()
@@ -1671,7 +1671,7 @@ export async function monitorCompetingEvents(eventId: string) {
     // Query for other open houses in the area on same date
     const { data: competingEvents } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       // tenant anchor (scope burn-down): competition scan stays inside the event's brokerage
       .eq("brokerage_id", event.brokerage_id)
       .eq("event_date", event.event_date)

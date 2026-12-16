@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { requireStaffCaller } from "@/lib/auth/require-caller"
 /**
  * app/actions/email-campaigns.ts
@@ -1122,7 +1122,7 @@ export async function prepareListingEmailCampaign(params: {
     // separately below, from the listing they actually hang off.
     const { data: transaction, error: transactionError } = await supabase
       .from("transactions")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.transactionId)
       .maybeSingle()
 

@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 import { bookedGenerateObject } from "@/lib/ai/generate"
@@ -175,7 +175,7 @@ export async function analyzeTransactionHealth(params: {
         transaction_participants(*),
         transaction_deadlines(*),
         transaction_documents(*),
-        listings(*)
+        listings(${LISTING_PUBLIC_COLUMNS})
       `)
       .eq("id", params.transactionId)
       .single()
@@ -507,7 +507,7 @@ export async function generateSmartTasks(params: {
       .select(`
         *,
         transaction_milestones(*),
-        listings(*),
+        listings(${LISTING_PUBLIC_COLUMNS}),
         contacts!transactions_contact_id_fkey(first_name, last_name)
       `)
       .eq("id", params.transactionId)
@@ -677,7 +677,7 @@ export async function draftTransactionCommunication(params: {
         *,
         transaction_participants(*),
         transaction_milestones(*),
-        listings(*)
+        listings(${LISTING_PUBLIC_COLUMNS})
       `)
       .eq("id", params.transactionId)
       .maybeSingle()
@@ -1090,7 +1090,7 @@ export async function generatePostClosingPlan(params: {
       .select(`
         *,
         contacts!transactions_contact_id_fkey(first_name, last_name),
-        listings(*)
+        listings(${LISTING_PUBLIC_COLUMNS})
       `)
       .eq("id", params.transactionId)
       .maybeSingle()

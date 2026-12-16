@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { bestEffort } from "@/lib/db/best-effort"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
@@ -1025,7 +1025,7 @@ export async function prepareMeetingBrief(params: {
       .select(`
         *,
         contacts(*),
-        listings(*)
+        listings(${LISTING_PUBLIC_COLUMNS})
       `)
       .eq("id", params.appointmentId)
       .single()

@@ -292,14 +292,27 @@ export async function GET(
     // callback. Resolve the connecting user's brokerage; account_id keeps the
     // userId placeholder (the publisher fills the real one on first use), so
     // (brokerage_id, platform, account_id=userId) is unique per user.
+    // WAVE 159 (lane QR — owner packet m1369): THE CONNECTING PERSON IS THE SESSION, NOT THE STATE. The token row below is written
+    // on the service client (see the upsert), so the gate row security used to apply to it is applied HERE first: the signed-in
+    // user must be the one who started this connection (the state names them; the cookie only proves the same browser), the tenant
+    // is that user's own row, and the seat must be brokerage staff (the write policy's is_tenant_staff_seat(); the code floor's
+    // roster, lib/auth/crm-contact-staff.ts). A refused or missing session is refused here, before any token is stored.
+    const { data: sessionAuth, error: sessionAuthErr } = await supabase.auth.getUser()
+    if (sessionAuthErr || !sessionAuth?.user || sessionAuth.user.id !== stateData.userId) {
+      return redirectWithResult(baseUrl, false, platform, "Sign in as the person who started this connection, then connect again")
+    }
     const { data: connectingUser, error: connectingUserErr } = await supabase
-      .from("users").select("brokerage_id").eq("id", stateData.userId).maybeSingle()
+      .from("users").select("brokerage_id, user_type").eq("id", stateData.userId).maybeSingle()
     // A refused read is not "no brokerage" (CLAUDE.md §3), and social_media_accounts.brokerage_id is NOT NULL: a connect that
     // cannot name its tenant is refused here with its reason, instead of being sent to the database to fail as "save failed".
     const connectingBrokerageId = ((connectingUser as { brokerage_id?: string | null } | null)?.brokerage_id) ?? null
     if (connectingUserErr || !connectingBrokerageId) {
       console.error(`[Social OAuth] ${platform}: the connecting user's brokerage could not be resolved`, connectingUserErr?.message ?? "no brokerage on the user row")
       return redirectWithResult(baseUrl, false, platform, connectingUserErr ? "Could not verify your account — try again" : "Your account is not linked to a brokerage yet")
+    }
+    const { isCrmContactStaff } = await import("@/lib/auth/crm-contact-staff")
+    if (!isCrmContactStaff((connectingUser as { user_type?: string | null } | null)?.user_type)) {
+      return redirectWithResult(baseUrl, false, platform, "Connecting a channel is a brokerage staff action. Your account is a client or vendor account.")
     }
     // WAVE 155 (convergence) — THE WRITER OF social_media_accounts.agent_id. This callback is the ONE way the product connects a
     // channel (the two pasted-token doors that also wrote the row were retired by lane 155R29, tombstones in
@@ -335,8 +348,13 @@ export async function GET(
     if (!taken.ok) return redirectWithResult(baseUrl, false, platform, taken.error)
     if (taken.taken) return redirectWithResult(baseUrl, false, platform, "That account is already connected by someone else in your workspace — they keep it.")
 
-    // Upsert into social_media_accounts
-    const { data: upserted, error: upsertError } = await supabase
+    // Upsert into social_media_accounts — on the service client, after the session gate above (WAVE 159, lane QR — owner packet
+    // m1369). A PostgREST upsert is `ON CONFLICT DO UPDATE SET access_token = EXCLUDED.access_token …`, and reading EXCLUDED of a
+    // column needs SELECT on it, which m1369 takes away from `authenticated`: on the signed-in client this write would be refused
+    // whole (42501). The row carries the SESSION tenant and the session user, and its conflict key carries that tenant, so it can
+    // only meet a row of this workspace — one connectionTakenByAnother above already proved is not someone else's.
+    const tokenWriter = createServiceClient()
+    const { data: upserted, error: upsertError } = await tokenWriter
       .from("social_media_accounts")
       .upsert(
         {
@@ -367,7 +385,9 @@ export async function GET(
     const rowId = (Array.isArray(upserted) ? (upserted[0] as { id?: string } | undefined)?.id : (upserted as { id?: string } | null)?.id) ?? null
     if (identity.autoSelectPageId && rowId) {
       // Exactly one Page administered: choose it through the SAME door the person uses (it re-lists the login's own Pages).
-      const chose = await chooseTenantMetaPage(supabase, { userId: stateData.userId, brokerageId: connectingBrokerageId }, { accountRowId: rowId, pageId: identity.autoSelectPageId })
+      // The same door the Social page calls on the service client (app/actions/coordinated-posting.ts chooseMyFacebookPage): it
+      // reads the row's token, which m1369 hides from the signed-in client; the actor is the session user gated above.
+      const chose = await chooseTenantMetaPage(tokenWriter, { userId: stateData.userId, brokerageId: connectingBrokerageId }, { accountRowId: rowId, pageId: identity.autoSelectPageId })
       if (!chose.ok) return redirectWithResult(baseUrl, false, platform, chose.error)
     } else if (identity.pendingSelection) {
       const url = new URL("/dashboard/social", baseUrl)

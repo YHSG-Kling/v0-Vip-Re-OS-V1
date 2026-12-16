@@ -1,6 +1,6 @@
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
-
 /**
  * Open-house communications.
  *
@@ -186,7 +186,7 @@ export async function sendOpenHouseInvitation(params: SendInvitationParams): Pro
   try {
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.eventId)
       .single()
 
@@ -373,7 +373,7 @@ export async function sendFeedbackRequest(params: SendFeedbackRequestParams): Pr
   try {
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.eventId)
       .single()
 
@@ -503,7 +503,7 @@ export async function sendWeatherAlertToAgent(params: { eventId: string; agentId
 
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.eventId)
       .single()
 

@@ -1071,8 +1071,8 @@ async function followUp3() {
 
   // ── the action queue, driven (clock-free values only) ──
   const CMP = await tryLoad("lib/agent-action-queue/composer.ts")
-  const queueWorld = (own: number[]) => f3World(own, {
-    portal_event_stream: [
+  const queueWorld = (own: number[]) => f3World(own, { // the seat and its agents row: the listing rate is a PRIVATE TERM (m1388), read through readListingPrivateTerms, which crosses agents.user_id
+    users: [{ id: F3_AGENT_USER, brokerage_id: SESSION_B, user_type: "agent" }], agents: [{ id: F3_AGENT, user_id: F3_AGENT_USER, brokerage_id: SESSION_B }], portal_event_stream: [
       { id: randomUUID(), brokerage_id: SESSION_B, agent_action_required: true, agent_action_status: "open", transaction_id: F3.rec, contact_id: null, listing_id: null, event_type: "buyer_question", agent_copy: "Buyer asked about the closing date", agent_action_label: "Reply to the buyer", severity: "high", occurred_at: "2026-12-01T00:00:00.000Z" },
       { id: randomUUID(), brokerage_id: SESSION_B, agent_action_required: true, agent_action_status: "open", transaction_id: F3.foreign, contact_id: null, listing_id: null, event_type: "buyer_question", agent_copy: "Another agent's buyer asked", agent_action_label: "Reply", severity: "high", occurred_at: "2026-12-01T00:00:00.000Z" },
     ],
@@ -1092,7 +1092,7 @@ async function followUp3() {
     ],
   })
   const compose = async (own: number[]) => typeof CMP.composeAgentActionQueue === "function"
-    ? await quiet(() => CMP.composeAgentActionQueue(queueWorld(own), { agentUserId: F3_AGENT_USER, agentsId: F3_AGENT, brokerageId: SESSION_B, limit: 50 })).catch((e: Error) => ({ __threw: e.message }))
+    ? await (async () => { const w = queueWorld(own), g = globalThis as any; g.__C159.client = w /* the service seam is the same world (lib/supabase/service stub) */; try { return await quiet(() => CMP.composeAgentActionQueue(w, { agentUserId: F3_AGENT_USER, agentsId: F3_AGENT, brokerageId: SESSION_B, limit: 50 })) } catch (e) { return { __threw: (e as Error).message } } finally { g.__C159.client = null } })()
     : { __threw: "composeAgentActionQueue absent" }
   const qN: any = await compose([4000, 6000]), qW: any = await compose([4000, 6000, 9000])
   const qOk = ok(qN) && Array.isArray(qN.items) && ok(qW) && Array.isArray(qW.items)

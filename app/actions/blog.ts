@@ -374,7 +374,11 @@ export async function publishToWordPress(
   // ── 2. Get WordPress credentials ────────────────────────────────────────────
   // Resolution is gated on the Connection OS — see lib/blog/wordpress-connection.ts
   // for why this used to be an unanswerable query and what decision unblocks it.
-  const credentials = await resolveWordPressCredential(supabase, post.brokerage_id)
+  // On the service client AFTER the gate (CLAUDE.md §4 — wave 159, lane QR, owner packet m1369): the seat is staff
+  // (resolveBlogActor's getStaffAgentContext) and the post was read pinned to the SESSION tenant, so this is the credential
+  // row security already let this seat read. m1369 takes api_key / access_token away from the signed-in client.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const credentials = await resolveWordPressCredential(createServiceClient(), post.brokerage_id)
 
   if (!credentials || !credentials.api_url) {
     return { success: false, error: wordPressUnavailableReason() }

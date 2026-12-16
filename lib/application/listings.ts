@@ -6,7 +6,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { handleError } from "@/lib/errors"
-import { canonicalPropertyType, PROPERTY_TYPES } from "@/lib/constants"
+import { canonicalPropertyType, PROPERTY_TYPES, LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 
 export async function getListingsService(params: {
   agentId?: string
@@ -52,7 +52,7 @@ export async function getListingsService(params: {
       // embed. Naming them on `agents` made PostgREST reject the ENTIRE query,
       // so getListingsService returned an error for every listing read.
       .select(
-        `*,
+        `${LISTING_PUBLIC_COLUMNS},
          seller:seller_contact_id(first_name, last_name),
          agent:agent_id(id, users:user_id(first_name, last_name))`,
       )
@@ -162,7 +162,7 @@ export async function createListingService(params: {
         // Opening this row `active` published an unsigned listing to buyer search.
         status:             "draft",
       })
-      .select()
+      .select(LISTING_PUBLIC_COLUMNS)
       .single()
 
     if (error) throw error
