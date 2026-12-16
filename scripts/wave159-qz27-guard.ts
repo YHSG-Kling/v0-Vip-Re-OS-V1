@@ -83,6 +83,13 @@ const CLOSED_ON_PACKET: Array<{ finding: string; packet: string; id: string }> =
   { finding: "R2E-02", packet: "m1377", id: "QZ27 POSITIVE — m1377 (R2E-02, a showing or open-house row never leaves its tenant) is stamped APPLIED and the applied register carries its ledger row" },
   { finding: "R2A-02", packet: "m1378", id: "QZ27 POSITIVE — m1378 (R2A-02, an agent's cap counter is kept by finance) is stamped APPLIED and the applied register carries its ledger row" },
   { finding: "R2E-04", packet: "m1472", id: "QZ27 POSITIVE — m1472 (R2E-04, the column revoke on a listing's private terms) is stamped APPLIED and the applied register carries its ledger row" },
+  { finding: "N28-ST", packet: "m1570", id: "QZ27 POSITIVE — m1570 (N28-ST, a signed-in seat reaches brokerage forms only under its own form paths) is stamped APPLIED and the applied register carries its ledger row" },
+  { finding: "N28-ST", packet: "m1571", id: "QZ27 POSITIVE — m1571 (N28-ST, a private document is reached only through the deal, contact or license it belongs to) is stamped APPLIED and the applied register carries its ledger row" },
+  { finding: "N28-ST", packet: "m1572", id: "QZ27 POSITIVE — m1572 (N28-ST, a signed-in seat writes public media only into its own tenant, listing or seat folder) is stamped APPLIED and the applied register carries its ledger row" },
+  { finding: "N28-ST", packet: "m1573", id: "QZ27 POSITIVE — m1573 (N28-ST, a filled offer copy is reached only by a seat that may read its offer) is stamped APPLIED and the applied register carries its ledger row" },
+  { finding: "N28-PV", packet: "m1580", id: "QZ27 POSITIVE — m1580 (N28-PV, a signed-in seat never reads an on-camera release) is stamped APPLIED and the applied register carries its ledger row" },
+  { finding: "N28-NULL", packet: "m1581", id: "QZ27 POSITIVE — m1581 (N28-NULL, a newsletter row stays in the tenant of the seat that writes it) is stamped APPLIED and the applied register carries its ledger row" },
+  { finding: "N28-ADMIN", packet: "m1582", id: "QZ27 POSITIVE — m1582 (N28-ADMIN, an office admin reaches the contacts and listings of its office, never a listing's private terms) is stamped APPLIED and the applied register carries its ledger row" },
 ]
 const NEG_STAGED = "QZ27 NEGATIVE (RED AT BASE: each of these packets carried the staged header) — a staged packet is never read as applied"
 const POS_ALL = "QZ27 POSITIVE — every applied Wave 159 packet's stamp names its ledger version and the applied register carries the same row"

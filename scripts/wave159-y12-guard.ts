@@ -155,7 +155,7 @@ export function analyze(sql: string, opts: { tempCopy: boolean; fixtures?: boole
   // set_config: only the claims (from the seat id and the role) and the two seat slots, always transaction-local.
   for (const m of code.matchAll(/\bset_config\(/g)) {
     const a = callArgs(code, m.index! + m[0].length - 1)?.args ?? []
-    const okName = ["'request.jwt.claims'", "'n28.seat_a'", "'n28.seat_b'", ...(opts.fixtures ? ["'n28.tenant_b'"] : [])].includes(a[0] ?? "")
+    const okName = ["'request.jwt.claims'", "'n28.seat_a'", "'n28.seat_b'", ...(opts.fixtures ? ["'n28.tenant_b'", "'n28.agent_a'", "'n28.agent_b'"] : [])].includes(a[0] ?? "")
     const okClaims = a[0] !== "'request.jwt.claims'" || ["json_build_object('sub', p_seat, 'role', p_role)::text", "json_build_object('role', p_role)::text"].includes(a[1] ?? "")
     if (!okName || !okClaims || a[2] !== "true") problems.push(`set_config(${a.join(", ").slice(0, 90)})`)
   }

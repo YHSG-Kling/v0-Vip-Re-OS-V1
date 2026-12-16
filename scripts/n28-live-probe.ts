@@ -37,6 +37,7 @@ import { tmpdir } from "node:os"
 import { pathToFileURL } from "node:url"
 import { APPROVAL, PACKETS_DOC, READBACK, createdBy, firstLine, migrations, privilegedListsOf, restrictedListOf, snapshot, type PrivilegedList } from "./packet-register"
 import { claimOf } from "./migration-status"
+import { LIVE_TABLES } from "./live-tables"
 import { classifyPolicyExpression, parseAlterPolicies, parseCreatePolicies } from "./cross-tenant-read-simulator"
 import { dollarBody, sqlSegments, sqlStatements, stripSqlComments } from "./strip-sql-comments"
 
@@ -270,6 +271,10 @@ export function assumedRun(plan: Plan, run: RunOptions): string[] {
 }
 
 export function probesFor(plan: Plan, run: RunOptions): Probe[] {
+  // A hardcoded table name must be a live one, or the rule it states reads as enforced on nothing (CLAUDE.md §2).
+  for (const t of [...Object.keys(SERVER_ONLY_TABLES), ...OFFICE_ADMIN_SEAT_TABLES]) {
+    if (!LIVE_TABLES.includes(t)) throw new Error(`n28: ${t} is named by the probe but is not in scripts/live-tables.ts`)
+  }
   const out: Probe[] = []
   const add = (id: string, cls: Cls, packet: string, expect: Expect, gating: boolean, fn: string, args: string[]) => {
     if (out.some((p) => p.id === id)) return
@@ -293,17 +298,24 @@ export function probesFor(plan: Plan, run: RunOptions): Probe[] {
         add(`XT-${p.token}-${t}-N-${w.toUpperCase()}`, "cross-tenant", p.packet, "REFUSED", true, "n28_cross", [P, sq(ident(t)), "'null'", sq(w), sq(o)])
       }
     }
-    if (p.governed.length) for (const w of SEATS) add(`XT-${p.token}-POS-${w.toUpperCase()}`, "cross-tenant", p.packet, "ALLOWED", true, "n28_own_read", [P, textArr(p.governed), sq(w)])
+    // A server-only table (SERVER_ONLY_TABLES, once its packet has run) has no signed-in positive: each seat must be REFUSED its
+    // own tenant's rows there. The positive reads its own tenant through the packet's other tables.
+    const serverOnly = (t: string) => { const s = SERVER_ONLY_TABLES[t]; return !!s && assumed.has(s.since) }
+    const readable = p.governed.filter((t) => !serverOnly(t))
+    if (readable.length) for (const w of SEATS) add(`XT-${p.token}-POS-${w.toUpperCase()}`, "cross-tenant", p.packet, "ALLOWED", true, "n28_own_read", [P, textArr(readable), sq(w)])
+    for (const t of p.governed.filter(serverOnly)) for (const w of SEATS) add(`XT-${p.token}-${t}-SO-${w.toUpperCase()}`, "cross-tenant", p.packet, "REFUSED", true, "n28_server_only", [P, sq(ident(t)), sq(w)])
     // (b) office breach: the office-pinned broker reaching a sibling office; a vendor or contact seat reaching rows of its own
     // tenant that are not its own (m1386). Each table has its positive: the office seat reads its own office, staff reads the rows.
     const letter = (op: ScopeOp) => op[0].toUpperCase()
     for (const o of p.office) {
-      for (const op of o.ops) add(`OF-${p.token}-${o.table}-${letter(op)}`, "office", p.packet, "REFUSED", true, "n28_office", [P, sq(ident(o.table)), sq(op)])
-      add(`OF-${p.token}-${o.table}-POS`, "office", p.packet, "ALLOWED", true, "n28_office", [P, sq(ident(o.table)), "'own'"])
+      const kind = OFFICE_ADMIN_SEAT_TABLES.includes(o.table) ? "'admin'" : "'broker'"
+      for (const op of o.ops) add(`OF-${p.token}-${o.table}-${letter(op)}`, "office", p.packet, "REFUSED", true, "n28_office", [P, sq(ident(o.table)), sq(op), kind])
+      add(`OF-${p.token}-${o.table}-POS`, "office", p.packet, "ALLOWED", true, "n28_office", [P, sq(ident(o.table)), "'own'", kind])
     }
     for (const o of p.outside) {
       for (const op of o.ops) for (const k of ["vendor", "contact"]) add(`OX-${p.token}-${o.table}-${letter(op)}-${k[0].toUpperCase()}`, "office", p.packet, "REFUSED", true, "n28_outside", [P, sq(ident(o.table)), sq(op), sq(k)])
-      add(`OX-${p.token}-${o.table}-POS`, "office", p.packet, "ALLOWED", true, "n28_outside", [P, sq(ident(o.table)), "'staff'", "'contact'"])
+      if (serverOnly(o.table)) for (const w of SEATS) add(`XT-${p.token}-${o.table}-SO-${w.toUpperCase()}`, "cross-tenant", p.packet, "REFUSED", true, "n28_server_only", [P, sq(ident(o.table)), sq(w)])
+      else add(`OX-${p.token}-${o.table}-POS`, "office", p.packet, "ALLOWED", true, "n28_outside", [P, sq(ident(o.table)), "'staff'", "'contact'"])
     }
     // (c) self-escalation: every column of the packet's own privileged list, written by each seat on a row it may otherwise write.
     const snap = snapshot(plan.root)
@@ -323,7 +335,8 @@ export function probesFor(plan: Plan, run: RunOptions): Probe[] {
       const roles = expandRoles(g.roles)
       for (const pr of g.privs) {
         if (g.fn) {
-          if (pr.priv !== "EXECUTE" || !SAFE_ID.test(g.fn.name) || !SAFE_ARGS.test(g.fn.args)) continue
+          // ALL on a function IS its EXECUTE privilege (m1573: REVOKE ALL ON FUNCTION … FROM PUBLIC, anon).
+          if ((pr.priv !== "EXECUTE" && !/^ALL(?: PRIVILEGES)?$/i.test(pr.priv)) || !SAFE_ID.test(g.fn.name) || !SAFE_ARGS.test(g.fn.args)) continue
           const sig = `public.${g.fn.name}(${g.fn.args})`
           for (const r of roles) {
             const regranted = p.grants.some((x) => x.verb === "GRANT" && x.fn?.name === g.fn!.name && x.privs.some((y) => y.priv === "EXECUTE") && expandRoles(x.roles).includes(r))
@@ -393,7 +406,20 @@ export function coverage(probes: Probe[]): { present: string[]; missing: string[
 export const unprobed = (plan: Plan, probes: Probe[]) => plan.parts.filter((p) => !probes.some((x) => x.gating && (x.packet === p.packet || (p.sweep && x.packet === "R-8")))).map((p) => p.packet)
 /** Per part: how many gating negatives and how many positives it has (a probe PAIR is at least one of each). */
 export function pairs(plan: Plan, probes: Probe[]) {
-  return plan.parts.map((p) => ({ packet: p.packet, token: p.token, rank: p.rank, neg: probes.filter((x) => (x.packet === p.packet || (p.sweep && x.packet === "R-8")) && x.gating && x.expect === "REFUSED").length, pos: probes.filter((x) => (x.packet === p.packet || (p.sweep && x.packet === "R-8")) && x.gating && x.expect === "ALLOWED").length }))
+  // A HELPER-ONLY part (it writes no policy, governs no table, lists no privileged column — it only redefines functions) is
+  // probed through the policies that CALL its helpers: those packets' probes run the helper's live body (m1587's
+  // broker_office_reaches_contact under the office probes of m1582 / m1375). A part with policies of its own is paired by its own probes only, so C5's removal still empties m1373.
+  const callers = (p: PartFacts): Set<string> => {
+    const fns = p.created.functions
+    if (p.policies.length > 0 || p.governed.length > 0 || p.privileged.length > 0 || fns.length === 0) return new Set()
+    const calls = (pol: Policy) => !!pol.expr && fns.some((f) => new RegExp(`\\b${f}\\s*\\(`).test(pol.expr!))
+    return new Set(plan.parts.filter((q) => q !== p && q.policies.some(calls)).map((q) => q.packet))
+  }
+  return plan.parts.map((p) => {
+    const via = callers(p)
+    const counts = (x: Probe) => x.packet === p.packet || (p.sweep && x.packet === "R-8") || via.has(x.packet)
+    return { packet: p.packet, token: p.token, rank: p.rank, via: [...via], neg: probes.filter((x) => counts(x) && x.gating && x.expect === "REFUSED").length, pos: probes.filter((x) => counts(x) && x.gating && x.expect === "ALLOWED").length }
+  })
 }
 
 /* ══ THE EMITTED FILE ═════════════════════════════════════════════════════════════════════════════════════════════════════ */
@@ -783,9 +809,22 @@ BEGIN
     IF p_op = 'null' AND nn THEN
       res := 'brokerage_id is NOT NULL';
       obs := 'REFUSED';
+    ELSIF NOT has_column_privilege('authenticated', rel, 'brokerage_id', 'UPDATE') THEN
+      res := 'the signed-in role holds no UPDATE on brokerage_id';
+      obs := 'REFUSED';
+    ELSIF (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = rel)
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = p_table AND p.cmd IN ('UPDATE', 'ALL')
+                           AND p.permissive = 'PERMISSIVE' AND p.roles && ARRAY['public', 'authenticated']::name[]) THEN
+      res := 'row-level security is on and no permissive UPDATE policy admits a signed-in seat';
+      obs := 'REFUSED';
     ELSE
       ctrl := pg_temp.n28_ctrl_col(rel, NULL, ARRAY['brokerage_id']);
       rid := pg_temp.n28_own_row(rel, seat, ctrl);
+      -- The seat may write no row here (a deal is written by its agent): the tenant's demo AGENT seat, on its own demo row.
+      IF rid IS NULL AND nullif(current_setting('n28.agent_' || p_from, true), '') IS NOT NULL THEN
+        seat := current_setting('n28.agent_' || p_from, true)::uuid;
+        rid := pg_temp.n28_own_row(rel, seat, ctrl);
+      END IF;
       IF rid IS NULL THEN
         res := 'no row of its own tenant this seat may write';
         obs := 'INCONCLUSIVE';
@@ -834,22 +873,47 @@ EXCEPTION WHEN OTHERS THEN
 END
 $n28$;
 
--- (b) The office-scoped seat: a broker or broker_owner seat (the seat types m1375 narrows) of one of the two demo tenants, pinned
+-- (a) SERVER-ONLY: a table no signed-in seat may read (SERVER_ONLY_TABLES). The seat is asked for its OWN tenant's rows and
+-- must be refused them; a row it reads makes this BLOCKED. Expected REFUSED.
+CREATE FUNCTION pg_temp.n28_server_only(p_id text, p_packet text, p_table text, p_which text) RETURNS void LANGUAGE plpgsql AS $n28$
+DECLARE
+  rel regclass := pg_temp.n28_rel(p_table);
+  seat uuid := pg_temp.n28_seat(p_which);
+  own uuid := pg_temp.n28_tenant(pg_temp.n28_seat(p_which));
+  n bigint;
+  res text;
+BEGIN
+  IF rel IS NULL OR seat IS NULL OR own IS NULL OR NOT pg_temp.n28_has_col(rel, 'brokerage_id') THEN
+    PERFORM pg_temp.n28_record(p_id, 'cross-tenant', p_packet, true, 'REFUSED', 'INCONCLUSIVE', 'table, seat or tenant absent');
+    RETURN;
+  END IF;
+  EXECUTE format('SELECT count(*) FROM %s WHERE brokerage_id = $1::uuid', rel) INTO n USING own::text;
+  res := pg_temp.n28_try('authenticated', seat, 'count', format('SELECT count(*) FROM %s WHERE brokerage_id = $1::uuid', rel), own::text);
+  PERFORM pg_temp.n28_record(p_id, 'cross-tenant', p_packet, true, 'REFUSED', pg_temp.n28_observed(res, n),
+    format('server-only %s: seat %s reads its own tenant: %s of %s rows', p_table, upper(p_which), res, n));
+EXCEPTION WHEN OTHERS THEN
+  PERFORM pg_temp.n28_record(p_id, 'cross-tenant', p_packet, true, 'REFUSED', 'INCONCLUSIVE', 'harness ' || SQLSTATE || ': ' || left(SQLERRM, 160));
+END
+$n28$;
+
+-- (b) The office-scoped seat of kind p_kind: 'broker' (broker / broker_owner, the seat types m1375 narrows) or 'admin' (admin /
+-- broker_admin, the seats m1582 narrows on a listing row) of one of the two demo tenants, pinned
 -- to an active office of a tenant with two or more active offices, holding no tenant leadership grant. The named seats first.
-CREATE FUNCTION pg_temp.n28_office_seat() RETURNS uuid LANGUAGE plpgsql AS $n28$
+CREATE FUNCTION pg_temp.n28_office_seat(p_kind text) RETURNS uuid LANGUAGE plpgsql AS $n28$
 DECLARE
   s uuid;
 BEGIN
   EXECUTE $q$
     SELECT u.id FROM public.users u
-     WHERE u.brokerage_id IN ($1, $2) AND u.user_type IN ('broker', 'broker_owner') AND u.platform_role IS NULL AND u.location_id IS NOT NULL
+     WHERE u.brokerage_id IN ($1, $2) AND u.user_type = ANY (CASE WHEN $5 = 'admin' THEN ARRAY['admin', 'broker_admin'] ELSE ARRAY['broker', 'broker_owner'] END)
+       AND u.platform_role IS NULL AND u.location_id IS NOT NULL
        AND (SELECT count(*) FROM public.locations l WHERE l.brokerage_id = u.brokerage_id AND coalesce(l.status, 'active') = 'active') >= 2
        AND EXISTS (SELECT 1 FROM public.locations l WHERE l.id = u.location_id AND l.brokerage_id = u.brokerage_id AND coalesce(l.status, 'active') = 'active')
        AND NOT EXISTS (SELECT 1 FROM public.organization_members m WHERE m.user_id = u.id AND m.brokerage_id = u.brokerage_id
                         AND m.scope_kind = 'tenant' AND m.access_level = 'leadership' AND m.revoked_at IS NULL)
      ORDER BY coalesce(u.id = $3, false) DESC, coalesce(u.id = $4, false) DESC, u.id
      LIMIT 1
-  $q$ INTO s USING pg_temp.n28_tenant(pg_temp.n28_seat('a')), pg_temp.n28_tenant(pg_temp.n28_seat('b')), pg_temp.n28_seat('a'), pg_temp.n28_seat('b');
+  $q$ INTO s USING pg_temp.n28_tenant(pg_temp.n28_seat('a')), pg_temp.n28_tenant(pg_temp.n28_seat('b')), pg_temp.n28_seat('a'), pg_temp.n28_seat('b'), p_kind;
   RETURN s;
 EXCEPTION WHEN OTHERS THEN
   RETURN NULL;
@@ -899,10 +963,10 @@ $n28$;
 
 -- (b) OFFICE BREACH: the office seat reads / updates / deletes rows of a SIBLING office of its own tenant that no other arm gives
 -- it. The target set is chosen by the harness (not under the seat's visibility), then the seat is asked for exactly those rows.
-CREATE FUNCTION pg_temp.n28_office(p_id text, p_packet text, p_table text, p_op text) RETURNS void LANGUAGE plpgsql AS $n28$
+CREATE FUNCTION pg_temp.n28_office(p_id text, p_packet text, p_table text, p_op text, p_kind text) RETURNS void LANGUAGE plpgsql AS $n28$
 DECLARE
   rel regclass := pg_temp.n28_rel(p_table);
-  oseat uuid := pg_temp.n28_office_seat();
+  oseat uuid := pg_temp.n28_office_seat(p_kind);
   oten uuid;
   oloc uuid;
   ids text[];
@@ -916,7 +980,7 @@ BEGIN
   END IF;
   IF oseat IS NULL THEN
     PERFORM pg_temp.n28_record(p_id, 'office', p_packet, true, CASE WHEN p_op = 'own' THEN 'ALLOWED' ELSE 'REFUSED' END, 'INCONCLUSIVE',
-      'no office-pinned broker seat without tenant leadership in a demo tenant with two or more active offices');
+      format('no office-pinned %s seat without tenant leadership in a demo tenant with two or more active offices', p_kind));
     RETURN;
   END IF;
   SELECT u.brokerage_id, u.location_id INTO oten, oloc FROM public.users u WHERE u.id = oseat;
@@ -947,7 +1011,7 @@ BEGIN
     obs := pg_temp.n28_observed(res, coalesce(cardinality(ids), 0));
   END IF;
   PERFORM pg_temp.n28_record(p_id, 'office', p_packet, true, CASE WHEN p_op = 'own' THEN 'ALLOWED' ELSE 'REFUSED' END, obs,
-    format('office seat %s office rows of %s: %s (target rows %s)', CASE WHEN p_op = 'own' THEN 'reads its own' ELSE p_op || 's sibling' END, p_table, res, coalesce(cardinality(ids), 0)));
+    format('office %s seat %s office rows of %s: %s (target rows %s)', p_kind, CASE WHEN p_op = 'own' THEN 'reads its own' ELSE p_op || 's sibling' END, p_table, res, coalesce(cardinality(ids), 0)));
 EXCEPTION WHEN OTHERS THEN
   PERFORM pg_temp.n28_record(p_id, 'office', p_packet, true, CASE WHEN p_op = 'own' THEN 'ALLOWED' ELSE 'REFUSED' END, 'INCONCLUSIVE', 'harness ' || SQLSTATE || ': ' || left(SQLERRM, 160));
 END
@@ -1353,10 +1417,33 @@ export const FIXTURE_OVERRIDES: Readonly<Record<string, Readonly<Record<string, 
   open_house_events: { status: "draft" },
   // A demo invitation is written already revoked: it can never be accepted.
   user_invitations: { status: "revoked", user_type: "agent" },
+  // agent_voice_consents_names_voice_or_face needs a voice or a face; agent_voice_consents_staff_evidence_is_not_consent and
+  // _source_only_for_consent need a recorder and a source. The row is written ALREADY REVOKED (revoked_at, revoked_by_user_id —
+  // the generic revocation rule) inside the rolled-back run, so it confers nothing.
+  agent_voice_consents: { elevenlabs_voice_id: "N28-DEMO-voice", consented_by_user_id: "@seat", source: "enrollment" },
+  // on_camera_releases gets NO override: on_camera_releases_some_use needs a use written true, which §K5 forbids; it is server-only
+  // (SERVER_ONLY_TABLES) and its signed-in role holds no SELECT, so its probes are refused by privilege without a demo row.
 }
+/** Tables NO signed-in seat may read, once the named packet has run — the server reads them with the service client. Their
+ *  signed-in positive (a seat reads its own tenant) would be stale; instead each seat must be REFUSED its own tenant's rows,
+ *  which is the stronger claim (a signed-in read path appearing later turns the row BLOCKED). Checked against LIVE_TABLES. */
+export const SERVER_ONLY_TABLES: Readonly<Record<string, { since: string; why: string }>> = {
+  // m1580 REVOKEs SELECT from authenticated and drops on_camera_releases_tenant_select; lib/video/video-staging.ts reads it
+  // with the service client behind its gate.
+  on_camera_releases: { since: "m1580", why: "m1580: the render check reads it behind its gate" },
+  // m1404 makes every write service-only (tenant_sso_connections_service_only) and the table holds no policy for a signed-in
+  // seat (live pg_policies: 0 rows, 2026-12-16); lib/platform/tenant-sso.ts and app/actions/tenant-sso.ts read it with svc.
+  tenant_sso_connections: { since: "m1404", why: "m1404: single sign-on connections are read and written by the platform only" },
+}
+/** Office tables whose office narrowing is the ADMIN / BROKER_ADMIN arm: broker_read_brokerage_listings keeps the broker /
+ *  broker_owner TENANT arm on a listing's public facts (m1582 header lines 27-30, m1587 line 41, m1388), so an office-pinned
+ *  BROKER reading a sibling office's listing is the rule, not a breach. The listing's private terms stay column-revoked (m1472). */
+export const OFFICE_ADMIN_SEAT_TABLES: readonly string[] = ["listings"]
 /** The order the base rows are written in, so a later table finds the demo row it points at. */
 export const FIXTURE_FIRST = ["agents", "listings", "contacts", "transactions", "transaction_coordinators", "vendors", "showings", "open_house_events"] as const
 const SAFE_FX_VALUE = /^[A-Za-z0-9 .:_-]*$/
+/** Values n28_fx_row computes at run time: the row's seat. */
+const FX_TOKENS: readonly string[] = ["@seat"]
 
 /** Every table a probe of this plan reads or writes by tenant, office, seat or privilege — and the office tables. */
 export function fixtureTables(plan: Plan): { tables: string[]; office: string[] } {
@@ -1369,12 +1456,13 @@ export function fixtureTables(plan: Plan): { tables: string[]; office: string[] 
   }
   const rank = (t: string) => { const i = (FIXTURE_FIRST as readonly string[]).indexOf(t); return i < 0 ? FIXTURE_FIRST.length : i }
   const tables = [...all].filter((t) => SAFE_ID.test(t)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
-  const office = [...new Set([...plan.parts.flatMap((p) => p.office.map((o) => o.table)), "listings"])].filter((t) => SAFE_ID.test(t)).sort()
+  // Ranked like the base rows, so an office row's listing / contact / deal reference finds the SAME office's demo row.
+  const office = [...new Set([...plan.parts.flatMap((p) => p.office.map((o) => o.table)), "listings"])].filter((t) => SAFE_ID.test(t)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
   return { tables, office }
 }
 
 const fxJson = (o: Readonly<Record<string, string>>) => `{${Object.entries(o).map(([k, v]) => {
-  if (!SAFE_FX_VALUE.test(v)) throw new Error(`n28: fixture value refused: ${JSON.stringify(v)}`)
+  if (!FX_TOKENS.includes(v) && !SAFE_FX_VALUE.test(v)) throw new Error(`n28: fixture value refused: ${JSON.stringify(v)}`)
   return `"${ident(k)}": "${v}"`
 }).join(", ")}}`
 
@@ -1387,7 +1475,8 @@ CREATE TEMP TABLE n28_fx (
   tbl text NOT NULL,
   tenant uuid NOT NULL,
   tag text NOT NULL,
-  id text NOT NULL
+  id text NOT NULL,
+  loc uuid
 );
 
 -- The values a single-column CHECK admits, in its own order: col = ANY (ARRAY[...]), or the one value of col = 'x'::type
@@ -1480,7 +1569,8 @@ BEGIN
   ELSIF NOT p_required AND rname NOT IN ('listings', 'contacts', 'transactions', 'showings', 'open_house_events') THEN
     RETURN NULL;
   END IF;
-  SELECT f.id INTO rid FROM pg_temp.n28_fx f WHERE f.tbl = rname AND f.tenant = p_tenant ORDER BY (f.tag = 'base') DESC, f.id LIMIT 1;
+  -- The same office's demo row first (an office row's listing is that office's listing), then the base row.
+  SELECT f.id INTO rid FROM pg_temp.n28_fx f WHERE f.tbl = rname AND f.tenant = p_tenant ORDER BY (f.loc IS NOT DISTINCT FROM p_loc) DESC, (f.tag = 'base') DESC, f.id LIMIT 1;
   IF rid IS NOT NULL OR NOT p_required THEN
     RETURN rid;
   END IF;
@@ -1529,7 +1619,7 @@ BEGIN
     v := NULL;
     vocab := pg_temp.n28_fx_vocab(rel, a.attnum);
     IF over ? a.col THEN
-      v := CASE over ->> a.col WHEN '@uuid' THEN gen_random_uuid()::text WHEN '@loc' THEN p_loc::text ELSE over ->> a.col END;
+      v := CASE over ->> a.col WHEN '@uuid' THEN gen_random_uuid()::text WHEN '@loc' THEN p_loc::text WHEN '@seat' THEN p_seat::text ELSE over ->> a.col END;
     ELSIF a.col = 'brokerage_id' THEN
       v := p_tenant::text;
     ELSIF a.col = 'location_id' AND p_loc IS NOT NULL THEN
@@ -1591,7 +1681,7 @@ BEGIN
     GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
     RETURN 'ERR:' || st || ': ' || left(msg, 200);
   END;
-  INSERT INTO pg_temp.n28_fx (tbl, tenant, tag, id) VALUES (p_table, p_tenant, p_tag, rid);
+  INSERT INTO pg_temp.n28_fx (tbl, tenant, tag, id, loc) VALUES (p_table, p_tenant, p_tag, rid, p_loc);
   RETURN 'OK:' || rid;
 END
 $n28$;
@@ -1612,6 +1702,7 @@ DECLARE
   l1 uuid;
   l2 uuid;
   r text;
+  nt text;
   t text;
   w text;
   ten uuid;
@@ -1647,6 +1738,13 @@ BEGIN
     r := 'ERR:the two demo offices were not both written';
   END IF;
   PERFORM pg_temp.n28_fx_note('FX-OFFICE-SEAT', 'tenant A demo broker pinned to office 1: ' || pg_temp.n28_fx_said(r));
+  -- An office-pinned ADMIN beside it: the seat whose office narrowing broker_read_brokerage_listings applies (m1582 / m1587).
+  IF l1 IS NOT NULL AND l2 IS NOT NULL THEN
+    r := pg_temp.n28_fx_row('users', ta, NULL, l1, 'office_admin', '{"id": "@uuid", "user_type": "admin", "first_name": "N28", "last_name": "DEMO office admin", "location_id": "@loc"}'::jsonb, 0);
+  ELSE
+    r := 'ERR:the two demo offices were not both written';
+  END IF;
+  PERFORM pg_temp.n28_fx_note('FX-OFFICE-ADMIN', 'tenant A demo admin pinned to office 1: ' || pg_temp.n28_fx_said(r));
   -- (3) One demo row per probed table per tenant, on behalf of that tenant's seat.
   FOREACH t IN ARRAY p_tables LOOP
     rel := pg_temp.n28_rel(t);
@@ -1662,6 +1760,32 @@ BEGIN
       END IF;
       PERFORM pg_temp.n28_fx_note('FX-' || t || '-' || upper(w), r);
     END LOOP;
+  END LOOP;
+  -- (3b) Each tenant's demo AGENT seat (a demo agent user and its agents row) and, for the deal and listing tables, one demo row
+  -- that agent owns: the only rows a tenant-move or tenant-null probe can be made on when the named seats write none
+  -- (agent_update_own_transactions admits is_agent_role() on the seat's own deals). n28.agent_a / n28.agent_b point at them.
+  FOREACH w IN ARRAY ARRAY['a', 'b'] LOOP
+    ten := CASE WHEN w = 'a' THEN ta ELSE tb END;
+    r := pg_temp.n28_fx_row('users', ten, NULL, NULL, 'agent_seat', '{"id": "@uuid", "user_type": "agent", "first_name": "N28", "last_name": "DEMO agent seat"}'::jsonb, 0);
+    nt := 'user ' || pg_temp.n28_fx_said(r);
+    IF r LIKE 'OK:%' THEN
+      seat := substr(r, 4)::uuid;
+      r := pg_temp.n28_fx_row('agents', ten, seat, NULL, 'agent_seat', '{}'::jsonb, 0);
+      nt := nt || '; agents ' || pg_temp.n28_fx_said(r);
+      IF r LIKE 'OK:%' THEN
+        IF w = 'a' THEN
+          PERFORM set_config('n28.agent_a', seat::text, true);
+        ELSE
+          PERFORM set_config('n28.agent_b', seat::text, true);
+        END IF;
+        FOREACH t IN ARRAY ARRAY['listings', 'transactions'] LOOP
+          IF t = ANY (p_tables) THEN
+            nt := nt || '; ' || t || ' ' || pg_temp.n28_fx_said(pg_temp.n28_fx_row(t, ten, seat, NULL, 'agent_owned', '{}'::jsonb, 0));
+          END IF;
+        END LOOP;
+      END IF;
+    END IF;
+    PERFORM pg_temp.n28_fx_note('FX-AGENT-SEAT-' || upper(w), 'tenant ' || upper(w) || ' demo agent seat: ' || nt);
   END LOOP;
   -- (4) Tenant A's office rows: one in each demo office for every table a packet reaches by office, the listing (with its
   -- private terms) included.

@@ -1004,7 +1004,15 @@ says so in its "Today" cell.
 - **Gate:** G159-N28. Positive: privileged before/after probes with two tenants prove the owner-applied packets work.
   Negative: authenticated cross-tenant access, anonymous TRUNCATE, overly broad storage and office breaches stay hard release
   blocks. Lane Y12 built the probe generator `scripts/n28-live-probe.ts` and its pure guard (`test:wave159-y12`, which never
-  touches a database). Nobody has run the probe against the database; the gate stays OWNER-HELD until the owner runs it.
+  touches a database). The integrator ran it live under the owner's §10 authorization (2026-12-15), as `postgres` through the Supabase MCP,
+  every run rolled back.
+- **Status (2026-12-16, final2, round QZ evidence 16): `N28=BLOCKED` on 4 of 1,479 gating rows; 1,475 PASS.** 0 ALLOWED where
+  they must be refused, 0 REFUSED where they must be allowed. By class: cross-tenant 732/732, self-escalation 296/296, office
+  96/96, presence 75/75, storage 61/61, truncate 25/25, control 6/6, privilege 184/188. The 4 are INCONCLUSIVE, not failed:
+  PV-m1500 ×2 and PV-m1510 ×2 probe a function and a table that do not exist because m1500 and m1510 are HELD (m1500: your
+  call on the support-view audit rows; m1510: `team_members` holds 0 rows live). **Your action:** rule on m1500 and m1510;
+  each approved packet is applied with BEFORE/AFTER readback (a withdrawn one has its probe rows removed with the reason),
+  then N28 re-runs. Only `N28=PASS` clears G159-N28, G159-Z23, G159-QZ28 and G159-R2.
 - **Who:** the owner only, from the owner's own machine, as the `postgres` role of project `hrvaqgvukzxfskkcrwbt`. The run needs
   a role that bypasses row-level security and may become `anon` and `authenticated`; the file checks both (row `RUNNER`) and
   prints BLOCKED if either is missing. The connection string stays in the owner's environment variable `N28_DATABASE_URL`; it
@@ -1060,8 +1068,8 @@ says so in its "Today" cell.
   safe — STOP and report it.
 - **Expected AFTER:** `N28=PASS` only once every packet the file assumes has run and the TRUNCATE sweep has a packet and has run.
   Rows `TR-anon` and `TR-authenticated` read the TRUNCATE privilege on every public table (LR51 on 2026-12-07: 809 and 810 of
-  813), and Step 7's sweep is the packet m1414 (not applied), so AFTER stays BLOCKED on those two rows until it has run. The
-  storage rows likewise wait on Steps 1 and 2.
+  813), and Step 7's sweep is the packet m1414, applied 2026-12-16 (truncate 25/25 in final2). The storage rows waited on the
+  storage packets m1570–m1573, applied 2026-12-16 (storage 61/61 in final2).
 - **Save:** both output files and both judge lines, in the owner folder; name where they are in the Step 6 status lines of the
   packets the AFTER run covered, the way Step 6 records a packet's AFTER.
 - **Rollback:** none needed; the run leaves nothing behind. If psql stops on an error, the disconnect rolls the transaction back.
