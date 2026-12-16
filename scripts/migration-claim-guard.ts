@@ -417,7 +417,15 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // (test:wave159-b §H "PART B is READY"; test:wave159-qr §A 0 SESSION of 21, §B 0 SESSION of 69) and were APPLIED live — ledger
 // 20261216144833 m1472_… and 20261216145025 m1369_…, each line 1 stamped OWNER APPROVED AND APPLIED after its readback; round QZ
 // evidence 08-m1472-m1369-applied.md. The eight left: m1353, m1500, m1510, m739, m771, m795, m855, m875.
-const NOT_APPLIED_BASELINE = 8 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 8 → 14 (wave 159 round QZ, lane SQ-RS, 2026-12-16 — six owner SQL packets, NOT APPLIED, each proven only inside a rolled-back
+// transaction; the OWNER runs them): m1580-a-signed-in-seat-never-reads-an-on-camera-release-the-render-check-reads-it-behind-its-gate.sql,
+// m1581-a-newsletter-row-stays-in-the-tenant-of-the-seat-that-writes-it.sql,
+// m1582-an-office-admin-reaches-the-contacts-and-listings-of-its-office-and-never-a-listings-private-terms.sql,
+// m1583-a-vendor-seat-reads-only-the-bookings-of-its-own-tenant.sql,
+// m1584-a-vendor-seat-reaches-a-deal-or-a-contact-only-in-its-own-tenant.sql,
+// m1585-a-vendor-seat-reads-no-agents-row-and-still-sees-the-agent-who-assigned-it.sql. 8 + 6 = 14, every file named. Sibling QZ
+// lanes bump this line for their own packets — the integrator sums them.
+const NOT_APPLIED_BASELINE = 14 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

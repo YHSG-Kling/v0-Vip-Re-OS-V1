@@ -270,6 +270,14 @@ export async function evaluateVideoRenderHold(params: {
    * this gate see MORE, never less.
    */
   catalogue?: ProhibitedPhraseCatalogue
+  /**
+   * The client the on-camera release check (step 0b) reads public.on_camera_releases through. Wave 159 round QZ, lane SQ-RS,
+   * owner packet m1580: no signed-in role reads that table (a release names a private person, and may name a minor and a
+   * guardian), so a caller whose `supabase` is a SESSION client passes the service client here — AFTER its own gate, with
+   * `actor.brokerageId` taken from the session. The read stays pinned to that tenant and to `projectId` (verifyOnCameraReleases). Omitted, `supabase` is used: the
+   * service-client callers (the memory-video render, the ad assembler, the staging doors) need nothing more.
+   */
+  releaseReader?: QueryableClient
 }): Promise<VideoRenderHoldDecision> {
   const journeyType = params.journeyType ?? "buyer"
   const script = params.script ?? ""
@@ -314,7 +322,7 @@ export async function evaluateVideoRenderHold(params: {
       const onCamera = row ? onCameraSubjectsOf({ video_type: row.video_type ?? null, video_metadata: (row.video_metadata ?? null) as Record<string, unknown> | null }) : { required: false, subjects: [] }
       if (onCamera.required) {
         // B5 (wave 159 round Z, lane ZRA): the video being rendered is named, so a release signed for another video does not cover it.
-        const release = await verifyOnCameraReleases(params.supabase, { brokerageId: params.actor.brokerageId, subjects: onCamera.subjects, use: "render", videoId: params.projectId })
+        const release = await verifyOnCameraReleases(params.releaseReader ?? params.supabase, { brokerageId: params.actor.brokerageId, subjects: onCamera.subjects, use: "render", videoId: params.projectId })
         if (!release.ok) {
           const reason = `on-camera release: ${release.reasons.join("; ")}`
           return { hold: true, state: "red_flag", redFlags: [reason], warnings: [], humanVerdict: "none", reasons: [`${VIDEO_HOLD_PREFIX} ${reason}`] }
