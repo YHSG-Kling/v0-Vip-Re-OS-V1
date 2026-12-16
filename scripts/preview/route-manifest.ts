@@ -35,7 +35,7 @@ export const MANIFEST_DOC = "docs/operations/WAVE159-ROUTE-MANIFEST.md"
 export const FAMILY_RULES: ReadonlyArray<readonly [string, RegExp]> = [
   ["Platform staff (tenant directory, drill-down, operations)", /^\/dashboard\/(superadmin|system|support)(\/|$)|^\/seed(\/|$)/],
   ["Command Center and approvals", /^\/dashboard\/admin\/command-center(\/|$)|^\/approvals(\/|$)|^\/dashboard\/briefing(\/|$)|^\/mobile\/approvals(\/|$)/],
-  ["Billing, plan and seats", /(^|\/)(billing|subscriptions?|seats|usage-metrics|pricing)(\/|$)/],
+  ["Billing, plan and seats", /(^|\/)(billing|subscriptions?|seats|usage-metrics|pricing|own-plan)(\/|$)/],
   ["Video", /^\/dashboard\/videos?(\/|$)|^\/video-assistant(\/|$)/],
   ["Telephone", /(^|\/)(phone|phone-settings|numbers|voice|voice-intelligence|calls?)(\/|$)/],
   ["Website, public pages and widgets", /^\/(site|widget|embed|l|p|v|lm|listing|home-value|open-house|blog|qr|trust|privacy|legal|unsubscribe|reviews)(\/|$)|^\/listings\/\[|(^|\/)(branding|embeds|widget|website|domain-coherence)(\/|$)/],

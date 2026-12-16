@@ -27,7 +27,7 @@ declare class SpeechRecognition extends EventTarget {
 }
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
-import { useEffect, useRef, useState, useCallback } from "react"
+import { useEffect, useRef, useState, useCallback, type ReactNode } from "react"
 import { X, Send, Minimize2, Sparkles, ChevronDown, FileText, StickyNote, CheckCircle2, AlertTriangle, Loader2, Zap, Mic, MicOff, Phone, Volume2 } from "lucide-react"
 import { useEnterToSubmit } from "@/hooks/use-enter-to-submit"
 import { IntentAffordance } from "@/app/components/shared/intent-affordance"
@@ -525,9 +525,15 @@ interface InternalAIAssistantProps {
     /** Free-form label for non-entity pages, e.g. "calendar" / "marketing" */
     pageLabel?:     string
   }
+  /**
+   * WAVE 159 QZ (lane QX, QZ22): "describe what you want" for THIS page — the one C17 affordance bound to the page's screen
+   * (Design, Video, Marketing, a contact, a deal, the Academy, Settings), built by PageContextAssistant. Shown first in the
+   * panel; absent on every other page (the panel is exactly as before).
+   */
+  contextualCreate?: { label: string; node: ReactNode } | null
 }
 
-export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: InternalAIAssistantProps) {
+export function InternalAIAssistant({ role, wakeWord, userId, pageContext, contextualCreate }: InternalAIAssistantProps) {
   const [open, setOpen] = useState(false)
   const [minimized, setMinimized] = useState(false)
 
@@ -989,6 +995,7 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: Int
         <button
           onClick={() => setOpen(true)}
           aria-label="Open AI Assistant"
+          title={contextualCreate ? `Open AI Assistant — describe what you want on ${contextualCreate.label}` : "Open AI Assistant"}
           data-floating-launcher=""
           style={{
             position: "fixed",
@@ -1068,6 +1075,19 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: Int
               <X style={{ width: "16px", height: "16px" }} />
             </button>
           </div>
+
+          {!minimized && contextualCreate && (
+            <section
+              aria-label={`Describe what you want on ${contextualCreate.label}`}
+              style={{ padding: "12px 14px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc", maxHeight: "min(400px, 55vh)", overflowY: "auto", flexShrink: 0 }}
+            >
+              <p style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a", margin: "0 0 2px" }}>Describe what you want</p>
+              <p style={{ fontSize: "12px", color: "#475569", margin: "0 0 8px" }}>
+                On {contextualCreate.label}: I&rsquo;ll make an editable draft or propose the change, and nothing happens until you say yes.
+              </p>
+              {contextualCreate.node}
+            </section>
+          )}
 
           {!minimized && (
             <>
