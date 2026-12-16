@@ -1751,6 +1751,8 @@ Also m1375, m1386 and m1415 applied (the file's step 0 checks all three and refu
 
 ## Packet — m1472: a browser role reads a listing's private terms only through the door (lane 159W R2E-04, P1; split from m1388 by lane QS)
 
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, once `test:wave159-b` section H read `PART B is READY — no BREAKS row left` and `test:wave159-qr` §A traced 21 of 21 readers to the service client on the integration head; ledger `20261216144833`; BEFORE, AFTER and 9 rolled-back probes in round QZ evidence 08-m1472-m1369-applied.md. The census below is kept: it now guards against a NEW signed-in reader, which this packet would refuse.
+
 File: `supabase/migrations/m1472-a-browser-role-reads-a-listings-private-terms-only-through-the-door.sql` (lane 159W's former m1388 Part B; moved into its own file by lane QS on 2026-12-15, integrator decision on the phase-1 findings; R2E-04, P1).
 
 **Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. One transaction. **Apply order:** after m1388 — step 0 refuses, changing nothing, until m1388's read door `public.listing_private_terms(uuid[])` exists — and **not before the CODE PRECONDITION table below has no BREAKS row left**: `scripts/wave159-b-guard.ts` section H prints `PART B is READY` for this file only then. Lane QR is moving the breaking sites; this packet waits for that guard to read 0.
@@ -1880,6 +1882,8 @@ File: `supabase/migrations/m1414-signed-in-and-anonymous-seats-can-no-longer-tru
 ---
 
 ## Packet 19 — m1369: a stored secret is not readable by a signed-in browser (lane 159A4)
+
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, once `test:wave159-qr` §B traced 0 signed-in readers of a secret column on the integration head (67 service, 2 published escapes reached only from service roots); ledger `20261216145025`; Part 2 (`config`) stays HELD and was not sent; BEFORE (167 columns = the GRANT lists plus the 24 secrets, exactly), AFTER and 12 rolled-back probes over two tenants in round QZ evidence 08-m1472-m1369-applied.md.
 
 File: `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql`.
 

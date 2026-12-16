@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after test:wave159-b §H read PART B is READY and test:wave159-qr §A read 0 SESSION readers on the integration head — ledger 20261216144833 m1472_a_browser_role_reads_a_listings_private_terms_only_through_the_door; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 08-m1472-m1369-applied.md). — Wave 159
 --
 -- m1472 — A BROWSER ROLE READS A LISTING'S PRIVATE TERMS ONLY THROUGH THE DOOR (lane 159W finding R2E-04, P1; formerly m1388
 -- Part B, moved into its own file by lane QS on 2026-12-15 on the integrator's decision, so m1388 can be applied and stamped while

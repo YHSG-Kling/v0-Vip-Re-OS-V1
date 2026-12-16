@@ -203,8 +203,10 @@ and none of them is MET.
   m1346, so none of these packets had been run on that date. **Round QZ status (re-read live 2026-12-16):** under the owner's §10
   authorization of 2026-12-15 the integrator applied 52 of these files live (and owner-sheet Step 3 with the R6 correction), each
   after its own BEFORE and with its AFTER readback and rolled-back probes; the ledger holds 1062 rows, head `20261216043543` m1414,
-  applied last. Five stay HELD and NOT APPLIED: m1353 (counsel), m1369 (its readers have not moved), m1472 (m1388 Part B, after
-  every reader migration), m1500 (the owner's call), m1510 (`team_members` holds 0 rows). N28 after the batch is still BLOCKED
+  applied last. Three stay HELD and NOT APPLIED: m1353 (counsel), m1500 (the owner's call), m1510 (`team_members` holds 0 rows).
+  m1369 and m1472 were HELD for their code precondition only; once `test:wave159-b` §H read PART B is READY and `test:wave159-qr`
+  read 0 signed-in readers on the integration head, both were applied live on 2026-12-16 (ledger `20261216144833` m1472 and
+  `20261216145025` m1369, 1065 rows; round QZ evidence 08-m1472-m1369-applied.md). N28 after the batch is still BLOCKED
   (PASS 666 of 1302; 56 ALLOWED-where-refused, all named to a held packet, a privileged storage step or a follow-up), and the AFTER
   probe found a P0, a 42P17 recursion in the `users` policies, whose fix is a new packet, m1565, proven in a rolled-back transaction, independently reviewed and applied live on 2026-12-16. There were 31 files then; each has its own line below, and the
   integrator's allocation of numbers is in the lane report (no two files share a number; the video-templates packet first
@@ -289,9 +291,9 @@ and none of them is MET.
   - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1388 (3 listings, 0 listing agreements on 2026-12-08).
   - AFTER: Positive: an agent reads its own listing's terms through `listing_private_terms`, and a coordinator reads exactly the one listing it is assigned. Negative: a colleague's listing returns no terms, an unassigned coordinator reads 0 listings (and so does one whose assignment ENDED), and a contact or vendor seat reads 0 rows from the door.
   - ROLLBACK: the file's own ROLLBACK (m1472's first, if it ran; restores the 2026-12-08 text), that packet's "Rollback".
-- m1472 status: NOT APPLIED — `m1472-a-browser-role-reads-a-listings-private-terms-only-through-the-door.sql` (159W R2E-04, P1, formerly m1388 Part B; register OI-SEC-25); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+- m1472 status: OWNER APPROVED AND APPLIED 2026-12-16 — `m1472-a-browser-role-reads-a-listings-private-terms-only-through-the-door.sql` (159W R2E-04, P1, formerly m1388 Part B; register OI-SEC-25); released from HOLD when `test:wave159-b` §H read PART B is READY and `test:wave159-qr` §A read 0 SESSION readers (21 SERVICE) on the integration head, then applied live by the integrator via Supabase MCP under the owner's §10 authorization of 2026-12-15, ledger `20261216144833` `m1472_a_browser_role_reads_a_listings_private_terms_only_through_the_door`; BEFORE/AFTER readback and 9 rolled-back probes in round QZ evidence 08-m1472-m1369-applied.md; first line stamped `-- OWNER APPROVED AND APPLIED 2026-12-16 …` after its readback
   - What it does: revokes browser SELECT on `commission_rate`, `seller_walkaway_price` and `showing_instructions` of `listings`, so m1388's read door is the only way a signed-in session reads them; every other column is granted back by name.
-  - Needs first: m1388 (step 0 refuses without its read door), and the code: 54 session-client sites in 29 files would be refused whole today; the table is in WAVE159-OWNER-SQL-PACKETS.md Packet — m1472 and `test:wave159-b` prints whether it is READY or BLOCKED. Do not run it while BLOCKED.
+  - Needs first: m1388 (step 0 refuses without its read door), and the code: 54 session-client sites in 29 files were refused whole at the split (2026-12-15), 0 on the integration head of 2026-12-16; the table is in WAVE159-OWNER-SQL-PACKETS.md Packet — m1472 and `test:wave159-b` prints whether it is READY or BLOCKED. Do not run it while BLOCKED.
   - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1472 (the door exists; the three column privileges read t, t, t).
   - AFTER: Positive: every agent still reads the public facts of every listing, the door returns the agent's own listing's terms, and the service role still reads `commission_rate`. Negative: `select commission_rate` and `select *` on `listings` as an agent are refused (42501), for tenant A's agent and tenant B's agent.
   - ROLLBACK: the file's own ROLLBACK (run it before m1388's), that packet's "Rollback".
@@ -385,7 +387,7 @@ and none of them is MET.
   - BEFORE: the file's own BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 10 (expected backfill effect today: 0 rows).
   - AFTER: Positive: the sponsored-vendor and named-agreement counts read back; the count of vendors whose office belongs to another tenant is 0. Negative: pointing a vendor or an agreement at another tenant's office is REFUSED (23514), checked with tenant A's vendor and tenant B's office.
   - ROLLBACK: the file's own ROLLBACK (exact inverse), Packet 10 "Rollback".
-- m1369 status: NOT APPLIED — `m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql` (159A4; register OI-SEC-17); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+- m1369 status: OWNER APPROVED AND APPLIED 2026-12-16 — `m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql` (159A4; register OI-SEC-17); released from HOLD when `test:wave159-qr` §B read 0 SESSION readers of a secret column (67 SERVICE, 2 published service-only escapes) on the integration head, then applied live by the integrator via Supabase MCP under the owner's §10 authorization of 2026-12-15, ledger `20261216145025` `m1369_a_stored_secret_is_not_readable_by_a_signed_in_browser`; Part 2 (`config`) stays HELD and was not sent; BEFORE/AFTER readback and 12 rolled-back probes (two tenants) in round QZ evidence 08-m1472-m1369-applied.md; first line stamped `-- OWNER APPROVED AND APPLIED 2026-12-16 …` after its readback
   - What it does: 24 stored provider-secret columns on nine tables stop being readable by a signed-in browser; only server code (service role) reads them.
   - Needs first: the 13 older session-client reads named in Packet 19 moved to the service path, or the owner accepting them failing.
   - BEFORE: the file's three BEFORE queries and WAVE159-OWNER-SQL-PACKETS.md Packet 19 (all nine tables held 0 rows on 2026-12-07).

@@ -513,8 +513,13 @@ function main() {
   // it (scripts/packet-register.ts restrictedListOf) — no column name is restated here. A table SELECT with `*` is expanded to every
   // column, so one revoked column refuses the whole request: every session-client chain that asks for `*` or a restricted column of
   // the table, directly or embedded, must be named in the packet's own section, with its file, its site count and its verdict.
-  const REVOKERS = packets.map((m) => ({ m, r: restrictedListOf(m.sql) })).filter((x) => x.r !== null) as Array<{ m: typeof packets[number]; r: { table: string; restricted: string[] } }>
-  check("at least one staged packet revokes SELECT on private columns (the denominator is not zero)", REVOKERS.length > 0, packets.map((p) => p.file))
+  // STAGED OR APPLIED (round QZ, 2026-12-16: m1472 was applied live once this census read READY). The census does not retire with
+  // the apply — it is what keeps a NEW signed-in reader of `*` or a restricted column from being written against a table the live
+  // database now refuses. Selecting only staged packets pinned this section to a waypoint (CLAUDE.md §2): it went red the moment the
+  // packet it exists for was applied. For an APPLIED revoker a BREAKS row is no longer a precondition still being met; it is a live
+  // refusal in shipped code, so it fails below.
+  const REVOKERS = all.map((m) => ({ m, r: restrictedListOf(m.sql), applied: firstLine(m.sql) !== HEADER })).filter((x) => x.r !== null) as Array<{ m: typeof all[number]; r: { table: string; restricted: string[] }; applied: boolean }>
+  check("at least one packet (staged or applied) revokes SELECT on private columns (the denominator is not zero)", REVOKERS.length > 0, all.length)
   const CENSUS_H = "Session-client readers of the restricted columns:"
   const rowsOfCensus = (block: string) => {
     const i = block.split("\n").findIndex((l) => l.replace(/[*#_]/g, "").trim() === CENSUS_H)
@@ -543,7 +548,7 @@ function main() {
     const ret = at >= 0 ? /RETURNS\s+TABLE\s*\(([^)]*)\)/i.exec(code.slice(at)) : null
     return { name, file: home?.file ?? null, cols: ret ? ret[1].split(",").map((x) => x.trim().split(/\s+/)[0]).filter((c) => c !== "listing_id") : [] }
   }
-  for (const { m, r } of REVOKERS) {
+  for (const { m, r, applied } of REVOKERS) {
     const cols = snap.get(r.table) ?? new Set<string>()
     const unknown = r.restricted.filter((c) => !cols.has(c))
     check(`${m.file}: every restricted name is a real column of ${r.table} (scripts/schema-snapshot.ts)`, r.restricted.length > 0 && unknown.length === 0, unknown)
@@ -573,8 +578,11 @@ function main() {
     check(`${m.file}: the section states the number of sites and files that BREAK exactly as its own table sums them (${breakSites} in ${breakRows.length})`, !!block && stated.test(block), { breakSites, breakFiles: breakRows.length })
     check(`${m.file}: every census row carries a verdict (BREAKS, keeps working, or UNRESOLVED) — none is left blank`,
       !!doc && [...doc.values()].every((v) => /BREAKS|keeps working|UNRESOLVED/.test(v.verdict)), [...(doc ?? [])].filter(([, v]) => !/BREAKS|keeps working|UNRESOLVED/.test(v.verdict)).map(([f]) => f))
-    console.log(`  · ${m.file}: PART B is ${breakRows.length === 0 ? "READY — no BREAKS row left" : `BLOCKED — ${breakSites} site(s) in ${breakRows.length} file(s) BREAK`}`)
+    if (applied) check(`${m.file}: APPLIED — no census row BREAKS (a signed-in reader of '*' or a restricted column is refused by the live database)`, breakRows.length === 0, breakRows.map(([f, v]) => `${f} (${v.sites})`))
+    console.log(`  · ${m.file}: ${applied ? "APPLIED — " : ""}PART B is ${breakRows.length === 0 ? "READY — no BREAKS row left" : `BLOCKED — ${breakSites} site(s) in ${breakRows.length} file(s) BREAK`}`)
   }
+  check("POSITIVE CONTROL (applied revoker): a census table with a BREAKS row is seen as breaking, a keeps-working row is not, and an APPLIED stamp is told apart from the staged header",
+    BREAKS("BREAKS — moves to the door") && !BREAKS("keeps working (service)") && firstLine("-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP — Wave 159\nDO $$ BEGIN END $$;") !== HEADER && firstLine(`${HEADER}\nselect 1;`) === HEADER)
   {
     const T = "listings", R = ["commission_rate", "seller_walkaway_price", "showing_instructions"]
     const run = (src: string) => restrictedReadsIn("spec.ts", src, T, R)

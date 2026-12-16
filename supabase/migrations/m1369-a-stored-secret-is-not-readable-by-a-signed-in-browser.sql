@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after test:wave159-qr §B read 0 SESSION readers of a secret column on the integration head — ledger 20261216145025 m1369_a_stored_secret_is_not_readable_by_a_signed_in_browser; Part 2 (config) stays HELD and was not sent; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 08-m1472-m1369-applied.md). — Wave 159
 -- m1369 — a stored secret is not readable by a signed-in browser (lane 159A4). Owner section: docs/operations/WAVE159-OWNER-SQL-PACKETS.md
 -- "Packet 11 — m1369".
 --

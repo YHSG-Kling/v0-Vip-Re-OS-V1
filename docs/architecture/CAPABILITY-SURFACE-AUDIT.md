@@ -6,7 +6,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 
 **Verdicts.** BUILT — the screen reaches a data path. PARTIAL — it reaches one and says honestly that a part is not available / not configured. UNWIRED — interactive controls, no data path. STATIC — informational, no controls, no data (not a defect). REDIRECT — an alias that lands elsewhere. MISSING — no page serves the href. Dead CONTROLS inside a BUILT screen are `test:ui-wiring-census`'s (hard zero on every journey); page role gates are `test:page-role-gate-roster`'s; colour contrast is `test:ui-palette-contrast`'s.
 
-**Totals:** 896 role-surfaces — BUILT 796 · PARTIAL 83 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
+**Totals:** 897 role-surfaces — BUILT 797 · PARTIAL 83 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
 
 ## Role × domain (B = BUILT, P = PARTIAL, U = UNWIRED, S = STATIC, R = REDIRECT, M = MISSING; **GAP** = ruling 18 expects this level here and no surface exists; · = not expected, none)
 
@@ -22,7 +22,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 | **closings** | · | · | B3 | B2 | B3 | · | · | · | · | B2 |
 | **portals · dashboards · login · onboarding** | B3 | B5 P1 S1 | B13 | B10 | B12 P1 | B2 | B3 | B2 | B17 S1 | B10 |
 | **vendor marketplace** | B1 | · | B2 | · | B1 | · | B2 | B1 | B1 | B4 |
-| **education** | B1 | · | B7 | B4 | B6 | B1 | B1 | B1 | B2 | · |
+| **education** | B1 | · | B7 | B5 | B6 | B1 | B1 | B1 | B2 | · |
 | **agent referral · recruiting · agreements · gamification** | B2 | · | B7 | B7 | B10 | · | · | · | B1 | · |
 | CRM · contacts · lifetime | B1 | · | B7 P1 | B7 P1 | B10 P1 | B1 P1 | B3 P1 | B3 | · | · |
 | marketing · media · communications · AI | B2 | · | B41 P5 S1 | B28 P6 S1 | B36 P6 S2 | B11 P1 | B12 P4 | B14 P4 | · | · |
@@ -176,7 +176,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/ai-offer-creation.ts` | 399 | server | not configured | implemented-missing-owner-config | allow-list | Dotloop is a brokerage connection (Settings › Integrations) | kept: names where to connect it |
 | `app/actions/avatar-voice-catalog.ts` | 46 | server | isn't available yet | implemented-missing-owner-config | allow-list | the platform's avatar-video provider is not connected; the catalog tells a tenant the capability status, never the variable or the provider's error (wave 157, lane 157L: Connected means the provider confirmed it) | kept: honest capability status relayed by the voice / avatar pickers |
 | `app/actions/billing.ts` | 53, 86, 651 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
-| `app/actions/billing.ts` | 973, 1307 | server | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (skipped) | kept: honest refusal (owner ruling: no live billing) |
+| `app/actions/billing.ts` | 973, 1327 | server | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (skipped) | kept: honest refusal (owner ruling: no live billing) |
 | `app/actions/brokerage-intelligence.ts` | 394 | server | not configured | implemented-missing-owner-config | code | platform env CRON_SECRET, NEXT_PUBLIC_APP_URL, VERCEL_URL | kept: honest configuration copy (derived) |
 | `app/actions/buyer-broker-agreements.ts` | 48 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/buyer-offer/handle-multi-offer.ts` | 166 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
@@ -720,7 +720,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | website · landing pages · lead magnets | ↳ from Settings `/settings/branding` | `app/settings/branding/page.tsx` | app/actions/custom-domains.ts (getCustomDomainsPanel, addCustomDomainAction, checkCustomDomainStatusAction, …) · app/actions/settings/public-site-links.ts (getMyPublicSiteLinks, createPresenceWebsiteAction, requestPresenceNumberAction, …) | BUILT |
 | website · landing pages · lead magnets | ↳ from Video Pages `/v/x` | `app/v/[slug]/page.tsx` | app/actions/listing-video.ts (trackVideoView) · lib/kernel/agent-identity.ts | BUILT |
 
-### teams · team leads (131)
+### teams · team leads (132)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
@@ -757,6 +757,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | dedup · enrichment · behavioural intent | Wealth Opportunities `/dashboard/wealth` | `app/dashboard/wealth/page.tsx` | app/dashboard/wealth/actions.ts (loadWealthOpportunities, markWealthActed, dismissWealthOpportunity, …) | BUILT |
 | education | Academy `/academy` | `app/academy/page.tsx` | app/actions/academy.ts (getAcademyContent, getMarketplaceTemplates, cloneTemplate, …) · app/actions/ai-training-coaching.ts (generateLearningPath, analyzeAgentPerformance, generateCoachingScenario, …) | BUILT |
 | education | ↳ from Team Dashboard `/academy/module/x` | `app/academy/module/[id]/page.tsx` | app/actions/academy-learning.ts (getModuleForLearner, markModuleViewed, submitModuleQuiz, …) | BUILT |
+| education | ↳ from Learning Module Approvals `/dashboard/admin/learning-modules` | `app/dashboard/admin/learning-modules/page.tsx` | app/actions/learning-modules.ts (listLearningModulesForBrokerageAction, getModulePublicationsAction, createLearningModuleAction, …) · lib/auth/resolve-user-role.ts | BUILT |
 | education | Learning Module Approvals `/dashboard/admin/learning-modules/approvals` | `app/dashboard/admin/learning-modules/approvals/page.tsx` | app/actions/learning-modules-approvals.ts (listPendingApprovalModulesAction, listRecentModuleDecisionsAction, approveLearningModuleAction, …) · app/actions/academy-learning.ts (markModuleViewed, submitModuleQuiz, LearnerModuleView, …) | BUILT |
 | education | Training & Coaching `/dashboard/coaching` | `app/dashboard/coaching/page.tsx` | app/actions/onboarding/mentor-session.ts (respondToCoachingMomentAction, readSharedClientCardAction, revokeClientShareAction, …) · app/actions/assistant.ts (getCoachingTips, completeSuggestion, dismissSuggestion) | BUILT |
 | financials · billing | ↳ from My Team `/dashboard/financials` | `app/dashboard/financials/page.tsx` | app/actions/financial-kernel.ts (loadFinancialWorkspaceAction, loadAgentFinancialSummaryAction) | BUILT |
