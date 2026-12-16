@@ -71,7 +71,7 @@ const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))
 // Re-entrant (two concurrent consumers share one silence; the console is restored only when the last one finishes).
 const REAL_CONSOLE = [console.warn, console.error, console.log] as const
 let quietDepth = 0
-const quiet = async <T,>(f: () => Promise<T>): Promise<T> => {
+const quiet = async (f: () => Promise<any>): Promise<any> => {
   if (quietDepth++ === 0) { console.warn = () => {}; console.error = () => {}; console.log = () => {} }
   try { return await f() } finally { if (--quietDepth === 0) [console.warn, console.error, console.log] = REAL_CONSOLE }
 }

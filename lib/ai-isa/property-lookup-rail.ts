@@ -588,7 +588,7 @@ function isPendingRightsProvider(provider: string): boolean {
   return (PROVIDER_ACTIVATION as unknown as Partial<Record<string, { state: string }>>)[provider]?.state === "dormant_pending_rights"
 }
 /** The entry a caller-supplied activation map is read as when it leaves a PENDING-RIGHTS provider out: the platform's own (never "absent = active"). */
-function pendingRightsFallback(provider: string): { state: string } | undefined {
+function pendingRightsFallback(provider: string): { state: string; survivorDoors?: string } | undefined {
   return isPendingRightsProvider(provider) ? { state: "dormant_pending_rights" } : undefined
 }
 

@@ -497,7 +497,7 @@ export function VideoStagingClient({ videos, userId, release, adFormats = [], ad
     if (!studio) return
     const r = await saveVideoStudioCutAction(studio.video.id, studio.revision, cut)
     setNote(r.success ? `Cut saved (revision ${r.revision}).` : `Cut not saved: ${r.error}`)
-    if (r.success || r.conflict) { const again = await openVideoStudioAction(studio.video.id); if (again.success) setStudio(again.studio) }
+    if (r.success || ("conflict" in r && r.conflict)) { const again = await openVideoStudioAction(studio.video.id); if (again.success) setStudio(again.studio) }
   })
   const renderFrames = () => startTransition(async () => {
     if (!studio) return

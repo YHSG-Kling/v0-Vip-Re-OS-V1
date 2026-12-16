@@ -15,7 +15,8 @@ import { scopeWords } from "../app/config/navigation-config"
 
 let passed = 0, failed = 0
 const failures: string[] = []
-function check(name: string, cond: boolean, detail?: string) {
+function check(name: string, cond: boolean, detailIn?: unknown) {
+  const detail = detailIn === undefined || typeof detailIn === "string" ? detailIn : JSON.stringify(detailIn)
   if (cond) { passed++; console.log(`  ✓ ${name}`) }
   else { failed++; failures.push(name + (detail ? ` — ${detail}` : "")); console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`) }
 }

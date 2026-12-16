@@ -92,7 +92,7 @@ const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))
 const fn = (m: any, n: string) => (m && typeof m[n] === "function" ? m[n] : null)
 const absent = (what: string) => (AT_BASE ? `ABSENT AT BASE (${what})` : `${what} did not load`)
 const visible = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim()
-const quiet = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console.error; console.error = () => {}; try { return await f() } finally { console.error = e } }
+const quiet = async (f: () => Promise<any>): Promise<any> => { const e = console.error; console.error = () => {}; try { return await f() } finally { console.error = e } }
 
 // ── the tenant the route and the entry rule read (in memory) ────────────────────────────────────────────────────────────────
 const B = "b-larkhaven", L1 = "loc-harbor", L2 = "loc-summit", T1 = "team-coastline"

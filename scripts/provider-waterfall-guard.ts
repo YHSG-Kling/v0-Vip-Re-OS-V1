@@ -52,7 +52,7 @@ async function main() {
   console.log("\nA — the capability-first waterfall rides the one router")
   const live = sc.planProviderWaterfall({ capability: "owner_contact", missingFields: ["owner_phone"], mode: "live" })
   const order = live.steps.map((s) => s.provider)
-  const routeOrder = CONTACT_PROVIDER_ROUTES.owner_contact.map((e) => e.provider).filter((p) => order.includes(p as any))
+  const routeOrder = CONTACT_PROVIDER_ROUTES.owner_contact.map((e: { provider: string }) => e.provider).filter((p: string) => order.includes(p as any))
   check("live order is the route table's order (versium → batchdata), every step live-callable", order.join(">") === "versium>batchdata" && JSON.stringify(order) === JSON.stringify(routeOrder) && live.steps.every((s) => s.mayCallLive && s.source === "route_table"), order.join(">"))
   check("a provider that sells none of the missing fields is skipped with that reason (PeopleData has no phone row)", live.skipped.some((s) => s.provider === "peopledata" && /none of the missing/.test(s.reason)))
   check("providers pending rights are skipped LIVE with the activation reason", ["tracerfy", "datazapp", "propertyradar"].every((p) => live.skipped.some((s) => s.provider === p && /blocks activation/.test(s.reason))))

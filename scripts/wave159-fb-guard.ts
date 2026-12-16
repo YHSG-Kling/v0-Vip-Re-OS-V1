@@ -507,8 +507,8 @@ async function main() {
   check("I3 the page hands Next Best Actions the brief's titles (excludeTitles) and the book size (bookSize)", /excludeTitles=/.test(nbaTag) && /bookSize=/.test(nbaTag), nbaTag.slice(0, 200))
   const STRIP = await load("app/dashboard/agent/components/agent-command-strip.tsx")
   if (fn(STRIP, "AgentCommandStrip")) {
-    const vNone = visible(render(h(STRIP.AgentCommandStrip, { agentName: "Dana", briefing: null, actionPlans: [], onRefreshBriefing() {}, refreshing: false })))
-    const vSome = visible(render(h(STRIP.AgentCommandStrip, { agentName: "Dana", actionPlans: [], onRefreshBriefing() {}, refreshing: false,
+    const vNone = visible(render((h as any)(STRIP.AgentCommandStrip, { agentName: "Dana", briefing: null, actionPlans: [], onRefreshBriefing() {}, refreshing: false })))
+    const vSome = visible(render((h as any)(STRIP.AgentCommandStrip, { agentName: "Dana", actionPlans: [], onRefreshBriefing() {}, refreshing: false,
       briefing: { summary: "x", market_pulse: "Inventory is up 4% this month.", top_priority_actions: [{ priority: "high", action: TASK }], deals_at_risk: [], hot_leads: [{ name: "Jamie" }], tasks_overdue: 1 } })))
     check("I4 the command strip prints no second greeting (the page's heading already says \"Welcome back\")", !/Good (morning|afternoon|evening)/.test(vNone + vSome), (vNone + " | " + vSome).slice(0, 300))
     check("I4 it no longer repeats Today's focus (the top action, \"All active deals are healthy\", the counts)",

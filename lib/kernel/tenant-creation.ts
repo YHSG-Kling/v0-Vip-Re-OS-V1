@@ -1858,11 +1858,12 @@ export async function moveSeatToTeam(svc: Svc, p: {
   const { data: a, error: aErr } = await svc.from("agents").select("id, team_id").eq("user_id", p.userId).eq("brokerage_id", b).maybeSingle()
   if (aErr) return unread("The person's agent profile", aErr)
   const agent = a as { id: string; team_id: string | null } | null
-  let team: { id: string; location_id: string | null; team_lead_id: string | null } | null = null
+  type TeamRow = { id: string; location_id: string | null; team_lead_id: string | null }
+  let team: TeamRow | null = null
   if (to) {
     const { data: t, error: tErr } = await svc.from("teams").select("id, location_id, team_lead_id").eq("id", to).eq("brokerage_id", b).is("deleted_at", null).maybeSingle()
     if (tErr) return unread("The team", tErr)
-    team = t as typeof team
+    team = t as TeamRow | null
     if (!team) return { ok: false, code: "team_not_found", error: "That team is not a team of this workspace — nothing was changed." }
   }
   const { data: led, error: ledErr } = await svc.from("teams").select("id").eq("brokerage_id", b).eq("team_lead_id", p.userId).is("deleted_at", null)

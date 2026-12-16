@@ -227,11 +227,11 @@ async function main() {
   const boxA = await quiet(async () => compose(fA)), boxB = await quiet(async () => compose(fB))
   check(`QZ23 POSITIVE · every printed piece composes for both sellers (${boxA.length} and ${boxB.length} of ${PRINTED.length})`,
     boxA.length === PRINTED.length && boxB.length === PRINTED.length && [...boxA, ...boxB].every((b) => b.ok), [...boxA, ...boxB].filter((b) => !b.ok).map((b) => [b.piece, b.reason]))
-  const bookA = boxA.find((b) => b.piece === BOX[0]), bookB = boxB.find((b) => b.piece === BOX[0])
+  const bookA = boxA.find((b: any) => b.piece === BOX[0]), bookB = boxB.find((b: any) => b.piece === BOX[0])
   const bookTextA = textOf(bookA)
   check("[control] the deck-title finder sees the old box title", /pre-listing presentation/i.test("Pre-Listing Presentation — 41 Heron Point Lane"))
   check("QZ23 NEGATIVE · no printed piece calls itself the agent's presentation (title, cover or page)",
-    boxA.length > 0 && boxA.every((b) => !/pre-listing presentation/i.test(textOf(b))), boxA.filter((b) => /pre-listing presentation/i.test(textOf(b))).map((b) => b.piece))
+    boxA.length > 0 && boxA.every((b: any) => !/pre-listing presentation/i.test(textOf(b))), boxA.filter((b: any) => /pre-listing presentation/i.test(textOf(b))).map((b: any) => b.piece))
   const headings = (b: any): string[] => (b?.input?.pages ?? []).map((p: any) => String(p.heading ?? ""))
   const need: Array<[string, RegExp]> = [["the seller's own answers", /what you told us/i], ["the prep plan", /prep plan/i], ["how a CMA is built", /comparative market analysis/i],
     ["the market around the home", /market around your home/i], ["what selling costs", /what selling costs/i], ["how proceeds are worked out", /proceeds/i],

@@ -109,12 +109,12 @@ registerHooks({
 })
 const load = async (p: string, q = ""): Promise<any> => { const f = join(ROOT, p); if (!existsSync(f)) return {}; try { return await import(pathToFileURL(f).href + q) } catch (e) { console.log(`  · could not load ${p}: ${(e as Error).message.slice(0, 200)}`); return {} } }
 const REAL = { warn: console.warn, error: console.error, log: console.log, info: console.info }
-const quiet = async <T>(fn: () => Promise<T>): Promise<T> => {
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
   if (process.env.W159QD_DEBUG) return fn()
   console.warn = () => {}; console.error = () => {}; console.log = () => {}; console.info = () => {}
   try { return await fn() } finally { console.warn = REAL.warn; console.error = REAL.error; console.log = REAL.log; console.info = REAL.info }
 }
-async function drive<T>(fn: () => Promise<T>): Promise<{ r: T | undefined; threw: string | null }> {
+async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | null }> {
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 const rows = (m: MemClient, t: string) => (m.tables[t] ?? []) as Row[]
