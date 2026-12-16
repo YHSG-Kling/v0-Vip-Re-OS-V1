@@ -205,7 +205,7 @@ export async function checkSuppression(
     const { data: contact, error: contactError } = await supabase
       .from('contacts')
       .select(
-        'email_unsubscribed, email_opt_out, sms_unsubscribed, sms_opt_out, dnc_status, call_stop_flag, phone_opt_out, direct_mail_opt_out, email, phone, mailing_address, mailing_zip, enrichment_profile'
+        'email_unsubscribed, email_opt_out, sms_unsubscribed, sms_opt_out, dnc_status, call_stop_flag, phone_opt_out, direct_mail_opt_out, email, phone, mailing_address, mailing_zip, enrichment_profile, phone_secondary, phone_secondary_opt_out, phone_secondary_dnc_status'
       )
       .eq('id', params.contactId)
       .maybeSingle()
@@ -250,6 +250,19 @@ export async function checkSuppression(
         if (contact.dnc_status || contact.call_stop_flag || contact.phone_opt_out) {
           return { suppressed: true, reason: 'Contact is on DNC / call stop list' }
         }
+      }
+      // WAVE 159 QZ10 follow-up (lane QM1) — A SEND TO THE SECOND LINE READS THAT LINE'S OWN MARKS. m202 gave the second number
+      // its own opt-out and do-not-call (each line is gated on its own), and a converted lead now carries its second number onto
+      // the contact; nothing here read those marks, so a text or a call to the second line passed with only the person-level
+      // flags asked. A send whose number IS the contact's second line is refused when that line opted out or is on do-not-call,
+      // and refused when the marks cannot be read (fail closed — "nobody checked" is never "clear").
+      if ((params.channel === 'sms' || params.channel === 'phone') && lastTen(params.phone) && lastTen(params.phone) === lastTen((contact as { phone_secondary?: unknown }).phone_secondary)) {
+        const line = contact as { phone_secondary_opt_out?: unknown; phone_secondary_dnc_status?: unknown }
+        if (!('phone_secondary_opt_out' in line) || !('phone_secondary_dnc_status' in line)) {
+          return { suppressed: true, reason: "The second phone line's opt-out and do-not-call marks could not be read — refusing to send" }
+        }
+        if (line.phone_secondary_opt_out === true) return { suppressed: true, reason: "This contact's second phone line has opted out" }
+        if (line.phone_secondary_dnc_status === true) return { suppressed: true, reason: "This contact's second phone line is on do-not-call — no calls or texts" }
       }
       if (params.channel === 'mail') {
         // The contact-flag gate had NO 'mail' arm at all, so `direct_mail_opt_out`

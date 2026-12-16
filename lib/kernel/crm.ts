@@ -684,20 +684,22 @@ export async function createLeadOnlyRecordForAcquisitionSource(params: {
  * (when, from where, with what words), every suppression flag (DNC, call stop, opt-outs), the ISA's qualification, the
  * enrichment profile and the attribution were dropped at the hop; and it passed `tcpa_consent: params.tcpaConsent`, which its
  * one caller (app/actions/lead-lifecycle.ts) set to `true` for every conversion — a TCPA consent the person never gave,
- * written on the person's record by a button. SURVIVOR: lib/contact-promotion/contact-creator.ts:181 createContactFromLead (the
+ * written on the person's record by a button. SURVIVOR: lib/contact-promotion/contact-creator.ts:193 createContactFromLead (the
  * lossless converter the automatic lane and the promotion service already use; it carries the lead's own consent and never
  * creates one) followed by lib/contact-promotion/history-carry.ts carryLeadHistoryToContact (the link, the re-point of the
  * lead's calls / consent ledger / messages onto the contact) — the same two calls, in the same order, as the other two doors.
  * The `tcpaConsent` / `consentSource` parameters are gone: there is nothing a caller may assert here. The door's own duties
  * stay: the qualification gate, the 'assigned' stamp, the deactivation, the audience promote, the event, arming the ISA and
- * the welcome.
+ * the welcome. Its same-person merge (an active contact here, same email or phone) moved too: contact-creator.ts:838.
  */
 export async function convertLeadToContact(params: {
   leadId: string
   brokerageId: string
   /** agents.id of the agent the lead is assigned to (the caller checked it against leads.agent_id). */
   agentId: string
-}): Promise<CRMContactResult & { carry?: ContactCreationResult["carry"] }> {
+  /** users.id of the SESSION's user who pressed convert — the action ledger's actor (LAW 5). Never a request body's. */
+  initiatedByUserId?: string | null
+}): Promise<CRMContactResult & { carry?: ContactCreationResult["carry"]; linkedExisting?: ContactCreationResult["linkedExisting"] }> {
   const supabase = createServiceClient()
   const now = new Date().toISOString()
 
@@ -754,16 +756,20 @@ export async function convertLeadToContact(params: {
     lead,
     agentId: params.agentId,
     brokerageId: params.brokerageId,
+    initiatedBy: { door: "lead desk", userId: params.initiatedByUserId ?? null },
   })
   if (conversion.error || !conversion.contactId) {
     return { success: false, error: conversion.error ?? "The contact could not be created." }
   }
-  // `isDuplicate` keeps its meaning for every guard below: this lead was ALREADY a contact (a retry, or a concurrent
-  // conversion won) — nothing new was written, so nothing new is announced.
-  const result: CRMContactResult & { carry?: ContactCreationResult["carry"] } = {
+  // `isDuplicate` keeps its meaning for every guard below: no NEW contact was made — this lead was already a contact (a retry,
+  // or a concurrent conversion won), or its person already was one and the lead was linked to that record (`mergedIntoId`, the
+  // dedupe merge's own spelling on this result). Nothing new is announced, no welcome goes out, and the ISA is not re-armed on
+  // an existing contact an agent may have switched off; the history carry and the deactivation below still run.
+  const result: CRMContactResult & { carry?: ContactCreationResult["carry"]; linkedExisting?: ContactCreationResult["linkedExisting"] } = {
     success: true,
     contactId: conversion.contactId,
-    isDuplicate: conversion.reused === true,
+    isDuplicate: conversion.reused === true || !!conversion.linkedExisting,
+    ...(conversion.linkedExisting ? { mergedIntoId: conversion.contactId, linkedExisting: conversion.linkedExisting } : {}),
     carry: conversion.carry,
   }
   const contactType = resolveContactType(lead.motivation_type, lead.lead_type)

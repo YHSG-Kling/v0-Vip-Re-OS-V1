@@ -10,6 +10,12 @@
  *         (lib/contact-promotion/contact-creator.ts createContactFromLead) — both phones line to line, provenance and the
  *         lead's own consent evidence carried, NO consent created, the old lead inactive, duplicate retry and a concurrent
  *         converter safe (one contact per lead).
+ *         Integrator follow-up: (1) a lead whose person is ALREADY an active contact of the brokerage (the dedupe's named record,
+ *         the same email, the same number on either line) is LINKED to that record — no second row, only empty fields filled,
+ *         every stop kept or made stricter, no consent adopted, never across tenants, atomic (a refused fill undoes the link) and
+ *         retry / race safe; (2) LAW 5 — every conversion is one agent_action_ledger row (who, why, which lead, what happened);
+ *         (3) consent at send — a text or a call to the contact's SECOND line reads that line's own opt-out and do-not-call
+ *         (lib/kernel/compliance/check-suppression.ts, the one gate the text and call doors share), failing closed.
  *
  * Every product door is driven over the in-memory client (scripts/in-memory-supabase.ts) and its state read back: the
  * lead-desk server action (app/actions/lead-lifecycle.ts convertLeadToContact → lib/kernel/crm.ts → the survivor → the
@@ -52,22 +58,27 @@ const threw = (r: unknown): string | null => (r && typeof r === "object" && "__t
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__QM1 = { mem: null as MemClient | null, session: null as unknown, events: [] as Row[], welcomes: 0, audience: 0 }
+G.__QM1 = { mem: null as MemClient | null, session: null as unknown, events: [] as Row[], welcomes: 0, audience: 0, refuseEmailMatch: false }
 
 /** The in-memory client, plus `{ count: "exact" }` (the fake does not count): a counted read returns its row count. */
-function wrapBuilder(inner: any): any {
+function wrapBuilder(inner: any, table = ""): any {
   let want: null | "write" | "head" | "rows" = null
   let cur = inner
+  // A REFUSED match read (fail-closed proof): a contacts read that asks by email answers a permission refusal, every other read
+  // and write of the table still works — the in-memory client's own `refuse` takes the whole table, which this proof cannot use.
+  let refusedRead = false
   const p: any = new Proxy({}, {
     get(_o, k) {
       if (k === "then") {
         return (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
+          if (refusedRead) return Promise.resolve(res({ data: null, error: { message: "permission denied for table contacts (fixture: the match read)", code: "42501" } }))
           if (want === "write") return cur.select("id").then((r: Row) => res({ data: null, error: r.error ?? null, count: r.error ? null : (Array.isArray(r.data) ? r.data.length : 0) }), rej)
           if (want === "head" || want === "rows") return cur.then((r: Row) => res({ data: want === "head" ? null : r.data, error: r.error ?? null, count: r.error ? null : (Array.isArray(r.data) ? r.data.length : 0) }), rej)
           return cur.then(res, rej)
         }
       }
       return (...args: any[]) => {
+        if (k === "ilike" && table === "contacts" && G.__QM1.refuseEmailMatch) refusedRead = true
         if ((k === "update" || k === "delete") && args[args.length - 1]?.count === "exact") { want = "write"; cur = k === "update" ? cur.update(args[0]) : cur.delete(); return p }
         if (k === "select" && args[1]?.count === "exact") { want = args[1].head ? "head" : "rows"; cur = cur.select(args[0]); return p }
         const r = cur[k](...args)
@@ -81,7 +92,7 @@ function wrapBuilder(inner: any): any {
 }
 G.__QM1.db = () => {
   const m = G.__QM1.mem as MemClient
-  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => wrapBuilder(t.from(tb)) : t[k]) })
+  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => wrapBuilder(t.from(tb), tb) : t[k]) })
 }
 const S = "globalThis.__QM1"
 function aliasPath(rel: string): string | null {
@@ -155,7 +166,7 @@ function world(o: { leads?: Row[]; contacts?: Row[]; memOpts?: Parameters<typeof
     organization_members: [], brokerage_settings: [],
   }, { uuidIds: true, ...(o.memOpts ?? {}) })
   G.__QM1.mem = m
-  G.__QM1.events = []; G.__QM1.welcomes = 0; G.__QM1.audience = 0
+  G.__QM1.events = []; G.__QM1.welcomes = 0; G.__QM1.audience = 0; G.__QM1.refuseEmailMatch = false
   return m
 }
 const lead = (over: Row = {}): Row => ({
@@ -186,9 +197,11 @@ const cap = await load("lib/lead-assignment/capacity-pick.ts")
 const la = await load("app/actions/leads.ts")
 const radar = await load("app/dashboard/agent/components/agent-operating-radar.tsx")
 const hot = await load("app/dashboard/agent/components/agent-hot-leads-panel.tsx")
-check("the doors load: the survivor converter, the lead-desk action, the agent stats action, the capacity read, the lead desk counts, the radar, the hot panel",
-  !cc.__err && !ll.__err && !ag.__err && !cap.__err && !la.__err && !radar.__err && !hot.__err,
-  { cc: cc.__err, ll: ll.__err, ag: ag.__err, cap: cap.__err, la: la.__err, radar: radar.__err, hot: hot.__err })
+const sup = await load("lib/kernel/compliance/check-suppression.ts")
+const gates = await load("lib/voice/outbound-call-gates.ts")
+check("the doors load: the survivor converter, the lead-desk action, the agent stats action, the capacity read, the lead desk counts, the radar, the hot panel, the suppression gate, the pre-dial gates",
+  !cc.__err && !ll.__err && !ag.__err && !cap.__err && !la.__err && !radar.__err && !hot.__err && !sup.__err && !gates.__err,
+  { cc: cc.__err, ll: ll.__err, ag: ag.__err, cap: cap.__err, la: la.__err, radar: radar.__err, hot: hot.__err, sup: sup.__err, gates: gates.__err })
 
 const DICT = cc.LEAD_CONTACT_FIELD_DICTIONARY as any
 const L_COLS = SCHEMA_SNAPSHOT.leads ?? []
@@ -412,6 +425,223 @@ const convert = ll.convertLeadToContact as ((p: any) => Promise<any>) | undefine
     un?.success === false && rows("contacts").length === 0 && leadRow(U.id).is_active === true, threw(un) ?? un)
 }
 
+// ═══ QZ10 · THE PERSON WHO IS ALREADY A CONTACT ══════════════════════════════════════════════════════════════════════════════
+section("QZ10 · the person who is already a contact — the lead is LINKED to that record: no second row, empty fields filled, every stop kept, no consent adopted, never across tenants")
+const BB = id("2", 1)
+let cseq = 0
+/** An ACTIVE contact of brokerage BA (unless overridden) — a person the brokerage already works. */
+const existingContact = (over: Row = {}): Row => {
+  const n = ++cseq
+  return {
+    id: id("b", n), contact_id: id("9", n), brokerage_id: BA, agent_id: AG_BETTY, location_id: null, team_id: null,
+    first_name: "Patricia", last_name: "Person", email: "Pat.Person@Example.test", phone: "(850) 555-0101", phone_digits: "8505550101",
+    phone_secondary: null, phone_secondary_opt_out: null, phone_secondary_dnc_status: null, city: null, address: null, mailing_address: "77 Old Road",
+    status: "active", deleted_at: null, privacy_anonymized_at: null, contact_type: "seller",
+    tcpa_consent: false, tcpa_consent_at: null, tcpa_consent_date: null, tcpa_consent_ip: null, tcpa_consent_source: null, tcpa_consent_text: null,
+    email_opt_out: false, sms_opt_out: false, phone_opt_out: false, direct_mail_opt_out: false, dnc_status: false, call_stop_flag: false, ai_outreach_paused: false,
+    opt_out_channels: null, opt_out_reason: null, opt_out_source: null, opted_out_at: null,
+    notes: "Met at the spring open house.", created_at: daysAgo(40), updated_at: daysAgo(40), ...over,
+  }
+}
+const contactRow = (cid: unknown) => rows("contacts").find((c) => c.id === cid) ?? {}
+const ledgerRows = (leadId: string) => rows("agent_action_ledger").filter((r) => r.action === "lead.lifecycle.convert" && r.subject_id === leadId)
+const linkLines = (notes: unknown) => (String(notes ?? "").match(/Linked from a lead on /g) ?? []).length
+{
+  // (A) The desk converts a lead whose person is ALREADY this brokerage's contact (same email, another capitalization). The lead
+  // consented through a form; the contact never did. The lead carries a text opt-out and do-not-call; the contact holds neither.
+  const X = existingContact()
+  const M = lead({ tcpa_consent: true, tcpa_consent_at: daysAgo(9), tcpa_consent_ip: "203.0.113.9", tcpa_consent_source: "web_form", tcpa_consent_text: "I agree to be contacted." })
+  world({ leads: [M], contacts: [X] })
+  seat(U_ADM, "broker")
+  const r: any = convert ? await quiet(() => convert({ leadId: M.id, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  const c = contactRow(X.id)
+  const lr = leadRow(M.id)
+  check("QZ10 POSITIVE — the person who is already a contact (same email, another capitalization) is REUSED: no second row is made, the lead is linked to that record and goes inactive",
+    r?.success === true && r?.contactId === X.id && rows("contacts").length === 1 && lr.contact_id === X.id && lr.is_active === false && r?.linkedToExistingContact === true,
+    threw(r) ?? { success: r?.success, contactId: r?.contactId, contacts: rows("contacts").length, link: lr.contact_id, is_active: lr.is_active, message: r?.message ?? r?.error })
+  check("QZ10 POSITIVE — only EMPTY fields are filled (city, the second phone); what the record holds is kept (first name, mailing address, its agent); the record says when, why and what changed",
+    c.city === "Pensacola" && c.phone_secondary === M.phone_secondary && c.first_name === "Patricia" && c.mailing_address === "77 Old Road" && c.agent_id === AG_BETTY &&
+      String(c.notes ?? "").startsWith("Met at the spring open house.") && /Linked from a lead on \d{4}-\d\d-\d\d \(same email address\): filled \d+ empty fields?; nothing on this record was overwritten\./.test(String(c.notes ?? "")) &&
+      String(c.notes ?? "").includes("From the lead: ISA: wants to list in spring."),
+    { city: c.city, phone_secondary: c.phone_secondary, first_name: c.first_name, mailing_address: c.mailing_address, agent_id: c.agent_id, notes: String(c.notes ?? "").slice(0, 400) })
+  check("QZ10 NEGATIVE — no consent is adopted or created by a link: the contact that never consented still has not (no flag, time, address, source or words copied from the lead), and the record says the lead's consent was not adopted",
+    c.tcpa_consent === false && c.tcpa_consent_at == null && c.tcpa_consent_date == null && c.tcpa_consent_ip == null && c.tcpa_consent_source == null && c.tcpa_consent_text == null &&
+      /consent record was not adopted/.test(String(c.notes ?? "")),
+    { tcpa_consent: c.tcpa_consent, ip: c.tcpa_consent_ip, source: c.tcpa_consent_source })
+  check("QZ10 POSITIVE — the lead's stops make the record STRICTER: its text opt-out and do-not-call land on the contact, the opted-out channels are the union",
+    c.sms_opt_out === true && c.dnc_status === true && Array.isArray(c.opt_out_channels) && c.opt_out_channels.includes("sms"),
+    { sms_opt_out: c.sms_opt_out, dnc_status: c.dnc_status, opt_out_channels: c.opt_out_channels })
+  check("QZ10 POSITIVE — a link is not a new contact: no welcome goes out and no audience push runs",
+    G.__QM1.welcomes === 0 && G.__QM1.audience === 0, { welcomes: G.__QM1.welcomes, audience: G.__QM1.audience })
+  // LAW 5 — the conversion left its evidence: who pressed it (the SESSION's user), why, which lead, what happened.
+  const lg = ledgerRows(M.id)
+  const gov = (lg[0]?.detail as Row | undefined)?.governance as Row | undefined
+  check("LAW 5 — the desk's conversion is one agent_action_ledger row: executed, the session's user as the actor, human-requested, the lead as the subject, the outcome \"linked to an existing contact\" with which record and by what match",
+    lg.length === 1 && lg[0].status === "executed" && lg[0].actor_type === "user" && lg[0].actor_user_id === U_ADM && lg[0].reason_code === "HUMAN_REQUESTED" &&
+      lg[0].subject_type === "lead" && lg[0].brokerage_id === BA && lg[0].outcome === "linked_existing_contact" &&
+      (gov?.conversion as Row | undefined)?.contact_id === X.id && (gov?.conversion as Row | undefined)?.matched_by === "same email",
+    lg.length ? { status: lg[0].status, actor: lg[0].actor_type, user: lg[0].actor_user_id, reason: lg[0].reason_code, outcome: lg[0].outcome, conversion: gov?.conversion } : { ledger_rows: rows("agent_action_ledger").length })
+  // The same click again: the link stands, nothing is written twice.
+  const again: any = convert ? await quiet(() => convert({ leadId: M.id, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  check("QZ10 POSITIVE — a duplicate retry of a link hands back the same record and writes nothing twice (one contact, one provenance line, no welcome)",
+    again?.success === true && again?.contactId === X.id && rows("contacts").length === 1 && linkLines(contactRow(X.id).notes) === 1 && G.__QM1.welcomes === 0,
+    threw(again) ?? { contactId: again?.contactId, contacts: rows("contacts").length, lines: linkLines(contactRow(X.id).notes) })
+}
+{
+  // (B) The record holds every stop, and its own consent; the lead holds none of them (its phones are NOT opted out) but has
+  // opted out of email. Through the survivor, the automatic lane (no seat).
+  const X2 = existingContact({
+    first_name: "Robin", last_name: "Stops", email: "robin.stops@example.test", phone: "8505550133", phone_digits: "8505550133", phone_secondary: "850-555-0134",
+    sms_opt_out: true, dnc_status: true, call_stop_flag: true, phone_opt_out: true, phone_secondary_opt_out: true, phone_secondary_dnc_status: true,
+    opt_out_channels: ["sms", "phone"], opt_out_reason: "asked by phone", opt_out_source: "agent_logged",
+    tcpa_consent: true, tcpa_consent_at: daysAgo(100), tcpa_consent_ip: "192.0.2.10", tcpa_consent_source: "open_house_form",
+  })
+  const N = lead({
+    first_name: "Robin", last_name: "Stops", email: "robin.stops@example.test", phone: "8505550133", phone_secondary: "8505550134",
+    dnc_status: false, sms_opt_out: false, phone_opt_out: false, call_stop_flag: false, email_opt_out: true, opt_out_channels: ["email"], opt_out_reason: null, opt_out_source: null,
+    phone_secondary_opt_out: false, phone_secondary_dnc_status: false, tcpa_consent: false,
+  })
+  world({ leads: [N], contacts: [X2] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: N.id, lead: N, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  const c = contactRow(X2.id)
+  check("QZ10 NEGATIVE — an existing contact's opt-out SURVIVES a lead whose phones are not opted out: one record, and every stop on it stays (text, do-not-call, call stop, phone, the second line's own opt-out and do-not-call, why and who)",
+    r?.contactId === X2.id && rows("contacts").length === 1 && c.sms_opt_out === true && c.dnc_status === true && c.call_stop_flag === true && c.phone_opt_out === true &&
+      c.phone_secondary_opt_out === true && c.phone_secondary_dnc_status === true && c.opt_out_reason === "asked by phone" && c.opt_out_source === "agent_logged" &&
+      Array.isArray(c.opt_out_channels) && c.opt_out_channels.includes("sms") && c.opt_out_channels.includes("phone"),
+    threw(r) ?? { contactId: r?.contactId, contacts: rows("contacts").length, sms_opt_out: c.sms_opt_out, dnc_status: c.dnc_status, phone_secondary_opt_out: c.phone_secondary_opt_out, phone_secondary_dnc_status: c.phone_secondary_dnc_status, channels: c.opt_out_channels })
+  check("QZ10 NEGATIVE — the record the person IS keeps its OWN consent through the link: neither overwritten nor downgraded by a lead that never consented",
+    r?.contactId === X2.id && rows("contacts").length === 1 && c.tcpa_consent === true && c.tcpa_consent_ip === "192.0.2.10" && c.tcpa_consent_source === "open_house_form" && c.tcpa_consent_at === X2.tcpa_consent_at,
+    { tcpa_consent: c.tcpa_consent, ip: c.tcpa_consent_ip, source: c.tcpa_consent_source })
+  check("QZ10 POSITIVE — the stricter of the two always wins: the lead's email opt-out lands on the record (and its channel joins the list)",
+    c.email_opt_out === true && Array.isArray(c.opt_out_channels) && c.opt_out_channels.includes("email"), { email_opt_out: c.email_opt_out, channels: c.opt_out_channels })
+  const lg = ledgerRows(N.id)
+  check("LAW 5 — an automatic conversion is ledgered too, and never names a human: the AI ISA manager is the actor",
+    lg.length === 1 && lg[0].status === "executed" && lg[0].actor_type === "manager" && lg[0].actor_manager_key === "ai_isa" && lg[0].actor_user_id == null && lg[0].outcome === "linked_existing_contact",
+    lg.length ? { actor: lg[0].actor_type, key: lg[0].actor_manager_key, user: lg[0].actor_user_id, outcome: lg[0].outcome } : { ledger_rows: rows("agent_action_ledger").length })
+}
+{
+  // (D) The same email and the same number in ANOTHER brokerage, and an ARCHIVED record of this brokerage: neither is the person's
+  // record here. The lead also names the other tenant's record as its duplicate.
+  const Y = existingContact({ brokerage_id: BB, agent_id: null, first_name: "Other", last_name: "Tenant", email: "pat.person@example.test" })
+  const Z = existingContact({ status: "archived", first_name: "Archie", email: "pat.person@example.test" })
+  const P = lead({ duplicate_of_contact_id: Y.id })
+  world({ leads: [P], contacts: [Y, Z] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: P.id, lead: P, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  const made = contactsOf(P.id)
+  const y = contactRow(Y.id), z = contactRow(Z.id)
+  check("QZ10 NEGATIVE — a contact in ANOTHER tenant with the same email (and number, and named as the duplicate) is never matched, and an archived record here is not either: a new contact is made in this brokerage, both others untouched (not red at the previous head — that converter matched nothing; it pins the tenant predicate of the new match)",
+    r?.contactId && r.contactId !== Y.id && r.contactId !== Z.id && !r.linkedExisting && made.length === 1 && made[0].brokerage_id === BA && leadRow(P.id).contact_id === made[0].id &&
+      y.notes === Y.notes && y.city == null && y.sms_opt_out === false && z.notes === Z.notes && z.city == null,
+    threw(r) ?? { contactId: r?.contactId, linked: r?.linkedExisting, made: made.length, y_notes: y.notes, z_notes: z.notes })
+}
+{
+  // (E) The record holds the lead's number on ITS SECOND line, written another way; the emails differ.
+  const X3 = existingContact({ first_name: "Pat", email: "someone.else@example.test", phone: "8505550777", phone_digits: "8505550777", phone_secondary: "+1 (850) 555-0101" })
+  const Q = lead({ email: "pat.new@example.test" })
+  world({ leads: [Q], contacts: [X3] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: Q.id, lead: Q, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  const c = contactRow(X3.id)
+  check("QZ10 POSITIVE — the same number on the record's SECOND line, written another way, is the same person: linked, no second row, the record's email kept",
+    r?.contactId === X3.id && rows("contacts").length === 1 && r?.linkedExisting?.matchedBy === "same phone number" && c.email === "someone.else@example.test" && /\(same phone number\)/.test(String(c.notes ?? "")),
+    threw(r) ?? { contactId: r?.contactId, contacts: rows("contacts").length, matchedBy: r?.linkedExisting?.matchedBy })
+  check("QZ10 POSITIVE — line to line: the lead's do-not-call for that number lands on the record line that HOLDS the number (the second line), and a third number is not squeezed in",
+    c.phone_secondary_dnc_status === true && c.phone === "8505550777" && c.phone_secondary === "+1 (850) 555-0101" && /both of this record's phone lines/.test(String(c.notes ?? "")),
+    { phone_secondary_dnc_status: c.phone_secondary_dnc_status, phone: c.phone, phone_secondary: c.phone_secondary })
+}
+{
+  // (F) The dedupe NAMED the record (leads.duplicate_of_contact_id); neither email nor number agrees.
+  const X4 = existingContact({ first_name: "Named", email: "named.record@example.test", phone: "8505550888", phone_digits: "8505550888" })
+  const R = lead({ email: "pat.r@example.test", phone: "8505550999", phone_secondary: null, duplicate_of_contact_id: X4.id })
+  world({ leads: [R], contacts: [X4] })
+  const r: any = create ? await quiet(() => create(db(), { leadId: R.id, lead: R, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  check("QZ10 POSITIVE — the record the duplicate check NAMED is the one the lead becomes",
+    r?.contactId === X4.id && rows("contacts").length === 1 && r?.linkedExisting?.matchedBy === "named duplicate" && leadRow(R.id).contact_id === X4.id,
+    threw(r) ?? { contactId: r?.contactId, matchedBy: r?.linkedExisting?.matchedBy, contacts: rows("contacts").length })
+}
+{
+  // (G) Two conversions of one lead at once, its person already a contact.
+  const X5 = existingContact()
+  const RL = lead()
+  world({ leads: [RL], contacts: [X5] })
+  const [a, b]: any[] = create ? await Promise.all([
+    quiet(() => create(db(), { leadId: RL.id, lead: { ...RL }, agentId: AG_SALLY, brokerageId: BA })),
+    quiet(() => create(db(), { leadId: RL.id, lead: { ...RL }, agentId: AG_SALLY, brokerageId: BA })),
+  ]) : [{ __threw: "absent" }, { __threw: "absent" }]
+  check("QZ10 NEGATIVE — two conversions at once link ONCE: one record, one provenance line, one linker and one \"already a contact\"",
+    a?.contactId === X5.id && b?.contactId === X5.id && rows("contacts").length === 1 && linkLines(contactRow(X5.id).notes) === 1 && (!!a?.linkedExisting) !== (!!b?.linkedExisting),
+    threw(a) ?? threw(b) ?? { a: a?.contactId, b: b?.contactId, contacts: rows("contacts").length, lines: linkLines(contactRow(X5.id).notes), la: !!a?.linkedExisting, lb: !!b?.linkedExisting })
+}
+{
+  // (H) The match read is REFUSED (a permission refusal on the email read only): "could not check" is never "no match".
+  const X6 = existingContact()
+  const H = lead()
+  world({ leads: [H], contacts: [X6] })
+  G.__QM1.refuseEmailMatch = true
+  const r: any = create ? await quiet(() => create(db(), { leadId: H.id, lead: H, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  G.__QM1.refuseEmailMatch = false
+  check("QZ10 NEGATIVE — a match read that is refused REFUSES the conversion (fail closed): no second contact, the lead not linked, the record untouched",
+    /could not check whether this person is already a contact/i.test(String(r?.error ?? "")) && !r?.contactId && rows("contacts").length === 1 && leadRow(H.id).contact_id == null && contactRow(X6.id).notes === X6.notes,
+    threw(r) ?? { error: r?.error, contactId: r?.contactId, contacts: rows("contacts").length })
+  // (I) The fill is refused (the record's update names a column the table refuses): the link is UNDONE — atomic.
+  const X7 = existingContact()
+  const I = lead()
+  world({ leads: [I], contacts: [X7], memOpts: { missingColumns: { contacts: ["city"] } } })
+  const ri: any = create ? await quiet(() => create(db(), { leadId: I.id, lead: I, agentId: AG_SALLY, brokerageId: BA })) : { __threw: "absent" }
+  check("QZ10 NEGATIVE — a link whose fill is refused is UNDONE: the lead is left unconverted (no link), the record unchanged, no second contact, and the refusal is said",
+    !!ri?.error && /left unconverted/.test(String(ri.error)) && leadRow(I.id).contact_id == null && rows("contacts").length === 1 && contactRow(X7.id).notes === X7.notes,
+    threw(ri) ?? { error: ri?.error, link: leadRow(I.id).contact_id, contacts: rows("contacts").length })
+  // LAW 5's degrade: a ledger that cannot write does not keep a qualified person from their agent (the claim is unkeyed).
+  const LL = lead({ email: "lee.ledger@example.test", phone: "8505550555", phone_secondary: null })
+  world({ leads: [LL], memOpts: { refuse: { agent_action_ledger: "permission denied for table agent_action_ledger" } } })
+  const rl: any = create ? await quiet(() => create(db(), { leadId: LL.id, lead: LL, agentId: AG_SALLY, brokerageId: BA, initiatedBy: { door: "lead desk", userId: U_ADM } })) : { __threw: "absent" }
+  check("LAW 5 — a ledger that refuses its write degrades to an unledgered conversion: the contact is still made, once",
+    !!rl?.contactId && contactsOf(LL.id).length === 1 && !rl?.error, threw(rl) ?? rl)
+}
+
+// ═══ QZ10 · CONSENT AT SEND — THE SECOND LINE ═══════════════════════════════════════════════════════════════════════════════
+section("QZ10 · consent at send — a text or a call to the contact's SECOND line reads THAT line's own opt-out and do-not-call, and refuses when they cannot be read")
+{
+  const checkSuppression = sup.checkSuppression as ((p: any, o?: any) => Promise<any>) | undefined
+  const runGates = gates.runOutboundCallGates as ((ctx: any, g?: any) => Promise<any>) | undefined
+  const SUPPRESSION_ONLY = ((gates.OUTBOUND_CALL_GATES ?? []) as Array<{ key: string }>).filter((g) => g.key === "suppression")
+  const SC = existingContact({ first_name: "Sam", email: "sam.second@example.test", phone: "8505550401", phone_digits: "8505550401", phone_secondary: "(850) 555-0402", phone_secondary_opt_out: true, phone_secondary_dnc_status: false })
+  const SD = existingContact({ first_name: "Dee", email: "dee.second@example.test", phone: "8505550411", phone_digits: "8505550411", phone_secondary: "850.555.0412", phone_secondary_opt_out: false, phone_secondary_dnc_status: true })
+  const CL = existingContact({ first_name: "Cleo", email: "cleo.clean@example.test", phone: "8505550421", phone_digits: "8505550421", phone_secondary: "8505550422", phone_secondary_opt_out: null, phone_secondary_dnc_status: null })
+  const ask = (contactId: string, phone: string, channel: "sms" | "phone") =>
+    checkSuppression ? quiet(() => checkSuppression({ brokerageId: BA, contactId, email: null, phone, channel }, { client: db() })) : Promise.resolve({ __threw: "absent" })
+  world({ contacts: [SC, SD, CL] })
+  const smsSecond: any = await ask(SC.id, "+18505550402", "sms")
+  check("QZ10 NEGATIVE — a text to the contact's SECOND line, which opted out, is refused (the person-level text flags are clear)",
+    smsSecond?.suppressed === true && /second phone line has opted out/.test(String(smsSecond.reason ?? "")), threw(smsSecond) ?? smsSecond)
+  const call: any = runGates && SUPPRESSION_ONLY.length === 1
+    ? await quiet(() => runGates({ brokerageId: BA, toNumber: "+18505550412", contactId: SD.id, initiatedBy: U_ADM }, SUPPRESSION_ONLY)) : { __threw: "absent" }
+  check("QZ10 NEGATIVE — a call to the contact's SECOND line, which is on do-not-call, is refused at the pre-dial suppression gate",
+    call?.ok === false && call?.blockReason === "suppressed" && /second phone line is on do-not-call/.test(String(call.error ?? "")), threw(call) ?? call)
+  const smsPrimary: any = await ask(SC.id, "+18505550401", "sms")
+  check("QZ10 POSITIVE — the second line's opt-out does not silence the FIRST line: a text to the primary number passes",
+    smsPrimary?.suppressed === false, threw(smsPrimary) ?? smsPrimary)
+  const clean: any[] = [await ask(CL.id, "+18505550422", "sms"), await ask(CL.id, "+18505550422", "phone")]
+  check("QZ10 POSITIVE — a second line with no mark recorded (both marks empty) is reachable by text and by call",
+    clean.every((x) => x?.suppressed === false), clean.map((x) => threw(x) ?? x))
+  // Fail closed: the second line's marks cannot be read (the table refuses the column) — the send refuses, never "clear".
+  world({ contacts: [CL], memOpts: { missingColumns: { contacts: ["phone_secondary_dnc_status"] } } })
+  const unread: any = await ask(CL.id, "+18505550422", "sms")
+  check("QZ10 NEGATIVE — when the second line's marks cannot be read, a send refuses (fail closed)",
+    unread?.suppressed === true && /unreadable|could not be read/.test(String(unread.reason ?? "")), threw(unread) ?? unread)
+  // Supplement (comment-stripped source): the two send doors hand the gate the DESTINATION number with the contact id — the
+  // number is what the gate matches to a line.
+  const dispatchSrc = stripComments(raw("lib/providers/dispatch.ts"))
+  const voiceSrc = stripComments(raw("lib/voice/outbound-call-gates.ts"))
+  const smsDoor = /checkSuppression\(\{\s*brokerageId:\s*params\.brokerageId,\s*contactId:\s*params\.contactId\s*\?\?\s*null,\s*email:\s*null,\s*phone:\s*params\.to\s*\?\?\s*null,\s*channel:\s*"sms"/
+  const voiceDoor = /checkSuppression\(\{\s*brokerageId:\s*ctx\.brokerageId,\s*contactId:\s*ctx\.contactId\s*\?\?\s*null,\s*email:\s*null,\s*phone:\s*ctx\.toNumber\s*\?\?\s*null,\s*channel:\s*"phone"/
+  check("QZ10 POSITIVE — the text door (dispatchSms) and the call door (the pre-dial suppression gate) pass the destination number AND the contact id into the one gate (comment-stripped)",
+    smsDoor.test(dispatchSrc) && voiceDoor.test(voiceSrc), { sms: smsDoor.test(dispatchSrc), voice: voiceDoor.test(voiceSrc) })
+  check("POSITIVE CONTROL: the door finder sees a door that passes the number, and refuses one that passes none",
+    smsDoor.test(`checkSuppression({\n brokerageId: params.brokerageId,\n contactId: params.contactId ?? null,\n email: null,\n phone: params.to ?? null,\n channel: "sms",`) &&
+      !smsDoor.test(`checkSuppression({ brokerageId: params.brokerageId, contactId: params.contactId ?? null, email: null, phone: null, channel: "sms"`) &&
+      voiceDoor.test(`checkSuppression({ brokerageId: ctx.brokerageId, contactId: ctx.contactId ?? null, email: null, phone: ctx.toNumber ?? null, channel: "phone"`))
+}
+
 // ═══ QZ09 · LEAD COUNTS ═════════════════════════════════════════════════════════════════════════════════════════════════════
 section("QZ09 · lead counts are platform / brokerage only; a converted lead counts once, as a contact")
 {
@@ -525,4 +755,15 @@ out(`BLIND SPOTS: the in-memory client holds no CHECK, trigger, RLS or column ty
   not the look.
   The welcome, the audience push, the kernel events, the CRM sync, the enrichment queue and the person-identity layer are
   recorded stubs; the history carry and the deactivation are real. Live canaries (scripts/canaries/lead.ts, first-touch.ts,
-  seller-journey.ts) were not run (no database).`)
+  seller-journey.ts) were not run (no database).
+  The link to an existing contact: the match reads are the in-memory client's ilike / in — contacts.phone_digits is a seeded
+  value here, generated on live rows, and contacts.phone_secondary has no digits column, so a second line is found only in the
+  ~16 common spellings phoneSpellings writes (an unusual spelling is matched by email or the primary line, or not at all). The
+  atomicity of link-then-fill is a compensating undo, not one transaction: a process killed between the two writes leaves the
+  lead linked with its facts not yet filled (the next retry reads it as "already a contact"). The ledger row is the in-memory
+  agent_action_ledger with no m687 CHECK; the automatic lanes' reason code is UNSPECIFIED (no listed code fits an automatic
+  conversion, and adding one is a CHECK migration). The send gate: only a send that carries the contact id is matched to the
+  contact's line marks — a number-only text or call is answered by the suppression lists alone, as before. The "marks absent
+  from the row" refusal is not reachable through PostgREST (an absent column refuses the whole read, which is the path driven
+  here). The dialer that places the AI ISA's first call (app/actions/ai-isa/initiate-engagement.ts) never dials the second line at all
+  (named in the lane report, not judged here).`)

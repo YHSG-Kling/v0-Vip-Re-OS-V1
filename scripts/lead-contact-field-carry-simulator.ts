@@ -84,9 +84,15 @@ function mockSupabase(agentRow: any, captured: { contact?: any }) {
       select: () => b,
       eq: () => b,
       like: () => b,
+      // QZ10 follow-up: the survivor asks whether the person is ALREADY a contact here (the named duplicate, the same email,
+      // the same number) — these reads find nothing in this fixture, so every conversion below still writes a new contact.
+      ilike: () => b,
+      in: () => b,
+      order: () => b,
       is: () => b,
       limit: () => b,
-      insert: (row: any) => { op = "insert"; captured.contact = row; return b },
+      // Only the CONTACT insert is the captured row (the conversion's action-ledger row is an insert too — LAW 5).
+      insert: (row: any) => { op = "insert"; if (table === "contacts") captured.contact = row; return b },
       update: () => { op = "update"; return b },
       delete: () => { op = "delete"; return b },
       maybeSingle: async () => ({ data: table === "agents" ? agentRow : null, error: null }),

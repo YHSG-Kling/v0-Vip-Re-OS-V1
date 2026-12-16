@@ -190,10 +190,14 @@ export async function convertLeadToContact(params: {
   if (agentId && agentId !== assignedAgentId) {
     console.warn(`[lead-lifecycle] convert: the request named agent ${agentId}; the lead is assigned to ${assignedAgentId} — the contact goes to the assigned agent.`)
   }
+  // LAW 5: the conversion's ledger row names WHO pressed convert — the SESSION's user (read here, never taken from the body).
+  const { data: sessionUser, error: sessionUserErr } = await supabase.auth.getUser()
+  if (sessionUserErr) console.warn(`[lead-lifecycle] convert: the session's user could not be read for the action ledger: ${sessionUserErr.message}`)
   const result = await kernelConvertLeadToContact({
     leadId,
     brokerageId,
     agentId: assignedAgentId,      // agents.id, from the lead row
+    initiatedByUserId: sessionUser?.user?.id ?? null,
   })
   if (!result.success || !result.contactId) {
     return {
@@ -251,7 +255,11 @@ export async function convertLeadToContact(params: {
     portalInviteCreated,
     alreadyContact: result.isDuplicate === true,
     notCarried,
-    message: result.isDuplicate
+    linkedToExistingContact: !!result.linkedExisting,
+    message: result.linkedExisting
+      ? `This person was already a contact (${result.linkedExisting.matchedBy === 'named duplicate' ? 'the duplicate check matched them' : result.linkedExisting.matchedBy === 'same email' ? 'same email address' : 'same phone number'}) — the lead was linked to that record. ` +
+        `Only empty fields were filled; nothing was overwritten, every opt-out stays, and no consent was added.`
+      : result.isDuplicate
       ? 'This lead was already a contact — no second contact was made.'
       : notCarried.length > 0
         ? `Lead converted to contact. Not carried yet, because one of the two records cannot hold it: ${notCarried.join('; ')}.`
