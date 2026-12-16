@@ -199,6 +199,9 @@ and where its evidence is kept.
 | 53 | m1565 | `20261216064022` `m1565_a_signed_in_read_of_users_asks_one_definer_helper_and_never_loops` | `daab08b768c4d130772b9ab26b7509d7aed32db01a457ea701d7881b03f2a372` | `400fd2d28353d305c3caa24c4737fdff5fefada641c45355dc18642cabd869e1` | 06-m1565-applied.md (review 05: APPLY AS IS) |
 | 54 | m1472 | `20261216144833` `m1472_a_browser_role_reads_a_listings_private_terms_only_through_the_door` | `1f7603d1a324a1cf5e9f4ef1a5ca9a4471d03a8ad8fb6eeb9bda0ddc04959dd5` | `01761d3b8f3e04321a9ccdf61ad78c69d4672e75c87e752b66e102102879bad7` | 08-m1472-m1369-applied.md (census: §H PART B READY, QR §A 0 session readers) |
 | 55 | m1369 (Part 1) | `20261216145025` `m1369_a_stored_secret_is_not_readable_by_a_signed_in_browser` | `cb0c83cd77e934cab6b2e1b8ac18ab9c58234cbfc58fb0a2d132f049bb576be5` | `ddd56d5a567f29006113e64077742f166d69659a4820de9774d2bfb32aba0031` | 08-m1472-m1369-applied.md (Part 2, `config`, HELD — not sent) |
+| 56 | m1570 | `20261216162905` `m1570_a_signed_in_seat_reaches_brokerage_forms_only_under_its_own_form_paths` | `f022831b2526852584d49b282ea6618eb2e15c69c6bdef999e06963f254b8640` | `95c4516d49c29d98b22bcf142acfe3e6d4473e1f909afcaef77c327853345f4e` | 11-storage-applied.md (review sqst/REVIEW-independent.md: APPROVE after the CRM-page door fix) |
+| 57 | m1571 | `20261216162940` `m1571_a_private_document_is_reached_only_through_the_deal_contact_or_license_it_belongs_to` | `4a1282501c695b9f2d892a7c45d1b10617c3ade0f90f1b7d60db0fb8769ed62e` | `1edd16f1f770bfb489763087ce9e7f97a987efa7af0f92b3d725a2b805f71838` | 11-storage-applied.md (review: APPROVE) |
+| 58 | m1572 | `20261216163022` `m1572_a_signed_in_seat_writes_public_media_only_into_its_own_tenant_listing_or_seat_folder` | `e1d23bed03ed7a915e3f0db752d1acf4b3ed72ba26c1e38ecbce34d79cf4418d` | `56c26d3fa09cb1a14197c0cdab5ac4cb1767879e91769703749464a9f0b6e29d` | 11-storage-applied.md (review: APPROVE) |
 
 **Also applied, not a packet file:** owner-sheet Step 3 with the R6 correction (R-3) — ledger `20261216033334`
 `step3_r6_five_deal_tables_take_a_row_only_onto_a_deal_the_writer_is_on`: the WAVE156 §3 block (whitespace-collapsed sha256
@@ -245,7 +248,9 @@ helper's RPC output, F2 assert the copied policies in step 0, F5 one shared type
 - ~~Storage Steps 1 and 2 (the storage policies) need `supabase_storage_admin`.~~ CORRECTED 2026-12-16: that was never measured,
   and it is false. `postgres` creates, alters and drops `storage.objects` policies (round QZ evidence 09, both probes rolled
   back). The storage steps are therefore ordinary reviewed packets under the owner's §10 authorization, not a privileged step;
-  they are drafted by lane SQ-ST and are not applied yet, so the 45 storage rows of the N28 re-run stay open.
+  lane SQ-ST drafted them as m1570, m1571 and m1572, an independent review approved them (after one app-door fix), and the
+  integrator applied them on 2026-12-16 (register rows 56–58; evidence 11-storage-applied.md: 39 → 23 storage policies, 0
+  bucket-wide policies on the nine buckets). The final N28 run reads the 45 storage rows (evidence 13).
 - `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM anon, authenticated;` needs
   a `supabase_admin` session (Supabase support). Today 0 public tables are owned by `supabase_admin`; m1414 closed TRUNCATE on
   every table that exists.

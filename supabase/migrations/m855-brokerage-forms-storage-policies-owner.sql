@@ -1,4 +1,5 @@
--- WRITTEN, NOT APPLIED (wave 145, lane 145A) — the integrator applies via Supabase MCP; DROP INDEX / DROP COLUMN and storage.objects policies are owner SQL-editor
+-- ── APPLIED LIVE 2026-12-16 THROUGH ITS SUCCESSOR, NOT AS THIS FILE: its four CREATE POLICY statements ran word for word inside m1570 (ledger 20261216162905 m1570_a_signed_in_seat_reaches_brokerage_forms_only_under_its_own_form_paths, project hrvaqgvukzxfskkcrwbt, round QZ evidence 11-storage-applied.md); this file itself was never sent and is kept as the text OWNER-SQL §F and §Q.2 cites. Superseded by supabase/migrations/m1570-*.sql — Wave 159 round QZ ──
+-- (line 1 until 2026-12-16 was the wave 145, lane 145A staged header; the policies below are now live through the successor named above)
 --
 -- m855 — THE brokerage-forms STORAGE POLICIES (OWNER-HELD; wave 145, lane 145A — owner ruling 23, release-blocking P1).
 --

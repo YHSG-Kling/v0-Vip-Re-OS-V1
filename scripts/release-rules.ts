@@ -265,12 +265,19 @@ export function deriveO3(f: DeploymentFacts, ev: ReleaseEvidence): O3Derivation 
  * directive names O1 as "five document buckets plus listing-media"; the five buckets are derived from the m855 / m875 stamps, but
  * §M.1 is owner SQL run as `supabase_storage_admin` with NO migration file — so, like the seed accounts (§I), its STATUS LINE is the
  * record: open until the owner writes `- Status: RESOLVED <YYYY-MM-DD> — N.1c shows the 3 RESTRICTIVE rows`. A RESOLVED line with no
- * date, or without the read-back, does not lift it. ONE rule for both readers (scripts/release-blockers-guard.ts B′,
+ * date, or without the read-back, does not lift it. WAVE 159 ROUND QZ: m1572 superseded §M.1 (it removed the bucket-wide PERMISSIVE
+ * writes instead of narrowing them), so a dated `RESOLVED … SUPERSEDED by m1572 (ledger <14 digits>) … 0 bucket-wide …` line lifts it
+ * too. ONE rule for both readers (scripts/release-blockers-guard.ts B′,
  * scripts/production-readiness-guard.ts O1-LM) — never a copy.
  */
 export function listingMediaPoliciesResolved(ownerSqlDoc: string): boolean {
   const sec = ownerSqlDoc.split(/^### /m).find((s) => /^M\.1\.\s/.test(s)) ?? ""
+  // Either read-back lifts it, each on a DATED RESOLVED line: §M.1's own (the three RESTRICTIVE rows of N.1c), or the packet that
+  // superseded §M.1 (wave 159 round QZ, lane SQ-ST): m1572 dropped every bucket-wide PERMISSIVE write on listing-media and put four
+  // path-scoped writes behind one rule, so there is no permissive row left for a RESTRICTIVE one to narrow. That form must name m1572,
+  // its 14-digit ledger version and the count of bucket-wide writes left (0) — a bare "superseded" does not lift it.
   return /^- Status:\s*RESOLVED\b[^\n]*\d{4}-\d{2}-\d{2}[^\n]*\b3\b[^\n]*RESTRICTIVE/m.test(sec)
+    || /^- Status:\s*RESOLVED\b[^\n]*\d{4}-\d{2}-\d{2}[^\n]*\bSUPERSEDED by m1572\b[^\n]*\bledger \d{14}\b[^\n]*\b0 bucket-wide\b/m.test(sec)
 }
 
 /**

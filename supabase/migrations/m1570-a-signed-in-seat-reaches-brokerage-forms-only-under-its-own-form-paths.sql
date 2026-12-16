@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqst/REVIEW-independent.md) — ledger 20261216162905 m1570_a_signed_in_seat_reaches_brokerage_forms_only_under_its_own_form_paths; Step 0 and the body ran in one transaction; BEFORE/AFTER readback is kept outside git (round QZ evidence 11-storage-applied.md). — Wave 159
 -- round QZ, lane SQ-ST (the storage half of N28: ST-WIDE-brokerage-forms, ST-W-brokerage-forms-{tenant,seat}-{AB,BA})
 -- m1570 — A SIGNED-IN SEAT REACHES THE brokerage-forms BUCKET ONLY UNDER ITS OWN FORM PATHS. THE FOUR BUCKET-WIDE POLICIES
 --          GO, AND FOUR PATH-SCOPED POLICIES ASK THE LIVE brokerage_forms_* RULES INSTEAD.

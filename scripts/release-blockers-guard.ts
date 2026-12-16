@@ -277,6 +277,13 @@ check("B5 POSITIVE CONTROL — the shared rule: OPEN blocks; RESOLVED with a dat
   !listingMediaPoliciesResolved("### M.1. x\n- Status: OPEN — four PERMISSIVE rows\n") && listingMediaPoliciesResolved("### M.1. x\n- Status: RESOLVED 2026-11-20 — N.1c shows the 3 RESTRICTIVE rows\n")
   && !listingMediaPoliciesResolved("### M.1. x\n- Status: RESOLVED — N.1c shows the 3 RESTRICTIVE rows\n") && !listingMediaPoliciesResolved("### M.1. x\n- Status: RESOLVED 2026-11-20 — done\n")
   && !listingMediaPoliciesResolved("### M.2. x\n- Status: RESOLVED 2026-11-20 — N.1c shows the 3 RESTRICTIVE rows\n"))
+// The superseding packet's form (wave 159 round QZ, lane SQ-ST): m1572 removed the bucket-wide PERMISSIVE writes §M.1 meant to narrow.
+check("B5 POSITIVE CONTROL — the superseded form lifts only DATED, naming m1572, its 14-digit ledger and 0 bucket-wide writes left; without the ledger, the date or the count it does not",
+  listingMediaPoliciesResolved("### M.1. x\n- Status: RESOLVED 2026-12-16 — SUPERSEDED by m1572 (ledger 20261216163022): 0 bucket-wide writes on listing-media\n")
+  && !listingMediaPoliciesResolved("### M.1. x\n- Status: RESOLVED 2026-12-16 — SUPERSEDED by m1572: 0 bucket-wide writes on listing-media\n")
+  && !listingMediaPoliciesResolved("### M.1. x\n- Status: RESOLVED — SUPERSEDED by m1572 (ledger 20261216163022): 0 bucket-wide writes\n")
+  && !listingMediaPoliciesResolved("### M.1. x\n- Status: RESOLVED 2026-12-16 — SUPERSEDED by m1572 (ledger 20261216163022)\n")
+  && !listingMediaPoliciesResolved("### M.1. x\n- Status: OPEN — SUPERSEDED by m1572 (ledger 20261216163022): 0 bucket-wide writes\n"))
 
 // ═════════════════════════════════════════════════════════════════════════════
 // C · O2 — THE FOUR PORTAL SEED ACCOUNTS

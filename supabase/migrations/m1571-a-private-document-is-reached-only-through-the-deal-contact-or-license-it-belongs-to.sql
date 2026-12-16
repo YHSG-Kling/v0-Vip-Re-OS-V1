@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqst/REVIEW-independent.md) — ledger 20261216162940 m1571_a_private_document_is_reached_only_through_the_deal_contact_or_license_it_belongs_to; Step 0 and the body ran in one transaction; BEFORE/AFTER readback is kept outside git (round QZ evidence 11-storage-applied.md). — Wave 159
 -- round QZ, lane SQ-ST (the storage half of N28 for client-documents, transaction-documents, agent-documents, offer-documents)
 -- m1571 — A PRIVATE DOCUMENT IS REACHED ONLY THROUGH THE DEAL, CONTACT OR LICENSE IT BELONGS TO. THE FIFTEEN BUCKET-WIDE
 --          POLICIES ON THE FOUR DOCUMENT BUCKETS GO; SEVEN PATH-SCOPED POLICIES ASK THE LIVE document_bucket_* RULES.

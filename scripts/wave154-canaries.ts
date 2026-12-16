@@ -1127,7 +1127,11 @@ canary({
 // ── L1 journey 15 — PRODUCTION INTEGRITY: owner-held release obligations read as HELD; CI / guards never substitute ────────────
 canary({
   id: "L15", journey: "L·15", directive: "154L L1 journey 15 (line 908)",
-  title: "The storage policies (O1), the listing-media folder policies (O1-LM) and the first real deployment (O3) derive OPEN from the repository's own records through the ONE shared release rules; production-live is false even with every CI-side gate observed; the owner sheet lists them as held",
+  // Until 2026-12-16 this title read "derive OPEN" and its two rows asserted O1 / O1-LM OPEN — a WAYPOINT (CLAUDE.md §2): the
+  // rows could pass only while the storage policies stayed unapplied, and went red the moment wave 159 round QZ applied
+  // m1570–m1572 and stamped m855 / m875. The rows now assert the RULE: each obligation's state is DERIVED from its record, and a
+  // discharged state is accepted only when that record is dated and names the 14-digit ledger version that discharged it.
+  title: "The storage policies (O1), the listing-media folder policies (O1-LM) and the first real deployment (O3) derive their state from the repository's own records through the ONE shared release rules — a discharge only from a dated, ledger-naming record; production-live is false even with every CI-side gate observed; the owner sheet lists them as held",
   lanes: ["152L / 153L (scripts/release-rules.ts — the shared rules)", "migration-status classifier", "154L (WAVE154 owner action sheet)"],
   survivors: [
     "scripts/release-rules.ts listingMediaPoliciesResolved · deriveO3 + readDeploymentFacts + readReleaseEvidence · productionLive · RELEASE_GATES",
@@ -1143,10 +1147,19 @@ canary({
     const { claimOf } = await import("./migration-status")
     const { readdirSync } = await import("node:fs")
     const mig = (n: number) => readdirSync(join(ROOT, "supabase/migrations")).find((f) => f.startsWith(`m${n}-`) && f.endsWith(".sql")) ?? ""
-    const stamps = [855, 875].map((n) => claimOf(raw(`supabase/migrations/${mig(n)}`)))
+    const o1Files = [855, 875].map((n) => raw(`supabase/migrations/${mig(n)}`))
+    const stamps = o1Files.map((t) => claimOf(t))
     const o1Open = stamps.some((s) => s !== "applied")
+    // a discharged O1 must name WHEN and WHICH ledger row: line 1 dated, carrying a 14-digit ledger version
+    const o1RecordOk = o1Files.every((t) => t.length > 0) && (o1Open || o1Files.every((t) => /^-- ── APPLIED LIVE \d{4}-\d{2}-\d{2}\b[^\n]*\bledger \d{14}\b/.test(t)))
     const ownerSql = raw("docs/operations/OWNER-SQL.md")
     const o1lmOpen = !rules.listingMediaPoliciesResolved(ownerSql)
+    // the §M.1 section must carry a status line at all, so an OPEN read can never come from a missing section
+    const m1 = /^### M\.1\.[\s\S]*?(?=^### |(?![\s\S]))/m.exec(ownerSql)?.[0] ?? ""
+    const o1lmRecordOk = /^- Status:\s*(OPEN|RESOLVED)\b/m.test(m1)
+    const unstamped = "-- ── WRITTEN, NOT APPLIED (wave 145, lane 145A) ──\nselect 1;"
+    const openM1 = "### M.1. specimen\n- Status: OPEN — four PERMISSIVE listing-media rows\n"
+    const undatedSuperseded = "### M.1. specimen\n- Status: RESOLVED — SUPERSEDED by m1572 (ledger 20261216163022): 0 bucket-wide writes\n"
     const o3 = rules.deriveO3(rules.readDeploymentFacts(ROOT), rules.readReleaseEvidence(ROOT))
     const obligations = [o1Open, o1lmOpen, o3.open].filter(Boolean).length
     const rRows = rules.RELEASE_GATES.filter((g) => g.row.startsWith("R"))
@@ -1156,8 +1169,9 @@ canary({
     const sheet = raw("docs/operations/WAVE154-OWNER-ACTION-SHEET.md")
     const heldOnSheet = ["O1", "O1-LM", "O2", "O3"].every((o) => new RegExp(`\\b${o.replace("-", "\\-")}\\b[^\\n]*(OWNER-HELD|held|open)`, "i").test(sheet))
     const h = halves([
-      ["O1 derives OPEN: the m855 / m875 storage-policy migrations do not carry the applied stamp", o1Open],
-      ["O1-LM derives OPEN: OWNER-SQL §M.1 carries no dated RESOLVED line with the read-back", o1lmOpen],
+      [`O1 derives from the m855 / m875 stamps (now: ${o1Open ? "OPEN" : "discharged"}) — both files exist, and a discharge is dated and names its 14-digit ledger version on line 1`, o1RecordOk],
+      [`O1-LM derives from OWNER-SQL §M.1 (now: ${o1lmOpen ? "OPEN" : "discharged"}) — the section carries a status line the shared rule reads`, m1.length > 0 && o1lmRecordOk],
+      ["NEGATIVE CONTROL · the same rules keep it OPEN: an unstamped header is not applied; an OPEN §M.1 line, or a SUPERSEDED line with no date, does not resolve O1-LM", claimOf(unstamped) !== "applied" && !rules.listingMediaPoliciesResolved(openM1) && !rules.listingMediaPoliciesResolved(undatedSuperseded)],
       ["O3 derives OPEN from the repository + evidence ledger (no observed deployment / domain)", o3.open && o3.parts.length > 0],
       ["the wave-154 owner sheet lists O1, O1-LM, O2 and O3 as held (owner work, never passed)", sheet.length > 0 && heldOnSheet],
       ["POSITIVE CONTROL · the same rules lift: a dated RESOLVED §M.1 specimen resolves O1-LM; 0 obligations + every R row observed is production-live; an APPLIED LIVE stamp is applied", rules.listingMediaPoliciesResolved(specimen) && rules.productionLive(0, allObserved) && claimOf("-- ── APPLIED LIVE 2026-11-18 via Supabase MCP\nselect 1;") === "applied"],
@@ -1165,7 +1179,7 @@ canary({
       ["ADVERSE · CI / guards do not substitute: every CI-side R row observed with the obligations open is NOT production-live", !rules.productionLive(obligations, ciOnly)],
       ["ADVERSE · even with ZERO obligations, an unobserved deploy-only row (R4–R8) keeps production-live false", !rules.productionLive(0, ciOnly)],
     ])
-    return verdictOf(h, { stamps, o1Open, o1lmOpen, o3: { open: o3.open, parts: o3.parts }, obligations }, `owner obligations open: ${obligations} of 3 derived here (O2 by test:release-blockers C3); production-live: false`)
+    return verdictOf(h, { stamps, o1Open, o1lmOpen, o1RecordOk, o1lmRecordOk, o3: { open: o3.open, parts: o3.parts }, obligations }, `owner obligations open: ${obligations} of 3 derived here (O2 by test:release-blockers C3); production-live: false`)
   },
 })
 
@@ -1205,7 +1219,7 @@ export const JOURNEY_MAP: readonly JourneyRow[] = [
   { journey: "12", title: "provider truth", here: ["L12"], by: [{ key: "test:tenant-provider-connections", file: "scripts/tenant-provider-connections-guard.ts", rows: ['check("unavailable: an unknown provider'] }], partial: [], held: "every provider: keys, LICENSES and paid pilots are owner-held; nothing LIVE-VERIFIED", red95: "matrix carried no business status / cost-per-usable columns (lane 154J: 98 → 136 checks); missing-key truth EXISTING VERIFIED" },
   { journey: "13", title: "all tenant structures", here: ["L13"], by: [], partial: [], red95: "the unified Command Center catalog reader did not exist (lane 154G2 new); the office hierarchy is wave 150's (EXISTING VERIFIED)" },
   { journey: "14", title: "customer service", here: ["L14"], by: [], partial: [], red95: "nothing red at 95edada0 — EXISTING VERIFIED (lanes 152A / 147H)" },
-  { journey: "15", title: "production integrity", here: ["L15"], by: [{ key: "test:release-blockers", file: "scripts/release-blockers-guard.ts", rows: ["C3 O2 is RELEASE-BLOCKING"] }], partial: [], held: "O1, O1-LM, O2, O3 OWNER-HELD (live read 2026-11-18, lane 154K: five buckets open, 4 of 4 seed accounts unlinked, no deployment)", red95: "the same four obligations were open at 95edada0 and still are" },
+  { journey: "15", title: "production integrity", here: ["L15"], by: [{ key: "test:release-blockers", file: "scripts/release-blockers-guard.ts", rows: ["C3 O2 is RELEASE-BLOCKING"] }], partial: [], held: "O2, O3 OWNER-HELD (4 of 4 seed accounts unlinked, no deployment); O1 and O1-LM were held at the 2026-11-18 live read (lane 154K: five buckets open) and were discharged 2026-12-16 by m1570–m1572 (wave 159 round QZ, owner §10 authorization)", red95: "the same four obligations were open at 95edada0; O1 and O1-LM closed 2026-12-16, O2 and O3 still open" },
 ]
 
 /** The map's own rule: every EXECUTED BY key is on the guard chain and every named row is still in its STRIPPED source. */

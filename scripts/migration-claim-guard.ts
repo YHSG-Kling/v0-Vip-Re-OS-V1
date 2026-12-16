@@ -432,7 +432,10 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // m1585-a-vendor-seat-reads-no-agents-row-and-still-sees-the-agent-who-assigned-it.sql. 8 + 6 = 14, every file named. Sibling QZ
 // lanes bump this line for their own packets — the integrator sums them.
 // 11 + 6 = 17 after the integrator merged both lanes (SQ-ST m1570-m1572, SQ-RS m1580-m1585), every file named above.
-const NOT_APPLIED_BASELINE = 17 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 17 → 12 (wave 159 round QZ, the integrator, 2026-12-16): m1570, m1571 and m1572 were applied live after an independent review and
+// stamped (register rows 56–58, round QZ evidence 11-storage-applied.md); m855 and m875 now read APPLIED LIVE THROUGH ITS SUCCESSOR —
+// m1570 and m1571 ran their CREATE POLICY statements word for word — so 17 − 3 − 2 = 12, every remaining file named by the census.
+const NOT_APPLIED_BASELINE = 12 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

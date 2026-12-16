@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqst/REVIEW-independent.md) — ledger 20261216163022 m1572_a_signed_in_seat_writes_public_media_only_into_its_own_tenant_listing_or_seat_folder; Step 0 and the body ran in one transaction; BEFORE/AFTER readback is kept outside git (round QZ evidence 11-storage-applied.md). — Wave 159
 -- round QZ, lane SQ-ST (the storage half of N28 for the four public media buckets: listing-media, agent-media, media,
 -- business-cards)
 -- m1572 — A SIGNED-IN SEAT WRITES PUBLIC MEDIA ONLY INTO ITS OWN TENANT'S LISTING FOLDER OR ITS OWN SEAT FOLDER. THE TWELVE
