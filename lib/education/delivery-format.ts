@@ -57,6 +57,20 @@ export function academyResourceType(channels: readonly string[] | null | undefin
   return first
 }
 
+/** Every EducationFormat as a value. A Record over the union, so a format added to lib/kernel/types.ts that is missing here
+ *  fails the type check instead of silently leaving its Academy category out of isAuthoredAcademyType below. */
+const EVERY_EDUCATION_FORMAT: Record<EducationFormat, true> = { video: true, guide: true, checklist: true, quiz: true }
+
+/**
+ * PURE: can a WRITER fill this Academy resource type? Derived from the writers' own channel rule (channelsForFormat over every
+ * format, read back through academyResourceType), never listed by hand. Wave 159 round QZ, lane FP2 (review C P2-1): the
+ * /academy "Scripts & Templates" card counted "case_study", which no writer produces, and told the agent a course was "being
+ * prepared … once a manager publishes it" — a promise nothing could keep. A type no writer fills is not "being prepared".
+ */
+export function isAuthoredAcademyType(type: string | null | undefined): boolean {
+  return (Object.keys(EVERY_EDUCATION_FORMAT) as EducationFormat[]).some((f) => academyResourceType(channelsForFormat(f)) === type)
+}
+
 /** PURE: is this a video-format module (the explainer-render pipeline consumes these). */
 export function isVideoFormat(fmt: EducationFormat | null | undefined): boolean {
   return fmt === "video"

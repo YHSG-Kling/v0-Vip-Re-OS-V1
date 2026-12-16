@@ -10,9 +10,9 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 754 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 194 · `registry-only` 0 · `proof-unregistered` 0 — of 1612 rows, over 5526 source files.
+Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 196 · `registry-only` 0 · `proof-unregistered` 0 — of 1615 rows, over 5526 source files.
 
-## Deal Coordinator (`deal_coordinator`) — 118 domains
+## Deal Coordinator (`deal_coordinator`) — 119 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -35,6 +35,7 @@ Classes: `loop-complete` 754 · `read-surface` 434 · `partial` 229 · `writes-u
 | `deal_automation` | loop-complete | cron `api/cron/deadline-watcher` (+1) | A | `document-versions.ts` +7 | buyer_move_cases, calendar_events, marketing_assets | 73 reader(s) | ✓ | — | — | `test:deal-automation` |
 | `deal_autopsy_learning` | loop-complete | cron `api/cron/closing-orchestration` (+2) | G | `deal-autopsy.ts` | deal_autopsy_observations | 2 reader(s) | ✓ | — | — | `test:deal-autopsy` |
 | `deal_coordination_extras` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `manager-signals.ts` +2 | ad_manager_actions, ai_isa_activities, ai_video_projects +13 | 963 reader(s) | ✓ | — | — | `test:deal-coordination-extras` |
+| `deal_desk_intake_round_qz` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `manager-signals.ts` | ad_manager_actions, ai_isa_activities, ai_video_projects +12 | 962 reader(s) | ✓ | — | — | `test:wave159-ql` |
 | `deal_room` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | AEGR | `seller-update-reel-producer.ts` +12 | ad_manager_actions, ai_isa_activities, ai_video_projects +15 | 972 reader(s) | ✓ | — | — | `test:partners-meeting-reel` |
 | `deal_room_demo` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EGP | `manager-signals.ts` +4 | ad_manager_actions, ai_isa_activities, ai_video_projects +23 | 1489 reader(s) | ✓ | — | — | `test:deal-room-demo` |
 | `deal_save_huddle` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `deal-save-huddle.ts` +2 | ad_manager_actions, ai_isa_activities, ai_video_projects +12 | 962 reader(s) | ✓ | — | — | `test:deal-save-huddle` |
@@ -135,7 +136,7 @@ Classes: `loop-complete` 754 · `read-surface` 434 · `partial` 229 · `writes-u
 | `team_lead_reach_and_deal_evidence_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qq` |
 | `transaction_document_rail` | guard-only | — | — | — | — | — | — | — | — | `test:transaction-document-wiring` |
 
-## Shopping Agent (`shopping_agent`) — 61 domains
+## Shopping Agent (`shopping_agent`) — 62 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -199,6 +200,7 @@ Classes: `loop-complete` 754 · `read-surface` 434 · `partial` 229 · `writes-u
 | `rent_lane` | partial (no closure) | action `actions/smart-insights.ts` | — | `smart-insights.ts` +3 | contact_property_insights, contacts, saved_properties +1 | 650 reader(s) | — | — | — | `test:rent-lane` |
 | `rentcast_copilot_tools` | partial (no closure) | action `actions/ai-isa/handle-inbound-email.ts` (+1) | — | `rentcast-ai-tools.ts` +2 | — | — | — | — | — | `test:rentcast-copilot-tools` |
 | `strategy_learning_loop` | partial (no closure) | action `actions/buyer-offers.ts` (+1) | — | `close-strategy-loop.ts` | negotiation_strategies, strategy_outcomes, strategy_recommendations | 11 reader(s) | — | — | — | `test:strategy-learning` |
+| `buyer_portal_persona_answers_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qe` |
 | `portal_nl_search_gate` | guard-only | — | — | — | — | — | — | — | — | `test:portal-nl-search-gate` |
 
 ## Listing Concierge (`listing_concierge`) — 97 domains
@@ -751,7 +753,7 @@ Classes: `loop-complete` 754 · `read-surface` 434 · `partial` 229 · `writes-u
 | `office_chat_and_kb_recall` | guard-only | — | — | — | — | — | — | — | — | `test:knowledge-lead-wiring` |
 | `spend_lead_and_portal_doors_use_the_one_gate` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-f3` |
 
-## Data Steward (`data_steward`) — 544 domains
+## Data Steward (`data_steward`) — 545 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1263,6 +1265,7 @@ Classes: `loop-complete` 754 · `read-surface` 434 · `partial` 229 · `writes-u
 | `round_y_review_identity_and_tenancy` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yra` |
 | `running_app_followups_fl` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fl` |
 | `running_app_people_roles_coordinator_compliance_support_fi` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fi` |
+| `running_app_review_c_followups_fp2` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fp2` |
 | `schema_cache_provenance` | guard-only | — | — | — | — | — | — | — | — | `test:schema-cache-drift` |
 | `seat_gate_census_session_and_tenant_is_not_a_seat` | guard-only | — | — | — | — | — | — | — | — | `test:seat-gate-census` |
 | `skills_lock_is_verified_or_says_it_is_not` | guard-only | — | — | — | — | — | — | — | — | `test:skills-lock` |

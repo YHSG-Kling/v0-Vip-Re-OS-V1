@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { GraduationCap, Sparkles, Loader2, Trophy } from "lucide-react"
+import { isAuthoredAcademyType } from "@/lib/education/delivery-format"
 
 interface AcademyCommandStripProps {
   agentName: string
@@ -14,6 +15,8 @@ interface AcademyCommandStripProps {
   currentTier?: string
   onGenerateLearningPath: () => void
   generating: boolean
+  /** The course library could not be READ (getAcademyContent answered null) — said, never "No courses assigned yet". */
+  contentUnavailable?: boolean
 }
 
 export function AcademyCommandStrip({
@@ -24,11 +27,12 @@ export function AcademyCommandStrip({
   currentTier,
   onGenerateLearningPath,
   generating,
+  contentUnavailable = false,
 }: AcademyCommandStripProps) {
   const progressPercent = totalContent > 0 ? Math.round((completedCount / totalContent) * 100) : 0
   // Nothing assigned is not "0% — behind" (wave 159 QZ, lane FG): with no course in the library the bar is replaced by a
   // plain statement, never a 0% bar over "0/0".
-  const nothingAssigned = !(totalContent > 0)
+  const nothingAssigned = !contentUnavailable && !(totalContent > 0)
 
   return (
     <div className="rounded-lg bg-gradient-to-r from-emerald-700 to-teal-800 text-white p-6 mb-6">
@@ -40,7 +44,7 @@ export function AcademyCommandStrip({
           <div>
             <h1 className="text-xl font-bold">Academy & Training Center</h1>
             <p className="text-emerald-100 text-sm">
-              Welcome back, {agentName}.{nothingAssigned ? "" : ` ${completedCount}/${totalContent} resources completed.`}
+              Welcome back, {agentName}.{nothingAssigned || contentUnavailable ? "" : ` ${completedCount}/${totalContent} resources completed.`}
             </p>
           </div>
         </div>
@@ -78,8 +82,11 @@ export function AcademyCommandStrip({
         </div>
       </div>
 
-      {/* Progress bar — only when there is something to make progress on. */}
-      {nothingAssigned ? (
+      {/* Progress bar — only when there is something to make progress on. A library that could not be READ is said (wave 159
+          round QZ, lane FP2 — review C P2-1): never "No courses assigned yet", never a 0% bar. */}
+      {contentUnavailable ? (
+        <p className="mt-4 text-sm text-emerald-100" role="status">We couldn&apos;t load your courses just now. Nothing was changed — reload the page to try again.</p>
+      ) : nothingAssigned ? (
         <p className="mt-4 text-sm text-emerald-100">No courses assigned yet — your brokerage&apos;s courses are being prepared.</p>
       ) : (
         <div className="mt-4">
@@ -117,6 +124,22 @@ export function categoryCountLabel(count: number | null | undefined): string {
   return `${n} ${n === 1 ? "resource" : "resources"}`
 }
 
+/**
+ * WHAT A CATEGORY CARD MAY SAY (wave 159 round QZ, lane FP2 — review C P2-1). "Course being prepared" is the owner ruling for an
+ * authored category with nothing published yet, and it is only true when (a) the library was READ and (b) a writer can produce
+ * that kind of course (lib/education/delivery-format.ts isAuthoredAcademyType — derived from the writers' own channel rule):
+ *   "unread"    — getAcademyContent answered null (a refused read): the card says it could not load;
+ *   "elsewhere" — nothing of this kind is published and no Academy writer produces it ("case_study" → Scripts & Templates): the
+ *                 card points to where scripts and templates live (the Template Marketplace) instead of promising a course;
+ *   "counted"   — everything else: the count, or "Course being prepared" for an authored kind with none yet.
+ */
+export type AcademyCategoryState = "counted" | "unread" | "elsewhere"
+export function academyCategoryState(type: string, content: ReadonlyArray<{ type?: string | null }> | null | undefined): AcademyCategoryState {
+  if (!content) return "unread"
+  if (content.some((c) => c.type === type)) return "counted"
+  return isAuthoredAcademyType(type) ? "counted" : "elsewhere"
+}
+
 export function CategoryCard({
   icon: Icon,
   title,
@@ -124,6 +147,7 @@ export function CategoryCard({
   description,
   active,
   onSelect,
+  state = "counted",
 }: {
   icon: ComponentType<{ className?: string }>
   title: string
@@ -131,8 +155,16 @@ export function CategoryCard({
   description: string
   active?: boolean
   onSelect?: () => void
+  /** academyCategoryState — omitted, the card counts (the pre-existing behavior). */
+  state?: AcademyCategoryState
 }) {
-  const preparing = !(count > 0)
+  const preparing = state === "counted" && !(count > 0)
+  const label = state === "unread" ? "Could not load" : state === "elsewhere" ? "In the Template Marketplace" : categoryCountLabel(count)
+  const detail = state === "unread"
+    ? "The Academy's courses could not be read just now. Nothing was changed — reload the page to try again."
+    : state === "elsewhere"
+      ? "Scripts and templates are cloned from the Template Marketplace, not built as Academy courses — open it to browse them."
+      : preparing ? "The Academy builds this course from your brokerage's own work; it appears here once a manager publishes it." : description
   return (
     <Card
       role="button"
@@ -149,12 +181,10 @@ export function CategoryCard({
           </div>
           <div className="min-w-0">
             <h3 className="font-semibold">{title}</h3>
-            <p className={`text-sm ${preparing ? "text-amber-700" : "text-muted-foreground"}`}>{categoryCountLabel(count)}</p>
+            <p className={`text-sm ${preparing || state === "unread" ? "text-amber-700" : "text-muted-foreground"}`}>{label}</p>
           </div>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {preparing ? "The Academy builds this course from your brokerage's own work; it appears here once a manager publishes it." : description}
-        </p>
+        <p className="text-sm text-muted-foreground">{detail}</p>
       </CardContent>
     </Card>
   )

@@ -124,9 +124,14 @@ export default async function CoordinatorDashboard({
   }
 
   // If no coordinator profile found, show setup card — who can fix it, and what this person can do meanwhile.
+  // THREE audiences (wave 159 round QZ, lane FP2 — review C P2-6): an ADMIN sets the profile up from the roster; a TRANSACTION
+  // COORDINATOR asks an admin (requestCoordinatorProfileSetup admits only user_type "tc" — app/actions/multi-persona.ts), and
+  // meanwhile sees the deals ASSIGNED to them (getTransactions' "assigned" scope, never the brokerage's); ANY OTHER seat (an
+  // agent, an ISA) is told this workspace is a coordinator's and sent to its own deals — never offered a request that refuses it.
   if (!coordinatorId || !coordinator) {
     const viewerIsAdmin = isAdminOrBroker({ user_type: userData?.user_type })
-    const admins = viewerIsAdmin ? [] : await readSetupAdmins(ctx.brokerageId, user.id)
+    const viewerIsCoordinator = !viewerIsAdmin && ctx.userType === "tc"
+    const admins = viewerIsCoordinator ? await readSetupAdmins(ctx.brokerageId, user.id) : []
     const who = admins.length === 0
       ? "An admin in your brokerage"
       : admins.length === 1
@@ -142,21 +147,27 @@ export default async function CoordinatorDashboard({
               </div>
               <div className="min-w-0">
                 <CardTitle className="text-lg">
-                  {viewerIsAdmin ? "You don't have a coordinator profile here" : "Your coordinator profile isn't set up yet"}
+                  {viewerIsAdmin
+                    ? "You don't have a coordinator profile here"
+                    : viewerIsCoordinator
+                      ? "Your coordinator profile isn't set up yet"
+                      : "This workspace is for transaction coordinators"}
                 </CardTitle>
                 <CardDescription>
                   {viewerIsAdmin
                     ? "This workspace belongs to a transaction coordinator. Add a coordinator profile on the coordinator roster to open it."
-                    : "Your coordinator workspace — deadlines, document tracking and the closing-readiness check — opens once your profile exists."}
+                    : viewerIsCoordinator
+                      ? "Your coordinator workspace — deadlines, document tracking and the closing-readiness check — opens once your profile exists."
+                      : "Deadlines, document tracking and the closing-readiness check here belong to a coordinator's profile. Your own deals are on the Transactions page."}
                 </CardDescription>
               </div>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            {!viewerIsAdmin && (
+            {viewerIsCoordinator && (
               <p className="text-sm text-foreground">
-                {who} can set it up from Settings → Team → Transaction Coordinators. Until then you can still open the
-                brokerage&apos;s active deals.
+                {who} can set it up from Settings → Team → Transaction Coordinators. Until then, Transactions lists the deals
+                assigned to you.
               </p>
             )}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
@@ -165,11 +176,11 @@ export default async function CoordinatorDashboard({
                 <Button asChild>
                   <Link href="/dashboard/settings/team/tc">Set up a coordinator profile</Link>
                 </Button>
-              ) : (
+              ) : viewerIsCoordinator ? (
                 <AskAdminSetupButton />
-              )}
-              <Button variant="outline" asChild>
-                <Link href="/dashboard/transactions">Open active deals</Link>
+              ) : null}
+              <Button variant={viewerIsAdmin || viewerIsCoordinator ? "outline" : "default"} asChild>
+                <Link href="/dashboard/transactions">{viewerIsAdmin ? "Open active deals" : "Open your deals"}</Link>
               </Button>
             </div>
           </CardContent>

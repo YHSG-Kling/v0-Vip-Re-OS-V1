@@ -49,7 +49,7 @@ const SOURCE_LABEL: Record<ManagerActivityEntry["source"], string> = {
  * count says, and never claims nothing happened while that count says something did.
  */
 function feedEmptySentence(handled: { count: number; when: string } | null | undefined): string {
-  if (!handled) return "No finished work to list in this view, and the count of what ran is unavailable."
+  if (!handled) return "No finished work to show in this view, and the count of what ran is unavailable."
   if (handled.count === 0) return `Nothing ran ${handled.when}.`
   return `${pluralize(handled.count, "action")} ran ${handled.when} (counted under Handled automatically above); none of them was a finished campaign, message, ad or clean-up job, which is what this list shows.`
 }

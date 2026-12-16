@@ -139,7 +139,9 @@ export function UsersManagementClient({ ledger, notCountedIds, currentUserId, ti
         <h2 id="people" className="font-display text-lg font-semibold text-vip-midnight">People and seats</h2>
         <div role="alert" className="rounded-lg border border-vip-sand bg-white p-4 text-sm">
           <p className="font-medium text-vip-ink">We couldn&apos;t load your people and seats right now. Nothing was changed.</p>
-          <p className="mt-1 text-muted-foreground">{ledger.error ?? "The seat ledger could not be read."} No count is shown until it can be.</p>
+          <p className="mt-1 text-muted-foreground">{ledger.error ?? "The seat ledger could not be read."}</p>
+          {/* Its own line, so the withheld count is stated on its own (wave 159 QZ, lane FP2 — rendered-empty-states census). */}
+          <p className="mt-1 text-muted-foreground">No count is shown until it can be.</p>
           <a href="/settings/users" className="mt-3 inline-flex min-h-touch items-center rounded-md border border-vip-sand px-4 font-medium text-vip-midnight hover:bg-vip-porcelain">Try again</a>
         </div>
       </section>

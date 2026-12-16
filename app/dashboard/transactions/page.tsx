@@ -135,13 +135,6 @@ export default async function TransactionsPage() {
   // notice mirrors app/dashboard/goals/page.tsx rather than inventing a new one.
   const agentId = agentRecord?.id ?? ""
   const brokerageId = agentRecord?.brokerage_id ?? null
-  if (!agentId) {
-    return (
-      <div className="p-8 text-center text-muted-foreground">
-        Finishing your account setup — refresh in a moment to view your transactions.
-      </div>
-    )
-  }
 
   // The brokerage's name (identity). A refused read omits the label — it is a name, never a number.
   const { data: brokerageRow, error: brokerageError } = brokerageId
@@ -159,6 +152,19 @@ export default async function TransactionsPage() {
     const reason = txResult && "error" in txResult && typeof txResult.error === "string" ? txResult.error : null
     return <TransactionsLoadFailure reason={reason && reason !== GENERIC_READ_FAILURE ? reason : null} brokerageInfo={brokerageInfo} />
   }
+  // WAVE 159 ROUND QZ · LANE FP2 (review C P2-3). No agents row is "Finishing your account setup" only for a seat whose list IS
+  // its own agents row (scope "own" — the m348 rule). A coordinator has no agents row by design: getTransactions serves them the
+  // deals ASSIGNED to them (scope "assigned", from the SESSION's seat), so they see those deals — or that none are assigned yet —
+  // never an onboarding state they cannot leave. An answer that does not name its scope keeps the old, closed behavior.
+  const scopeKind = "scopeKind" in txResult ? txResult.scopeKind : undefined
+  if (!agentId && (scopeKind === "own" || scopeKind === undefined)) {
+    return (
+      <div className="p-8 text-center text-muted-foreground">
+        Finishing your account setup — refresh in a moment to view your transactions.
+      </div>
+    )
+  }
+  const assignedOnly = scopeKind === "assigned" && !agentId
   const transactions = (txResult.data ?? []) as any[]
 
   // Fetch deal_health_scores separately — no FK join supported from transactions. The ERROR is read: a refused read is a
@@ -303,7 +309,14 @@ export default async function TransactionsPage() {
             )}
           </CardHeader>
           <CardContent className="p-0">
-            {!hasDeals ? (
+            {!hasDeals && assignedOnly ? (
+              /* A coordinator's empty list (review C P2-3): nothing is assigned to them yet — they open no deals, so no create button. */
+              <div className="px-4 py-12 text-center">
+                <FileText className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
+                <p className="text-base font-medium text-foreground mb-1">No deals are assigned to you yet</p>
+                <p className="text-sm text-muted-foreground">A deal appears here once an agent or an admin assigns you to it as its coordinator.</p>
+              </div>
+            ) : !hasDeals ? (
               /* The TRUE empty pipeline — reached only after a read that SUCCEEDED and returned nothing. One block for every
                  width, and no table header drawn over nothing. */
               <div className="px-4 py-12 text-center">
@@ -469,8 +482,9 @@ export default async function TransactionsPage() {
 
         {/* AI portfolio risk scan — reads the whole in-escrow book at once and writes ai_risk_level / ai_primary_risk
             back onto each deal. Below the deals it reads (the deals are the page's subject), and only when there is an
-            open deal to scan; it says plainly when no AI provider is configured. */}
-        {openDeals.length > 0 && <PortfolioRiskScan agentId={agentId} aiConfigured={aiConfigured} />}
+            open deal to scan and an agents row whose book it scans (a coordinator has none — review C P2-3); it says plainly
+            when no AI provider is configured. */}
+        {openDeals.length > 0 && !!agentId && <PortfolioRiskScan agentId={agentId} aiConfigured={aiConfigured} />}
 
         {/* Deals Lost — the read half of the deal-autopsy learning lane
             (deal_autopsy_observations). The writer runs on every lost deal;

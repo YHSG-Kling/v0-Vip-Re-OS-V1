@@ -42,7 +42,7 @@ export async function getAcademyContent(filters?: {
   type?:        string
   tags?:        string[]
   searchQuery?: string
-}): Promise<AcademyContentRow[]> {
+}): Promise<AcademyContentRow[] | null> {
   const supabase = await createClient()
 
   let query = supabase
@@ -68,7 +68,7 @@ export async function getAcademyContent(filters?: {
   const { data, error } = await query
   if (error) {
     console.error("getAcademyContent:", error)
-    return []
+    return null // QZ FP2 (review C P2-1): null = could NOT be read; [] (the old answer) drew a refusal as "courses being prepared"
   }
 
   return (data ?? []).map((r: Record<string, unknown>) => ({

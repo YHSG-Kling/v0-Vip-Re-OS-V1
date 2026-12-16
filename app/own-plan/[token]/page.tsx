@@ -70,9 +70,10 @@ export default async function OwnPlanOfferPage({ params, searchParams }: {
   const view = await getSponsorOfferByLinkAction(String(token ?? ""))
 
   if (!view.ok || !view.terms) {
-    const words = q.done === "started" ? STATUS_WORDS.converted
-      : q.done === "declined" ? STATUS_WORDS.declined
-      : view.code === "link_used" ? (STATUS_WORDS[view.status ?? ""] ?? WORDS.link_used)
+    // QZ FP2 (review C P2-4): the words come from the VERIFIED link's own answer only. `?done=` is a query string anyone can append —
+    // it used to override an invalid, expired or unreadable link with "Your own plan has started" / "You declined". A decided
+    // offer already reads link_used with its stored status, which says the same thing truthfully.
+    const words = view.code === "link_used" ? (STATUS_WORDS[view.status ?? ""] ?? WORDS.link_used)
       : (WORDS[view.code ?? ""] ?? WORDS.link_invalid)
     return <Shell title="Your own plan"><p>{words}</p></Shell>
   }
