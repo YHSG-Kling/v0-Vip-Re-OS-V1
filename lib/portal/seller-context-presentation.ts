@@ -18,7 +18,6 @@
 
 // signal-mapping is a PURE leaf (no kernel, no Supabase, no server-only) — safe here.
 import { isPositiveShowingInterest, isNegativeShowingInterest } from "@/lib/behavior-learning/signal-mapping"
-import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 
 export interface ListingData {
   id: string
@@ -151,9 +150,11 @@ export function deriveOverallSentiment(
   return 'neutral'
 }
 
-export function calculateDOM(listingDate: string | null): number {
-  return computeDaysOnMarket(listingDate) ?? 0
-}
+// calculateDOM DELETED (Wave 159 round QZ, orphan doctrine §1.3 — the function already lives elsewhere). It was
+// `computeDaysOnMarket(listingDate) ?? 0`, byte-for-byte the survivor lib/listings/compute-dom.ts:45
+// `computeDaysOnMarketOrZero`. Its last caller, app/components/portal/ListingStatsCard.tsx, now reads
+// app/components/features/portal/portal-facts.ts:116 `listingMarketLine` (over the same compute-dom.ts), which prints NO
+// count when no live date is known instead of a fabricated 0.
 
 // formatPrice DELETED (duplicates round 5, lane 59C) — byte-identical to
 // lib/format/money.ts:148 `usdOrNAOnNullish()`. Survivor: lib/format/money.ts:148.
