@@ -245,6 +245,25 @@ async function main() {
   const kid = (await v([{ releaseId: "rel-kid", name: null }], "render", memSeeded)).r
   check("Z17 NEGATIVE a release signed to an older text, or a stored minor's release with no guardian signature, is HELD on read",
     oldText?.ok === false && /earlier release text/.test(oldText.reasons.join(" ")) && kid?.ok === false && /guardian/.test(kid.reasons.join(" ")), { oldText: oldText?.reasons, kid: kid?.reasons })
+  // Wave 159 round QZ (integration, test:opposite-missing 1a): the evidence a release is RECORDED with is READ on every check —
+  // the fingerprint of the words signed, how it was signed, the adult's own signature, and a withdrawal's reason and maker. Each
+  // variant below is the recorded release above with ONE piece of evidence wrong; the untouched copy is the positive control.
+  const evidence = (id: string, over: Record<string, unknown> = {}) => ({ ...(relRow ?? {}), id, video_project_id: null, subject_contact_id: null, ...over })
+  const memEv = memSupabase({ on_camera_releases: [
+    evidence("rel-whole"), evidence("rel-forged", { release_text_sha256: "0".repeat(64) }), evidence("rel-nomethod", { signature_method: null }),
+    evidence("rel-nosig", { signed_name: "Someone Else" }),
+    evidence("rel-withdrawn", { revoked_at: "2026-12-10T00:00:00Z", revoked_by: relRow?.recorded_by ?? USER1, revoked_reason: "asked for it to come down" }),
+  ] })
+  const ev = async (id: string) => (await v([{ releaseId: id, name: "Sample Client", attachedBy: USER1 }], "paid", memEv)).r
+  const [whole, forged, noMethod, noSig, withdrawn] = [await ev("rel-whole"), await ev("rel-forged"), await ev("rel-nomethod"), await ev("rel-nosig"), await ev("rel-withdrawn")]
+  check("Z17 POSITIVE CONTROL the recorded release, copied whole, still reads back verified (so each hold below is its one bad field)", !!relRow && whole?.ok === true, whole)
+  check("Z17 NEGATIVE a release whose fingerprint is not the text in force is HELD (same version, different words)", forged?.ok === false && /fingerprint/.test(forged.reasons.join(" ")), forged)
+  check("Z17 NEGATIVE a release with no signature method on record is HELD", noMethod?.ok === false && /how the release was signed/.test(noMethod.reasons.join(" ")), noMethod)
+  check("Z17 NEGATIVE an adult's release whose signature is not their name is HELD", noSig?.ok === false && /own signature/.test(noSig.reasons.join(" ")), noSig)
+  check("Z17 NEGATIVE a withdrawn release is HELD and the hold says why and that its recorder withdrew it",
+    withdrawn?.ok === false && /withdrawn by the person who recorded it \(asked for it to come down\)/.test(withdrawn.reasons.join(" ")), withdrawn)
+  const badMethod = record ? (await drive(() => record(memSupabase({ on_camera_releases: [] }), releaseInput({ signatureMethod: "verbal" })))).r : null
+  check("Z17 NEGATIVE the writer refuses a signature method outside the one list (it never stores evidence the check would refuse)", badMethod?.ok === false && /how the release was signed/.test(String(badMethod?.error)), badMethod)
   const memOff = memSupabase({}, { missingTables: ["on_camera_releases"] })
   const off = (await v([{ releaseId: "rel-1", name: "Sample Client" }], "render", memOff)).r
   const offWrite = record ? (await drive(() => record(memOff, releaseInput()))).r : null

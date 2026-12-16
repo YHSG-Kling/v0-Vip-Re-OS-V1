@@ -2011,7 +2011,10 @@ export async function moveSeatToTeam(svc: Svc, p: {
 /** The owner of a website, number or domain. ONE spelling — organization_members.scope_kind's ("location" is an office). */
 export const PRESENCE_OWNER_KINDS = ["tenant", "location", "team", "agent"] as const
 export type PresenceOwnerKind = (typeof PRESENCE_OWNER_KINDS)[number]
-export const PRESENCE_OWNER_LABELS: Record<PresenceOwnerKind, string> = { tenant: "Brokerage", location: "Office", team: "Team", agent: "Agent" }
+/** The board's heading for each owner kind — shipped to the screen as board.ownerLabels (the screen is a client component and
+ *  cannot import this module), so YourWebsiteCard prints these words and keeps no second spelling (wave 159 round QZ,
+ *  integration: its own PRESENCE_GROUPS label list was that second spelling; it now keeps only the ORDER). */
+const PRESENCE_OWNER_LABELS: Record<PresenceOwnerKind, string> = { tenant: "Brokerage", location: "Offices", team: "Teams", agent: "Agents" }
 export const PRESENCE_STATES = ["live", "pending", "held", "not_set_up"] as const
 export type PresenceState = (typeof PRESENCE_STATES)[number]
 export const PRESENCE_STATE_LABELS: Record<PresenceState, string> = { live: "Live", pending: "Pending", held: "On hold", not_set_up: "Not set up" }
@@ -2019,8 +2022,8 @@ export type PresenceChannel = "website" | "telephone" | "domain"
 export type PresenceAction = "create_website" | "request_number" | "request_domain" | "check_domain"
 /** The owner packet an office telephone number waits on (tenant_phone_numbers.location_id — an office's number is a
  *  'brokerage' line that names its office; scope_type is not widened). */
-export const OFFICE_TELEPHONE_PACKET = "m1495"
-const OFFICE_NUMBER_HELD = "Office telephone numbers are not switched on yet (owner packet m1495 is not applied)."
+const OFFICE_TELEPHONE_PACKET = "m1495"
+const OFFICE_NUMBER_HELD = `Office telephone numbers are not switched on yet (owner packet ${OFFICE_TELEPHONE_PACKET} is not applied).`
 const SUB_DOMAIN_HELD = "Connecting a domain to an office, team or agent website is not available yet — only the brokerage's own domain is routed today."
 
 export interface PresenceLine {
@@ -2113,6 +2116,8 @@ export interface PresenceBoard {
   counts: Record<PresenceState, number>
   /** The state words (PRESENCE_STATE_LABELS) — the screen prints these, never a second spelling of its own. */
   stateLabels: Record<PresenceState, string>
+  /** The heading for each owner kind (PRESENCE_OWNER_LABELS) — the same rule as stateLabels. */
+  ownerLabels: Record<PresenceOwnerKind, string>
   /** The viewer may set the telephone spending cap (the finance seat — the door's own rule). */
   canSetCap: boolean
   /** The viewer's reach, in words. */
@@ -2280,7 +2285,7 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
     : `${a.activeNumbers} of ${a.includedNumbers} included numbers in use. ${a.overageNumberCents === null ? "Numbers beyond those have no price set, so none can be bought." : `Each number beyond those is ${money(a.overageNumberCents)} a month.`} ${f.capCents === null ? "No monthly telephone spending cap is set, so a paid number is refused." : `Paid numbers are capped at ${money(f.capCents)} a month.`}`
   const reach = !actor ? "Provisioning plan" : actor.scope.aggregate ? "The whole brokerage" : actor.scope.kind === "offices" ? "Your offices, their teams and agents" : actor.scope.kind === "teams" ? "Your team and its agents" : "Your own website and number"
   return {
-    brokerageId: f.brokerage.id, brokerageName: f.brokerage.name, lines, counts, reach, stateLabels: { ...PRESENCE_STATE_LABELS },
+    brokerageId: f.brokerage.id, brokerageName: f.brokerage.name, lines, counts, reach, stateLabels: { ...PRESENCE_STATE_LABELS }, ownerLabels: { ...PRESENCE_OWNER_LABELS },
     // The same rule as the door (app/actions/phone-provisioning.ts setTelephoneSpendCapAction): the brokerage's finance seat.
     canSetCap: !!actor && actor.finance,
     telephone: { includedNumbers: a?.includedNumbers ?? null, activeNumbers: a?.activeNumbers ?? null, overageNumberCents: a?.overageNumberCents ?? null, capCents: f.capCents, summary, officeNumbers: f.officeNumbersSwitchedOn === true ? "switched_on" : f.officeNumbersSwitchedOn === false ? "held" : "unknown" },

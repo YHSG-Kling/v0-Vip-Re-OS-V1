@@ -205,7 +205,7 @@ const DEAL_DESK_STAGES: readonly string[] = ["UNDER_CONTRACT", "INSPECTION", "AP
 /** A deal-desk hand-off older than this is EXPIRED: the deal desk works from the deal's own record by then. */
 const DEAL_DESK_SIGNAL_TTL_DAYS = 14
 /** The task source of a deal-desk intake — one PENDING intake per deal (deal-specific idempotency). */
-export const DEAL_DESK_INTAKE_SOURCE = "deal_desk_intake"
+const DEAL_DESK_INTAKE_SOURCE = "deal_desk_intake"
 /** A handler's answer that the signal EXPIRED (consumeManagerSignals stores status 'expired' with the reason). */
 export const SIGNAL_EXPIRED_PREFIX = "expired: "
 const expiredSignal = (why: string) => `${SIGNAL_EXPIRED_PREFIX}${why}`

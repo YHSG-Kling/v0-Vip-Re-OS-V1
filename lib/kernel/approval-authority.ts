@@ -1543,7 +1543,11 @@ async function loadMessageFacts(svc: Db, brokerageId: string, messageIds: string
   return { ok: true, facts: out }
 }
 
-function scopeFacts(brokerageId: string, r: Extract<DecisionResource, { kind: "scope" }>): DecisionFacts {
+// The facts of a SCOPE question (an act over an office, a team or an agent's work, with no record behind it). It carries no
+// tenant of its own: the tenant is the AuthorityContext every judge reads (loadAuthorityContext(svc, brokerageId, ...) - reachOf
+// anchors each row on ctx.brokerageId). The brokerageId parameter that stood here was read by nothing (wave 159 round QZ,
+// integration, test:opposite-missing category 4).
+function scopeFacts(r: Extract<DecisionResource, { kind: "scope" }>): DecisionFacts {
   return {
     kind: "scope", id: null, label: r.label ?? (r.act ? `A decision to ${ACT_WORDS[r.act] ?? r.act}` : "A decision"), revision: null, status: null, act: r.act ?? null,
     ownerAgentId: r.ownerAgentId ?? null, ownerUserId: null, ownerName: r.ownerAgentId ? "their agent" : "the brokerage",
@@ -1727,7 +1731,7 @@ export async function selectDecisionActor(client: Db | undefined, input: { broke
     const got = loaded.facts.get(input.resource.id)
     if (!got) return { ok: false, reason: "this message is not in your brokerage" }
     f = got
-  } else f = scopeFacts(input.brokerageId, input.resource)
+  } else f = scopeFacts(input.resource)
   const c = await loadAuthorityContext(svc, input.brokerageId, rule, now)
   if (!c.ok) return { ok: false, reason: c.reason }
   const judged = await judgeAll(c.ctx, input.domain, f, input.excludeUserIds ?? [])
@@ -1762,7 +1766,7 @@ export async function authorizeDecisionActor(client: Db | undefined, input: { br
     const got = loaded.facts.get(input.resource.id)
     if (!got) return { ok: false, reason: "this message is not in your brokerage" }
     f = got
-  } else f = scopeFacts(input.brokerageId, input.resource)
+  } else f = scopeFacts(input.resource)
   const c = await loadAuthorityContext(svc, input.brokerageId, rule, now, [input.userId])
   if (!c.ok) return { ok: false, reason: c.reason, unreadable: true }
   const me = c.ctx.seats.get(input.userId)
@@ -2042,7 +2046,7 @@ async function inspectorLens(svc: Db, session: { userId: string; brokerageId: st
     ...s.scope.teamIds.slice(0, 6).map((teamId) => ({ kind: "scope" as const, teamId, act })),
   ]
   for (const q of questions) {
-    const { eligible } = await judgeAll(c.ctx, domain, scopeFacts(session.brokerageId, q), [])
+    const { eligible } = await judgeAll(c.ctx, domain, scopeFacts(q), [])
     for (const e of eligible) ids.add(e.userId)
   }
   const words = s.scope.kind === "offices" ? "the people in your office and the people its decisions go up to"

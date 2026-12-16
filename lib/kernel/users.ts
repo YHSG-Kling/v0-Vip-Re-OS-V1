@@ -1607,7 +1607,7 @@ export async function emitUserProvisionedEvent(params: {
 // never by revoking a stray invitation. When whether they signed in cannot be read, the seat is KEPT and the caller says so:
 // releasing a working member's seat by mistake locks them out; keeping an invitee's seat is visible on the hub and repairable.
 
-export interface InvitationSeatHolder {
+interface InvitationSeatHolder {
   ok: true
   /** users.id of the invitee's row in this tenant (removed rows excluded), or null when none exists yet. */
   userId: string | null

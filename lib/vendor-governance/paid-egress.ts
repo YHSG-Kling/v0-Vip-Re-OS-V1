@@ -72,10 +72,10 @@ export interface PaidEgressDoor {
 }
 
 /** Wave 159 (lane QD): how long an in-flight reservation holds budget, and the window a caller-booked success is still held. */
-export const PAID_RESERVATION_POLICY = Object.freeze({ staleClaimMinutes: 15, callerBookGraceMinutes: 5 })
+const PAID_RESERVATION_POLICY = Object.freeze({ staleClaimMinutes: 15, callerBookGraceMinutes: 5 })
 
 /** A reserving door's verdict: the fail-closed budget plus what other in-flight purchases hold. */
-export type ReservedBudgetResult = VendorBudgetResult & { heldUsd: number; heldClaims: number }
+type ReservedBudgetResult = VendorBudgetResult & { heldUsd: number; heldClaims: number }
 
 /**
  * Wave 159 (lane QD): the reservation read + the fail-closed spend read, for ONE claimed purchase (`ownKey` excludes its own claim).

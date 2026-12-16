@@ -275,7 +275,7 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
   try {
     const ids = [...new Set(subjects.map((x) => x.releaseId as string))]
     const { data, error } = await svc.from("on_camera_releases")
-      .select("id, subject_name, subject_contact_id, video_project_id, is_minor, guardian_name, guardian_relationship, guardian_signed_name, release_text_version, uses_organic, uses_paid, signed_at, revoked_at")
+      .select("id, subject_name, subject_contact_id, video_project_id, is_minor, guardian_name, guardian_relationship, guardian_signed_name, signed_name, signature_method, release_text_version, release_text_sha256, uses_organic, uses_paid, signed_at, recorded_by, revoked_at, revoked_by, revoked_reason")
       .eq("brokerage_id", input.brokerageId).in("id", ids)
     if (error) {
       return notSwitchedOn(error)
@@ -286,17 +286,30 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
     const reasons: string[] = []
     const norm = (x: unknown) => String(x ?? "").trim().toLowerCase().replace(/\s+/g, " ")
     const videoId = String(input.videoId ?? "").trim() || null
+    // The evidence a release carries is READ here, not only written (wave 159 round QZ, integration, test:opposite-missing 1a): the
+    // fingerprint of the exact words signed, how it was signed and the adult's own signature hold a release that lacks them, and a
+    // withdrawal says why and whether its recorder made it.
+    const textInForceSha = await sha256Hex(ON_CAMERA_RELEASE_TEXT)
     for (const sub of subjects) {
       const r = byId.get(sub.releaseId as string)
       const who = sub.name ?? r?.subject_name ?? "a person on camera"
       if (!r) { reasons.push(`${who}: no release with that reference in this brokerage`); continue }
-      if (r.revoked_at) { reasons.push(`${who}: the release was withdrawn`); continue }
+      if (r.revoked_at) {
+        const why = String(r.revoked_reason ?? "").trim()
+        const by = !r.revoked_by ? "" : r.revoked_by === r.recorded_by ? " by the person who recorded it" : " by another member of the brokerage"
+        reasons.push(`${who}: the release was withdrawn${by}${why ? ` (${why})` : ""}`); continue
+      }
       if (r.release_text_version !== ON_CAMERA_RELEASE_TEXT_VERSION) { reasons.push(`${who}: signed an earlier release text — they re-sign the current one before new use`); continue }
       if (!r.signed_at) { reasons.push(`${who}: the release was never signed`); continue }
       if (r.is_minor === true && !(String(r.guardian_name ?? "").trim() && String(r.guardian_signed_name ?? "").trim())) { reasons.push(`${who}: a minor's release is signed by their parent or guardian — no guardian signature is on record`); continue }
       // Who the guardian is to the minor is the evidence that the person who signed may sign for them; a release without it does
       // not show that, so it is held until it is recorded (recordOnCameraRelease now requires it for a minor).
       if (r.is_minor === true && !String(r.guardian_relationship ?? "").trim()) { reasons.push(`${who}: a minor's release names the guardian's relationship to them (parent, legal guardian) — none is on record; record the release again with it`); continue }
+      if (!ON_CAMERA_SIGNATURE_METHODS.includes(String(r.signature_method ?? "") as RecordOnCameraReleaseInput["signatureMethod"])) { reasons.push(`${who}: how the release was signed is not on record — record the release again`); continue }
+      if (r.is_minor !== true && norm(r.signed_name) !== norm(r.subject_name)) { reasons.push(`${who}: the adult's own signature is not on the release (or does not match their name) — record the release again`); continue }
+      // The version names the text; the fingerprint proves the WORDS. A release whose fingerprint is not the text in force was
+      // signed to different words under the same version (or carries none) — they re-sign before new use.
+      if (String(r.release_text_sha256 ?? "").toLowerCase() !== textInForceSha) { reasons.push(`${who}: the words they signed are not the release text in force (its fingerprint differs or is missing) — they re-sign the current one before new use`); continue }
       // B5 — whose release, for which video. A release is only as good as the person and the video it was signed for: one pinned
       // to another video, signed by another contact or another name, or pinned to nothing and attached by nobody covers no one here.
       if (r.video_project_id && r.video_project_id !== videoId) { reasons.push(`${who}: that release was signed for a different video — record their release for this one`); continue }
@@ -311,6 +324,9 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
     return { ok: false, state: "unreadable", checked: 0, reasons: [`the release check could not run (${e instanceof Error ? e.message : String(e)}) — held`] }
   }
 }
+
+/** How a release may be signed — the writer's input type and the check's reading of signature_method, one list. */
+const ON_CAMERA_SIGNATURE_METHODS: ReadonlyArray<RecordOnCameraReleaseInput["signatureMethod"]> = ["typed_name", "drawn", "e_sign_provider"]
 
 /** SHA-256 hex of the release text — Web Crypto, so this module stays importable in any runtime. */
 async function sha256Hex(text: string): Promise<string> {
@@ -348,6 +364,7 @@ export async function recordOnCameraRelease(svc: Db, input: RecordOnCameraReleas
   if (!name) return { ok: false, error: "the person's name is required" }
   if (input.releaseTextVersion !== ON_CAMERA_RELEASE_TEXT_VERSION) return { ok: false, error: "this release text is out of date — reload and show the person the current text" }
   if (!input.usesOrganic && !input.usesPaid) return { ok: false, error: "tick at least one use (posts, ads, or both)" }
+  if (!ON_CAMERA_SIGNATURE_METHODS.includes(input.signatureMethod)) return { ok: false, error: "say how the release was signed (typed name, drawn, or an e-signature provider)" }
   const norm = (x: string | null | undefined) => String(x ?? "").trim().toLowerCase().replace(/\s+/g, " ")
   if (input.isMinor) {
     if (!String(input.guardianName ?? "").trim() || !String(input.guardianSignedName ?? "").trim()) return { ok: false, error: "a minor's release is signed by their parent or guardian" }

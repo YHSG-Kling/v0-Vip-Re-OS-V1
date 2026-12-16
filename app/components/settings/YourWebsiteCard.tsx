@@ -340,7 +340,8 @@ export function YourWebsiteCard() {
 // id, key or state name is printed.
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-const PRESENCE_GROUPS: Array<[PresenceOwnerKind, string]> = [["tenant", "Brokerage"], ["location", "Offices"], ["team", "Teams"], ["agent", "Agents"]]
+// The ORDER of the groups only — each heading's WORDS come from the server (board.ownerLabels, the kernel's PRESENCE_OWNER_LABELS).
+const PRESENCE_GROUP_ORDER: readonly PresenceOwnerKind[] = ["tenant", "location", "team", "agent"]
 const CHANNEL_LABEL: Record<PresenceLine["channel"], string> = { website: "Website", telephone: "Telephone", domain: "Domain" }
 // Tone only — the WORDS for each state come from the server (board.stateLabels, the kernel's PRESENCE_STATE_LABELS).
 const STATE_TONE: Record<PresenceState, string> = {
@@ -417,7 +418,8 @@ export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) 
         </section>
       </div>
 
-      {PRESENCE_GROUPS.map(([kind, title]) => {
+      {PRESENCE_GROUP_ORDER.map((kind) => {
+        const title = board.ownerLabels[kind]
         const group = [...owners.values()].filter((o) => o.owner === kind)
         if (!group.length) return null
         return (

@@ -563,9 +563,12 @@ async function releases() {
   const acts = await load("app/dashboard/marketing/video-staging/actions.ts")
   check("[load] the release survivor, the render door and the staging doors load", !vs.__err && !hold.__err && !acts.__err, [vs.__err, hold.__err, acts.__err].filter(Boolean))
   const VERSION = typeof vs.ON_CAMERA_RELEASE_TEXT_VERSION === "string" ? vs.ON_CAMERA_RELEASE_TEXT_VERSION : "2026-12-v1"
+  // A recorded release carries the SHA-256 of the exact words signed, and verifyOnCameraReleases reads it (wave 159 round QZ,
+  // integration) — so the fixture carries the real fingerprint of the text in force, never a placeholder.
+  const TEXT_SHA = (await import("node:crypto")).createHash("sha256").update(String(vs.ON_CAMERA_RELEASE_TEXT ?? "")).digest("hex")
   const rel = (rid: string, o: Row = {}): Row => ({
     id: rid, brokerage_id: B1, video_project_id: null, subject_name: "Sample Client", subject_contact_id: null, is_minor: false, guardian_name: null,
-    guardian_signed_name: null, signed_name: "Sample Client", signature_method: "typed_name", release_text_version: VERSION, release_text_sha256: "a".repeat(64),
+    guardian_signed_name: null, signed_name: "Sample Client", signature_method: "typed_name", release_text_version: VERSION, release_text_sha256: TEXT_SHA,
     uses_organic: true, uses_paid: true, signed_at: "2026-12-01T00:00:00.000Z", recorded_by: UA, revoked_at: null, revoked_by: null, revoked_reason: null, ...o,
   })
   const videoWorld = () => mkMem({

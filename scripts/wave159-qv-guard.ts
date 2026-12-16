@@ -107,8 +107,12 @@ const video = (id: string, over: Record<string, unknown> = {}): Row => ({
   audience_type: "public", usage_intent: "organic", script_content: SCRIPT, approval_status: "pending_review", status: "draft", is_published: false,
   provider_metadata: { composition_id: "MarketUpdateReel", input_props: { captionScript: SCRIPT } }, video_metadata: {}, video_url: null, ...over,
 })
+// A recorded release is complete: the adult's own signature, how it was signed, and the SHA-256 of the exact words signed — the
+// check reads all three (wave 159 round QZ, integration). RELEASE_TEXT_SHA is set from the module's own text once it is loaded.
+let RELEASE_TEXT_SHA = ""
 const releaseRow = (id: string, name: string, over: Record<string, unknown> = {}): Row => ({
   id, brokerage_id: T1, subject_name: name, subject_contact_id: null, video_project_id: V_STREET, is_minor: false, guardian_name: null, guardian_signed_name: null,
+  signed_name: name, signature_method: "typed_name", release_text_sha256: RELEASE_TEXT_SHA,
   release_text_version: "2026-12-v1", uses_organic: true, uses_paid: false, signed_at: "2026-12-01T12:00:00.000Z", revoked_at: null, ...over,
 })
 const studioSeed = (over: Record<string, Row[]> = {}): Record<string, Row[]> => ({
@@ -135,6 +139,7 @@ async function main() {
   section("§A the extended survivors load from ROOT")
   const mvc = await load("lib/video/media-variant-contract.ts")
   const vs = await load("lib/video/video-staging.ts")
+  RELEASE_TEXT_SHA = (await import("node:crypto")).createHash("sha256").update(String(vs.ON_CAMERA_RELEASE_TEXT ?? "")).digest("hex")
   const geo = await load("lib/remotion/composition-geometry.ts")
   const dm = await load("lib/video/duration-model.ts")
   const opts = await load("lib/video/assistant-options.ts")
