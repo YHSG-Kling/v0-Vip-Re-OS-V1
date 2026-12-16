@@ -274,8 +274,15 @@ console.log("\n[the TENANT'S BILLING PAGE agrees with the seat ladder]")
     const s = code(f)
     check(`${f} no longer tests only for -1`, !/max_agents === -1|maxAgents === -1/.test(s),
       "NULL is how the live multi_location tier spells unlimited")
+    // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane FQ7): a surface may also reach the fold through
+    // revenueSeatWords — the matrix's one seat sentence — which is proved below to call that same fold.
     check(`${f} folds through the shared normalizer`,
-      /normalizeCatalogSeatLimit|formatSeatLimit/.test(s))
+      /normalizeCatalogSeatLimit|formatSeatLimit|formatTenantSeatLimit|revenueSeatWords/.test(s))
+  }
+  {
+    const body = /export function revenueSeatWords[\s\S]*?\n\}/.exec(matrix)?.[0] ?? ""
+    check("…and revenueSeatWords, where a surface uses it, is itself the fold (formatTenantSeatLimit + normalizeCatalogSeatLimit)",
+      /formatTenantSeatLimit\(/.test(body) && /normalizeCatalogSeatLimit\(/.test(body), body ? undefined : "revenueSeatWords is absent")
   }
   check("the billing page passes NULL through instead of `|| 1`",
     !/max_agents \|\| 1/.test(code("app/settings/billing/page.tsx")))

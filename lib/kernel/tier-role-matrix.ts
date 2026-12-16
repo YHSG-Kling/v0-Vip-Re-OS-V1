@@ -368,6 +368,26 @@ export function formatTenantSeatLimit(
   return formatSeatLimit(raw)
 }
 
+/**
+ * THE SEAT LINE, in the ONE seat vocabulary — "revenue seats" (wave 159 round QZ, lane FQ7). The tenant's billing page said
+ * "9 revenue seats in use", Business administration's seat card "9 producers seated", the users hub "Revenue seats in use 9
+ * (custom)": one count, three names (CLAUDE.md §6). Every billing surface prints its seat line through this.
+ *   · no plan            → "No plan" (never borrows the unlimited label — formatTenantSeatLimit above)
+ *   · count not read     → "<cap> revenue seats · in use not counted yet"
+ *   · no cap (null)      → "9 revenue seats in use · no seat cap on this plan"
+ *   · a cap              → "9 of 10 revenue seats in use"
+ */
+export function revenueSeatWords(hasTier: boolean, rawLimit: number | null | undefined, inUse: number | null | undefined): string {
+  const capWords = formatTenantSeatLimit(hasTier, rawLimit)
+  if (!hasTier) return capWords
+  const limit = normalizeCatalogSeatLimit(rawLimit)
+  const seats = (n: number) => (n === 1 ? "seat" : "seats")
+  if (inUse === null || inUse === undefined || !Number.isFinite(inUse)) return `${capWords} revenue ${seats(limit ?? 2)} · in use not counted yet`
+  const used = inUse.toLocaleString("en-US")
+  if (limit === null) return `${used} revenue ${seats(inUse)} in use · no seat cap on this plan`
+  return `${used} of ${capWords} revenue ${seats(limit)} in use`
+}
+
 /** Ascending capability order — used to answer "which tier unlocks this?". */
 export const TIER_ORDER: readonly CanonicalTier[] = ["solo_agent", "team", "brokerage", "multi_location"]
 

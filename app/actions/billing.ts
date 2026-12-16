@@ -633,7 +633,7 @@ import { TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { createServiceClient } from "@/lib/supabase/service"
 import { seatGate, resolveSeatUsage, resolveCatalogSeatLimits, resolveTenantSeatTerms, setLicensedProducerExemption, resolveSeatLedger, previewSeatPackageChange, isNotCountedRow, type SeatLedger, type SeatPackageChangePreview } from "@/lib/kernel/seat-usage"
 import { isCanonicalTier, TIER_ORDER, TIER_LABELS, LICENSED_SEAT_ROLES, effectiveSeatLimit, parseSeatOverride, type SeatDecision, type SeatPath } from "@/lib/kernel/tier-role-matrix"
-import { seatPackageSellable } from "@/lib/billing/plan-catalog"
+import { seatPackageSellable, monthlyPriceOnRecord } from "@/lib/billing/plan-catalog"
 import { stripeSwapPrice, stripeSetSeatPackages, stripeKeyMode } from "@/lib/billing/stripe-subscription-ops"
 import { syncBrokeragePlanTier } from "@/lib/billing/sync-plan-tier"
 
@@ -1127,6 +1127,10 @@ export interface BillingAdminView {
   status: string | null
   renewsOn: string | null
   cancelAt: string | null
+  /** WAVE 159 round QZ (lane FQ7): the plan's monthly price ON RECORD (integer cents) by the ONE rule the platform console uses
+   *  (lib/billing/plan-catalog.ts monthlyPriceOnRecord: the subscription's catalogue row, else the plan's); null = none on record.
+   *  The tenant's billing pages and the platform said "Custom pricing" and "No price on record" about the same tenant. */
+  monthlyPriceCents?: number | null
   seatPackages: number
   extraSeats: number
   packageSize: number | null
@@ -1155,19 +1159,23 @@ export async function getBillingAdminAction(): Promise<BillingAdminView> {
   const tier = (b as { plan_tier?: string | null }).plan_tier ?? null
   const meta = (b as { billing_metadata?: unknown }).billing_metadata
   const facts = isCanonicalTier(tier) ? catalog.packages[tier] : null
-  const [subQ, invQ, recQ] = await Promise.all([
-    terms.subscriptionId ? svc.from("subscriptions").select("status, current_period_end, cancel_at").eq("id", terms.subscriptionId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  const [subQ, invQ, recQ, priceQ] = await Promise.all([
+    terms.subscriptionId ? svc.from("subscriptions").select("status, current_period_end, cancel_at, tier_id").eq("id", terms.subscriptionId).maybeSingle() : Promise.resolve({ data: null, error: null }),
     svc.from("billing_invoices").select("id, invoice_date, amount_cents, status, pdf_url").eq("brokerage_id", auth.brokerageId).order("invoice_date", { ascending: false }).limit(6),
     svc.from("agent_action_ledger").select("id, created_at, status, outcome, detail").eq("brokerage_id", auth.brokerageId).eq("action", "billing.subscription.seat_packages_set").order("created_at", { ascending: false }).limit(5),
+    // The plan catalogue, for the price on record only (a refused read is said in words like every read here — never "no price").
+    svc.from("subscription_tiers").select("id, tier_name, monthly_price_cents").limit(200),
   ])
-  for (const [what, r] of [["subscription", subQ], ["invoices", invQ], ["purchase receipts", recQ]] as const) {
+  for (const [what, r] of [["subscription", subQ], ["invoices", invQ], ["purchase receipts", recQ], ["plan's price", priceQ]] as const) {
     const e = (r as { error: { message?: string } | null }).error
     if (e) return { ...none, error: `Your ${what} could not be read (${e.message ?? "refused"}).` }
   }
-  const sub = subQ.data as { status?: string | null; current_period_end?: string | null; cancel_at?: string | null } | null
+  const sub = subQ.data as { status?: string | null; current_period_end?: string | null; cancel_at?: string | null; tier_id?: string | null } | null
+  const monthlyPriceCents = monthlyPriceOnRecord((priceQ.data ?? []) as Array<{ id?: string | null; tier_name?: string | null; monthly_price_cents?: number | null }>, { tierId: sub?.tier_id ?? null, planTier: tier })
   return {
     ok: true, mode: stripeKeyMode(), payerName: (b as { name?: string | null }).name ?? null,
     tierLabel: isCanonicalTier(tier) ? TIER_LABELS[tier] : null, tier: isCanonicalTier(tier) ? tier : null, status: sub?.status ?? null, renewsOn: sub?.current_period_end ?? null, cancelAt: sub?.cancel_at ?? null,
+    monthlyPriceCents,
     seatPackages: terms.terms.seatPackages ?? 0, extraSeats: terms.terms.extraSeats ?? 0,
     packageSize: facts?.size ?? null, packagePriceCents: facts?.priceCents ?? null, packagesOnSale: seatPackageSellable(facts ?? null),
     seatLimit: isCanonicalTier(tier) ? effectiveSeatLimit(tier, parseSeatOverride(meta), catalog.limits, terms.terms).limit : null,

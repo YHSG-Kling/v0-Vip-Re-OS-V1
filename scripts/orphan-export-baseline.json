@@ -2456,7 +2456,6 @@
     "app/dashboard/intelligence/movement-signals/movement-signals-client.tsx": 1,
     "app/dashboard/intelligence-report/trust-receipts-card.tsx": 1,
     "app/dashboard/isa/ai-isa-console-client.tsx": 1,
-    "app/dashboard/isa/campaigns/components/AuthorityBanner.tsx": 1,
     "app/dashboard/isa/campaigns/components/CampaignCard.tsx": 1,
     "app/dashboard/isa/campaigns/components/CampaignStatsBar.tsx": 1,
     "app/dashboard/isa/campaigns/components/CreateCampaignDrawer.tsx": 1,
@@ -13282,9 +13281,6 @@
     ],
     "app/dashboard/isa/ai-isa-console-client.tsx": [
       "AIISAConsoleClient"
-    ],
-    "app/dashboard/isa/campaigns/components/AuthorityBanner.tsx": [
-      "AuthorityBanner"
     ],
     "app/dashboard/isa/campaigns/components/CampaignCard.tsx": [
       "CampaignCard"

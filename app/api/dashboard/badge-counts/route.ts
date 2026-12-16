@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
+import { resolvePlatformRoleIdentity } from "@/lib/platform/platform-staff-roster"
 
 /**
  * GET /api/dashboard/badge-counts
@@ -93,8 +94,23 @@ export async function GET() {
       }
     })()
 
+    // PLATFORM STAFF (wave 159 round QZ, lane FQ7 — the review: a support staffer got an agent's menu and a "Your own work" chip
+    // on a page listing every tenant). Staff are recognised by users.platform_role, never user_type (CLAUDE.md §4), read here
+    // from the SESSION's own row through the one resolver the server gates use (resolvePlatformRoleIdentity — it refuses the
+    // ai_isa_system service seat). A refused users read resolves no role: the person keeps their seat's own menu (fail closed —
+    // no platform page is offered on a guess). The shell serves the platform menu for this scope (navigation-config.ts
+    // platformNavScope / scopeNavigation); every platform page keeps its own capability gate.
+    const platformRole = userLookupError || !userData
+      ? null
+      : resolvePlatformRoleIdentity(userType, (userData as { platform_role?: string | null }).platform_role ?? null)
+    const withPlatform = async (tenant: unknown): Promise<unknown> => {
+      if (!platformRole) return tenant
+      const { platformNavScope } = await import("@/app/config/navigation-config")
+      return platformNavScope(platformRole, !!brokerageId, (tenant ?? null) as Parameters<typeof platformNavScope>[2])
+    }
+
     if (!brokerageId) {
-      // New user with no brokerage — all counts are zero
+      // New user with no brokerage — all counts are zero (platform staff included: their menu still comes from nav_scope)
       return NextResponse.json({
         unread_notifications: 0,
         pending_approvals: 0,
@@ -104,7 +120,7 @@ export async function GET() {
         vendor_pending_jobs: 0,
         lender_pipeline_count: 0,
         title_open_orders: 0,
-        nav_scope: null,
+        nav_scope: await withPlatform(null),
         tenant_name: null,
         tenant_logo_url: null,
         portal_persona: null,
@@ -309,7 +325,7 @@ export async function GET() {
       lender_pipeline_count: lenderPipelineResult.count ?? 0,
       title_open_orders: titleOrdersResult.count ?? 0,
       isa_queue_count: isaQueueResult.count ?? 0,
-      nav_scope: (await navScopePromise).nav,
+      nav_scope: await withPlatform((await navScopePromise).nav),
       tenant_name: await tenantNamePromise,
       tenant_logo_url: (await tenantPromise).logoUrl,
       portal_persona: await portalPersonaPromise,

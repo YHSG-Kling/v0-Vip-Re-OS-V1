@@ -64,6 +64,9 @@ interface MeterRow {
   max: string
   percent: number
   measured: boolean
+  /** No cap on this plan: there is no share of a limit to draw, so no bar is drawn (wave 159 round QZ, lane FQ7 — an
+   *  unlimited plan drew an EMPTY bar that read as "0% used"). The words say "no cap" instead. */
+  unlimited?: boolean
   /** The whole right-hand phrase, when "current / max" would not read as a sentence (no plan, or a plan that could not be read). */
   text?: string
 }
@@ -89,11 +92,14 @@ export function UsageSection({ overview, error, maxAgents, hasTier, seatsInUse, 
       max: formatTenantSeatLimit(hasTier, maxAgents),
       percent: hasTier && !planUnreadable ? seatPercent : 0,
       measured: seatsMeasured && hasTier && !planUnreadable,
+      unlimited: hasTier && !planUnreadable && seatCap === null,
       text: planUnreadable
         ? `${seatsMeasured ? `${seatsUsed} in use · ` : ""}the plan could not be read`
         : !hasTier
           ? `${seatsMeasured ? `${seatsUsed} in use · ` : ""}no plan chosen yet`
-          : undefined,
+          : seatCap === null && seatsMeasured
+            ? `${seatsUsed.toLocaleString("en-US")} ${seatsUsed === 1 ? "seat" : "seats"} in use · no cap`
+            : undefined,
     },
   ]
   for (const metric of PLAN_CARD_METRICS) {
@@ -108,6 +114,8 @@ export function UsageSection({ overview, error, maxAgents, hasTier, seatsInUse, 
       max: m.unlimited ? "Unlimited" : m.limit.toLocaleString(),
       percent: measured && !m.unlimited ? m.percent : 0,
       measured,
+      unlimited: m.unlimited,
+      text: m.unlimited && measured ? `${m.used.toLocaleString()} used · no cap` : undefined,
     })
   }
 
@@ -142,7 +150,7 @@ export function UsageSection({ overview, error, maxAgents, hasTier, seatsInUse, 
                     {item.text ?? (item.measured ? `${item.current} / ${item.max}` : `Not measured yet · ${item.max} included`)}
                   </span>
                 </div>
-                {item.measured && (
+                {item.measured && !item.unlimited && (
                   <div className="relative">
                     <Progress
                       value={item.percent}
@@ -154,7 +162,7 @@ export function UsageSection({ overview, error, maxAgents, hasTier, seatsInUse, 
                     />
                   </div>
                 )}
-                {item.measured && item.percent >= 80 && (
+                {item.measured && !item.unlimited && item.percent >= 80 && (
                   <p className={`text-xs ${item.percent >= 95 ? "text-red-600" : "text-amber-700"}`}>
                     {item.percent >= 95
                       ? "Included allowance reached for this period."

@@ -30,6 +30,7 @@ import { CurrentPlanCard } from "./current-plan-card"
 import type { PlanFacts } from "./current-plan-card"
 import { UsageSection } from "./usage-section"
 import { InvoiceHistoryTable } from "./invoice-history-table"
+import { noInvoicesYetWords } from "@/lib/billing/plan-catalog"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 
@@ -97,7 +98,7 @@ export default async function BillingSettingsPage() {
   // reads (getBillingAdminAction: brokerages.plan_tier through TIER_LABELS, the subscription by the seat terms, the seat count
   // through resolveSeatUsage). The catalogue row is still looked up — for the PRICE only — by that plan's key.
   const plan: PlanFacts | null = billing.ok
-    ? { label: billing.tierLabel, tierKey: billing.tier ?? null, status: billing.status, renewsOn: billing.renewsOn, cancelAt: billing.cancelAt, seatsInUse: billing.seatsInUse, seatLimit: billing.seatLimit }
+    ? { label: billing.tierLabel, tierKey: billing.tier ?? null, status: billing.status, renewsOn: billing.renewsOn, cancelAt: billing.cancelAt, seatsInUse: billing.seatsInUse, seatLimit: billing.seatLimit, monthlyPriceCents: billing.monthlyPriceCents ?? null }
     : null
   const currentTier = (billing.tier ? (tiers ?? []).find((t: { tier_name?: string | null }) => t.tier_name === billing.tier) : null) ?? subscription?.subscription_tiers
   // `max_agents || 1` was the bug: the live multi_location tier stores NULL for
@@ -157,7 +158,10 @@ export default async function BillingSettingsPage() {
       />
 
       {/* Invoice History */}
-      <InvoiceHistoryTable invoices={invoices} />
+      <InvoiceHistoryTable
+        invoices={invoices}
+        emptyWords={noInvoicesYetWords({ renewsOn: plan?.renewsOn ?? null, status: plan?.status ?? null, planChosen: hasTier })}
+      />
     </div>
   )
 }

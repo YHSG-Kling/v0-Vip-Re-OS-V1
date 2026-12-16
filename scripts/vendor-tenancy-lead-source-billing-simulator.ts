@@ -470,8 +470,15 @@ function sourceBilling() {
 
   const usage = src(USAGE_SECTION)
   const card = src(PLAN_CARD)
+  // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane FQ7): the plan card now prints its seats through revenueSeatWords
+  // (lib/kernel/tier-role-matrix.ts), the one seat sentence, whose first act is formatTenantSeatLimit and which returns
+  // those words untouched when no plan was read — so it still cannot print Unlimited for an absent plan.
+  const matrixSrc = src("lib/kernel/tier-role-matrix.ts")
+  const rsw = /export function revenueSeatWords[\s\S]*?\n\}/.exec(matrixSrc)?.[0] ?? ""
+  const rswFolds = /formatTenantSeatLimit\(hasTier, rawLimit\)/.test(rsw) && /if \(!hasTier\) return capWords/.test(rsw)
   check("BP4 both seat displays go through formatTenantSeatLimit, which cannot print Unlimited for an absent plan",
-    /formatTenantSeatLimit/.test(usage) && /formatTenantSeatLimit/.test(card))
+    /formatTenantSeatLimit/.test(usage) && (/formatTenantSeatLimit/.test(card) || (/revenueSeatWords\(/.test(card) && rswFolds)),
+    { cardUsesRevenueSeatWords: /revenueSeatWords\(/.test(card), revenueSeatWordsFolds: rswFolds })
   check("BP5 the usage meter no longer labels the seat cap from the bare fold",
     !/max:\s*formatSeatLimit\(maxAgents\)/.test(usage))
 

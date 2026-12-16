@@ -22,10 +22,10 @@ import {
   applyDiscountCodeAction,
 } from "@/app/actions/billing"
 import type { SaveOffer } from "@/lib/platform/save-offer"
-import { formatTenantSeatLimit, normalizeCatalogSeatLimit } from "@/lib/kernel/tier-role-matrix"
-import { pluralNoun } from "@/lib/utils"
+import Link from "next/link"
+import { revenueSeatWords } from "@/lib/kernel/tier-role-matrix"
 import { UpgradeModal, ONLINE_PAYMENT_READY } from "./upgrade-modal"
-import { isCustomPricedTier } from "@/lib/billing/plan-catalog"
+import { isCustomPricedTier, planPriceWords, formatPlanCents, subscriptionStatusWords, NO_PRICE_ON_RECORD } from "@/lib/billing/plan-catalog"
 
 /** The plan as the ONE billing reader reports it (app/actions/billing.ts getBillingAdminAction — what Business administration
  *  shows). WAVE 159 round QZ (lane FJ): this card named the plan from the subscription row's tier embed and printed "No Plan"
@@ -38,6 +38,8 @@ export interface PlanFacts {
   cancelAt: string | null
   seatsInUse: number | null
   seatLimit: number | null
+  /** The monthly price ON RECORD (monthlyPriceOnRecord — the rule the platform console asks too); null = none set. */
+  monthlyPriceCents?: number | null
 }
 
 interface CurrentPlanCardProps {
@@ -103,32 +105,22 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
   // A custom-priced tier (multi-location) bills the QUOTED amount on the
   // tenant's own Stripe price, never the catalogue placeholder (wave 87C).
   const customPriced = isCustomPricedTier(plan?.tierKey ?? tier?.tier_name)
-  // No price is printed that nobody set: a plan whose catalogue row was not read shows no price line (it used to say "N/A").
-  const monthlyPrice: string | null = customPriced
-    ? "Custom pricing"
-    : tier?.monthly_price_cents
-      ? `$${(tier.monthly_price_cents / 100).toFixed(2)}`
-      : null
-  const annualPrice: string | null = customPriced
-    ? "Custom pricing"
-    : tier?.annual_price_cents
-      ? `$${(tier.annual_price_cents / 100).toFixed(2)}`
-      : null
-  const shownPrice = isAnnual ? annualPrice : monthlyPrice
+  // WAVE 159 round QZ (lane FQ7) — THE PRICE IN THE ONE SET OF WORDS (lib/billing/plan-catalog.ts planPriceWords). This card
+  // said "Custom pricing" for a tenant the platform console said had "No price on record": two spellings of one fact. The
+  // amount is the billing reader's monthlyPriceOnRecord (the same rule the console asks), else the catalogue row's; no amount
+  // is SAID ("No price on record — contact support"), never printed as $0 and never dressed as a negotiated price.
+  const monthlyCents: number | null = plan?.monthlyPriceCents ?? (tier?.monthly_price_cents != null ? Number(tier.monthly_price_cents) : null)
+  const monthlyWords = planPriceWords(monthlyCents, { customPriced })
+  const priceMissing = monthlyWords === NO_PRICE_ON_RECORD
+  const annualCents: number | null = !customPriced && !priceMissing && tier?.annual_price_cents ? Number(tier.annual_price_cents) : null
+  const shownPrice = isAnnual && annualCents ? `${formatPlanCents(annualCents)}/year` : monthlyWords
   // Revenue seats as the seat ledger counts them (resolveSeatUsage — the count Business administration shows), against the
-  // plan's effective cap. NULL cap = unlimited, folded once (normalizeCatalogSeatLimit); no plan never borrows "Unlimited".
-  const capWords = formatTenantSeatLimit(hasTier, plan?.seatLimit)
-  const inUse = plan?.seatsInUse ?? null
-  const seatWords = !hasTier
-    ? capWords
-    : inUse === null
-      ? `${capWords} revenue ${pluralNoun(normalizeCatalogSeatLimit(plan?.seatLimit) ?? 2, "seat")} · in use not counted yet`
-      : normalizeCatalogSeatLimit(plan?.seatLimit) === null
-        ? `${inUse.toLocaleString("en-US")} revenue ${pluralNoun(inUse, "seat")} in use · no seat cap on this plan`
-        : `${inUse.toLocaleString("en-US")} of ${capWords} revenue ${pluralNoun(normalizeCatalogSeatLimit(plan?.seatLimit) ?? 2, "seat")} in use`
+  // plan's effective cap, in the ONE sentence (revenueSeatWords) the admin billing page prints too. NULL cap = unlimited;
+  // no plan never borrows "Unlimited".
+  const seatWords = revenueSeatWords(hasTier, plan?.seatLimit, plan?.seatsInUse ?? null)
 
-  const annualSavings = !customPriced && tier?.monthly_price_cents && tier?.annual_price_cents
-    ? Math.round(100 - (tier.annual_price_cents / (tier.monthly_price_cents * 12)) * 100)
+  const annualSavings = annualCents && monthlyCents
+    ? Math.round(100 - (annualCents / (monthlyCents * 12)) * 100)
     : 0
 
   // Open the cancel flow — check for a retention offer BEFORE showing confirm.
@@ -178,32 +170,37 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
     }
   }
 
+  // The badge reads the ONE status vocabulary (subscriptionStatusWords) — "On trial", "Payment past due" — the words the
+  // platform's directory and console print for the same subscription (wave 159 round QZ, lane FQ7).
+  const STATUS_TONE: Record<string, string> = {
+    active: "bg-green-100 text-green-800",
+    trialing: "bg-blue-100 text-blue-800",
+    past_due: "bg-red-100 text-red-800",
+    paused: "bg-amber-100 text-amber-900",
+    cancelled: "bg-gray-100 text-gray-800",
+    canceled: "bg-gray-100 text-gray-800",
+  }
   const getStatusBadge = (status: string | null) => {
-    switch (status) {
-      case "active":
-        return <Badge className="bg-green-100 text-green-800">Active</Badge>
-      case "trialing":
-        return <Badge className="bg-blue-100 text-blue-800">Trial</Badge>
-      case "past_due":
-        return <Badge className="bg-red-100 text-red-800">Past due</Badge>
-      case "paused":
-        return <Badge className="bg-amber-100 text-amber-900">Paused</Badge>
-      case "cancelled":
-      case "canceled":
-        return <Badge className="bg-gray-100 text-gray-800">Cancelled</Badge>
-      default:
-        return <Badge variant="outline">No subscription on record</Badge>
-    }
+    const tone = status ? STATUS_TONE[status] : undefined
+    return tone
+      ? <Badge className={tone}>{subscriptionStatusWords(status)}</Badge>
+      : <Badge variant="outline">{subscriptionStatusWords(null)} on record</Badge>
   }
 
   // The one way to choose or change a plan. Disabled, with the reason beside it, where online checkout cannot run.
-  const choosePlanButton = (label: string) => (
-    <Button onClick={() => setUpgradeModalOpen(true)} disabled={!ONLINE_PAYMENT_READY} className="min-h-touch">
+  // WAVE 159 round QZ (lane FQ7): where online checkout cannot run, a DISABLED button was the screen's main action — a door
+  // that does nothing. The action is now the one that works: "Contact us to change your plan", to the support desk.
+  const choosePlanButton = (label: string) => ONLINE_PAYMENT_READY ? (
+    <Button onClick={() => setUpgradeModalOpen(true)} className="min-h-touch">
       {label}
+    </Button>
+  ) : (
+    <Button asChild className="min-h-touch">
+      <Link href="/support">Contact us to {label === "Choose a plan" ? "choose" : "change"} your plan</Link>
     </Button>
   )
   const paymentNote = !ONLINE_PAYMENT_READY && (
-    <p className="text-xs text-muted-foreground" role="note">Online payment is not set up in this environment, so the plan can&apos;t be changed here yet.</p>
+    <p className="text-xs text-muted-foreground" role="note">Online payment isn&apos;t switched on for your account yet, so a plan change goes through our support team.</p>
   )
 
   return (
@@ -255,24 +252,22 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
                   <p className="text-2xl font-bold">{plan?.label ?? "Plan not set"}</p>
                   <p className="text-sm text-muted-foreground">{seatWords}</p>
                 </div>
-                {shownPrice && (
-                  <div className="text-right">
-                    <p className="text-xl font-semibold">
-                      {shownPrice}
-                      {!customPriced && (
-                        <span className="text-sm font-normal text-muted-foreground">
-                          /{isAnnual ? "year" : "month"}
-                        </span>
-                      )}
+                <div className="text-right">
+                  {priceMissing ? (
+                    <p className="text-sm font-medium">
+                      {NO_PRICE_ON_RECORD} —{" "}
+                      <Link href="/support" className="underline underline-offset-2">contact support</Link>
                     </p>
-                    {annualSavings > 0 && isAnnual && (
-                      <p className="text-xs text-green-700">Save {annualSavings}% annually</p>
-                    )}
-                  </div>
-                )}
+                  ) : (
+                    <p className="text-xl font-semibold">{shownPrice}</p>
+                  )}
+                  {annualSavings > 0 && isAnnual && (
+                    <p className="text-xs text-green-700">Save {annualSavings}% annually</p>
+                  )}
+                </div>
               </div>
 
-              {shownPrice && !customPriced && (
+              {annualCents != null && annualCents > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Label htmlFor="billing-cycle">Billing cycle</Label>
                   <div className="flex items-center gap-2">
@@ -329,13 +324,15 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
                   subscription that exists and is not already ending. */}
               <div className="flex flex-wrap gap-3 pt-2">
                 {choosePlanButton("Change plan")}
-                {canCancel && (
-                  <Button variant="outline" onClick={startCancelFlow} className="min-h-touch">
-                    Cancel subscription
-                  </Button>
-                )}
               </div>
               {paymentNote}
+              {/* Cancel is the quiet way out, not a second main action beside Change plan (wave 159 round QZ, lane FQ7): a text
+                  link under the card, still ≥44px to touch, still only over a subscription that exists and is not ending. */}
+              {canCancel && (
+                <Button variant="link" onClick={startCancelFlow} className="min-h-touch h-auto px-0 text-muted-foreground">
+                  Cancel subscription
+                </Button>
+              )}
             </>
           )}
         </CardContent>

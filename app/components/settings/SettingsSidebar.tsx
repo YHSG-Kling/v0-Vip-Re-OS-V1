@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth/useAuth';
@@ -21,6 +22,10 @@ const menuItems: Array<{ label: string; href: string; personal: boolean }> = [
   { label: 'Notifications', href: '/settings/notifications', personal: true },
   { label: 'Commission', href: '/settings/commission', personal: false },
   { label: 'Providers', href: '/settings/providers', personal: false },
+  // WAVE 159 round QZ (lane FQ7): Billing had no entry here, so an owner on /settings/billing saw a menu with nothing lit —
+  // the page was reachable only by URL or the dashboard tile. The page gates SERVER-side (finance admins; others get the
+  // in-place notice naming who keeps the plan), exactly like Developers.
+  { label: 'Billing', href: '/settings/billing', personal: false },
   { label: 'Developers', href: '/settings/developers', personal: false },
   { label: 'Business administration', href: '/settings/users', personal: false },
 ];
@@ -47,19 +52,33 @@ export function SettingsSidebar() {
   // membership, so it must not pre-empt the server: always show the link and
   // let the page render the honest denial (mirrors app/settings/layout.tsx).
   const items = menuItems.filter((i) => i.personal || isBrokerageRole || i.href === '/settings/developers');
+  // A section is lit on its own page AND on the pages under it (/settings/billing/…); the Settings home only on itself.
+  const isActive = (href: string) => href === '/settings' ? pathname === href : pathname === href || !!pathname?.startsWith(`${href}/`);
+  // Phones: the strip scrolls sideways, so bring the lit section into view — on a 360 screen it sat past the edge, and the
+  // strip's last visible chip was cut mid-word ("Connection|s") with nothing saying more lay beyond it.
+  const stripRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const lit = stripRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    lit?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [pathname]);
 
   return (
     <>
       {/* Phones (wave 142, lane 142H): the same sections as a horizontally scrolling strip above the
           content — the fixed 256px rail is desktop-only (app/settings/layout.tsx stacks below md). */}
       <nav aria-label="Settings sections" className="md:hidden border-b border-gray-200 bg-white">
-        <ul className="flex gap-1 px-3 py-2 whitespace-nowrap overflow-x-auto">
+        {/* The fade at the right edge says the strip scrolls: a chip cut at the edge now reads as "more this way". */}
+        <ul
+          ref={stripRef}
+          className="flex gap-1 px-3 py-1 whitespace-nowrap overflow-x-auto snap-x scroll-px-3 [mask-image:linear-gradient(to_right,black_88%,transparent)] pr-10"
+        >
           {items.map((item) => (
-            <li key={item.href}>
+            <li key={item.href} className="snap-start">
               <Link
                 href={item.href}
-                className={`inline-block px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                  pathname === item.href ? 'bg-blue-50 text-blue-700' : 'text-gray-700 hover:bg-gray-50'
+                aria-current={isActive(item.href) ? 'page' : undefined}
+                className={`inline-flex min-h-touch items-center px-3 rounded-full text-xs font-medium transition-colors ${
+                  isActive(item.href) ? 'bg-blue-50 text-blue-700' : 'text-gray-700 hover:bg-gray-50'
                 }`}
               >
                 {item.label}
@@ -78,8 +97,9 @@ export function SettingsSidebar() {
             <li key={item.href}>
               <Link
                 href={item.href}
+                aria-current={isActive(item.href) ? 'page' : undefined}
                 className={`block px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  pathname === item.href
+                  isActive(item.href)
                     ? 'bg-blue-50 text-blue-700'
                     : 'text-gray-700 hover:bg-gray-50'
                 }`}
