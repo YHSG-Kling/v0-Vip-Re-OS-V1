@@ -530,11 +530,12 @@ async function sectionP2(): Promise<void> {
   if (sphere.__err) check("P2C-0 module loads", false, sphere.__err)
   else {
     reset(); as(U.AGA1)
-    T("contacts").push({ id: id("e", 9), contact_id: id("e", 9), brokerage_id: BA, agent_id: AG.A2, contact_type: "sphere", first_name: "Sam", last_name: "Sphere", updated_at: "2026-12-01T00:00:00.000Z" })
+    // m1361 (wave 159, lane CT): a sphere contact is stored as the live CHECK now allows — type NULL plus the 'sphere' TAG.
+    T("contacts").push({ id: id("e", 9), contact_id: id("e", 9), brokerage_id: BA, agent_id: AG.A2, contact_type: null, tags: ["sphere"], first_name: "Sam", last_name: "Sphere", updated_at: "2026-12-01T00:00:00.000Z" })
     let r: any = await quiet(() => sphere.aiSegmentSphere({ agentId: AG.A2 }))
     negative("P2C", "agent A1 spending model calls on agent A2's sphere is refused before the model", r?.success === false && hits("generateObject", "model") === 0, { r, model: hits("generateObject", "model") })
     reset(); as(U.AGA1)
-    T("contacts").push({ id: id("e", 9), contact_id: id("e", 9), brokerage_id: BA, agent_id: AG.A1, contact_type: "sphere", first_name: "Sam", last_name: "Sphere", updated_at: "2026-12-01T00:00:00.000Z" })
+    T("contacts").push({ id: id("e", 9), contact_id: id("e", 9), brokerage_id: BA, agent_id: AG.A1, contact_type: null, tags: ["sphere"], first_name: "Sam", last_name: "Sphere", updated_at: "2026-12-01T00:00:00.000Z" })
     r = await quiet(() => sphere.aiSegmentSphere({ agentId: AG.A1 }))
     check("P2C POSITIVE: agent A1 segments their own sphere (the model is reached once)", hits("generateObject", "model") === 1, { r, model: hits("generateObject", "model") })
   }

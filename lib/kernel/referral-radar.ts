@@ -19,14 +19,15 @@
 //                    approves+sends. NEVER auto-sends. Copy is GENERATED per the contact's
 //                    persona via generatePersonaCopy (deterministic fallback below).
 //
-// RULES: past clients only (contact_type client/lifetime_customer/sphere — the canonical
-// roster at lib/contact-types.ts:LIFETIME_CONTACT_TYPES — or nurture_status closed).
+// RULES: past clients only (THE LIFETIME ROSTER at lib/contact-types.ts:LIFETIME_ROSTER —
+// contact_type lifetime_customer, or tagged 'sphere' since m1361 moved the sphere off
+// contact_type — or nurture_status closed).
 // WITHDRAWN excluded. One radar touch per (contact, event-type)
 // per 90 days (idempotent). Does NOT duplicate the closing-anniversary play.
 // NOT server-only (simulator-driven; scraper + copyGenerator are injectable seams).
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { LIFETIME_CONTACT_TYPES, isLifetimeRelationshipType } from "@/lib/contact-types"
+import { LIFETIME_ROSTER, contactRosterOrTerms, isOnContactRoster } from "@/lib/contact-types"
 import type { CopyGenerator } from "@/lib/kernel/ai-copy"
 import { lifeEventTypeOf } from "@/lib/enrichment/life-event-vocabulary"
 
@@ -56,8 +57,8 @@ const REFERRAL_PRIMED_SCORE = 70
 // lib/campaigns/contact-sources.ts and lib/kernel/returning-customer.ts, all three of
 // which named `past_client` and `lifetime`. m539 retired both, so the `.or(
 // "contact_type.eq.past_client,…")` built below would have carried two clauses the
-// column can never satisfy. Survivor: lib/contact-types.ts:LIFETIME_CONTACT_TYPES,
-// imported above.
+// column can never satisfy. Survivor: lib/contact-types.ts:LIFETIME_CONTACT_TYPES —
+// read since m1361 through LIFETIME_ROSTER (the type list + the 'sphere' tag), imported above.
 
 /**
  * contacts.nurture_status values that mark a PAST client. A DIFFERENT column and a
@@ -80,6 +81,8 @@ export interface RadarContact {
   first_name?: string | null
   last_name?: string | null
   contact_type?: string | null
+  /** contacts.tags — since m1361 the sphere is a TAG here ('sphere'), not a contact_type. */
+  tags?: string[] | null
   nurture_status?: string | null
   buyer_stage?: string | null
   agent_id?: string | null
@@ -103,9 +106,11 @@ export interface DetectedLifeEvent {
 }
 
 /** Pure: is this contact a PAST (lifetime) client the Radar may touch? */
-export function isPastClient(c: Pick<RadarContact, "contact_type" | "nurture_status">): boolean {
+export function isPastClient(c: Pick<RadarContact, "contact_type" | "nurture_status" | "tags">): boolean {
   const n = (c.nurture_status ?? "").toLowerCase()
-  return isLifetimeRelationshipType(c.contact_type)
+  // THE LIFETIME ROSTER's row form (wave 159, lane CT — m1361): lifetime_customer by type (tolerant of the retired
+  // spellings), or tagged 'sphere' — the same population the DB read below selects.
+  return isOnContactRoster(LIFETIME_ROSTER, c)
     || (PAST_CLIENT_NURTURE as readonly string[]).includes(n)
 }
 
@@ -261,13 +266,17 @@ export async function runReferralRadar(
 
   // Pull past clients (by contact_type OR nurture_status). Cast a wide net, filter in code
   // so a single column rename never silently drops the whole feature.
+  // m1361 (wave 159, lane CT): the type arm is THE LIFETIME ROSTER's terms — lifetime_customer by type OR tagged 'sphere'
+  // (lib/contact-types.ts contactRosterOrTerms) — so a sphere contact, now contact_type NULL + the tag, is still pulled.
   const orClause = [
-    ...LIFETIME_CONTACT_TYPES.map((t) => `contact_type.eq.${t}`),
+    ...contactRosterOrTerms(LIFETIME_ROSTER),
     ...PAST_CLIENT_NURTURE.map((n) => `nurture_status.eq.${n}`),
   ].join(",")
-  const { data: rows } = await supabase.from("contacts")
-    .select("id, first_name, last_name, contact_type, nurture_status, buyer_stage, agent_id, last_life_event_detected, life_events, marital_status, home_owner_status, equity_estimate, referral_score, referral_potential")
+  const { data: rows, error: rowsErr } = await supabase.from("contacts")
+    .select("id, first_name, last_name, contact_type, tags, nurture_status, buyer_stage, agent_id, last_life_event_detected, life_events, marital_status, home_owner_status, equity_estimate, referral_score, referral_potential")
     .eq("brokerage_id", brokerageId).or(orClause).limit(500)
+  // CLAUDE.md §3 — a refused read is said, not read as "no past clients".
+  if (rowsErr) console.error(`[referral-radar] past-client read refused for brokerage ${brokerageId}:`, rowsErr.message)
 
   const contacts = (rows ?? []) as RadarContact[]
   // RELATIONSHIP GRAPH (wave 102, lane 102B): who has this past client ALREADY referred to us? The

@@ -7,7 +7,7 @@ import { z } from "zod"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { revalidatePath } from "next/cache"
-import { SPHERE_CONTACT_TYPES } from "@/lib/contact-types"
+import { SPHERE_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
@@ -185,7 +185,10 @@ export async function aiPlanBulkGifting(params: {
         transactions!transactions_contact_id_fkey(purchase_price, close_date)
       `)
       .eq("agent_id", ctx.agentId)
-      .in("contact_type", [...SPHERE_CONTACT_TYPES])
+      // THE SPHERE (wave 159, lane CT — m1361): lifetime_customer by TYPE, or tagged 'sphere' / 'referral_partner'. Since
+      // m1361 the live CHECK admits neither relationship as a contact_type, so the old `.in("contact_type", …)` alone would
+      // have silently dropped every sphere and referral-partner contact from the gifting round. lib/contact-types.ts SPHERE_ROSTER.
+      .or(contactRosterOrFilter(SPHERE_ROSTER))
 
     // Fail CLOSED. supabase-js RESOLVES a refused query, so without this a rejected
     // read is indistinguishable from "this agent has nobody to gift" — and the

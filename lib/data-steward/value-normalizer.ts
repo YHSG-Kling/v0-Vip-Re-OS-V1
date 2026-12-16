@@ -33,6 +33,15 @@ export interface EnumVocabulary {
   canonical: readonly string[]
   /** Lower-cased synonym → canonical. Keys are matched after trim/lowercase/strip-punct. */
   synonyms: Record<string, string>
+  /**
+   * RELAYS — spellings an import names that are NOT a value of this column, handed on (never stored) to the ONE writer
+   * that reads them elsewhere. contact_type only (wave 159, lane CT — m1361): a relationship spelling ('SOI', 'referral
+   * source', 'realtor') becomes 'sphere' / 'referral_partner' and a vendor spelling ('contractor') becomes 'vendor';
+   * captureContact's classifyContactType (lib/contact-types.ts) turns the first into a contacts.tags TAG with type NULL
+   * and REFUSES the second (a vendor is not a consumer contact, OC-16). normalizeEnumValue never returns a relay — it is
+   * not a value of the column — and sanitizeEnumValue never admits one; only normalizeRowEnums hands it back, in `relayed`.
+   */
+  relays?: Record<string, string>
 }
 
 export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
@@ -42,6 +51,7 @@ export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
       // m563 REMOVED 'client' entirely (owner: "client isn't a type").
       // This list is the WRITE side: a value outside the live CHECK is refused (23514)
       // and supabase-js resolves the refusal, so the whole imported row is lost silently.
+      // m1361 (APPLIED 2026-12-16) narrowed it to the owner's four — buyer, seller, both, lifetime_customer.
       ...CONTACT_TYPES,
     ],
     synonyms: {
@@ -69,8 +79,9 @@ export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
       'closed client': LIFETIME_CUSTOMER_TYPE, 'past client': LIFETIME_CUSTOMER_TYPE,
       'sold': LIFETIME_CUSTOMER_TYPE, 'lifetime': LIFETIME_CUSTOMER_TYPE,
       'lifetime customer': LIFETIME_CUSTOMER_TYPE,
-      'soi': 'sphere', 'sphere of influence': 'sphere', 'friend': 'sphere', 'family': 'sphere',
-      'personal': 'sphere',
+      // MOVED to `relays` below (wave 159, lane CT — m1361): the 'sphere' synonyms (soi, sphere of influence, friend,
+      // family, personal). m1361 took 'sphere' out of contacts_contact_type_check, so as SYNONYMS they named a value the
+      // database refuses; as relays they still reach captureContact, which files them as the 'sphere' TAG.
       'home buyer': 'buyer', 'homebuyer': 'buyer', 'purchaser': 'buyer', 'buying': 'buyer',
       'first time buyer': 'buyer',
       'home seller': 'seller', 'homeowner selling': 'seller', 'selling': 'seller',
@@ -91,16 +102,9 @@ export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
       // synonym cannot set — an import path that wants the persona carried must
       // map it separately.
       'real estate investor': 'buyer', 'flipper': 'buyer', 'landlord': 'seller',
-      'referral': 'referral_partner', 'referral source': 'referral_partner', 'partner': 'referral_partner',
-      // ADDED 2026-09-01: an external real-estate agent in a contact book is a
-      // referral partner (the roster's own concept for "agent as a contact").
-      // CAVEAT, recorded: an INTERNAL agent must never arrive through a CSV
-      // import — those are agents-table rows, not contacts. If one is
-      // mislabelled in an import it lands as a harmless referral_partner
-      // contact, which beats a silent unresolved.
-      'agent': 'referral_partner', 'realtor': 'referral_partner',
-      'broker': 'referral_partner', 'real estate agent': 'referral_partner',
-      'contractor': 'vendor', 'service provider': 'vendor',
+      // MOVED to `relays` below (wave 159, lane CT — m1361): the referral-partner synonyms (referral, referral source,
+      // partner, and the 2026-09-01 agent / realtor / broker / real estate agent) and the vendor synonyms (contractor,
+      // service provider). Neither target is a contact_type since m1361.
       // DELIBERATELY NO SYNONYMS for three spellings the old dead mapper
       // (services/aiMappingService.ts STANDARD_CONTACT_TYPES, deleted — survivor
       // lib/contact-types.ts CONTACT_TYPES) used to admit. Each refuses for the
@@ -117,6 +121,26 @@ export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
       //                  same residual the investor re-point above records.
       //   'tc'         — a staff role: users.user_type='tc' +
       //                  contacts.tc_user_id, never a contact_type.
+    },
+    // m1361 (wave 159, lane CT): the spellings that USED to be synonyms of 'sphere' / 'referral_partner' / 'vendor' — and
+    // those three spellings themselves, which used to be canonical — are RELAYS now: same spelling in, same spelling out
+    // to captureContact, which reads it through classifyContactType (the tag, or the vendor refusal). Behaviour of the
+    // import is unchanged; what changed is that none of them is claimed to be a value of contacts.contact_type any more.
+    // 'other' is deliberately NOT a relay: it names nothing (m1361 → NULL), so it stays unresolved and is kept in notes.
+    relays: {
+      'sphere': 'sphere', 'soi': 'sphere', 'sphere of influence': 'sphere', 'friend': 'sphere', 'family': 'sphere',
+      'personal': 'sphere',
+      'referral_partner': 'referral_partner', 'referral partner': 'referral_partner',
+      'referral': 'referral_partner', 'referral source': 'referral_partner', 'partner': 'referral_partner',
+      // ADDED 2026-09-01: an external real-estate agent in a contact book is a
+      // referral partner (the roster's own concept for "agent as a contact").
+      // CAVEAT, recorded: an INTERNAL agent must never arrive through a CSV
+      // import — those are agents-table rows, not contacts. If one is
+      // mislabelled in an import it lands as a harmless referral_partner
+      // TAG, which beats a silent unresolved.
+      'agent': 'referral_partner', 'realtor': 'referral_partner',
+      'broker': 'referral_partner', 'real estate agent': 'referral_partner',
+      'vendor': 'vendor', 'contractor': 'vendor', 'service provider': 'vendor',
     },
   },
   lead_temperature: {
@@ -214,6 +238,9 @@ export function scoreToLeadTemperature(score: number): 'hot' | 'warm' | 'cold' {
 export interface RowEnumResult {
   /** field → canonical value (only resolved fields present). */
   resolved: Record<string, string>
+  /** field → a RELAY spelling (EnumVocabulary.relays) — not a value of the column; the caller hands it to the writer that
+   *  reads it (contact_type → captureContact → classifyContactType: a TAG, or a vendor refusal). Never written to the column. */
+  relayed: Record<string, string>
   /** Audit lines for values that were TRANSFORMED (raw ≠ canonical). */
   transforms: string[]
   /** Pairs tier 1 could not resolve — candidates for the batched AI matcher. */
@@ -223,6 +250,7 @@ export interface RowEnumResult {
 /** Run tier-1 normalization over every enum field present in a mapped import row. */
 export function normalizeRowEnums(mapped: Record<string, unknown>): RowEnumResult {
   const resolved: Record<string, string> = {}
+  const relayed: Record<string, string> = {}
   const transforms: string[] = []
   const unresolved: Array<{ field: string; raw: string }> = []
 
@@ -230,14 +258,22 @@ export function normalizeRowEnums(mapped: Record<string, unknown>): RowEnumResul
     const raw = mapped[field]
     if (typeof raw !== 'string' || !raw.trim()) continue
     const r = normalizeEnumValue(field, raw)
+    const relays = ENUM_VOCABULARIES[field]?.relays
+    // Same two spellings normalizeEnumValue tries for a canonical value: as written, then with separators as '_'
+    // ("referral-partner" → 'referral_partner', which matched EXACTLY before m1361).
+    const relay = r.value || !relays ? undefined : relays[canon(raw)] ?? relays[canon(raw).replace(/[\s-]+/g, '_')]
     if (r.value) {
       resolved[field] = r.value
       if (canon(raw) !== r.value) {
         transforms.push(`${field}: imported "${raw.trim()}" → "${r.value}"`)
       }
+    } else if (relay) {
+      // Not a value of the column, and never guessed onto one by the AI matcher: handed on to the writer that reads it.
+      relayed[field] = relay
+      transforms.push(`${field}: imported "${raw.trim()}" is not a ${field} — kept as "${relay}"`)
     } else {
       unresolved.push({ field, raw: raw.trim() })
     }
   }
-  return { resolved, transforms, unresolved }
+  return { resolved, relayed, transforms, unresolved }
 }

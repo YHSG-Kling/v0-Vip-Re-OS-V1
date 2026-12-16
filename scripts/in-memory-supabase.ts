@@ -228,8 +228,9 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
           const out: string[] = []
           let depth = 0, cur = ""
           for (const ch of s) {
-            if (ch === "(") depth++
-            else if (ch === ")") depth = Math.max(0, depth - 1)
+            // `{…}` (an array literal, `tags.cs.{a,b}`) nests like `(…)` — wave 159 lane CT; a brace never parsed before.
+            if (ch === "(" || ch === "{") depth++
+            else if (ch === ")" || ch === "}") depth = Math.max(0, depth - 1)
             if (ch === "," && depth === 0) { out.push(cur); cur = "" } else cur += ch
           }
           out.push(cur)
@@ -251,7 +252,10 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
           // is honoured after `not.is`; anything else still THROWS.
           // Wave 157 (lane 157F): + `neq` — the payout sweeps' residual filter (lib/commission/distribution-correction.ts
           // RESIDUAL_PAYABLE_FILTER `distribution_type.neq.residual,status.eq.approved`).
-          const m = /^([\w]+)\.(not\.is|not\.in|neq|eq|is|gte|lte|in|ilike)\.(.*)$/.exec(s)
+          // Wave 159 (lane CT, m1361 — lib/contact-types.ts contactRosterOrTerms): + `cs.{a,b}` (array @>, every element)
+          // and `ov.{a,b}` (array &&, any element) — the relationship roster's `tags.cs.{sphere}` arm. Same semantics as the
+          // `.contains()` / `.overlaps()` methods below; a non-array column never matches. Everything else still THROWS.
+          const m = /^([\w]+)\.(not\.is|not\.in|neq|eq|is|gte|lte|in|ilike|cs|ov)\.(.*)$/.exec(s)
           if (!m) throw new Error(`memSupabase: unsupported or() term "${t}"`)
           filterCols.push(m[1])
           return { kind: "leaf", m }
@@ -261,6 +265,13 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
           : op === "neq" ? String(val(r, col)) !== v
           : op === "not.is" ? (v === "null" ? !(val(r, col) === null || val(r, col) === undefined) : (() => { throw new Error(`memSupabase: unsupported or() not.is.${v}`) })())
           : op === "ilike" ? typeof val(r, col) === "string" && new RegExp(`^${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".")}$`, "i").test(val(r, col))
+          : op === "cs" || op === "ov" ? (() => {
+            const lit = /^\{(.*)\}$/.exec(v.trim())
+            if (!lit) throw new Error(`memSupabase: unsupported or() ${op}.${v} (expected an array literal {…})`)
+            const want = lit[1] === "" ? [] : lit[1].split(",").map((e) => e.trim().replace(/^"(.*)"$/, "$1"))
+            const x = val(r, col)
+            return Array.isArray(x) && (op === "cs" ? want.every((e) => x.includes(e)) : want.some((e) => x.includes(e)))
+          })()
           : op === "in" ? new Set(parseList(v)).has(String(val(r, col)))
           : op === "not.in" ? val(r, col) !== null && val(r, col) !== undefined && !new Set(parseList(v)).has(String(val(r, col)))
           : op === "gte" ? val(r, col) !== null && val(r, col) !== undefined && String(val(r, col)) >= v

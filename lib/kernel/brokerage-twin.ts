@@ -62,7 +62,7 @@ import {
 } from "@/lib/kernel/capacity-guardian"
 import { TRANSACTION_STATUSES_OPEN, TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
-import { BUYER_SIDE_CONTACT_TYPES, SELLER_SIDE_CONTACT_TYPES, LIFETIME_CONTACT_TYPES } from "@/lib/contact-types"
+import { BUYER_SIDE_CONTACT_TYPES, SELLER_SIDE_CONTACT_TYPES, LIFETIME_CONTACT_TYPES, LIFETIME_RELATIONSHIP_TAGS, LIFETIME_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
 
 type Svc = { from: (table: string) => any }
 
@@ -456,7 +456,7 @@ export const TWIN_SLICE_SPECS: Readonly<Record<ManagerKey, TwinSliceSpec>> = {
   asset_manager: { answers: "creative / media capacity + outcomes", reader: "marketing_assets (lib/kernel/media-intelligence.ts recordMediaAsset, 106C) + ai_video_projects (lib/video/video-director.ts)", sections: [], teamNarrowable: true },
   ads_manager: { answers: "paid acquisition", reader: "ad_campaigns + ad_performance (lib/ads/ad-performance-ingest.ts)", sections: [], teamNarrowable: false },
   campaign_orchestrator: { answers: "nurture / journey performance", reader: "agent_action_ledger journey.experience.<kind> (planNextBestExperience, 106B) + marketing_campaign_touchpoints", sections: [], teamNarrowable: false },
-  sphere_of_influence: { answers: "relationship lifecycle — the LIFETIME contacts", reader: "contacts(contact_type ∈ LIFETIME_CONTACT_TYPES — lib/contact-types.ts) + sphere_engagement_scores (lib/lifetime-customer-npv/scorer.ts)", sections: [], teamNarrowable: true },
+  sphere_of_influence: { answers: "relationship lifecycle — the LIFETIME contacts", reader: "contacts(LIFETIME_ROSTER: contact_type ∈ LIFETIME_CONTACT_TYPES ∨ tags ∋ LIFETIME_RELATIONSHIP_TAGS — lib/contact-types.ts) + sphere_engagement_scores (lib/lifetime-customer-npv/scorer.ts)", sections: [], teamNarrowable: true },
   finance_manager: { answers: "economics", reader: "transactions.commission_amount + income_forecast_snapshots + ai_tool_usage + economic-graph contribution margin (104A)", sections: ["economic"], teamNarrowable: true },
   compliance_officer: { answers: "risk", reader: "compliance_flags (lib/compliance flag writers)", sections: ["atRisk"], teamNarrowable: true },
   data_steward: { answers: "data confidence", reader: "the build's own refusal log (loadBrokerageTwinFacts blindSpots) + the brokerage_twin_snapshots chain", sections: [], teamNarrowable: true },
@@ -1361,18 +1361,18 @@ const DEFAULT_SLICE_READERS: Partial<Record<ManagerKey, TwinSliceReader>> = {
     ] }
   },
   sphere_of_influence: async (svc, b, ctx) => {
-    // WAVE 108 owner ruling: SPHERE OF INFLUENCE handles the LIFETIME contacts — the post-close roster
-    // (contacts.contact_type ∈ LIFETIME_CONTACT_TYPES, lib/contact-types.ts) is this slice's population.
+    // WAVE 108 owner ruling: SPHERE OF INFLUENCE handles the LIFETIME contacts — THE LIFETIME ROSTER (lib/contact-types.ts LIFETIME_ROSTER:
+    // contact_type ∈ LIFETIME_CONTACT_TYPES OR contacts.tags ∋ 'sphere' since m1361, wave 159 lane CT — a type-only count would drop the sphere).
     const [rows, lifetimeContacts] = await Promise.all([
       sliceRead<{ score: number | null; referrals_given: number | null; calculated_at: string | null }>("sphere_engagement_scores", teamAgents(svc.from("sphere_engagement_scores").select("score, referrals_given, calculated_at, agent_id").eq("brokerage_id", b), ctx).limit(5000)),
-      sliceHead("contacts(lifetime)", teamAgents(svc.from("contacts").select("id", { count: "exact", head: true }).eq("brokerage_id", b).is("deleted_at", null).in("contact_type", [...LIFETIME_CONTACT_TYPES]), ctx)),
+      sliceHead("contacts(lifetime)", teamAgents(svc.from("contacts").select("id", { count: "exact", head: true }).eq("brokerage_id", b).is("deleted_at", null).or(contactRosterOrFilter(LIFETIME_ROSTER)), ctx)),
     ])
     const scored = rows.filter((r) => r.score !== null)
     const asOf = newest(rows.map((r) => r.calculated_at))
     const stale = rows.length && (!asOf || new Date(asOf).getTime() < ctx.at.getTime() - SLICE_STALE_DAYS * 86_400_000) ? `newest sphere score ${asOf ?? "undated"} is older than ${SLICE_STALE_DAYS}d` : null
     return { measures: { lifetimeContacts, scored: scored.length, avgScore: scored.length ? Math.round(scored.reduce((s, r) => s + Number(r.score), 0) / scored.length) : 0, referralsGiven: rows.reduce((s, r) => s + (Number(r.referrals_given) || 0), 0) },
       asOf: asOf ?? ctx.at.toISOString(), stale, evidence: [
-        { table: "contacts", filter: `brokerage_id=${b} ∧ deleted_at IS NULL ∧ contact_type∈{${LIFETIME_CONTACT_TYPES.join(",")}}`, count: lifetimeContacts, via: "lib/contact-types.ts LIFETIME_CONTACT_TYPES (the post-close roster)" },
+        { table: "contacts", filter: `brokerage_id=${b} ∧ deleted_at IS NULL ∧ (contact_type∈{${LIFETIME_CONTACT_TYPES.join(",")}} ∨ tags∋{${LIFETIME_RELATIONSHIP_TAGS.join(",")}})`, count: lifetimeContacts, via: "lib/contact-types.ts LIFETIME_ROSTER (the lifetime roster: the post-close type + the sphere tag, m1361)" },
         { table: "sphere_engagement_scores", filter: `brokerage_id=${b}`, count: rows.length, via: "lib/lifetime-customer-npv/scorer.ts" },
       ] }
   },

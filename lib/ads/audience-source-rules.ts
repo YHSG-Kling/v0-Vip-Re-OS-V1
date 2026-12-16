@@ -543,6 +543,10 @@ const NARROWERS: Record<SourceRuleType, Narrower> = {
   // ── LIFECYCLE / TYPE (3) ───────────────────────────────────────────────────
   lifetime_customers: (filters, now) => {
     const tenure = filters.min_tenure_months
+    // PAST CLIENTS ONLY, deliberately (wave 159, lane CT — m1361): this rule promises "past clients", people we closed with,
+    // and uploads them to an ad platform — so it reads the TYPE list alone (lifetime_customer), never the lifetime ROSTER's
+    // 'sphere' tag (lib/contact-types.ts LIFETIME_ROSTER). A sphere friend is not a past client, and widening an upload is the
+    // one direction an audience must never drift silently.
     const predicates: NarrowPredicate[] = [
       {
         column: "contact_type",

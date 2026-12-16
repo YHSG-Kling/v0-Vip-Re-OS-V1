@@ -65,6 +65,33 @@ function makeClient(tables: Record<string, Row[]>, opts: { refuse?: Set<string>;
       neq(c: string, v: any) { names.push(`neq:${c}`); filters.push((r) => r[c] !== v); return b },
       is(c: string, v: any) { names.push(`is:${c}`); filters.push((r) => (v === null ? r[c] == null : r[c] === v)); return b },
       in(c: string, vs: any[]) { names.push(`in:${c}`); filters.push((r) => vs.includes(r[c])); return b },
+      // Wave 159 (lane CT, m1361): PostgREST `.or("a.in.(x,y),tags.cs.{z}")` — the relationship roster's read
+      // (lib/contact-types.ts contactRosterOrFilter). `eq` / `in.(…)` / `cs.{…}` / `is.null` are honoured; anything else
+      // THROWS, so a proof can never silently match a filter this fake does not understand. Logged as `or:<col>` per term.
+      or(expr: string) {
+        const terms: string[] = []
+        let depth = 0, cur = ""
+        for (const ch of expr) {
+          if (ch === "(" || ch === "{") depth++
+          else if (ch === ")" || ch === "}") depth = Math.max(0, depth - 1)
+          if (ch === "," && depth === 0) { terms.push(cur); cur = "" } else cur += ch
+        }
+        terms.push(cur)
+        const preds = terms.map((t) => {
+          const m = /^(\w+)\.(eq|in|cs|is)\.(.*)$/.exec(t.trim())
+          if (!m) throw new Error(`brokerage-twin-guard fake: unsupported or() term "${t}"`)
+          const [, col, op, v] = m
+          names.push(`or:${col}`)
+          const list = (s: string) => s.replace(/^[({]|[)}]$/g, "").split(",").map((x) => x.trim().replace(/^"|"$/g, "")).filter(Boolean)
+          if (op === "eq") return (r: Row) => String(r[col]) === v
+          if (op === "in") return (r: Row) => list(v).includes(r[col])
+          if (op === "cs") return (r: Row) => Array.isArray(r[col]) && list(v).every((x) => r[col].includes(x))
+          if (v === "null") return (r: Row) => r[col] == null
+          throw new Error(`brokerage-twin-guard fake: unsupported or() is.${v}`)
+        })
+        filters.push((r) => preds.some((p) => p(r)))
+        return b
+      },
       not(c: string, opn: string, v: string) {
         names.push(`not:${c}`)
         if (opn === "in") { const vs = v.replace(/^\(|\)$/g, "").split(",").map((s) => s.replace(/^"|"$/g, "")); filters.push((r) => !vs.includes(r[c])) }
@@ -359,8 +386,10 @@ const sliceRows = (brokerage: string, tag: string, n: number): Record<string, Ro
     { id: `${tag}-toX`, brokerage_id: brokerage, agent_id: `${tag}-ag1`, contact_id: null, created_at: iso(5) }],
   // Wave 108 contacts: buyer ×2 + both ×1 (buyer side 3), seller ×1, lifetime_customer ×2 + sphere ×1 (lifetime 3), a
   // deleted buyer (never counted). source_family: 4 arrived DIRECT from an inbound source, 3 via a converted lead.
+  // m1361 (wave 159, lane CT): the sphere contact is stored as the live database now holds one — contact_type NULL plus
+  // the 'sphere' TAG (the CHECK refuses contact_type 'sphere'); the lifetime roster must still count it.
   contacts: [
-    ...["buyer", "buyer", "both", "seller", "lifetime_customer", "lifetime_customer", "sphere"].map((t, i) => ({ id: `${tag}-ct${i}`, brokerage_id: brokerage, deleted_at: null, agent_id: `${tag}-ag${(i % 2) + 1}`, contact_type: t, source_family: i < 4 ? "contact_direct" : "lead", created_at: iso(20) })),
+    ...["buyer", "buyer", "both", "seller", "lifetime_customer", "lifetime_customer", "sphere"].map((t, i) => ({ id: `${tag}-ct${i}`, brokerage_id: brokerage, deleted_at: null, agent_id: `${tag}-ag${(i % 2) + 1}`, contact_type: t === "sphere" ? null : t, tags: t === "sphere" ? ["sphere"] : [], source_family: i < 4 ? "contact_direct" : "lead", created_at: iso(20) })),
     { id: `${tag}-ctD`, brokerage_id: brokerage, deleted_at: iso(2), agent_id: `${tag}-ag1`, contact_type: "buyer", source_family: "contact_direct", created_at: iso(20) },
   ],
   // The owner's pipeline: scraping lands RAW rows (4), two of them promoted to leads (source_family 'raw'),
@@ -458,10 +487,10 @@ console.log("\nN. wave 108 domain corrections — the Shopping Agent / Listing C
 {
   const reads = makeClient(sliceWorld()); await buildBrokerageTwin(A, NOW, { svc: reads as any, capacityFor: fakeCapacity, competencyFor: fakeCompetency, persist: false })
   const sel = reads.log.filter((l) => l.op === "select")
-  check("N1 the build never reads leads by lead_type (the buyer / seller demand reads are contacts by contact_type)", !sel.some((l) => l.table === "leads" && l.filters.includes("in:lead_type")) && sel.filter((l) => l.table === "contacts" && l.filters.includes("in:contact_type")).length >= 3, sel.filter((l) => l.table === "leads").map((l) => l.filters.join("|")).join(" ; "))
+  check("N1 the build never reads leads by lead_type (the buyer / seller demand reads are contacts by contact_type)", !sel.some((l) => l.table === "leads" && l.filters.includes("in:lead_type")) && sel.filter((l) => l.table === "contacts" && (l.filters.includes("in:contact_type") || l.filters.includes("or:contact_type"))).length >= 3, sel.filter((l) => l.table === "leads").map((l) => l.filters.join("|")).join(" ; "))
   check("N2 (positive control) the N1 finder recognises the retired shape (a leads read filtered by lead_type)", [{ table: "leads", op: "select", filters: ["eq:brokerage_id", "in:lead_type"] }].some((l) => l.table === "leads" && l.filters.includes("in:lead_type")))
   check("N3 only CONTACTS tour: every tours read requires contact_id (the contact-less tour is never counted — shopping tours30d = 3 of 4 rows)", sel.filter((l) => l.table === "tours").every((l) => l.filters.includes("not:contact_id")) && twinK.slices.shopping_agent.measures.tours30d === 3)
-  check("N4 the Shopping Agent's buyer demand = contacts buyer|both (3; the deleted buyer and the seller excluded); the Sphere slice = LIFETIME contacts (lifetime_customer + sphere = 3), each cited", twinK.slices.shopping_agent.measures.buyerContacts === 3 && twinK.slices.sphere_of_influence.measures.lifetimeContacts === 3 && twinK.slices.sphere_of_influence.evidence.some((e) => e.table === "contacts" && /lifetime_customer,sphere/.test(e.filter)))
+  check("N4 the Shopping Agent's buyer demand = contacts buyer|both (3; the deleted buyer and the seller excluded); the Sphere slice = LIFETIME contacts (lifetime_customer by type + the 'sphere' TAG = 3, m1361), each cited", twinK.slices.shopping_agent.measures.buyerContacts === 3 && twinK.slices.sphere_of_influence.measures.lifetimeContacts === 3 && twinK.slices.sphere_of_influence.evidence.some((e) => e.table === "contacts" && /contact_type∈\{lifetime_customer\}.*tags∋\{sphere\}/.test(e.filter)))
   // Listing Concierge: territory seller demand is seller CONTACTS. Control: seller LEADS with zips never count.
   const farmW = { farm_territories: [{ id: "f-a", brokerage_id: A, is_active: true, name: "Farm A", zip_codes: ["11111"], agent_id: "a-ag1" }] }
   const sellerLeadsOnly = (await buildBrokerageTwin(A, NOW, { svc: makeClient(sliceWorld({ ...farmW, leads: [{ id: "sl-1", brokerage_id: A, is_active: true, lifecycle_state: "isa_qualifying", agent_id: null, converted_at: null, lead_type: "seller", property_zip_code: "11111", created_at: iso(3) }] })) as any, capacityFor: fakeCapacity, competencyFor: fakeCompetency, persist: false })).twin
