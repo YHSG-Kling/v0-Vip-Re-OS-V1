@@ -443,7 +443,10 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // 4 → 5 (wave 159 round QZ, the integrator merging lane SQ-FL, 2026-12-16): the lane wrote 12 → 13 against the tree before the
 // applies above; on this tree it is 4 + 1: m1573-a-filled-offer-copy-is-reached-only-by-a-seat-that-may-read-its-offer.sql, an owner
 // SQL packet, NOT APPLIED, proven only inside a rolled-back transaction. Every file named: m795, m1353, m1500, m1510, m1573.
-const NOT_APPLIED_BASELINE = 5 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 5 → 4 (wave 159 round QZ, the integrator, 2026-12-16): m1573 was applied live after its independent review (P1-1, P2-3 fixed),
+// ledger 20261216180942, register row 65, and its line 1 now reads OWNER APPROVED AND APPLIED; the rolled-back two-tenant probe
+// against the live rule read 33/33 (round QZ evidence 13-m1573-applied.md). Every file named: m795, m1353, m1500, m1510.
+const NOT_APPLIED_BASELINE = 4 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

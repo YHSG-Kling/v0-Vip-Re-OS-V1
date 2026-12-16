@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ SQ-FL REVIEW: P1-1 user-id / offer-id collision and P2-3 Step 0 inside the transaction, both fixed before apply) — ledger 20261216180942 m1573_a_filled_offer_copy_is_reached_only_by_a_seat_that_may_read_its_offer; Step 0 and the body ran in one transaction; BEFORE/AFTER readback and the rolled-back two-tenant probe (33/33) are kept outside git (round QZ evidence 13-m1573-applied.md). — Wave 159
 --
 -- m1573 — A FILLED OFFER COPY IS REACHED ONLY BY A SEAT THAT MAY READ ITS OFFER: THE STAFF WHO OVERSEE THE OFFER, OR THE OFFER'S
 --          OWN AGENT (wave 159 round QZ, lane SQ-FL; the m1570 independent review's "P1 (residual, not a regression)").
