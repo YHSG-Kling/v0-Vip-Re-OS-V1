@@ -2996,3 +2996,180 @@ A separate read afterwards found the live policy, the ledger (1062, head `202612
 **Code waiting on this packet:** none. No code change goes with it, and the code is the same before and after. Until it runs, browser-session reads of the seven tables keep failing closed with 42P17.
 
 **Owner one-liner.** Once this runs, signed-in people can read their own profile, their contacts, listings, deals and showings again. Today every one of those reads is refused by a loop in the database's own rules. Nobody sees anything they could not see before.
+
+## Packet — m1570: a signed-in seat reaches brokerage-forms only under its own form paths (round QZ, lane SQ-ST, N28 storage)
+
+File: `supabase/migrations/m1570-a-signed-in-seat-reaches-brokerage-forms-only-under-its-own-form-paths.sql` (wave 159 round QZ, lane SQ-ST; the storage half of N28, round QZ evidence 10-sqst.md). It supersedes the staged `m855-brokerage-forms-storage-policies-owner.sql`, OWNER-SQL §F and §Q.2: its four CREATE POLICY statements are m855's, word for word. It depends on no other packet, and no packet depends on it.
+
+**Status: NOT APPLIED.** Proven only inside one rolled-back transaction (2026-12-16).
+
+**Who runs it:** the integrator, through the Supabase MCP as `postgres` under the owner's §10 authorization of 2026-12-15, or the owner in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. `postgres` may create and drop policies on `storage.objects` (round QZ evidence 09). One transaction. Step 0 (file lines 58–95) refuses the whole packet, changing nothing, in any of these cases:
+- the brokerage-forms policy fingerprint is not `30ef4750143d76bacece65c2ad23f7c1` (the four bucket-wide policies measured 2026-12-16);
+- the bucket is missing or public;
+- any of the ten rule functions it relies on is missing, is not SECURITY DEFINER, or has drifted from its measured md5(pg_get_functiondef).
+
+**Why** (file lines 17–31). brokerage-forms is a private bucket of broker paperwork and filled offer forms. Today any signed-in seat of any tenant may read, write, overwrite or delete every object in it. N28 measured both tenants writing into each other's folders (ST-W-brokerage-forms-*: 4 rows ALLOWED), and the bucket carries 4 bare bucket-wide policies (ST-WIDE-brokerage-forms). The only session door is FormWizard.tsx, under `agents/<own uid>/`; every other reader uses the service client behind its own gate.
+
+**The change** (SQL lines 97–149).
+- DROP the four `auth read|upload|update|delete brokerage-forms` policies.
+- CREATE four path-scoped policies TO `authenticated`. Reads ask `brokerage_forms_path_readable(name)`; insert, update (USING and WITH CHECK) and delete ask `brokerage_forms_path_writable(name)`.
+- A POSTCONDITION inside the transaction checks three things: the exact four names, 0 bucket-wide policies, and `storage_bucket_policy_readiness()` = `owner_scoped`.
+
+No table, column or CHECK changes, so there is no cache to regenerate.
+
+**BEFORE readback** (file lines 49–56):
+- query 1: 4 policies, fingerprint `30ef4750143d76bacece65c2ad23f7c1`;
+- query 2: readiness `open`;
+- query 3: the bucket is private.
+
+The whole `storage.objects` set is 39 policies, fingerprint `053b80074c5ead76b923c77888605197`.
+
+**AFTER readback** (file lines 151–166). Every probe runs inside BEGIN … ROLLBACK.
+- **Positive:**
+  - the 4 owner policies are present and readiness reads `owner_scoped`;
+  - an agent of tenant A and the admin of tenant B each insert (with RETURNING), read, list, update and delete under `agents/<own uid>/`: 8/8.
+- **Negative:**
+  - each writes into, reads, updates or deletes the other tenant's folder → 42501 (row-level security), or 0 rows while the object exists;
+  - a same-tenant agent reaches another agent's folder → refused;
+  - a contact seat writes → 42501;
+  - anon writes → 42501 and reads 0 rows: 11/11;
+  - the N28 rows ST-WIDE-brokerage-forms and ST-W-brokerage-forms-{tenant,seat}-{AB,BA}: 5/5 PASS.
+
+**Proof, 2026-12-16** (one rolled-back DO block, round QZ evidence 10-sqst.md; NOT applied).
+- The block executed this file's Step 0, body and rollback texts, and checked their md5 in the database: `d25331eb…`, `8354ddc3…`, `e8dbcbc3…`.
+- It ran the packet alone on the BEFORE state, then together with m1571 and m1572, using demo fixtures for both tenants.
+- BEFORE, 9 of the 11 negatives were ALLOWED (the defect, seen), and all 8 positives were ALLOWED.
+- AFTER, POS 8/8 and NEG 11/11.
+- The rollback restored the bucket fingerprint and the global fingerprint byte for byte.
+- A read afterwards found the live state unchanged: 39 policies, the same fingerprint, 0 objects, ledger 1065.
+
+**Rollback** (file lines 168–178, exact). It drops the four owner policies and recreates the four bucket-wide ones. Use it for a broken form flow only, because it brings back the exposure.
+
+**Code waiting on this packet:** none.
+
+**Owner one-liner.** Once this runs, a person can open and upload broker forms only in their own folder. Today anyone with an account, in any brokerage, can read or replace every form in that bucket.
+
+## Packet — m1571: a private document is reached only through the deal, contact or license it belongs to (round QZ, lane SQ-ST, N28 storage)
+
+File: `supabase/migrations/m1571-a-private-document-is-reached-only-through-the-deal-contact-or-license-it-belongs-to.sql` (wave 159 round QZ, lane SQ-ST; round QZ evidence 10-sqst.md). It supersedes the staged `m875-document-bucket-storage-policies-owner.sql` and OWNER-SQL §G: its seven CREATE POLICY statements are m875's, word for word. It depends on no other packet, and no packet depends on it.
+
+**Status: NOT APPLIED.** Proven only inside one rolled-back transaction (2026-12-16).
+
+**Who runs it:** the integrator, through the Supabase MCP as `postgres` under the owner's §10 authorization of 2026-12-15, or the owner in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. Step 0 (file lines 54–110) refuses the whole packet, changing nothing, in any of these cases:
+- any of the four buckets is missing or public;
+- any bucket does not carry the measured bucket-wide policies (fingerprints `ab8782ae…`, `3c0c2883…`, `c8085ced…`, `8a142b01…`);
+- any of the 23 rule functions is missing, has changed its definer flag, or has drifted from its measured md5.
+
+**Why** (file lines 18–34). client-documents, transaction-documents, agent-documents and offer-documents are private buckets of IDs, pre-approvals, deal files, offers and licenses. Today any signed-in seat of any tenant may read, write, overwrite or delete every object in them. N28 measured 16 cross-tenant writes ALLOWED, and the buckets carry 15 bare bucket-wide policies.
+
+**The change** (SQL lines 112–193).
+- DROP the 15 bucket-wide policies. agent-documents never had a delete policy.
+- CREATE m875's seven policies:
+  - client-documents: read and upload;
+  - transaction-documents: read, upload and delete;
+  - agent-documents: read and upload.
+- The policies ask `document_bucket_path_readable/_writable` and `document_bucket_object_deletable`.
+- offer-documents keeps NO signed-in policy (service only).
+- A POSTCONDITION checks three things: the exact seven names, 0 bucket-wide policies, and readiness `owner_scoped` ×3 with `service_only` for offer-documents.
+
+No table, column or CHECK changes.
+
+**BEFORE readback** (file lines 46–53):
+- query 1: client-documents 4 `ab8782ae…`, offer-documents 4 `3c0c2883…`, transaction-documents 4 `c8085ced…`, agent-documents 3 `8a142b01…`;
+- query 2: all four read `open`.
+
+**AFTER readback** (file lines 195–216). Every probe runs inside BEGIN … ROLLBACK.
+- **Positive:**
+  - transaction-documents: the deal's agent, the tenant's broker and tenant B's admin upload into their own deal; read, list, and delete by the deal agent: 7/7;
+  - client-documents: own contact and own deal upload, read, list: 7/7;
+  - agent-documents: own license and E&O upload, read, list; the broker reads an agent's license in its own tenant: 7/7;
+  - readiness reads `owner_scoped` ×3 and `service_only`.
+- **Negative:**
+  - the other tenant's deal, contact or seat folder → 42501, or 0 rows while the object exists;
+  - an agent not on the deal → 42501;
+  - an update (there is no UPDATE policy), and a client-documents delete → 0 rows;
+  - a contact seat and anon → refused;
+  - offer-documents: every signed-in insert, read and delete is refused, while the fixture offer exists (control 1/1);
+  - the totals are transaction-documents 11/11, client-documents 11/11, agent-documents 10/10 and offer-documents 8/8;
+  - N28 ST-WIDE and ST-W-*-{tenant,seat}-{AB,BA} on the four buckets: 20/20 PASS.
+
+**Proof, 2026-12-16** (one rolled-back DO block, round QZ evidence 10-sqst.md; NOT applied).
+- The block executed the file's three texts, md5 `e7f89a87…`, `395c79ea…` and `398d87f6…`.
+- BEFORE, 32 of the 40 negatives were ALLOWED, and all 21 positives were ALLOWED.
+- AFTER, every POS and NEG passed.
+- The rollback alone restored all four bucket fingerprints and the global fingerprint.
+
+**Rollback** (file lines 217–241, exact). It drops the seven owner policies and recreates the 15 bucket-wide ones. Use it for a broken document flow only.
+
+**Code waiting on this packet:** none. The session doors (transactions page, CDA workflow, title, lender and vendor portals, documents.ts, license intake) each already meet an arm of `document_bucket_path_access`. test:transfer-classification holds that census (146 passed).
+
+**Owner one-liner.** Once this runs, a client's documents, a deal's files and an agent's license can be opened only by the people on that deal, contact or seat. Offers are reachable only through the server. Today anyone with an account can read all of them.
+
+## Packet — m1572: a signed-in seat writes public media only into its own tenant listing or seat folder (round QZ, lane SQ-ST, N28 storage)
+
+File: `supabase/migrations/m1572-a-signed-in-seat-writes-public-media-only-into-its-own-tenant-listing-or-seat-folder.sql` (wave 159 round QZ, lane SQ-ST; round QZ evidence 10-sqst.md). It supersedes OWNER-SQL §L3 and §M.1, the listing-media RESTRICTIVE policies, which never ran. It keeps §M.1's seat rule and reconciles it with today's code in four ways (file lines 7–15). It depends on no other packet, and no packet depends on it.
+
+**Status: NOT APPLIED.** Proven only inside one rolled-back transaction (2026-12-16).
+
+**Who runs it:** the integrator, through the Supabase MCP as `postgres` under the owner's §10 authorization of 2026-12-15, or the owner in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. Step 0 (file lines 63–111) refuses the whole packet, changing nothing, in any of these cases:
+- any of the four buckets is missing or private;
+- any bucket does not carry the measured policies (fingerprints `14a5aa5f…`, `fec54200…`, `b5827c2a…`, `1f9aa8fc…`);
+- `media_bucket_path_writable` already exists;
+- any of the four helpers it calls has drifted;
+- any of the 12 columns it reads is missing.
+
+**Why** (file lines 22–26). listing-media, agent-media, media and business-cards are public buckets, so reads by URL are their purpose and stay. Writes are another matter. Today any signed-in seat of any tenant may also write, overwrite or delete any object in them: N28 measured 16 cross-tenant writes ALLOWED, and each bucket carries three bare bucket-wide write policies. Another tenant's seat, a contact or a vendor could replace or delete a tenant's listing photos.
+
+**The change** (SQL lines 113–241).
+- DROP the 12 bucket-wide write policies. The four public read policies stay.
+- CREATE `public.media_bucket_path_writable(p_bucket, p_name, p_op)`: SQL, STABLE, SECURITY DEFINER, `search_path` pinned to `public, pg_temp`, answering for `auth.uid()` only. EXECUTE is revoked from PUBLIC and `anon` and granted to `authenticated` and `service_role`. Every write must be exactly three path segments deep, contain no `..`, and come from an active account. The rule then admits only these writes:
+  - listing-media `<brokerage>/<listing>/<file>`, where the listing belongs to that brokerage: a staff seat of that brokerage may insert, update and delete. A vendor seat may insert only, and only when its vendor grant in that brokerage holds a confirmed or completed, not declined, booking of a photographer for that listing.
+  - listing-media `stock-clips/<agent|team|brokerage>/<file>`: a staff insert.
+  - listing-media `video-backgrounds/<own uid>/<file>`: a staff insert or update (the upsert).
+  - agent-media `videos/<own uid>/<file>`: a staff insert.
+  - Anything else is refused. media and business-cards get no signed-in write.
+- CREATE four policies TO `authenticated` that ask the rule: listing-media scoped upload, update and delete, and agent-media scoped upload.
+- A POSTCONDITION checks three things: the exact eight names, 0 bucket-wide write policies, and that `authenticated` may execute the rule and `anon` may not.
+
+No table, column or CHECK changes. No code names the function.
+
+**BEFORE readback** (file lines 55–62):
+- query 1: each bucket has 4 policies with the fingerprints above;
+- query 2: `to_regprocedure('public.media_bucket_path_writable(text,text,text)')` is NULL.
+
+**AFTER readback** (file lines 243–266). Every probe runs inside BEGIN … ROLLBACK.
+- **Positive** (listing-media 14/14, agent-media 3/3, media 1/1, business-cards 1/1, plus `authenticated` may execute the rule):
+  - staff of tenant A (agent and broker) and tenant B's admin upload into their own tenant's listing folder;
+  - a photographer under a confirmed booking uploads into that listing's folder;
+  - stock-clips upload;
+  - video-backgrounds upsert, over an own object and fresh;
+  - staff update and delete of own-tenant listing objects;
+  - agent-media `videos/<own uid>/` upload;
+  - anon reads of all four public buckets.
+- **Negative** (listing-media 23/23, agent-media 7/7, media 5/5, business-cards 5/5, plus `anon` may not execute the rule):
+  - a cross-tenant listing, the own tenant with another tenant's listing, and the own tenant with a uuid that is no listing → 42501;
+  - the photographer on another listing or the other tenant, and any photographer update or delete;
+  - a stager with a confirmed booking, and a photographer whose booking is only `booked`;
+  - a contact on listings, on stock-clips and on its own video-backgrounds folder;
+  - an upsert over, or an insert into, another seat's video-backgrounds folder;
+  - cross-tenant update and delete; a stock-clip delete; a stock-clips path with a non-scope segment;
+  - agent-media cross-seat writes;
+  - every signed-in write to media and business-cards;
+  - anon insert and delete;
+  - N28 ST-WIDE and ST-W-*-{tenant,seat}-{AB,BA} on the four buckets: 20/20 PASS.
+
+**Proof, 2026-12-16** (one rolled-back DO block, round QZ evidence 10-sqst.md; NOT applied).
+- The block executed the file's three texts, md5 `8c407c84…`, `305001b2…` and `03d5395b…`.
+- BEFORE, 35 of the 40 negatives were ALLOWED, and all 19 positives were ALLOWED.
+- AFTER, every POS and NEG passed.
+- The rollback alone restored all four bucket fingerprints, the global fingerprint, and the function's absence.
+- With m1570 and m1571, the storage set went from 39 to 23 policies and back to 39, `053b8007…`.
+
+**Rollback** (file lines 268–287, exact). It drops the four scoped policies and the function, then recreates the 12 bucket-wide write policies. Use it for a broken upload only.
+
+**Code waiting on this packet:** none for the doors that exist. Follow-ups:
+- stock-clips/ has no tenant segment, so a staff seat of any tenant may add (never overwrite or delete) a clip there. Putting the brokerage in that path is a code change.
+- OWNER-SQL §M.1's Status line, read by test:release-blockers B′ and test:production-readiness O1-LM, is rewritten to name this packet once it runs.
+- business-cards staying public is the owner's question.
+
+**Owner one-liner.** Once this runs, listing photos and videos can be changed only by the listing's own brokerage staff and the booked photographer. Today any account in any brokerage can overwrite or delete them. Nobody loses the ability to view public media.

@@ -417,7 +417,13 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // (test:wave159-b §H "PART B is READY"; test:wave159-qr §A 0 SESSION of 21, §B 0 SESSION of 69) and were APPLIED live — ledger
 // 20261216144833 m1472_… and 20261216145025 m1369_…, each line 1 stamped OWNER APPROVED AND APPLIED after its readback; round QZ
 // evidence 08-m1472-m1369-applied.md. The eight left: m1353, m1500, m1510, m739, m771, m795, m855, m875.
-const NOT_APPLIED_BASELINE = 8 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 8 → 11 (wave 159 round QZ, lane SQ-ST, 2026-12-16 — the storage-policy packets for N28's 45 open storage rows; owner SQL
+// packets, NOT APPLIED, each proven only inside one rolled-back transaction; the OWNER runs them):
+// m1570-a-signed-in-seat-reaches-brokerage-forms-only-under-its-own-form-paths.sql (supersedes the staged m855),
+// m1571-a-private-document-is-reached-only-through-the-deal-contact-or-license-it-belongs-to.sql (supersedes the staged m875),
+// m1572-a-signed-in-seat-writes-public-media-only-into-its-own-tenant-listing-or-seat-folder.sql (OWNER-SQL §L3 / §M.1).
+// 8 + 3 = 11, every file named. When the integrator retires m855 and m875 in favor of m1570 and m1571, this drops by two.
+const NOT_APPLIED_BASELINE = 11 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate
