@@ -2021,7 +2021,12 @@ function printSpreadSvg(doc: DesignDocument, pageIndex: number, ctx: SvgContext,
  *  read only the structure rule's errors (layout blockers), while the export also refuses on the content blockers (a missing
  *  photo, an empty brand field, an unplaced QR code, no License #). One of the two sentences was false on every such design. */
 export function printQaBlockerCount(doc: DesignDocument, brand: DesignBrand, opts: { listing?: DesignListingFacts | null; facts?: DesignBoundFacts | null } = {}): number {
-  return printQa(doc, brand, { listing: opts.listing ?? null, facts: opts.facts ?? null }).blockers.length
+  return printQaBlockerList(doc, brand, opts).length
+}
+/** PURE — the print blockers themselves (wave 159 round QZ, lane FD): what the review view below 1024 px LISTS, so a phone reader is
+ *  told what stands between the piece and its export instead of a bare count. The count above is this list's length — one source. */
+export function printQaBlockerList(doc: DesignDocument, brand: DesignBrand, opts: { listing?: DesignListingFacts | null; facts?: DesignBoundFacts | null } = {}): Array<{ page: number; layerId: string | null; message: string }> {
+  return printQa(doc, brand, { listing: opts.listing ?? null, facts: opts.facts ?? null }).blockers.map((f) => ({ page: f.page, layerId: f.layerId ?? null, message: f.message }))
 }
 export function printQaPanelHtml(doc: DesignDocument, brand: DesignBrand, opts: { pageIndex?: number; listing?: DesignListingFacts | null; facts?: DesignBoundFacts | null } = {}): string {
   const r = printQa(doc, brand, { listing: opts.listing ?? null, facts: opts.facts ?? null })
@@ -2039,7 +2044,9 @@ export function printQaPanelHtml(doc: DesignDocument, brand: DesignBrand, opts: 
     // the page being edited, UNFOLDED as the printer sees it: bleed, trim, each panel's safe zone and this side's own creases
     const pi = Math.max(0, Math.min(doc.pages.length - 1, Math.trunc(Number(opts.pageIndex ?? 0)) || 0))
     const sideName = fm.find((s) => s.page === pi)?.side === "inside" ? "Inside" : "Outside"
-    previews += `<figure style="margin:8px 0 0" aria-label="Unfolded preview"><div style="border-radius:4px;overflow:hidden">${printSpreadSvg(doc, pi, ctx, { pixelWidth: 300 })}</div><figcaption style="margin-top:3px;font-size:11px;color:${tone("muted-foreground")}">Unfolded — ${sideName}, with the bleed, the trim, each panel's safe zone and its creases</figcaption></figure>`
+    // Wave 159 round QZ (lane FD): the spread is drawn at 300 px but the panel's column is narrower (261 px at 1440 — reviewer B saw
+    // its right 39 px, the cover panel, cut off). The SVG carries a viewBox, so it SCALES to its column: width 100%, height auto.
+    previews += `<figure style="margin:8px 0 0" aria-label="Unfolded preview"><div style="border-radius:4px;overflow:hidden">${printSpreadSvg(doc, pi, ctx, { pixelWidth: 300 }).replace(/^<svg /, '<svg style="display:block;width:100%;max-width:100%;height:auto" ')}</div><figcaption style="margin-top:3px;font-size:11px;color:${tone("muted-foreground")}">Unfolded — ${sideName}, with the bleed, the trim, each panel's safe zone and its creases</figcaption></figure>`
   }
   return `<section aria-label="Print check" style="border:1px solid ${tone("border")};border-radius:12px;padding:12px;font-size:12px;line-height:1.4">`
     + `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h4 style="margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:${tone("muted-foreground")}">Print check</h4><span style="border-radius:9999px;padding:1px 8px;font-weight:600;color:${pill[0]};border:1px solid ${pill[0]}">${esc(pill[1])}</span></div>`
@@ -2564,6 +2571,12 @@ function mergeLayer(b: DesignLayer, m: DesignLayer, t: DesignLayer, where: strin
   if (b.kind === "qr" && res.destinationUrl && typeof res.destinationUrl === "object") { const u = res.destinationUrl as Record<string, unknown>; res.destinationUrl = u.destinationUrl; res.scanUrl = u.scanUrl; res.qrCodeId = u.qrCodeId; res.slug = u.slug }
   return res as unknown as DesignLayer
 }
+/** PURE — a design color in words for a sentence: a brand token by its label ("Brand primary", "White"), a hex in capitals. */
+function colorInWords(c: unknown): string {
+  if (typeof c === "string" && Object.prototype.hasOwnProperty.call(COLOR_TOKEN_LABEL, c)) return COLOR_TOKEN_LABEL[c as keyof typeof COLOR_TOKEN_LABEL]
+  if (typeof c === "string" && /^#[0-9a-f]{3,8}$/i.test(c)) return c.toUpperCase()
+  return "another color"
+}
 /**
  * PURE — COMPARE two versions in plain words (the version compare and the conflict dialog): pages added, removed or renamed, layers
  * added, removed, moved, resized, rotated, re-worded, re-colored, re-styled, hidden or shown, and the order changed. At most `max`
@@ -2584,7 +2597,9 @@ export function diffDesignDocuments(a: DesignDocument, b: DesignDocument, max = 
     const pa = hit.p
     const where = `Page ${i + 1}`
     if (pa.name !== pb.name) lines.push(`${where} was renamed “${pb.name}”.`)
-    if (!same(pa.background, pb.background)) lines.push(`${where}: the background color changed.`)
+    // Wave 159 round QZ (lane FD): reviewer B read "Page 1: the background color changed" in the conflict dialog with no from or
+    // to, so the reader could not tell which save to keep. The line now names both colors in words (a token by its label).
+    if (!same(pa.background, pb.background)) lines.push(`${where}: the background color changed from ${colorInWords(pa.background)} to ${colorInWords(pb.background)}.`)
     const LA = new Map(pa.layers.map((l) => [l.id, l])), LB = new Map(pb.layers.map((l) => [l.id, l]))
     for (const l of pb.layers) if (!LA.has(l.id)) lines.push(`${where}: “${l.name}” was added.`)
     for (const l of pa.layers) if (!LB.has(l.id)) lines.push(`${where}: “${l.name}” was removed.`)
@@ -4280,21 +4295,32 @@ export const DESIGN_GALLERY_SAMPLE = {
 /** PURE — a template's thumbnail, finished: the page as `pageSvg` draws it for print (no editor placeholder anywhere), with the
  *  brand kit's logo, the given listing's facts (else the sample listing), sample photographs at `origin` and a sample code.
  *  `sample` says what the caller must label: true whenever any sample stands in (a sample photo always does). */
-export function designGalleryThumbnail(doc: DesignDocument, brand: DesignBrand, o: { listing: DesignListingFacts | null; origin: string; pixelWidth: number; pageIndex?: number }): { svg: string; sampleListing: boolean } {
+export function designGalleryThumbnail(doc: DesignDocument, brand: DesignBrand, o: { listing: DesignListingFacts | null; origin: string; pixelWidth: number; pageIndex?: number; samplePhotos?: { photos: readonly string[]; portrait: string | null } | null }): { svg: string; sampleListing: boolean; samplePhotos: boolean } {
   const pi = Math.max(0, Math.min(doc.pages.length - 1, o.pageIndex ?? 0))
   const origin = /^https:\/\/[^\s"'<>/]+$/.test(o.origin) ? o.origin : null
+  // Wave 159 round QZ (lane FD): reviewer B saw "Previews use … sample photos" over blank photo slots — the photographs are drawn
+  // only from an https origin, and a local http capture has none. The studio now hands in the same three sample photographs as
+  // downscaled data URIs it made in the browser (the SAFE_HREF rule admits only https and data:image URIs, so nothing else can
+  // ride in), and the result SAYS whether a sample photograph was drawn, so the gallery claims sample photos only when it shows them.
+  const given = o.samplePhotos && o.samplePhotos.photos.length && o.samplePhotos.photos.every((h) => SAFE_HREF.test(h)) ? o.samplePhotos : null
   const images: NonNullable<SvgContext["images"]> = {}
-  let k = 0
+  let k = 0, photos = 0
+  let logoDrawn = false
   for (const l of doc.pages[pi].layers) {
     if (l.kind !== "image") continue
-    if (l.role === "logo") { if (brand.logoUrl && SAFE_HREF.test(brand.logoUrl)) images[l.id] = { href: brand.logoUrl, width: l.naturalWidth || l.w, height: l.naturalHeight || l.h }; continue }
+    if (l.role === "logo") { if (brand.logoUrl && SAFE_HREF.test(brand.logoUrl)) { images[l.id] = { href: brand.logoUrl, width: l.naturalWidth || l.w, height: l.naturalHeight || l.h }; logoDrawn = true } continue }
     const person = /agent|portrait|headshot|team|you\b/i.test(`${l.name} ${l.alt ?? ""}`)
-    const p = person ? DESIGN_GALLERY_SAMPLE.portrait : DESIGN_GALLERY_SAMPLE.photos[k++ % DESIGN_GALLERY_SAMPLE.photos.length]
-    if (origin) images[l.id] = { href: `${origin}${p.path}`, width: p.width, height: p.height }
+    const at = person ? -1 : k++ % DESIGN_GALLERY_SAMPLE.photos.length
+    const p = at < 0 ? DESIGN_GALLERY_SAMPLE.portrait : DESIGN_GALLERY_SAMPLE.photos[at]
+    const href = given ? (at < 0 ? (given.portrait && SAFE_HREF.test(given.portrait) ? given.portrait : null) : given.photos[at % given.photos.length]) : origin ? `${origin}${p.path}` : null
+    // (a hidden photo slot is not drawn, so it is not claimed)
+    if (href) { images[l.id] = { href, width: p.width, height: p.height }; if (!l.hidden) photos++ }
   }
-  const shown: DesignDocument = { ...doc, pages: doc.pages.map((p, i) => i !== pi ? p : { ...p, layers: p.layers.map((l) => (l.kind === "qr" && !l.scanUrl ? { ...l, scanUrl: DESIGN_GALLERY_SAMPLE.scanUrl } : l)) }) }
+  // A white "Logo plate" behind a logo the kit does not have printed as an empty white box (the newsletter's masthead): with no
+  // logo drawn, the preview leaves the plate out. Only the preview — the template and every design made from it keep the plate.
+  const shown: DesignDocument = { ...doc, pages: doc.pages.map((p, i) => i !== pi ? p : { ...p, layers: p.layers.filter((l) => logoDrawn || !(l.kind === "shape" && /^logo plate$/i.test(l.name))).map((l) => (l.kind === "qr" && !l.scanUrl ? { ...l, scanUrl: DESIGN_GALLERY_SAMPLE.scanUrl } : l)) }) }
   const listing = o.listing ?? DESIGN_GALLERY_SAMPLE.listing
-  return { svg: pageSvg(shown, pi, { brand, listing, images, mode: "export" }, { pixelWidth: o.pixelWidth }), sampleListing: !o.listing }
+  return { svg: pageSvg(shown, pi, { brand, listing, images, mode: "export" }, { pixelWidth: o.pixelWidth }), sampleListing: !o.listing, samplePhotos: photos > 0 }
 }
 
 /** The kinds the editor's "Add" menu offers (round Z adds the vector shapes, the frame, the line and the brand gradient scrim). */

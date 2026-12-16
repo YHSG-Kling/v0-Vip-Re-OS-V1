@@ -27,7 +27,7 @@ import {
 import {
   DESIGN_SIZES, DESIGN_TEMPLATES, DESIGN_FIELDS, DESIGN_SOURCED_FIELDS, DESIGN_ICONS, DESIGN_ARTIFACT_TYPES, BRAND_COLOR_TOKENS, COLOR_TOKEN_LABEL, DESIGN_LIMITS,
   DESIGN_BLEND_MODES, BLEND_LABEL, IMAGE_MASKS, MASK_LABEL, SHAPE_LABEL, DESIGN_FACES, FACE_LABEL,
-  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds, printQaPanelHtml, printQaBlockerCount, resolveColor, resolveField, faceFamily,
+  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds, printQaPanelHtml, printQaBlockerCount, printQaBlockerList, resolveColor, resolveField, faceFamily,
   textFit, fitTextToBox, styleTextRange, retextRuns, textRunsOf, layerBounds, boundsOf, resizeBox, rotateByPointer, expandToGroups, groupLayers,
   ungroupLayers, renameLayer, moveLayersTo, moveLayers, nudgeLayers, transformLayers, rotateLayers, setRotation, alignLayers, distributeLayers,
   duplicateLayers, toggleLayerFlag, historyInit, historyPush, historyUndo, historyRedo, mergeDesignDocuments, diffDesignDocuments,
@@ -36,6 +36,8 @@ import {
   type AlignHow, type NewLayerKind,
   // round QZ (lane QT): the gallery in the app — one link, one reader, the purposes and the finished thumbnail
   DESIGN_GALLERY_PURPOSES, designGalleryOrder, designGalleryThumbnail, readDesignGalleryRequest, type DesignGalleryPurpose,
+  // round QZ (lane FD): the sample photographs' files, made into data URIs in the browser so a preview never claims an undrawn photo
+  DESIGN_GALLERY_SAMPLE,
 } from "@/lib/design-studio/design-document"
 import { Button } from "@/components/ui/button"
 import {
@@ -48,7 +50,9 @@ import {
 } from "lucide-react"
 
 type MediaItem = { table: "marketing_assets" | "listing_media"; id: string; label: string; url: string; thumbUrl: string | null; rights: { basis: string; holder: string; credit?: string | null; licenseRef?: string | null }; listingId: string | null }
-type Studio = { brand: DesignBrand; context?: { listing: DesignListingFacts | null }; templates: Array<{ id: string; label: string; description: string; artifactType: string; size: string; origin: string; author: string }>; tenantTemplates: Array<{ id: string; label: string; artifactType: string; shared: boolean; doc: DesignDocument }>; designs: Array<{ id: string; title: string; artifactType: string; revision: number; updatedAt: string | null; approval: string }> }
+type Studio = { brand: DesignBrand; context?: { listing: DesignListingFacts | null }
+  /** round QZ (lane FD): the seat's listings (the one scoped read), the one the gallery suggests, and a refused read stated */
+  listings?: DesignListingFacts[]; suggestedListingId?: string | null; listingsError?: string | null; templates: Array<{ id: string; label: string; description: string; artifactType: string; size: string; origin: string; author: string }>; tenantTemplates: Array<{ id: string; label: string; artifactType: string; shared: boolean; doc: DesignDocument }>; designs: Array<{ id: string; title: string; artifactType: string; revision: number; updatedAt: string | null; approval: string }> }
 type VersionRow = { n: number; name: string; at: string; revision: number; auto?: boolean; byYou?: boolean }
 type Opened = {
   id: string; revision: number; savedAt: string | null; versions: VersionRow[]; exports: Array<{ format: string; revision: number; sha256: string; at: string; byteSize: number }>
@@ -63,7 +67,9 @@ type SaveState = "saved" | "unsaved" | "saving" | "refused" | "conflict"
  *  module imports nothing from the server store). */
 type ConflictCurrent = { revision: number; doc: DesignDocument; savedAt: string | null; savedByYou: boolean }
 /** `restore` is set when the refused write was a version RESTORE (a restore is not a merge: it has no edit of this tab's to combine). */
-type ConflictState = { current: ConflictCurrent | null; base: DesignDocument | null; startedFrom: number; choices: Record<string, "mine" | "theirs">; message: string; restore?: { n: number; name: string } | null }
+/** `restore.at` is when that version was named, and `restore.doc` its saved page once read (round QZ, lane FD: the dialog previews
+ *  what the restore would bring back beside the latest save). */
+type ConflictState = { current: ConflictCurrent | null; base: DesignDocument | null; startedFrom: number; choices: Record<string, "mine" | "theirs">; message: string; restore?: { n: number; name: string; at?: string | null; doc?: DesignDocument | null } | null }
 type ConflictChoice = "reload" | "keep_mine" | "merge" | "latest" | "latest_then_restore"
 type Box = { x: number; y: number; w: number; h: number }
 type Pt = { x: number; y: number }
@@ -167,8 +173,8 @@ function conflictAfterRefusal(c: ConflictState, current: ConflictCurrent, messag
 }
 /** PURE — the conflict a version RESTORE meets when the design moved after this tab loaded it. It carries the version, and no base:
  *  there is nothing of this tab's to merge, only a version to put back on top of what is saved now. */
-function restoreConflict(n: number, name: string, startedFrom: number, current: ConflictCurrent | null, message: string): ConflictState {
-  return { current, base: null, startedFrom, choices: {}, message, restore: { n, name } }
+function restoreConflict(n: number, name: string, startedFrom: number, current: ConflictCurrent | null, message: string, at: string | null = null): ConflictState {
+  return { current, base: null, startedFrom, choices: {}, message, restore: { n, name, at } }
 }
 /** PURE — the choices a conflict offers, in order (the last of several is the primary). A restore offers "load the latest" and "load
  *  the latest, then restore" — never merge or keep-mine, which would save this tab's PRE-restore copy over the other save and
@@ -321,11 +327,23 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
   }, [])
   useEffect(() => { if (initialDesignId) void openDesign(initialDesignId) }, [initialDesignId, openDesign])
 
+  // ── which listing the gallery previews and binds (round QZ, lane FD — reviewer B: the tri-fold previewed "3 beds · 24 Sample Lane"
+  // and opened on "[Bedrooms] [Listing address]"). The link's listing when it named one, else the store's suggestion (the seat's
+  // newest active listing), else none; the agent changes it with "Which listing?". `undefined` = not chosen yet.
+  const [listingChoice, setListingChoice] = useState<string | null | undefined>(undefined)
+  const galleryListing = useMemo<DesignListingFacts | null>(() => {
+    if (!studio) return null
+    const id = listingChoice === undefined ? (studio.context?.listing?.id ?? studio.suggestedListingId ?? null) : listingChoice
+    if (!id) return null
+    return studio.context?.listing?.id === id ? studio.context.listing : studio.listings?.find((l) => l.id === id) ?? null
+  }, [studio, listingChoice])
+  const samplePhotos = useSampleGalleryPhotos(!opened)
+
   const createFrom = async (templateId: string) => {
     setBusy("create"); setMessage(null)
-    // a piece about a listing starts bound to the listing the gallery was opened for (the store re-reads it through the scope)
+    // a piece about a listing starts bound to the gallery's chosen listing (the store re-reads it through the scope)
     const type = DESIGN_TEMPLATES.find((t) => t.id === templateId)?.artifactType ?? studio?.tenantTemplates.find((t) => t.id === templateId)?.artifactType
-    const bindTo = studio?.context?.listing && type && DESIGN_ARTIFACT_TYPES[type as keyof typeof DESIGN_ARTIFACT_TYPES]?.listing ? studio.context.listing.id : null
+    const bindTo = galleryListing && type && DESIGN_ARTIFACT_TYPES[type as keyof typeof DESIGN_ARTIFACT_TYPES]?.listing ? galleryListing.id : null
     const r = await createDesignAction(templateId, bindTo)
     setBusy(null)
     if (!r.ok) { setMessage(r.error); return }
@@ -519,6 +537,11 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
   const deferredDoc = useDeferredValue(doc)
   const thumbs = useMemo(() => (deferredDoc && size ? deferredDoc.pages.map((_, i) => svgOf(deferredDoc, i, 120, `t${i}-`)) : []), [deferredDoc, size, svgOf])
   const check = useMemo(() => (doc && brand ? validateDesignStructure(doc, brand) : null), [doc, brand])
+  // Round QZ (lane FD): the ONE number the export controls gate on — the same one the "Before it can export" verdict prints (the
+  // structure rule's errors first, else the print check's blockers), so "Fix N issues" and the list below it say the same N.
+  const exportBlockers = (check?.errors.length ?? 0) || printBlockers
+  // The review view (below 1024 px) LISTS the print check's blockers instead of a bare count (computed only there).
+  const printBlockerList = useMemo(() => (!wide && doc && brand ? printQaBlockerList(doc, brand, { listing, facts }) : []), [wide, doc, brand, listing, facts])
   const overflowing = useMemo(() => (page?.layers ?? []).flatMap((l) => (l.kind === "text" && !l.hidden ? [{ l, f: textFit(l) }] : [])).filter((x) => !x.f.fits), [page])
 
   // ── layer operations ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -896,7 +919,14 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
     if (!r.ok) {
       // the design moved since this tab loaded it: nothing was restored, and nothing of this tab's is unsaved (flush ran above) —
       // the dialog offers "load the latest, then restore", never a merge over a restore
-      if (r.conflict) { conflictRef.current = true; setConflict(restoreConflict(n, opened.versions.find((x) => x.n === n)?.name ?? `Version ${n}`, before, r.current ?? null, r.error)); return }
+      if (r.conflict) {
+        conflictRef.current = true
+        const named = opened.versions.find((x) => x.n === n)
+        setConflict(restoreConflict(n, named?.name ?? `Version ${n}`, before, r.current ?? null, r.error, named?.at ?? null))
+        // the dialog previews the version beside the latest save — read it (a refused read leaves the name, never a wrong page)
+        void readDesignVersionAction(opened.id, n).then((v) => setConflict((c) => (c && c.restore && c.restore.n === n ? { ...c, restore: { ...c.restore, doc: v.ok ? (v.doc as DesignDocument) : null } } : c)))
+        return
+      }
       setServerErrors(r.errors?.length ? r.errors : [r.error]); setMessage(`Version ${n} was not restored.`); return
     }
     revisionRef.current = r.revision
@@ -908,6 +938,11 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
     const v = opened.versions.find((x) => x.n === n)
     setOpened((o) => (o ? { ...o, revision: r.revision, savedAt: at, approval: o.approval === "approved" ? "reopened" : o.approval, versions: [...o.versions, { n: r.snapshot, name: `Before restoring version ${n}`, at, revision: before, auto: true, byYou: true }], restoredFrom: { n, name: v?.name ?? `Version ${n}`, revision: v?.revision ?? 0, at, byYou: true } } : o))
     setMessage(`Restored version ${n} as revision ${r.revision}. What you had is kept as version ${r.snapshot} — undo also brings it back.`)
+  }
+  // "Fix N issues": show the document inspector (nothing selected) and bring its export list into view, focused
+  const fixIssues = () => {
+    setSel([]); setEditing(null); setExportMenu(false)
+    window.setTimeout(() => { const el = document.getElementById("ds-export-check"); el?.scrollIntoView({ block: "start" }); el?.focus() }, 30)
   }
   const doApproval = async () => {
     if (!opened) return
@@ -961,7 +996,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
   // ── gallery (no design open) ──────────────────────────────────────────────────────────────────────────────────────────────
   if (!opened || !doc || !size || !page || !brand) {
     return (
-      <Shell onClose={onClose} title="Design Studio">
+      <Shell onClose={onClose} title="Start a design">
         {studioError ? <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{studioError}</p> : null}
         {message ? <p role="status" className="rounded-xl border border-border bg-muted/50 p-3 text-sm">{message}</p> : null}
         {!studio ? (
@@ -986,10 +1021,11 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
             {studio.tenantTemplates.length > 0 ? (
               <section aria-labelledby="ds-tenant">
                 <h3 id="ds-tenant" className="text-base font-semibold">Your workspace&apos;s templates</h3>
-                <TemplateGrid brand={studio.brand} listing={studio.context?.listing ?? null} busy={!!busy} onPick={createFrom} items={studio.tenantTemplates.map((t) => ({ id: t.id, label: t.label, sub: `${t.shared ? "Shared with the workspace" : "Yours"} · ${DESIGN_ARTIFACT_TYPES[t.artifactType as keyof typeof DESIGN_ARTIFACT_TYPES]?.label ?? t.artifactType}`, doc: t.doc }))} />
+                <TemplateGrid brand={studio.brand} listing={galleryListing} samplePhotos={samplePhotos} busy={!!busy} onPick={createFrom} items={studio.tenantTemplates.map((t) => ({ id: t.id, label: t.label, sub: `${t.shared ? "Shared with the workspace" : "Yours"} · ${DESIGN_ARTIFACT_TYPES[t.artifactType as keyof typeof DESIGN_ARTIFACT_TYPES]?.label ?? t.artifactType}`, doc: t.doc }))} />
               </section>
             ) : null}
-            <GalleryView brand={studio.brand} listing={studio.context?.listing ?? null} purpose={purpose} onPurpose={setPurpose} busy={!!busy} onPick={createFrom} />
+            <GalleryView brand={studio.brand} listing={galleryListing} purpose={purpose} onPurpose={setPurpose} busy={!!busy} onPick={createFrom}
+              listings={studio.listings ?? []} onListing={(id) => setListingChoice(id)} listingsError={studio.listingsError ?? null} samplePhotos={samplePhotos} />
           </div>
         )}
       </Shell>
@@ -1028,24 +1064,39 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         <div className="min-w-0">
           <h2 className="font-display text-xl text-vip-porcelain">{restoring ? "Nothing was restored — the design changed first" : "This design was saved somewhere else first"}</h2>
           <p className="mt-1 text-sm text-white/70">{restoring
-            ? (conflict.current ? `Revision ${conflict.current.revision} was saved ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} at ${clock(conflict.current.savedAt)}, after you opened revision ${conflict.startedFrom}. Restoring version ${restoring.n} (“${restoring.name}”) now would replace a save you have not seen.` : conflict.message)
+            // round QZ (lane FD): one word per thing — the named version by its NAME (and when it was named), "save" and
+            // "revision" only for the automatic saves; the old sentence put "revision 1" and "version 1" side by side
+            ? (conflict.current ? `The design was saved again ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} at ${clock(conflict.current.savedAt)}, after you opened it. Restoring “${restoring.name}”${restoring.at ? ` (saved ${when(restoring.at)})` : ""} now would replace that save before you have seen it.` : conflict.message)
             : conflict.current ? `Revision ${conflict.current.revision} was saved ${conflict.current.savedByYou ? "by you in another tab" : "by a colleague"} at ${clock(conflict.current.savedAt)}, after you started from revision ${conflict.startedFrom}. Nothing was overwritten — choose how to combine the two.` : conflict.message}</p>
         </div>
       </div>
       {restoring ? (
-        <div className="mt-5 grid gap-3 sm:grid-cols-[220px_1fr]">
-          {conflict.current ? (
-            <figure className="rounded-lg border border-white/10 bg-black/25 p-2">
-              <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: svgOf(conflict.current.doc, Math.min(pageIndex, conflict.current.doc.pages.length - 1), 220, "rs-") }} />
-              <figcaption className="mt-2 text-xs font-medium text-white/75">The latest save · revision {conflict.current.revision}</figcaption>
+        <div className="mt-5 space-y-3">
+          {/* round QZ (lane FD): BOTH pages side by side — what is saved now, and what the restore would bring back */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {conflict.current ? (
+              <figure className="rounded-lg border border-white/10 bg-black/25 p-2">
+                <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: svgOf(conflict.current.doc, Math.min(pageIndex, conflict.current.doc.pages.length - 1), 220, "rs-") }} />
+                <figcaption className="mt-2 text-xs font-medium text-white/75">The latest save · revision {conflict.current.revision} · {clock(conflict.current.savedAt)}</figcaption>
+              </figure>
+            ) : null}
+            <figure className="rounded-lg border border-vip-champagne/30 bg-black/25 p-2">
+              {restoring.doc && restoring.doc.pages.length ? (
+                <div aria-hidden className="flex h-44 items-center justify-center overflow-hidden rounded bg-white/5 [&>svg]:h-full [&>svg]:w-auto" dangerouslySetInnerHTML={{ __html: svgOf(restoring.doc, Math.min(pageIndex, restoring.doc.pages.length - 1), 220, "rv-") }} />
+              ) : restoring.doc === null ? (
+                <div className="flex h-44 items-center justify-center rounded bg-white/5 p-3 text-center text-xs text-white/60">Its preview could not be read — the restore still brings back exactly what was named.</div>
+              ) : (
+                <div className="flex h-44 items-center justify-center rounded bg-white/5 text-xs text-white/55"><Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" aria-hidden />Reading its preview…</div>
+              )}
+              <figcaption className="mt-2 text-xs font-medium text-white/75">What the restore brings back · “{restoring.name}”{restoring.at ? ` · saved ${when(restoring.at)}` : ""}</figcaption>
             </figure>
-          ) : null}
+          </div>
           <div className="rounded-lg border border-vip-champagne/25 bg-vip-champagne/[0.06] p-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-vip-champagne">A restore is not a merge</p>
             <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-sm text-white/80">
               <li>Load the latest save{conflict.current ? ` (revision ${conflict.current.revision})` : ""}, so you see what is there now.</li>
-              <li>Version {restoring.n} (“{restoring.name}”) then goes back on top as a new revision.</li>
-              <li>What is there now is kept as a version first, and undo brings it back.</li>
+              <li>“{restoring.name}” then goes back on top as a new save.</li>
+              <li>What is there now is kept in Versions first, and undo brings it back.</li>
             </ol>
           </div>
         </div>
@@ -1109,6 +1160,8 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
           <button type="button" onClick={onClose} aria-label="Close the Design Studio" className={btnIcon}><X className="h-5 w-5" aria-hidden /></button>
         </header>
         <div className="space-y-4 p-4">
+          {/* round QZ (lane FD): the width rule FIRST — it was the last line, below the fold, so nobody learned why nothing here edits */}
+          <p className="flex items-start gap-2 rounded-lg border border-vip-champagne/30 bg-vip-champagne/[0.07] p-3 text-xs text-white/85"><Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden />Editing needs a screen at least 1024 px wide. Here you can read the design, check it, export it and send it for approval.</p>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1"><span className={`h-2 w-2 rounded-full ${pill[saveState].dot}`} aria-hidden />{pill[saveState].text}</span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1"><BadgeCheck className="h-3.5 w-3.5 text-vip-champagne" aria-hidden />{approvalWord}</span>
@@ -1126,20 +1179,20 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
           {serverErrors.length ? <ul role="alert" className="space-y-1 rounded-lg border border-vip-caution/40 bg-vip-caution/10 p-3 text-sm">{serverErrors.map((x, i) => <li key={i}>{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : null}
           <section aria-labelledby="ds-read-review" className="rounded-xl border border-white/10 bg-vip-ink p-4">
             <h3 id="ds-read-review" className="font-display text-base">Review</h3>
-            {issues.length ? <ul className="mt-2 space-y-1 text-sm text-white/80">{issues.slice(0, 8).map((x, i) => <li key={i} className="flex gap-2"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : printBlockers ? <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><TriangleAlert className="h-4 w-4 shrink-0 text-red-300" aria-hidden />The print check lists {printBlockers} to fix before it can export.</p> : <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
+            {issues.length ? <ul className="mt-2 space-y-1 text-sm text-white/80">{issues.slice(0, 8).map((x, i) => <li key={i} className="flex gap-2"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : printBlockers ? <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><TriangleAlert className="h-4 w-4 shrink-0 text-red-300" aria-hidden />The print check lists {printBlockers} to fix before it can export:</p> : <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
+            {/* round QZ (lane FD): the blockers themselves (the same printQa findings the editor's panel lists), not a bare count */}
+            {/* (shown whenever the print check is what gates the export — also under warnings, which do not block it) */}
+            {!check?.errors.length && printBlockerList.length ? <>{issues.length ? <p className="mt-3 text-sm text-white/80">The print check lists {printBlockers} to fix before it can export:</p> : null}<ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-white/80">{printBlockerList.map((f, i) => <li key={i}>{doc.pages.length > 1 ? `Page ${f.page + 1}: ` : ""}{f.message}</li>)}</ol></> : null}
             <div className="mt-4 grid gap-2">
-              <button type="button" onClick={() => void doApproval()} disabled={!!busy || opened.approval === "awaiting_approval"} className={`${btnPrimary} min-h-touch justify-center`}><Send className="h-4 w-4" aria-hidden />Request approval</button>
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => void doExport("pdf")} disabled={!!busy} className={`${btnGhost} min-h-touch justify-center`}><Download className="h-4 w-4" aria-hidden />{size.print ? "Print PDF" : "PDF"}</button>
-                <button type="button" onClick={() => void doExport("png")} disabled={!!busy} className={`${btnGhost} min-h-touch justify-center`}><Download className="h-4 w-4" aria-hidden />PNG (this page)</button>
-              </div>
+              {/* not the gold primary while the export has blockers: there is nothing to approve that could be produced */}
+              <button type="button" onClick={() => void doApproval()} disabled={!!busy || opened.approval === "awaiting_approval"} className={`${exportBlockers ? btnGhost : btnPrimary} min-h-touch justify-center`}><Send className="h-4 w-4" aria-hidden />Request approval</button>
+              <ExportControls layout="review" blockers={exportBlockers} busy={busy} print={!!size.print} pageNumber={rp + 1} onExport={(f) => void doExport(f)} />
             </div>
           </section>
           <section aria-labelledby="ds-read-versions" className="rounded-xl border border-white/10 bg-vip-ink p-4">
             <h3 id="ds-read-versions" className="font-display text-base">Versions</h3>
             {opened.versions.length ? <ul className="mt-2 space-y-1.5 text-sm">{[...opened.versions].reverse().slice(0, 6).map((v) => <li key={v.n} className="flex justify-between gap-2"><span className="truncate">{v.n}. {v.name}</span><span className="shrink-0 text-white/60">{when(v.at)}</span></li>)}</ul> : <p className="mt-2 text-sm text-white/70">No named versions yet.</p>}
           </section>
-          <p className="flex items-start gap-2 text-xs text-white/65"><Smartphone className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />Editing needs a screen at least 1024 px wide. Here you can read the design, check it, export it and send it for approval.</p>
         </div>
         {conflictDialog}
       </div>
@@ -1197,15 +1250,16 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         onDrop={(e) => { e.preventDefault(); onRowDrop(key, [l], dropAt?.key === key ? dropAt.above : true) }}>
         {dropAt?.key === key ? <span aria-hidden className={`pointer-events-none absolute inset-x-1 h-0.5 rounded bg-vip-champagne ${dropAt.above ? "-top-px" : "-bottom-px"}`} /> : null}
         {depth ? <span aria-hidden className="pointer-events-none absolute bottom-0 left-[31px] top-0 w-px bg-white/10" /> : null}
-        <div className={`group/row flex h-8 items-center gap-1 rounded-md pr-1 text-[13px] ${selectedId ? "bg-vip-champagne/15 text-vip-porcelain" : hoverId === l.id ? "bg-white/[0.05]" : "hover:bg-white/[0.04]"}`} style={{ paddingLeft: 4 + depth * 14 }}>
+        {/* round QZ (lane FD): a long name WRAPS to a second line instead of truncating ("Compliance im…" at 1440 beside a
+            "Required" badge) — the row grows from h-8, and the imprint's "required" rides on its lock's label, not a badge */}
+        <div className={`group/row flex min-h-8 items-center gap-1 rounded-md pr-1 text-[13px] ${selectedId ? "bg-vip-champagne/15 text-vip-porcelain" : hoverId === l.id ? "bg-white/[0.05]" : "hover:bg-white/[0.04]"}`} style={{ paddingLeft: 4 + depth * 14 }}>
           <span draggable={l.kind !== "imprint"} onDragStart={(e) => { dragIdsRef.current = [l.id]; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", l.name) }} onDragEnd={() => { dragIdsRef.current = []; setDropAt(null) }} className={`flex h-6 w-4 items-center justify-center text-white/50 ${l.kind === "imprint" ? "invisible" : "cursor-grab opacity-0 group-hover/row:opacity-100 hover:text-white/75"}`} aria-hidden><GripVertical className="h-3.5 w-3.5" /></span>
           {renaming === l.id ? (
             <input autoFocus defaultValue={l.name} aria-label={`Rename ${l.name}`} maxLength={60} className={`${inputCls} h-6`} onBlur={(e) => { apply(renameLayer(doc, pageIndex, l.id, e.currentTarget.value)); setRenaming(null) }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") setRenaming(null) }} />
           ) : (
             <button type="button" aria-pressed={l.id === selectedId} onClick={(e) => rowClick(e, [l.id])} onDoubleClick={() => l.kind !== "imprint" && setRenaming(l.id)} onMouseEnter={() => setHoverId(l.id)} onMouseLeave={() => setHoverId(null)} title={l.kind === "imprint" ? "The compliance imprint — locked" : "Double-click to rename"} className={`flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1 text-left ${ringCls} ${l.hidden ? "text-white/55" : "text-white/85"}`}>
               <span className={selectedId ? "text-vip-champagne" : "text-white/55"}>{layerIcon(l)}</span>
-              <span className="truncate">{l.name}</span>
-              {l.kind === "imprint" ? <span className="ml-auto shrink-0 rounded bg-white/[0.07] px-1.5 text-[10px] uppercase tracking-wider text-white/60">Required</span> : null}
+              <span className="min-w-0 break-words leading-snug">{l.name}</span>
             </button>
           )}
           {l.kind !== "imprint" ? (
@@ -1213,7 +1267,7 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
               <button type="button" onClick={() => apply(toggleLayerFlag(doc, pageIndex, l.id, "hidden"))} aria-label={`${l.hidden ? "Show" : "Hide"} ${l.name}`} aria-pressed={!!l.hidden} className={`${btnTiny} ${l.hidden ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"}`}>{l.hidden ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}</button>
               <button type="button" onClick={() => apply(toggleLayerFlag(doc, pageIndex, l.id, "locked"))} aria-label={`${l.locked ? "Unlock" : "Lock"} ${l.name}`} aria-pressed={!!l.locked} className={`${btnTiny} ${l.locked ? "opacity-100 text-vip-champagne" : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"}`}>{l.locked ? <Lock className="h-3.5 w-3.5" aria-hidden /> : <LockOpen className="h-3.5 w-3.5" aria-hidden />}</button>
             </>
-          ) : <span className="flex h-6 w-6 items-center justify-center text-vip-champagne/80" aria-label="Locked"><Lock className="h-3.5 w-3.5" aria-hidden /></span>}
+          ) : <span className="flex h-6 w-6 shrink-0 items-center justify-center text-vip-champagne/80" role="img" aria-label="Required and locked" title="Required on every piece — locked"><Lock className="h-3.5 w-3.5" aria-hidden /></span>}
         </div>
       </li>
     )
@@ -1610,14 +1664,18 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         <p className="text-xs text-white/55">{size.label}{size.print ? " · 0.125 in bleed" : ""}{designFolds(doc.size, pageIndex).length ? ` · ${designFolds(doc.size, pageIndex).length} folds` : ""}</p>
         <div className="mt-2">{swatchRow(page.background, (c) => apply({ ...doc, pages: doc.pages.map((p, i) => (i === pageIndex ? { ...p, background: c ?? "white" } : p)) }), false, "Background")}</div>
       </PanelSection>
+      {/* round QZ (lane FD): "Fix N issues" in the top bar scrolls here and focuses it */}
+      <div id="ds-export-check" tabIndex={-1} className="scroll-mt-4 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-vip-champagne">
       <PanelSection title={errorCount ? `Before it can export · ${errorCount}` : printBlockers ? `Before it can export · ${printBlockers} in the print check` : issues.length ? `Notes · ${issues.length}` : "Ready to export"}>
         {issues.length ? <ul className="space-y-1.5">{issues.slice(0, 10).map((x, i) => <li key={i} className="flex gap-2 text-xs leading-relaxed text-white/80"><TriangleAlert className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${i < errorCount ? "text-red-300" : "text-vip-champagne"}`} aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : printBlockers ? <p className="flex items-center gap-2 text-xs text-white/75"><TriangleAlert className="h-3.5 w-3.5 shrink-0 text-red-300" aria-hidden />The print check below lists {printBlockers} to fix before it can export.</p> : <p className="flex items-center gap-2 text-xs text-white/75"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
         {/* PRINT QA (round Z, lane ZT): the same findings the save, the approval and the export read; a click jumps to the layer. */}
         {doc && brand ? <div className="mt-3" onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-qa-page]"); if (b) { setPageIndex(Number(b.getAttribute("data-qa-page")) || 0); const lid = b.getAttribute("data-qa-layer"); setSel(lid ? [lid] : []) } }} dangerouslySetInnerHTML={{ __html: qaHtml }} /> : null}
       </PanelSection>
+      </div>
       <PanelSection title="Approval">
         <p className="flex items-center gap-2 text-sm text-vip-porcelain"><BadgeCheck className="h-4 w-4 text-vip-champagne" aria-hidden />{approvalWord}</p>
-        <button type="button" onClick={() => void doApproval()} disabled={!!busy || opened.approval === "awaiting_approval"} className={`${btnPrimary} mt-2 w-full justify-center`}>{busy === "approval" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}Request approval</button>
+        {/* not gold while the export has blockers — "Fix N issues" is the one primary then */}
+        <button type="button" onClick={() => void doApproval()} disabled={!!busy || opened.approval === "awaiting_approval"} className={`${exportBlockers ? btnGhost : btnPrimary} mt-2 w-full justify-center`}>{busy === "approval" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}Request approval</button>
         <p className="mt-1.5 text-[11px] text-white/50">Your approver decides it in the Command Center; an edit after approval re-opens it.</p>
       </PanelSection>
       <PanelSection title="History">
@@ -1701,16 +1759,8 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
           <button type="button" onClick={() => setCheat(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" className={btnIcon}><Keyboard className="h-4 w-4" aria-hidden /></button>
           <button type="button" onClick={() => { setVersionsOpen(!versionsOpen); setCompare(null) }} aria-pressed={versionsOpen} className={`${btnGhost} ${versionsOpen ? "border-vip-champagne/50 text-vip-champagne" : ""}`}><History className="h-4 w-4" aria-hidden />Versions</button>
           <button type="button" onClick={() => void doApproval()} disabled={!!busy || opened.approval === "awaiting_approval"} className={btnGhost}>{busy === "approval" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}Request approval</button>
-          <span className="relative">
-            <button type="button" onClick={() => setExportMenu(!exportMenu)} aria-expanded={exportMenu} aria-haspopup="menu" className={btnPrimary}>{busy === "pdf" || busy === "png" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}Export<ChevronDown className="h-3.5 w-3.5" aria-hidden /></button>
-            {exportMenu ? (
-              <span role="menu" className="absolute right-0 top-10 z-40 w-64 rounded-xl border border-white/10 bg-vip-ink p-1.5 shadow-2xl shadow-black/60">
-                <button type="button" role="menuitem" onClick={() => void doExport("pdf")} className={menuItem}><Download className="h-4 w-4 text-vip-champagne" aria-hidden /><span><span className="block text-sm">{size.print ? "Print PDF" : "PDF"}</span><span className="block text-[11px] text-white/55">Every page{size.print ? ", with bleed" : ""} · Inter embedded</span></span></button>
-                <button type="button" role="menuitem" onClick={() => void doExport("png")} className={menuItem}><ImageIcon className="h-4 w-4 text-vip-champagne" aria-hidden /><span><span className="block text-sm">PNG of this page</span><span className="block text-[11px] text-white/55">Page {pageIndex + 1} at print resolution</span></span></button>
-                {opened.exports.length ? <span className="block border-t border-white/10 px-2 pb-1 pt-2 text-[11px] text-white/50">Last: {opened.exports[opened.exports.length - 1].format.toUpperCase()} of revision {opened.exports[opened.exports.length - 1].revision} · {when(opened.exports[opened.exports.length - 1].at)}</span> : null}
-              </span>
-            ) : null}
-          </span>
+          <ExportControls layout="bar" blockers={exportBlockers} busy={busy} print={!!size.print} pageNumber={pageIndex + 1} onFix={fixIssues} onExport={(f) => void doExport(f)} menuOpen={exportMenu} onMenu={setExportMenu}
+            last={opened.exports.length ? `Last: ${opened.exports[opened.exports.length - 1].format.toUpperCase()} of revision ${opened.exports[opened.exports.length - 1].revision} · ${when(opened.exports[opened.exports.length - 1].at)}` : null} />
         </span>
       </header>
 
@@ -1983,6 +2033,49 @@ const toggleOn = "border-vip-champagne/60 bg-vip-champagne/15 text-vip-champagne
 const inputCls = "h-8 w-full min-w-0 rounded-md border border-white/10 bg-black/25 px-2 text-[13px] text-vip-porcelain placeholder:text-white/50 focus:border-vip-champagne/70 focus:outline-none focus:ring-1 focus:ring-vip-champagne/40"
 const menuItem = `flex w-full items-start gap-3 rounded-lg px-2.5 py-2 text-left text-vip-porcelain hover:bg-white/[0.06] ${ringCls}`
 
+/** THE EXPORT CONTROLS (round QZ, lane FD — reviewer B: the gold "Export" sat in the top bar while the same screen said "6 to fix
+ *  before export", and the review view's "Print PDF" looked enabled while its status said it could not export). While the export
+ *  has blockers the primary is "Fix N issues" (it opens the list), and every export control is DISABLED, with the reason as its
+ *  description; the export door refuses the same blockers (design-store prepareExport), so this only stops a click that would be
+ *  refused. With none, Export is the primary. ONE component for the top bar and the review view, so the two cannot disagree.
+ *  The review view (below 1024 px) has no "Fix" — nothing can be edited there — and says where it can be. */
+function ExportControls({ layout, blockers, busy, print, pageNumber, onFix, onExport, menuOpen = false, onMenu, last = null }: {
+  layout: "bar" | "review"; blockers: number; busy: string | null; print: boolean; pageNumber: number; onFix?: () => void
+  onExport: (format: "pdf" | "png") => void; menuOpen?: boolean; onMenu?: (open: boolean) => void; last?: string | null
+}) {
+  const blocked = blockers > 0
+  const issues = `${blockers} ${blockers === 1 ? "issue" : "issues"}`
+  const whyId = `ds-export-why-${layout}`
+  const why = blocked ? (layout === "review" ? `Export is off until the ${issues} below ${blockers === 1 ? "is" : "are"} fixed — editing needs a screen at least 1024 px wide.` : `Export is off until the ${issues} in the print check ${blockers === 1 ? "is" : "are"} fixed.`) : null
+  const spin = busy === "pdf" || busy === "png" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />
+  if (layout === "review") {
+    return (
+      <div className="grid gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => onExport("pdf")} disabled={blocked || !!busy} aria-describedby={why ? whyId : undefined} className={`${btnGhost} min-h-touch justify-center`}><Download className="h-4 w-4" aria-hidden />{print ? "Print PDF" : "PDF"}</button>
+          <button type="button" onClick={() => onExport("png")} disabled={blocked || !!busy} aria-describedby={why ? whyId : undefined} className={`${btnGhost} min-h-touch justify-center`}><Download className="h-4 w-4" aria-hidden />PNG (this page)</button>
+        </div>
+        {why ? <p id={whyId} className="text-xs text-white/70">{why}</p> : null}
+      </div>
+    )
+  }
+  return (
+    <span className="relative flex items-center gap-1.5">
+      {blocked && onFix ? <button type="button" onClick={onFix} className={btnPrimary}><TriangleAlert className="h-4 w-4" aria-hidden />Fix {issues}</button> : null}
+      <span title={why ?? undefined}>
+        <button type="button" onClick={() => onMenu?.(!menuOpen)} disabled={blocked} aria-expanded={blocked ? undefined : menuOpen} aria-haspopup="menu" aria-describedby={why ? whyId : undefined} className={blocked ? btnGhost : btnPrimary}>{spin}Export<ChevronDown className="h-3.5 w-3.5" aria-hidden /></button>
+      </span>
+      {why ? <span id={whyId} className="sr-only">{why}</span> : null}
+      {menuOpen && !blocked ? (
+        <span role="menu" className="absolute right-0 top-10 z-40 w-64 rounded-xl border border-white/10 bg-vip-ink p-1.5 shadow-2xl shadow-black/60">
+          <button type="button" role="menuitem" onClick={() => onExport("pdf")} className={menuItem}><Download className="h-4 w-4 text-vip-champagne" aria-hidden /><span><span className="block text-sm">{print ? "Print PDF" : "PDF"}</span><span className="block text-[11px] text-white/55">Every page{print ? ", with bleed" : ""} · Inter embedded</span></span></button>
+          <button type="button" role="menuitem" onClick={() => onExport("png")} className={menuItem}><ImageIcon className="h-4 w-4 text-vip-champagne" aria-hidden /><span><span className="block text-sm">PNG of this page</span><span className="block text-[11px] text-white/55">Page {pageNumber} at print resolution</span></span></button>
+          {last ? <span className="block border-t border-white/10 px-2 pb-1 pt-2 text-[11px] text-white/50">{last}</span> : null}
+        </span>
+      ) : null}
+    </span>
+  )
+}
 function PanelSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
@@ -2138,15 +2231,37 @@ function GradientStops({ g, brand, onChange }: { g: DesignGradient; brand: Desig
     </div>
   )
 }
+/** The slice of a DOM element inertOutside touches — so its guard (scripts/wave159-fd-guard.ts) drives it on a plain object tree. */
+type InertNode = { tagName: string; parentElement: InertNode | null; children: ArrayLike<InertNode>; hasAttribute(n: string): boolean; setAttribute(n: string, v: string): void; removeAttribute(n: string): void }
+/** Make EVERYTHING outside `node` inert while a modal is open (round QZ, lane FD — reviewer B's keyboard walk ran 60 Tab stops out
+ *  of the conflict and restore dialogs into the blurred editor behind them and never came back: the old trap was an onKeyDown on
+ *  the overlay, so it ran only while focus was already inside, and a click on the backdrop dropped focus to <body>). Every sibling
+ *  of the node and of each of its ancestors up to <body> gets `inert` — not focusable, not clickable, out of the accessibility tree.
+ *  Returns the undo, which clears ONLY the `inert` this call set: an element inert before the modal opened stays inert after. */
+function inertOutside(node: InertNode): () => void {
+  const set: InertNode[] = []
+  for (let cur: InertNode = node; cur.parentElement; cur = cur.parentElement) {
+    for (const sib of Array.from(cur.parentElement.children)) {
+      if (sib === cur || sib.hasAttribute("inert")) continue
+      sib.setAttribute("inert", "")
+      set.push(sib)
+    }
+    if (cur.parentElement.tagName.toUpperCase() === "BODY") break
+  }
+  return () => { for (const s of set) s.removeAttribute("inert") }
+}
 function Modal({ label, onClose, size = "md", focusFirst = true, children }: { label: string; onClose: () => void; size?: "md" | "lg" | "xl"; focusFirst?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement | null>(null)
+  const overlayRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     // focus moves in, and goes back to whatever opened the dialog when it closes (WCAG 2.4.3)
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const el = ref.current
+    // everything behind the dialog is inert while it is open, so Tab can only cycle the dialog's own controls
+    const release = overlayRef.current ? inertOutside(overlayRef.current as unknown as InertNode) : () => undefined
     const first = focusFirst ? el?.querySelector<HTMLElement>("button, input, select, textarea") : null
     ;(first ?? el)?.focus()
-    return () => { if (opener?.isConnected) opener.focus() }
+    return () => { release(); if (opener?.isConnected) opener.focus() }
   }, [focusFirst])
   // keep Tab inside the dialog while it is open
   const trap = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -2157,7 +2272,9 @@ function Modal({ label, onClose, size = "md", focusFirst = true, children }: { l
     if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { e.preventDefault(); last.focus() } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
   }
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onKeyDown={(e) => { e.stopPropagation(); trap(e); if (e.key === "Escape") onClose() }}>
+    <div ref={overlayRef} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onKeyDown={(e) => { e.stopPropagation(); trap(e); if (e.key === "Escape") onClose() }}
+      // a press on the backdrop keeps focus in the dialog (it used to fall to <body>, and Tab then left for the editor behind)
+      onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); ref.current?.focus() } }}>
       <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-white/10 bg-vip-ink p-6 text-vip-porcelain shadow-2xl shadow-black/60 focus:outline-none ${size === "xl" ? "max-w-5xl" : size === "lg" ? "max-w-3xl" : "max-w-2xl"}`}>{children}</div>
     </div>
   )
@@ -2186,22 +2303,81 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
  *  templates first, then everything else — nothing hidden), with a filter to change purpose, and each thumbnail drawn FINISHED in
  *  the tenant's brand kit (designGalleryThumbnail: the logo, the listing's facts or a labeled sample listing, sample photographs,
  *  a sample code) instead of the editor's placeholders. */
-function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick }: { brand: DesignBrand; listing: DesignListingFacts | null; purpose: DesignGalleryPurpose | null; onPurpose: (p: DesignGalleryPurpose | null) => void; busy: boolean; onPick: (id: string) => void }) {
+type SamplePhotos = { photos: string[]; portrait: string | null }
+/** The gallery's sample photographs as small data URIs, made in the browser from the same three files DESIGN_GALLERY_SAMPLE names
+ *  (round QZ, lane FD — reviewer B: "Previews use … sample photos" over blank photo slots; the thumbnail draws a photo only from an
+ *  https origin or a data URI, so a page served over http showed none). Each is drawn once to a 360 px canvas and kept as a JPEG;
+ *  null until all are ready (or when any fails), and the gallery then claims no sample photos. Same-origin files only. */
+function useSampleGalleryPhotos(enabled: boolean): SamplePhotos | null {
+  const [made, setMade] = useState<SamplePhotos | null>(null)
+  const started = useRef(false)
+  useEffect(() => {
+    if (!enabled || started.current || typeof document === "undefined") return
+    started.current = true
+    let live = true
+    const toData = (path: string) => new Promise<string | null>((resolve) => {
+      const img = new window.Image()
+      img.onload = () => {
+        try {
+          const w = 360, h = Math.max(1, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w))
+          const c = document.createElement("canvas"); c.width = w; c.height = h
+          const g = c.getContext("2d")
+          if (!g) return resolve(null)
+          g.drawImage(img, 0, 0, w, h)
+          resolve(c.toDataURL("image/jpeg", 0.72))
+        } catch { resolve(null) }
+      }
+      img.onerror = () => resolve(null)
+      img.src = path
+    })
+    void Promise.all([...DESIGN_GALLERY_SAMPLE.photos.map((p) => toData(p.path)), toData(DESIGN_GALLERY_SAMPLE.portrait.path)]).then((r) => {
+      if (!live) return
+      const photos = r.slice(0, -1)
+      if (photos.every((x): x is string => typeof x === "string")) setMade({ photos, portrait: r[r.length - 1] ?? null })
+    })
+    return () => { live = false }
+  }, [enabled])
+  return made
+}
+function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick, listings, onListing, listingsError = null, samplePhotos = null }: { brand: DesignBrand; listing: DesignListingFacts | null; purpose: DesignGalleryPurpose | null; onPurpose: (p: DesignGalleryPurpose | null) => void; busy: boolean; onPick: (id: string) => void
+  /** round QZ (lane FD): "Which listing?" — shown when the studio passes the seat's listings and a chooser */
+  listings?: DesignListingFacts[]; onListing?: (id: string | null) => void; listingsError?: string | null; samplePhotos?: SamplePhotos | null }) {
   const items = (ts: typeof DESIGN_TEMPLATES) => ts.map((t) => ({ id: t.id, label: t.label, sub: `${DESIGN_ARTIFACT_TYPES[t.artifactType].label} · ${DESIGN_SIZES[t.size].label}`, doc: t.build() }))
   const { first, rest } = designGalleryOrder(DESIGN_TEMPLATES, purpose)
   const chips: Array<[DesignGalleryPurpose | null, string]> = [[null, "All templates"], ...(Object.entries(DESIGN_GALLERY_PURPOSES) as Array<[DesignGalleryPurpose, { label: string }]>).map(([k, v]) => [k, v.label] as [DesignGalleryPurpose, string])]
+  // the copy claims sample photographs only where they are drawn: a data URI made here, or an https page (designGalleryThumbnail)
+  const origin = typeof window === "undefined" ? "" : window.location.origin
+  const photosShown = !!samplePhotos || /^https:\/\//.test(origin)
+  const choices = listings ?? []
+  const where = (l: DesignListingFacts) => [l.address, l.city].filter(Boolean).join(", ") || "Unnamed listing"
   return (
     <section aria-labelledby="ds-gallery" className="space-y-4">
       <div>
         <h3 id="ds-gallery" className="text-base font-semibold">Start from a template</h3>
-        <p className="text-sm text-muted-foreground">Every template is drawn in your brand kit&apos;s colors and fonts, and every one is original to this platform. Previews use {listing ? "this listing's facts with" : "a sample listing and"} sample photos; your design starts from the template, and you choose its photos.</p>
+        <p className="text-sm text-muted-foreground">Every template is drawn in your brand kit&apos;s colors and fonts, and every one is original to this platform. {photosShown
+          ? <>Previews use {listing ? "this listing's facts" : "a sample listing"} with sample photos; your design starts from the template, and you choose its photos.</>
+          : <>Previews use {listing ? "this listing's facts" : "a sample listing"}; photo spaces stay empty until you choose your photos in the design.</>}</p>
       </div>
+      {onListing ? (
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium sm:max-w-md">
+            Which listing?
+            <select value={listing?.id ?? ""} onChange={(e) => onListing(e.target.value || null)} disabled={busy} className={`min-h-touch w-full min-w-0 rounded-md border border-border bg-card px-3 text-sm font-normal ${focusRing}`}>
+              <option value="">No listing — preview a sample listing</option>
+              {listing && !choices.some((l) => l.id === listing.id) ? <option value={listing.id}>{where(listing)}</option> : null}
+              {choices.map((l) => <option key={l.id} value={l.id}>{where(l)}{l.price ? ` · $${Math.round(l.price).toLocaleString("en-US")}` : ""}</option>)}
+            </select>
+          </label>
+          {listingsError ? <p role="alert" className="text-sm text-destructive">{listingsError} Pick a sample, or try again later.</p> : !choices.length ? <p className="text-sm text-muted-foreground">You have no listings to design for yet.</p> : null}
+        </div>
+      ) : null}
       {listing ? (
         <p role="status" className="rounded-xl border border-border bg-muted/40 p-3 text-sm">Listing pieces start filled in with <span className="font-semibold">{[listing.address, listing.city].filter(Boolean).join(", ") || "this listing"}</span>: its address, price and facts.</p>
       ) : null}
-      <div role="group" aria-label="Show templates for" className="flex flex-wrap gap-2">
+      {/* one horizontal scroller below sm (seven chips took three rows at 390), wrapping from sm up */}
+      <div role="group" aria-label="Show templates for" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible">
         {chips.map(([k, label]) => (
-          <button key={k ?? "all"} type="button" aria-pressed={purpose === k} onClick={() => onPurpose(k)} className={`min-h-touch rounded-full border px-3 text-sm ${purpose === k ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:border-primary"} ${focusRing}`}>{label}</button>
+          <button key={k ?? "all"} type="button" aria-pressed={purpose === k} onClick={() => onPurpose(k)} className={`min-h-touch shrink-0 whitespace-nowrap rounded-full border px-3 text-sm ${purpose === k ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:border-primary"} ${focusRing}`}>{label}</button>
         ))}
       </div>
       {purpose ? (
@@ -2209,19 +2385,19 @@ function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick }: { bra
           <div>
             <h4 className="text-sm font-semibold">{DESIGN_GALLERY_PURPOSES[purpose].label}</h4>
             <p className="text-xs text-muted-foreground">{DESIGN_GALLERY_PURPOSES[purpose].line}</p>
-            <TemplateGrid brand={brand} listing={listing} busy={busy} onPick={onPick} items={items(first)} />
+            <TemplateGrid brand={brand} listing={listing} samplePhotos={samplePhotos} busy={busy} onPick={onPick} items={items(first)} />
           </div>
           <div>
             <h4 className="text-sm font-semibold">Everything else</h4>
-            <TemplateGrid brand={brand} listing={listing} busy={busy} onPick={onPick} items={items(rest)} />
+            <TemplateGrid brand={brand} listing={listing} samplePhotos={samplePhotos} busy={busy} onPick={onPick} items={items(rest)} />
           </div>
         </>
-      ) : <TemplateGrid brand={brand} listing={listing} busy={busy} onPick={onPick} items={items(rest)} />}
+      ) : <TemplateGrid brand={brand} listing={listing} samplePhotos={samplePhotos} busy={busy} onPick={onPick} items={items(rest)} />}
     </section>
   )
 }
 
-function TemplateGrid({ items, brand, listing, busy, onPick }: { items: Array<{ id: string; label: string; sub: string; doc: DesignDocument }>; brand: DesignBrand; listing: DesignListingFacts | null; busy: boolean; onPick: (id: string) => void }) {
+function TemplateGrid({ items, brand, listing, busy, onPick, samplePhotos = null }: { items: Array<{ id: string; label: string; sub: string; doc: DesignDocument }>; brand: DesignBrand; listing: DesignListingFacts | null; busy: boolean; onPick: (id: string) => void; samplePhotos?: SamplePhotos | null }) {
   const origin = typeof window === "undefined" ? "" : window.location.origin
   return (
     <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -2229,7 +2405,7 @@ function TemplateGrid({ items, brand, listing, busy, onPick }: { items: Array<{ 
         // Only a piece ABOUT a listing previews the listing's facts — the one createFrom binds; any other piece previews the
         // labeled sample, so no card shows a listing its design would not carry.
         const ownListing = listing && DESIGN_ARTIFACT_TYPES[t.doc.artifactType as keyof typeof DESIGN_ARTIFACT_TYPES]?.listing ? listing : null
-        const thumb = designGalleryThumbnail(t.doc, brand, { listing: ownListing, origin, pixelWidth: 240 })
+        const thumb = designGalleryThumbnail(t.doc, brand, { listing: ownListing, origin, pixelWidth: 240, samplePhotos })
         // Every card's SVG is inlined into ONE page, and templates reuse layer ids ("p1"), so an unscoped url(#c-p1) clips
         // a card's photo by ANOTHER card's clip path — the photo vanished from one card of the seller view. Scoped the way
         // the page strip scopes its thumbnails (scopeIds above).
@@ -2242,7 +2418,8 @@ function TemplateGrid({ items, brand, listing, busy, onPick }: { items: Array<{ 
               <span className="text-sm font-medium leading-tight">{t.label}</span>
               <span className="text-xs text-muted-foreground">{t.sub}</span>
               {/* the tag sits under the piece, never over it, so it cannot hide a heading */}
-              <span className="mt-auto w-fit rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{thumb.sampleListing ? "Sample listing" : "Sample photos"}</span>
+              {/* round QZ (lane FD): the tag says "Sample photos" only when a sample photograph was drawn in this card */}
+              {thumb.sampleListing || thumb.samplePhotos ? <span className="mt-auto w-fit rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{thumb.sampleListing ? "Sample listing" : "Sample photos"}</span> : null}
             </button>
           </li>
         )
@@ -2253,7 +2430,10 @@ function TemplateGrid({ items, brand, listing, busy, onPick }: { items: Array<{ 
 
 // ── the round Z review repairs, driven by their guard (C2 merge base, C4 restore conflict, C8 radio keys, C7 slider token) ──────
 /** The conflict rules and two controls this editor renders, handed to scripts/wave159-zrc-guard.ts so it drives the SAME code.
- *  @proofSeam test:wave159-zrc (wave 159 round Z review repair) and test:wave159-qt (round QZ, the gallery) drive designStudioEditorProofSeam directly on fixture inputs; its production caller is in this file. */
+ *  @proofSeam test:wave159-zrc (wave 159 round Z review repair), test:wave159-qt (round QZ, the gallery) and test:wave159-fd (round QZ, the export gate and the modal) drive designStudioEditorProofSeam directly on fixture inputs; its production caller is in this file. */
 export const designStudioEditorProofSeam = { mergeForConflict, conflictAfterRefusal, restoreConflict, conflictChoices, CHOICE_LABEL, radioKeyDown, rovingStop, Seg, Slider, Swatches,
   // round QZ (lane QT): the gallery as the studio shows it — test:wave159-qt renders it to static markup and reads its thumbnails
-  GalleryView }
+  GalleryView,
+  // round QZ (lane FD): test:wave159-fd renders the export controls with and without blockers, and drives the modal's inert walk
+  // on a plain object tree
+  ExportControls, inertOutside }

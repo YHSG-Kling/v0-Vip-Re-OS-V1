@@ -312,6 +312,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
 
   // Dialog states
   const [isCreateCampaignOpen, setIsCreateCampaignOpen] = useState(false)
+  // round QZ (lane FD): whether the Command Center has nothing in it yet (null until it has read) — its ONE empty state then carries
+  // "New campaign", and the hero's trigger steps aside so the empty page offers one primary and one secondary action
+  const [commandEmpty, setCommandEmpty] = useState<boolean | null>(null)
+  const openNewCampaign = () => setIsCreateCampaignOpen(true)
   const [isCreateAssetOpen, setIsCreateAssetOpen] = useState(false)
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false)
   // TOMBSTONE (orphan doctrine §1.3, unread-state-census) — `isRegistryOpen`
@@ -1756,24 +1760,27 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
           label="Email campaign draft"
           hint="Find your new draft in the Campaigns tab — refine the body, run brand-voice + compliance checks, then send."
         />
-        {/* Header */}
-        <Card className="border-2 shadow-lg bg-gradient-to-r from-violet-50 to-fuchsia-50 dark:from-violet-950/20 dark:to-fuchsia-950/20">
-          <CardHeader>
+        {/* Header — round QZ (lane FD): the page title is the shell header's; the hero keeps the h1 for the outline but does not
+            print "Marketing Studio" a second time, wears the app's primary token instead of violet, and its "New Campaign" is a
+            secondary action (the Command Center's "Design Studio" is the page's one primary). While the Command Center is EMPTY,
+            its one empty state offers "New campaign" itself, so the hero's trigger steps aside (the dialog stays mounted). */}
+        <Card className="border shadow-sm bg-card">
+          <CardHeader className="py-4">
             <div className="flex items-center justify-between flex-wrap gap-4">
-              <div className="flex items-center gap-4">
-                <div className="rounded-2xl bg-violet-600 p-3">
-                  <Megaphone className="h-8 w-8 text-white" />
+              <div className="flex min-w-0 items-center gap-4">
+                <div className="rounded-2xl bg-primary p-3">
+                  <Megaphone className="h-6 w-6 text-primary-foreground" aria-hidden />
                 </div>
-                <div>
-                  <h1 className="text-3xl lg:text-4xl font-bold text-foreground">Marketing Studio</h1>
-                  <p className="text-muted-foreground">
-                    Unified command center for campaigns, assets, and content scheduling
+                <div className="min-w-0">
+                  <h1 className="sr-only">Marketing Studio</h1>
+                  <p className="text-sm text-muted-foreground">
+                    Campaigns, content and their schedule in one place
                   </p>
                   {cadence && (
                     <p className="text-xs text-muted-foreground mt-1">
                       {describeCadence("Newsletter", cadence.newsletter)} ·{" "}
                       {describeCadence("Social", cadence.social)}{" "}
-                      <a href="/settings/blog-cadence" className="text-violet-700 hover:underline">
+                      <a href="/settings/blog-cadence" className="font-medium text-primary underline-offset-2 hover:underline">
                         Change
                       </a>
                     </p>
@@ -1782,12 +1789,14 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
               </div>
               <div className="flex items-center gap-2">
                 <Dialog open={isCreateCampaignOpen} onOpenChange={setIsCreateCampaignOpen}>
-                  <DialogTrigger asChild>
-                    <Button className="bg-violet-600 hover:bg-violet-700">
-                      <Plus className="mr-2 h-4 w-4" />
-                      New Campaign
-                    </Button>
-                  </DialogTrigger>
+                  {activeTab === "command" && commandEmpty ? null : (
+                    <DialogTrigger asChild>
+                      <Button variant="outline">
+                        <Plus className="mr-2 h-4 w-4" />
+                        New Campaign
+                      </Button>
+                    </DialogTrigger>
+                  )}
                   <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                       <DialogTitle>Create New Campaign</DialogTitle>
@@ -1845,7 +1854,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                           </Select>
                         </div>
                       </div>
-                      <Button onClick={handleCreateCampaign} disabled={!newCampaign.campaignType} className="w-full bg-violet-600 hover:bg-violet-700">
+                      <Button onClick={handleCreateCampaign} disabled={!newCampaign.campaignType} className="w-full">
                         Create Campaign
                       </Button>
                     </div>
@@ -1856,206 +1865,131 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
           </CardHeader>
         </Card>
 
-        {/* Quick Stats */}
+        {/* round QZ (lane FD) TOMBSTONE — the four legacy KPI tiles (Active Campaigns, Pending Approval, Total Assets, Upcoming
+            Events) and the "Your studio is ready for launch / Create First Campaign" block that sat here are GONE. They counted
+            getMarketingStudioDashboard's campaigns and assets, a different source from the content index the Command Center counts,
+            so one screen read "Pending Approval 0" beside "Awaiting approval 1" and "Total Assets 0" beside "Everything 4" (reviewer B).
+            Survivors, one counter each: pieces and approvals — the Command Center's stage strip over its content index
+            (components/content-command-center.tsx, `stageCount`); live campaigns — the Ops tab's health strip
+            (components/marketing-ops-panel.tsx:55, "Active Campaigns"); upcoming events — the Overview tab's list below (the
+            `dashboard?.upcomingEvents` card); the empty studio — the Command Center's ONE empty state ("Open the Design Studio" /
+            "New campaign"). The dashboard read still loads for the Overview tab, and a refused read is still said here. */}
         {dashboardError && (
           <div className="rounded-lg border border-yellow-200 bg-yellow-50 dark:bg-yellow-950/20 dark:border-yellow-800 px-4 py-3 flex items-center gap-3 text-sm text-yellow-800 dark:text-yellow-200">
             <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>Dashboard metrics could not be loaded: {dashboardError}. Other Studio features are still available.</span>
+            <span>The studio overview could not be loaded: {dashboardError}. Other Studio features are still available.</span>
           </div>
         )}
-        {dashboard && (() => {
-          const activeCampaigns = dashboard.campaignsByStatus.live ?? 0
-          const pendingApproval = dashboard.assetsByApproval.pending ?? 0
-          const totalAssets = dashboard.totalAssets
-          const upcomingEventsCount = dashboard.upcomingEvents.length
-          const isEmpty = dashboard.totalCampaigns === 0 && totalAssets === 0
-
-          return (
-            <>
-              {isEmpty && (
-                <div className="rounded-xl border-2 border-dashed border-violet-200 dark:border-violet-800 bg-violet-50/50 dark:bg-violet-950/10 p-8 text-center space-y-3">
-                  <Rocket className="h-10 w-10 text-violet-500 mx-auto" />
-                  <h3 className="font-semibold text-lg text-foreground">Your studio is ready for launch</h3>
-                  <p className="text-muted-foreground text-sm max-w-sm mx-auto">
-                    Create your first campaign and upload assets to start tracking performance here.
-                  </p>
-                  <Button
-                    className="bg-violet-600 hover:bg-violet-700 mt-2"
-                    onClick={() => setIsCreateCampaignOpen(true)}
-                  >
-                    <Plus className="mr-2 h-4 w-4" />
-                    Create First Campaign
-                  </Button>
-                </div>
-              )}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <Card>
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Active Campaigns</p>
-                        <p className="text-2xl font-bold">{activeCampaigns}</p>
-                        {dashboard.totalCampaigns > 0 && activeCampaigns === 0 && (
-                          <p className="text-xs text-muted-foreground mt-0.5">{dashboard.totalCampaigns} total</p>
-                        )}
-                      </div>
-                      <div className="h-12 w-12 rounded-lg bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
-                        <Play className="h-6 w-6 text-green-600" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Pending Approval</p>
-                        <p className="text-2xl font-bold">{pendingApproval}</p>
-                      </div>
-                      <div className="h-12 w-12 rounded-lg bg-yellow-100 dark:bg-yellow-900/30 flex items-center justify-center">
-                        <Clock className="h-6 w-6 text-yellow-700" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Total Assets</p>
-                        <p className="text-2xl font-bold">{totalAssets}</p>
-                      </div>
-                      <div className="h-12 w-12 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
-                        <Image className="h-6 w-6 text-blue-600" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Upcoming Events</p>
-                        <p className="text-2xl font-bold">{upcomingEventsCount}</p>
-                      </div>
-                      <div className="h-12 w-12 rounded-lg bg-violet-100 dark:bg-violet-900/30 flex items-center justify-center">
-                        <CalendarIcon className="h-6 w-6 text-violet-600" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-            </>
-          )
-        })()}
 
         {/* Main Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-4 md:grid-cols-7 lg:grid-cols-7 gap-1 h-auto bg-muted p-2 rounded-xl">
+          {/* round QZ (lane FD): three columns below sm (at 390 the active "Command Center" overflowed its quarter cell onto "Content Lab"),
+              labels wrap inside their cell, and the active tab wears the app's primary token, not violet */}
+          <TabsList className="grid w-full grid-cols-3 sm:grid-cols-4 md:grid-cols-7 gap-1 h-auto bg-muted p-2 rounded-xl">
             <TabsTrigger
               value="ad-os"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Rocket className="h-4 w-4" />
-              <span className="text-xs">Ad OS</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Ad OS</span>
             </TabsTrigger>
             <TabsTrigger
               value="overview"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <LayoutDashboard className="h-4 w-4" />
-              <span className="text-xs">Overview</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Overview</span>
             </TabsTrigger>
             <TabsTrigger
               value="campaigns"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Megaphone className="h-4 w-4" />
-              <span className="text-xs">Campaigns</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Campaigns</span>
             </TabsTrigger>
             <TabsTrigger
               value="assets"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Image className="h-4 w-4" />
-              <span className="text-xs">Assets</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Assets</span>
             </TabsTrigger>
             <TabsTrigger
               value="calendar"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <CalendarIcon className="h-4 w-4" />
-              <span className="text-xs">Calendar</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Calendar</span>
             </TabsTrigger>
             <TabsTrigger
               value="newsletters"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Mail className="h-4 w-4" />
-              <span className="text-xs">Newsletters</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Newsletters</span>
             </TabsTrigger>
             <TabsTrigger
               value="qr"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <QrCode className="h-4 w-4" />
-              <span className="text-xs">QR Links</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">QR Links</span>
             </TabsTrigger>
             <TabsTrigger
               value="mail"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Truck className="h-4 w-4" />
-              <span className="text-xs">Direct Mail</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Direct Mail</span>
             </TabsTrigger>
             <TabsTrigger
               value="blog"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Newspaper className="h-4 w-4" />
-              <span className="text-xs">Blog</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Blog</span>
             </TabsTrigger>
             <TabsTrigger
               value="podcast"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Mic className="h-4 w-4" />
-              <span className="text-xs">Podcast</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Podcast</span>
             </TabsTrigger>
             <TabsTrigger
               value="omnichannel"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Sparkles className="h-4 w-4" />
-              <span className="text-xs">Omnichannel</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Omnichannel</span>
             </TabsTrigger>
             <TabsTrigger
               value="ops"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Activity className="h-4 w-4" />
-              <span className="text-xs">Ops</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Ops</span>
             </TabsTrigger>
             <TabsTrigger
               value="lab"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Sparkles className="h-4 w-4" />
-              <span className="text-xs">Content Lab</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Content Lab</span>
             </TabsTrigger>
             <TabsTrigger
               value="command"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Search className="h-4 w-4" />
-              <span className="text-xs">Command Center</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Command Center</span>
             </TabsTrigger>
           </TabsList>
 
           {/* Content and Channel Command Center (wave 154, lane 154G2 — G7): one scoped index of every canonical content
               record, with each action calling its existing writer. Loaded on demand so the studio entry stays light. */}
           <TabsContent value="command" className="space-y-6">
-            {activeTab === "command" && <ContentCommandCenter initialGallery={initialGallery} />}{activeTab === "command" && <ArtifactPdfStudio />}{activeTab === "command" && <CalculatorStudio />}
+            {activeTab === "command" && <ContentCommandCenter initialGallery={initialGallery} onNewCampaign={openNewCampaign} onEmptyChange={setCommandEmpty} />}{activeTab === "command" && <ArtifactPdfStudio />}{activeTab === "command" && <CalculatorStudio />}
           </TabsContent>
 
           {/* Content Lab — the legacy content-studio body, mounted (lane 85E). */}

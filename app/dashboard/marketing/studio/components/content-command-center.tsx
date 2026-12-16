@@ -122,10 +122,35 @@ function MediaTile({ r }: { r: CatalogRow }) {
   )
 }
 
-export default function ContentCommandCenter({ initialGallery = null }: { initialGallery?: { purpose: string | null; listingId: string | null } | null } = {}) {
+// ── ROUND QZ (lane FD): ONE count source and ONE empty state ────────────────────────────────────────────────────────────────
+// Reviewer B read "Approval and next steps — Nothing here is waiting on a decision." beside the stage chip "Awaiting approval 1"
+// and step 04 "1 awaiting approval", and an empty studio said "empty" twice with three calls to action. Every number below comes
+// from the same rows the stage strip counts (the content index getContentCommandCenter returns), and the empty studio is ONE block.
+/** PURE — what the decisions card says when nothing waits on THIS viewer: the pieces awaiting approval are with their approver,
+ *  counted from the same rows as the stage strip and step 04, so the card can never read "nothing" beside "Awaiting approval 1". */
+function decisionsEmptyLine(awaitingApproval: number): string {
+  if (awaitingApproval <= 0) return "Nothing is waiting on your decision."
+  return `Nothing is waiting on your decision — ${awaitingApproval} ${awaitingApproval === 1 ? "piece is with its approver" : "pieces are with their approver"}.`
+}
+/** PURE — the studio is EMPTY (one empty state, the zero-only grids hidden) only when a read SUCCEEDED, returned nothing, and no
+ *  search narrowed it: a failed read is an error, never "nothing made yet"; a search with no match is a search result. */
+function studioIsEmpty(s: { loaded: boolean; error: string | null; total: number; query: string }): boolean {
+  return s.loaded && !s.error && s.total === 0 && !s.query.trim()
+}
+/** @proofSeam test:wave159-fd drives these on fixture rows; their production caller is ContentCommandCenter below. */
+export const contentCommandCenterProofSeam = { decisionsEmptyLine, studioIsEmpty }
+
+export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange }: {
+  initialGallery?: { purpose: string | null; listingId: string | null } | null
+  /** round QZ (lane FD): the studio's "New campaign" dialog — the empty state's secondary action (else a link to the Campaigns tab) */
+  onNewCampaign?: () => void
+  /** round QZ (lane FD): told whether the Command Center is empty, so the page shows ONE empty state */
+  onEmptyChange?: (empty: boolean) => void
+} = {}) {
   const [rows, setRows] = useState<CatalogRow[]>([])
   const [stages, setStages] = useState<Array<{ stage: Stage; label: string }>>([])
   const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [scopeLabel, setScopeLabel] = useState<string | null>(null)
@@ -155,6 +180,7 @@ export default function ContentCommandCenter({ initialGallery = null }: { initia
     setLoading(true)
     const res = await getContentCommandCenter({ search: query.trim() || null })
     setLoading(false)
+    setLoaded(true)
     setStages(res.stages ?? [])
     if (!res.success) { setError(res.error ?? "Your content couldn't be loaded."); setRows([]); return }
     setError(null)
@@ -203,6 +229,10 @@ export default function ContentCommandCenter({ initialGallery = null }: { initia
   }, [shown])
   const selected = rows.find((r) => r.key === selectedKey) ?? null
   const stripStages = stages.filter((s) => MAIN_STAGES.includes(s.stage) || (stageCount.get(s.stage) ?? 0) > 0)
+  // round QZ (lane FD): step 04's count IS the one the decisions card states (same rows, same filter) — read from `flow`
+  const awaitingShown = flow.find((f) => f.n === "04")?.count ?? 0
+  const empty = studioIsEmpty({ loaded, error, total: rows.length, query })
+  useEffect(() => { onEmptyChange?.(empty) }, [empty, onEmptyChange])
 
   function choose(r: CatalogRow) {
     setSelectedKey(r.key); setActionMessage(null); setQrTarget(r.qrLinks[0]?.targetUrl ?? ""); setLinkTo(""); setComplianceNote("")
@@ -264,9 +294,11 @@ export default function ContentCommandCenter({ initialGallery = null }: { initia
           </p>
           <p className="pt-1 text-xs text-muted-foreground">Showing: <span className="font-medium text-foreground">{scopeLabel ?? "unknown scope"}</span></p>
         </div>
-        <form className="flex w-full flex-wrap items-center gap-2 sm:w-auto" role="search" onSubmit={(e) => { e.preventDefault(); setQuery(search) }}>
+        {/* round QZ (lane FD): hidden while the studio is EMPTY (nothing to search; its one empty state below carries "Open the
+            Design Studio"). The search box takes the whole first row below sm — at 390 it was squeezed to ~65 px beside two buttons. */}
+        {empty ? null : <form className="flex w-full flex-wrap items-center gap-2 sm:w-auto" role="search" onSubmit={(e) => { e.preventDefault(); setQuery(search) }}>
           <label htmlFor="ccc-search" className="sr-only">Search a topic, title or campaign</label>
-          <div className="relative min-w-0 flex-1 sm:w-64">
+          <div className="relative min-w-0 basis-full sm:basis-auto sm:flex-1 sm:w-64">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input id="ccc-search" className="min-h-touch pl-8" placeholder="Topic, title or campaign" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
@@ -277,7 +309,7 @@ export default function ContentCommandCenter({ initialGallery = null }: { initia
           <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: null })}>
             <Palette className="mr-1.5 h-4 w-4" aria-hidden />Design Studio
           </Button>
-        </form>
+        </form>}
       </section>
       {/* The Design Studio is a `fixed inset-0` dialog, but it sat here as a direct child of this `space-y-6` column, and
           Tailwind v4's space-y gives every child but the last a bottom margin — so the dialog stopped 24 px short of the
@@ -304,7 +336,7 @@ export default function ContentCommandCenter({ initialGallery = null }: { initia
 
       {notice ? <p role="status" className="rounded-xl border border-warning/30 bg-warning/5 px-4 py-3 text-sm text-warning">{notice}</p> : null}
 
-      <nav aria-label="Filter by where it stands" className="flex flex-wrap gap-2">
+      {empty ? null : <nav aria-label="Filter by where it stands" className="flex flex-wrap gap-2">
         <button type="button" aria-pressed={stage === "all"} onClick={() => setStage("all")} className={`inline-flex min-h-touch items-center gap-2 rounded-full border px-3 text-sm font-medium ${stage === "all" ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted"} ${focusRing}`}>
           Everything <span className="tabular-nums opacity-80">{rows.length}</span>
         </button>
@@ -314,12 +346,29 @@ export default function ContentCommandCenter({ initialGallery = null }: { initia
             {s.label} <span className="tabular-nums opacity-80">{stageCount.get(s.stage) ?? 0}</span>
           </button>
         ))}
-      </nav>
+      </nav>}
 
       {error ? (
         <SurfaceState kind="error" title={error} detail="Nothing below is a real reading until it loads. Try again in a moment." next={{ label: "Reload the Command Center", href: "/dashboard/marketing/studio?tab=command" }} />
       ) : loading && rows.length === 0 ? (
         <SurfaceState kind="loading" title="Loading your content" />
+      ) : empty ? (
+        // THE ONE EMPTY STATE (round QZ, lane FD): one primary, one secondary — the zero-only flow grid, the empty decisions card
+        // and the empty artifact list wait until something exists
+        <section aria-labelledby="ccc-empty" data-surface-state="empty" className="mx-auto max-w-xl space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
+          <h3 id="ccc-empty" className="text-lg font-semibold text-foreground">Nothing has been made yet in what you can see.</h3>
+          <p className="text-sm text-muted-foreground">Start a piece in the studio — a flyer, a postcard, a newsletter or a slide deck, drawn in your brand kit — or set up a campaign first. New pieces appear here as soon as they are drafted.</p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: null })}>
+              <Palette className="mr-1.5 h-4 w-4" aria-hidden />Open the Design Studio
+            </Button>
+            {onNewCampaign ? (
+              <Button type="button" variant="outline" className="min-h-touch" onClick={onNewCampaign}>New campaign</Button>
+            ) : (
+              <a href="/dashboard/marketing/studio?tab=campaigns" className={`inline-flex min-h-touch items-center rounded-md border border-border px-4 text-sm font-medium text-foreground hover:bg-muted ${focusRing}`}>New campaign</a>
+            )}
+          </div>
+        </section>
       ) : (
         <>
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
@@ -338,10 +387,11 @@ export default function ContentCommandCenter({ initialGallery = null }: { initia
               </ol>
             </section>
 
-            <section aria-labelledby="ccc-decisions" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+            {/* h-fit: the card is as tall as what it says (it stretched to the flow grid's 530 px around one line) */}
+            <section aria-labelledby="ccc-decisions" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm">
               <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
               {decisions.length === 0 ? (
-                <p className="mt-3 text-sm text-muted-foreground">Nothing here is waiting on a decision.</p>
+                <p className="mt-3 text-sm text-muted-foreground">{decisionsEmptyLine(awaitingShown)}</p>
               ) : (
                 // Two renderings of ONE list (wave 159, 159K2 follow-up 2): below md each decision is a card, from md up the
                 // same decisions sit in a table inside a horizontal scroll container. Both call the one `choose` handler
@@ -407,8 +457,9 @@ export default function ContentCommandCenter({ initialGallery = null }: { initia
               </div>
               {shown.length === 0 ? (
                 <div className="mt-5">
-                  <SurfaceState kind="empty" title={rows.length === 0 ? (query ? "Nothing matches that search in what you can see." : "Nothing has been made yet in what you can see.") : "Nothing is in that stage right now."}
-                    detail={rows.length === 0 ? "New pieces appear here as soon as they are drafted — an idea, a post, a mail piece or a video." : "Choose Everything to see the rest."}
+                  {/* an empty studio never reaches here (the one empty state above); this is a search with no match or an empty stage */}
+                  <SurfaceState kind="empty" title={rows.length === 0 ? "Nothing matches that search in what you can see." : "Nothing is in that stage right now."}
+                    detail={rows.length === 0 ? "Try another word, or clear the search to see everything." : "Choose Everything to see the rest."}
                     next={{ label: "Start a piece in the studio", href: "/dashboard/marketing/studio?tab=assets" }} />
                 </div>
               ) : (
@@ -662,7 +713,7 @@ function DelegatedMarketingCard() {
               {board.teams.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
             </SelectContent>
           </Select>
-          <label className="flex min-h-touch items-center gap-2 text-xs"><input type="checkbox" checked={approve} onChange={(e) => setApprove(e.target.checked)} /> may also approve</label>
+          <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={approve} onChange={(e) => setApprove(e.target.checked)} /> may also approve</label>
           <Button size="sm" disabled={working} onClick={() => void grant()} className="min-h-touch">{working ? <Loader2 className="mr-1 h-3 w-3 motion-safe:animate-spin" aria-hidden /> : null}Delegate</Button>
         </div>
         {message && <p role="status" className="text-xs">{message}</p>}

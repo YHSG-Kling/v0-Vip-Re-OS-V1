@@ -31,9 +31,12 @@ type Kind = "book" | "listing_deck" | "education_deck"
 const BOOK_SIZES = [["letter", "US Letter 8.5×11"], ["a4", "A4"], ["trade_6x9", "Trade paperback 6×9"], ["half_letter", "Half-letter booklet"]] as const
 const DECK_SIZES = [["slide_16x9", "Widescreen 16:9"], ["letter_landscape", "Letter landscape"], ["a4_landscape", "A4 landscape"]] as const
 const BOOK_PURPOSES = [["guide", "Guide"], ["local_market_booklet", "Local-market booklet"], ["full_book", "Full book"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["recruiting_kit", "Recruiting kit"], ["consultation_handout", "Consultation handout"]] as const
+// Round QZ (lane FD): plain words. Reviewer B read "Seller copy (can be sent) — None of the seller's figures" as a contradiction (the
+// copy named for the seller leaves out the seller's figures); the copies are named for what they ARE — the private meeting copy and
+// the shareable one — and each says exactly what it carries.
 const DECK_COPIES = [
-  ["agent_meeting", "My meeting copy (private — net sheet and value range)", "Shown in the listing meeting. Never sent."],
-  ["seller_distribution", "Seller copy (can be sent)", "None of the seller's figures. Sent once you approve it."],
+  ["agent_meeting", "Meeting copy — private, includes the net sheet and value range", "Shown in the listing meeting. Never sent."],
+  ["seller_distribution", "Shareable copy — no net sheet or value range", "Leaves out the net sheet and the value range. Sent once you approve it."],
 ] as const
 type DeckCopy = (typeof DECK_COPIES)[number][0]
 const DECK_PURPOSES = [["buyer_consultation", "Buyer consultation"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["local_market", "Local market"], ["recruiting", "Recruiting"]] as const
@@ -161,7 +164,7 @@ export default function ArtifactPdfStudio() {
           <label className="space-y-1 text-sm">Stored presentation
             <select className={input} value={presentationId} onChange={(e) => setPresentationId(e.target.value)}>
               <option value="">Choose a presentation…</option>
-              {(data?.presentations ?? []).map((p) => <option key={p.id} value={p.id} disabled={p.slides === 0}>{p.address}{p.builtAt ? ` · built ${p.builtAt.slice(0, 10)}` : ""}{p.slides ? ` · ${p.slides} slides` : " · no deck"}</option>)}
+              {(data?.presentations ?? []).map((p) => <option key={p.id} value={p.id} disabled={p.slides === 0}>{p.address}{p.slides ? ` · ${p.slides} slides` : " · no deck"}{p.builtAt && /^\d{4}-\d{2}-\d{2}/.test(p.builtAt) ? ` · built ${new Date(`${p.builtAt.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : ""}</option>)}
             </select>
           </label>
           <label className="space-y-1 text-sm">Slide size
@@ -181,12 +184,12 @@ export default function ArtifactPdfStudio() {
             </div>
           </fieldset>
           <p className="text-xs text-muted-foreground md:col-span-2">{deckAudience === "seller_distribution"
-            ? "The seller copy prints the full presentation with none of the seller's figures: the value range and the net sheet are explained, not priced, and any slide that writes a figure is left out. If it cannot be checked for those figures, it is not printed. Once approved it can go out by email, text, the seller's portal or mail."
+            ? "The shareable copy prints the full presentation with none of the seller's figures: the value range and the net sheet are explained, not priced, and any slide that writes a figure is left out. If it cannot be checked for those figures, it is not printed. Once approved it can go out by email, text, the seller's portal or mail."
             : "The meeting copy prints the presentation's recorded CMA and net sheet exactly; if the stored slides and the record disagree, nothing is printed. It is shown in the meeting and never sent — it can never become a public lead magnet."}</p>
           <div>
             <button className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={busy || !presentationId}
-              onClick={() => run(() => createListingPresentationPdfAction({ presentationId, pageSize: deckSize, audience: deckAudience }), deckAudience === "seller_distribution" ? "Seller copy rendered and verified — preview it below, approve it, then send it from the shelf." : "Meeting copy rendered and verified — preview it below, then approve. It stays private to the meeting.")}>
-              {busy ? "Working…" : deckAudience === "seller_distribution" ? "Create seller copy PDF" : "Create meeting copy PDF"}
+              onClick={() => run(() => createListingPresentationPdfAction({ presentationId, pageSize: deckSize, audience: deckAudience }), deckAudience === "seller_distribution" ? "Shareable copy rendered and verified — preview it below, approve it, then send it from the shelf." : "Meeting copy rendered and verified — preview it below, then approve. It stays private to the meeting.")}>
+              {busy ? "Working…" : deckAudience === "seller_distribution" ? "Create shareable copy PDF" : "Create meeting copy PDF"}
             </button>
           </div>
         </div>
@@ -223,7 +226,8 @@ export default function ArtifactPdfStudio() {
 
       <div className="space-y-2">
         <h3 className="font-medium">Your books and presentations</h3>
-        {(data?.artifacts ?? []).length === 0 && <p className="text-sm text-muted-foreground">Nothing created yet.</p>}
+        {/* round QZ (lane FD): it said "Nothing created yet." under a stored presentation — the list is of PDFs made here */}
+        {(data?.artifacts ?? []).length === 0 && <p className="text-sm text-muted-foreground">No PDFs made yet — choose a copy and press Create.</p>}
         <ul className="space-y-2">
           {(data?.artifacts ?? []).map((a) => (
             <li key={a.documentId} className="rounded-md border p-3 text-sm">
@@ -234,7 +238,7 @@ export default function ArtifactPdfStudio() {
                 </span>
               </div>
               <p className="text-xs text-muted-foreground">
-                {a.kind === "book_edition" ? "Book" : a.kind === "presentation_deck" ? (a.privateMeetingCopy ? "Presentation — your meeting copy" : a.audience === "seller_distribution" ? "Presentation — seller copy" : "Presentation") : "Meeting kit"} ·{a.pageCount} pages · {(a.byteSize / 1024).toFixed(0)} KB · {a.pageSize.replace(/_/g, " ")} · {a.printReady ? "print-ready (fonts embedded)" : "screen edition (fonts not embedded)"} · {a.privacyClass === "private_client" ? "private to the client" : "public marketing"} · checksum {a.sha256.slice(0, 12)}
+                {a.kind === "book_edition" ? "Book" : a.kind === "presentation_deck" ? (a.privateMeetingCopy ? "Presentation — your meeting copy" : a.audience === "seller_distribution" ? "Presentation — shareable copy" : "Presentation") : "Meeting kit"} ·{a.pageCount} pages · {(a.byteSize / 1024).toFixed(0)} KB · {a.pageSize.replace(/_/g, " ")} · {a.printReady ? "print-ready (fonts embedded)" : "screen edition (fonts not embedded)"} · {a.privacyClass === "private_client" ? "private to the client" : "public marketing"} · checksum {a.sha256.slice(0, 12)}
                 {a.deliveries ? ` · ${a.deliveries} delivery receipt(s)` : ""}{a.qr ? ` · tracked QR /${a.qr.slug}` : ""}
               </p>
               {a.rightsRefused.length > 0 && <p className="text-xs text-amber-800">Left out: {a.rightsRefused.join("; ")}</p>}
@@ -247,7 +251,7 @@ export default function ArtifactPdfStudio() {
                   <button className="rounded border px-2 py-1" disabled={busy} onClick={() => void showGoesOut(a.documentId, a.contactId!)}>{goesOut?.documentId === a.documentId ? "Close" : "How it goes out"}</button>
                 )}
                 {a.privateMeetingCopy && (
-                  <span className="text-xs text-muted-foreground">Your private meeting copy (net sheet and value range) — shown in the meeting, never sent. Send the seller copy instead.</span>
+                  <span className="text-xs text-muted-foreground">Your private meeting copy (net sheet and value range) — shown in the meeting, never sent. Send the shareable copy instead.</span>
                 )}
                 {a.state === "rendered_verified" && !a.superseded && (
                   <button className="rounded border px-2 py-1" disabled={busy} onClick={() => run(() => approveArtifactAction({ documentId: a.documentId, sha256: a.sha256 }), "Approved.")}>Approve this file</button>
