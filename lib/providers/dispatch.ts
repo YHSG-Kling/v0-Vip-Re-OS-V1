@@ -514,6 +514,7 @@ async function autonomyGate(args: {
   // ISA rule), NOT a reply inside the person's own live thread (channelPurpose "conversation" — they wrote first), and NOT a
   // send that names the person initiating it (DispatchActorContext.userId, "the user initiating the dispatch").
   let machineSend: { toClient: boolean; standingGrant: boolean; grantNote: string | null } | null = null
+  let coveringGrantId: string | null = null
   const machineOnItsOwnToClient = !!args.contactId && !args.leadId && !args.userId && args.channelPurpose !== "conversation"
   if (!humanApproved && effective === null && MACHINE_ACTOR_MANAGERS.has(managerKey) && machineOnItsOwnToClient) {
     let covered = { covered: false, grantId: null as string | null, reason: "the standing grants could not be read" }
@@ -523,8 +524,31 @@ async function autonomyGate(args: {
       covered = await machineGrantCoversSend(undefined, { brokerageId: args.brokerageId, channel: channel ?? "email", contactId: args.contactId ?? null })
     } catch { /* fail closed below */ }
     machineSend = { toClient: true, standingGrant: covered.covered, grantNote: covered.reason }
+    coveringGrantId = covered.covered ? covered.grantId : null
   }
   const decision = autonomyDecision({ managerKey, effective, humanApproved, accuracyGate, authorityLevel, machineSend })
+  // THE GRANT'S DAILY CAP COUNTS THIS SEND (wave 159 round QZ, integration — independent review A, P1-A). The cap is read off
+  // release receipts (lib/kernel/approval-authority.ts readMachineGrantFacts → releasedToday, action
+  // MACHINE_GRANT_ACTIONS.release), and the held-draft release was their only writer, so a send this gate admitted under a grant
+  // left none and the signed max_per_day never bound. The receipt is written BEFORE the send goes (a send that then fails is
+  // still counted — the conservative side), and a receipt that cannot be written HOLDS the send: a cap that cannot be counted is
+  // not a cap (fail closed, CLAUDE.md §4).
+  if (decision.allow && machineSend?.standingGrant && coveringGrantId) {
+    let receipted = false
+    try {
+      const [{ withActionLedger }, { MACHINE_GRANT_ACTIONS }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/kernel/approval-authority")])
+      const r = await withActionLedger({
+        brokerageId: args.brokerageId, action: MACHINE_GRANT_ACTIONS.release, actor: { type: "manager", managerKey: "ai_isa" },
+        subject: { type: "contact", id: args.contactId ?? null }, channel: channel ?? "email", systemSource: args.systemSource ?? null,
+        idempotencyKey: `authority:machine_release:dispatch:${coveringGrantId}:${globalThis.crypto.randomUUID()}`,
+        reasonCode: "SERVICE_NOTICE", reasonDetail: `AI ISA send to a client under standing grant ${coveringGrantId}`,
+        detail: { grant_id: coveringGrantId, via: "dispatch", channel: channel ?? "email", purpose: "ai_isa", approved_by: null },
+      }, async () => ({ ok: true as const }), { settle: () => ({ status: "executed", outcome: "released_under_standing_grant" }), replay: () => ({ ok: false as const }) })
+      receipted = r.ok
+    } catch { receipted = false }
+    if (!receipted) return { success: false, providerKey: "autonomy_gate", error: "Outbound held: the release receipt for the standing grant could not be written, so its daily cap cannot be counted" }
+    return null
+  }
   if (decision.allow) return null
   return { success: false, providerKey: "autonomy_gate", error: `Outbound held: ${decision.reason}` }
 }

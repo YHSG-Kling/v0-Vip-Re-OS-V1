@@ -2,12 +2,20 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
+import { holdsWorkingSeatStatus } from '@/lib/kernel/seat-usage'
 
 /**
  * Deactivation gate — reads the SAME users.status flag that the tenant admin
  * edit form (updateUser) and the superadmin suspend action
  * (setTenantUserStatusAction) write. A 'suspended' user is signed back out and
  * denied a session. Row is keyed by the just-authenticated auth uid.
+ *
+ * WAVE 159 round QZ (integration, independent review A, P1-B): the refusal asks the seat model's own predicate
+ * (lib/kernel/seat-usage.ts holdsWorkingSeatStatus) instead of the one word 'suspended'. A revoked invitation releases the seat
+ * with status 'inactive' (lib/kernel/users.ts releaseInvitationSeat) and a removed platform staff member is set 'inactive'
+ * (app/actions/superadmin/platform-staff.ts); both left the seat count but could still sign in through the invite link or a
+ * password reset and work on a seat nobody counts. Owner ruling: only active memberships or seats have access. A deleted row
+ * is refused too. A missing row (the profile not created yet) and a refused read keep the existing login resilience.
  */
 async function rejectIfSuspended(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -16,7 +24,7 @@ async function rejectIfSuspended(
   const svc = createServiceClient()
   const { data: row, error } = await svc
     .from('users')
-    .select('status')
+    .select('status, deleted_at')
     .eq('id', userId)
     .maybeSingle()
   if (error) {
@@ -24,7 +32,7 @@ async function rejectIfSuspended(
     console.error('[auth.rejectIfSuspended] status read failed:', error.message)
     return false
   }
-  if (row?.status === 'suspended') {
+  if (row && !holdsWorkingSeatStatus(row as { status?: string | null; deleted_at?: string | null })) {
     await supabase.auth.signOut()
     return true
   }

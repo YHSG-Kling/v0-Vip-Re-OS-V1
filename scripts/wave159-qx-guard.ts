@@ -77,7 +77,13 @@ const BY_SPEC: Record<string, string> = {
   "@/app/dashboard/settings/offices/actions": `
     const Q = () => globalThis.__QX
     export async function assignResponsibilityAction(input){ Q().doorCalls.push({ door: "assignResponsibilityAction", args: input })
-      const { error } = await Q().db.from("organization_members").insert({ brokerage_id: Q().session.brokerageId, user_id: input.userId, scope_kind: input.scope, revoked_at: null, permissions: { responsibilities: [{ role: input.role, standing: input.standing }] } })
+      // The REAL door's contract (lib/kernel/tenant-creation.ts assignScopedResponsibility): MEMBERSHIP_SCOPE_KINDS and the unit's id.
+      // This stand-in used to take any scope word, which is how a voice adapter sending "brokerage" with no id read green here while
+      // the real kernel refused every request (independent review B, P1-2).
+      if (!["tenant", "location", "team"].includes(input.scope)) return { ok: false, error: "Choose the whole brokerage, an office or a team." }
+      if (input.scope === "location" && !input.locationId) return { ok: false, error: "Choose the office." }
+      if (input.scope === "team" && !input.teamId) return { ok: false, error: "Choose the team." }
+      const { error } = await Q().db.from("organization_members").insert({ brokerage_id: Q().session.brokerageId, user_id: input.userId, scope_kind: input.scope, location_id: input.locationId ?? null, team_id: input.teamId ?? null, revoked_at: null, permissions: { responsibilities: [{ role: input.role, standing: input.standing }] } })
       return error ? { ok: false, error: error.message } : { ok: true, created: true } }
     export async function endResponsibilityAction(input){ Q().doorCalls.push({ door: "endResponsibilityAction", args: input })
       const { data } = await Q().db.from("organization_members").update({ revoked_at: "2026-12-16T00:00:00Z" }).eq("id", input.membershipId).eq("brokerage_id", Q().session.brokerageId).select("id")
@@ -110,6 +116,7 @@ const quiet = async <T = any,>(fn: () => Promise<T>): Promise<T> => {
 // ── fixtures (invented) ───────────────────────────────────────────────────────────────────────────────────────────────────
 const id = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000159000`
 const BA = id("a", 1), BB = id("b", 1)
+const LOC_N = id("e", 1)
 const U_BRK = id("1", 1), U_AG = id("1", 2), U_AG2 = id("1", 3), U_MARIA = id("1", 4), U_JAKE = id("1", 5), U_BRKB = id("1", 6)
 const AG_BRK = id("2", 1), AG_AG = id("2", 2), AG_AG2 = id("2", 3), AGB = id("2", 6)
 const L1 = id("3", 1), L2 = id("3", 2), LB = id("3", 3)
@@ -130,7 +137,7 @@ function world(): MemClient {
       { id: id("9", 1), brokerage_id: BA, user_id: U_BRK, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null, permissions: {} },
       { id: id("9", 2), brokerage_id: BB, user_id: U_BRKB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null, permissions: {} },
     ],
-    locations: [], teams: [], team_members: [], user_role_assignments: [], brokerage_settings: [], listing_media: [], qr_codes: [],
+    locations: [{ id: LOC_N, brokerage_id: BA, name: "Northside" }, { id: id("e", 2), brokerage_id: BB, name: "Lakeview" }], teams: [], team_members: [], user_role_assignments: [], brokerage_settings: [], listing_media: [], qr_codes: [],
     listings: [lst(L1, BA, AG_BRK, "12 Oak Street", "Frisco", 650000, 4, 3), lst(L2, BA, AG_BRK, "88 Pine Lane", "Plano", 480000, 3, 2), lst(LB, BB, AGB, "5 Elm Court", "Austin", 900000, 5, 4)],
     contacts: [con(C1, BA, AG_BRK, "Dana", "Reyes", INJECTED_NOTE), con(C2, BA, AG_BRK, "Sam", "Ortiz", null), con(C3, BA, AG_AG2, "Lee", "Park", null), con(CB, BB, AGB, "Kim", "Stone", null)],
     transactions: [{ id: T1, brokerage_id: BA, agent_id: AG_BRK, property_address: "12 Oak Street", status: "pending", coordinator_id: null, deleted_at: null }, { id: TB, brokerage_id: BB, agent_id: AGB, property_address: "5 Elm Court", status: "pending", coordinator_id: null, deleted_at: null }],
@@ -300,7 +307,7 @@ async function main() {
     ["course_draft", "Create a course for this objection: the rate is too high", "academy", {}, "academy.course.assistant_draft",
       (e) => db.tables.learning_modules.some((m: any) => m.id === e.receipt?.record?.id && m.status === "draft" && /rate is too high/.test(m.title))],
     ["settings_responsibility_assign", "Make Maria Lopez the compliance officer for the business", "settings", {}, "tenant.responsibility.assistant_assign",
-      () => G.__QX.doorCalls.some((c: any) => c.door === "assignResponsibilityAction" && c.args.userId === U_MARIA && c.args.role === "compliance_officer" && c.args.scope === "brokerage")],
+      () => G.__QX.doorCalls.some((c: any) => c.door === "assignResponsibilityAction" && c.args.userId === U_MARIA && c.args.role === "compliance_officer" && c.args.scope === "tenant" && !c.args.locationId && !c.args.teamId)],
   ]
   for (const [key, u, screen, ctx, action, wrote] of DRIVE) {
     await t(`QZ22 POSITIVE ${key}: "yes" writes through the domain, and the receipt is the ledger row READ BACK (${action})`, async () => {
@@ -310,6 +317,19 @@ async function main() {
       return [exec?.status === "done" && !!row && row.action === action && row.status === "executed" && row.brokerage_id === BA && row.actor_user_id === U_BRK && wrote(exec) && exec.receipt?.undo?.available === true,
         { status: exec?.status, say: exec?.say, err: exec?.error, ledger: row?.action ?? null }]
     })
+  }
+  // AN OFFICE-SCOPED RESPONSIBILITY BY VOICE (independent review B, P1-2): the spoken "office" reaches the door as the kernel's
+  // 'location' with THIS tenant's office named in what was said; an office nobody named, that the person does not sit in, is ASKED.
+  {
+    const before = G.__QX.doorCalls.length
+    const office = (await run("Make Maria Lopez the compliance officer for the Northside office", "settings", {}, { db })).exec
+    const officeCall = G.__QX.doorCalls.slice(before).find((c: any) => c.door === "assignResponsibilityAction")
+    check("QZ22 POSITIVE a responsibility for an office, by voice, reaches the door as the kernel's scope ('location') with this tenant's office named in what was said",
+      office?.status === "done" && officeCall?.args?.scope === "location" && officeCall?.args?.locationId === LOC_N && !officeCall?.args?.teamId, { status: office?.status, say: office?.say, args: officeCall?.args ?? null })
+    const before2 = G.__QX.doorCalls.length
+    const other = (await run("Make Maria Lopez the compliance officer for the Lakeview office", "settings", {}, { db })).exec
+    check("QZ22 NEGATIVE an office that is not this tenant's (another brokerage's Lakeview), with the person in no office of their own, is ASKED — the door is not called",
+      other?.status !== "done" && !G.__QX.doorCalls.slice(before2).some((c: any) => c.door === "assignResponsibilityAction"), { status: other?.status, say: other?.say })
   }
   check("QZ22 POSITIVE every made draft is a DRAFT awaiting a person: marketing pending approval, the message unsent, the course unpublished",
     db.tables.marketing_assets.every((a: any) => a.approval_status === "pending") && (db.tables.ai_message_drafts ?? []).every((m: any) => m.status === "pending" && !m.sent_message_id) && (db.tables.learning_modules ?? []).every((m: any) => m.status === "draft") && db.tables.marketing_assets.length >= 3)

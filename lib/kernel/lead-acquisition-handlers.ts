@@ -517,6 +517,13 @@ export async function handleLeadAssigned(params: {
     throw new Error(`handleLeadAssigned: failed to create contact: ${conversion.error ?? 'no data'}`)
   }
   const contact = { id: conversion.contactId }
+  // NO NEW CONTACT, NO NEW-CONTACT STEPS (wave 159 round QZ, integration — independent review B, P1-1; the rule lib/kernel/crm.ts
+  // convertLeadToContact already keeps as `isDuplicate`). The converter may link this lead to a contact that ALREADY exists in the
+  // brokerage (matched by email or phone — `linkedExisting`) or find it already converted (`reused`); that contact may be another
+  // agent's. It gets no action plan, no audience promotion, no newsletter re-key, no paid enrichment and no welcome (portal, paid
+  // personal video, email) from this assignment. The history carry, the deactivation, the lifecycle row and the kernel events run.
+  const newContact = !(conversion.reused === true || !!conversion.linkedExisting)
+  if (!newContact) console.warn(`[lead-acquisition] lead ${leadId} was linked to existing contact ${contact.id} — no welcome, plan, audience, newsletter or enrichment started for it`)
   const contactType =
     motivationToContactType(lead.motivation_type) ??
     motivationToContactType(lead.lead_type) ??
@@ -612,7 +619,7 @@ export async function handleLeadAssigned(params: {
       // The MODULE, not the barrel (see lib/contact-promotion/promote-lead-to-contact.ts — proxy-graph budget, wave 149).
       const { generateAgentActionPlan, persistAgentActionPlan } =
         await import('@/lib/agent-orchestration/action-plan-generator')
-      const planned = await generateAgentActionPlan(contact.id, agentId, brokerageId, supabase)
+      const planned = newContact ? await generateAgentActionPlan(contact.id, agentId, brokerageId, supabase) : { ok: false as const, reason: "the lead was linked to a contact that already existed — no new plan" }
       if (!planned.ok) {
         console.warn(
           `[lead-acquisition] agent action plan NOT generated for contact ${contact.id}: ${planned.reason}`,
@@ -655,7 +662,7 @@ export async function handleLeadAssigned(params: {
 
   // Wave 38 — promote audience membership to the AGENT's FB
   // retargeting audience too (brokerage row stays). Non-blocking.
-  try {
+  if (newContact) try {
     const { onLeadConvertedForAudience } = await import('@/lib/audiences/audience-sync')
     void onLeadConvertedForAudience({
       contactId:   contact.id,
@@ -669,7 +676,7 @@ export async function handleLeadAssigned(params: {
 
   // Content channel — RE-KEY the newsletter subscription from brokerage/team/solo scope to
   // the ASSIGNED AGENT now that the lead is a contact (owner's scoping rule). Best-effort.
-  try {
+  if (newContact) try {
     const { enrollContactInNewsletter } = await import('@/lib/content/newsletter-enrollment')
     void enrollContactInNewsletter({ contactId: contact.id, brokerageId, tier: 'contact' })
       .catch((e) => console.error('[lead-acquisition] newsletter enroll failed:', e))
@@ -678,7 +685,7 @@ export async function handleLeadAssigned(params: {
   // ── Post-conversion side-effects ──────────────────────────────────────
   // 1. Queue scoring + enrichment so the new contact has fresh data.
   // 2. THE WELCOME — portal access, the personal video, and the ONE email.
-  try {
+  if (newContact) try {
     const { queueContactEnrichmentAndScore } = await import(
       '@/lib/contact-pipeline/contact-capture'
     )
@@ -727,7 +734,7 @@ export async function handleLeadAssigned(params: {
   //    reactor BEFORE the model is called, and ensureClientWelcome refuses a second
   //    welcome on its rationale tag, so a retried assignment spends nothing and
   //    mails nothing twice.
-  {
+  if (newContact) {
     const { deliverConversionWelcome } = await import('@/lib/contact-promotion/conversion-welcome')
     const welcome = await deliverConversionWelcome(supabase, {
       contactId:   contact.id,

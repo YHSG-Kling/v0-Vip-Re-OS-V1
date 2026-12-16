@@ -58,7 +58,7 @@ const threw = (r: unknown): string | null => (r && typeof r === "object" && "__t
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__QM1 = { mem: null as MemClient | null, session: null as unknown, events: [] as Row[], welcomes: 0, audience: 0, refuseEmailMatch: false }
+G.__QM1 = { mem: null as MemClient | null, session: null as unknown, events: [] as Row[], welcomes: 0, audience: 0, plans: 0, refuseEmailMatch: false }
 
 /** The in-memory client, plus `{ count: "exact" }` (the fake does not count): a counted read returns its row count. */
 function wrapBuilder(inner: any, table = ""): any {
@@ -118,10 +118,13 @@ const STUBS: Record<string, string> = {
   "@/lib/audiences/audience-sync": `export async function onLeadConvertedForAudience(){ ${S}.audience++ }`,
   "@/lib/contact-promotion/conversion-welcome": `export async function deliverConversionWelcome(){ ${S}.welcomes++; return { warnings: [], portalGranted: false, videoReason: "fixture", timing: "fixture", emailState: null, timingReason: "fixture" } }`,
   "@/lib/crm/sync": "export async function syncContactToCRM(){ return { success: true } }",
+  "@/lib/agent-orchestration/action-plan-generator": `export async function generateAgentActionPlan(){ ${S}.plans++; return { ok: false, reason: "fixture" } } export async function persistAgentActionPlan(){ return { written: 0, warnings: [] } }`,
   "@/lib/enrichment/contact-enrichment-core": "export async function queueContactEnrichment(){ return { queued: false } }",
   "@/lib/kernel/person-identity": `export async function resolvePerson(){ return { ok: false, reason: "no_identity_anchor" } } export async function linkPersonEvidence(){ return { ok: true } } export async function markPersonConverted(){ return { ok: true } } export async function resolveSurvivorPerson(){ return { ok: false, reason: "fixture" } }`,
 }
 const SUFFIX_STUBS: Record<string, string> = {
+  // The promotion door imports the welcome by a RELATIVE path ("./conversion-welcome"), which the alias stub above never sees.
+  "/lib/contact-promotion/conversion-welcome.ts": STUBS["@/lib/contact-promotion/conversion-welcome"],
   "/lib/contact-promotion/acquisition-cost.ts": "export async function resolveLeadAcquisitionCost(){ return { acquisitionCost: null, warnings: [] } }",
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
@@ -166,7 +169,7 @@ function world(o: { leads?: Row[]; contacts?: Row[]; memOpts?: Parameters<typeof
     organization_members: [], brokerage_settings: [],
   }, { uuidIds: true, ...(o.memOpts ?? {}) })
   G.__QM1.mem = m
-  G.__QM1.events = []; G.__QM1.welcomes = 0; G.__QM1.audience = 0; G.__QM1.refuseEmailMatch = false
+  G.__QM1.events = []; G.__QM1.welcomes = 0; G.__QM1.audience = 0; G.__QM1.plans = 0; G.__QM1.refuseEmailMatch = false
   return m
 }
 const lead = (over: Row = {}): Row => ({
@@ -516,6 +519,27 @@ const linkLines = (notes: unknown) => (String(notes ?? "").match(/Linked from a 
   check("QZ10 POSITIVE — a duplicate retry of a link hands back the same record and writes nothing twice (one contact, one provenance line, no welcome)",
     again?.success === true && again?.contactId === X.id && rows("contacts").length === 1 && linkLines(contactRow(X.id).notes) === 1 && G.__QM1.welcomes === 0,
     threw(again) ?? { contactId: again?.contactId, contacts: rows("contacts").length, lines: linkLines(contactRow(X.id).notes) })
+}
+// THE PROMOTION DOOR (lib/contact-promotion/promote-lead-to-contact.ts, the agent's manual lane) keeps the same rule — independent
+// review B, P1-1: a lead linked to a contact that already existed (perhaps another agent's) starts no welcome (portal, paid
+// personal video, email) and no new action plan for this agent; a new person still gets both.
+{
+  const PL = await load("lib/contact-promotion/promote-lead-to-contact.ts")
+  const promote = PL.promoteLeadToContactService as ((leadId: string) => Promise<any>) | undefined
+  const X = existingContact()
+  const M = lead({})
+  world({ leads: [M], contacts: [X] })
+  const linked: any = promote ? await quiet(() => promote(M.id)) : { __threw: "absent" }
+  const linkedWelcomes = G.__QM1.welcomes, linkedPlans = G.__QM1.plans, linkedTo = leadRow(M.id).contact_id // read before the next world() replaces the rows
+  const N = lead({ email: "new.person@example.test", phone: "8505550777", phone_secondary: null, first_name: "Nia" })
+  world({ leads: [N], contacts: [] })
+  const fresh: any = promote ? await quiet(() => promote(N.id)) : { __threw: "absent" }
+  check("QZ10 NEGATIVE — the promotion door: a lead linked to a contact that already existed starts NO welcome and NO new action plan (and says so); the lead is still linked",
+    linked?.success === true && linked?.contactId === X.id && linkedWelcomes === 0 && linkedPlans === 0 && (linked?.warnings ?? []).some((w: string) => /already existed/.test(w)) && linkedTo === X.id,
+    threw(linked) ?? { success: linked?.success, contactId: linked?.contactId, existing: X.id, link: linkedTo, message: linked?.message, welcomes: linkedWelcomes, plans: linkedPlans, warnings: linked?.warnings })
+  check("QZ10 POSITIVE (control) — the same door with a NEW person makes the contact and starts its welcome and its action plan once each",
+    fresh?.success === true && !!fresh?.contactId && fresh.contactId !== X.id && G.__QM1.welcomes === 1 && G.__QM1.plans === 1,
+    threw(fresh) ?? { success: fresh?.success, message: fresh?.message, welcomes: G.__QM1.welcomes, plans: G.__QM1.plans })
 }
 {
   // (B) The record holds every stop, and its own consent; the lead holds none of them (its phones are NOT opted out) but has

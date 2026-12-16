@@ -588,6 +588,17 @@ async function main() {
       { inForceBefore: inForce, expired, channel: offChannel?.outcome, audience: offAudience?.outcome, purpose: offPurpose?.outcome })
     check("QZ03 POSITIVE (control) the audience is read off the client: the same seller-only grant covers a seller client's email",
       !!sellerCtl && sellerCtl.outcome !== "held" && sellerCtl.providerKey !== "autonomy_gate", { seller: sellerCtl })
+    // THE DAILY CAP BINDS THE AI ISA'S OWN SENDS (integration — independent review A, P1-A). The cap is read off release receipts;
+    // the held-draft release used to be their only writer, so sends the dispatcher admitted under a grant were never counted. Each
+    // admitted send now leaves one receipt first (lib/providers/dispatch.ts autonomyGate), so a grant of two a day lets two go.
+    fresh()
+    const capped = await routineGrant(U.OWN, { maxPerDay: 2 })
+    const cap1 = await contactSend(C.C1), cap2 = await contactSend(C.C2), cap3 = await contactSend(C.C1)
+    const dispatchReceipts = ledger("authority.machine_release.approve").filter((r: Row) => r.detail?.via === "dispatch" && r.status === "executed")
+    check("QZ03 NEGATIVE the grant's daily cap counts the AI ISA's OWN sends through the real dispatcher: with two a day, two sends go and the third is HELD — and each admitted send left exactly one release receipt naming the grant",
+      (capped.r as any)?.ok === true && cap1?.outcome !== "held" && cap2?.outcome !== "held" && cap3?.outcome === "held" &&
+        dispatchReceipts.length === 2 && dispatchReceipts.every((r: Row) => !!r.detail?.grant_id),
+      { cap1: cap1?.outcome, cap2: cap2?.outcome, cap3: cap3?.outcome, heldBecause: cap3?.heldBecause, receipts: dispatchReceipts.length })
     // THE AI ISA CANNOT GRANT ITSELF — and nothing records a grant on its own.
     fresh()
     const self = await routineGrant(U.MACH)
@@ -1033,8 +1044,9 @@ async function main() {
     (model drafting, next-best-action, mission context) is not run — its three calls into that seam are read, not driven. Past the
     autonomy gate the real send continues into the grant's other gates and the provider, where the network is blocked: "not held"
     is asserted as the dispatcher's own outcome, never a delivered message.
-  · A grant's daily cap counts the AI ISA's RELEASES of drafted messages (the release ledger); its own sends through the dispatcher
-    do not count against the cap yet.
+  · A grant's daily cap counts the AI ISA's RELEASES of drafted messages and its own sends through the dispatcher (one receipt each,
+    written before the send). Two sends that read the count in the same instant can both pass it: the receipt is a count, not a
+    claim — the cap can be exceeded by the number of sends in flight at once.
   · Onboarding a second holder of a role (QZ31) is not driven — the fixture seats them; their decisions, cards and claims are driven.
   · The AI ISA's lead touches (lib/ai-isa/lead-action-plan.ts releaseDueLeadTouches) keep the tenant's require_broker_approval rule —
     a lead is the lead desk's, not a client message; not judged here.

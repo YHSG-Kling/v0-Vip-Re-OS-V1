@@ -701,13 +701,37 @@ async function executeCreation(route: IntentRoute, i: IntentInterpretation, ctx:
         if (person.error) return notMade("failed", person.error, person.error)
         if (!person.userId) return notMade("needs_info", person.ask ?? "Who should hold it?")
         const role = i.params.role ?? ""
-        const scope = draftValue(draft, "scope") ?? "brokerage"
+        // SPOKEN SCOPE → THE KERNEL'S SCOPE (wave 159 round QZ, integration — independent review B, P1-2). The draft speaks the
+        // screen's words (brokerage / office / team); the door and lib/kernel/tenant-creation.ts assignScopedResponsibility take
+        // MEMBERSHIP_SCOPE_KINDS (tenant / location / team) and the office's or team's id. This adapter passed the spoken word and
+        // no id, so the kernel refused every voice assignment. Which office or team: one of THIS tenant's named in what was said,
+        // else the person's own (users.location_id / team_id), else asked — never guessed.
+        const spoken = draftValue(draft, "scope") ?? "brokerage"
+        const scope = spoken === "office" ? "location" : spoken === "team" ? "team" : "tenant"
+        let locationId: string | null = null, teamId: string | null = null
+        if (scope !== "tenant") {
+          const [{ data: units, error: uErr }, { data: holder, error: hErr }] = await Promise.all([
+            scope === "location" ? svc.from("locations").select("id, name").eq("brokerage_id", tenant).limit(200) : svc.from("teams").select("id, name").eq("brokerage_id", tenant).limit(200),
+            svc.from("users").select("location_id, team_id").eq("id", person.userId).eq("brokerage_id", tenant).maybeSingle(),
+          ])
+          if (uErr || hErr) return notMade("failed", `I couldn't read the ${spoken}s (${(uErr ?? hErr)?.message}), so nothing was assigned.`, "scope_unreadable")
+          const said = i.utterance.toLowerCase()
+          const named = ((units ?? []) as Array<{ id: string; name: string | null }>).filter((u) => !!u.name && u.name.trim().length > 1 && said.includes(u.name.trim().toLowerCase()))
+          const own = scope === "location" ? (holder as { location_id?: string | null } | null)?.location_id ?? null : (holder as { team_id?: string | null } | null)?.team_id ?? null
+          const pick = named.length === 1 ? named[0].id : named.length === 0 ? own : null
+          if (!pick) return notMade("needs_info", named.length > 1 ? `More than one ${spoken} matches what you said — which ${spoken}?` : `Which ${spoken}? Say its name.`)
+          if (scope === "location") locationId = pick
+          else teamId = pick
+        }
         const { assignResponsibilityAction } = await import("@/app/dashboard/settings/offices/actions")
-        const r = await assignResponsibilityAction({ userId: person.userId, role, standing: draftValue(draft, "standing") ?? "primary", scope })
+        const r = await assignResponsibilityAction({ userId: person.userId, role, standing: draftValue(draft, "standing") ?? "primary", scope, locationId, teamId })
         if (!r.ok) return notMade("refused", r.error, r.error)
-        const { data: m, error: mErr } = await svc.from("organization_members").select("id").eq("brokerage_id", tenant).eq("user_id", person.userId).eq("scope_kind", scope).is("revoked_at", null).limit(1)
+        let readBack = svc.from("organization_members").select("id").eq("brokerage_id", tenant).eq("user_id", person.userId).eq("scope_kind", scope).is("revoked_at", null)
+        if (locationId) readBack = readBack.eq("location_id", locationId)
+        if (teamId) readBack = readBack.eq("team_id", teamId)
+        const { data: m, error: mErr } = await readBack.limit(1)
         const membershipId = !mErr && Array.isArray(m) && m[0] ? String((m[0] as { id: string }).id) : null
-        return { ok: true, say: `${person.label} is now the ${draftValue(draft, "standing") === "backup" ? "backup " : ""}${role.replace(/_/g, " ").replace(/^tc$/, "transaction coordinator").replace(/^isa$/, "inside sales")} for ${scope === "brokerage" ? "the whole business" : `the ${scope}`}.${membershipId ? "" : " I couldn't read the assignment back, so undo isn't offered — end it from Settings."}`,
+        return { ok: true, say: `${person.label} is now the ${draftValue(draft, "standing") === "backup" ? "backup " : ""}${role.replace(/_/g, " ").replace(/^tc$/, "transaction coordinator").replace(/^isa$/, "inside sales")} for ${scope === "tenant" ? "the whole business" : `the ${spoken}`}.${membershipId ? "" : " I couldn't read the assignment back, so undo isn't offered — end it from Settings."}`,
           record: { kind: "Responsibility", id: membershipId ?? person.userId, label: `${person.label} — ${role.replace(/_/g, " ")}`, status: "Assigned", href: "/dashboard/settings/offices" },
           reversal: membershipId ? { kind: "responsibility", id: membershipId, role } : null, followOn: "They see it on their responsibilities board." }
       }
