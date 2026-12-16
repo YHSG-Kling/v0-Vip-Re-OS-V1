@@ -246,7 +246,7 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
   return (
     <section
       aria-label={title ?? "Ask the assistant"}
-      className={cn("rounded-lg border border-border bg-background", compact ? "p-3 space-y-2" : "p-4 space-y-3", className)}
+      className={cn("@container rounded-lg border border-border bg-background", compact ? "p-3 space-y-2" : "p-4 space-y-3", className)}
     >
       {!compact && (
         <div className="space-y-1">
@@ -261,8 +261,10 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
         </div>
       )}
 
+      {/* The row follows the CARD's width (a container query), not the viewport's: inside the assistant panel the card is
+          narrow on any screen, so the field takes the whole row — its example readable — and the buttons go beneath it. */}
       <form
-        className="flex flex-col gap-2 sm:flex-row"
+        className="flex flex-col gap-2 @sm:flex-row"
         onSubmit={(e) => { e.preventDefault(); submit(text, "text") }}
       >
         <label htmlFor={inputId} className="sr-only">Tell the assistant what you want done</label>

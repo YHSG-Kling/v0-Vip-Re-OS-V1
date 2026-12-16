@@ -1079,7 +1079,7 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext, conte
           {!minimized && contextualCreate && (
             <section
               aria-label={`Describe what you want on ${contextualCreate.label}`}
-              style={{ padding: "12px 14px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc", maxHeight: "320px", overflowY: "auto", flexShrink: 0 }}
+              style={{ padding: "12px 14px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc", maxHeight: "min(400px, 55vh)", overflowY: "auto", flexShrink: 0 }}
             >
               <p style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a", margin: "0 0 2px" }}>Describe what you want</p>
               <p style={{ fontSize: "12px", color: "#475569", margin: "0 0 8px" }}>
