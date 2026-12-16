@@ -35,10 +35,21 @@
  * own SESSION client (row security decides: the staff who oversee the offer, offer_staff_visible, or the offer's own agent,
  * agent_manage_offers), and still in the actor's brokerage — the pin keeps out a row RLS admits as a contact party of another
  * tenant (offer_contact_party_visible; resolvePacketActor already refuses a contact seat). The session reader is a REQUIRED
- * argument with no default: a missing one, or a refused read, refuses every filled/{offerId} path (fail closed). It follows the
- * offers row policies, which differ from m1573 in three shapes (0 live rows each, measured 2026-12-16): a transaction's buyer's
- * or seller's agent who is not offers.agent_id (row hidden → refused here, admitted by storage); an agents row in another tenant
- * than the offer, and a staff seat that is also the offer's linked contact (row readable → admitted here, refused by storage).
+ * argument with no default: a missing one, or a refused read, refuses every filled/{offerId} path (fail closed).
+ *
+ * THE FOLDER NAMESPACE IS SHARED (m1573 independent review, P1-1): a copy with no offer is written to filled/{the user's id}/…
+ * (prefillStorageFormAction's fallback), and a staff seat may INSERT an offers row choosing its id. An offer planted with the id
+ * of another user — a colleague, or a user of another tenant — made that user's own folder read as "an offer I may read". So an
+ * offer folder is first proven NOT to be a user's id: the service client reads users by those ids (the session could not see a
+ * user of another tenant), and any hit refuses the path; a refused read refuses it too (fail closed). m1573 makes the same
+ * exclusion in storage against auth.users.
+ *
+ * It follows the offers ROW policies, which differ from m1573 in four row shapes plus the namespace it reads (0 live rows of each,
+ * measured 2026-12-16) — narrower here (fail closed): a transaction's buyer's or seller's agent who is not offers.agent_id, and an
+ * own agent typed other than 'agent' who leads no team of the offer (agent_manage_offers needs user_type 'agent'); wider here (row
+ * readable, storage refuses): an agents row in another tenant than the offer, and a staff seat that is also the offer's linked
+ * contact. The namespace: this reads public.users, storage reads auth.users — 1 auth user has no users row (not excluded here; no
+ * form door can write that user's folder, resolvePacketActor needs the row) and 4 users rows have no auth user (excluded here only).
  */
 
 import { parseTenantPacketPath, resolvePacketActor, usableTenantPacketPaths, type PacketActor } from "./tenant-form-packets"
@@ -83,8 +94,8 @@ type Verdict = "allowed" | "refused" | "needsOfferCheck" | "needsPacketCheck" | 
 
 /**
  * PURE part of the verdict. `filled/{id}` is in scope when id is the actor's own user id;
- * any OTHER filled id must be proven to be an offer of the actor's brokerage that the actor's
- * SESSION may read — that proof needs the database, so it comes back as `needsOfferCheck`. A registered packet needs its
+ * any OTHER filled id must be proven to be NO user's id (another person's own folder) and an offer of the actor's brokerage that
+ * the actor's SESSION may read — that proof needs the database, so it comes back as `needsOfferCheck`. A registered packet needs its
  * library row (`needsPacketCheck`); a loose team file outside the caller's stated team needs the
  * actor's real membership (`needsTeamCheck`).
  */
@@ -117,7 +128,8 @@ type OfferReader = {
  * membership or library read that could not run.
  *
  * `session` is the CALLER'S OWN session client (createClient from @/lib/supabase/server), never the service client: a
- * filled/{offerId} path is proven by reading that offer through it, so the offers row policies decide (wave 159, lane SQ-FL).
+ * filled/{offerId} path is proven by reading that offer through it, so the offers row policies decide (wave 159, lane SQ-FL),
+ * after `svc` has shown the id is no user's id (m1573 review P1-1).
  * Required, no default — pass null where no filled/{offerId} path can occur, and any such path is then refused.
  */
 export async function checkFormPathsInScope(
@@ -173,7 +185,19 @@ export async function checkFormPathsInScope(
       for (const ps of offerChecks.values()) refused.push(...ps)
       return { ok: false, refused, error: "could not verify you may read the offer this filled form belongs to: no session reader was given" }
     }
-    const { data, error } = await reader.from("offers").select("id").in("id", ids).eq("brokerage_id", actor.brokerageId)
+    // An offer folder is never a user's own folder (m1573 review P1-1): a planted offer whose id IS another user's id is refused
+    // before the session is asked. Read on the SERVICE client — the session cannot see a user of another tenant.
+    const users = await (svc as { from: (t: "users") => { select: (c: string) => { in: (col: string, v: string[]) => PromiseLike<{ data: Array<{ id: string }> | null; error: { message: string } | null }> } } })
+      .from("users").select("id").in("id", ids)
+    const userRows: Array<{ id: string }> | null = !users.error && Array.isArray(users.data) ? users.data : null
+    if (userRows === null) {
+      for (const ps of offerChecks.values()) refused.push(...ps)
+      return { ok: false, refused, error: `could not verify this filled form's folder is not another person's own: ${users.error?.message ?? "no answer"}` }
+    }
+    const userFolders = new Set(userRows.map((r) => r.id))
+    for (const id of userFolders) { refused.push(...(offerChecks.get(id) ?? [])); offerChecks.delete(id) }
+    if (offerChecks.size === 0) return { ok: refused.length === 0, refused }
+    const { data, error } = await reader.from("offers").select("id").in("id", [...offerChecks.keys()]).eq("brokerage_id", actor.brokerageId)
     if (error) {
       for (const ps of offerChecks.values()) refused.push(...ps)
       return { ok: false, refused, error: `could not verify you may read the offer this filled form belongs to: ${error.message}` }

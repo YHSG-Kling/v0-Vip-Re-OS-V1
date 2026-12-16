@@ -771,14 +771,21 @@ async function main() {
   /** PURE: a non-self filled/ folder is admitted only when the seat may READ the offer row — never on a brokerage match alone. */
   const filledArmIsReaderGated = (arm: string | undefined) => typeof arm === "string"
     && /split_part\(p_name, '\/', 2\) = auth\.uid\(\)::text/.test(arm)
-    && /o\.brokerage_id = public\.current_user_brokerage_id\(\) AND \(public\.offer_staff_visible\(o\.id\) OR public\.offer_own_agent_visible\(o\.id\)\)/.test(arm)
+    && /o\.brokerage_id = public\.current_user_brokerage_id\(\)(?: AND NOT EXISTS \(SELECT 1 FROM auth\.users au WHERE au\.id = o\.id\))? AND \(public\.offer_staff_visible\(o\.id\) OR public\.offer_own_agent_visible\(o\.id\)\)/.test(arm)
     && !/offer_contact_party_visible/.test(arm)
+  /** PURE (m1573 independent review P1-1): filled/{userId} and filled/{offerId} share one namespace and a seat may choose an
+   *  offers.id, so the OFFER branch must refuse an offers row whose id is an auth user's id — inside that branch, before the reader
+   *  test. Without it a planted offer whose id is another user's id opens that user's own folder, across tenants. */
+  const filledArmExcludesUserIds = (arm: string | undefined) => filledArmIsReaderGated(arm)
+    && /OR EXISTS \(SELECT 1 FROM public\.offers o WHERE o\.id::text = split_part\(p_name, '\/', 2\) AND o\.brokerage_id = public\.current_user_brokerage_id\(\) AND NOT EXISTS \(SELECT 1 FROM auth\.users au WHERE au\.id = o\.id\) AND \(public\.offer_staff_visible\(o\.id\) OR public\.offer_own_agent_visible\(o\.id\)\)\)/.test(arm ?? "")
 
   const readMig = latestDefiner("brokerage_forms_path_readable")
   const readNow = readMig ? fnParts(sqlCodeOf(read(`supabase/migrations/${readMig}`)), "brokerage_forms_path_readable") : null
   const nowArms = readNow ? pathArms(readNow.body) : null
   check(`THE RULE THE REPO WRITES (${readMig ?? "no definer"}, the newest migration defining brokerage_forms_path_readable): a filled/ copy is reached by its own user, or by a seat that may read the offer row as staff or as its own agent — never on a brokerage match alone, never as a contact party; platform staff and the seat gate are unchanged`,
     filledArmIsReaderGated(nowArms?.arms.get("= 'filled'")) && /public\.is_platform_admin\(\)/.test(nowArms?.frame ?? "") && /public\.brokerage_forms_seat_active\(\) AND position\('\.\.' in p_name\) = 0/.test(nowArms?.frame ?? ""))
+  check(`…and in THE RULE THE REPO WRITES (${readMig ?? "no definer"}) an offer folder is NEVER a user's own: the offer branch refuses an offers row whose id is an auth user's id (m1573 review P1-1 — a planted offer with another user's id read that user's folder, across tenants)`,
+    filledArmExcludesUserIds(nowArms?.arms.get("= 'filled'")))
   const helperMig = latestDefiner("offer_own_agent_visible")
   const helperCode = helperMig ? sqlCodeOf(read(`supabase/migrations/${helperMig}`)) : ""
   const helper = fnParts(helperCode, "offer_own_agent_visible")
@@ -808,16 +815,27 @@ async function main() {
     !!changed && fwdArms!.arms.size === 5 && rbArms!.arms.size === 5 && changed.length === 1 && changed[0] === "= 'filled'" && fwdArms!.frame === rbArms!.frame, `changed: ${changed?.join(" | ") ?? "unparsed"}`)
   check("…its forward arm is reader-gated and its rollback arm is the brokerage-match-only one (the rollback restores exactly what it closes)",
     filledArmIsReaderGated(fwdArms?.arms.get("= 'filled'")) && !!rbArms?.arms.get("= 'filled'") && !filledArmIsReaderGated(rbArms?.arms.get("= 'filled'")))
+  check("…its forward arm refuses an offer folder that is a user's id (review P1-1), and its rollback arm — the live text — does not (the hole it closes is the live one)",
+    filledArmExcludesUserIds(fwdArms?.arms.get("= 'filled'")) && !filledArmExcludesUserIds(rbArms?.arms.get("= 'filled'")))
   check("…both heads are the same function (RETURNS boolean, LANGUAGE sql, STABLE, SECURITY DEFINER, search_path public, pg_temp) and the packet grants and revokes nothing on it (CREATE OR REPLACE keeps the live grants)",
     [fwd?.head, rb?.head].every((hd) => typeof hd === "string" && /RETURNS boolean/.test(hd) && /LANGUAGE sql/.test(hd) && /\bSTABLE\b/.test(hd) && /SECURITY DEFINER/.test(hd) && /search_path (= public, pg_temp|TO 'public', 'pg_temp')/.test(hd))
     && !/(GRANT|REVOKE)[^;]*brokerage_forms_path_readable/.test(pktCode))
   const rbMd5 = rbDef ? createHash("md5").update(rbDef).digest("hex") : null
   check("…its ROLLBACK is exact: rebuilt from the comment it is the pg_get_functiondef text whose md5 its Step 0 demands, and it drops the helper",
     !!step0Md5 && rbMd5 === step0Md5 && /^--   DROP FUNCTION public\.offer_own_agent_visible\(uuid\);$/m.test(pkt), `step 0 ${step0Md5 ?? "none"}; rebuilt rollback ${rbMd5 ?? "none"}`)
-  const pktLines = pktCode.split("\n")
-  check("…ONE transaction, refused before it starts on drift: Step 0 (the md5 of brokerage_forms_path_readable and of offer_staff_visible) precedes the one BEGIN; one COMMIT; ends it",
-    pktLines.filter((l) => l.trim() === "BEGIN;").length === 1 && pktLines.filter((l) => l.trim() === "COMMIT;").length === 1
-    && /'public\.offer_staff_visible\(uuid\)',\s*'[0-9a-f]{32}'/.test(pktCode) && !!step0Md5 && pktCode.indexOf("'public.brokerage_forms_path_readable(text)'") < pktCode.indexOf("\nBEGIN;"))
+  /** PURE (review P2-3): Step 0 sits INSIDE the one transaction — after BEGIN;, before the first CREATE — so a refusal aborts the
+   *  transaction even where the client runs on after an error (psql without ON_ERROR_STOP); outside it, the body would still run. */
+  const step0InsideTxn = (c: string) => {
+    const ls = c.split("\n"), b = ls.findIndex((l) => l.trim() === "BEGIN;"), m = c.indexOf("'public.brokerage_forms_path_readable(text)'")
+    const at = (k: number) => ls.slice(0, k).join("\n").length
+    return ls.filter((l) => l.trim() === "BEGIN;").length === 1 && ls.filter((l) => l.trim() === "COMMIT;").length === 1 && b >= 0 && m >= 0
+      && at(b) < m && m < c.indexOf("CREATE OR REPLACE FUNCTION") && c.indexOf("CREATE OR REPLACE FUNCTION") < at(ls.findIndex((l) => l.trim() === "COMMIT;"))
+  }
+  check("…ONE transaction, refused INSIDE it on drift: Step 0 (the md5 of brokerage_forms_path_readable and of offer_staff_visible) follows the one BEGIN; and precedes every CREATE; one COMMIT; ends it",
+    step0InsideTxn(pktCode) && /'public\.offer_staff_visible\(uuid\)',\s*'[0-9a-f]{32}'/.test(pktCode) && !!step0Md5)
+  check("POSITIVE CONTROL — the Step 0 placement finder fails Step 0 written BEFORE the BEGIN; (the packet's first text)",
+    !step0InsideTxn("DO $$ SELECT 'public.brokerage_forms_path_readable(text)'; $$;\nBEGIN;\nCREATE OR REPLACE FUNCTION public.x() RETURNS int LANGUAGE sql AS $f$ SELECT 1 $f$;\nCOMMIT;")
+    && step0InsideTxn("BEGIN;\nDO $$ SELECT 'public.brokerage_forms_path_readable(text)'; $$;\nCREATE OR REPLACE FUNCTION public.x() RETURNS int LANGUAGE sql AS $f$ SELECT 1 $f$;\nCOMMIT;"))
   if (fwd && rbArms) {
     const loosened = pathArms(fwd.body.replace("'agents' AND split_part(p_name, '/', 2) = auth.uid()::text", "'agents'"))
     const unframed = pathArms(fwd.body.replace("AND position('..' in p_name) = 0", ""))
@@ -828,6 +846,12 @@ async function main() {
     "(split_part(p_name, '/', 1) = 'filled' AND ( split_part(p_name, '/', 2) = auth.uid()::text OR EXISTS (SELECT 1 FROM public.offers o WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id())))")
   control("…and an arm that admits the offer's contact party", (s) => !filledArmIsReaderGated(s),
     "(split_part(p_name, '/', 1) = 'filled' AND ( split_part(p_name, '/', 2) = auth.uid()::text OR EXISTS (SELECT 1 FROM public.offers o WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id() AND (public.offer_staff_visible(o.id) OR public.offer_own_agent_visible(o.id)) OR public.offer_contact_party_visible(o.id))))")
+  // the user-id finder: red on m1573's FIRST text (commit 7d6b5841e — reader-gated, no user-id exclusion), and on an exclusion
+  // put on the wrong branch (the own-folder test), where a planted offer would still open another user's folder
+  control("the user-id finder fails m1573's first arm (7d6b5841e: reader-gated, but an offer folder may be a user's id)", (s) => !filledArmExcludesUserIds(s),
+    "(split_part(p_name, '/', 1) = 'filled' AND ( split_part(p_name, '/', 2) = auth.uid()::text OR EXISTS (SELECT 1 FROM public.offers o WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id() AND (public.offer_staff_visible(o.id) OR public.offer_own_agent_visible(o.id)))))")
+  control("…and an exclusion on the own-folder branch instead of the offer branch", (s) => !filledArmExcludesUserIds(s),
+    "(split_part(p_name, '/', 1) = 'filled' AND ( (split_part(p_name, '/', 2) = auth.uid()::text AND NOT EXISTS (SELECT 1 FROM auth.users au WHERE au.id = auth.uid())) OR EXISTS (SELECT 1 FROM public.offers o WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id() AND (public.offer_staff_visible(o.id) OR public.offer_own_agent_visible(o.id)))))")
 
   // ── THE CODE TWIN (lib/forms/form-path-scope.ts), in memory: the SERVICE client sees every offer; a seat's SESSION sees what the live
   //    offers row policies returned to that seat in lane SQ-FL's rolled-back proof (its offer-row column, 2026-12-16) ──
@@ -855,6 +879,26 @@ async function main() {
     check("…a seat's OWN filled/{userId} folder needs no offer read (admitted with no session); another user's folder is refused",
       (await checkFormPathsInScope(svcAll, [`filled/${u}/mine.pdf`], { brokerageId: B1, teamId: null, userId: u }, null)).ok
       && !(await checkFormPathsInScope(svcAll, [`filled/${randomUUID()}/theirs.pdf`], { brokerageId: B1, teamId: null, userId: u }, sessionSees(O_A))).ok)
+  }
+  {
+    // m1573 independent review P1-1, in code: an attacker PLANTS an offer (its own brokerage, its own agents row) whose id IS a
+    // victim's user id; its session reads that row (agent_manage_offers), so the old twin admitted filled/{victimUserId}/… — the
+    // victim's own folder — and the door downloaded it on the service client. Red on 7d6b5841e.
+    const victim = randomUUID(), attacker = randomUUID()
+    const planted: Row = { id: victim, brokerage_id: B1 }
+    const victimPath = `filled/${victim}/own-copy.pdf`
+    const plantedSession = () => makeDb({ offers: [{ ...planted }] })
+    const svcWithVictim = makeDb({ offers: [{ ...planted }], users: [{ id: victim }, { id: attacker }] })
+    const svcNoSuchUser = makeDb({ offers: [{ ...planted }], users: [{ id: attacker }] })
+    check("a PLANTED offer whose id is ANOTHER USER's id does not open that user's own filled/{userId} folder, though the attacker's session reads the planted row (review P1-1; red on 7d6b5841e)",
+      !(await checkFormPathsInScope(svcWithVictim, [victimPath], { brokerageId: B1, teamId: null, userId: attacker }, plantedSession())).ok)
+    check("POSITIVE CONTROL — the same session read with NO user of that id is admitted: the refusal above is the user-id test, not the session",
+      (await checkFormPathsInScope(svcNoSuchUser, [victimPath], { brokerageId: B1, teamId: null, userId: attacker }, plantedSession())).ok)
+    const usersRefused = await checkFormPathsInScope(makeDb({ offers: [{ ...planted }] }, { users: "permission denied for table users" }), [victimPath], { brokerageId: B1, teamId: null, userId: attacker }, plantedSession())
+    check("FAIL CLOSED: a refused users read refuses the offer folder with the reason (never waved through to the session test)",
+      !usersRefused.ok && usersRefused.refused.includes(victimPath) && /not another person's own[\s\S]*permission denied/.test(usersRefused.error ?? ""))
+    check("…and the victim still reaches its own folder (no read at all)",
+      (await checkFormPathsInScope(svcWithVictim, [victimPath], { brokerageId: B1, teamId: null, userId: victim }, null)).ok)
   }
   // ── EVERY DOOR HANDS ITS OWN SESSION (stripped source): a door passing the service client, null or nothing would re-open the width ──
   const walkTs = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? (d.name === "node_modules" ? [] : walkTs(`${dir}/${d.name}`)) : /\.tsx?$/.test(d.name) ? [`${dir}/${d.name}`] : []))

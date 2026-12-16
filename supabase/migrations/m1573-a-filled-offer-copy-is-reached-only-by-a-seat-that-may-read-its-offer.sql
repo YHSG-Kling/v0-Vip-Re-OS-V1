@@ -17,15 +17,25 @@
 -- offer_contact_party_visible(id), and agent_manage_offers admits the offer's own agent. The review's probe: agent A4 read the
 -- filled copy of A5's offer (1) while offers RLS hid that row from A4 (0). The code twin (lib/forms/form-path-scope.ts
 -- checkFormPathsInScope, on the service client) had the same width; the same lane narrows it in code (CODE TWIN below).
+-- THE FINDING, PART 2 (the m1573 independent review's P1-1, 2026-12-16): filled/{userId}/… (a copy with no offer; the writer
+-- falls back to the user's id) and filled/{offerId}/… share ONE folder namespace, and a signed-in staff seat may INSERT an offers
+-- row choosing its id (authenticated holds INSERT on offers.id; agent_manage_offers is FOR ALL with no WITH CHECK). The review
+-- planted an offer whose id IS another user's id — a colleague's, and a tenant-B user's — and then read that user's own folder
+-- through the offer branch, before AND after this packet's first text (1 → 1), across tenants. So the offer branch now refuses
+-- any offers row whose id is an auth user's id: an offer folder is never a user's own folder.
 --
 -- THE RULE. A filled copy is reached exactly by: the user whose own id is the folder (unchanged); platform staff (the
 -- is_platform_admin arm, unchanged); or an active staff seat (brokerage_forms_seat_active, unchanged) that may read the offer
 -- row as STAFF — offer_staff_visible(o.id): a brokerage admin who is not a team lead, a TC, or the lead of the team of an agent
 -- on the offer, its listing or its transaction — or as the offer's OWN AGENT — the new offer_own_agent_visible(o.id): an agents
 -- row of the session user, pinned to the offer's brokerage and not deactivated, named as the offer's agent, its listing's agent,
--- or its transaction's agent / buyer's agent / seller's agent (all three transaction columns exist live, each an FK to agents).
--- A contact party stays out: the whole function still sits behind the staff-seat gate. The tenant is the session's
--- (current_user_brokerage_id()); the arm keeps its brokerage predicate and both helpers repeat it.
+-- or its transaction's agent / buyer's agent / seller's agent (all three transaction columns exist live, each an FK to agents);
+-- and in that offer branch the folder id is NEVER an auth user's id (NOT EXISTS auth.users au WHERE au.id = o.id), so a planted
+-- offer cannot open another user's own folder. A contact party stays out: the whole function still sits behind the staff-seat
+-- gate. The tenant is the session's (current_user_brokerage_id()); the offer branch keeps its brokerage predicate and both
+-- helpers repeat it, and with the user-id exclusion no filled/ branch but platform staff's reaches another tenant.
+-- (offer_staff_visible picks ONE led team, LIMIT 1, so a lead of two teams reaches only one team's copies — the offers row
+-- agrees; NOT CHANGED below.)
 --
 -- LIVE READ (2026-12-16, read-only, project hrvaqgvukzxfskkcrwbt):
 --   brokerage_forms_path_readable(text): md5(pg_get_functiondef) 588f907620748f5ddbb15d39a45273ce, md5(prosrc)
@@ -35,11 +45,13 @@
 --   current_user_brokerage_id() ca32e0e6ba3688065ebcfe698c69c4ac; offer_own_agent_visible(uuid) does not exist.
 --   Rows: offers 0; brokerage-forms objects 0 (filled/ 0); transactions naming a buyer's or seller's agent 0; contacts linked to
 --   any users row 0; agents.user_id is UNIQUE (agents_user_id_key), so a user holds one agents row at most. No live object changes
---   reach on apply; the rule is proven on fixture rows.
+--   reach on apply; the rule is proven on fixture rows. The user namespace: auth.users 20, public.users 23, auth users with no
+--   users row 1, users rows with no auth user 4, offers whose id is an auth user's id 0; postgres may SELECT auth.users.id.
 --
--- THE CHANGE. One line of the filled arm becomes two; the old and new bodies differ in nothing else (diff in the proof):
+-- THE CHANGE. One line of the filled arm becomes three; the old and new bodies differ in nothing else (diff in the proof):
 --   -   WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id())))
 --   +   WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id()
+--   +     AND NOT EXISTS (SELECT 1 FROM auth.users au WHERE au.id = o.id)
 --   +     AND (public.offer_staff_visible(o.id) OR public.offer_own_agent_visible(o.id)))))
 -- plus the helper public.offer_own_agent_visible(uuid) (SECURITY DEFINER, STABLE, search_path pinned, EXECUTE revoked from PUBLIC
 -- and anon, granted to authenticated and service_role).
@@ -51,7 +63,7 @@
 --     961e0af3c97a2fb118fd31cf0f00cecc, and no offer_own_agent_visible row.
 --
 -- AFTER (the owner runs these; the proof ran them inside one rolled-back block with fixture rows, lane SQ-FL proof.md):
---   Read-back: the BEFORE query → brokerage_forms_path_readable(text) 310ec6b1d4d90ff2e3296750bd58676a, offer_staff_visible(uuid)
+--   Read-back: the BEFORE query → brokerage_forms_path_readable(text) adfd86ae094fca963469745688bd01ff, offer_staff_visible(uuid)
 --     961e0af3c97a2fb118fd31cf0f00cecc, offer_own_agent_visible(uuid) 22cf815833a2746506cd6373c0682ef3; and
 --     SELECT has_function_privilege('anon', 'public.offer_own_agent_visible(uuid)', 'EXECUTE') → false.
 --   Positive (filled/{offerId}/… of a tenant-A offer, counted through storage.objects as each seat): the offer's own agent; the
@@ -60,8 +72,13 @@
 --     id}/… → 1; a tenant-B admin reading a tenant-B offer's copy → 1.
 --   Negative: an agent of another team of the same brokerage, the lead of another team, the offer's contact party (a contact
 --     seat), a tenant-B admin and agent, and a tenant-A seat whose agents row (the one the offer names) sits in tenant B → 0.
---   The proof (2026-12-16, rolled back): 28 of 28 probes as above; the old rule had admitted 8 of the 14 negatives (the tenant-A
---   staff seats). Its rollback restored 588f907620748f5ddbb15d39a45273ce, dropped the helper, and the old reach came back.
+--   Negative, the planted-offer attack (review P1-1): an agent inserts, through its own row security, offers whose ids are a
+--     colleague's user id and a tenant-B user's id, naming its own agents row; then that agent, its team's lead and the tenant
+--     admin read each victim's own filled/{uid}/… → 0. Each victim still reads its own folder → 1.
+--   The proof (2026-12-16, rolled back, round 2, lane SQ-FL proof.md): 33 of 33 probes as above (round 1 ran 27, not 28);
+--   the old rule had admitted 12 of the 18 negatives (the tenant-A staff seats, and all four planted-offer reads). The planted
+--   offers were written through the attacker's own row security (OK rows=1 each). Its rollback restored
+--   588f907620748f5ddbb15d39a45273ce, dropped the helper, and the old reach came back (the planted reads included).
 --   Then: no cache regeneration (no table, column or CHECK changes).
 --
 -- ROLLBACK (exact; restores the live text read 2026-12-16, the pg_get_functiondef output byte for byte, md5
@@ -103,23 +120,41 @@
 --   (After it, the BEFORE query reads 588f907620748f5ddbb15d39a45273ce and no offer_own_agent_visible row; the
 --   rolled-back proof measured exactly that.)
 --
--- CODE TWIN (same lane): lib/forms/form-path-scope.ts checkFormPathsInScope now proves a filled/{offerId} path by reading the
--- offer through the caller's SESSION client (row security decides; the session is a required argument; none, or a refused
--- read, refuses the path), still pinned to the session's brokerage. It follows the offers ROW policies, so it is narrower than
--- this rule for a transaction's buyer's or seller's agent (row 0, storage 1; fail closed) and wider for the two shapes the row
--- policies admit and this rule does not: an agents row in another tenant than the offer (probe N14: row 1, storage 0) and a staff
--- seat that is also the offer's linked contact (offer_contact_party_visible). Live rows of each shape: 0.
+-- CODE TWIN (same lane): lib/forms/form-path-scope.ts checkFormPathsInScope proves a filled/{offerId} path in two reads. First,
+-- on the SERVICE client, the id must not be a users.id (another user's own folder is never an offer folder; a refused read refuses
+-- the path). Then the offer is read through the caller's SESSION client (row security decides; the session is a required
+-- argument; none, or a refused read, refuses the path), still pinned to the session's brokerage. It follows the offers ROW
+-- policies, so it differs from this rule in FOUR row shapes plus the namespace it reads; 0 live rows of each (2026-12-16):
+--   narrower (fail closed): (1) a transaction's buyer's or seller's agent who is not offers.agent_id (row 0, storage 1);
+--     (2) an own agent typed other than 'agent' who leads no team of the offer (agent_manage_offers needs user_type 'agent';
+--     the review's V04: row 0, storage 1);
+--   wider (row readable, storage refuses): (3) an agents row in another tenant than the offer (probe N14: row 1, storage 0);
+--     (4) a staff seat that is also the offer's linked contact (offer_contact_party_visible);
+--   the namespace: the service client reads public.users, not auth.users — an auth user with no users row (1 live) is not
+--     excluded in code (no form door can write that user's folder: resolvePacketActor needs the users row), and a users row with
+--     no auth user (4 live) is excluded in code only (narrower). Offers whose id is any user's id: 0 live.
 --
--- CLOSES: the m1570 independent review's P1 residual (the filled/ arm: storage broader than the table).
--- NOT CHANGED (reported): agent_manage_offers, the offers row policy for an offer's own agent, needs user_type 'agent', names no
--- brokerage, and reads transactions.agent_id only. So this rule admits an own agent that row policy misses (a transaction's
--- buyer's or seller's agent who is not offers.agent_id; an own agent typed other than 'agent' who leads no team of the offer), and
--- refuses one it admits (an agents row in another tenant than the offer). Those follow the rule above; bringing the row policy
--- up to the same rule is its own packet, with its own census of readers.
--- BLIND SPOTS (published): proven on fixture rows inside a rolled-back transaction (0 live offers); a signed URL is minted by the
--- service client after the code twin's check, and these policies do not see it; the m1570 '..' refusal (review P2) is unchanged.
+-- CLOSES: the m1570 independent review's P1 residual (the filled/ arm: storage broader than the table), and the m1573
+-- independent review's P1-1 (the user-id / offer-id folder collision, in SQL and in the code twin).
+-- NOT CHANGED (reported, each its own packet with its own census of readers):
+--   · agent_manage_offers, the offers row policy for an offer's own agent, needs user_type 'agent', names no brokerage, has no
+--     WITH CHECK, and reads transactions.agent_id only. So this rule admits an own agent that row policy misses (shapes 1 and 2
+--     above) and refuses one it admits (shape 3). authenticated may also choose or change offers.id on INSERT/UPDATE — the root
+--     of P1-1, closed here at the reader, not at the writer.
+--   · offer_staff_visible reads current_user_led_team_id(), LIMIT 1 with no ORDER: a lead of two teams reaches the copies of one
+--     team only (review P2-2: storage 0 where this rule's prose says 1; the offers row agrees; 0 live users lead two teams).
+--     Before this packet that seat reached every copy of its tenant, so for it this is a narrowing consistent with the row.
+--   · current_user_brokerage_id(), current_user_type() and is_platform_admin() are definers with no pinned search_path (review
+--     P2-5); every call in this packet runs inside a pinned caller. The new helper is pinned.
+-- BLIND SPOTS (published): proven on fixture rows inside a rolled-back transaction (0 live offers, 0 live filled objects); a
+-- signed URL is minted by the service client after the code twin's check, and these policies do not see it; the m1570 '..'
+-- refusal (review P2) is unchanged; o.id::text = split_part(...) cannot use the offers primary key (review P2-6; 0 rows today);
+-- the contact party reads the offer row but not its filled copy, by design (review P2-7).
 
--- STEP 0 — preconditions (refuses the whole packet, changing nothing).
+BEGIN;
+
+-- STEP 0 — preconditions, INSIDE the transaction (review P2-3): a refusal aborts it, so nothing below persists even where the
+-- client keeps going after an error (psql without ON_ERROR_STOP); the COMMIT of an aborted transaction is a ROLLBACK.
 DO $$
 DECLARE
   bad text;
@@ -154,9 +189,10 @@ BEGIN
   IF cols <> 11 THEN
     RAISE EXCEPTION 'm1573 refused: % of the 11 columns the own-agent rule reads exist.', cols;
   END IF;
+  IF to_regclass('auth.users') IS NULL OR NOT has_column_privilege('auth.users', 'id', 'SELECT') THEN
+    RAISE EXCEPTION 'm1573 refused: auth.users.id is missing or not readable by the role that will own brokerage_forms_path_readable.';
+  END IF;
 END $$;
-
-BEGIN;
 
 -- The offer's OWN agent (m1573): an agents row of the session user, pinned to the offer's brokerage and not deactivated, named on
 -- the offer, on its listing, or on its transaction as agent, buyer's agent or seller's agent. An EXISTS over the join, no LIMIT 1;
@@ -188,7 +224,8 @@ REVOKE ALL ON FUNCTION public.offer_own_agent_visible(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.offer_own_agent_visible(uuid) TO authenticated, service_role;
 
 -- Only the filled/ arm changes: an offer's filled copy is reached by a seat that may read the offer row as staff
--- (offer_staff_visible, the offers_tenant_select arm) or as the offer's own agent. Every other arm is the live text, byte for byte.
+-- (offer_staff_visible, the offers_tenant_select arm) or as the offer's own agent, and an offers row whose id is an auth user's id
+-- is never an offer folder (filled/{userId} is that user's own). Every other arm is the live text, byte for byte.
 CREATE OR REPLACE FUNCTION public.brokerage_forms_path_readable(p_name text)
 RETURNS boolean
 LANGUAGE sql
@@ -217,6 +254,7 @@ AS $function$
               split_part(p_name, '/', 2) = auth.uid()::text
               OR EXISTS (SELECT 1 FROM public.offers o
                           WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id()
+                            AND NOT EXISTS (SELECT 1 FROM auth.users au WHERE au.id = o.id)
                             AND (public.offer_staff_visible(o.id) OR public.offer_own_agent_visible(o.id)))))
       )
     )
@@ -226,7 +264,7 @@ $function$;
 -- POSTCONDITION (inside the transaction: if it raises, nothing above persists).
 DO $$
 BEGIN
-  IF md5(pg_get_functiondef('public.brokerage_forms_path_readable(text)'::regprocedure)) <> '310ec6b1d4d90ff2e3296750bd58676a' THEN
+  IF md5(pg_get_functiondef('public.brokerage_forms_path_readable(text)'::regprocedure)) <> 'adfd86ae094fca963469745688bd01ff' THEN
     RAISE EXCEPTION 'm1573 postcondition: brokerage_forms_path_readable is not the text this packet writes.';
   END IF;
   IF md5(pg_get_functiondef('public.offer_own_agent_visible(uuid)'::regprocedure)) <> '22cf815833a2746506cd6373c0682ef3' THEN

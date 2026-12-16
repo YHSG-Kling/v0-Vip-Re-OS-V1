@@ -158,8 +158,11 @@ async function main() {
   console.log("\n[D · tenant: every brokerage-forms path is in the SESSION's scope]")
   const actor = { brokerageId: "b1", teamId: "t1", userId: "u1" }
   let offerReads = 0
-  const fakeSvc = (rows: Array<{ id: string }> | null, error: { message: string } | null) => ({
-    from: () => ({ select: () => ({ in: () => ({ eq: async () => { offerReads++; return { data: rows, error } } }) }) }),
+  // m1573 review P1-1: the service client is also asked whether an offer folder's id is a USER's id (`users`, read by .in alone)
+  const fakeSvc = (rows: Array<{ id: string }> | null, error: { message: string } | null, users: Array<{ id: string }> = []) => ({
+    from: (t: string) => ({ select: () => ({ in: () => (t === "users"
+      ? Promise.resolve({ data: users, error: null })
+      : { eq: async () => { offerReads++; return { data: rows, error } } }) }) }),
   })
   const noOffers = fakeSvc([], null)
   const inScope = async (p: string) => (await checkFormPathsInScope(noOffers, [p], actor, noOffers)).ok
@@ -179,6 +182,11 @@ async function main() {
   check("no session reader → refused with the reason (no fail-open default)", !noSession.ok && /no session reader/.test(noSession.error ?? ""))
   const refusedRead = await checkFormPathsInScope(noOffers, ["filled/o9/a.pdf"], actor, fakeSvc(null, { message: "rls" }))
   check("a REFUSED offer read fails CLOSED (refused, with the reason)", !refusedRead.ok && /rls/.test(refusedRead.error ?? ""))
+  // m1573 review P1-1: an offer PLANTED with another user's id must not open that user's own filled/{userId} folder
+  check("filled/{id} whose id is ANOTHER USER's id → refused, even when the session reads an offer row with that id (a planted offer)",
+    !(await checkFormPathsInScope(fakeSvc([], null, [{ id: "u2" }]), ["filled/u2/a.pdf"], actor, fakeSvc([{ id: "u2" }], null))).ok)
+  check("POSITIVE CONTROL: the same session read, with no user of that id, IS admitted (the refusal above is the user-id test)",
+    (await checkFormPathsInScope(fakeSvc([], null, []), ["filled/u2/a.pdf"], actor, fakeSvc([{ id: "u2" }], null))).ok)
   // Every service-client reader of the bucket checks scope BEFORE it downloads.
   for (const p of ["app/actions/buyer-offer/prefill-storage-form.ts", "app/actions/buyer-offer/esign-anchor-plan.ts"]) {
     const c = bare(p)
