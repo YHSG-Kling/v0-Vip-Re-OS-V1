@@ -236,6 +236,8 @@ export async function autoProvisionAgentPhone(params: {
     // Tenant purchase → enforce the plan's phone bundle (metered overage past
     // the included count; blocked only at the runaway hard cap).
     enforceTenantAllowance: true,
+    // The person who pressed it, on the purchase's ledger receipt (fix lane FP3 — the reservation).
+    actorUserId: ctx.actorUserId,
   })
   if (!result.ok) return { success: false, error: result.error }
   return {
@@ -439,22 +441,46 @@ export async function setTelephoneSpendCapAction(capCents: number | null): Promi
   if (cap !== null && (!Number.isFinite(cap) || cap < 0 || cap > 10_000_000)) return { ok: false, error: "The cap must be a dollar amount between $0 and $100,000 a month." }
   const brokerageId = ctx.brokerageId
   const svc = createServiceClient()
-  const { data: b, error: bErr } = await svc.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle()
+  type BillingRow = { billing_metadata?: Record<string, unknown> | null; updated_at?: string | null }
+  const readBilling = () => svc.from("brokerages").select("billing_metadata, updated_at").eq("id", brokerageId).maybeSingle()
+  const { data: b, error: bErr } = await readBilling()
   if (bErr || !b) return { ok: false, error: `Your plan could not be read${bErr ? ` (${bErr.message})` : ""} — the cap was not changed.` }
-  const before = ((b as { billing_metadata?: Record<string, unknown> | null }).billing_metadata ?? {}) as Record<string, unknown>
-  const next: Record<string, unknown> = { ...before }
-  if (cap === null) delete next[TELEPHONE_SPEND_CAP_KEY]
-  else next[TELEPHONE_SPEND_CAP_KEY] = cap
+  const before = ((b as BillingRow).billing_metadata ?? {}) as Record<string, unknown>
+  const withCap = (current: Record<string, unknown>): Record<string, unknown> => {
+    const next: Record<string, unknown> = { ...current }
+    if (cap === null) delete next[TELEPHONE_SPEND_CAP_KEY]
+    else next[TELEPHONE_SPEND_CAP_KEY] = cap
+    return next
+  }
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   const r = await withActionLedger<{ ok: true; capCents: number | null } | { ok: false; error: string }>({
     brokerageId, action: "telephone.spend_cap.set", actor: { type: "user", userId: ctx.actorUserId },
     subject: { type: "brokerage", id: brokerageId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED",
+    // Each press is its own action (the seat-spend cap's shape, app/actions/billing.ts setSeatSpendCapAction): a key makes a
+    // refused claim refuse the change instead of running unledgered.
+    idempotencyKey: `telephone:spend_cap:${brokerageId}:${globalThis.crypto.randomUUID()}`,
     detail: { from_cents: parseTelephoneSpendCap(before), to_cents: cap },
   }, async () => {
-    const { data: up, error: upErr } = await svc.from("brokerages").update({ billing_metadata: next }).eq("id", brokerageId).select("id")
-    if (upErr) return { ok: false as const, error: `The cap was refused (${upErr.message}).` }
-    if ((up ?? []).length !== 1) return { ok: false as const, error: "The cap was not recorded (the update matched no row)." }
-    return { ok: true as const, capCents: cap }
+    // COMPARE-AND-SET (wave 159 round QZ, fix lane FP3 — FP1 note 1; the A4 shape of app/actions/billing.ts setSeatSpendCapAction).
+    // billing_metadata is one jsonb many writers share (the seat-spend cap, the provisioning record, the setup-fee waiver, plan
+    // presence). This door wrote back the WHOLE object it read before the ledger claim, erasing any key another writer landed in
+    // between — the seat-spend cap among them. The cap is now merged onto the CURRENT object and written only while
+    // brokerages.updated_at is still the version that object was read at (stamped with lib/settings/brokerage-settings-merge.ts
+    // nextVersion). Matched nothing → re-read (a refused re-read refuses) and merge again, a bounded number of times; still
+    // moving → refuse in words. Never a blind overwrite.
+    const { nextVersion } = await import("@/lib/settings/brokerage-settings-merge")
+    let row = b as BillingRow
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let q = svc.from("brokerages").update({ billing_metadata: withCap((row.billing_metadata ?? {}) as Record<string, unknown>), updated_at: nextVersion(row.updated_at, new Date()) }).eq("id", brokerageId)
+      q = row.updated_at == null ? q.is("updated_at", null) : q.eq("updated_at", row.updated_at)
+      const { data: up, error: upErr } = await q.select("id")
+      if (upErr) return { ok: false as const, error: `The cap was refused (${upErr.message}).` }
+      if ((up ?? []).length === 1) return { ok: true as const, capCents: cap }
+      const { data: again, error: againErr } = await readBilling()
+      if (againErr || !again) return { ok: false as const, error: `Your plan could not be re-read${againErr ? ` (${againErr.message})` : ""} — the cap was not changed.` }
+      row = again as BillingRow
+    }
+    return { ok: false as const, error: "Your billing record kept changing while the cap was being saved — nothing was overwritten. Try again." }
   }, {
     settle: (res) => res.ok ? { status: "executed", outcome: cap === null ? "cleared" : "set", providerRef: null, error: null } : { status: "failed", outcome: "refused", error: res.error },
     replay: (claim) => ({ ok: false, error: `The cap change could not be evidenced (${claim.kind === "refused" ? claim.error : claim.kind}) — the cap was not changed.` }),
@@ -618,6 +644,7 @@ export async function purchaseBrokerageNumberAction(params: {
     eventNotes: "Purchased via Add-a-Number in AI call settings",
     bindToVoiceLane: true,
     enforceTenantAllowance: true,
+    actorUserId: ctx.actorUserId,
   })
   if (!result.ok) return { success: false, error: result.error, capReached: result.capReached, spendCapRequired: result.spendCapRequired, packetPending: result.packetPending }
   return {

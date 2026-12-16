@@ -406,6 +406,9 @@ export async function generatePropertyChapterVideos(
             presentation_id: input.presentationId ?? null,
           },
           error_message: null,
+          // updated_at moves with provider_metadata (wave 159 round QZ, fix lane FP3 — FP1 note 3): the Video Studio's cut save and
+          // every other compare-and-set on ai_video_projects.updated_at (lib/video/video-staging.ts saveVideoStudioCut) see this write.
+          updated_at: new Date().toISOString(),
         })
         .eq("id", project.id)
 

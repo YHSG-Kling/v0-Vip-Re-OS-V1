@@ -621,6 +621,9 @@ async function createPlaybookVideo(args: {
       // it when this clip is composited into a composition.
       input_props: { screenshotUrls: args.screenshotUrls ?? [] },
     },
+    // updated_at moves with provider_metadata (wave 159 round QZ, fix lane FP3 — FP1 note 3): the Video Studio's cut save and
+    // every other compare-and-set on ai_video_projects.updated_at (lib/video/video-staging.ts saveVideoStudioCut) see this write.
+    updated_at: new Date().toISOString(),
   }).eq("id", (project as any).id)
   if (linkErr) { notes.push(`${args.videoStep.label}: render submitted but the D-ID job could not be linked (${linkErr.message}) — it will not be collected.`); return null }
 

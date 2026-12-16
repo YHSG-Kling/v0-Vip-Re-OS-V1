@@ -47,6 +47,8 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import { derivedSigningKeys } from "@/lib/security/secret-crypto"
 // The ONE competency gap line (skill-freshness.ts — already in this module's graph through skill-freshness-radar; a pure module).
 import { COMPETENCY_GAP_SCORE } from "@/lib/education/skill-freshness"
+// The ONE pager and the ONE team-precedence resolver (wave 159 round QZ, fix lane FP3); that module imports only a type.
+import { readRosterPages, resolveTenantAgentTeams } from "@/lib/kernel/resolve-user-team"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -1233,6 +1235,22 @@ function momentsFromStats(stats: AgentCoachingStats): Array<{ kind: TeachableMom
 const MOMENT_TAG = "coaching_moment"
 const MOMENT_SOURCE = "coaching_moment"
 const MOMENT_MARK = "[COACHING_MOMENT]"
+
+/**
+ * EVERY coaching moment of ONE tenant that `narrow` admits, paged to the end and ordered by id (wave 159 round QZ, fix lane FP3 —
+ * A-P2-4). Five tenant-wide moment reads were `.limit(500)` with no order: past 500 moments in a tenant, whichever rows the planner
+ * happened to return were the only ones looked at — a published course was never adopted by the moments left out, a course's
+ * track record was counted from a sample, a mentor was not shown a share they hold, and the weekly sweep never settled or measured
+ * the rest. Paged by the ONE pager (lib/kernel/resolve-user-team.ts readRosterPages): a refused page refuses the whole read, and
+ * the caller says so — never a partial list read as the whole.
+ */
+async function readTenantMoments<T>(svc: Svc, brokerageId: string, columns: string, narrow?: (q: any) => any): Promise<{ ok: true; rows: T[] } | { ok: false; error: string }> {
+  return readRosterPages<T>((from, to) => {
+    let q: any = svc.from("tasks").select(columns).eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE)
+    if (narrow) q = narrow(q)
+    return q.order("id", { ascending: true }).range(from, to)
+  })
+}
 /** One moment of a kind per agent per this window — a second sighting inside it is the same moment, not a new nudge. */
 const MOMENT_DEDUPE_DAYS = 14
 /** A mentor grant outlives nothing: it expires on its own. */
@@ -1803,8 +1821,8 @@ async function authorCoachingCourse(svc: Svc, a: { brokerageId: string; kind: Te
     }
   }
   const since = new Date(a.now.getTime() - COMMON_ISSUE_WINDOW_DAYS * 86_400_000).toISOString()
-  const { data: seen, error: seenErr } = await svc.from("tasks").select("assigned_to_agent_id").eq("brokerage_id", a.brokerageId).eq("source", MOMENT_SOURCE).contains("tags", [a.kind]).gte("created_at", since).limit(500)
-  const agentsWithMoment = seenErr ? null : new Set([...((seen ?? []) as Array<{ assigned_to_agent_id: string | null }>).map((r) => r.assigned_to_agent_id), a.agentId].filter(Boolean)).size
+  const seen = await readTenantMoments<{ assigned_to_agent_id: string | null }>(svc, a.brokerageId, "id, assigned_to_agent_id", (q) => q.contains("tags", [a.kind]).gte("created_at", since))
+  const agentsWithMoment = !seen.ok ? null : new Set([...seen.rows.map((r) => r.assigned_to_agent_id), a.agentId].filter(Boolean)).size
   const passingScore = resolveCoursePassingScore(null)
   const course = composeCoachingCourse(a.kind, { managers, template, agentsWithMoment, windowDays: COMMON_ISSUE_WINDOW_DAYS, passingScore })
 
@@ -1914,10 +1932,10 @@ async function adoptAuthoredCourse(svc: Svc, brokerageId: string, row: MomentRow
  * the weekly sweep. Tenant-pinned; best-effort per moment; a refused read is returned, never "none waiting".
  */
 export async function adoptPublishedCoachingCourse(svc: Svc, input: { brokerageId: string; moduleId: string }): Promise<{ adopted: number; error: string | null }> {
-  const { data, error } = await svc.from("tasks").select("id, description, status, created_at").eq("brokerage_id", input.brokerageId).eq("source", MOMENT_SOURCE).limit(500)
-  if (error) return { adopted: 0, error: `the coaching moments could not be read (${error.message})` }
+  const read = await readTenantMoments<MomentRow>(svc, input.brokerageId, "id, description, status, created_at")
+  if (!read.ok) return { adopted: 0, error: `the coaching moments could not be read (${read.error})` }
   let adopted = 0
-  for (const r of (data ?? []) as MomentRow[]) {
+  for (const r of read.rows) {
     const s = decodeMoment(r.description, r.id)
     if (!s || s.courseId || s.courseDraftId !== input.moduleId || s.decision === "ignored" || s.completedAt) continue
     if ((await adoptAuthoredCourse(svc, input.brokerageId, r, s)) === "adopted") adopted++
@@ -1928,10 +1946,10 @@ export async function adoptPublishedCoachingCourse(svc: Svc, input: { brokerageI
 /** QZ19 OUTCOME FEEDBACK — what a course has done for the agents measured after passing it, in this tenant: one read of the
  *  tenant's moments (sealed state only). Null = could not be read (the plan then claims nothing about the course). */
 async function courseTrackRecords(svc: Svc, brokerageId: string): Promise<Map<string, { measured: number; improved: number }> | null> {
-  const { data, error } = await svc.from("tasks").select("id, description").eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).limit(500)
-  if (error) { console.error(`[agent-coaching] course track records not read: ${error.message}`); return null }
+  const read = await readTenantMoments<{ id: string; description: string | null }>(svc, brokerageId, "id, description")
+  if (!read.ok) { console.error(`[agent-coaching] course track records not read: ${read.error}`); return null }
   const out = new Map<string, { measured: number; improved: number }>()
-  for (const r of (data ?? []) as Array<{ id: string; description: string | null }>) {
+  for (const r of read.rows) {
     const s = decodeMoment(r.description, r.id)
     const v = s?.outcome?.verdict
     if (!s?.courseId || !s.completedAt || (v !== "improved" && v !== "unchanged" && v !== "worse")) continue
@@ -2257,9 +2275,14 @@ export async function listTeamCoachingMoments(svc: Svc, input: { brokerageId: st
   if (tErr) return { ok: false, error: "Your teams could not be read just now, so your team's coaching is not shown." }
   const teamIds = ((teams ?? []) as Array<{ id: string }>).map((t) => t.id)
   if (teamIds.length === 0) return { ok: true, teams: 0, rows: [] }
-  const { data: ags, error: aErr } = await svc.from("agents").select("id, user_id").eq("brokerage_id", input.brokerageId).in("team_id", teamIds).limit(500)
-  if (aErr) return { ok: false, error: "Your team's agents could not be read just now, so their coaching is not shown." }
-  const userOf = new Map(((ags ?? []) as Array<{ id: string; user_id: string | null }>).filter((a) => a.user_id && a.user_id !== input.leadUserId).map((a) => [a.id, a.user_id as string]))
+  // WHO IS ON THE TEAM is the ONE precedence rule (wave 159 round QZ, fix lane FP3 — A-P2-5): lib/kernel/resolve-user-team.ts
+  // resolveTenantAgentTeams, the rule public.agent_team_id() applies in RLS. This read was `agents.team_id` alone (capped at 500):
+  // a member moved by users.team_id or a current team_members row still showed under the OLD lead, and the new lead never saw them.
+  // A refused roster read refuses the list — never an empty team.
+  const roster = await resolveTenantAgentTeams(svc as never, input.brokerageId)
+  if (!roster.ok) return { ok: false, error: "Your team's agents could not be read just now, so their coaching is not shown." }
+  const led = new Set(teamIds)
+  const userOf = new Map(roster.agents.filter((a) => a.teamId && led.has(a.teamId) && a.userId && a.userId !== input.leadUserId).map((a) => [a.agentId, a.userId as string]))
   if (userOf.size === 0) return { ok: true, teams: teamIds.length, rows: [] }
   const { data, error } = await svc.from("tasks").select("id, description, status, created_at, assigned_to_agent_id").eq("brokerage_id", input.brokerageId).eq("source", MOMENT_SOURCE).in("assigned_to_agent_id", [...userOf.keys()]).order("created_at", { ascending: false }).limit(input.limit ?? 50)
   if (error) return { ok: false, error: "Your team's coaching could not be read just now." }
@@ -2357,10 +2380,10 @@ export async function readMentorClientContext(svc: Svc, input: { brokerageId: st
  */
 export async function listClientsSharedWithMe(svc: Svc, input: { brokerageId: string; mentorUserId: string; now?: Date }): Promise<Array<{ momentId: string; contactId: string; agentName: string; topic: string; expiresAt: string }>> {
   const now = input.now ?? new Date()
-  const { data, error } = await svc.from("tasks").select("id, description").eq("brokerage_id", input.brokerageId).eq("source", MOMENT_SOURCE).limit(500)
-  if (error) { console.error(`[agent-coaching] shared-with-me read refused: ${error.message}`); return [] }
+  const read = await readTenantMoments<{ id: string; description: string | null }>(svc, input.brokerageId, "id, description")
+  if (!read.ok) { console.error(`[agent-coaching] shared-with-me read refused: ${read.error}`); return [] }
   const out: Array<{ momentId: string; contactId: string; agentName: string; topic: string; expiresAt: string }> = []
-  for (const r of (data ?? []) as Array<{ id: string; description: string | null }>) {
+  for (const r of read.rows) {
     const s = decodeMoment(r.description, r.id)
     const live = s?.grants.filter((g) => g.mentorUserId === input.mentorUserId && !g.revokedAt && Date.parse(g.expiresAt) > now.getTime()) ?? []
     if (!s || live.length === 0) continue
@@ -2398,8 +2421,9 @@ async function runMomentSweep(svc: Svc, brokerageId: string, statsList: AgentCoa
   for (const ev of evidenceFound) {
     try { const r = await routeTeachableMoment(svc, { brokerageId, agentUserId: ev.agentUserId, kind: ev.kind, sourceRef: ev.sourceRef, baseline: { metric: `open_${ev.kind}`, value: evidenceCounts.get(`${ev.agentUserId}:${ev.kind}`) ?? 1 }, now }); if (r.ok && !r.deduped) out.raised++; else if (!r.ok) out.errors.push(r.error) } catch (e) { out.errors.push((e as Error).message) }
   }
-  const { data: open } = await svc.from("tasks").select("id, description, assigned_to_agent_id").eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).in("status", ["pending", "completed"]).limit(500)
-  for (const r of (open ?? []) as Array<{ id: string; description: string | null; assigned_to_agent_id: string | null }>) {
+  const open = await readTenantMoments<{ id: string; description: string | null; assigned_to_agent_id: string | null }>(svc, brokerageId, "id, description, assigned_to_agent_id", (q) => q.in("status", ["pending", "completed"]))
+  if (!open.ok) out.errors.push(`the open coaching moments could not be read, so none were settled or measured (${open.error})`)
+  for (const r of open.ok ? open.rows : []) {
     try {
       const s = decodeMoment(r.description, r.id)
       if (!s) continue

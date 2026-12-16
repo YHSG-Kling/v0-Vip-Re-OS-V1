@@ -1805,6 +1805,9 @@ export async function generateVideoFromScript(params: {
             provider_status:   "processing",
             provider_metadata: { provider: "did", mode: "talk", talk_id: didJobId },
             error_message:     null,
+            // updated_at moves with provider_metadata (wave 159 round QZ, fix lane FP3 — FP1 note 3): the Video Studio's cut save and
+            // every other compare-and-set on ai_video_projects.updated_at (lib/video/video-staging.ts saveVideoStudioCut) see this write.
+            updated_at:        new Date().toISOString(),
           })
           .eq("id", project.id)
         // The queue row follows the project via the m365 trigger — it is not

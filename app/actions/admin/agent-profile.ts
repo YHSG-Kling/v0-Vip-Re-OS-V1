@@ -379,11 +379,12 @@ export async function updateAgentProfileAction(
   }
 
   // Resolve the agent row, pinned to the caller's brokerage.
-  const { data: agent } = await svc
+  const { data: agent, error: agentErr } = await svc
     .from("agents")
     .select("id, brokerage_id")
     .eq("user_id", input.targetUserId)
     .maybeSingle()
+  if (agentErr) return { ok: false, error: `The agent profile could not be read (${agentErr.message}) — nothing was changed.` }
   if (!agent) return { ok: false, error: "This user is not an agent (no agent profile to edit)" }
   if ((agent as { brokerage_id: string | null }).brokerage_id !== auth.brokerageId) {
     return { ok: false, error: "Agent belongs to a different brokerage" }
@@ -447,40 +448,9 @@ export async function updateAgentProfileAction(
     }
   }
 
-  // ── TEAM ASSIGNMENT — THE ONE TEAM MOVE (wave 159 round QZ, lane QM2) ──
-  // Before any other write, so a refused move leaves the whole form unsaved. users.team_id (compare-and-set), agents.team_id,
-  // the placement, the old roster row ended, the member_of_team edge and the queued work — or a refusal in words.
-  let note: string | undefined
-  if (input.teamId !== undefined) {
-    const { moveSeatToTeam } = await import("@/lib/kernel/tenant-creation")
-    const moved = await moveSeatToTeam(svc, {
-      brokerageId: auth.brokerageId, userId: input.targetUserId, toTeamId: input.teamId || null, actorUserId: auth.userId,
-      expectedFromTeamId: input.expectedTeamId, via: "agent_profile",
-    })
-    if (!moved.ok) return { ok: false, error: moved.error }
-    if (!moved.replay && moved.rosterEnded > 0) {
-      note = `The agent's roster membership on the old team was ended today; its commission split terms are kept as history.${input.teamId ? " Record the new team's split terms under Team → Members." : ""}`
-    }
-    revalidatePath("/dashboard/team")
-    revalidatePath("/dashboard", "layout")
-  }
-
-  const { error } = await svc.from("agents").update(patch).eq("id", (agent as { id: string }).id)
-  if (error) return { ok: false, error: error.message }
-
-  // TOMBSTONE (wave 159 round QZ, lane QM2): the TEAM ASSIGNMENT "second half" stood here — the users.team_id write, the
-  // member_of_team edge and, on a clear, the note that an active roster row still bound the agent. All three moved into
-  // lib/kernel/tenant-creation.ts moveSeatToTeam (called above, before the agent row is patched), which ENDS that roster row.
-
-  // RULE-1 SYNC (single source of truth for commission structure). The commission
-  // ENGINES resolve an agent's split from agent_commission_profiles.split_percent
-  // (lib/brokerage/get-default-commission-structure), NOT from agents.commission_split
-  // — so historically a broker "setting the split" here never reached the math. Mirror
-  // the split onto the engine-authoritative profile so what the broker sets is what the
-  // engine uses. agents.commission_split is kept (it has non-engine readers: onboarding
-  // readiness, brokerage P&L rollup, the CDA display), so the two stay in lockstep.
-  // Upsert on the unique agent_id; is_active=true so the engine's active-profile read
-  // finds it; existing cap/fees on the profile are preserved (only split_percent is set).
+  // EVERY PURE VALIDATION RUNS BEFORE THE TEAM MOVE (wave 159 round QZ, fix lane FP3 — A-P2-13). These stood after the move and
+  // after the agent row was patched: a refused percentage or cap date returned a bare error over a team move that had already
+  // been made, which read as "nothing changed". Now a refused value leaves the whole form unsaved, move included.
   // THE NEGOTIATED TEAM TERM, validated before it can reach a money column.
   // Refused rather than rounded: a percentage silently moved by a fraction is not
   // the percentage that was agreed, and numeric(5,2) is what the column stores.
@@ -543,6 +513,47 @@ export async function updateAgentProfileAction(
     }
   }
 
+  // ── TEAM ASSIGNMENT — THE ONE TEAM MOVE (wave 159 round QZ, lane QM2) ──
+  // Before any other write, so a refused move leaves the whole form unsaved. users.team_id (compare-and-set), agents.team_id,
+  // the placement, the old roster row ended, the member_of_team edge and the queued work — or a refusal in words.
+  // A write BELOW that fails after a move was made says so (fix lane FP3 — A-P2-13): "The team move was made; the other changes
+  // were not saved" — never a bare error that reads as "nothing changed".
+  let note: string | undefined
+  let teamMoveMade = false
+  if (input.teamId !== undefined) {
+    const { moveSeatToTeam } = await import("@/lib/kernel/tenant-creation")
+    const moved = await moveSeatToTeam(svc, {
+      brokerageId: auth.brokerageId, userId: input.targetUserId, toTeamId: input.teamId || null, actorUserId: auth.userId,
+      expectedFromTeamId: input.expectedTeamId, via: "agent_profile",
+    })
+    if (!moved.ok) return { ok: false, error: moved.error }
+    teamMoveMade = !moved.replay
+    if (!moved.replay && moved.rosterEnded > 0) {
+      note = `The agent's roster membership on the old team was ended today; its commission split terms are kept as history.${input.teamId ? " Record the new team's split terms under Team → Members." : ""}`
+    }
+    revalidatePath("/dashboard/team")
+    revalidatePath("/dashboard", "layout")
+  }
+
+  const afterMove = (why: string) => teamMoveMade ? `The team move was made; the other changes were not saved (${why}).` : why
+  // COUNTED and tenant-pinned (CLAUDE.md §3 — an UPDATE matching nothing resolves too).
+  const { data: agentRows, error } = await svc.from("agents").update(patch).eq("id", (agent as { id: string }).id).eq("brokerage_id", auth.brokerageId).select("id")
+  if (error) return { ok: false, error: afterMove(error.message) }
+  if (!Array.isArray(agentRows) || agentRows.length !== 1) return { ok: false, error: afterMove("the agent profile matched no row") }
+
+  // TOMBSTONE (wave 159 round QZ, lane QM2): the TEAM ASSIGNMENT "second half" stood here — the users.team_id write, the
+  // member_of_team edge and, on a clear, the note that an active roster row still bound the agent. All three moved into
+  // lib/kernel/tenant-creation.ts moveSeatToTeam (called above, before the agent row is patched), which ENDS that roster row.
+
+  // RULE-1 SYNC (single source of truth for commission structure). The commission
+  // ENGINES resolve an agent's split from agent_commission_profiles.split_percent
+  // (lib/brokerage/get-default-commission-structure), NOT from agents.commission_split
+  // — so historically a broker "setting the split" here never reached the math. Mirror
+  // the split onto the engine-authoritative profile so what the broker sets is what the
+  // engine uses. agents.commission_split is kept (it has non-engine readers: onboarding
+  // readiness, brokerage P&L rollup, the CDA display), so the two stay in lockstep.
+  // Upsert on the unique agent_id; is_active=true so the engine's active-profile read
+  // finds it; existing cap/fees on the profile are preserved (only split_percent is set).
   const writesSplit = input.commissionSplit !== undefined && input.commissionSplit !== null
   if (writesSplit || teamOverride !== undefined || capAnniversary !== undefined || capEligible !== undefined) {
     // ONE upsert for both, on the unique agent_id. Only the keys actually being

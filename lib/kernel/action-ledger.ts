@@ -509,16 +509,20 @@ async function rereadWinner(svc: LedgerClient, key: string): Promise<ClaimResult
   }
   // failed / skipped: nothing left the building — re-claim, guarded on the status+attempts we
   // read so two retries cannot both win. COUNT the rows (an UPDATE matching nothing resolves too).
+  // The row's detail comes back WITH the id (wave 159 round QZ, fix lane FP3): a first claim hands its detail to the run and to a
+  // settle's governancePatch, and a re-claim answered `claimed` with none — so a governance patch was dropped on every retry and
+  // a run reading its own reservation off the claim saw nothing. The re-claim does not rewrite detail, so this is the row's own.
   const { data: reclaimed, error: upErr } = await svc
     .from("agent_action_ledger")
     .update({ status: "proposed", attempts: (entry.attempts ?? 1) + 1, updated_at: new Date().toISOString(), settled_at: null })
     .eq("idempotency_key", key)
     .eq("status", entry.status)
     .eq("attempts", entry.attempts ?? 1)
-    .select("id")
+    .select("id, detail")
   if (upErr) return { kind: "refused", error: `Re-claim refused: ${upErr.message}` }
   if (!Array.isArray(reclaimed) || reclaimed.length !== 1) return { kind: "in_flight", entry }
-  return { kind: "claimed", id: reclaimed[0].id as string, idempotencyKey: key }
+  const reclaimedDetail = reclaimed[0].detail
+  return { kind: "claimed", id: reclaimed[0].id as string, idempotencyKey: key, detail: reclaimedDetail && typeof reclaimedDetail === "object" ? reclaimedDetail as Record<string, unknown> : null }
 }
 
 /** Close the row with what happened. Never throws; a settle that matched nothing is said. */
@@ -1628,7 +1632,7 @@ function knownFacts(deps: ReadonlyArray<{ type: string; id?: string | null; vers
 /** A settlement with a governance patch → the claimed detail with the patch merged onto its governance (no read; the claim's own copy). */
 function withGovernancePatch(s: Settlement, claimed: Record<string, unknown> | null): Settlement {
   if (!s.governancePatch || s.detail) return s
-  if (!claimed) return s // unledgered / re-claimed: the claim's detail is not in hand — the patch is not guessed onto an unknown base
+  if (!claimed) return s // unledgered: the claim's detail is not in hand — the patch is not guessed onto an unknown base (a re-claim now carries it — rereadWinner)
   const prior = (claimed.governance && typeof claimed.governance === "object" ? claimed.governance : {}) as Record<string, unknown>
   return { ...s, detail: { ...claimed, governance: { ...prior, ...s.governancePatch } } }
 }

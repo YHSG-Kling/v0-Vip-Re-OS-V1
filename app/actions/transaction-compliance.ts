@@ -79,12 +79,31 @@ async function evidenceSubmittersOf(
   svc: ReturnType<typeof createServiceClient>,
   at: { brokerageId: string; transactionId: string; checkId: string },
 ): Promise<{ ok: true; userIds: Set<string> } | { ok: false }> {
-  const { data, error } = await svc.from("transaction_timeline").select("performed_by, metadata")
-    .eq("transaction_id", at.transactionId).eq("brokerage_id", at.brokerageId).eq("activity_type", EVIDENCE_SUBMITTED_ACTIVITY)
-  if (error) return { ok: false }
+  // WAVE 159 · ROUND QZ · FIX LANE FP3 (A-P2-11): THE DURABLE RECORD IS THE ACTION LEDGER. The timeline entry this read alone
+  // trusted is written AFTER the submission, best-effort (a sentinel write that may fail and leave no row), and the row's
+  // checked_by names only the LATEST submitter — so a person whose evidence was followed by someone else's, or whose timeline echo
+  // did not land, could verify their own evidence. Every submission is receipted BEFORE its write lands, on the one action ledger
+  // (`compliance.evidence.submit`, actor_user_id, subject = the deal, detail.check_id), so the submitters are read from there
+  // AND from the timeline (an older submission may have only the timeline). A claim that failed or was skipped wrote nothing and
+  // is not a submission; one proposed or unknown may have landed and counts. Both reads paged to the end (the ONE pager); either
+  // refused → `ok: false`, and the caller refuses the verify.
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const [timeline, ledger] = await Promise.all([
+    readRosterPages<{ performed_by?: string | null; metadata?: { check_id?: string | null } | null }>((from, to) => svc.from("transaction_timeline").select("id, performed_by, metadata")
+      .eq("transaction_id", at.transactionId).eq("brokerage_id", at.brokerageId).eq("activity_type", EVIDENCE_SUBMITTED_ACTIVITY)
+      .order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ actor_user_id?: string | null; detail?: { check_id?: string | null } | null }>((from, to) => svc.from("agent_action_ledger").select("id, actor_user_id, detail")
+      .eq("brokerage_id", at.brokerageId).eq("action", "compliance.evidence.submit").eq("subject_type", "transaction").eq("subject_id", at.transactionId)
+      .eq("detail->>check_id", at.checkId).in("status", ["executed", "proposed", "unknown"])
+      .order("id", { ascending: true }).range(from, to)),
+  ])
+  if (!timeline.ok || !ledger.ok) return { ok: false }
   const userIds = new Set<string>()
-  for (const r of (data ?? []) as Array<{ performed_by?: string | null; metadata?: { check_id?: string | null } | null }>) {
+  for (const r of timeline.rows) {
     if (r.metadata?.check_id === at.checkId && r.performed_by) userIds.add(r.performed_by)
+  }
+  for (const r of ledger.rows) {
+    if (r.detail?.check_id === at.checkId && r.actor_user_id) userIds.add(r.actor_user_id)
   }
   return { ok: true, userIds }
 }
@@ -286,8 +305,9 @@ export async function updateComplianceCheck(params: {
   }
   // WAVE 159 · ROUND QZ · LANE QQ (QZ05 — no self-certification): verifying a BLOCKING row is a reviewer's act (the override roster
   // — the tenant admin roster minus team_lead), and never the act of the person who SUBMITTED its evidence. Who submitted is read
-  // from the row (a row in review names its submitter in checked_by) and from the deal timeline's evidence entries for this check;
-  // a refused timeline read changes nothing (fail closed). Asked only where it can matter (a pass of a blocking row).
+  // from the row (a row in review names its submitter in checked_by), from the action ledger's `compliance.evidence.submit`
+  // receipts for this check and from the deal timeline's evidence entries (evidenceSubmittersOf — fix lane FP3); a refused read
+  // changes nothing (fail closed). Asked only where it can matter (a pass of a blocking row).
   const mayReview = COMPLIANCE_OVERRIDE_USER_TYPES.has(String(ctx.userType ?? "").toLowerCase())
   let actorSubmittedEvidence = false
   if (params.status === STATUS_PASS && check.is_blocking === true) {
