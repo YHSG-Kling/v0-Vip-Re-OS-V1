@@ -158,7 +158,9 @@ export default async function ListingsPage() {
 
   // Calculate stats
   const activeListings = board.filter(l => l.status === "active")
-  const pendingListings = board.filter(l => l.status === "pending" || l.status === "under_contract")
+  // `under_contract` is a DEAL status, never a listings.status (the live CHECK: scripts/check-vocabularies.ts) — a listing
+  // under contract reads "pending", so that is the one value this count can match.
+  const pendingListings = board.filter(l => l.status === "pending")
   const comingSoonListings = board.filter(
     l => l.lifecycle_stage === "COMING_SOON_PREP" || l.lifecycle_stage === "COMING_SOON_ACTIVE"
   )

@@ -840,16 +840,16 @@ export async function placeDesignQr(actor: DesignActor, input: { id: string; pag
   const size = DESIGN_SIZES[doc.size]
   const base = Number(d.revision ?? 0)
   const run = async (): Promise<{ ok: true; revision: number; scanUrl: string; qrCodeId: string } | Fail> => {
-    const r = await (deps.mintQr ?? defaultMintQr)({
+    const minted = await (deps.mintQr ?? defaultMintQr)({
       brokerageId: actor.brokerageId, sourceTable: "marketing_assets", sourceId: input.id, slot: size.print ? "flyer_panel" : "page_footer", destinationUrl: dest,
       creatorUserId: String(o.row.agent_user_id), listingId: doc.bindings?.listingId ?? null, variant: layer.id,
       size: size.print ? { sideInches: Math.min(layer.w, layer.h) / 72 } : { sidePx: Math.min(layer.w, layer.h) },
     }, deps.client)
-    if (r.status !== "placed" || !r.scanUrl || !r.qrCodeId) return { ok: false, error: `The QR code was not placed: ${r.reason ?? r.status}.` }
-    const next: DesignDocument = { ...doc, pages: doc.pages.map((pg, i) => (i !== Number(input.pageIndex) ? pg : { ...pg, layers: pg.layers.map((l) => (l.id === layer.id ? { ...l, destinationUrl: dest, scanUrl: r.scanUrl!, qrCodeId: r.qrCodeId!, slug: r.slug ?? null } : l)) })) }
+    if (minted.status !== "placed" || !minted.scanUrl || !minted.qrCodeId) return { ok: false, error: `The QR code was not placed: ${minted.reason ?? minted.status}.` }
+    const next: DesignDocument = { ...doc, pages: doc.pages.map((pg, i) => (i !== Number(input.pageIndex) ? pg : { ...pg, layers: pg.layers.map((l) => (l.id === layer.id ? { ...l, destinationUrl: dest, scanUrl: minted.scanUrl!, qrCodeId: minted.qrCodeId!, slug: minted.slug ?? null } : l)) })) }
     // this act's own row covers the save it makes — the save opens no editing session of its own
     const s = await commitDesignSave(actor, { id: input.id, doc: next, baseRevision: base }, deps, "covered")
-    return s.ok ? { ok: true, revision: s.revision, scanUrl: r.scanUrl, qrCodeId: r.qrCodeId } : s
+    return s.ok ? { ok: true, revision: s.revision, scanUrl: minted.scanUrl, qrCodeId: minted.qrCodeId } : s
   }
   const placed = await ledgeredDesignAct(actor, deps,
     { action: "marketing.design.qr_place", id: input.id, cycle: `qr:${layer.id}:r${base}`, reasonDetail: `QR code placed on page ${Number(input.pageIndex) + 1}, layer ${layer.id}`, detail: { design_id: input.id, page_index: Number(input.pageIndex), layer_id: layer.id, destination_url: dest, from_revision: base } },
