@@ -823,6 +823,54 @@ function runControl(label: string, c: Control, fn: () => boolean, expectRed: boo
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// THE DEAL AGENT CARD ON THE LENDER AND TITLE DEAL PAGES (wave 159 round QZ — the m1585 review P1).
+// m1585 takes a vendor seat's row-level read of `agents` away. A signed-in select that still EMBEDS agents then answers
+// null with no error and the card vanishes silently. So: the deal-detail reads of the two vendor portals embed no agents,
+// and each reads the card through lib/portal/deal-agent-card.ts readDealAgentCard AFTER its gate, pinned to the gate's tenant.
+const VENDOR_DEAL_DETAIL = [
+  { file: "app/actions/lender-portal-actions.ts", fn: "getLenderTransactionDetail", gate: "requireLenderVendorActor(" },
+  { file: "app/actions/title-portal.ts", fn: "getTitleTransactionDetail", gate: "requireTitleVendorActor(" },
+] as const
+
+/** The body of `export async function <fn>(` up to the next top-level `export ` — comments blanked, strings kept. */
+function fnBody(src: string, fn: string): string {
+  const start = src.indexOf(`export async function ${fn}(`)
+  if (start < 0) return ""
+  const next = src.indexOf("\nexport ", start + 1)
+  return src.slice(start, next < 0 ? src.length : next)
+}
+
+/** The finder: does a SIGNED-IN (createClient) select in this body embed agents? Returns the offending snippet or null. */
+function signedInAgentsEmbed(body: string): string | null {
+  const vars = [...body.matchAll(/const\s+(\w+)\s*=\s*await\s+createClient\(\)/g)].map((m) => m[1])
+  for (const v of vars) {
+    const re = new RegExp(`\\b${v}\\s*\\.from\\(\\s*"[a-z_]+"\\s*\\)\\s*\\.select\\(\\s*([\`"])([\\s\\S]*?)\\1`, "g")
+    for (const m of body.matchAll(re)) if (/\bagents\s*(:|!|\()/.test(m[2])) return m[2].replace(/\s+/g, " ").slice(0, 120)
+  }
+  return null
+}
+
+function assertVendorDealAgentCardGated(): void {
+  const card = blankComments(raw("lib/portal/deal-agent-card.ts"))
+  check("the agent-card read is tenant-pinned and throws on a refused read",
+    /\.from\("agents"\)[\s\S]*\.eq\("id", agentId\)[\s\S]*\.eq\("brokerage_id", brokerageId\)/.test(card) && /if \(error\) throw new Error/.test(card))
+  for (const d of VENDOR_DEAL_DETAIL) {
+    const body = fnBody(blankComments(raw(d.file)), d.fn)
+    const embed = signedInAgentsEmbed(body)
+    const gateAt = body.indexOf(d.gate)
+    const cardAt = body.search(/readDealAgentCard\(\s*createServiceClient\(\),\s*actor\.brokerageId,/)
+    check(`${d.fn}: no signed-in select embeds agents; the card is read through readDealAgentCard after ${d.gate.replace("(", "")}, pinned to actor.brokerageId`,
+      body.length > 0 && embed === null && gateAt >= 0 && cardAt > gateAt,
+      body.length === 0 ? "function not found" : embed ? `signed-in embed: ${embed}` : `gate at ${gateAt}, card read at ${cardAt}`)
+  }
+  // POSITIVE CONTROL: the finder still recognises the defect it was written for (the pre-fix lender select).
+  const before = 'export async function x() {\n  const supabase = await createClient()\n  const { data } = await supabase\n    .from("transactions")\n    .select(`\n      id,\n      agents:agent_id(\n        id, phone_mobile\n      )\n    `)\n}\n'
+  const after = before.replace("      agents:agent_id(\n        id, phone_mobile\n      )\n", "      agent_id\n")
+  const svcOnly = before.replace("const supabase = await createClient()", "const supabase = createServiceClient()")
+  check("POSITIVE CONTROL — the finder flags a signed-in agents embed, passes the same select without it, and leaves a service-client embed alone",
+    signedInAgentsEmbed(before) !== null && signedInAgentsEmbed(after) === null && signedInAgentsEmbed(svcOnly) === null)
+}
+
 async function main(): Promise<void> {
   console.log("EXTERNAL-PORTAL SESSION-IDENTITY GUARD — the authorization subject comes from the session\n")
 
@@ -836,6 +884,7 @@ async function main(): Promise<void> {
   assertRoutesStillGate()
   assertTitleGateOnVendorRail()
   await assertTitleGateDriven()
+  assertVendorDealAgentCardGated()
 
   console.log(`\n  ${PORTAL_DIR}/: ${routeFiles().length} route file(s) — ${routeFiles().join(", ")}`)
 

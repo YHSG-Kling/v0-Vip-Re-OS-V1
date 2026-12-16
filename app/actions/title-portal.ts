@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
 import { requireTitleVendorActor, PortalAuthError } from "@/lib/kernel/portal-auth"
+import { readDealAgentCard } from "@/lib/portal/deal-agent-card"
 import { TITLE_VISIBLE_MILESTONES, type TitleStatus } from "@/lib/title-portal/constants"
 import { TRANSACTION_STATUSES_TERMINAL } from "@/lib/transactions/transaction-status"
 
@@ -176,11 +177,7 @@ export async function getTitleTransactionDetail(transactionId: string) {
       buyer_contact_id,
       seller_contact_id,
       agent_id,
-      contacts:buyer_contact_id(id, first_name, last_name, email, phone),
-      agents:agent_id(
-        id, phone_mobile, phone_office,
-        users:user_id(first_name, last_name, email, phone)
-      )
+      contacts:buyer_contact_id(id, first_name, last_name, email, phone)
     `)
     .eq("id", transactionId)
     .eq("brokerage_id", actor.brokerageId)
@@ -189,6 +186,11 @@ export async function getTitleTransactionDetail(transactionId: string) {
   if (txnError || !transaction) {
     throw new Error("Transaction not found")
   }
+
+  // TOMBSTONE (wave 159 round QZ, the m1585 review P1): the `agents:agent_id(…)` embed left the signed-in select above — once
+  // m1585 takes the vendor seat's agents read away it answered null with no error and the card vanished. SURVIVOR:
+  // lib/portal/deal-agent-card.ts readDealAgentCard, through the service client after requireTitleVendorActor.
+  const agentCard = await readDealAgentCard(createServiceClient(), actor.brokerageId, (transaction as { agent_id?: string | null }).agent_id)
 
   // Fetch milestones (filtered to title-visible ones)
   const { data: milestones } = await supabase
@@ -230,24 +232,9 @@ export async function getTitleTransactionDetail(transactionId: string) {
     daysUntilClose = Math.ceil((date.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
   }
 
-  // Flattened to the shape the page already renders
-  // (app/portal/title/[transactionId]/page.tsx:360-374 reads
-  // transaction.agents.first_name / last_name / email / phone), so no consumer
-  // changes — but the values are now real.
-  const a = (transaction as any).agents as Record<string, any> | null
-  const u = (a?.users ?? null) as Record<string, any> | null
-  const transactionWithAgent = {
-    ...(transaction as any),
-    agents: a
-      ? {
-          id: a.id,
-          first_name: u?.first_name ?? null,
-          last_name: u?.last_name ?? null,
-          email: u?.email ?? null,
-          phone: a.phone_mobile ?? a.phone_office ?? u?.phone ?? null,
-        }
-      : null,
-  }
+  // The shape the page already renders (app/portal/title/[transactionId]/page.tsx reads
+  // transaction.agents.first_name / last_name / email / phone); readDealAgentCard flattens it.
+  const transactionWithAgent = { ...(transaction as any), agents: agentCard }
 
   return {
     transaction: transactionWithAgent,
