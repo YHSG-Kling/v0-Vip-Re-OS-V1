@@ -231,11 +231,11 @@ interface Comment {
   author?: { first_name: string; last_name: string }
 }
 
+// The Overview tab's two lists. The four counters this carried (campaignsByStatus, totalCampaigns, assetsByApproval,
+// totalAssets) left with the KPI tiles they fed — round QZ lane FD's tombstone below names the survivors, and
+// getMarketingStudioDashboard's own tombstone (app/actions/marketing-studio.ts) records the reads that went with them.
+// Kept at the same line count so the line citations into this file below do not move.
 interface DashboardData {
-  campaignsByStatus: Record<string, number>
-  totalCampaigns: number
-  assetsByApproval: Record<string, number>
-  totalAssets: number
   upcomingEvents: CalendarEvent[]
   pendingTasks: Task[]
 }

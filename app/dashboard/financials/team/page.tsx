@@ -149,6 +149,10 @@ export default async function TeamFinancialsPage() {
     periodLabel: string
   }
   let teamPnlRollup: TeamPnlRollup | null = null
+  // THE TEAM'S MONTH (wave 159 QZ, lane FL): revenue and expenses from the team's OWN books for this month —
+  // lib/finance/team-pl-writer.ts readTeamMonthBooks, session tenant + the led team resolved above. Replaces the strip's
+  // `pendingCommissions: 0, expensesMTD: 0` literals and the "$0" revenue read from summary fields that do not exist.
+  let teamMonth: import("@/lib/finance/team-pl-writer").TeamMonthBooks | null = null
   if (teamId) {
     const svc = createServiceClient()
     teamBooks = await readScopedAccounting(svc, "team", teamId).catch(() => null)
@@ -225,6 +229,8 @@ export default async function TeamFinancialsPage() {
     // The rollup's own period key — the same monthLabel the writer stamps
     // (lib/finance/team-pl.ts:monthLabel), so reader and writer agree on which
     // row is "this month" by construction.
+    const { readTeamMonthBooks } = await import("@/lib/finance/team-pl-writer")
+    teamMonth = await readTeamMonthBooks(svcCap, { brokerageId, teamId })
     const { monthLabel } = await import("@/lib/finance/team-pl")
     const rollupPeriod = monthLabel(new Date())
     const [{ data: perfRow }, { data: earnRow }] = await Promise.all([
@@ -297,8 +303,14 @@ export default async function TeamFinancialsPage() {
   const brokageFinData = (brokerageFinancialResult?.data ?? null) as any
 
   // Extract data from kernel result
-  const mtdTotal = brokageFinData?.mtdTotal ?? 0
-  const ytdTotal = brokageFinData?.ytdTotal ?? 0
+  // The TEAM's revenue this month, from its own books (teamMonth above). `brokageFinData.mtdTotal` / `.ytdTotal` were read here,
+  // and loadBrokerageFinancialSummary returns neither (its fields are mtdGrossIncome / ytdGrossIncome, the BROKERAGE's), so every
+  // viewer read "$0". Unknown is null and prints "—": no team rollup row yet, a refused read, or no led team. No team-level YEAR
+  // summary is written (runTeamPnl writes the month), so the year is not stated rather than invented.
+  const teamMtdRevenue: number | null = teamMonth?.grossCommissionMtd ?? null
+  const teamExpensesMtd: number | null = teamMonth?.expensesMtd ?? null
+  const usdOrDash = (n: number | null) => (n == null ? "—" : `$${n.toLocaleString()}`)
+  const mtdTotal = teamMtdRevenue ?? 0
   const ytdTransactions = brokageFinData?.ytdTransactions ?? 0
   const agentCount = brokageFinData?.agentCount ?? ledTeamAgentCount
   const leaderboard = brokageFinData?.leaderboard ?? { data: [] }
@@ -365,7 +377,7 @@ export default async function TeamFinancialsPage() {
       description: "Track pending and paid commissions",
       priority: "medium",
       type: "commission",
-      value: mtdTotal,
+      value: teamMtdRevenue ?? undefined,
       href: "/dashboard/financials/commissions",
     },
   ]
@@ -396,14 +408,26 @@ export default async function TeamFinancialsPage() {
       {/* Financial Command Strip */}
       <FinancialCommandStrip
         priority={teamFinancialPriority}
+        // The team's own month (readTeamMonthBooks). "Pending" is not stated: no team-scoped pending-commission figure exists
+        // to read — the brokerage view leaves it unstated too (brokerage/page.tsx, pendingCommissions: undefined), and the
+        // kernel commission queue's reach keys on user_type, so a lead whose seat is "agent" would get only their own rows.
+        // The strip prints "—" for an absent figure; the line below says why, never a "$0" nobody computed.
         periodSummary={{
-          mtdRevenue: mtdTotal,
-          ytdRevenue: ytdTotal,
-          pendingCommissions: 0,
-          expensesMTD: 0,
+          mtdRevenue: teamMtdRevenue ?? undefined,
+          ytdRevenue: undefined,
+          pendingCommissions: undefined,
+          expensesMTD: teamExpensesMtd ?? undefined,
         }}
         role="team_lead"
       />
+      <p className="text-xs text-muted-foreground" data-team-month-note>
+        {[
+          ...(teamMonth?.unread ?? []),
+          ...(!teamId ? ["These figures come from a team's own books, and you don't lead a team, so they show “—”."] : []),
+          ...(teamId && teamMonth && !teamMonth.unread.length && teamMtdRevenue == null ? ["This month's team revenue is summarized nightly and hasn't run yet, so it shows “—”."] : []),
+          "Pending commissions aren't totaled for a team here — open Team Commissions to see each one.",
+        ].join(" ")}
+      </p>
 
       {/* Section 1: Team KPI Row */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -415,7 +439,7 @@ export default async function TeamFinancialsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">${mtdTotal.toLocaleString()}</div>
+            <div className="text-2xl font-bold">{usdOrDash(teamMtdRevenue)}</div>
             <p className="text-xs text-muted-foreground">This month</p>
           </CardContent>
         </Card>
@@ -428,8 +452,8 @@ export default async function TeamFinancialsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">${ytdTotal.toLocaleString()}</div>
-            <p className="text-xs text-muted-foreground">Year to date</p>
+            <div className="text-2xl font-bold text-green-600">{usdOrDash(null)}</div>
+            <p className="text-xs text-muted-foreground">Year to date — no yearly team summary is computed yet</p>
           </CardContent>
         </Card>
 

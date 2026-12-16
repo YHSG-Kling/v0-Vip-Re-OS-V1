@@ -1589,51 +1589,24 @@ function studioKeyDigest(text: string): string {
 
 export async function getMarketingStudioDashboard() {
   try {
-    // pass 12: marketing_campaigns/marketing_assets.agent_user_id stores the auth
-    // users.id (that's how every insert in this file stamps it) — filter with
-    // userId, not agents.id, or the "yours" buckets come back empty.
-    const { userId, brokerageId } = await getAgentContext()
+    const { brokerageId } = await getAgentContext()
+    if (!brokerageId) return { success: false, error: "Your account is not linked to a brokerage yet." } // fail closed: no tenant, no week
     const supabase = await createClient()
 
-    // Run two separate campaign queries (agent-owned + brokerage-visible) to
-    // avoid Supabase OR-filter ambiguity that can silently return 0 rows.
+    // TOMBSTONE (§1.3, wave 159 QZ, lane FL): this action also returned FOUR counters — `campaignsByStatus`,
+    // `totalCampaigns`, `assetsByApproval`, `totalAssets` — from four reads of marketing_campaigns / marketing_assets (the
+    // caller's own rows plus the brokerage-visible ones). Their only reader was the studio's four KPI tiles, which lane FD
+    // removed because they counted a different source from the Command Center beside them ("Pending Approval 0" next to
+    // "Awaiting approval 1"; app/dashboard/marketing/studio/marketing-studio-client.tsx:1868 tombstone). Nothing read the
+    // counters after that, and a refused counter read still failed this whole action — hiding the Overview tab's upcoming
+    // events and pending tasks behind numbers nobody shows. ONE source per counter now: pieces and approvals — the Command
+    // Center's stage strip over its content index (app/dashboard/marketing/studio/components/content-command-center.tsx
+    // `stageCount`, :198); live campaigns — the Ops tab's health strip (marketing-ops-panel.tsx:55). What this action still
+    // returns is what the Overview tab reads: the next seven days of the calendar and the open campaign tasks.
     const now = new Date().toISOString()
     const weekOut = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
 
-    const [
-      agentCampaignsResult,
-      brokerageCampaignsResult,
-      agentAssetsResult,
-      brokerageAssetsResult,
-      upcomingEventsResult,
-      pendingTasksResult,
-    ] = await Promise.all([
-      // Campaigns owned by this agent
-      supabase
-        .from("marketing_campaigns")
-        .select("status")
-        .eq("brokerage_id", brokerageId)
-        .eq("agent_user_id", userId),
-      // Brokerage-scoped campaigns (visible to all agents in brokerage)
-      supabase
-        .from("marketing_campaigns")
-        .select("status")
-        .eq("brokerage_id", brokerageId)
-        .eq("visibility_scope", "brokerage")
-        .or(`agent_user_id.neq.${userId},agent_user_id.is.null`), // exclude agent's own brokerage campaigns; include null-owner brokerage assets
-      // Assets owned by this agent
-      supabase
-        .from("marketing_assets")
-        .select("approval_status")
-        .eq("brokerage_id", brokerageId)
-        .eq("agent_user_id", userId),
-      // Brokerage-scoped assets
-      supabase
-        .from("marketing_assets")
-        .select("approval_status")
-        .eq("brokerage_id", brokerageId)
-        .eq("visibility_scope", "brokerage")
-        .or(`agent_user_id.neq.${userId},agent_user_id.is.null`),
+    const [upcomingEventsResult, pendingTasksResult] = await Promise.all([
       // Upcoming calendar events (next 7 days)
       supabase
         .from("campaign_calendar")
@@ -1654,57 +1627,16 @@ export async function getMarketingStudioDashboard() {
         .limit(10),
     ])
 
-    // Campaign or asset query failures yield incomplete KPIs — surface as error
-    const criticalError =
-      agentCampaignsResult.error ??
-      brokerageCampaignsResult.error ??
-      agentAssetsResult.error ??
-      brokerageAssetsResult.error
-    if (criticalError) {
-      console.error("[marketing-studio] critical query failure:", criticalError.message)
-      return { success: false, error: criticalError.message }
-    }
-
-    if (upcomingEventsResult.error) {
-      console.error("[marketing-studio] upcomingEventsResult error:", upcomingEventsResult.error.message)
-    }
-    if (pendingTasksResult.error) {
-      console.error("[marketing-studio] pendingTasksResult error:", pendingTasksResult.error.message)
-    }
-
-    // Merge the two campaign sets
-    const allCampaigns = [
-      ...(agentCampaignsResult.data ?? []),
-      ...(brokerageCampaignsResult.data ?? []),
-    ]
-
-    // Aggregate campaign status counts
-    const campaignsByStatus: Record<string, number> = {}
-    for (const c of allCampaigns) {
-      const status = c.status ?? "unknown"
-      campaignsByStatus[status] = (campaignsByStatus[status] ?? 0) + 1
-    }
-
-    // Merge the two asset sets
-    const allAssets = [
-      ...(agentAssetsResult.data ?? []),
-      ...(brokerageAssetsResult.data ?? []),
-    ]
-
-    // Aggregate asset approval counts
-    const assetsByApproval: Record<string, number> = {}
-    for (const a of allAssets) {
-      const status = a.approval_status ?? "unknown"
-      assetsByApproval[status] = (assetsByApproval[status] ?? 0) + 1
+    // Both lists are what the Overview tab shows — a refused read is an error, never an empty week.
+    const readError = upcomingEventsResult.error ?? pendingTasksResult.error
+    if (readError) {
+      console.error("[marketing-studio] overview read refused:", readError.message)
+      return { success: false, error: readError.message }
     }
 
     return {
       success: true,
       dashboard: {
-        campaignsByStatus,
-        totalCampaigns: allCampaigns.length,
-        assetsByApproval,
-        totalAssets: allAssets.length,
         upcomingEvents: upcomingEventsResult.data ?? [],
         pendingTasks: pendingTasksResult.data ?? [],
       },

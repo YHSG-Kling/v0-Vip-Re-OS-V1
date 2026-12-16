@@ -447,7 +447,7 @@ export async function addVendorJobNote(data: {
  * app/components/vendor/jobs-list.tsx:77, the agent-side
  * app/components/transactions/VendorBookingSection.tsx:361 ("· est. $…", which
  * simply never appeared) and the client portal's vendor tab
- * (app/portal/[contactId]/vendors/page.tsx:97). So the quote a brokerage books
+ * (app/portal/[contactId]/vendors/page.tsx:114). So the quote a brokerage books
  * against was structurally absent, and the agent comparing bench vendors on the
  * transaction screen was comparing blanks.
  *

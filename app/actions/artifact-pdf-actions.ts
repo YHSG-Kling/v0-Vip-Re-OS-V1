@@ -156,7 +156,7 @@ export async function createListingPresentationPdfAction(input: { presentationId
   const { produceListingPresentationDeck, DECK_AUDIENCES } = await import("@/lib/documents/presentation-deck")
   const named = input?.audience ?? null
   const audience = named === null ? "agent_meeting" : (DECK_AUDIENCES as readonly string[]).includes(named) ? (named as (typeof DECK_AUDIENCES)[number]) : null
-  if (!audience) return { success: false, error: "Choose which copy to make: your private meeting copy, or the seller copy that can be sent." }
+  if (!audience) return { success: false, error: "Choose which copy to make: your private meeting copy, or the shareable copy that can be sent." }
   const r = await produceListingPresentationDeck({ brokerageId: w.brokerageId, presentationId: input.presentationId, actorUserId: w.userId, actorUserType: w.userType, pageSize: input.pageSize as never, audience }, { client: await service() })
   return r.ok ? { success: true, documentId: r.documentId, state: r.state, omitted: r.omitted } : { success: false, error: r.error, state: r.state }
 }

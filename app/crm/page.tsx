@@ -26,7 +26,7 @@ import { FinancialVerificationPanel } from "@/app/crm/components/financial-verif
 import { ListingConsultationScheduler } from "@/app/crm/components/listing-consultation-scheduler"
 import { ClosingWorkflowTab } from "@/app/crm/components/closing-workflow-tab"
 import { AIPilotControl } from "@/app/crm/components/ai-pilot-control"
-import { ContactHeaderCard } from "@/app/crm/components/contact-header-card"
+import { ContactHeaderCard, contactPhoneNumbers } from "@/app/crm/components/contact-header-card"
 import { detectClientChurn, getConversationIntelligence } from "@/app/actions/ai-predictions"
 import { generateContactInsights, draftSmartEmail } from "@/app/actions/ai-insights"
 import type { ContactInsight } from "@/app/actions/ai-insights"
@@ -151,8 +151,8 @@ interface Contact {
   last_name: string
   email: string
   phone?: string | null
-  // On the DETAIL row only (getContactById select("*")) — the list projection does not carry it yet. The detail header
-  // shows both phones when both are listed (owner ruling).
+  // On the detail row (getContactById select("*")) AND the list row (getContacts' projection carries it since wave 159 QZ,
+  // lane FL). Both the header and the list row show both phones when both are listed (owner ruling, contactPhoneNumbers).
   phone_secondary?: string | null
   contact_type?: string | null
   contact_persona?: string | null
@@ -3435,7 +3435,7 @@ export default function CRMPage() {
 
       {/* C17 (wave 148D): "show me which contacts may need help" · "find buyers interested in acreage". Below the page
           header (it took the focal position above the H1), and not offered over a refused read. */}
-      {!error && <IntentAffordance screen="contacts" title="Ask about your contacts" />}
+      {!error && <IntentAffordance screen="contacts" title="Ask about your contacts" emptyBook={!loading && !search && filtered.length === 0} />}
 
       {/* Book at a glance — /api/contacts/analytics. Sits above the search box
           because it answers a different question from the list: the list is what
@@ -3783,6 +3783,14 @@ export default function CRMPage() {
                       <span className="flex items-center gap-0.5">
                         <Phone className="h-3 w-3 shrink-0" />
                         {contact.phone}
+                      </span>
+                    )}
+                    {/* Both phones when both are listed (owner ruling) — the header's rule, contactPhoneNumbers. */}
+                    {contactPhoneNumbers(contact).secondary && (
+                      <span className="flex items-center gap-0.5" data-second-phone>
+                        <Phone className="h-3 w-3 shrink-0" />
+                        {contactPhoneNumbers(contact).secondary}
+                        <span className="text-[10px] text-muted-foreground/80">(2nd)</span>
                       </span>
                     )}
                     {(contact.city || contact.state) && (

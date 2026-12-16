@@ -42,6 +42,21 @@ export function channelsForFormat(fmt: EducationFormat): string[] {
   return fmt === "video" ? ["video"] : ["article"]
 }
 
+/**
+ * PURE: the Academy's resource type for a module — the old academy_content `type` the /academy page counts ("sop" = SOPs &
+ * Guides, "loom_link" = Video Training, "case_study" = Scripts & Templates) — read from the channels the writers above
+ * produce. The inverse of app/actions/academy.ts getAcademyContent's own type filter (loom_link → video, the rest →
+ * article). Wave 159 round QZ, lane FL: getAcademyContent returned channels[0] raw ("article" / "video"), a vocabulary the
+ * page's three category counts never match, so every category read "Course being prepared" over published modules
+ * (CLAUDE.md §6). A legacy value already in the old vocabulary passes through; no writer produces "case_study".
+ */
+export function academyResourceType(channels: readonly string[] | null | undefined): string {
+  const first = (channels ?? [])[0]
+  if (first === "video") return "loom_link"
+  if (first === undefined || first === null || first === "article") return "sop"
+  return first
+}
+
 /** PURE: is this a video-format module (the explainer-render pipeline consumes these). */
 export function isVideoFormat(fmt: EducationFormat | null | undefined): boolean {
   return fmt === "video"

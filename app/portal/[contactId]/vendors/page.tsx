@@ -20,6 +20,9 @@ import {
   type VendorRespaDisclosure,
 } from "@/lib/compliance/vendor-respa"
 import { RespaAckGate } from "./respa-ack-gate"
+import { readSellerListing } from "@/lib/portal/resolve-seller-context"
+import { sellerVendorPage } from "@/app/components/features/portal/portal-facts"
+import { plainLabel } from "@/app/components/layout/plain-label"; import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories" // QZ FL: categories as words
 
 /**
  * Contact-facing vendor marketplace.
@@ -183,21 +186,43 @@ export default async function ClientVendorsPage({
     if (disclosure) disclosureByVendor.set(v.id, disclosure)
   }
 
-  // Group curated vendors by category for clean rendering
-  const byCategory = new Map<string, VendorDirectoryEntry[]>()
-  for (const v of curatedVendors) {
-    const key = v.category ?? "Other"
-    if (!byCategory.has(key)) byCategory.set(key, [])
-    byCategory.get(key)!.push(v)
-  }
+  // The seller's page is titled by the listing's REAL stage (wave 159 QZ, lane FL): it said "Pre-Listing Vendor Team" whatever
+  // the stage. The listing comes from THE seller listing read (lib/portal/resolve-seller-context.ts readSellerListing, the one
+  // seller-home reads through resolveSellerContext); the stage words come from portal-facts.ts sellerVendorPage, over the same
+  // sellerVendorTeam rule the seller home's vendor card uses. A refused read gets a neutral heading, never a guessed stage.
+  const sellerListing = portalView === "seller" ? await readSellerListing(supabase, contactId) : null
+  if (sellerListing?.error) console.error("[portal/vendors] seller listing read refused:", sellerListing.error)
+  const sellerPage = sellerListing
+    ? sellerVendorPage(sellerListing.error ? { ok: false } : { ok: true, status: sellerListing.listing?.status ?? null }, curatedVendors)
+    : null
 
-  // Headline copy varies by portal view
+  // Group curated vendors by category for clean rendering — one card per section (the prep team, then "for later").
+  const groupByCategory = (list: VendorDirectoryEntry[]) => {
+    const byCategory = new Map<string, VendorDirectoryEntry[]>()
+    for (const v of list) {
+      const key = v.category ?? "Other"
+      if (!byCategory.has(key)) byCategory.set(key, [])
+      byCategory.get(key)!.push(v)
+    }
+    return byCategory
+  }
+  const vendorSections = (sellerPage ? sellerPage.sections : [{ key: "team" as const, vendors: curatedVendors }])
+    .filter((s) => s.vendors.length > 0)
+    .map((s) => ({
+      key: s.key,
+      title: s.key === "later" ? "For later in your sale" : portalView === "lifetime" ? "Homeowner Services" : "Recommended Professionals",
+      description: s.key === "later"
+        ? "Lender, title, inspection and other pros for once your home is under contract."
+        : agent ? `Recommended by ${(agent.users as any)?.first_name ?? "your agent"}` : "Vetted by your brokerage",
+      byCategory: groupByCategory(s.vendors),
+    }))
+
+  // Headline copy varies by portal view (the seller's by the listing's stage, above)
   const HEADLINES: Record<string, { title: string; subtitle: string }> = {
     buyer:    { title: "Your Vendor Team",          subtitle: "Professionals assisting with your home purchase." },
-    seller:   { title: "Pre-Listing Vendor Team",   subtitle: "Stagers, photographers, and prep pros recommended by your agent." },
     lifetime: { title: "Your Homeowner Toolkit",    subtitle: "Trusted pros your agent personally recommends — for everything that comes up after closing." },
   }
-  const header = HEADLINES[portalView] ?? HEADLINES.buyer
+  const header = sellerPage ? { title: sellerPage.title, subtitle: sellerPage.description } : HEADLINES[portalView] ?? HEADLINES.buyer
 
   return (
     <div className="space-y-6">
@@ -311,7 +336,7 @@ export default async function ClientVendorsPage({
                     <div className="min-w-0">
                       <h3 className="font-semibold truncate">{b.vendors?.name ?? "Vendor"}</h3>
                       <p className="text-xs text-muted-foreground">
-                        {b.service_type ?? b.vendors?.category ?? "Service"}
+                        {plainLabel(VENDOR_CATEGORY_LABELS, b.service_type ?? b.vendors?.category, "Service")}
                         {b.completed_at && ` · completed ${new Date(b.completed_at).toLocaleDateString()}`}
                       </p>
                     </div>
@@ -353,20 +378,21 @@ export default async function ClientVendorsPage({
         </Card>
       )}
 
-      {/* Section 2: curated marketplace (grouped by category, persona-filtered) */}
-      {curatedVendors.length > 0 && (
-        <Card>
+      {/* Section 2: curated marketplace (grouped by category, persona-filtered). A seller before listing sees the prep
+          team first and the transaction-side pros in their own card — every recommended pro is still listed. */}
+      {vendorSections.map((section) => (
+        <Card key={section.key} data-vendor-section={section.key}>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Building2 className="h-5 w-5" />
-              {portalView === "lifetime" ? "Homeowner Services" : "Recommended Professionals"}
+              {section.title}
             </CardTitle>
             <CardDescription>
-              {agent ? `Recommended by ${(agent.users as any)?.first_name ?? "your agent"}` : "Vetted by your brokerage"}
+              {section.description}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
-            {Array.from(byCategory.entries()).map(([category, vendors]) => (
+            {Array.from(section.byCategory.entries()).map(([category, vendors]) => (
               // The category heading carries an anchor id so another surface can
               // link a client straight to a vendor's SPOT here — e.g. the deal's
               // Hazard Insurance panel deep-links to #vendor-category-insurance.
@@ -375,7 +401,7 @@ export default async function ClientVendorsPage({
               // acknowledgment gate lives, and it must not be stepped around.
               <div key={category} id={`vendor-category-${category}`} className="scroll-mt-24">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
-                  {category}
+                  {plainLabel(VENDOR_CATEGORY_LABELS, category, "Other")}
                 </h3>
                 <div className="grid gap-3 md:grid-cols-2">
                   {vendors.map((v) => {
@@ -446,7 +472,7 @@ export default async function ClientVendorsPage({
             ))}
           </CardContent>
         </Card>
-      )}
+      ))}
 
       {curatedVendors.length === 0 && assignedVendors.length === 0 && myBookings.length === 0 && (
         <Card className="bg-blue-50 border-blue-200">

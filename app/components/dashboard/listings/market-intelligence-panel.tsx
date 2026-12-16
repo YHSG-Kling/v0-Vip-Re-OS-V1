@@ -12,21 +12,34 @@ interface MarketIntelligencePanelProps {
   city: string
   state: string
   agentId: string
+  /** Decided on the SERVER (whether a model provider key exists — the test app/dashboard/transactions/page.tsx makes for
+   *  the risk scan); only the boolean crosses to the client. Absent → treated as configured, as before. */
+  aiConfigured?: boolean
 }
 
-export function MarketIntelligencePanel({ city, state, agentId }: MarketIntelligencePanelProps) {
+/** The line shown when a run did not come back (wave 159 round QZ, lane FL): a click used to clear the panel and show
+ *  nothing, which reads as "no signals" rather than "it did not run". */
+export const MARKET_RUN_FAILED = "This didn't run just now — the AI service or your listing feed may be unavailable. Try again in a moment."
+export const MARKET_AI_UNAVAILABLE = "Market predictions are unavailable here — no AI provider is configured."
+
+export function MarketIntelligencePanel({ city, state, agentId, aiConfigured = true }: MarketIntelligencePanelProps) {
   const [shiftData, setShiftData] = useState<any>(null)
   const [arbitrageData, setArbitrageData] = useState<any>(null)
   const [loadingShift, setLoadingShift] = useState(false)
   const [loadingArbitrage, setLoadingArbitrage] = useState(false)
+  const [runFailed, setRunFailed] = useState(false)
 
   const runMarketShift = async () => {
     setLoadingShift(true)
+    setRunFailed(false)
     try {
       const result = await predictMarketShift({ city, state })
-      setShiftData(result && !(result as any).error ? result : null)
+      const ok = !!result && !(result as any).error
+      setShiftData(ok ? result : null)
+      if (!ok) setRunFailed(true)
     } catch {
       setShiftData(null)
+      setRunFailed(true)
     } finally {
       setLoadingShift(false)
     }
@@ -34,11 +47,15 @@ export function MarketIntelligencePanel({ city, state, agentId }: MarketIntellig
 
   const runArbitrage = async () => {
     setLoadingArbitrage(true)
+    setRunFailed(false)
     try {
       const result = await findMarketArbitrage({ city, state, agentId })
-      setArbitrageData(result && !(result as any).error ? result : null)
+      const ok = !!result && !(result as any).error
+      setArbitrageData(ok ? result : null)
+      if (!ok) setRunFailed(true)
     } catch {
       setArbitrageData(null)
+      setRunFailed(true)
     } finally {
       setLoadingArbitrage(false)
     }
@@ -66,7 +83,7 @@ export function MarketIntelligencePanel({ city, state, agentId }: MarketIntellig
             variant="outline"
             className="text-xs gap-1.5"
             onClick={runMarketShift}
-            disabled={loadingShift}
+            disabled={loadingShift || !aiConfigured}
           >
             {loadingShift ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -80,16 +97,26 @@ export function MarketIntelligencePanel({ city, state, agentId }: MarketIntellig
             variant="outline"
             className="text-xs gap-1.5"
             onClick={runArbitrage}
-            disabled={loadingArbitrage}
+            disabled={loadingArbitrage || !aiConfigured}
           >
             {loadingArbitrage ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Zap className="h-3.5 w-3.5" />
             )}
-            Find Arbitrage
+            Find underpriced homes
           </Button>
         </div>
+        {!aiConfigured && (
+          <p role="status" className="text-xs text-muted-foreground" data-market-ai-unavailable>
+            {MARKET_AI_UNAVAILABLE}
+          </p>
+        )}
+        {aiConfigured && runFailed && !loadingShift && !loadingArbitrage && (
+          <p role="status" className="text-xs text-muted-foreground" data-market-run-failed>
+            {MARKET_RUN_FAILED}
+          </p>
+        )}
 
         {/* Market Shift Results */}
         {shiftData && (
@@ -130,7 +157,7 @@ export function MarketIntelligencePanel({ city, state, agentId }: MarketIntellig
         {/* Arbitrage Results */}
         {arbitrageData && (
           <div className="rounded-md border border-border p-3 space-y-2">
-            <p className="text-xs font-medium">Arbitrage Opportunities</p>
+            <p className="text-xs font-medium">Underpriced homes</p>
             {arbitrageData.opportunities?.length > 0 ? (
               <div className="space-y-1.5">
                 {arbitrageData.opportunities.slice(0, 3).map((opp: any, i: number) => (
@@ -141,7 +168,7 @@ export function MarketIntelligencePanel({ city, state, agentId }: MarketIntellig
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">No significant arbitrage opportunities detected in this market.</p>
+              <p className="text-xs text-muted-foreground">No homes priced well below market value turned up in this market.</p>
             )}
             {arbitrageData.avg_below_market_pct != null && (
               <div className="flex items-center gap-1.5 text-xs text-green-700 bg-green-50 rounded px-2 py-1 border border-green-100">
@@ -153,7 +180,7 @@ export function MarketIntelligencePanel({ city, state, agentId }: MarketIntellig
         )}
 
         {/* Empty state */}
-        {!shiftData && !arbitrageData && !loadingShift && !loadingArbitrage && (
+        {aiConfigured && !runFailed && !shiftData && !arbitrageData && !loadingShift && !loadingArbitrage && (
           <p className="text-xs text-muted-foreground">
             Run predictions to surface market shift signals and underpriced property opportunities in {city}.
           </p>

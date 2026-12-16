@@ -138,11 +138,11 @@ export async function getContacts(params?: {
 
     const limit = Math.min(Math.max(Math.floor(params?.limit ?? 100), 1), 500)
     const offset = Math.max(Math.floor(params?.offset ?? 0), 0)
-
+    // phone_secondary (QZ FL — owner: "phones should be included if they both are listed"): the row shows both, as the header does.
     let query = supabase
       .from("contacts")
       .select(
-        "id, first_name, last_name, email, phone, contact_type, contact_persona, buyer_stage, status, city, state, engagement_score, last_contacted_at, referral_potential, created_at, deleted_at, brokerage_id, agent_id, source, source_family, dnc_status, email_opt_out, sms_opt_out, phone_opt_out"
+        "id, first_name, last_name, email, phone, phone_secondary, contact_type, contact_persona, buyer_stage, status, city, state, engagement_score, last_contacted_at, referral_potential, created_at, deleted_at, brokerage_id, agent_id, source, source_family, dnc_status, email_opt_out, sms_opt_out, phone_opt_out"
       )
       .eq("brokerage_id", brokerageId)
       .is("deleted_at", null)
@@ -176,7 +176,7 @@ export async function getContacts(params?: {
       // Strip PostgREST-breaking chars; escape SQL LIKE wildcards
       const safeTerm = term.replace(/[(),%]/g, "").replace(/_/g, "\\_")
       query = query.or(
-        `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%`
+        `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%,phone_secondary.ilike.%${safeTerm}%`
       )
     }
 

@@ -48,11 +48,11 @@ export const PARTY_ROLE_LABEL: Readonly<Record<string, string>> = {
   buyer_agent: "Buyer's agent", seller_agent: "Seller's agent", listing_agent: "Listing agent", agent: "Agent",
 }
 
-/** vendors.category — the ones whose words alone would read wrong. */
-export const VENDOR_CATEGORY_LABEL: Readonly<Record<string, string>> = {
-  "3d_tour": "3D tour", refinance_lender: "Refinance lender", tax_pro: "Tax professional", pest_control: "Pest control",
-  home_warranty: "Home warranty", property_management: "Property management", smart_home: "Smart home", hvac: "HVAC",
-}
+// TOMBSTONE (wave 159 round QZ, lane FL — CLAUDE.md §1 case 1 / §6): VENDOR_CATEGORY_LABEL (8 of 40 vendors.category keys)
+// stood here beside a complete map that spelled the same keys differently ("Title" vs "Title Company"). MERGED onto the survivor
+// lib/kernel/vendor-categories.ts:84 VENDOR_CATEGORY_LABELS (its sentence-case words moved there, so the portal
+// still reads "Pest control" and now reads "Title company" for `title` rather than "Title"); read it through
+// plainLabel(VENDOR_CATEGORY_LABELS, category). Do not re-add a vendor-category map here.
 
 /** marketing_campaigns.campaign_type — the WORDS only (159K2 follow-up 3). This map never decides what can be CHOSEN: the
  *  pickers take their options from the live CHECK in the generated cache (scripts/check-vocabularies.ts), the same array the

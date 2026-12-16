@@ -13,7 +13,7 @@
 //                        count came from go_live_date (absent → 0). The line now prints the date the count is taken from.
 //   sellerVendorTeam     an ACTIVE listing's card said "Pre-Listing Vendor Team — stagers, photographers, cleaners" and
 //                        listed a lender and a title company. (Its raw lowercase categories now read through THE portal
-//                        label map — plainLabel(VENDOR_CATEGORY_LABEL, …), as lifetime-home.tsx already does — in the card.)
+//                        label map — plainLabel(VENDOR_CATEGORY_LABELS, …), as lifetime-home.tsx already does — in the card.)
 
 import { computeDaysOnMarketForListing, resolveMlsLiveDates, type MlsLiveDateColumns, type MlsLiveBasis } from "@/lib/listings/compute-dom"
 import { VENDOR_CATEGORY_GROUPS } from "@/lib/kernel/vendor-categories"
@@ -154,5 +154,35 @@ export function sellerVendorTeam<V extends { category?: string | null }>(listing
     description: "Pros your agent recommends while your home is on the market and through closing.",
     stage: "sale",
     vendors,
+  }
+}
+
+/**
+ * PURE. The seller vendor PAGE's heading and its vendor sections (wave 159 QZ, lane FL — app/portal/[contactId]/vendors/page.tsx
+ * printed "Pre-Listing Vendor Team" whatever the listing's stage). The stage comes from the listing read the page made:
+ *   read, with or without a listing → sellerVendorTeam's title for that status (no listing yet IS before listing);
+ *   read REFUSED                    → a neutral heading and every vendor in one section — never a stage nobody read.
+ * In the prep stage the transaction-side pros sellerVendorTeam leaves out of the prep team are NOT dropped from the page:
+ * they get their own section, "For later in your sale", so the marketplace still lists every recommended pro.
+ */
+export function sellerVendorPage<V extends { category?: string | null }>(
+  listingRead: { ok: true; status: string | null | undefined } | { ok: false },
+  vendors: V[],
+): { title: string; description: string; stage: "prep" | "sale" | "unknown"; sections: Array<{ key: "team" | "later"; vendors: V[] }> } {
+  if (!listingRead.ok) {
+    return {
+      title: "Your Vendor Team",
+      description: "Pros your agent recommends for your home sale.",
+      stage: "unknown",
+      sections: [{ key: "team", vendors }],
+    }
+  }
+  const team = sellerVendorTeam(listingRead.status, vendors)
+  const later = team.stage === "prep" ? vendors.filter((v) => !team.vendors.includes(v)) : []
+  return {
+    title: team.title,
+    description: team.description,
+    stage: team.stage,
+    sections: [{ key: "team" as const, vendors: team.vendors }, ...(later.length ? [{ key: "later" as const, vendors: later }] : [])],
   }
 }

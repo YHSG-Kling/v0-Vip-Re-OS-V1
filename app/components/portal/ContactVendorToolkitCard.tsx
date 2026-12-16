@@ -35,7 +35,7 @@ import {
 } from "@/lib/vendor-marketplace/resolve-contact-vendors"
 import { sellerVendorTeam } from "@/app/components/features/portal/portal-facts"
 // THE portal's category words (lifetime-home.tsx reads them the same way): "lender" → "Lender", never the stored key.
-import { plainLabel, VENDOR_CATEGORY_LABEL } from "@/app/components/layout/plain-label"
+import { plainLabel } from "@/app/components/layout/plain-label"; import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories" // QZ FL: the one vendor-category map
 
 interface Props {
   contactId:  string
@@ -172,7 +172,7 @@ export async function ContactVendorToolkitCard({ contactId, portalView, compact,
                       <Badge className="bg-amber-100 text-amber-800 text-[9px] border-amber-200 h-4 px-1">★</Badge>
                     )}
                   </p>
-                  <p className="text-[11px] text-muted-foreground truncate">{plainLabel(VENDOR_CATEGORY_LABEL, v.category, "Service")}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">{plainLabel(VENDOR_CATEGORY_LABELS, v.category, "Service")}</p>
                   {v.rating && (
                     <p className="text-[10px] flex items-center gap-0.5 mt-0.5">
                       <Star className="h-2.5 w-2.5 fill-yellow-400 text-yellow-700" />

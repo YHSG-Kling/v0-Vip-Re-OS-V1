@@ -246,7 +246,7 @@ export const DEFECTS_LISTED: ListedDefect[] = [
   {
     title: "\"0 days on market\" for an active listing whose go-live date is unrecorded",
     measured: "seller-portal: \"Active · Listed Nov 4, 2026 · 0 days on market\" on Dec 14. Days on market is computed from listings.go_live_date, which the fixture leaves null, and computeDaysOnMarket turns null into 0 — an unmeasured figure shown as zero. Whether live active listings carry go_live_date is unresolved.",
-    where: "lib/portal/resolve-seller-context.ts:52, app/components/portal/ListingStatsCard.tsx:80",
+    where: "lib/portal/resolve-seller-context.ts:41, app/components/portal/ListingStatsCard.tsx:80",
   },
   {
     title: "The buyer's properties dashboard reads two persona fields nothing writes, and takes an offers prop it never uses",
