@@ -187,7 +187,7 @@ export async function run() {
       // agents reach only their brokerage's / team's packets. The m807 CHECK, the path grammar, the prefill rail and the superadmin
       // items are kept. At 967a4866 alone (without 144C) the catalogue-master item is red — the reversal is the ruling.
       const tenantPackets = await landedModule("../../lib/forms/tenant-form-packets.ts")
-      const catalogueRefused = await checkFormPathsInScope(registry([approved]), [approved.storage_path], actor)
+      const catalogueRefused = await checkFormPathsInScope(registry([approved]), [approved.storage_path], actor, null)
       const wiring: Array<[string, boolean]> = [
         ["m807 registers the packets with an approval-evidence CHECK", /platform_form_packets_approved_needs_evidence/.test(sql) && /field_count > 0/.test(sql)],
         ["a tenant NEVER fills a catalogue master (platform/… refused even when approved)", !catalogueRefused.ok],

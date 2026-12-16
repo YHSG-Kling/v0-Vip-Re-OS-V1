@@ -1177,7 +1177,9 @@ export async function sendListingAgreementForSignatureAction(params: {
     if (!seat.ok) return { success: false, error: seat.error }
     if (seat.actor.brokerageId !== ctx.brokerageId) return { success: false, error: "Listing not found" }
     const { checkFormPathsInScope } = await import("@/lib/forms/form-path-scope")
-    const scope = await checkFormPathsInScope(svc, docs.map((d) => d.storagePath), { brokerageId: seat.actor.brokerageId, teamId: seat.actor.teamId, userId: ctx.userId })
+    // the caller's SESSION client decides any filled/{offerId} path (the offers row policies — wave 159, lane SQ-FL)
+    const authClient = await createClient()
+    const scope = await checkFormPathsInScope(svc, docs.map((d) => d.storagePath), { brokerageId: seat.actor.brokerageId, teamId: seat.actor.teamId, userId: ctx.userId }, authClient)
     if (!scope.ok) return { success: false, error: scope.error ?? `These forms are not in your library: ${scope.refused.join(", ")}` }
   }
 

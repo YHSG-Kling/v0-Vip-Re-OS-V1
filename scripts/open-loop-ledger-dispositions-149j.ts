@@ -349,7 +349,7 @@ export const WAVE149J_DISPOSITIONS: Record<string, Disposition> = {
   "145A-SO-06": ca("missing-code", "lane149Z", "is_brokerage_admin() honours user_role_assignments grants while PACKET_OVERSIGHT_USER_TYPES reads users.user_type only — converge on one grant-aware resolver (lane 149J made C17 grant-aware; packets remain).", true),
   "145A-SO-07": ca("owner-decision", "owner", FKCLOSE),
   "145A-OL-01": ca("missing-code", "lane149Z", "scripts/brokerage-identity-guard.ts:300/301/342/344 still snapshot every table (no `.filter(([, rows]) => rows.length > 0)`); the rule-re-assertion patch is unapplied."),
-  "145A-OL-04": cl(["app/actions/buyer-offer/prefill-storage-form.ts#const dest = await checkFormPathsInScope(svc, [filledPath], actor)"], undefined, true),
+  "145A-OL-04": cl(["app/actions/buyer-offer/prefill-storage-form.ts#const dest = await checkFormPathsInScope(svc, [filledPath], actor, authClient)"], undefined, true),
   "145A-OL-06": cl(["lib/esign/dispatch-packet.ts#import { FORM_PACKET_BUCKET as FORMS_BUCKET }", "app/actions/buyer-offer/prefill-storage-form.ts#import { FORM_PACKET_BUCKET as FORMS_BUCKET"]),
   "145B-SO-02": ca("owner-decision", "counsel", COUNSEL),
   "145B-SO-03": cl(["app/actions/compliance/vocabulary.ts#streetAddressDisclosurePermitted: bool("], "the coming-soon report carries the MLS address rule"),

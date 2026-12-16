@@ -3176,6 +3176,123 @@ No table, column or CHECK changes. No code names the function.
 
 ---
 
+## Packet — m1573: a filled offer copy is reached only by a seat that may read its offer (round QZ, lane SQ-FL, m1570 review P1)
+
+File: `supabase/migrations/m1573-a-filled-offer-copy-is-reached-only-by-a-seat-that-may-read-its-offer.sql` (wave 159 round QZ, lane SQ-FL; it closes the m1570 independent review's "P1 (residual, not a regression)").
+- It narrows ONE arm of the live `brokerage_forms_path_readable(text)`, the `filled/{offerId}/…` arm, and adds one SECURITY DEFINER helper, `offer_own_agent_visible(uuid)`.
+- It must come after m1570, which is in the ledger since 2026-12-16: m1570's "brokerage-forms owner read" policy is what puts this function in front of every signed-in storage read.
+- It is independent of every other packet, and no packet depends on it.
+
+**Status: NOT APPLIED.** Proven only inside one rolled-back transaction (2026-12-16, lane SQ-FL proof.md).
+
+**Who runs it:** the owner in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt` as `postgres`, or the integrator through the Supabase MCP under the owner's written authorization. One transaction. Step 0 (file lines 122–157) refuses the whole packet, changing nothing, in any of these cases:
+- `md5(pg_get_functiondef)` of any of the four functions it builds on differs from the value measured 2026-12-16 (or the function is missing):
+  - `brokerage_forms_path_readable(text)` `588f907620748f5ddbb15d39a45273ce`;
+  - `offer_staff_visible(uuid)` `961e0af3c97a2fb118fd31cf0f00cecc`;
+  - `brokerage_forms_seat_active()` `3b320b0b3b221b973bae393bc60f51c1`;
+  - `current_user_brokerage_id()` `ca32e0e6ba3688065ebcfe698c69c4ac`;
+- `offer_own_agent_visible(uuid)` already exists (drift, or already run);
+- the grants on `brokerage_forms_path_readable` are not `{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}`;
+- fewer or more than the 11 columns the own-agent rule reads exist:
+  - offers `agent_id`, `listing_id`, `transaction_id`, `brokerage_id`;
+  - listings `agent_id`;
+  - transactions `agent_id`, `buyer_agent_id`, `seller_agent_id`;
+  - agents `user_id`, `brokerage_id`, `is_active`.
+
+**Why** (file lines 11–28).
+- A filled offer copy lives in the private brokerage-forms bucket at `filled/{offerId}/…`. Its writer is `app/actions/buyer-offer/prefill-storage-form.ts`, and the copy carries the buyer's name, price and terms.
+- The live `filled/` arm admits it when the offer is merely in the seat's brokerage. So ANY active staff seat of the tenant reads EVERY filled copy of the tenant, and a list of `filled/` enumerates them; that includes another team's agent and another team's lead.
+- The offer ROW is narrower: `offers_tenant_select` is `offer_staff_visible(id) OR offer_contact_party_visible(id)`, and `agent_manage_offers` admits the offer's own agent.
+- The review's probe: agent A4 read the filled copy of A5's offer (1) while offers RLS hid that row from A4 (0).
+- The code twin had the same width: `lib/forms/form-path-scope.ts checkFormPathsInScope` read offers on the service client, filtered by brokerage only. The same lane narrows it in code; see "Code waiting on this packet".
+
+**The rule.** A filled copy is reached exactly by:
+- the user whose own id is the folder (unchanged);
+- platform staff (unchanged);
+- an active staff seat that may read the offer row:
+  - as STAFF, through `offer_staff_visible`: a brokerage admin who is not a team lead, a TC, or the lead of the team of an agent on the offer, its listing or its transaction;
+  - or as the offer's OWN AGENT, through the new `offer_own_agent_visible`: the session user's agents row, pinned to the offer's brokerage and not deactivated, named as the offer's agent, its listing's agent, or its transaction's agent, buyer's agent or seller's agent.
+
+A contact party stays out, because the whole function still sits behind the staff-seat gate.
+
+**The change** (SQL lines 159–249).
+- The helper `public.offer_own_agent_visible(uuid)` is SECURITY DEFINER, STABLE, with `search_path = public, pg_temp`. EXECUTE is revoked from PUBLIC and anon, and granted to authenticated and service_role.
+- `CREATE OR REPLACE` of `brokerage_forms_path_readable` differs from the live text in ONE line, which becomes two:
+  ```
+  -   WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id())))
+  +   WHERE o.id::text = split_part(p_name, '/', 2) AND o.brokerage_id = public.current_user_brokerage_id()
+  +     AND (public.offer_staff_visible(o.id) OR public.offer_own_agent_visible(o.id)))))
+  ```
+  The `agents/`, `brokerage/`, packets and `teams/` arms, the `..` refusal, the seat gate and the platform arm are byte-identical. `CREATE OR REPLACE` keeps the grants, and none are restated.
+- A POSTCONDITION inside the transaction checks all of these, or nothing persists:
+  - readable md5 `310ec6b1d4d90ff2e3296750bd58676a`;
+  - helper md5 `22cf815833a2746506cd6373c0682ef3`;
+  - the readable ACL is unchanged;
+  - the helper is SECURITY DEFINER with its `search_path` pinned;
+  - anon may not execute the helper, and authenticated may.
+
+No table, column or CHECK changes, so there is no cache to regenerate.
+
+**BEFORE readback** (file lines 47–51): `brokerage_forms_path_readable(text)` `588f907620748f5ddbb15d39a45273ce`, `offer_staff_visible(uuid)` `961e0af3c97a2fb118fd31cf0f00cecc`, and no `offer_own_agent_visible` row.
+
+Live counts, 2026-12-16 (read-only):
+- 0 offers;
+- 0 brokerage-forms objects (0 under `filled/`);
+- 0 transactions naming a buyer's or seller's agent;
+- 0 contacts linked to a `users` row;
+- `agents.user_id` is UNIQUE.
+
+So applying it changes no live object's reach today. The rule is proven on fixture rows.
+
+**AFTER readback** (file lines 53–65).
+- **Read-back:** readable `310ec6b1d4d90ff2e3296750bd58676a`, `offer_staff_visible` unchanged, helper `22cf815833a2746506cd6373c0682ef3`; `has_function_privilege('anon', 'public.offer_own_agent_visible(uuid)', 'EXECUTE')` = false.
+- **Positive (13):** each of these reads the filled copy of a tenant-A offer through `storage.objects` → 1:
+  - the offer's own agent;
+  - the listing's agent;
+  - the transaction's agent, buyer's agent and seller's agent;
+  - the tenant admin, broker, compliance officer and TC;
+  - the lead of the offer agent's team;
+  - platform staff.
+
+  Also → 1: a seat reading its own `filled/{uid}/` folder, and a tenant-B admin reading a tenant-B offer's copy.
+- **Negative (14):** each of these → 0:
+  - an agent of another team in the same brokerage;
+  - the lead of another team;
+  - an agent with no part in the offer;
+  - the offer's contact party (a contact seat);
+  - a tenant-B admin and agent;
+  - tenant-A seats reading a tenant-B offer's copy;
+  - another user's `filled/{uid}/` folder;
+  - a tenant-A seat whose agents row, the one the offer names, sits in tenant B (the brokerage pin).
+
+**Proof, 2026-12-16** (one rolled-back DO block, lane SQ-FL proof.md; NOT applied).
+- The block executed this file's Step 0, body and rollback texts: `808a4ebc…`, `22cfbd29…`, `2d9a59e0…`.
+- It created 6 offers and 7 filled objects as fixtures inside the block.
+- BEFORE, 8 of the 14 negatives were ALLOWED: every same-tenant agent or lead seat reached copies of offers it has no part in. That is the defect, seen. All 13 positives were ALLOWED.
+- AFTER, the verdict is 28/28 PASS: positives 13/13 and negatives 14/14.
+- Listing `filled/` as another team's lead went from 5 to 0, and as an unrelated agent from 6 to 1 (its own folder).
+- The function diff is exactly the one line above.
+- The packet's own ROLLBACK restored `588f907620748f5ddbb15d39a45273ce` and dropped the helper, and the old reach came back: N01, N02 and N03 ALLOWED again.
+
+**Rollback** (file lines 67–104, exact). It recreates the live `pg_get_functiondef` text byte for byte (md5 `588f907620748f5ddbb15d39a45273ce`), then runs `DROP FUNCTION public.offer_own_agent_visible(uuid);`. It brings back the tenant-wide reach of filled copies, so use it for a broken offer-form flow only.
+
+**Code waiting on this packet:** none. The code twin ships in the same lane commit and is correct with or without the packet:
+- `lib/forms/form-path-scope.ts checkFormPathsInScope` now proves a `filled/{offerId}` path by reading the offer through the caller's SESSION client (row security decides), still pinned to the session's brokerage.
+- The session is a required argument. None, or a refused read, refuses the path.
+- Its callers pass their session client: `prefill-storage-form.ts` ×2, `esign-anchor-plan.ts`, `submit-for-signature.ts` and `listings-kernel.ts` `sendListingAgreementForSignatureAction`.
+- The twin follows the offers ROW policies, so it differs from this rule in two directions. Live rows of each shape: 0.
+  - It is narrower for a transaction's buyer's or seller's agent: row 0, storage 1 (fail closed).
+  - It is wider for an agents row in another tenant than the offer, and for a staff seat that is also the offer's linked contact.
+
+**Not changed (reported).** `agent_manage_offers`, the offers row policy for an offer's own agent, has three gaps:
+- it requires `user_type = 'agent'`;
+- it names no brokerage;
+- it reads `transactions.agent_id` only.
+
+Bringing it up to the same rule is its own packet, with its own census of readers. The m1570 `..` refusal (review P2) is unchanged.
+
+**Owner one-liner.** Once this runs, a filled offer (the buyer's name, price and terms) opens only for the staff who oversee that offer and the agents on it. Today any agent in the brokerage can open, and list, every filled offer.
+
 ## Packet — m1580: a signed-in seat never reads an on-camera release; the render check reads it behind its gate (round QZ, lane SQ-RS, m1470 F3)
 
 File: `supabase/migrations/m1580-a-signed-in-seat-never-reads-an-on-camera-release-the-render-check-reads-it-behind-its-gate.sql` (wave 159 round QZ, lane SQ-RS; m1470 review finding F3; N28 row PV-m1470-on_camera_releases-SELECT-authenticated). It is independent of every other packet. It must run only AFTER lane SQ-RS's code commit `538e41ba4` is deployed.
