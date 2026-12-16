@@ -1322,12 +1322,16 @@ async function momentFor(
   facts.calibration = cal.ok ? cal.calibration : null
   if (!cal.ok) facts.unread = [...(facts.unread ?? []), `calibration unread (${cal.error})`]
   const moment = buildMovingMoment(a.opportunity, a.rows.map(observationOf), facts, { now: a.now })
-  const { loadExperimentPolicy } = await import("@/lib/kernel/experiments")
-  const holdout = movementHoldoutArm(a.brokerageId, person, await loadExperimentPolicy(svc, a.brokerageId))
-  // RA03 LEARNING: the person's measured outcomes of earlier plays (a lead with no contact has none on the ledger — inferred).
+  const { loadExperimentPolicy, learnedWeightsFor } = await import("@/lib/kernel/experiments")
+  const policy = await loadExperimentPolicy(svc, a.brokerageId)
+  const holdout = movementHoldoutArm(a.brokerageId, person, policy)
+  // RA03 LEARNING: the person's measured outcomes of earlier plays (a lead with no contact has none on the ledger — inferred), and
+  // THIS brokerage's bounded learned weights (none when the policy is unreadable, killed or learning is disabled — said).
   const measured = a.cls.contactId ? await readMeasuredPlayHistory(svc, a.brokerageId, a.cls.contactId) : null
   if (measured && !measured.ok) moment.unread.push(`measured play outcomes unread (${measured.error}) — the play is inferred`)
-  const plays = readinessPlays(moment, null, a.opportunity, { holdout: holdout?.arm === "holdout", persona: facts.persona ?? null, measured: measured?.ok ? measured.history : null })
+  const learned = learnedWeightsFor(policy, "readiness_play")
+  if (learned.why) moment.unread.push(learned.why)
+  const plays = readinessPlays(moment, null, a.opportunity, { holdout: holdout?.arm === "holdout", persona: facts.persona ?? null, measured: measured?.ok ? measured.history : null, learned: learned.weights })
   return { moment, plays, holdout }
 }
 
@@ -1618,7 +1622,11 @@ export async function movementSignalsForArbiter(
     // the choice is then labelled inferred.
     const measured = await readMeasuredPlayHistory(svc, a.brokerageId, a.contactId)
     if (!measured.ok) blind.push(`measured play outcomes unread (${measured.error}) — the play is inferred`)
-    const plays = readinessPlays(moment, menu, reading, { holdout: stampedHoldout(ev.rows), persona: facts.persona ?? null, measured: measured.ok ? measured.history : null })
+    // QL (wave 159): THIS brokerage's bounded learned weights beside the person's own record (none on an unreadable / killed policy).
+    const { loadExperimentPolicy, learnedWeightsFor } = await import("@/lib/kernel/experiments")
+    const learned = learnedWeightsFor(await loadExperimentPolicy(svc, a.brokerageId), "readiness_play")
+    if (learned.why) blind.push(`bounded learning: ${learned.why}`)
+    const plays = readinessPlays(moment, menu, reading, { holdout: stampedHoldout(ev.rows), persona: facts.persona ?? null, measured: measured.ok ? measured.history : null, learned: learned.weights })
     if (moment.unread.length) blind.push(`moment: ${moment.unread.join("; ")}`)
     return { signals, helpers: signals.length > 0 ? allowed.helpers : [], explanation: combo.explanation, blindSpot: blind.length ? `movement: ${blind.join("; ")}` : null, opportunity: { reading, menu, moment, plays } }
   } catch (e) {

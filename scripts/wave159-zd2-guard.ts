@@ -612,12 +612,17 @@ async function main() {
       const m3 = desk(ours, { agents: "permission denied" })
       const r3 = await quiet(() => hOffer(asSignal(A.sigs[0]), { brokerageId: B1, supabase: m3 }))
       check("RA10 NEGATIVE · an unreadable agent roster FAILS CLOSED: nothing opens and the signal stays open to retry (null), never read as 'no agent'", r3 === null && (m3.tables.tasks ?? []).length === 0, r3)
-      const m4 = desk(ours)
+      // Wave 159 lane QL (QZ16): this check used to read /Talk offer/ off the intake's title — it was pinned to the very defect the
+      // owner named (a buyer already UNDER CONTRACT does not need an offer talk; the deal desk needs the tour context ON THE DEAL).
+      // It now asserts the rule: one intake bound to the deal the hand-off names, for that deal's agent, and no offer talk.
+      const deal = { id: id("9", 77), brokerage_id: B1, contact_id: C, buyer_contact_id: null, stage: "UNDER_CONTRACT", deleted_at: null, agent_id: null, buyer_agent_id: null }
+      const deskDeal = (agents: Row[], deals: Row[]) => memSupabase({ agents, tasks: [], transactions: deals }, { uuidIds: true, stampCreatedAt: true })
+      const m4 = deskDeal(ours, [deal])
       const r4 = await quiet(() => hDesk(asSignal(Dd.sigs[0]), { brokerageId: B1, supabase: m4 }))
       const t4 = (m4.tables.tasks ?? []) as any[]
-      check("RA10 POSITIVE · the deal-desk hand-off opens its own 'talk offer' task for the buyer's agent", typeof r4 === "string" && t4.length === 1 && t4[0].assigned_to_agent_id === AG && /Talk offer/.test(t4[0].title), { r4, t4 })
-      const r5 = await quiet(() => hDesk({ ...asSignal(Dd.sigs[0]), payload: { ...(Dd.sigs[0].payload ?? {}), scope: { agentUserId: null } } }, { brokerageId: B1, supabase: desk(ours) }))
-      check("RA10 NEGATIVE · a hand-off that names no agent opens nothing (an unassigned buyer is the lead desk's)", /names no agent/.test(String(r5)), r5)
+      check("RA10 POSITIVE · the deal-desk hand-off opens ONE intake BOUND TO THE DEAL it names, for the buyer's agent — not an offer talk (the buyer is already under contract)", typeof r4 === "string" && /deal desk intake/.test(r4) && Dd.sigs[0]?.payload?.transaction_id === deal.id && t4.length === 1 && t4[0].transaction_id === deal.id && t4[0].assigned_to_agent_id === AG && !/talk offer/i.test(t4[0].title), { r4, t4 })
+      const r5 = await quiet(() => hDesk({ ...asSignal(Dd.sigs[0]), payload: { ...(Dd.sigs[0].payload ?? {}), scope: { agentUserId: null } } }, { brokerageId: B1, supabase: deskDeal(ours, [deal]) }))
+      check("RA10 NEGATIVE · a hand-off that names no agent, on a deal with none on record, opens nothing (the deal desk assigns one)", /names no agent/.test(String(r5)), r5)
     }
   } else check("RA10 · the tour optimizer exports pushTourRecap", false)
 
