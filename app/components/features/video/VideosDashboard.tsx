@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import {
   Video,
-  Plus,
   Play,
+  Plus,
+  Share2,
   Eye,
   Clock,
   TrendingUp,
@@ -181,15 +182,16 @@ export function VideosDashboard() {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between pb-2">
+      {/* TOMBSTONE (wave 159 · round QZ · lane FG): the card's own "Create" button and its Library / Pipeline / Analytics
+          quick links were removed. The page that mounts this card (app/dashboard/videos/library/page.tsx — its only
+          caller) carries the same four destinations directly above it: "Create video" in its header
+          (VideoLibraryHeader, below in this file) and Scripts / Pipeline / Analytics in its tab row. Two sets of buttons
+          for one set of places, under two sets of names, was the defect. */}
+      <CardHeader className="pb-2">
         <CardTitle className="text-lg font-medium flex items-center gap-2">
           <Video className="h-5 w-5" />
           AI Videos
         </CardTitle>
-        <Button size="sm" onClick={() => router.push("/dashboard/videos/create")}>
-          <Plus className="mr-2 h-4 w-4" />
-          Create
-        </Button>
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Error state */}
@@ -312,33 +314,92 @@ export function VideosDashboard() {
           </div>
         )}
 
-        {/* Quick Links */}
-        <div className="flex gap-2 pt-2">
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// ── the library page that mounts this card: its header and its one empty state ─────────────────────────────────────────
+/**
+ * THE VIDEO LIBRARY'S HEADER AND ITS ONE EMPTY STATE — wave 159 · round QZ · lane FG (moved out of
+ * app/dashboard/videos/library/page.tsx so the header's state can be rendered and judged on its own by
+ * scripts/wave159-fg-guard.ts). They live beside the card the page mounts rather than in a module of their own: the
+ * app's first-party module union sits at its cap (scripts/wave159-qb-guard.ts QB-CAP).
+ *
+ *   · one label for the one destination: "Create video" (the header said "Create Video", the AI Videos card "Create" and
+ *     the empty state "Create Script" — three names for /dashboard/videos/create);
+ *   · the header wraps below sm, "Create video" first, so the primary action is never pushed off a phone screen;
+ *   · "Send approved videos to YouTube" queues APPROVED videos — with none it is disabled and says why ("Approve a video
+ *     first") instead of offering an action that can only come back with nothing to send.
+ */
+
+export const CREATE_VIDEO_LABEL = "Create video"
+export const APPROVE_FIRST_HINT = "Approve a video first"
+export const VIDEO_LIBRARY_EMPTY_COPY =
+  "No videos yet — pick a topic and the AI writes a fair-housing-checked script, then films it with a stock presenter and voice, or your own twin avatar."
+
+/** PURE — may the YouTube queue be offered, and if not, why. */
+export function youtubeQueueGate(approvedCount: number | null | undefined): { disabled: boolean; hint: string | null } {
+  return typeof approvedCount === "number" && approvedCount > 0
+    ? { disabled: false, hint: null }
+    : { disabled: true, hint: APPROVE_FIRST_HINT }
+}
+
+export function VideoLibraryHeader({
+  approvedCount,
+  onCreate,
+  onQueueYouTube,
+}: {
+  approvedCount: number
+  onCreate: () => void
+  onQueueYouTube: () => void
+}) {
+  const gate = youtubeQueueGate(approvedCount)
+  return (
+    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">My Videos</h1>
+        <p className="mt-1 text-muted-foreground">Manage your scripts, pipeline, and video analytics</p>
+      </div>
+      <div className="flex flex-wrap items-start gap-2">
+        <Button onClick={onCreate}>
+          <Plus className="mr-2 h-4 w-4" />
+          {CREATE_VIDEO_LABEL}
+        </Button>
+        <div className="flex flex-col items-start gap-1">
           <Button
             variant="outline"
-            size="sm"
-            className="flex-1 bg-transparent"
-            onClick={() => router.push("/dashboard/videos/library")}
+            disabled={gate.disabled}
+            aria-describedby={gate.hint ? "youtube-queue-hint" : undefined}
+            onClick={onQueueYouTube}
           >
-            Library
+            <Share2 className="mr-2 h-4 w-4" />
+            Send approved videos to YouTube
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex-1 bg-transparent"
-            onClick={() => router.push("/dashboard/videos/board")}
-          >
-            Pipeline
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex-1 bg-transparent"
-            onClick={() => router.push("/dashboard/videos/analytics")}
-          >
-            Analytics
-          </Button>
+          {gate.hint && (
+            <span id="youtube-queue-hint" className="text-xs text-muted-foreground">
+              {gate.hint}
+            </span>
+          )}
         </div>
+      </div>
+    </div>
+  )
+}
+
+/** The library with no script at all — one message, one button. (A search or filter that matches nothing is a different
+ *  state and says so in app/dashboard/videos/library/page.tsx.) */
+export function VideoLibraryEmptyState({ onCreate }: { onCreate: () => void }) {
+  return (
+    <Card>
+      <CardContent className="flex flex-col items-center gap-4 px-4 py-12 text-center sm:px-6">
+        <Video className="h-12 w-12 text-muted-foreground" aria-hidden />
+        <p className="max-w-xl text-muted-foreground">{VIDEO_LIBRARY_EMPTY_COPY}</p>
+        <Button onClick={onCreate}>
+          <Plus className="mr-2 h-4 w-4" />
+          {CREATE_VIDEO_LABEL}
+        </Button>
       </CardContent>
     </Card>
   )

@@ -1,6 +1,8 @@
 import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
-import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin, resolveTenantPrincipalTeamLead } from "@/lib/auth/resolve-user-role"
+import { PIPELINE_COLUMN_STATUSES } from "@/lib/transactions/transaction-status"
+import { BrokerageBooksHeader, BrokerageNoClosingsYet, brokerageBooksState } from "../financials-landing"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
@@ -60,7 +62,16 @@ export default async function BrokeragePLPage() {
   // BROKERAGE-WIDE MONEY (m472) — this is the whole brokerage's P&L. The ONE
   // finance roster: excludes team_lead per the owner's ruling, and admits
   // broker_owner, whom the local literal refused from their own books.
-  if (!profile || !isBrokerageFinanceAdmin(profile as { user_type?: string | null })) {
+  // WAVE 159 · ROUND QZ · LANE FG: and the m526 principal (the lead of a TEAM-tier tenant, whose team's books ARE the
+  // tenant's) — the same predicate, with the same resolved fact, the kernel's money gates and its accessLevel use, so
+  // /dashboard/financials cannot route a seat here that this gate then bounces. A refused principal read is "no" (§4).
+  const principal = profile?.brokerage_id
+    ? await resolveTenantPrincipalTeamLead(supabase, user.id, profile.brokerage_id as string)
+    : null
+  if (!profile || !isBrokerageFinanceAdmin({
+    user_type: (profile as { user_type?: string | null }).user_type,
+    is_tenant_principal: principal?.ok ? principal.isPrincipal : null,
+  })) {
     redirect("/dashboard/financials/agent")
   }
 
@@ -169,6 +180,18 @@ export default async function BrokeragePLPage() {
   // books roster). A refused authority read shows no rows and offers no office (fail closed), never the whole company.
   const { createServiceClient: booksSvc } = await import("@/lib/supabase/service")
   const { resolveBooksAuthority, officeChoicesFor } = await import("@/lib/finance/expense-rollup")
+  // WHOSE books (the h1 names the brokerage) and WHETHER any deal has closed (the empty state) — wave 159 QZ, lane FG.
+  // Both errors are read: a refused count is "unknown", never "no closed transactions" (brokerageBooksState).
+  const [{ data: brokerageRow }, closedRes] = await Promise.all([
+    supabase.from("brokerages").select("name").eq("id", profile.brokerage_id).maybeSingle(),
+    supabase
+      .from("transactions")
+      .select("id", { count: "exact", head: true })
+      .eq("brokerage_id", profile.brokerage_id)
+      .in("status", [...PIPELINE_COLUMN_STATUSES.closed]),
+  ])
+  const brokerageName = ((brokerageRow as { name?: string | null } | null)?.name ?? null) || null
+  const booksState = brokerageBooksState({ count: closedRes.count, error: closedRes.error })
   const [{ data: teamOptions }, { data: recentOpExpenseRows }, { data: officeRows }, booksAuth] = await Promise.all([
     supabase.from("teams").select("id, name, location_id").eq("brokerage_id", profile.brokerage_id).order("name").limit(100),
     supabase
@@ -201,10 +224,10 @@ export default async function BrokeragePLPage() {
   // company figures nor an office (fail closed) and says so.
   if (!booksAuth.ok || !booksAuth.consolidated) {
     return (
-      <div className="space-y-6 p-6">
+      <div className="container mx-auto space-y-6 px-4 py-6 sm:px-6">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Office books</h1>
-          <p className="text-muted-foreground">
+          <BrokerageBooksHeader brokerageName={brokerageName} scope={booksAuth.ok ? "office" : "unconfirmed"} />
+          <p className="mt-2 text-muted-foreground">
             {!booksAuth.ok
               ? "We couldn't confirm which books you keep, so the company-wide figures are not shown and nothing was changed. Reload in a moment; if this keeps happening, ask your account admin."
               : "You keep the books for your office. The company-wide commissions, production by office and cap card belong to the company's books keeper, so they are not shown here. Your office's expenses are below."}
@@ -335,13 +358,15 @@ export default async function BrokeragePLPage() {
   }
 
   // Format currency
+  // No invented zero (wave 159 QZ, lane FG): a figure with no row behind it — the nightly summary has not run for this
+  // period — prints "—", never "$0", which reads as "earned nothing". A stored 0 still prints $0.
   const formatCurrency = (val: number | null | undefined) => {
-    if (val == null) return "$0"
+    if (val == null) return "—"
     return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(val)
   }
 
   const formatPercent = (val: number | null | undefined) => {
-    if (val == null) return "0%"
+    if (val == null) return "—"
     return `${val.toFixed(1)}%`
   }
 
@@ -422,29 +447,75 @@ export default async function BrokeragePLPage() {
     })
   }
 
-  return (
-    <div className="container mx-auto p-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Brokerage P&L</h1>
-          <p className="text-muted-foreground mt-1">
-            Financial overview, team breakdown, and forecasting
-          </p>
+  // THE EMPTY BROKERAGE (wave 159 QZ, lane FG): no closed transaction yet → one intentional empty state with the next
+  // steps, and the expense entry (expenses can be logged before the first closing). No KPI tile, no "$0".
+  if (booksState === "empty") {
+    return (
+      <div className="container mx-auto space-y-6 px-4 py-6 sm:px-6">
+        <BrokerageBooksHeader brokerageName={brokerageName} scope="whole" activeAgents={capSummary.totalAgents} />
+        <BrokerageNoClosingsYet brokerageName={brokerageName} />
+        <div className="grid gap-6 lg:grid-cols-2">
+          <ScopedExpenseEntry
+            teams={(teamOptions ?? []).map((t) => ({ id: t.id as string, name: (t.name as string) ?? "Team" }))}
+            canLogAgentScope={Boolean(brokerAgentId)}
+            offices={officeChoices}
+          />
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <PieChart className="w-5 h-5 text-orange-600" />
+                Recent Operating Expenses
+              </CardTitle>
+              <CardDescription>Brokerage + team scoped (agent expenses live on each agent&apos;s book)</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {(recentOpExpenses ?? []).length === 0 ? (
+                <p className="text-sm text-muted-foreground py-4">No brokerage or team expenses logged yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {(recentOpExpenses ?? []).map((e: any) => (
+                    <div key={e.id} className="flex items-center justify-between border-b last:border-0 pb-2 last:pb-0">
+                      <div className="min-w-0">
+                        <p className="text-sm truncate">{e.description || "Expense"}</p>
+                        <p className="text-xs text-muted-foreground">{new Date(e.expense_date).toLocaleDateString()}</p>
+                      </div>
+                      <p className="text-sm font-semibold text-orange-700 shrink-0 ml-3">{formatCurrency(e.amount)}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
-        <Badge variant="outline" className="text-sm">
-          {capSummary.totalAgents} Active Agents
-        </Badge>
       </div>
+    )
+  }
+
+  // The nightly summaries (brokerage_earnings / brokerage_p_l) have no row for this period yet — said once, above the
+  // tiles that print "—" for it, so a closed deal never reads as "earned nothing". The ledger card below is live.
+  const summariesPending = !mtdEarnings && !ytdEarnings && !latestPL
+
+  return (
+    <div className="container mx-auto space-y-6 px-4 py-6 sm:px-6">
+      {/* Header — names whose books these are, and the scope (wave 159 QZ, lane FG). */}
+      <BrokerageBooksHeader brokerageName={brokerageName} scope="whole" activeAgents={capSummary.totalAgents} />
+      {summariesPending && (
+        <p className="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+          This period&apos;s summary figures are computed nightly from closed deals and haven&apos;t run yet, so they show
+          &ldquo;—&rdquo;. The ledger-truth card further down is computed live from the posted commission ledger.
+        </p>
+      )}
 
       {/* Financial Command Strip */}
       <FinancialCommandStrip
         priority={brokerPriority}
+        // Absent summaries are passed as absent (the strip prints "—"), and "Pending" is no longer a hard-coded 0 —
+        // nothing on this page computes pending commission dollars, so it is not stated (wave 159 QZ, lane FG).
         periodSummary={{
-          mtdRevenue: mtdEarnings?.brokerage_net || 0,
-          ytdRevenue: ytdEarnings?.brokerage_net || 0,
-          pendingCommissions: 0,
-          expensesMTD: (latestPL?.operating_expenses || 0) + (latestPL?.tech_expenses || 0),
+          mtdRevenue: mtdEarnings?.brokerage_net ?? undefined,
+          ytdRevenue: ytdEarnings?.brokerage_net ?? undefined,
+          pendingCommissions: undefined,
+          expensesMTD: latestPL ? (latestPL.operating_expenses || 0) + (latestPL.tech_expenses || 0) : undefined,
         }}
         role="broker"
       />
