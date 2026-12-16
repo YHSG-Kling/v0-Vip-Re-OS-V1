@@ -10,9 +10,9 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 166 · `registry-only` 0 · `proof-unregistered` 0 — of 1580 rows, over 5524 source files.
+Classes: `loop-complete` 753 · `read-surface` 433 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 184 · `registry-only` 0 · `proof-unregistered` 0 — of 1600 rows, over 5525 source files.
 
-## Deal Coordinator (`deal_coordinator`) — 116 domains
+## Deal Coordinator (`deal_coordinator`) — 117 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -131,6 +131,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `legal_packets` | guard-only | — | — | — | — | — | — | — | — | `test:legal-packets` |
 | `listing_offer_showing_calendar_doors_one_reach_rule` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-f2` |
 | `round_y_review_deals_money_presentation` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrc` |
+| `team_lead_reach_and_deal_evidence_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qq` |
 | `transaction_document_rail` | guard-only | — | — | — | — | — | — | — | — | `test:transaction-document-wiring` |
 
 ## Shopping Agent (`shopping_agent`) — 61 domains
@@ -199,7 +200,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `strategy_learning_loop` | partial (no closure) | action `actions/buyer-offers.ts` (+1) | — | `close-strategy-loop.ts` | negotiation_strategies, strategy_outcomes, strategy_recommendations | 11 reader(s) | — | — | — | `test:strategy-learning` |
 | `portal_nl_search_gate` | guard-only | — | — | — | — | — | — | — | — | `test:portal-nl-search-gate` |
 
-## Listing Concierge (`listing_concierge`) — 95 domains
+## Listing Concierge (`listing_concierge`) — 96 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -293,6 +294,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `listing_documents_gate` | guard-only | — | — | — | — | — | — | — | — | `test:listing-documents-gate` |
 | `listing_media_single_table` | guard-only | — | — | — | — | — | — | — | — | `test:listing-media-consolidation` |
 | `listings_kernel_stage_reads` | guard-only | — | — | — | — | — | — | — | — | `test:listings-kernel-wiring` |
+| `meeting_kit_and_presentation_video_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qk` |
 | `meeting_kit_is_specific_to_this_seller` | guard-only | — | — | — | — | — | — | — | — | `test:wave158-h` |
 | `one_cma_engine` | guard-only | — | — | — | — | — | — | — | — | `test:one-cma-engine` |
 | `presell_chapters_from_the_approved_deck` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y1b` |
@@ -330,7 +332,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `referral_closing_loop` | partial (no closure) | action `actions/referrals/agent-referral-actions.ts` (+1) | — | `referral-closer.ts` | referral_partners, referrals | 37 reader(s) | — | — | — | `test:referral-closer` |
 | `scheduled_touchpoint_visibility` | partial (no closure) | cron `api/cron/sphere-resonance` (+1) | — | `run-resonance-scan.ts` | predictive_listing_actions | 5 reader(s) | — | — | — | `test:touchpoint-visibility` |
 
-## Campaign Orchestrator (`campaign_orchestrator`) — 155 domains
+## Campaign Orchestrator (`campaign_orchestrator`) — 157 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -477,12 +479,14 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `touch_ledger_unification` | partial (no closure) | cron `api/cron/lifetime-customer-touchpoints` (+1) | — | `touchpoint-bridge.ts` +1 | deconflict_suppression_log, marketing_campaign_touchpoints | 13 reader(s) | — | — | — | `test:touchpoint-bridge` |
 | `voice_delegation` | partial (no closure) | route `api/internal/voice-command` (+1) | — | `voice-delegation.ts` | sequence_enrollments | 26 reader(s) | — | — | — | `test:voice-delegation` |
 | `zestimate_only` | partial (no closure) | cron `api/cron/marketing-image-regen` (+1) | — | `estimate-stills-card.tsx` +7 | marketing_assets | 29 reader(s) | — | — | — | `test:zestimate-only` |
+| `adaptive_arbiter_turn_and_deal_desk_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-ql` |
 | `campaign_purpose_sends` | guard-only | — | — | — | — | — | — | — | — | `test:wave158-i` |
 | `direct_mail_copy` | guard-only | — | — | — | — | — | — | — | — | `test:direct-mail-copy` |
 | `lawful_community_trend_and_local_market_intelligence` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-g` |
 | `marketing_capability_census` | guard-only | — | — | — | — | — | — | — | — | `test:marketing-capability-census` |
 | `marketing_reputation_video_sourcing_ads_lead_magnet_doors` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-f5` |
 | `newsletter_editorial_contract_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zn` |
+| `newsletter_editorial_rung_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qn` |
 | `review_repairs_newsletter_teams_learning_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zrb` |
 | `seo_geo_consolidation` | guard-only | — | — | — | — | — | — | — | — | `test:seo-geo-consolidation` |
 | `sequence_step_ledger` | guard-only | — | — | — | — | — | — | — | — | `test:sequence-step-ledger` |
@@ -490,7 +494,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `topic_claim_office_scope` | guard-only | — | — | — | — | — | — | — | — | `test:topic-claim-scope` |
 | `trend_rights_and_source_independence_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zd1` |
 
-## Asset Manager (`asset_manager`) — 116 domains
+## Asset Manager (`asset_manager`) — 119 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -601,13 +605,16 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `voice_studio_session` | partial (no closure) | route `api/agent-assistant/tool-call` (+1) | — | `studio-session.ts` | ai_video_projects, studio_sessions | 101 reader(s) | — | — | — | `test:studio-session` |
 | `welcome_video_assembly` | partial (no closure) | cron `api/cron/director-reel-render` (+1) | — | `content-contract.ts` +2 | presentation_sections, remotion_composition_renders | 47 reader(s) | — | — | — | `test:welcome-video-assembly` |
 | `avatar_selfhosted_rehost` | guard-only | — | — | — | — | — | — | — | — | `test:avatar-rehost` |
+| `conversational_creation_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qx` |
 | `design_studio_editor_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zs` |
 | `premium_template_gallery_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zt2` |
 | `professional_video_posts_and_ads_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zv` |
 | `real_video_pipeline_rendition_contract_and_authorized_voice` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-v` |
 | `review_repairs_studio_command_center_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zrc` |
 | `saved_scripts_reach_the_render_wizard` | guard-only | — | — | — | — | — | — | — | — | `test:sweep` |
+| `template_gallery_in_the_app_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qt` |
 | `trifold_and_print_contract_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zt` |
+| `video_and_marketing_studio_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qv` |
 | `video_surface_consolidation` | guard-only | — | — | — | — | — | — | — | — | `test:video-surface-consolidation` |
 | `voice_clone_lifecycle` | guard-only | — | — | — | — | — | — | — | — | `test:voice-clone-lifecycle` |
 
@@ -740,7 +747,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `office_chat_and_kb_recall` | guard-only | — | — | — | — | — | — | — | — | `test:knowledge-lead-wiring` |
 | `spend_lead_and_portal_doors_use_the_one_gate` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-f3` |
 
-## Data Steward (`data_steward`) — 537 domains
+## Data Steward (`data_steward`) — 540 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -989,7 +996,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `direct_mail_identity_class` | read-surface | action `actions/ai-direct-mail.ts` | A | `ai-direct-mail.ts` +2 | — | — | — | — | — | `test:direct-mail-identity-class` |
 | `dispatcher_load` | read-surface | cron `lib/kernel/cron-dispatch.ts` | — | `cron-dispatch.ts` | — | — | — | — | — | `test:dispatcher-load` |
 | `dry_run_cockpit` | read-surface | action `actions/steer-my-day.ts` (+3) | — | `dry-run-cockpit.ts` | — | — | — | — | — | `test:dry-run-cockpit` |
-| `egress_scope` | read-surface | action `actions/exception-center.ts` (+1) | A | `egress-scope.ts` | — | — | — | — | — | `test:egress-scope` |
+| `egress_scope` | read-surface | action `actions/exception-center.ts` (+1) | A | `navigation-config.ts` +1 | — | — | — | — | — | `test:egress-scope` |
 | `enrichment_conservation` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
 | `enrichment_retry` | read-surface | cron `api/cron/enrichment-processor` (+2) | — | `enrichment-retry.ts` | — | — | — | ✓ | — | `test:enrichment-retry` |
 | `entity_types` | read-surface | cron `api/cron/compliance-monitoring` (+1) | — | `resolve-user-role.ts` +2 | — | — | — | — | — | `test:entity-types` |
@@ -1004,6 +1011,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `health_lifecycle` | read-surface | cron `api/cron/proactive-intelligence` (+2) | — | `health-lifecycle-play.ts` +1 | — | — | — | — | — | `test:health-lifecycle` |
 | `identity_fallback` | read-surface | cron `api/cron/newsletter-video-render` (+1) | — | `agent-identity.ts` | — | — | — | — | — | `test:identity-fallback` |
 | `idx_tenant_credential` | read-surface | action `actions/ai-predictions.ts` (+1) | — | `scope.ts` +1 | — | — | — | — | — | `test:idx-tenant-credential` |
+| `import_budget_headroom_round_qz` | read-surface | page `academy` (+1) | — | `providers.tsx` +1 | — | — | — | — | — | `test:wave159-qb` |
 | `import_field_mapping` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
 | `import_value_normalization` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
 | `inert_argument_sweep` | read-surface | action `actions/ai-agent-onboarding.ts` (+2) | R | `validator.ts` | — | — | — | — | — | `test:inert-arguments` |
@@ -1216,6 +1224,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `identity_self_heal` | guard-only | — | — | — | — | — | — | — | — | `test:identity-self-heal` |
 | `identity_voice_sso_and_receipt_doors_fail_closed` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-f4` |
 | `import_export_parity` | guard-only | — | — | — | — | — | — | — | — | `test:import-export-parity` |
+| `lead_counts_and_conversion_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qm1` |
 | `ledger_receipts_last` | guard-only | — | — | — | — | — | — | — | — | `test:ledger-receipts-last` |
 | `ledger_receipts_round5` | guard-only | — | — | — | — | — | — | — | — | `test:ledger-receipts-round5` |
 | `ledger_receipts_round6` | guard-only | — | — | — | — | — | — | — | — | `test:ledger-receipts-round5` |
@@ -1240,6 +1249,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `proof_ownership` | guard-only | — | — | — | — | — | — | — | — | `test:proof-ownership` |
 | `provider_field_waterfall_mortgage_amounts_and_owner_capped_pilot` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-h` |
 | `readerless_write_columns` | guard-only | — | — | — | — | — | — | — | — | `test:readerless-writes` |
+| `record_sourcing_waterfall_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qd` |
 | `rejected_write` | guard-only | — | — | — | — | — | — | — | — | `test:rejected-write` |
 | `rendered_empty_states` | guard-only | — | — | — | — | — | — | — | — | `test:rendered-empty-states` |
 | `retrospective_capability_maturity_audit` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-za` |
@@ -1282,7 +1292,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `wired_surface_invariant` | guard-only | — | — | — | — | — | — | — | — | `test:wired-surface` |
 | `writerless_reads` | guard-only | — | — | — | — | — | — | — | — | `test:writerless-reads` |
 
-## Recruiting Manager (`recruiting_manager`) — 70 domains
+## Recruiting Manager (`recruiting_manager`) — 72 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1353,11 +1363,13 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `recruit_becomes_an_agent_never_a_contact_and_platform_marketing_loop` | partial (no closure) | cron `api/cron/platform-sentinel` (+1) | — | `product-brand.ts` +1 | contacts, message_provider_logs | 610 reader(s) | — | — | — | `test:wave159-i` |
 | `recruiting_roi_compute` | partial (no closure) | cron `api/cron/recruit-outreach` (+1) | — | `recruiting-roi-compute.ts` +1 | recruiting_roi | 5 reader(s) | — | — | — | `test:recruiting-roi` |
 | `tier_onboarding_curriculum` | partial (no closure) | cron `api/cron/recruit-outreach` (+1) | — | `onboarding-authoring.ts` +1 | learning_modules | 37 reader(s) | — | — | — | `test:onboarding-curriculum` |
+| `coaching_academy_and_portals_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qe` |
 | `coaching_moments_by_the_agents_grant` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y4` |
 | `legacy_tables_retired` | guard-only | — | — | — | — | — | — | — | — | `test:legacy-tables-retired` |
+| `membership_transfer_and_closed_history_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qm2` |
 | `round_y_review_coaching_and_knowledge` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrd` |
 
-## Compliance Officer (`compliance_officer`) — 129 domains
+## Compliance Officer (`compliance_officer`) — 134 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1434,6 +1446,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `autonomy_accuracy_glance` | read-surface | page `dashboard/admin/command-center` (+1) | — | `accuracy-gate.ts` | — | — | — | ✓ | — | `test:autonomy-accuracy-glance` |
 | `compliance_gate` | read-surface | route `api/admin/compliance/ai-disclosures/export` (+1) | — | `ai-disclosure-ledger.ts` +1 | — | — | — | — | — | `test:compliance-gate` |
 | `deal_offer_esign_listing_doors_office_aware_desk` | read-surface | action `actions/ai-closing-workflow.ts` (+1) | A | `role-guard.ts` | — | — | — | — | — | `test:wave159-a2` |
+| `delegated_authority_and_actor_selection_round_qz` | read-surface | action `actions/ai-newsletter.ts` (+1) | AP | `approval-authority.ts` | — | — | — | — | ✓ | `test:wave159-qa` |
 | `final_compliance_check` | read-surface | action `actions/cda-portal.ts` (+1) | C | `final-compliance-check.ts` | — | — | — | — | — | `test:final-compliance-check` |
 | `ledger_receipts_platform1` | read-surface | cron `api/cron/onboarding-health` (+1) | — | `resolve-user-role.ts` | — | — | — | — | — | `test:ledger-receipts-platform1` |
 | `mail_opt_out_traceability` | read-surface | action `actions/direct-mail-preview.ts` (+2) | — | `mail-opt-out-affordance.ts` +1 | — | — | — | — | — | `test:mail-unsubscribe` |
@@ -1475,6 +1488,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `vendor_verification_gate` | partial (no closure) | cron `api/cron/vendor-orchestration` (+1) | — | `vendor-categories.ts` +1 | vendors | 78 reader(s) | — | — | — | `test:vendor-verification` |
 | `cloned_voice_consent` | guard-only | — | — | — | — | — | — | — | — | `test:wave158-g` |
 | `closing_governance_and_team_reach_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-za2` |
+| `compliance_gate_private_terms_redaction` | guard-only | — | — | — | — | — | — | — | — | `test:compliance-gate-private-terms` |
 | `compliance_write_authority_across_the_deal` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y6` |
 | `digital_twin_grant_ledger_and_stock_voices` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y8` |
 | `disclosure_check_rerunnable` | guard-only | — | — | — | — | — | — | — | — | `test:disclosure-rerun` |
@@ -1482,16 +1496,19 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `governance_privacy_billing_rail` | guard-only | — | — | — | — | — | — | — | — | `test:governance-privacy-billing-wiring` |
 | `leftover_reach_findings_of_the_money_listing_and_lead_lanes` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-x2` |
 | `legal_versions_receipts_and_two_boxes` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y9` |
+| `listing_private_terms_service_path_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qr` |
 | `owner_action_sheet_is_derived_and_the_release_state_row_moves_to_it` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-o` |
 | `people_doors_contact_lead_buyer_reach` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-a3` |
+| `platform_tenant_explorer_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qp` |
 | `reddit_authorization_is_platform_level` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y10` |
 | `release_certification_reads_the_newest_owner_sheet` | guard-only | — | — | — | — | — | — | — | — | `test:wave158-n` |
 | `review_repairs_portal_artifacts_video_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zra` |
 | `round_y_review_consent_voice_marketing` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrb` |
+| `route_manifest_and_shared_shell_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qu0` |
 | `staff_admin_support_doors_reach_and_platform_role` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-a4` |
 | `website_acknowledgment_cookie_choices_and_phone_is_not_consent` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-e1` |
 
-## Finance Manager (`finance_manager`) — 106 domains
+## Finance Manager (`finance_manager`) — 108 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1601,8 +1618,10 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `cda_send_and_commission_route` | guard-only | — | — | — | — | — | — | — | — | `test:cda-financial-wiring` |
 | `commission_dispute` | guard-only | — | — | — | — | — | — | — | — | `test:commission-dispute` |
 | `earned_commission_survives_a_tenant_change` | guard-only | — | — | — | — | — | — | — | — | `test:wave157-e-commission` |
+| `tenant_business_administration_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qc1` |
+| `tenant_websites_and_telephone_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qc2` |
 
-## Cron Manager (`cron_manager`) — 50 domains
+## Cron Manager (`cron_manager`) — 51 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1656,6 +1675,7 @@ Classes: `loop-complete` 753 · `read-surface` 431 · `partial` 229 · `writes-u
 | `intent_interface` | partial (no closure) | action `actions/ai-client-portal.ts` (+1) | — | `command-map.ts` +9 | ai_message_drafts, buyer_criteria_changes, buyer_criteria_utterances +4 | 105 reader(s) | — | — | — | `test:intent-interface` |
 | `platform_ops_health_truthfulness` | guard-only | — | — | — | — | — | — | — | — | `test:platform-ops-wiring` |
 | `recovery_and_unknown_outcome_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zb` |
+| `self_heal_and_fault_injection_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qh` |
 
 ## Catalogue capabilities (APP_CAPABILITY_REGISTRY → CAPABILITY_MANAGER)
 
