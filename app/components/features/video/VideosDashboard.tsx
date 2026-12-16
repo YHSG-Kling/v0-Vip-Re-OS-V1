@@ -25,7 +25,8 @@ import { VIDEO_FINISHED_STATUSES, VIDEO_IN_PROGRESS_STATUSES } from "@/lib/video
 
 interface VideoProject {
   id: string
-  project_name: string
+  // ai_video_projects has no project_name column (scripts/schema-snapshot.ts) — the card printed a blank name. QZ FQ6.
+  title: string | null
   video_type: string
   status: string
   provider_status?: string
@@ -43,12 +44,13 @@ interface VideoProject {
 // (GET /api/ai/video-recommendations, agent-scoped, five real branches) —
 // deleted here rather than duplicated. See that file for the survivor.
 
-export function VideosDashboard() {
+/** The library page passes its approved-script count so an empty card can say what is ready to film (QZ FQ6). */
+export function VideosDashboard({ approvedScripts = null }: { approvedScripts?: number | null } = {}) {
   const router = useRouter()
   const { user } = useAuth()
   const [inProgressVideos, setInProgressVideos] = useState<VideoProject[]>([])
   const [recentVideos, setRecentVideos] = useState<VideoProject[]>([])
-  const [weeklyViews, setWeeklyViews] = useState(0)
+  const [viewsToDate, setViewsToDate] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
 
@@ -78,8 +80,10 @@ export function VideosDashboard() {
     try {
       const supabase = createClient()
 
+      // Every read's { error } is READ (QZ FQ6): a refused read made the card say "No performance data yet" — "nobody checked"
+      // drawn as "checked and empty". Any refusal now shows the card's could-not-load row instead.
       // Get videos in progress
-      const { data: inProgress } = await supabase
+      const { data: inProgress, error: inProgressError } = await supabase
         .from("ai_video_projects")
         .select("*")
         .in("status", [...VIDEO_IN_PROGRESS_STATUSES])
@@ -87,36 +91,40 @@ export function VideosDashboard() {
         .limit(5)
 
       // Get recently completed videos
-      const { data: recent } = await supabase
+      const { data: recent, error: recentError } = await supabase
         .from("ai_video_projects")
         .select("*")
         .in("status", [...VIDEO_FINISHED_STATUSES])
         .order("created_at", { ascending: false })
         .limit(5)
 
-      if (inProgress) setInProgressVideos(inProgress)
-      if (recent) setRecentVideos(recent)
+      setInProgressVideos(inProgress ?? [])
+      setRecentVideos(recent ?? [])
 
       // Real views from video_performance_tracking — no synthetic data.
       // This filtered brokerage_id BY AN AUTH USER ID (and fell back to ""),
       // so it matched nothing even on the happy path: the "real views" figure
       // was a guaranteed 0 sitting under a comment promising it was real.
-      const { data: viewerRow } = await supabase
+      const { data: viewerRow, error: viewerError } = await supabase
         .from("users").select("brokerage_id").eq("id", user?.id ?? "").maybeSingle()
-      const { data: perf } = viewerRow?.brokerage_id
+      const { data: perf, error: perfError } = viewerRow?.brokerage_id
         ? await supabase
             .from("video_performance_tracking")
             .select("total_views")
             .eq("brokerage_id", viewerRow.brokerage_id)
-        : { data: null }
+        : { data: null, error: null }
+      // video_performance_tracking keeps CUMULATIVE totals, so the honest figure is views to date. The card used to divide the
+      // total by four and call it "Views this week" — a number no row records (QZ FQ6).
       const totalViews = (perf ?? []).reduce((s: number, p: { total_views?: number }) => s + (p.total_views ?? 0), 0)
-      setWeeklyViews(totalViews > 0 ? Math.round(totalViews / 4) : 0)
-      setLoadError(false)
+      setViewsToDate(totalViews)
+      const refused = [inProgressError, recentError, viewerError, perfError].find(Boolean)
+      if (refused) console.error("Video dashboard read refused:", refused.message)
+      setLoadError(!!refused)
     } catch (error) {
       console.error("Error loading video dashboard:", error)
       setInProgressVideos([])
       setRecentVideos([])
-      setWeeklyViews(0)
+      setViewsToDate(0)
       setLoadError(true)
     } finally {
       setLoading(false)
@@ -172,28 +180,42 @@ export function VideosDashboard() {
 
   if (loading) {
     return (
-      <Card>
-        <CardContent className="flex items-center justify-center h-48">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <Card className="gap-0 py-0">
+        <CardContent className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading your AI videos…
         </CardContent>
       </Card>
     )
   }
 
+  // QZ FQ6: with no video made yet the card is ONE line saying what comes next, sized to that line — it was a 280 px card
+  // holding "Views this week — No performance data yet". Most videos are made by AI with a stock presenter and voice, or the
+  // agent's twin avatar (owner); an approved script is what gets filmed.
+  const noVideosYet = !loadError && inProgressVideos.length === 0 && recentVideos.length === 0 && viewsToDate === 0
+  const approved = typeof approvedScripts === "number" ? approvedScripts : null
+  const nextStep = approved && approved > 0
+    ? `${approved} approved script${approved === 1 ? " is" : "s are"} ready to film — with a stock presenter and voice, or your twin avatar.`
+    : "Approve a script, then film it with a stock presenter and voice, or your twin avatar."
+
   return (
-    <Card>
+    <Card className="gap-0 py-0">
       {/* TOMBSTONE (wave 159 · round QZ · lane FG): the card's own "Create" button and its Library / Pipeline / Analytics
           quick links were removed. The page that mounts this card (app/dashboard/videos/library/page.tsx — its only
           caller) carries the same four destinations directly above it: "Create video" in its header
           (VideoLibraryHeader, below in this file) and Scripts / Pipeline / Analytics in its tab row. Two sets of buttons
           for one set of places, under two sets of names, was the defect. */}
-      <CardHeader className="pb-2">
+      <CardHeader className="px-4 pb-2 pt-4">
         <CardTitle className="text-lg font-medium flex items-center gap-2">
           <Video className="h-5 w-5" />
           AI Videos
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-3 px-4 pb-4">
+        {noVideosYet && (
+          <p className="text-sm text-muted-foreground" data-ai-videos-next="">
+            No AI video made yet. {nextStep}
+          </p>
+        )}
         {/* Error state */}
         {loadError && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 flex items-center justify-between">
@@ -214,23 +236,25 @@ export function VideosDashboard() {
           </div>
         )}
 
-        {/* Performance Snapshot */}
-        <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-          <div className="flex items-center gap-2">
-            <Eye className="h-4 w-4 text-muted-foreground" />
-            <span className="text-sm">Views this week</span>
+        {/* Performance Snapshot — only once a video has been made or watched; before that the line above says what is next. */}
+        {!noVideosYet && !loadError && (
+          <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+            <div className="flex items-center gap-2">
+              <Eye className="h-4 w-4 text-muted-foreground" />
+              <span className="text-sm">Views to date</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {viewsToDate > 0 ? (
+                <>
+                  <span className="text-lg font-semibold">{viewsToDate.toLocaleString()}</span>
+                  <TrendingUp className="h-4 w-4 text-green-600" />
+                </>
+              ) : (
+                <span className="text-xs text-muted-foreground">No views recorded yet</span>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            {weeklyViews > 0 ? (
-              <>
-                <span className="text-lg font-semibold">{weeklyViews}</span>
-                <TrendingUp className="h-4 w-4 text-green-600" />
-              </>
-            ) : (
-              <span className="text-xs text-muted-foreground">No performance data yet</span>
-            )}
-          </div>
-        </div>
+        )}
 
         {/* Videos in Progress */}
         {inProgressVideos.length > 0 && (
@@ -251,7 +275,7 @@ export function VideosDashboard() {
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{video.project_name}</p>
+                    <p className="text-sm font-medium leading-snug line-clamp-2">{video.title || "Untitled video"}</p>
                     <p className="text-xs text-muted-foreground">{getStatusText(video.status)}</p>
                   </div>
                   {getStatusIcon(video.status)}
@@ -284,7 +308,7 @@ export function VideosDashboard() {
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{video.project_name}</p>
+                    <p className="text-sm font-medium leading-snug line-clamp-2">{video.title || "Untitled video"}</p>
                     <p className="text-xs text-muted-foreground">
                       {new Date(video.created_at).toLocaleDateString()}
                     </p>
@@ -299,7 +323,7 @@ export function VideosDashboard() {
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8"
-                      aria-label={`Play ${video.project_name}`}
+                      aria-label={`Play ${video.title || "Untitled video"}`}
                       onClick={(e) => {
                         e.stopPropagation()
                         window.open(documentOpenHref(video.video_url) ?? undefined, "_blank", "noopener,noreferrer")

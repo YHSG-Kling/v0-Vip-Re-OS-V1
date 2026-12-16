@@ -416,7 +416,9 @@ async function main() {
     const fullRun = await weekly(book(), { gaps: [{ skill: "buyer_consultation", label: "Buyer consultation", score: 40, evidence: ["2 of 6 buyer meetings ended with a signed agreement"] }] })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see above
     const fr: any = fullRun.value
-    check("G3 Coaching's win line carries the home's figure: \"$22,572 GCI year-to-date\" over 2 closings", (fr?.wins ?? []).some((w: string) => /2 closings booked \(\$22,572 GCI year-to-date\)/.test(w)), fr?.wins ?? fullRun.threw)
+    // PIN MOVED (wave 159 round QZ, lane FQ6): the sentence now says the closings are this year's ("booked this year") — the
+    // Weekly Report drew it under "This Week's Wins". Same assertion: the home's figure over 2 closings.
+    check("G3 Coaching's win line carries the home's figure: \"$22,572 GCI year-to-date\" over 2 closings", (fr?.wins ?? []).some((w: string) => /2 closings booked this year \(\$22,572 GCI year-to-date\)/.test(w)), fr?.wins ?? fullRun.threw)
     check("G3 one deal in escrow reads \"Your 1 active deal is healthy\" (it said \"1 active deal are healthy\")",
       (fr?.wins ?? []).some((w: string) => /Your 1 active deal is healthy/.test(w)) && !(fr?.wins ?? []).some((w: string) => /active deals? are healthy/.test(w) && /Your 1 /.test(w)), fr?.wins ?? null)
     const said = [fr?.top_recommendation, fr?.why_this_focus, ...(fr?.gaps ?? []), ...(fr?.focus_evidence ?? []), ...(fr?.deal_focus !== fr?.top_recommendation ? [fr?.deal_focus] : [])].filter(Boolean).join(" ¶ ")
@@ -537,8 +539,11 @@ async function main() {
   check("J3 the income forecast header wraps (flex-wrap) and its three columns stack below 400 px", /flex flex-wrap items-center justify-between gap-2/.test(INC) && /grid-cols-1[^"]*min-\[400px\]:grid-cols-3/.test(INC))
   check("J4 the agent page's two columns can shrink (min-w-0) so the left column is not squeezed", /lg:col-span-2 space-y-6 min-w-0/.test(PAGE) && /<div className="space-y-6 min-w-0">/.test(PAGE))
   const COACH = code("app/dashboard/coaching/coaching-dashboard-client.tsx")
-  check("J5 Coaching: no fixed-height inner scroll box below lg (every max-h-[…] scroll box is lg: only)", !/(?<!lg:)max-h-\[\d+px\]/.test(COACH) && /lg:max-h-\[600px\] lg:overflow-y-auto/.test(COACH))
-  check("J5 POSITIVE CONTROL: the finder sees an unprefixed scroll box in a specimen", /(?<!lg:)max-h-\[\d+px\]/.test(`<TabsContent value="buyers" className="max-h-[600px] overflow-y-auto">`))
+  // PIN MOVED (wave 159 round QZ, lane FQ6): the lg-only 600/300 px boxes clipped the third suggestion, a "Mark done" and the second
+  // buyer playbook at 1280/1440 (reviewer S1), so they are gone at every width. The rule is the same and now holds everywhere: no
+  // fixed-height inner scroll box — the second conjunct (an lg box must exist) was a waypoint of the earlier fix.
+  check("J5 Coaching: no fixed-height inner scroll box at any width (no max-h-[…px] box, lg: or not)", COACH.length > 0 && !/max-h-\[\d+px\]/.test(COACH))
+  check("J5 POSITIVE CONTROL: the finder sees a scroll box in a specimen, prefixed or not", /max-h-\[\d+px\]/.test(`<TabsContent value="buyers" className="max-h-[600px] overflow-y-auto">`) && /max-h-\[\d+px\]/.test(`<CardContent className="space-y-3 lg:max-h-[300px] lg:overflow-y-auto">`))
   check("J6 Coaching: the Call Behavior badge wraps inside its card at 1280 (whitespace-normal, max-w-full)", /max-w-full whitespace-normal/.test(COACH))
   check("J7 the approvals banner stacks on a phone (flex-col … sm:flex-row) with a full-width button", /flex flex-col gap-3[^"]*sm:flex-row/.test(BANNER) && /w-full shrink-0[^"]*sm:w-auto/.test(BANNER))
 

@@ -488,7 +488,7 @@ export function CoachingDashboardClient({
   }
 
   return (
-    <div className="min-h-screen bg-background p-4 sm:p-6">
+    <div className="bg-background p-4 sm:p-6">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-foreground">Training & Coaching</h1>
         <p className="text-muted-foreground">
@@ -583,7 +583,7 @@ export function CoachingDashboardClient({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
         {/* LEFT — Weekly Report Card (1/4 width) */}
         <div className="lg:col-span-1">
-          <Card className="sticky top-6">
+          <Card className="lg:sticky lg:top-6">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Trophy className="h-5 w-5 text-amber-600" />
@@ -605,7 +605,7 @@ export function CoachingDashboardClient({
                   {(weeklyReport.wins?.length ?? 0) > 0 && <div>
                     <h4 className="mb-2 flex items-center gap-1 text-sm font-medium text-green-700">
                       <CheckCircle2 className="h-4 w-4" />
-                      This Week's Wins
+                      What&apos;s working{/* not "This Week's Wins": the wins (agent-coaching strengths) are 90-day, year-to-date and current measures, not a week's — wave 159 QZ, FQ6 */}
                     </h4>
                     <ul className="space-y-1">
                       {weeklyReport.wins.map((win, i) => (
@@ -681,7 +681,7 @@ export function CoachingDashboardClient({
               <Button
                 onClick={handleGenerateReport}
                 disabled={isGenerating}
-                className="w-full"
+                className="h-auto min-h-9 w-full whitespace-normal"
                 variant="outline"
               >
                 {isGenerating ? (
@@ -700,7 +700,8 @@ export function CoachingDashboardClient({
           </Card>
         </div>
 
-        {/* CENTER — Stage Playbooks (2/4 width) */}
+        {/* CENTER — Stage Playbooks (2/4 width). No inner max-height scroll on any tab or side card (wave 159 round QZ, lane FQ6):
+            the 600/300 px boxes clipped the third suggestion, a "Mark done" button and the second buyer playbook at 1280/1440. */}
         <div className="lg:col-span-2">
           <Card>
             <CardHeader>
@@ -734,7 +735,7 @@ export function CoachingDashboardClient({
                   </TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="buyers" className="lg:max-h-[600px] lg:overflow-y-auto">
+                <TabsContent value="buyers">
                   {buyerListUnread || buyerCoachingUnread > 0 ? (
                     <p role="status" className="mb-3 flex items-start gap-2 rounded-lg border border-vip-caution/40 bg-vip-caution/10 px-3 py-2 text-sm text-foreground">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-vip-caution" aria-hidden="true" />
@@ -771,7 +772,7 @@ export function CoachingDashboardClient({
                   )}
                 </TabsContent>
 
-                <TabsContent value="sellers" className="lg:max-h-[600px] lg:overflow-y-auto">
+                <TabsContent value="sellers">
                   {sellerCoaching.length === 0 ? (
                     <div className="py-12 text-center">
                       <Home className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
@@ -792,7 +793,7 @@ export function CoachingDashboardClient({
                 </TabsContent>
 
                 {/* Goal Coaching Tab */}
-                <TabsContent value="goals" className="space-y-4 lg:max-h-[600px] lg:overflow-y-auto">
+                <TabsContent value="goals" className="space-y-4">
                   {goalCoachingLoading ? (
                     <div className="flex items-center gap-2 py-8 justify-center text-muted-foreground text-sm">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -901,7 +902,7 @@ export function CoachingDashboardClient({
                 </TabsContent>
 
                 {/* AI Insights Tab */}
-                <TabsContent value="insights" className="space-y-4 lg:max-h-[600px] lg:overflow-y-auto">
+                <TabsContent value="insights" className="space-y-4">
                   {aiInsightsLoading ? (
                     <div className="flex items-center gap-2 py-8 justify-center text-muted-foreground text-sm">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -986,7 +987,7 @@ export function CoachingDashboardClient({
                 Interventions ({localInterventions.length})
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3 lg:max-h-[300px] lg:overflow-y-auto">
+            <CardContent className="space-y-3">
               {localInterventions.length === 0 ? (
                 <p className="py-4 text-center text-sm text-muted-foreground">
                   No active interventions
@@ -1077,7 +1078,7 @@ export function CoachingDashboardClient({
                 Suggestions ({localSuggestions.length})
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3 lg:max-h-[300px] lg:overflow-y-auto">
+            <CardContent className="space-y-3">
               {localSuggestions.length === 0 ? (
                 <p className="py-4 text-center text-sm text-muted-foreground">
                   No pending suggestions

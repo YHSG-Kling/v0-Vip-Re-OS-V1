@@ -311,8 +311,10 @@ async function main() {
     check("E3 one empty state with ONE button (\"Create video\") and the how-a-video-gets-made copy — not \"No scripts found\"",
       (empty.match(/<button\b/g) ?? []).length === 1 && visible(empty).includes(VH.VIDEO_LIBRARY_EMPTY_COPY) && /fair-housing-checked/.test(VH.VIDEO_LIBRARY_EMPTY_COPY) && !/No scripts found|Create Script/.test(visible(empty)))
   } else check("E2 the library header renders", false, VH.__err ?? absent("VideoLibraryHeader in app/components/features/video/VideosDashboard.tsx"))
+  // PIN MOVED (wave 159 round QZ, lane FQ6): the filter card's className gained `py-0` (no dead band above its inputs). Same
+  // assertion: the filter card is rendered only when scripts.length > 0.
   check("E3 NEGATIVE the library page no longer says \"No scripts found\" / \"Create Script\", and hides the filter card at 0 scripts",
-    !/No scripts found|\bCreate Script\s*(?:<|$)|>\s*Create Video\s*</m.test(libPage) && /\{\s*scripts\.length\s*>\s*0\s*&&\s*\(\s*<Card className="mb-6">/.test(libPage))
+    !/No scripts found|\bCreate Script\s*(?:<|$)|>\s*Create Video\s*</m.test(libPage) && /\{\s*scripts\.length\s*>\s*0\s*&&\s*\(\s*<Card className="mb-6 py-0">/.test(libPage))
   check("E3 POSITIVE CONTROL the label finder flags the base empty state and header, and passes the variation dialog's title",
     /No scripts found|\bCreate Script\s*(?:<|$)|>\s*Create Video\s*</m.test(`<h3>No scripts found</h3>\n<Button>\n  Create Script\n</Button>`) && /\bCreate Script\s*(?:<|$)|>\s*Create Video\s*</m.test(`<Button>\n  Create Script\n</Button>`) &&
     !/No scripts found|\bCreate Script\s*(?:<|$)|>\s*Create Video\s*</m.test(`<DialogTitle>Create Script Variation</DialogTitle>`))

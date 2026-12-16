@@ -35,6 +35,10 @@ export interface AcademyContentRow {
   video_url:         string | null
   is_published:      boolean
   created_by:        string | null
+  /** The authoring person's name (learning_modules.authored_by → users), or null when there is none or it was not readable. */
+  author_name:       string | null
+  /** The module belongs to a brokerage (learning_modules.brokerage_id set) rather than the platform's shared library. */
+  brokerage_scoped:  boolean
   created_at:        string
 }
 
@@ -47,7 +51,7 @@ export async function getAcademyContent(filters?: {
 
   let query = supabase
     .from("learning_modules")
-    .select("id, title, summary, body, audience_roles, gap_tags, stage_tags, channels, estimated_minutes, view_count, cover_image_url, status, authored_by, created_at")
+    .select("id, title, summary, body, audience_roles, gap_tags, stage_tags, channels, estimated_minutes, view_count, cover_image_url, status, authored_by, brokerage_id, author:authored_by(first_name, last_name), created_at")
     .eq("status", "published")
     .order("view_count", { ascending: false })
     .limit(50)
@@ -87,8 +91,22 @@ export async function getAcademyContent(filters?: {
     video_url:         null, // resolved by the channel publication if a video was fanned out
     is_published:      true,
     created_by:        (r.authored_by as string | null) ?? null,
+    // QZ FQ6: the author line read "by System" for every resource (the page printed a created_by_name nobody returned). The
+    // name comes from the authored_by embed (named by its FK column — learning_modules has three FKs to users); an embed the
+    // caller's RLS cannot read is null, and the page then names the brokerage or the platform library (academyAuthorLine).
+    author_name:       embeddedPersonName(r.author),
+    brokerage_scoped:  typeof r.brokerage_id === "string" && r.brokerage_id.length > 0,
     created_at:        r.created_at as string,
   }))
+}
+
+/** The display name in a `users` embed (one row, or PostgREST's one-element array); null for anything else. Not exported: a
+ *  "use server" export is a public endpoint. */
+function embeddedPersonName(embed: unknown): string | null {
+  const row = (Array.isArray(embed) ? embed[0] : embed) as { first_name?: unknown; last_name?: unknown } | null | undefined
+  if (!row || typeof row !== "object") return null
+  const name = [row.first_name, row.last_name].filter((p): p is string => typeof p === "string" && p.trim().length > 0).map((p) => p.trim()).join(" ")
+  return name || null
 }
 
 export async function incrementViewCount(moduleId: string): Promise<void> {

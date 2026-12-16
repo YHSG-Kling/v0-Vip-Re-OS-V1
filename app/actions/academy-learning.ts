@@ -26,6 +26,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
+import { academyImageSrc } from "@/lib/education/delivery-format"
 import {
   parseQuizQuestions,
   resolveCoursePassingScore,
@@ -438,35 +439,55 @@ export async function dismissLearningAssignmentAction(
 }
 
 export async function getAcademyViewer(): Promise<
-  { agentId: string; brokerageId: string; agentName: string } | null
+  { agentId: string; brokerageId: string; agentName: string; brokerageName: string | null; brokerageLogoUrl: string | null; brandColor: string | null } | null
 > {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return null
   const supabase = await createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("users")
     .select("first_name, last_name")
     .eq("id", ctx.userId)
     .maybeSingle()
+  if (error) console.error("[getAcademyViewer] name read refused:", error.message)
   const agentName = [data?.first_name, data?.last_name].filter(Boolean).join(" ") || "Agent"
-  return { agentId: ctx.agentId ?? "", brokerageId: ctx.brokerageId, agentName }
+  // The SESSION tenant's name, logo and brand color (wave 159 round QZ, lane FQ6): the featured course's titled cover and the
+  // resource author line name the brokerage instead of a grey placeholder and "by System". A label, never a grant — a refused
+  // read is said in the log and the page falls back to "Your brokerage" and the Academy's own color.
+  const { data: tenant, error: tenantError } = await supabase
+    .from("brokerages")
+    .select("name, logo_url, primary_color")
+    .eq("id", ctx.brokerageId)
+    .maybeSingle()
+  if (tenantError) console.error("[getAcademyViewer] brokerage read refused:", tenantError.message)
+  const brokerageName = String((tenant as { name?: string | null } | null)?.name ?? "").trim() || null
+  const color = String((tenant as { primary_color?: string | null } | null)?.primary_color ?? "").trim()
+  return {
+    agentId: ctx.agentId ?? "",
+    brokerageId: ctx.brokerageId,
+    agentName,
+    brokerageName,
+    brokerageLogoUrl: academyImageSrc((tenant as { logo_url?: string | null } | null)?.logo_url),
+    brandColor: /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(color) ? color : null,
+  }
 }
 
 /** The single highest-priority published module — powers the Academy "Featured" card (real, not mock). */
 export async function getFeaturedModule(): Promise<
-  { id: string; title: string; summary: string | null; estimatedMinutes: number | null; hasQuiz: boolean } | null
+  { id: string; title: string; summary: string | null; estimatedMinutes: number | null; hasQuiz: boolean; coverImageUrl: string | null } | null
 > {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated) return null
   const supabase = await createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("learning_modules")
-    .select("id, title, summary, estimated_minutes, quiz_questions")
+    .select("id, title, summary, estimated_minutes, quiz_questions, cover_image_url")
     .eq("status", "published")
     .order("display_priority", { ascending: false })
     .order("view_count", { ascending: false })
     .limit(1)
     .maybeSingle()
+  if (error) console.error("[getFeaturedModule] read refused:", error.message) // a refusal is logged, not silently "no featured course"
   if (!data) return null
   return {
     id: data.id as string,
@@ -474,5 +495,8 @@ export async function getFeaturedModule(): Promise<
     summary: (data.summary as string | null) ?? null,
     estimatedMinutes: (data.estimated_minutes as number | null) ?? null,
     hasQuiz: parseQuizQuestions(data.quiz_questions).length > 0,
+    // The module's own cover (learning_modules.cover_image_url, set by app/actions/learning-modules.ts) — QZ FQ6: the card
+    // drew a grey box with a book icon; with no cover the page draws a TITLED cover instead.
+    coverImageUrl: academyImageSrc(data.cover_image_url as string | null),
   }
 }

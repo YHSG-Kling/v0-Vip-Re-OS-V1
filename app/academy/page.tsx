@@ -30,7 +30,7 @@ import { getAgentPointsAndTier } from "@/app/actions/gamification"
 import { getAcademyViewer, getFeaturedModule, getMyLearningProgress } from "@/app/actions/academy-learning"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
-import { AcademyCommandStrip, academyCategoryState } from "@/app/academy/components/os/academy-command-strip"
+import { AcademyCommandStrip, academyCategoryState, FeaturedModuleCover } from "@/app/academy/components/os/academy-command-strip"
 import { LearningPathPanel, FOCUS_AREAS } from "@/app/academy/components/os/learning-path-panel"
 import { ReadinessRadar } from "@/app/academy/components/os/readiness-radar"
 import { TrainingProgressPanel } from "@/app/academy/components/os/training-progress-panel"
@@ -39,6 +39,7 @@ import { EmbeddedLeaderboardWidget } from "@/app/academy/components/os/embedded-
 import { CategoryCard } from "@/app/academy/components/os/academy-command-strip"
 import { designGalleryHref } from "@/lib/design-studio/gallery-link"
 import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+import { academyAuthorLine, academyResourceTypeWord } from "@/lib/education/delivery-format"
 
 
 
@@ -83,7 +84,9 @@ export default function AcademyPage() {
   const [agentId, setAgentId] = useState("")
   const [brokerageId, setBrokerageId] = useState("")
   const [agentName, setAgentName] = useState("Agent")
-  const [featured, setFeatured] = useState<{ id: string; title: string; summary: string | null; estimatedMinutes: number | null; hasQuiz: boolean } | null>(null)
+  const [featured, setFeatured] = useState<{ id: string; title: string; summary: string | null; estimatedMinutes: number | null; hasQuiz: boolean; coverImageUrl?: string | null } | null>(null)
+  // The session tenant's name, logo and brand color (getAcademyViewer) — the featured course's titled cover and the author line.
+  const [tenant, setTenant] = useState<{ name: string | null; logoUrl: string | null; brandColor: string | null }>({ name: null, logoUrl: null, brandColor: null })
   const [currentPoints, setCurrentPoints] = useState<number | undefined>(undefined)
   const [currentTier, setCurrentTier] = useState<string | undefined>(undefined)
   const [generatingPath, setGeneratingPath] = useState(false)
@@ -184,6 +187,7 @@ export default function AcademyPage() {
         setAgentId(viewer.agentId)
         setBrokerageId(viewer.brokerageId)
         setAgentName(viewer.agentName)
+        setTenant({ name: viewer.brokerageName ?? null, logoUrl: viewer.brokerageLogoUrl ?? null, brandColor: viewer.brandColor ?? null })
         if (viewer.agentId) {
           try {
             const data = await getAgentPointsAndTier(viewer.agentId)
@@ -280,6 +284,12 @@ export default function AcademyPage() {
         generating={generatingPath}
       />
 
+      {/* The ranking is a ROW under the hero (wave 159 round QZ, lane FQ6), not a right-hand column: at 1440 that column held one
+          280 px card over ~1,200 px of blank space. The tabs below take the full width. */}
+      <div className="mb-6">
+        <EmbeddedLeaderboardWidget agentId={agentId} />
+      </div>
+
       <div className="mb-6 relative">
         <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
         <Input
@@ -290,9 +300,9 @@ export default function AcademyPage() {
         />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+      <div>
         {/* Main Content */}
-        <div className="lg:col-span-3">
+        <div>
           <Tabs value={tab} onValueChange={setTab} className="space-y-4">
             {/* Wraps onto a second row below sm rather than cutting "My Path" and "AI Tutor" off a phone screen. */}
             <TabsList className="h-auto w-full flex-wrap justify-start gap-1 sm:w-fit">
@@ -311,31 +321,25 @@ export default function AcademyPage() {
 
         {/* Learning Center Tab */}
         <TabsContent value="learning" className="space-y-6">
-          {/* Wave 159 round QZ (lane QT): what an agent learns here, a client can be handed in print — the seller and buyer guides,
-              booklets and worksheets in the Design Studio gallery (the link is built by lib/design-studio/gallery-link.ts
-              designGalleryHref; test:wave159-qt reads it back through readDesignGalleryRequest). */}
-          <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
-              <div>
-                <CardTitle className="text-base">Print a guide for a client</CardTitle>
-                <CardDescription>The seller guide, the buyer guide and the planning worksheets, in your brand kit, ready to edit and print.</CardDescription>
-              </div>
-              <a href={designGalleryHref("learning")} className="text-sm font-medium underline underline-offset-4">Open the guides</a>
-            </CardHeader>
-          </Card>
           {/* Featured Section — real top-priority published module */}
           {featured && (
             <Card>
               <CardHeader>
                 <CardTitle>Featured Module</CardTitle>
-                <CardDescription>Your brokerage's top learning pick</CardDescription>
+                <CardDescription>{tenant.name ? `${tenant.name}'s` : "Your brokerage's"} top learning pick</CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="flex gap-6">
-                  <div className="w-48 h-32 bg-muted rounded-lg flex items-center justify-center">
-                    <BookOpen className="h-12 w-12" />
-                  </div>
-                  <div className="flex-1">
+                <div className="flex flex-col gap-4 sm:flex-row sm:gap-6">
+                  {/* The module's own cover, else a TITLED cover (title over the brand color, with the tenant's logo or initials) —
+                      never a grey box with an icon (wave 159 round QZ, lane FQ6; the owner's "incomplete placeholder art"). */}
+                  <FeaturedModuleCover
+                    title={featured.title}
+                    coverImageUrl={featured.coverImageUrl ?? null}
+                    tenantName={tenant.name}
+                    tenantLogoUrl={tenant.logoUrl}
+                    brandColor={tenant.brandColor}
+                  />
+                  <div className="min-w-0 flex-1">
                     <h3 className="text-lg font-semibold mb-2">{featured.title}</h3>
                     <p className="text-sm text-muted-foreground mb-4">
                       {featured.summary || "Open this module to start learning."}
@@ -378,6 +382,24 @@ export default function AcademyPage() {
               active={resourceType === "case_study"}
               onSelect={() => (scriptsState === "elsewhere" ? setTab("marketplace") : setResourceType((t) => (t === "case_study" ? null : "case_study")))}
             />
+          </div>
+
+          {/* FOR YOUR CLIENTS (wave 159 round QZ, lane FQ6): the two things an agent hands a client sit together, below the
+              learning, as quiet rows — the print-guide card used to sit first on the tab as a third competing call to action. */}
+          {/* Wave 159 round QZ (lane QT): what an agent learns here, a client can be handed in print — the seller and buyer guides,
+              booklets and worksheets in the Design Studio gallery (the link is built by lib/design-studio/gallery-link.ts
+              designGalleryHref; test:wave159-qt reads it back through readDesignGalleryRequest). */}
+          <div className="flex flex-col gap-3 rounded-xl border bg-muted/50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-primary/10 rounded-lg shrink-0">
+                <FileText className="h-5 w-5 text-primary" />
+              </div>
+              <div>
+                <p className="font-semibold">Print a guide for a client</p>
+                <p className="text-sm text-muted-foreground">The seller guide, the buyer guide and the planning worksheets, in your brand kit, ready to edit and print.</p>
+              </div>
+            </div>
+            <a href={designGalleryHref("learning")} className="shrink-0 text-sm font-medium underline underline-offset-4">Open the guides</a>
           </div>
 
           {/* Client education videos CTA — retitled (wave 159 QZ, lane FG): these are videos an agent SHARES with clients,
@@ -453,7 +475,7 @@ export default function AcademyPage() {
                     key={content.id}
                     type={content.type}
                     title={content.title}
-                    author={content.created_by_name || "System"}
+                    author={academyAuthorLine({ authorName: content.author_name, brokerageScoped: content.brokerage_scoped, tenantName: tenant.name })}
                     views={content.view_count}
                     estimatedMinutes={content.estimated_minutes}
                     contentId={content.id}
@@ -502,6 +524,7 @@ export default function AcademyPage() {
                 <TemplateCard
                   key={template.id}
                   template={template}
+                  author={academyAuthorLine({ authorName: template.creator_name, brokerageScoped: template.visibility === "brokerage_only", tenantName: tenant.name })}
                   onClone={() => handleCloneTemplate(template.id)}
                   onReview={() => {
                     setFeedbackTemplate({ id: template.id, name: template.name })
@@ -627,10 +650,6 @@ export default function AcademyPage() {
       </Tabs>
         </div>
 
-        {/* Sidebar */}
-        <div className="space-y-6">
-          <EmbeddedLeaderboardWidget agentId={agentId} />
-        </div>
       </div>
 
       {/* Template review composer — the write half of template_feedback. */}
@@ -699,22 +718,24 @@ function ResourceCard({ type, title, author, views, estimatedMinutes, onOpen }: 
   }
   const Icon = icons[type] || FileText
 
+  // QZ FQ6: the title WRAPS (it is the content — at 390 all five were cut to "Running a listing appoi…"); the meta is ONE line of
+  // text ("Larkhaven Realty Group · Guide · 14 min · 40 views") instead of three flex columns that broke into ragged pairs;
+  // the card carries no dead padding (Card's own py-6 around the p-4 content); "Open" is a secondary action beside the title.
+  const meta = [author, academyResourceTypeWord(type), estimatedMinutes ? `${estimatedMinutes} min` : null, views ? `${views.toLocaleString()} views` : null]
+    .filter(Boolean)
+    .join(" · ")
   return (
-    <Card>
+    <Card className="gap-0 py-0">
       <CardContent className="p-4">
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-muted rounded-lg">
-            <Icon className="h-6 w-6" />
+        <div className="flex items-start gap-3 sm:items-center sm:gap-4">
+          <div className="shrink-0 p-2.5 bg-muted rounded-lg">
+            <Icon className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0">
-            <h4 className="font-medium truncate">{title}</h4>
-            <div className="flex items-center gap-3 text-sm text-muted-foreground mt-1">
-              <span>by {author}</span>
-              {estimatedMinutes ? <span>• ~{estimatedMinutes} min</span> : null}
-              {views ? <span>• {views.toLocaleString()} views</span> : null}
-            </div>
+            <h4 className="font-medium leading-snug">{title}</h4>
+            <p className="text-sm text-muted-foreground mt-1">{meta}</p>
           </div>
-          <Button size="sm" onClick={onOpen}>
+          <Button size="sm" variant="outline" className="shrink-0" onClick={onOpen}>
             Open
           </Button>
         </div>
@@ -724,7 +745,7 @@ function ResourceCard({ type, title, author, views, estimatedMinutes, onOpen }: 
 }
 
 // Component: Template Card
-function TemplateCard({ template, onClone, onReview, onViewFeedback }: any) {
+function TemplateCard({ template, author, onClone, onReview, onViewFeedback }: any) {
   return (
     <Card className="flex flex-col">
       <CardHeader>
@@ -734,9 +755,10 @@ function TemplateCard({ template, onClone, onReview, onViewFeedback }: any) {
       <CardContent className="flex-1">
         <div className="flex items-center gap-2 mb-3">
           <Avatar className="h-6 w-6">
-            <AvatarFallback>{template.creator_name?.[0] || "S"}</AvatarFallback>
+            <AvatarFallback>{String(author ?? "").charAt(0) || "?"}</AvatarFallback>
           </Avatar>
-          <span className="text-sm text-muted-foreground">{template.creator_name || "System"}</span>
+          {/* who it comes from (academyAuthorLine), never "System" — QZ FQ6 */}
+          <span className="text-sm text-muted-foreground">{author}</span>
         </div>
         <div className="flex flex-wrap gap-1 mb-3">
           {template.tags?.slice(0, 3).map((tag: string) => (

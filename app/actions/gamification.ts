@@ -599,7 +599,7 @@ export async function getLeaderboardWidget(params: { agentId: string }) {
     .maybeSingle()
   if (agentError) {
     console.error(`[getLeaderboardWidget] agent read refused: ${agentError.message}`)
-    return empty
+    return { ...empty, unavailable: true } // QZ FQ6: a refused read is said ("couldn't load"), never drawn as "no ranking yet"
   }
   if (!agent?.brokerage_id) return empty
 
@@ -617,12 +617,12 @@ export async function getLeaderboardWidget(params: { agentId: string }) {
 
   if (error) {
     console.error(`[getLeaderboardWidget] leaderboard read refused: ${error.message}`)
-    return empty
+    return { ...empty, unavailable: true }
   }
 
   // The viewer's own line may be outside the top 5 — read it on its own so the
   // "you are #N" row can render.
-  const { data: mine } = await supabase
+  const { data: mine, error: mineError } = await supabase
     .from("leaderboard_rankings")
     .select("rank_position, metric_value")
     .eq("brokerage_id", agent.brokerage_id)
@@ -631,6 +631,11 @@ export async function getLeaderboardWidget(params: { agentId: string }) {
     .eq("period_label", periodLabel)
     .eq("agent_id", params.agentId)
     .maybeSingle()
+  if (mineError) {
+    // A refused read of the viewer's own line is not "not on the board yet" (QZ FQ6).
+    console.error(`[getLeaderboardWidget] own ranking read refused: ${mineError.message}`)
+    return { ...empty, unavailable: true }
+  }
 
   const points = Number(agent.gamification_points) || 0
 

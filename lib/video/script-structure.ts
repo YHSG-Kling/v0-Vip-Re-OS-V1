@@ -693,6 +693,24 @@ export function shortFormStructureDirective(args: { durationSeconds: number; per
   ].join("\n")
 }
 
+/**
+ * PURE. The excerpt a script CARD shows in the video library (wave 159 round QZ, lane FQ6). The card printed the first 150
+ * characters plus "..." — and a script that opens by restating its title showed the title twice and only then its hook, so
+ * every card read alike. The excerpt now starts at the script's own opening: a first sentence that only restates the title
+ * is skipped (compared on letters and digits; sentences are the one splitter, spokenSentences, above). It is cut at a word
+ * boundary and carries "…" only when something was cut.
+ */
+export function scriptCardExcerpt(title: string | null | undefined, script: string | null | undefined, maxChars = 150): string {
+  const norm = (t: string | null | undefined) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  const sentences = spokenSentences(script)
+  const t = norm(title)
+  const body = (sentences.length > 1 && t && norm(sentences[0]) === t ? sentences.slice(1) : sentences).join(" ")
+  if (body.length <= maxChars) return body
+  const cut = body.slice(0, maxChars)
+  const space = cut.lastIndexOf(" ")
+  return `${(space > maxChars * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.—–-]+$/, "")}…`
+}
+
 /** What the screen shows for a script: a short on-screen hook, a title, three beats. */
 export interface OnScreenCopy { script: string; title: string; hook: string; bullets: string[] }
 

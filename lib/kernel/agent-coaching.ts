@@ -497,7 +497,7 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
 
   // ── Production (a genuine, earned strength — only when real GCI/closings exist) ──
   if (stats.closings > 0) {
-    strengths.push(`${stats.closings} closing${stats.closings === 1 ? "" : "s"} booked${stats.ytdGci > 0 ? ` (${usd(stats.ytdGci)} GCI year-to-date)` : ""} — real production on the board.`)
+    strengths.push(`${stats.closings} closing${stats.closings === 1 ? "" : "s"} booked this year${stats.ytdGci > 0 ? ` (${usd(stats.ytdGci)} GCI year-to-date)` : ""} — real production on the board.`) // the scorecard's YTD count (wave 159 QZ, FQ6: it read as "this week's" win)
   }
 
   // ── Honesty gate: did ANY metric clear its sample? ──

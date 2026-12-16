@@ -6,6 +6,9 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { GraduationCap, Sparkles, Loader2, Trophy } from "lucide-react"
 import { isAuthoredAcademyType } from "@/lib/education/delivery-format"
+import { POINT_EARNING_ACTIONS, POINT_VALUES } from "@/lib/gamification/award-points"
+import { brandTileInitials } from "@/app/components/layout/sidebar"
+import { DEFAULT_PRODUCT_BRAND } from "@/lib/platform/product-brand"
 
 interface AcademyCommandStripProps {
   agentName: string
@@ -33,6 +36,11 @@ export function AcademyCommandStrip({
   // Nothing assigned is not "0% — behind" (wave 159 QZ, lane FG): with no course in the library the bar is replaced by a
   // plain statement, never a 0% bar over "0/0".
   const nothingAssigned = !contentUnavailable && !(totalContent > 0)
+  // ONE SOURCE FOR POINTS (wave 159 round QZ, lane FQ6): the hero said "1/5 resources completed" beside "0 pts · Unranked", which
+  // read as a completion the points ignored. Both are true — by owner ruling R1 (wave 155) a course earns points only when its
+  // quiz is PASSED, and finishing a resource earns none — so the hero now says when points start, read from the one award
+  // vocabulary (lib/gamification/award-points.ts: the live earning actions and their values), never a number typed here.
+  const pointsStart = currentPoints === 0 ? pointsStartLine() : null
 
   return (
     <div className="rounded-lg bg-gradient-to-r from-emerald-700 to-teal-800 text-white p-6 mb-6">
@@ -62,10 +70,12 @@ export function AcademyCommandStrip({
             </div>
           )}
 
+          {/* SECONDARY, not a second primary (QZ FQ6): the page's one primary action is the featured course's "Start Learning". */}
           <Button
+            variant="outline"
             onClick={onGenerateLearningPath}
             disabled={generating}
-            className="w-full bg-white text-emerald-800 hover:bg-emerald-50 sm:w-auto"
+            className="w-full border-white/70 bg-transparent text-white hover:bg-white/10 hover:text-white sm:w-auto"
           >
             {generating ? (
               <>
@@ -81,6 +91,8 @@ export function AcademyCommandStrip({
           </Button>
         </div>
       </div>
+
+      {pointsStart && <p className="mt-3 text-sm text-emerald-100" data-points-start="">{pointsStart}</p>}
 
       {/* Progress bar — only when there is something to make progress on. A library that could not be READ is said (wave 159
           round QZ, lane FP2 — review C P2-1): never "No courses assigned yet", never a 0% bar. */}
@@ -102,6 +114,57 @@ export function AcademyCommandStrip({
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/** When an agent's points start, from the live earning actions (POINT_EARNING_ACTIONS) and their values (POINT_VALUES). Not
+ *  exported: the hero is its one reader. With no live course-quiz award the line says only where points come from. */
+function pointsStartLine(): string {
+  const quiz = POINT_EARNING_ACTIONS.find((a) => a.reason === "TRAINING_COMPLETED")
+  if (!quiz) return "Points come from verified results, not from opening a resource — see how points are earned on the leaderboard."
+  return `Points start when you ${quiz.label.charAt(0).toLowerCase()}${quiz.label.slice(1)} (+${POINT_VALUES.TRAINING_COMPLETED} each); finishing a resource on its own earns none.`
+}
+
+/**
+ * THE FEATURED COURSE'S COVER (wave 159 round QZ, lane FQ6). The card drew a grey box with a book icon: placeholder art. Now the
+ * module's own cover image (learning_modules.cover_image_url, an https or same-origin address — academyImageSrc), else a TITLED
+ * cover: the course title over the brokerage's brand color (brokerages.primary_color, else the Academy's own green), with the
+ * brokerage's logo, or its initials as the rail's brand tile draws them (brandTileInitials).
+ */
+export function FeaturedModuleCover({
+  title,
+  coverImageUrl,
+  tenantName,
+  tenantLogoUrl,
+  brandColor,
+}: {
+  title: string
+  coverImageUrl?: string | null
+  tenantName?: string | null
+  tenantLogoUrl?: string | null
+  brandColor?: string | null
+}) {
+  const frame = "relative h-32 w-full shrink-0 overflow-hidden rounded-lg sm:w-48"
+  if (coverImageUrl) {
+    // eslint-disable-next-line @next/next/no-img-element -- a stored cover of any origin the rule above admits
+    return <img data-featured-cover="image" src={coverImageUrl} alt={`Cover of ${title}`} className={`${frame} object-cover`} />
+  }
+  return (
+    <div
+      data-featured-cover="titled"
+      className={`${frame} flex flex-col justify-between p-3 text-white ${brandColor ? "" : "bg-gradient-to-br from-emerald-700 to-teal-800"}`}
+      style={brandColor ? { backgroundColor: brandColor } : undefined}
+    >
+      {tenantLogoUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- the tenant's own logo, decorative beside its name
+        <img src={tenantLogoUrl} alt="" className="h-7 w-7 rounded-md bg-white object-contain p-0.5" />
+      ) : (
+        <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-md bg-white/20 text-xs font-bold">
+          {brandTileInitials(tenantName, DEFAULT_PRODUCT_BRAND.name)}
+        </span>
+      )}
+      <p className="line-clamp-3 text-sm font-semibold leading-snug drop-shadow-sm">{title}</p>
     </div>
   )
 }
@@ -163,7 +226,7 @@ export function CategoryCard({
   const detail = state === "unread"
     ? "The Academy's courses could not be read just now. Nothing was changed — reload the page to try again."
     : state === "elsewhere"
-      ? "Scripts and templates are cloned from the Template Marketplace, not built as Academy courses — open it to browse them."
+      ? "Ready-made scripts and templates live in the Template Marketplace — open it to pick one and make it yours."
       : preparing ? "The Academy builds this course from your brokerage's own work; it appears here once a manager publishes it." : description
   return (
     <Card
@@ -172,10 +235,10 @@ export function CategoryCard({
       aria-pressed={!!active}
       onClick={onSelect}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect?.() } }}
-      className={`cursor-pointer hover:shadow-md transition-shadow outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-primary ring-1 ring-primary" : ""}`}
+      className={`cursor-pointer gap-0 py-0 hover:shadow-md transition-shadow outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-primary ring-1 ring-primary" : ""}`}
     >
-      <CardContent className="pt-6">
-        <div className="flex items-center gap-3 mb-3">
+      <CardContent className="p-4">
+        <div className="flex items-center gap-3 mb-2">
           <div className="p-2 bg-primary/10 rounded-lg">
             <Icon className="h-6 w-6" />
           </div>

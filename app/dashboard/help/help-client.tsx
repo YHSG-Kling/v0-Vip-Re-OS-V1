@@ -36,8 +36,16 @@ const EXTERNAL_RESOURCES = [
   { href: "https://www.nar.realtor/", title: "NAR Resources", desc: "National Association of Realtors", icon: FileText },
   { href: "https://www.consumerfinance.gov/owning-a-home/", title: "CFPB Guidelines", desc: "Consumer Financial Protection", icon: ShieldCheck },
   { href: "https://www.hud.gov/topics/fair_housing", title: "Fair Housing", desc: "HUD Fair Housing Resources", icon: Users },
-  { href: "https://www.realtor.com/advice/", title: "Market Insights", desc: "Real estate news and advice", icon: BookOpen },
+  // Not "Market Insights" — that is the name of an in-app page; an external link says it is one (wave 159 round QZ, lane FQ6).
+  { href: "https://www.realtor.com/advice/", title: "Real estate news (external)", desc: "News and advice from realtor.com", icon: BookOpen },
 ]
+
+/** PURE — the My Tickets tab's label. The count is always shown once the tickets were READ ("My Tickets (0)" — the tab said
+ *  nothing at zero, so an agent could not tell whether anything was open); over a refused read there is no number, because
+ *  none was counted (wave 159 round QZ, lane FQ6; CLAUDE.md §4 fail closed). */
+export function myTicketsTabLabel(count: number, readRefused: boolean): string {
+  return readRefused ? "My Tickets" : `My Tickets (${count})`
+}
 
 /** PURE — what the empty articles card says. Before any search the knowledge base is simply empty (not a failed search);
  *  after one, the search found nothing. Both point at the ticket button in "Still need help?" (wave 159 QZ, lane FG). */
@@ -99,7 +107,7 @@ export function HelpCenterClient({
     <div className="min-h-screen bg-background">
       {/* Header (wave 159 QZ, lane FG): the "Back to Dashboard" button took half a phone's width beside a heading squeezed
           into a 130px column — the breadcrumb and the bottom nav already go back. The Fraud & Trust Network is its own
-          card under Industry Resources now, not a clause in this subtitle. */}
+          "In this workspace" card (an in-app page, not an external reference — lane FQ6), not a clause in this subtitle. */}
       <div className="border-b bg-card">
         <div className="max-w-5xl mx-auto px-4 py-4 sm:px-6">
           <h1 className="text-2xl font-bold">Help &amp; Support</h1>
@@ -111,13 +119,14 @@ export function HelpCenterClient({
         <Tabs defaultValue="help" className="space-y-6">
           <TabsList>
             <TabsTrigger value="help" className="gap-1"><HelpCircle className="h-4 w-4" />Help Center</TabsTrigger>
-            <TabsTrigger value="tickets" className="gap-1"><MessageCircle className="h-4 w-4" />My Tickets {tickets.length > 0 && `(${tickets.length})`}</TabsTrigger>
+            <TabsTrigger value="tickets" className="gap-1"><MessageCircle className="h-4 w-4" />{myTicketsTabLabel(tickets.length, !!ticketsError)}</TabsTrigger>
           </TabsList>
 
           {/* ── HELP CENTER ── */}
           <TabsContent value="help" className="space-y-6">
-            <Card>
-              <CardContent className="pt-6">
+            {/* No dead band above the search box (QZ FQ6): Card's own py-6 sat on top of the content's pt-6. */}
+            <Card className="py-0">
+              <CardContent className="p-4">
                 <form onSubmit={handleSearch} className="relative flex gap-2">
                   <div className="relative flex-1">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -151,7 +160,9 @@ export function HelpCenterClient({
                           <span className="font-medium">{a.title}</span>
                           {a.category && <Badge variant="secondary" className="text-xs">{a.category}</Badge>}
                         </div>
-                        {a.excerpt && <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{a.excerpt}</p>}
+                        {/* The excerpt is the article's only description: whole on a phone (all four were cut to "…" at 390),
+                            two lines on a wide row (QZ FQ6). */}
+                        {a.excerpt && <p className="text-sm text-muted-foreground mt-1 sm:line-clamp-2">{a.excerpt}</p>}
                       </div>
                       {a.helpfulCount > 0 && (
                         <span className="flex items-center gap-1 text-xs text-muted-foreground"><ThumbsUp className="h-3 w-3" />{a.helpfulCount}</span>
@@ -180,18 +191,28 @@ export function HelpCenterClient({
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>Industry Resources</CardTitle>
-                <CardDescription>Helpful external references</CardDescription>
+            {/* IN THIS WORKSPACE (wave 159 round QZ, lane FQ6): the Fraud & Trust Network is a page of this app, so it is not
+                listed first under "Helpful external references". */}
+            <Card className="gap-3 py-4" data-help-in-app="">
+              <CardHeader className="px-4">
+                <CardTitle className="text-base">In this workspace</CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <CardContent className="px-4">
                 <Link href="/dashboard/fraud-network"
                       className="flex items-center gap-3 p-4 rounded-lg border hover:bg-accent/50 transition-colors">
                   <div className="p-2 rounded-lg bg-muted"><ShieldAlert className="h-4 w-4" /></div>
                   <div className="flex-1"><p className="font-medium">Fraud &amp; Trust Network</p><p className="text-sm text-muted-foreground">Report a scam privately and read shared warnings</p></div>
                   <ArrowRight className="h-4 w-4 text-muted-foreground" />
                 </Link>
+              </CardContent>
+            </Card>
+
+            <Card data-help-external="">
+              <CardHeader>
+                <CardTitle>Industry Resources</CardTitle>
+                <CardDescription>Helpful external references</CardDescription>
+              </CardHeader>
+              <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {EXTERNAL_RESOURCES.map((r) => {
                   const Icon = r.icon
                   return (

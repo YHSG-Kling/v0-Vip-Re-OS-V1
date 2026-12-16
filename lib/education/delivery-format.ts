@@ -71,6 +71,36 @@ export function isAuthoredAcademyType(type: string | null | undefined): boolean 
   return (Object.keys(EVERY_EDUCATION_FORMAT) as EducationFormat[]).some((f) => academyResourceType(channelsForFormat(f)) === type)
 }
 
+/** PURE: the word a learner reads for an Academy resource type (the meta line under a resource's title), in the same vocabulary
+ *  as academyResourceType above: "sop" is a guide, "loom_link" a video, "case_study" a script. */
+export function academyResourceTypeWord(type: string | null | undefined): string {
+  if (type === "loom_link" || type === "video") return "Video"
+  if (type === "case_study") return "Script"
+  if (type === "sop" || type === "article") return "Guide"
+  return "Resource"
+}
+
+/**
+ * PURE: WHO a learner is told wrote an Academy resource (wave 159 round QZ, lane FQ6). The /academy list printed
+ * `created_by_name || "System"`, a field getAcademyContent never returned, so every resource read "by System", which is not an
+ * author. In order: the authoring person's name (learning_modules.authored_by → users); else, for a module the brokerage owns
+ * (learning_modules.brokerage_id set), the brokerage's own name, or "Your brokerage" when the name was not read; else the
+ * platform's shared library. Never an invented person.
+ */
+export function academyAuthorLine(input: { authorName?: string | null; brokerageScoped?: boolean | null; tenantName?: string | null }): string {
+  const person = String(input.authorName ?? "").trim()
+  if (person) return person
+  if (input.brokerageScoped) return String(input.tenantName ?? "").trim() || "Your brokerage"
+  return "Platform library"
+}
+
+/** PURE: an image address the Academy may draw (a course cover, the tenant's logo): an https URL or a same-origin path, else
+ *  null — the same rule the rail's brand tile applies to brokerages.logo_url (app/api/dashboard/badge-counts/route.ts). */
+export function academyImageSrc(url: string | null | undefined): string | null {
+  const u = String(url ?? "").trim()
+  return /^https:\/\/|^\/(?!\/)/.test(u) ? u : null
+}
+
 /** PURE: is this a video-format module (the explainer-render pipeline consumes these). */
 export function isVideoFormat(fmt: EducationFormat | null | undefined): boolean {
   return fmt === "video"
