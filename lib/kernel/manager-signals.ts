@@ -293,7 +293,10 @@ const LEAD_DESK_SIGNAL_TTL_DAYS = 7
  * AI's own seat, never an agent) as ONE unread bell per seat per buyer, to qualify and place them. The buyer must still be this
  * tenant's and still unassigned (an agent placed meanwhile → nothing to do, said). No seat resolvable → left OPEN (never "told
  * nobody and called it done") until it expires after LEAD_DESK_SIGNAL_TTL_DAYS. A refused read or write leaves it open (retried).
- * CROSS-LANE (lane QA): the recipients move to selectDecisionActor (lib/kernel/approval-authority.ts) when it merges.
+ * WHY THIS IS A DESK BELL AND NOT ONE CHOSEN PERSON (integration, round QZ): selectDecisionActor (lib/kernel/approval-authority.ts)
+ * judges a message or a scope; its scope resource cannot carry a buyer with no agent, and it lets a human ISA decide only work
+ * assigned to them — so routing this through it today would take the human ISA, whose job this is, OFF the lead desk. Until the
+ * selection gains a lead resource judged by the lead rule, every lead-desk seat is belled once and the first to act works it.
  */
 async function bellLeadDeskForBuyerRecap(signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }, now: Date = new Date()): Promise<string | null> {
   const contactId = signal.contactId
