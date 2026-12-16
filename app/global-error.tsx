@@ -8,10 +8,11 @@
 // the digest (Next's server-side error id, safe to show) so support can find the log line — never the message or stack.
 
 import { useEffect } from "react"
-
+import { reportBoundaryError } from "@/lib/errors/error-classifier" // import-free: safe while the layout is down
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     console.error("[GlobalError] root layout failed:", error)
+    reportBoundaryError("global", error) // a client-only error (no digest) reaches POST /api/errors/collect under the session
   }, [error])
 
   return (

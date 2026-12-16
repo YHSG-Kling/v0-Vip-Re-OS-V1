@@ -1349,7 +1349,8 @@ let PROVIDER_ROUTES = new Set<string>()
  * needle — and an entry whose evidence no longer verifies reads UNKNOWN again (fail closed), never SIMULATED_ONLY.
  * This is not a list of exemptions: only the TRIGGER is accepted as external. A route here that is also missing its owner, its
  * decision, its evidence or its read-back stays an open row exactly as before (the rule requires `missing` to be the trigger alone).
- * /api/errors/collect is deliberately ABSENT: no caller is recorded anywhere in the repository, so it stays "unresolved".
+ * /api/errors/collect is deliberately ABSENT: no EXTERNAL caller is recorded anywhere in the repository, so its service path stays
+ * "unresolved" (its session path's caller is in-tree since wave 159 QH — the client error boundaries' reportBoundaryError literal).
  */
 const EXTERNAL_CALLERS: Record<string, { who: string; cites: ReadonlyArray<readonly [file: string, needle: string]> }> = {
   "/api/voice/relay/plan": { who: "the relay companion process (tools/relay-companion), deployed beside the telephony provider and holding the relay secret", cites: [["tools/relay-companion/server.mjs", "/api/voice/relay/plan"], ["docs/PHONE-SYSTEM-SETUP.md", "/api/voice/relay/plan"]] },
@@ -3215,7 +3216,7 @@ async function main(): Promise<void> {
       cOf({ kind: "http", missing: ["trigger", "evidence"], externalCaller: "x" }) === "UNKNOWN" && cOf({ kind: "http", missing: ["trigger", "owner"], externalCaller: "x" }) === "UNKNOWN"
       && cOf({ kind: "server_action", missing: ["trigger"], elsewhere: [], externalCaller: "x" }) === "LEGACY_ORPHAN" && cOf({ kind: "http", missing: ["trigger"], externalCaller: null }) === "UNKNOWN")
     const liveVerified = Object.keys(EXTERNAL_CALLERS).filter((r) => verifiedExternalCaller(r, readRepoFile) !== null)
-    check(`EXTERNAL CALLER — LIVE: every listed route's evidence verifies in this tree (${liveVerified.length}/${Object.keys(EXTERNAL_CALLERS).length}), each is a route file that exists, and /api/errors/collect (no recorded caller) is not listed`,
+    check(`EXTERNAL CALLER — LIVE: every listed route's evidence verifies in this tree (${liveVerified.length}/${Object.keys(EXTERNAL_CALLERS).length}), each is a route file that exists, and /api/errors/collect (no recorded external caller) is not listed`,
       liveVerified.length === Object.keys(EXTERNAL_CALLERS).length && Object.keys(EXTERNAL_CALLERS).every((r) => existsSync(join(ROOT, "app", r.slice(1), "route.ts"))) && !("/api/errors/collect" in EXTERNAL_CALLERS),
       Object.keys(EXTERNAL_CALLERS).filter((r) => !liveVerified.includes(r)).join(", "))
   }

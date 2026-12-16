@@ -614,7 +614,7 @@ async function main() {
   const callers = walk(["app", "lib", "components", "hooks"]).filter((f) => !f.includes("app/api/errors/collect/")).filter((f) => /errors\/collect["'`]/.test(blankComments(readFileSync(f, "utf8"), { jsx: f.endsWith(".tsx") }).replace(/["'`]\s*\+\s*["'`]/g, "")))
   const pub = existsSync(join(ROOT, "public")) ? walk(["public"], /\.(js|mjs|html)$/).filter((f) => readFileSync(f, "utf8").includes("errors/collect")) : []
   const cfg = ["vercel.json", "lib/kernel/cron-dispatch.ts", "next.config.mjs", "next.config.js", "next.config.ts", "instrumentation.ts", "instrumentation-client.ts", "proxy.ts", "middleware.ts"].filter((f) => src(f).includes("errors/collect"))
-  console.log(`  · checked: in-tree literal callers ${callers.length}, public/ scripts ${pub.length}, config / cron / instrumentation ${cfg.length}; error boundaries app/error.tsx + app/global-error.tsx fetch it: ${/errors\/collect/.test(src("app/error.tsx") + src("app/global-error.tsx"))}`)
+  console.log(`  · checked: in-tree literal callers ${callers.length}, public/ scripts ${pub.length}, config / cron / instrumentation ${cfg.length}; error boundaries app/error.tsx + app/global-error.tsx reach it: ${/errors\/collect|reportBoundaryError\(/.test(src("app/error.tsx") + src("app/global-error.tsx"))}`)
   check("ERR the door is KEPT (no survivor proven, no caller disproven) and still gated by the non-session credential or a session — the shape of an out-of-process reporter",
     route.length > 0 && /x-internal-api-secret/.test(route) && /INTERNAL_API_SECRET/.test(route))
   check("ERR the record says UNRESOLVED with what was checked (app/actions/error-handler.ts names the door and the CLAUDE.md §1 ruling)", /errors\/collect[\s\S]{0,900}UNRESOLVED/.test(src("app/actions/error-handler.ts")))
@@ -627,7 +627,8 @@ async function main() {
     door that showed a non-default face is judged by the default one; the D-ID face may idle on screen until the visitor's client
     disconnects (nothing more is spoken: every later turn is refused, and the widget's heartbeat is not changed here).
   · Z16 the Simli voice leg is proven through its one resolver (resolveOpenSimliSession), not by driving /api/internal/voice-tts.
-  · RA13 a reaction that died MID-RUN leaves its receipt 'proposed' (in flight) — never re-claimed by the sweep (os-health shows it).
+  · RA13 a reaction that died MID-RUN is not judged here: since wave 159 QZ (lane QH) the replay sweep promotes its 'proposed' receipt,
+    past 15 minutes, to failed / died_mid_run and re-drives it under the same key (test:wave159-qh proves it).
   · RA13 the pause proof drives the REAL journey reaction only; the video render reaction is fault-injected through its stub. A pause is
     read through the autonomy gate's 20-second cache (the sweep's grace is 15 minutes). The client's portal thread is not a
     do-not-contact channel: the portal egress does not read a contact's DNC flag, before or after this change.

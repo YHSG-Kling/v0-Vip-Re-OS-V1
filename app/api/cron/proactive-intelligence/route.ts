@@ -36,11 +36,9 @@ export async function GET(request: Request) {
     { detectAndPublishStuckStage },
     { predictAndPublishStall },
     { runHealthLifecyclePlays },
-    { runShowingCancellationFollowups },
     { runSellerConversionNurture },
     { rollupListingMetrics },
     { runSellerWeeklyReports },
-    { runMlsNumberReminders },
     { runReaperNet },
     { ensureNationalMarketPulse },
   ] = await Promise.all([
@@ -48,11 +46,9 @@ export async function GET(request: Request) {
     import("@/lib/intelligence/stuck-stage-detector-runner"),
     import("@/lib/intelligence/listing-stall-predictor-runner"),
     import("@/lib/intelligence/health-lifecycle-runner"),
-    import("@/lib/ai-isa/showing-cancellation-followup"),
     import("@/lib/agents/seller-conversion-nurture"),
     import("@/lib/listings/listing-metrics-rollup"),
     import("@/lib/listings/seller-weekly-report-runner"),
-    import("@/lib/listings/mls-number-reminder"),
     import("@/lib/intelligence/reaper-net"),
     import("@/lib/listings/market-pulse-runner"),
   ])
@@ -106,9 +102,9 @@ export async function GET(request: Request) {
       }
     } catch { errors++ }
 
-    // (4) Showing-cancellation follow-ups — re-engage buyers whose tour just fell through
-    //     (Shopping Agent proposes ONE gated reschedule/pivot note per cancelled showing).
-    try { const r = await runShowingCancellationFollowups(brokerageId, svc, { limit: PER_BROKERAGE_CAP }); cancelFollowups += r.proposed } catch { errors++ }
+    // (4) TOMBSTONE (wave 159 QZ, lane QH — QZ17): the showing-cancellation follow-up ran here, hand-wired. It rides the reaper
+    //     net now — lib/intelligence/reaper-net.ts domain `cancelled_tour_unfollowed` (shopping_agent, this cron's step 9), the
+    //     same play under the same cap; `cancelFollowups` below is read from that entry's result.
 
     // (5) Seller-conversion nurture — don't drop the homeowner who showed seller intent but hasn't
     //     booked a listing consult. Multi-manager mirror of the buyer nurture: Listing Concierge hands
@@ -127,10 +123,9 @@ export async function GET(request: Request) {
     //     per (listing, week); the current week's report refreshes daily and finalizes at week end.
     try { const r = await runSellerWeeklyReports(brokerageId, svc, { limit: PER_BROKERAGE_CAP }); weeklyReports += r.upserted } catch { errors++ }
 
-    // (8) MLS-number entry reminder — when a listing is live but has no MLS number, nudge the agent
-    //     once to add it so the seller portal's syndication status (MLS/Zillow/Realtor) shows live +
-    //     honest (the marketing card grounds "live" in a real mls_number). Idempotent per listing.
-    try { const r = await runMlsNumberReminders(brokerageId, svc, { limit: PER_BROKERAGE_CAP }); mlsReminders += r.reminded } catch { errors++ }
+    // (8) TOMBSTONE (wave 159 QZ, lane QH — QZ17): the MLS-number entry reminder ran here, hand-wired. It rides the reaper net
+    //     now — lib/intelligence/reaper-net.ts domain `live_listing_no_mls_number` (listing_concierge, step 9), the same nudge
+    //     under the same cap; `mlsReminders` below is read from that entry's result.
 
     // (8b) MLS LIVE VERIFICATION (wave 143, lane 143A) — the listings the OS says are live on the MLS that no feed has
     //      confirmed yet. RentCast / the tenant's IDX are asked (bounded, at most once a day per listing); a `confirmed`
@@ -149,12 +144,16 @@ export async function GET(request: Request) {
     //     (Deal Coordinator), and missed past-client touches (Sphere). Each is idempotent and records
     //     to the reaper_runs ledger (the autonomy receipt the standup reads). The bus-handoff reaper
     //     runs in the manager-signals cron (signals lane) so cadences stay disjoint — no double-firing.
+    //     A reaper that throws is recorded (reaper_runs + the Exception Center) and counted in `errors`.
     try {
       const net = await runReaperNet(brokerageId, svc, { lane: "proactive" })
       reaperEscalated += net.totals.escalated
       reaperReaped += net.totals.reaped
       for (const r of net.results) {
-        if (r.domain === "stale_video_workflows") staleVideos += r.escalated
+        if (r.detail?.startsWith("reaper_error")) errors++
+        if (r.domain === "cancelled_tour_unfollowed") cancelFollowups += r.reaped
+        else if (r.domain === "live_listing_no_mls_number") mlsReminders += r.escalated
+        else if (r.domain === "stale_video_workflows") staleVideos += r.escalated
         else if (r.domain === "stale_workflow_runs") staleRuns += r.escalated
         else if (r.domain === "stranded_offers") strandedOffers += r.escalated
         else if (r.domain === "lifetime_touchpoints") staleTouchpoints += r.reaped

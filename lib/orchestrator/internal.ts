@@ -378,10 +378,10 @@ async function dispatchRegistered(event: Event, opts: { replaying?: boolean } = 
     failure = failure ?? (error instanceof Error ? error.message : "Unknown error")
   }
   if (failure) return { success: false, handler, error: failure, processing_time_ms: Date.now() - startTime }
+  // RA13 (wave 159 QZ, lane QH): a claim met in flight / unknown, or a replay the ledger could not re-claim, did NOT react — never `success`.
   const stopped = typeof held === "string" && held.startsWith("loop_stopped")
-  return stopped
-    ? { success: false, handler, error: held ?? "loop_stopped", processing_time_ms: Date.now() - startTime }
-    : { success: true, handler, processing_time_ms: Date.now() - startTime }
+  if (stopped) return { success: false, handler, error: held ?? "loop_stopped", processing_time_ms: Date.now() - startTime }
+  return held ? { success: false, skipped: true, handler, error: `not done — ${held}`, processing_time_ms: Date.now() - startTime } : { success: true, handler, processing_time_ms: Date.now() - startTime }
 }
 
 /**
@@ -1430,7 +1430,7 @@ async function logProcessingResults(event: Event, results: ProcessingResult[]): 
     event_id:           eventId,
     brokerage_id:       brokerageId,
     handler:            result.handler,
-    status:             result.success ? "success" : "failure",
+    status:             result.skipped ? "skipped" : result.success ? "success" : "failure",
     error_message:      result.error || null,
     processing_time_ms: result.processing_time_ms,
   }))
@@ -1445,7 +1445,7 @@ async function logProcessingResults(event: Event, results: ProcessingResult[]): 
   // per-event error to shrug off. Best-effort and non-blocking — a refused
   // health check must never fail the event it is checking alongside.
   if (brokerageId) {
-    const failedHandlers = Array.from(new Set(results.filter((r) => !r.success).map((r) => r.handler)))
+    const failedHandlers = Array.from(new Set(results.filter((r) => !r.success && !r.skipped).map((r) => r.handler)))
     for (const handler of failedHandlers) {
       try {
         const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()

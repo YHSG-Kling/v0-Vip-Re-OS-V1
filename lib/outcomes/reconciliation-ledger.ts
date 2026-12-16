@@ -547,8 +547,14 @@ export async function recoverOutcomeUnknownSends(
 
     // ── 1. THE DEAD CLAIM → outcome unknown ──────────────────────────────────────────────────────────────────────────────
     const leaseCutoff = new Date(now.getTime() - SEND_LEASE_TTL_MINUTES * 60_000).toISOString()
-    const { data: stale, error: staleErr } = await svc.from("agent_action_ledger").select("id, updated_at")
+    // Wave 159 QZ (lane QH, RA13): a kernel / orchestrator REACTION receipt is not a send — it carries no send intent, so this pass
+    // could only park it as an "outcome unknown" exception. Its dead claim belongs to the reaction replay, which re-drives it
+    // under the same key (lib/kernel/kernel-reaction-replay.ts promoteDiedReactionClaims). One owner per receipt: excluded here.
+    const { REACTION_RECEIPT_PREFIXES } = await import("@/lib/kernel/kernel-reaction-replay")
+    let staleQ = svc.from("agent_action_ledger").select("id, updated_at")
       .eq("brokerage_id", brokerageId).eq("status", "proposed").eq("risk_class", "COMMUNICATION")
+    for (const prefix of REACTION_RECEIPT_PREFIXES) staleQ = staleQ.not("action", "like", `${prefix}%`)
+    const { data: stale, error: staleErr } = await staleQ
       .lt("updated_at", leaseCutoff).order("updated_at", { ascending: true }).limit(opts.limit ?? 100)
     if (staleErr) {
       if (!["42P01", "PGRST205"].includes(staleErr.code ?? "")) out.errors.push(`stale claims read refused: ${staleErr.message}`)

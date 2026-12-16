@@ -240,3 +240,35 @@ export function getSeverityColor(severity: ErrorSeverity): string {
   }
   return colors[severity] || "secondary"
 }
+
+// ─── THE CLIENT ERROR BOUNDARIES' REPORTER (wave 159 QZ, lane QH) ─────────────────────────────────────────────────────────
+// POST /api/errors/collect had no in-tree caller (app/actions/error-handler.ts recorded it UNRESOLVED): every boundary
+// (app/error.tsx, app/global-error.tsx and the four segment boundaries) only console.error'd, so a render error that never
+// touched the server reached no ledger at all — instrumentation.ts onRequestError records SERVER-side request errors only,
+// and each of those carries the `digest` Next hands the boundary. This files the CLIENT-only one (no digest) through the
+// door's SESSION path: the route stamps the signed-in seat's brokerage and agent (this sends no tenant — CLAUDE.md §4), caps
+// it at 60 per seat per minute, and refuses a signed-out visitor (401, swallowed here: an anonymous page has no tenant to file
+// under). Pure and import-free so a boundary that renders while the layout has failed can still call it. Never throws.
+const REPORTED_BOUNDARY_ERRORS = new WeakSet<object>()
+
+/** Files a boundary's client-only error once; returns whether a report was sent (false: server-side, already sent, no browser). */
+export function reportBoundaryError(boundary: string, error: Error & { digest?: string }): boolean {
+  if (typeof window === "undefined" || typeof fetch !== "function" || !error || typeof error !== "object") return false
+  // A digest means the server raised it, and instrumentation.ts onRequestError has already filed it under that digest.
+  if (error.digest) return false
+  if (REPORTED_BOUNDARY_ERRORS.has(error)) return false
+  REPORTED_BOUNDARY_ERRORS.add(error)
+  const body = {
+    workflowName: `client_error_boundary:${boundary}`.slice(0, 120),
+    errorMessage: String(error.message || error.name || "client render error").slice(0, 1000),
+    stack: typeof error.stack === "string" ? error.stack.slice(0, 4000) : undefined,
+    errorType: "client_render",
+    context: { boundary, path: typeof window.location?.pathname === "string" ? window.location.pathname : null },
+  }
+  try {
+    void fetch("/api/errors/collect", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), keepalive: true, credentials: "same-origin" }).catch(() => undefined)
+  } catch {
+    return false
+  }
+  return true
+}

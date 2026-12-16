@@ -176,6 +176,14 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     reason: "Advancing the listing stage machine fires kernel events + automations (coming-soon marketing) — not a blind re-run; a human confirms.",
     describes: "a fully signed listing agreement whose listing never advanced past agreement-initiated",
   },
+  // Wave 159 QZ (lane QH, QZ17 — the failed-cron fault): a reaper that THREW was a console line and a count; it is now an open
+  // item (lib/intelligence/reaper-net.ts recordReaperFailure), closed by the domain's next clean run.
+  reaper_run_failed: {
+    tier: "escalate",
+    action: null,
+    reason: "A reaper that threw has nothing safe to re-run blind — its own next scheduled pass is the retry, and the item closes itself when that pass runs clean; a person reads why it threw.",
+    describes: "a scheduled sweep that failed before it finished, so the stalled work it watches went unchecked on that pass",
+  },
 }
 
 export interface ActionStats { healed: number; failed: number }

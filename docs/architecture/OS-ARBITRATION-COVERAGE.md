@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3214** — working **3088** · partial **0** · missing **59** · owner-held **67**. Consequential rows: 2846.
+Rows: **3214** — working **3089** · partial **0** · missing **58** · owner-held **67**. Consequential rows: 2846.
 
 | population | rows / scanned |
 |---|---|
@@ -29,7 +29,7 @@ Rows: **3214** — working **3088** · partial **0** · missing **59** · owner-
 | assistant_tool | 59 | 59 | 0 | 0 |
 | capability | 11 | 11 | 0 | 0 |
 | cron | 219 | 219 | 0 | 0 |
-| http | 126 | 120 | 0 | 5 |
+| http | 126 | 121 | 0 | 4 |
 | kernel_event | 361 | 269 | 0 | 54 |
 | manager_signal | 336 | 336 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
@@ -37,7 +37,7 @@ Rows: **3214** — working **3088** · partial **0** · missing **59** · owner-
 | server_action | 2059 | 2031 | 0 | 0 |
 | webhook | 28 | 28 | 0 | 0 |
 
-Missing links across all rows: worker 82 · owner 27 · trigger 6 · evidence 2 · schema 2.
+Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2 · schema 2.
 
 ## 2. Kernel-to-customer map (existing components, by contract step)
 
@@ -65,7 +65,7 @@ Missing links across all rows: worker 82 · owner 27 · trigger 6 · evidence 2 
 | P7 listings · shopping agent · MLS / IDX | 555 | 551 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 1000 | 991 | 0 | 1 |
 | P9 commission · settlement · brokerage finance | 479 | 470 | 0 | 6 |
-| P10 recruiting · gamification · support · ops | 1037 | 1008 | 0 | 8 |
+| P10 recruiting · gamification · support · ops | 1037 | 1009 | 0 | 7 |
 
 Unclassified rows (no plane matcher): 234.
 
@@ -94,7 +94,7 @@ Unclassified rows (no plane matcher): 234.
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
 | Brand / asset studio | 318 | 316 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 170 | 168 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
-| Outbound channels | 1159 | 1134 | 0 | 4 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
+| Outbound channels | 1159 | 1135 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 70 | 70 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1644 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
@@ -111,7 +111,7 @@ Unclassified rows (no plane matcher): 234.
 | Recruitment / onboarding | 88 | 85 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
 | Sphere / lifetime / reviews | 133 | 129 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
 | Support / education | 25 | 23 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:824 |
-| Operations and incidents | 656 | 648 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
+| Operations and incidents | 657 | 649 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
 | Audit / security / production | 25 | 24 | 0 | 0 | `server_action:app/actions/campaign-readiness.ts#batchEvaluateContentReadiness` @ app/actions/campaign-readiness.ts:134 |
 
 ## 5. Human-versus-autonomy decision matrix (driven through the real deciders, SIMULATED inputs)
@@ -168,56 +168,55 @@ Per row: 952 rows start without a person (cron / event / signal / webhook), of w
 | 7 | `kernel_event:commission_updated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
 | 8 | `kernel_event:expense_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
 | 9 | `kernel_event:webhook_subscription_auto_disabled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 10 | `http:/api/errors/collect` | trigger | app/api/errors/collect/route.ts:31 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
-| 11 | `http:/api/workflow/trigger` | trigger | app/api/workflow/trigger/route.ts:71 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
-| 12 | `kernel_event:ad_campaign_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 13 | `kernel_event:ad_campaign_launched` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 14 | `kernel_event:brokerage_affiliation_declared` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 15 | `kernel_event:brokerage_archived` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 16 | `kernel_event:brokerage_transfer_cancelled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 17 | `kernel_event:brokerage_transfer_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 18 | `kernel_event:brokerage_transfer_consented` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 19 | `kernel_event:brokerage_transfer_declined` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 20 | `kernel_event:brokerage_transfer_requested` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 21 | `kernel_event:brokerage_transfer_stalled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 22 | `kernel_event:contact_agent_notified` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 23 | `kernel_event:contact_archived` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 24 | `kernel_event:contact_consented_intake` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 25 | `kernel_event:contact_followup_draft_generated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 26 | `kernel_event:contact_merged` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 27 | `kernel_event:contact_updated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 28 | `kernel_event:custom_domain_connected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 29 | `kernel_event:custom_domain_error` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 30 | `kernel_event:custom_domain_verified` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 31 | `kernel_event:enrichment_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 32 | `kernel_event:manager_delegation_requested` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 33 | `kernel_event:manager_delegation_state_changed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 34 | `kernel_event:mission_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 35 | `kernel_event:mission_state_changed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 36 | `kernel_event:next_best_experience_chosen` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 37 | `kernel_event:raw_record_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 38 | `kernel_event:raw_record_deduplicated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 39 | `kernel_event:raw_record_enriched` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 40 | `kernel_event:raw_record_identity_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 41 | `kernel_event:raw_record_territory_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 42 | `kernel_event:raw_record_viability_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 43 | `kernel_event:scrape_batch_retried` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 44 | `kernel_event:scrape_source_run_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 45 | `kernel_event:scrape_source_run_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 46 | `kernel_event:scrape_source_run_started` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 47 | `kernel_event:scraping_budget_exhausted` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 48 | `kernel_event:scraping_cron_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 49 | `kernel_event:scraping_cron_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 50 | `kernel_event:scraping_cron_started` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 51 | `kernel_event:script_approved` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 52 | `kernel_event:script_rejected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 53 | `kernel_event:snippet_approved` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 54 | `kernel_event:snippet_rejected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 55 | `kernel_event:unknown_sender_dropped` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 56 | `kernel_event:unknown_sender_identified_as_lead` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 57 | `kernel_event:voice_clone_sample_uploaded` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 58 | `kernel_event:voice_clone_training_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 59 | `kernel_event:voice_clone_training_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 10 | `http:/api/workflow/trigger` | trigger | app/api/workflow/trigger/route.ts:71 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
+| 11 | `kernel_event:ad_campaign_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 12 | `kernel_event:ad_campaign_launched` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 13 | `kernel_event:brokerage_affiliation_declared` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 14 | `kernel_event:brokerage_archived` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 15 | `kernel_event:brokerage_transfer_cancelled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 16 | `kernel_event:brokerage_transfer_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 17 | `kernel_event:brokerage_transfer_consented` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 18 | `kernel_event:brokerage_transfer_declined` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 19 | `kernel_event:brokerage_transfer_requested` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 20 | `kernel_event:brokerage_transfer_stalled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 21 | `kernel_event:contact_agent_notified` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 22 | `kernel_event:contact_archived` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 23 | `kernel_event:contact_consented_intake` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 24 | `kernel_event:contact_followup_draft_generated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 25 | `kernel_event:contact_merged` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 26 | `kernel_event:contact_updated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 27 | `kernel_event:custom_domain_connected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 28 | `kernel_event:custom_domain_error` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 29 | `kernel_event:custom_domain_verified` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 30 | `kernel_event:enrichment_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 31 | `kernel_event:manager_delegation_requested` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 32 | `kernel_event:manager_delegation_state_changed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 33 | `kernel_event:mission_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 34 | `kernel_event:mission_state_changed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 35 | `kernel_event:next_best_experience_chosen` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 36 | `kernel_event:raw_record_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 37 | `kernel_event:raw_record_deduplicated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 38 | `kernel_event:raw_record_enriched` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 39 | `kernel_event:raw_record_identity_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 40 | `kernel_event:raw_record_territory_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 41 | `kernel_event:raw_record_viability_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 42 | `kernel_event:scrape_batch_retried` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 43 | `kernel_event:scrape_source_run_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 44 | `kernel_event:scrape_source_run_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 45 | `kernel_event:scrape_source_run_started` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 46 | `kernel_event:scraping_budget_exhausted` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 47 | `kernel_event:scraping_cron_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 48 | `kernel_event:scraping_cron_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 49 | `kernel_event:scraping_cron_started` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 50 | `kernel_event:script_approved` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 51 | `kernel_event:script_rejected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 52 | `kernel_event:snippet_approved` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 53 | `kernel_event:snippet_rejected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 54 | `kernel_event:unknown_sender_dropped` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 55 | `kernel_event:unknown_sender_identified_as_lead` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 56 | `kernel_event:voice_clone_sample_uploaded` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 57 | `kernel_event:voice_clone_training_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 58 | `kernel_event:voice_clone_training_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
 
 ## 7. Per-plane rows (state ≠ working; working rows are in the JSON)
 
@@ -356,11 +355,10 @@ Per row: 952 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:referral_advanced` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:referral_converted` | owner-held |  | listing_concierge | listing_concierge under policy:autonomyDecision @ lib/gamification/lif | lib/gamification/lifecycle-awards.ts:485 |
 
-### P10 recruiting · gamification · support · ops — 12 not working
+### P10 recruiting · gamification · support · ops — 11 not working
 
 | row | state | missing | manager | decision owner | entrypoint |
 |---|---|---|---|---|---|
-| `http:/api/errors/collect` | missing | trigger | cron_manager | session actor (auth.getUser @ app/api/errors/collect/route.ts:45) | app/api/errors/collect/route.ts:31 |
 | `http:/api/workflow/trigger` | missing | trigger | campaign_orchestrator | provider of record (signature verified: timingSafeEqual @ app/api/work | app/api/workflow/trigger/route.ts:71 |
 | `kernel_event:ce_completed` | owner-held |  | recruiting_manager | recruiting_manager under policy:autonomyDecision @ lib/gamification/li | lib/kernel/event-reactor.ts:4959 |
 | `kernel_event:competency_improved` | owner-held |  | recruiting_manager | recruiting_manager under policy:autonomyDecision @ lib/gamification/li | lib/kernel/event-reactor.ts:4959 |
@@ -401,7 +399,7 @@ Per row: 952 rows start without a person (cron / event / signal / webhook), of w
 
 An ADDITIONAL column: it never changes a verdict above and never widens the baseline. Rules: `classify()` and `GROUPS` in the generator; the checked-in summary is `docs/architecture/os-arbitration-gap-groups.json`.
 
-Open rows: OWNER_HELD **67** · DECLARATIVE_READ_ONLY **54** · SIMULATED_ONLY **4** · UNKNOWN **1**.
+Open rows: OWNER_HELD **67** · DECLARATIVE_READ_ONLY **54** · SIMULATED_ONLY **4**.
 
 | domain (directive B2) | EXECUTABLE_GAP | DECLARATIVE_READ_ONLY | LEGACY_ORPHAN | SIMULATED_ONLY | OWNER_HELD | UNKNOWN |
 |---|---|---|---|---|---|---|
@@ -411,7 +409,7 @@ Open rows: OWNER_HELD **67** · DECLARATIVE_READ_ONLY **54** · SIMULATED_ONLY *
 | finance | 0 | 5 | 0 | 1 | 3 | 0 |
 | marketing | 0 | 2 | 0 | 0 | 7 | 0 |
 | platform | 0 | 25 | 0 | 1 | 32 | 0 |
-| recovery | 0 | 0 | 0 | 0 | 3 | 1 |
+| recovery | 0 | 0 | 0 | 0 | 3 | 0 |
 | transaction | 0 | 0 | 0 | 0 | 8 | 0 |
 
 | root-cause group | rows | risk | leverage point | fix |
@@ -423,7 +421,7 @@ Open rows: OWNER_HELD **67** · DECLARATIVE_READ_ONLY **54** · SIMULATED_ONLY *
 | LEGACY_ORPHAN | 0 | — |
 | SIMULATED_ONLY | 4 | 1× fully linked in code; its caller is outside the app by design: a tenant's external MCP client holding a tenant-minted agent credential — rec · 1× fully linked in code; its caller is outside the app by design: a tenant's own integration holding a tenant-minted API credential (the endpoi · 1× fully linked in code; its caller is outside the app by design: inbound provider webhooks registered in th |
 | OWNER_HELD | 67 | 28× OWNER_HELD entry: owner-held by the event-claims ledger (scripts/event-claims-ledger.ts EVENT_OWNER_HELD, ratcheted by test:event-claims): r · 9× OWNER_HELD entry: owner-held pending owner decision 2 (the same question as referral_converted): the award is decided by LIFECYCLE_AWARD_RUL · 4× OWNER_HELD entry: owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an a |
-| UNKNOWN | 1 | 1× http: the caller may be outside the repo (provider console, external client, another scheduler) — unreferenced is not dead (CLAUDE.md §1) |
+| UNKNOWN | 0 | — |
 
 - **evidenceCreditedByAnEventsDomainTable**: 0 rows — a record-suffixed table that runtime code REWRITES (a domain table: calendar_events, open_house_events, voice_calls …) taken as evidence — 0 by construction since lane 155R16 (isLogTable); a non-zero count means the predicate was bypassed
 - **evidenceCreditedByAnAppendOnlySuffixTable**: 93 rows — evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome
