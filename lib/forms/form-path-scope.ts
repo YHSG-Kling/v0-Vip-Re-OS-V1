@@ -28,6 +28,17 @@
  *   · TOMBSTONE: `platform/…` was admitted for every tenant while its m807 row was approved (wave 143). It is REFUSED now: a
  *     catalogue packet reaches agents only after their brokerage adds it to its own library (lib/forms/platform-form-packets.ts
  *     addPlatformPacketToLibrary), and then it is a `brokerage/…/packets/…` or `teams/…/packets/…` path like any other.
+ *
+ * WAVE 159 round QZ (lane SQ-FL — the code twin of m1573's filled/ arm): a `filled/{offerId}/…` copy carries the buyer's name,
+ * price and terms. It was admitted for ANY staff seat whose brokerage held the offer, proven on the SERVICE client — so an agent
+ * of another team reached a colleague's buyer's offer. It is admitted now only when the offer ROW is readable to the caller's
+ * own SESSION client (row security decides: the staff who oversee the offer, offer_staff_visible, or the offer's own agent,
+ * agent_manage_offers), and still in the actor's brokerage — the pin keeps out a row RLS admits as a contact party of another
+ * tenant (offer_contact_party_visible; resolvePacketActor already refuses a contact seat). The session reader is a REQUIRED
+ * argument with no default: a missing one, or a refused read, refuses every filled/{offerId} path (fail closed). It follows the
+ * offers row policies, which differ from m1573 in three shapes (0 live rows each, measured 2026-12-16): a transaction's buyer's
+ * or seller's agent who is not offers.agent_id (row hidden → refused here, admitted by storage); an agents row in another tenant
+ * than the offer, and a staff seat that is also the offer's linked contact (row readable → admitted here, refused by storage).
  */
 
 import { parseTenantPacketPath, resolvePacketActor, usableTenantPacketPaths, type PacketActor } from "./tenant-form-packets"
@@ -72,8 +83,8 @@ type Verdict = "allowed" | "refused" | "needsOfferCheck" | "needsPacketCheck" | 
 
 /**
  * PURE part of the verdict. `filled/{id}` is in scope when id is the actor's own user id;
- * any OTHER filled id must be proven to be one of the actor's brokerage's offers — that
- * proof needs the database, so it comes back as `needsOfferCheck`. A registered packet needs its
+ * any OTHER filled id must be proven to be an offer of the actor's brokerage that the actor's
+ * SESSION may read — that proof needs the database, so it comes back as `needsOfferCheck`. A registered packet needs its
  * library row (`needsPacketCheck`); a loose team file outside the caller's stated team needs the
  * actor's real membership (`needsTeamCheck`).
  */
@@ -104,11 +115,16 @@ type OfferReader = {
  * Every path in scope for the actor, or the list that is not. A refused offer read FAILS
  * CLOSED (the path is refused and the reason is returned), never waved through. So does a
  * membership or library read that could not run.
+ *
+ * `session` is the CALLER'S OWN session client (createClient from @/lib/supabase/server), never the service client: a
+ * filled/{offerId} path is proven by reading that offer through it, so the offers row policies decide (wave 159, lane SQ-FL).
+ * Required, no default — pass null where no filled/{offerId} path can occur, and any such path is then refused.
  */
 export async function checkFormPathsInScope(
   svc: unknown,
   paths: string[],
   actor: FormPathActor,
+  session: unknown,
 ): Promise<{ ok: boolean; refused: string[]; error?: string }> {
   const refused: string[] = []
   const offerChecks = new Map<string, string[]>()
@@ -152,10 +168,15 @@ export async function checkFormPathsInScope(
   }
   if (offerChecks.size > 0) {
     const ids = [...offerChecks.keys()]
-    const { data, error } = await (svc as OfferReader).from("offers").select("id").in("id", ids).eq("brokerage_id", actor.brokerageId)
+    const reader = session as OfferReader | null | undefined
+    if (!reader || typeof reader.from !== "function") {
+      for (const ps of offerChecks.values()) refused.push(...ps)
+      return { ok: false, refused, error: "could not verify you may read the offer this filled form belongs to: no session reader was given" }
+    }
+    const { data, error } = await reader.from("offers").select("id").in("id", ids).eq("brokerage_id", actor.brokerageId)
     if (error) {
       for (const ps of offerChecks.values()) refused.push(...ps)
-      return { ok: false, refused, error: `could not verify the filled form belongs to your brokerage: ${error.message}` }
+      return { ok: false, refused, error: `could not verify you may read the offer this filled form belongs to: ${error.message}` }
     }
     const mine = new Set((data ?? []).map((r) => r.id))
     for (const [id, ps] of offerChecks) if (!mine.has(id)) refused.push(...ps)

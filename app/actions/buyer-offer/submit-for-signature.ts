@@ -111,7 +111,7 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
   const packetDocs = (params.documents ?? []).filter((d) => d && typeof d.storagePath === "string" && d.storagePath.trim())
   if (packetDocs.length > 0) {
     const { checkFormPathsInScope } = await import("@/lib/forms/form-path-scope")
-    const scope = await checkFormPathsInScope(createServiceClient(), packetDocs.map((d) => d.storagePath), actor)
+    const scope = await checkFormPathsInScope(createServiceClient(), packetDocs.map((d) => d.storagePath), actor, authClient)
     if (!scope.ok) return { success: false, error: scope.error ?? `These forms are not in your library: ${scope.refused.join(", ")}` }
   }
 

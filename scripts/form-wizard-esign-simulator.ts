@@ -162,7 +162,7 @@ async function main() {
     from: () => ({ select: () => ({ in: () => ({ eq: async () => { offerReads++; return { data: rows, error } } }) }) }),
   })
   const noOffers = fakeSvc([], null)
-  const inScope = async (p: string) => (await checkFormPathsInScope(noOffers, [p], actor)).ok
+  const inScope = async (p: string) => (await checkFormPathsInScope(noOffers, [p], actor, noOffers)).ok
   check("own brokerage library → allowed", await inScope("brokerage/b1/rla.pdf"))
   check("ANOTHER brokerage's library → refused", !(await inScope("brokerage/b2/rla.pdf")))
   check("own team / own agent folder (incl. uploads/) → allowed", (await inScope("teams/t1/x.pdf")) && (await inScope("agents/u1/uploads/x.pdf")))
@@ -172,9 +172,12 @@ async function main() {
   offerReads = 0
   check("own filled copy → allowed with NO offer read", (await inScope("filled/u1/a.pdf")) && offerReads === 0)
   check("POSITIVE CONTROL: a filled copy under another id DOES trigger the offer proof", !(await inScope("filled/o9/a.pdf")) && offerReads === 1)
-  check("filled/{offerId} of MY brokerage → allowed", (await checkFormPathsInScope(fakeSvc([{ id: "o9" }], null), ["filled/o9/a.pdf"], actor)).ok)
-  check("filled/{offerId} of another brokerage → refused", !(await checkFormPathsInScope(fakeSvc([], null), ["filled/o9/a.pdf"], actor)).ok)
-  const refusedRead = await checkFormPathsInScope(fakeSvc(null, { message: "rls" }), ["filled/o9/a.pdf"], actor)
+  // Wave 159 (lane SQ-FL): the offer proof is read through the caller's SESSION reader (the 4th argument), never the service client.
+  check("filled/{offerId} whose offer row my SESSION may read → allowed", (await checkFormPathsInScope(noOffers, ["filled/o9/a.pdf"], actor, fakeSvc([{ id: "o9" }], null))).ok)
+  check("filled/{offerId} my session may NOT read → refused, even when the service client sees the row", !(await checkFormPathsInScope(fakeSvc([{ id: "o9" }], null), ["filled/o9/a.pdf"], actor, fakeSvc([], null))).ok)
+  const noSession = await checkFormPathsInScope(fakeSvc([{ id: "o9" }], null), ["filled/o9/a.pdf"], actor, null)
+  check("no session reader → refused with the reason (no fail-open default)", !noSession.ok && /no session reader/.test(noSession.error ?? ""))
+  const refusedRead = await checkFormPathsInScope(noOffers, ["filled/o9/a.pdf"], actor, fakeSvc(null, { message: "rls" }))
   check("a REFUSED offer read fails CLOSED (refused, with the reason)", !refusedRead.ok && /rls/.test(refusedRead.error ?? ""))
   // Every service-client reader of the bucket checks scope BEFORE it downloads.
   for (const p of ["app/actions/buyer-offer/prefill-storage-form.ts", "app/actions/buyer-offer/esign-anchor-plan.ts"]) {
