@@ -116,7 +116,7 @@ function managersOnDuty(input: { breakdown: ReadonlyArray<{ key: string; label: 
 }
 
 export function CommandCenterClient({
-  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all", handled = null, insight = null,
+  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all", handled = null,
 }: {
   data: CommandCenterData
   scope: "platform" | "brokerage"
@@ -128,8 +128,6 @@ export function CommandCenterClient({
    *  server from the SAME ledger count the page's headline reads. The standup and the "What the managers did" feed print this,
    *  never a count of their own (lane FA). Null: the count is unavailable, and they say so. */
   handled?: { count: number; when: string } | null
-  /** Page-level analytic cards folded into "More insight" with the board's own (lane FA — every section stays reachable). */
-  insight?: ReactNode
 }) {
   // WAVE 159 (round Z, lane ZC): the decisions live in the decision rail (DecisionRail below); this board reads the SAME queue
   // through DecisionQueueContext, so its "Pending approvals" count falls the moment the rail resolves an item.
@@ -389,9 +387,8 @@ export function CommandCenterClient({
 
       {/* MORE INSIGHT (wave 159 round QZ, lane FA — the reviewer: the page ran on for screens of analytics below the work). The
           board's analytic sections — what the AI team delivered and earned, the twin, the ledgers, benchmarks, people health,
-          skills, revenue share, the curriculum, the weekly P&L, the heartbeat and the manager sessions — and the page's own
-          analytic cards (the `insight` slot) sit under ONE collapsed disclosure. Every one is still rendered and reachable;
-          nothing was deleted. */}
+          skills, revenue share, the curriculum, the weekly P&L, the heartbeat and the manager sessions — sit under ONE collapsed
+          disclosure. Every one is still rendered and reachable; nothing was deleted. */}
       <details id="more-insight" className="rounded-panel border border-border bg-card p-4 shadow-panel sm:p-5">
         <summary className="cursor-pointer rounded-md font-display text-title font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           More insight
@@ -837,7 +834,6 @@ export function CommandCenterClient({
           the retired /api/admin/agents/sessions route (§1.1): last-message
           preview on the row, and a click opens the rubric-evaluation drawer. */}
       <SessionsSection sessions={data.sessions} />
-          {insight}
         </div>
       </details>
     </div>
