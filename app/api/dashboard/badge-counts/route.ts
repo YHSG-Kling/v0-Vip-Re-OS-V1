@@ -107,6 +107,7 @@ export async function GET() {
         nav_scope: null,
         tenant_name: null,
         tenant_logo_url: null,
+        portal_persona: null,
         scope_name: null,
         command_center: await commandCenterPromise,
       })
@@ -161,6 +162,27 @@ export async function GET() {
       return { name: name || null, logoUrl: /^https:\/\/|^\/(?!\/)/.test(logo) ? logo : null }
     })()
     const tenantNamePromise = tenantPromise.then((t) => t.name)
+    // WHICH PORTAL a vendor seat works in (wave 159 round QZ screen loop — the reviewer saw a lender's rail and bottom nav hold
+    // the photographer vendor menu). A lender and a title company are VENDOR CATEGORIES, not user types (CLAUDE.md §4): the seat
+    // is users.user_type='vendor' and the category comes from the one user → vendor resolver (lib/kernel/lender-linkage.ts
+    // vendorSeatsForUser, isLenderVendorCategory / isTitleVendorCategory), read for the SESSION's own id and tenant. Only when
+    // every seat this person holds in the session's tenant is a lender (or every one is title) does the menu become that
+    // portal's; a mixed or unread answer is null and the vendor menu stays. A menu is a label, never a grant — every lender and
+    // title page gates on lib/kernel/portal-auth.ts itself.
+    const portalPersonaPromise = (async (): Promise<"lender" | "title" | null> => {
+      if (userType !== "vendor") return null
+      try {
+        const { vendorSeatsForUser, isLenderVendorCategory, isTitleVendorCategory } = await import("@/lib/kernel/lender-linkage")
+        const seats = (await vendorSeatsForUser(supabase, user.id)).filter((seat) => seat.brokerageId === brokerageId)
+        if (!seats.length) return null
+        if (seats.every((seat) => isLenderVendorCategory(seat.category))) return "lender"
+        if (seats.every((seat) => isTitleVendorCategory(seat.category))) return "title"
+        return null
+      } catch (e) {
+        console.error("[badge-counts] vendor portal persona unreadable:", e instanceof Error ? e.message : e)
+        return null
+      }
+    })()
     const scopeNamePromise = (async (): Promise<string | null> => {
       const { kind, locationIds, teamIds } = await navScopePromise
       // One office or one team only: a list of names is the notice's job, the header has room for one.
@@ -290,6 +312,7 @@ export async function GET() {
       nav_scope: (await navScopePromise).nav,
       tenant_name: await tenantNamePromise,
       tenant_logo_url: (await tenantPromise).logoUrl,
+      portal_persona: await portalPersonaPromise,
       scope_name: await scopeNamePromise,
       command_center: await commandCenterPromise,
     })
@@ -309,6 +332,7 @@ export async function GET() {
         nav_scope: { kind: "unknown", narrowed: true, silent: true },
         tenant_name: null,
         tenant_logo_url: null,
+        portal_persona: null,
         scope_name: null,
         // Unknown — the shell hides the Command Center link (fail closed).
         command_center: null,

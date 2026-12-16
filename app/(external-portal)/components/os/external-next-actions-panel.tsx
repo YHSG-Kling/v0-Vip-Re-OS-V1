@@ -31,14 +31,30 @@ interface ExternalNextActionsPanelProps {
   partnerType: "vendor" | "lender" | "title"
   partnerId: string
   actions: NextAction[]
-  onCompleteAction?: (actionId: string, context: { partnerId: string; partnerType: string }) => Promise<{ success: boolean; error?: string }>
+}
+
+/** The one completion door (`app/api/external-portal/actions/complete/route.ts`): it derives the partner from the session and
+ *  records the completion in audit_log. The panel posts to it itself — a server page cannot hand a client component a function
+ *  (the vendor dashboard did, and the page died in its error boundary: "Event handlers cannot be passed to Client Component
+ *  props"). partnerId / partnerType ride along for the audit row; the route ignores them for authorization. */
+async function completeExternalAction(
+  actionId: string,
+  context: { partnerId: string; partnerType: string },
+): Promise<{ success: boolean; error?: string }> {
+  const res = await fetch("/api/external-portal/actions/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actionId, context }),
+  })
+  const body = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null
+  if (!res.ok || !body?.success) return { success: false, error: body?.error || `The action could not be recorded (${res.status}).` }
+  return { success: true }
 }
 
 export function ExternalNextActionsPanel({
   partnerType,
   partnerId,
   actions,
-  onCompleteAction,
 }: ExternalNextActionsPanelProps) {
   const [completingId, setCompletingId] = useState<string | null>(null)
   // "View All N Actions" had no handler and there is no all-actions route in
@@ -112,15 +128,10 @@ export function ExternalNextActionsPanel({
   })
 
   const handleAction = async (action: NextAction) => {
-    if (!onCompleteAction) {
-      toast.error("This action is not available at this time.")
-      return
-    }
-
     setCompletingId(action.id)
     try {
-      // Pass partnerId and partnerType to backend for access control and audit logging
-      const result = await onCompleteAction(action.id, {
+      // partnerId and partnerType go to the audit row; the route takes the partner from the session
+      const result = await completeExternalAction(action.id, {
         partnerId,
         partnerType,
       })

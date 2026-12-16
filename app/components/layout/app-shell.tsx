@@ -64,7 +64,7 @@ export function AppShell({ children }: AppShellProps) {
   // The same feed also carries WHOSE workspace this is (tenant_name, scope_name) and whether the Command Center admits this
   // seat (command_center) — all resolved on the server from the SESSION (app/api/dashboard/badge-counts/route.ts), never a
   // parameter (wave 159 round QZ, lane FC).
-  const { data: badgeCounts } = useSWR<Partial<BadgeCounts> & { nav_scope?: NavScope | null; tenant_name?: string | null; tenant_logo_url?: string | null; scope_name?: string | null; command_center?: boolean | null }>(
+  const { data: badgeCounts } = useSWR<Partial<BadgeCounts> & { nav_scope?: NavScope | null; tenant_name?: string | null; tenant_logo_url?: string | null; portal_persona?: 'lender' | 'title' | null; scope_name?: string | null; command_center?: boolean | null }>(
     user ? '/api/dashboard/badge-counts' : null,
     badgeFetcher,
     { refreshInterval: 60_000, revalidateOnFocus: true }
@@ -196,8 +196,15 @@ export function AppShell({ children }: AppShellProps) {
   // of a solo tenant (the user carrying transactions, compliance, support, admin
   // and marketing) saw exactly one of those surfaces, chosen by the planner.
   // getNavigationForRole now merges them in a fixed precedence.
-  const heldRoles: UserContext['roles'] =
+  const assignedRoles: UserContext['roles'] =
     userContext?.roles?.length ? userContext.roles : (['agent'] as UserContext['roles'])
+  // A lender or title company holds a VENDOR seat (CLAUDE.md §4: a vendor category, never a user type). Its menu is that
+  // portal's — never the photographer vendor menu — once the server has read the seat's category (portal_persona, from the
+  // SESSION). The navigation key changes, the seat does not: every lender / title page still gates on portal-auth itself.
+  const portalPersona = badgeCounts?.portal_persona ?? null
+  const heldRoles: UserContext['roles'] = portalPersona
+    ? (assignedRoles.map((r) => (r === 'vendor' ? (portalPersona === 'lender' ? 'lender' : 'title_agent') : r)) as UserContext['roles'])
+    : assignedRoles
   // ONE navigation definition, narrowed to the RECORDED office scope (wave 158, lane 158K — owner: "owners should be tenant
   // wide and brokers should be per location"). Until the server has answered, the all-office items stay hidden (fail
   // closed); a narrowed roster admin reads WHY (scopeNotice) and where the tenant owner grants all-office access.

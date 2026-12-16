@@ -23,7 +23,7 @@ interface SidebarProps {
 
 /** The brand tile's letters: the tenant's own initials (first letters of its first two words, "Larkhaven Realty Group" → "LR"),
  *  or the product's initial when no tenant name was read — the reviewer saw the product's "R" on every tenant's rail. */
-export function brandTileInitials(tenantName: string | null | undefined, productName: string): string {
+function brandTileInitials(tenantName: string | null | undefined, productName: string): string {
   const words = String(tenantName ?? '').trim().split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w))
   if (!words.length) return productName.trim().charAt(0).toUpperCase()
   return words.slice(0, 2).map((w) => w.replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase()).join('')

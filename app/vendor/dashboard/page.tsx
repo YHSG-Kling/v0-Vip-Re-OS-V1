@@ -263,14 +263,6 @@ export default async function VendorDashboardPage() {
           partnerType="vendor"
           partnerId={vendorId}
           actions={vendorNextActions}
-          onCompleteAction={async (actionId: string, context: { partnerId: string; partnerType: string }) => {
-            const res = await fetch("/api/external-portal/actions/complete", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ actionId, context }),
-            })
-            return res.json()
-          }}
         />
       </div>
 
