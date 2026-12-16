@@ -176,7 +176,14 @@ async function main() {
     check("HierarchyScopeLike agrees with the live HierarchyScope shape", h.ok && ["kind", "aggregate", "locationIds", "teamIds", "basis"].every((k) => k in (h as any).scope))
     // Consumers census.
     const cc = stripped("app/dashboard/admin/command-center/page.tsx")
-    check("CONSUMER: the command center resolves through resolveEgressScopeForViewer (service client, session ids)", /resolveEgressScopeForViewer\(createServiceClient\(\), \{ userType, userId: user\.id, brokerageId/.test(cc))
+    // Wave 159 round QZ (integrator): the page's gate moved to the ONE entry rule (lib/kernel/command-center-entry.ts), which the
+    // badge route also asks. Same assertion, new survivor: the page hands the rule a service client and the SESSION's ids, and
+    // the rule resolves through resolveEgressScopeForViewer with them.
+    const cce = stripped("lib/kernel/command-center-entry.ts")
+    check("CONSUMER: the command center resolves through resolveEgressScopeForViewer (service client, session ids)",
+      (/resolveEgressScopeForViewer\(createServiceClient\(\), \{ userType, userId: user\.id, brokerageId/.test(cc))
+      || (/= await resolveCommandCenterEntry\(\s*createServiceClient\(\),\s*\{ userId: user\.id, userType, platformRole: userData\?\.platform_role, brokerageId \}/.test(cc)
+        && /resolveEgressScopeForViewer\(svc, \{ userType, userId: viewer\.userId, brokerageId \}\)/.test(cce)))
     check("CONSUMER: reporting-scope (analytics / source reports) and campaigns ROI read the same resolver", /resolveEgressScopeForViewer\(supabase,/.test(stripped("lib/kernel/reporting-scope.ts")) && /resolveEgressScopeForViewer\(createServiceClient\(\),/.test(stripped("app/dashboard/campaigns/roi/page.tsx")))
     check("LOADER: loadCommandCenter honours several offices (`.in(\"location_id\", offices)`) and reads its errors", /\.in\("location_id", offices\)/.test(stripped("lib/kernel/command-center.ts")) && /scoped entity read refused/.test(stripped("lib/kernel/command-center.ts")))
   }
@@ -268,8 +275,16 @@ async function main() {
     }
     check("vendor lands on the vendor dashboard; lender / title on their portals (external personas never see the staff command center)", hrefs("vendor")[0] === "/vendor/dashboard" && !hrefs("vendor").includes("/dashboard/admin/command-center") && !hrefs("contact").includes("/dashboard/admin/command-center"))
     const page = stripped(`${DIR}/page.tsx`)
-    check("the command center's entry gate admits the solo principal and the team lead (tier parity), refuses everyone else with a notice", /tier === "solo_agent"/.test(page) && /\.eq\("team_lead_id", user\.id\)/.test(page) && /<RoleGateNotice/.test(page))
-    check("OFFICE tier: on a multi-location tenant an office head / team lead enters by the HIERARCHY (never by user_type alone)", /if \(!mayEnter && viewerScope\.multiLocation && viewerScope\.scope\.kind !== "agent"\) mayEnter = true/.test(page))
+    // Wave 159 round QZ (integrator): the clauses live in the ONE entry rule the page calls (same assertions, new survivor).
+    const entryRule = stripped("lib/kernel/command-center-entry.ts")
+    const pageCallsRule = /= await resolveCommandCenterEntry\(/.test(page) && /const mayEnter = entry\.mayEnter/.test(page)
+    check("the command center's entry gate admits the solo principal and the team lead (tier parity), refuses everyone else with a notice",
+      ((/tier === "solo_agent"/.test(page) && /\.eq\("team_lead_id", user\.id\)/.test(page))
+        || (pageCallsRule && /tier === "solo_agent"/.test(entryRule) && /\.eq\("team_lead_id", viewer\.userId\)/.test(entryRule)))
+      && /<RoleGateNotice/.test(page))
+    check("OFFICE tier: on a multi-location tenant an office head / team lead enters by the HIERARCHY (never by user_type alone)",
+      /if \(!mayEnter && viewerScope\.multiLocation && viewerScope\.scope\.kind !== "agent"\) mayEnter = true/.test(page)
+      || (pageCallsRule && /if \(!mayEnter && out\.viewerScope\.multiLocation && out\.viewerScope\.scope\.kind !== "agent"\) mayEnter = true/.test(entryRule)))
     check("a head of several offices / teams may drill into ONE of their OWN (options read only their ids — a URL cannot widen)", /\.in\("id", ownOffices\.length \? ownOffices : \[NONE\]\)/.test(page) && /\.in\("id", ownTeams\.length \? ownTeams : \[NONE\]\)/.test(page) && /scopeOptions\.some\(\(o\) => o\.value === view\)/.test(page))
     check("CONSUMER: the workflow-report default scope reads the same resolver (a multi-location broker without a grant opens on own work)", /resolveEgressScopeForViewer\(createServiceClient\(\),/.test(stripped("app/dashboard/campaigns/workflow-reports/page.tsx")))
     // wave 150, lane 150Z (lane 150DAC Outside-lane 1–2): the AUTHORIZING actions read the hierarchy too, not only the pages.

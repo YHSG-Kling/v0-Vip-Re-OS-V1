@@ -186,7 +186,7 @@ async function main() {
   const pageGate = (() => { const c = code("app/dashboard/admin/command-center/page.tsx"); const i = c.indexOf("mayEnter"); return i < 0 ? "" : c.slice(i, c.indexOf("RoleGateNotice", i) > 0 ? c.indexOf("RoleGateNotice", i) : i + 4000) })()
   const kernelRule = code("lib/kernel/command-center-entry.ts")
   const CLAUSES = [/isAdminOrBroker\(/, /multiLocation\s*&&[^\n]*kind\s*!==/, /team_lead_id/, /planTierRefused/]
-  const parity = /resolveCommandCenterEntry\(/.test(pageGate) || CLAUSES.every((re) => re.test(pageGate) && re.test(kernelRule))
+  const parity = /= await resolveCommandCenterEntry\(/.test(code("app/dashboard/admin/command-center/page.tsx")) || CLAUSES.every((re) => re.test(pageGate) && re.test(kernelRule))
   check("B POSITIVE the page's gate and the kernel rule hold the same clauses — roster, multi-office scope, team lead, refused tier — or the page calls the rule (parity; the page is the Command Center lane's)",
     parity && kernelRule.length > 0, CLAUSES.map((re) => `${re}: page ${re.test(pageGate)} kernel ${re.test(kernelRule)}`))
   const NAV = await load("app/config/navigation-config.ts")

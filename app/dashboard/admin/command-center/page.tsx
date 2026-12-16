@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { loadCommandCenter } from "@/lib/kernel/command-center"
 import { isTenantScopeRefusal } from "@/lib/kernel/tenant-scope"
-import { resolveEgressScope, resolveEgressScopeForViewer, describeScope } from "@/lib/kernel/egress-scope"
+import { resolveEgressScope, describeScope } from "@/lib/kernel/egress-scope"
 import Link from "next/link"
 import { computeManagerTrust } from "@/lib/kernel/outcome-learning"
 import { loadDealPlayLift } from "@/lib/kernel/deal-play-outcomes"
@@ -27,6 +27,7 @@ import { getQuarterlyReviewAction } from "@/app/actions/quarterly-review"
 import { listAiTeammatesAction } from "@/app/actions/ai-teammates"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
+import { resolveCommandCenterEntry } from "@/lib/kernel/command-center-entry"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 import { plainScopeBasis } from "@/app/components/layout/plain-label"
 import { namedScopeLabel, basisOnce } from "./words"
@@ -82,41 +83,28 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // Earned Autonomy — is for the tenancy's PRINCIPAL, whatever shape the
   // tenancy has. A solo agent IS their own broker; a team lead governs a team
   // signup. Only brokerage/multi_location tiers require the broker/admin seat.
-  let mayEnter = isAdminOrBroker({ user_type: userType })
-  // WAVE 150 (lane 150DAC, C34): on a multi-location tenant the OFFICE head / team lead enters by the hierarchy
-  // (a leadership grant or the managing-broker / team-lead fact), whatever their user_type — resolved once here and
-  // reused below as the base scope.
-  let viewerScope: Awaited<ReturnType<typeof resolveEgressScopeForViewer>> | null = null
-  if (!isSuperadmin && brokerageId) {
-    viewerScope = await resolveEgressScopeForViewer(createServiceClient(), { userType, userId: user.id, brokerageId })
-    if (!mayEnter && viewerScope.multiLocation && viewerScope.scope.kind !== "agent") mayEnter = true
-  }
-  // The tenant's plan tier — read once: the tier-parity gate below and the page's role shape (wave 159, 159K1) both use it.
-  // WAVE 159 round QZ (lane FA — the reviewer: "Larkhaven Realty Group appears nowhere on the page"): the same row names the
-  // tenant for the masthead. A refused read names nobody (and the tier stays refused, as before).
-  let planTier: string | null = null
-  let planTierRefused = false
+  // ONE RULE (wave 159 round QZ, integrator, from lane FC's cross-lane note): the entry verdict — the admin roster, the C34
+  // hierarchy on a multi-location tenant (wave 150, lane 150DAC), and the tier (a solo_agent tenant's seat; a team tenant's
+  // team lead by teams.team_lead_id = the session's users.id) — is lib/kernel/command-center-entry.ts
+  // resolveCommandCenterEntry, the same function the menu's badge route asks, so the menu never offers what this page refuses.
+  // The inline copy that lived here let a missing tenant row or a NULL plan_tier decay to "solo_agent" and admit any seat; the
+  // shared rule grants nothing for an unknown tier (fail closed — only a refused read was closed here before).
+  const entry = await resolveCommandCenterEntry(
+    createServiceClient(),
+    { userId: user.id, userType, platformRole: userData?.platform_role, brokerageId },
+  )
+  const mayEnter = entry.mayEnter
+  const viewerScope = entry.viewerScope
+  // The tenant's plan tier — read once by the entry rule: the page's role shape (wave 159, 159K1) reuses it.
+  const planTier = entry.planTier
+  const planTierRefused = entry.planTierRefused
+  // WAVE 159 round QZ (lane FA — the reviewer: "Larkhaven Realty Group appears nowhere on the page"): the tenant's name for the
+  // masthead. A refused read names nobody.
   let tenantName: string | null = null
   if (!isSuperadmin && brokerageId) {
-    const { data: brk, error: brkErr } = await createServiceClient().from("brokerages").select("plan_tier, name").eq("id", brokerageId).maybeSingle()
-    if (brkErr) { planTierRefused = true; console.error(`[command-center] plan tier read refused: ${brkErr.message}`) }
-    planTier = (brk as any)?.plan_tier ?? null
-    tenantName = String((brk as any)?.name ?? "").trim() || null
-  }
-  if (!mayEnter && brokerageId) {
-    const svcGate = createServiceClient()
-    // FAIL CLOSED: a refused tier read grants nothing by tier (it used to decay to "solo_agent" and let anyone in).
-    const tier = planTierRefused ? "" : String(planTier ?? "solo_agent")
-    if (tier === "solo_agent") mayEnter = true
-    else if (tier === "team") {
-      // teams.team_lead_id is users.id (FK auth.users(id)) — compare against the
-      // auth user id directly. The prior agents.id comparison never matched, so
-      // team leads were silently locked out of their own Command Center.
-      const { data: lead } = await svcGate.from("teams").select("id")
-        .eq("brokerage_id", brokerageId).eq("team_lead_id", user.id)
-        .is("deleted_at", null).limit(1).maybeSingle()
-      if (lead) mayEnter = true
-    }
+    const { data: brk, error: brkErr } = await createServiceClient().from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+    if (brkErr) console.error(`[command-center] tenant name read refused: ${brkErr.message}`)
+    tenantName = String((brk as { name?: string | null } | null)?.name ?? "").trim() || null
   }
   if (!mayEnter) return <RoleGateNotice surface="The Command Center" audience="brokerage admins and team leads" />
 
