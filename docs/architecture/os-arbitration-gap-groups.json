@@ -1,18 +1,18 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3091,
-  "owner-held": 67,
+  "working": 3092,
+  "owner-held": 68,
   "missing": 58
  },
  "classification": {
-  "OWNER_HELD": 67,
+  "OWNER_HELD": 68,
   "DECLARATIVE_READ_ONLY": 54,
   "SIMULATED_ONLY": 4
  },
  "classificationByDomain": {
   "platform": {
-   "OWNER_HELD": 32,
+   "OWNER_HELD": 33,
    "SIMULATED_ONLY": 1,
    "DECLARATIVE_READ_ONLY": 25
   },
@@ -89,10 +89,10 @@
    ]
   },
   "OWNER_HELD": {
-   "rows": 67,
+   "rows": 68,
    "byKind": {
     "kernel_event": 38,
-    "server_action": 28,
+    "server_action": 29,
     "http": 1
    },
    "evidenceClass": {
@@ -104,8 +104,9 @@
     "OWNER_HELD entry: owner-held (platform-staff door: gateStaffAction @ app/actions/superadmin/secret-migration.ts:18): Platform-staff acts: on": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: platformStaffCan @ app/actions/superadmin/stripe-webhook-events.ts:32): Platform-staff ac": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/ai-ops.ts:32): Platform-staff acts: on": 1,
-    "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/brokerage-management.ts:690): Platform": 1,
-    "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/brokerage-management.ts:736): Platform": 1,
+    "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/brokerage-management.ts:102): Platform": 1,
+    "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/brokerage-management.ts:802): Platform": 1,
+    "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/brokerage-management.ts:848): Platform": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/platform-announcements.ts:23): Platfor": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/platform-social.ts:38): Platform-staff": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/provider-posture.ts:55): Platform-staf": 1,

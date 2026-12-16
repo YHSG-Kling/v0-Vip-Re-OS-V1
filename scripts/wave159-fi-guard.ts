@@ -57,10 +57,13 @@ function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new
     const filters: Op[] = []
     reads.push({ table, filters })
     let single: "none" | "maybe" | "one" = "none"
+    // An UPDATE (the action ledger settles its own claim row) patches the rows its filters match, as the database does.
+    let patch: Row | null = null
     const run = () => {
       if (refuse.has(table)) return { data: null, error: { message: `permission denied for table ${table}`, code: "42501" } }
       const rows = (tables[table] ?? []).filter((r) => filters.every(([op, col, v]) =>
         op === "eq" ? r[col] === v : op === "gte" ? String(r[col]) >= String(v) : op === "lte" ? String(r[col]) <= String(v) : (v as unknown[]).includes(r[col])))
+      if (patch) for (const r of rows) Object.assign(r, patch)
       if (single !== "none") return { data: rows[0] ?? null, error: single === "one" && !rows[0] ? { message: "no rows", code: "PGRST116" } : null }
       return { data: rows, error: null }
     }
@@ -73,8 +76,10 @@ function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new
       maybeSingle: () => { single = "maybe"; return Promise.resolve(run()) },
       single: () => { single = "one"; return Promise.resolve(run()) },
       then: (res: any, rej: any) => Promise.resolve(run()).then(res, rej),
+      update: (p: Row) => { patch = p; return b },
       insert: (rows: Row | Row[]) => {
-        const arr = Array.isArray(rows) ? rows : [rows]
+        // The database fills `id` from its default (gen_random_uuid()), so an insert that names no id still reads one back.
+        const arr = (Array.isArray(rows) ? rows : [rows]).map((r) => (r && r.id == null ? { ...r, id: globalThis.crypto.randomUUID() } : r))
         const result = refuse.has(table) ? { data: null, error: { message: `permission denied for table ${table}`, code: "42501" } } : { data: arr, error: null }
         if (!result.error) { (tables[table] ??= []).push(...arr); inserted.push({ table, rows: arr }) }
         const ib: any = { select: () => ib, single: () => Promise.resolve({ ...result, data: result.data?.[0] ?? null }), maybeSingle: () => Promise.resolve({ ...result, data: result.data?.[0] ?? null }), then: (res: any, rej: any) => Promise.resolve(result).then(res, rej) }
@@ -280,6 +285,21 @@ async function main() {
     check("B3 …refused for anyone who is not a transaction coordinator", notTc?.r?.ok === false && notTc.notified.length === 0, notTc?.r)
     const blind = ask ? await run(tables(), U_TC, ["transaction_coordinators"]) : null
     check("B3 …a refused profile read refuses and sends nothing (fail closed)", blind?.r?.ok === false && blind.notified.length === 0, blind?.r)
+    // QZ: the request leaves a receipt, and a DEACTIVATED profile is named as one (reactivate it), never "add them".
+    const receipt = (first?.db.inserted ?? []).filter((x: any) => x.table === "agent_action_ledger").flatMap((x: any) => x.rows)
+    check("B3 …the request leaves ONE action-ledger receipt (transaction.coordinator_profile.setup_requested) settled as executed, about this person",
+      receipt.length === 1 && receipt[0].action === "transaction.coordinator_profile.setup_requested" && receipt[0].status === "executed" && receipt[0].subject_id === U_TC,
+      receipt.map((r: any) => ({ action: r.action, status: r.status, subject: r.subject_id })))
+    const off = tables(); off.transaction_coordinators = [{ id: "tc0", user_id: U_TC, brokerage_id: B1, is_active: false }]
+    const offAsk = ask ? await run(off, U_TC) : null
+    const offN = offAsk?.notified[0]?.n
+    check("B3 …a coordinator whose profile is DEACTIVATED: the admins are told to REACTIVATE it, not to add a second profile",
+      offAsk?.r?.ok === true && /deactivated/.test(String(offN?.title)) && /reactivate it/.test(String(offN?.body)) && !/add them/.test(String(offN?.body)), { r: offAsk?.r, n: offN })
+    check("  POSITIVE CONTROL · the missing-profile notice (no roster row) still says \"add them\" and never \"reactivate\"",
+      /add them/.test(String(first?.notified[0]?.n?.body)) && !/reactivate/.test(String(first?.notified[0]?.n?.body)))
+    const noLedger = ask ? await run(tables(), U_TC, ["agent_action_ledger"]) : null
+    check("B3 …the action ledger refusing the receipt sends NOTHING and says so (fail closed)",
+      noLedger?.r?.ok === false && noLedger.notified.length === 0 && /could not be recorded/.test(String(noLedger?.r?.error)), noLedger?.r)
     const tcRead = first?.db.reads.find((x: any) => x.table === "transaction_coordinators")
     check("B3 …the profile check reads the SESSION's brokerage, not a value the caller supplied",
       !!tcRead && tcRead.filters.some(([op, c, v]: Op) => op === "eq" && c === "brokerage_id" && v === B1), tcRead?.filters)

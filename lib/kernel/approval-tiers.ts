@@ -1,5 +1,5 @@
 /**
- * lib/kernel/approval-tiers.ts — D22 (amended, owner 2026-11-30): RISK-TIERED, GOVERNED APPROVAL OUTCOMES FOR THE 17 PATHS THE
+ * lib/kernel/approval-tiers.ts — D22 (amended, owner 2026-11-30): RISK-TIERED, GOVERNED APPROVAL OUTCOMES FOR THE PATHS THE
  * WAVE 156 ADJUDICATION RECOMMENDED AS "human or platform authority" (docs/architecture/WAVE157-D22-APPROVAL-TIERS.md).
  *
  * NOT A SECOND ARBITER. This is the policy table and the pure decision the EXISTING arbiter records:
@@ -75,8 +75,8 @@ export const CREDENTIAL_REFRESH_AUTOMATION_KEY = "platform:credential_refresh_cr
 export const CREDENTIAL_REFRESH_MAX_UNITS = 1500
 
 /**
- * THE TABLE — one row per census row id the Wave 156 adjudication recommended as "human/platform authority" (17). The census row id
- * is the key, so the guard holds this table equal to that set.
+ * THE TABLE — one row per census row id the Wave 156 adjudication recommended as "human/platform authority" (the count is derived by
+ * scripts/wave157-o2-guard.ts §A, never written here). The census row id is the key, so the guard holds this table equal to that set.
  */
 export const D22_APPROVAL_PATHS: Readonly<Record<string, D22PathSpec>> = Object.freeze({
   // ── SELF_SERVICE_OR_OBSERVATION ──
@@ -85,6 +85,17 @@ export const D22_APPROVAL_PATHS: Readonly<Record<string, D22PathSpec>> = Object.
   "server_action:app/actions/workflows.ts#logUserActivity": self("session.own.started"),
   "server_action:app/actions/twin-scenario.ts#simulateTwinScenario": { ...self("twin.scenario.simulate"), scope: "tenant", authority: { kind: "tenant_principal" } },
   "server_action:app/actions/superadmin/provider-posture.ts#getFullProviderPostureAction": { ...self("platform.provider_posture.observe"), scope: "platform", authority: cap("providers", false) },
+  // Wave 159 round QZ (lane QP, QZ06) — the support view's four staff doors. Each gate is requirePlatformCapability WITHOUT requireWrite
+  // (READ access to the named capability) plus a row in superadmin_audit_log written before anything is read: a recorded observation of
+  // ONE tenant on a stated case, never a write to that tenant. A model or a manager is refused here (no AI manager opens, reads or
+  // closes a support view). If one of these ever writes tenant data it moves to PRIVILEGED_HUMAN_CONTROLLED and its door to
+  // governPlatformSessionAct — the WIRING check in scripts/wave157-o2-guard.ts then has to name it.
+  "server_action:app/actions/superadmin/brokerage-management.ts#openTenantSupportGrantFormAction": { ...self("platform.tenant_support.open"), scope: "platform", authority: cap("tenants", false) },
+  "server_action:app/actions/superadmin/brokerage-management.ts#endTenantSupportGrantFormAction": { ...self("platform.tenant_support.end"), scope: "platform", authority: cap("tenants", false) },
+  "server_action:app/actions/superadmin/tenant-setup.ts#getTenantSetupReadinessAction": { ...self("platform.tenant_setup.observe"), scope: "platform", authority: cap("support", false) },
+  "server_action:app/actions/superadmin/tenant-users.ts#searchUsersByEmailAction": { ...self("platform.tenant_people.search"), scope: "platform", authority: cap("tenants", false) },
+  // Wave 159 round QZ (lane FJ): the platform tenant directory — the same READ gate (requireTenantRead) and one tenant_access.directory row per view.
+  "server_action:app/actions/superadmin/brokerage-management.ts#listBrokeragesAction": { ...self("platform.tenant_directory.observe"), scope: "platform", authority: cap("tenants", false) },
   // ── POLICY_AUTOMATABLE ──
   "server_action:app/actions/superadmin/ai-ops.ts#runCredentialRefreshAction": auto("platform.credentials.refresh", "platform", cap("ai_ops"), [{ key: CREDENTIAL_REFRESH_AUTOMATION_KEY, verifiedBy: "cron_secret", maxUnitsPerRun: CREDENTIAL_REFRESH_MAX_UNITS }]),
   "server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction": auto("platform.signal.replay", "platform", cap("ai_ops"), []),

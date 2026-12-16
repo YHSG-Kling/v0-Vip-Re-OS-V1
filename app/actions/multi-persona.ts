@@ -1824,17 +1824,54 @@ export async function requestCoordinatorProfileSetup(): Promise<
   if (meErr) return { ok: false, error: "We couldn't read your account, so nothing was sent. Try again." }
   const who = [me?.first_name, me?.last_name].filter(Boolean).join(" ").trim() || me?.email || "A transaction coordinator"
 
+  // WHAT THE ADMIN MUST DO (wave 159 QZ). The crossing above answers ACTIVE rows only, by design (an inactive row never crosses to a
+  // person). This read asks the other question — does this person hold a DEACTIVATED profile here? — so the notice says "reactivate"
+  // rather than sending the admin to add a second profile for someone the roster already lists. Tenant- and person-pinned; a refused
+  // read sends nothing (fail closed).
+  const { data: roster, error: rosterErr } = await svc
+    .from("transaction_coordinators")
+    .select("id, is_active")
+    .eq("brokerage_id", brokerageId)
+    .eq("user_id", auth.userId)
+    .limit(5)
+  if (rosterErr) return { ok: false, error: "We couldn't check the coordinator roster, so nothing was sent. Try again." }
+  const deactivated = ((roster ?? []) as Array<{ is_active: boolean | null }>).some((r) => r.is_active === false)
+  const fix = deactivated
+    ? `${who} is a transaction coordinator whose coordinator profile is deactivated, so their coordinator workspace can't open. Open Settings → Team → Transaction Coordinators and reactivate it (adding a second profile is not needed).`
+    : `${who} is a transaction coordinator but has no coordinator profile, so their coordinator workspace can't open. Open Settings → Team → Transaction Coordinators and add them.`
+
+  // EVIDENCE (CLAUDE.md §1 law 5): who asked, about whom, and how many admins were told — one receipt on the action ledger.
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
-  const notified = await notifyBrokerageAdmins(svc as never, brokerageId, {
-    type: REQUEST_TYPE,
-    title: `${who} needs a coordinator profile`,
-    body: `${who} is a transaction coordinator but has no coordinator profile, so their coordinator workspace can't open. Open Settings → Team → Transaction Coordinators and add them.`,
-    entityType: "user",
-    entityId: auth.userId,
-    priority: "high",
-  })
-  if (notified === 0) return { ok: false, error: "No admin could be notified. Ask your broker directly to set up your coordinator profile." }
-  return { ok: true, notified, alreadyAsked: false }
+  const sent = await withActionLedger<{ notified: number; refused?: string }>(
+    {
+      brokerageId,
+      action: "transaction.coordinator_profile.setup_requested",
+      actor: { type: "user", userId: auth.userId },
+      subject: { type: "user", id: auth.userId },
+      idempotencyKey: `coordinator_profile_setup:${brokerageId}:${auth.userId}:${globalThis.crypto.randomUUID()}`,
+      reasonCode: "HUMAN_REQUESTED",
+      riskClass: "LOW_RISK_WRITE",
+      detail: { profile_state: deactivated ? "deactivated" : "missing", accountable_manager: "deal_coordinator" },
+    },
+    async () => ({
+      notified: await notifyBrokerageAdmins(svc as never, brokerageId, {
+        type: REQUEST_TYPE,
+        title: deactivated ? `${who}'s coordinator profile is deactivated` : `${who} needs a coordinator profile`,
+        body: fix,
+        entityType: "user",
+        entityId: auth.userId,
+        priority: "high",
+      }),
+    }),
+    {
+      settle: (r) => (r.notified > 0 ? { status: "executed", outcome: "admins_notified" } : { status: "failed", outcome: "no_admin_notified", error: "no admin could be notified" }),
+      replay: (claim) => ({ notified: 0, refused: claim.kind === "refused" ? claim.error : "this request is already recorded" }),
+    },
+  )
+  if (sent.refused) return { ok: false, error: `The request could not be recorded (${sent.refused}), so nothing was sent. Try again.` }
+  if (sent.notified === 0) return { ok: false, error: "No admin could be notified. Ask your broker directly to set up your coordinator profile." }
+  return { ok: true, notified: sent.notified, alreadyAsked: false }
 }
 
 // ============================================
