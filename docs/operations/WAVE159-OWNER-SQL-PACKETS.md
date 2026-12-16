@@ -2933,3 +2933,64 @@ There is no new table and no policy change. The existing tenant policies on `ten
 | `lib/voice/number-provisioning.ts` | `provisionNumber` | write | `tenant_phone_numbers.location_id` | `test:wave159-qc2` | `QZ08 PACKET-ONLY WRITE (m1495 NOT applied)` | The office insert is reached only after the probe passes, so on today's schema it is never sent and PGRST204 cannot strand a bought number. The guard proves that order: it shows 0 writes and 0 provider calls before the packet. On the post-packet schema, the same door saves one row with `scope_type` `brokerage` and that office's `location_id`, and it is read back on the office's line, never as the brokerage's main number. A brokerage or team purchase never names the column, so it works the same on both schemas. |
 
 **Owner one-liner.** Once this runs, each branch office can have its own local number, shown under that office. Before it, office numbers say "on hold", and nothing is ever bought for an office.
+
+---
+
+## Packet — m1535: a compliance-written newsletter is sent only once a named seat takes it over (round QZ, lane QN, QZ18)
+
+File: `supabase/migrations/m1535-a-compliance-written-newsletter-is-sent-only-once-a-named-seat-takes-it-over.sql` (wave 159 round QZ, lane QN; DIRECTIVE §7: "allow an authorized takeover of a compliance-written edition by an active scoped agent, admin, compliance seat or campaign delegate; preserve the creator and the editor; re-approve the exact revision; never silently rebrand or re-target"). Independent of every other packet.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 12–20). A brokerage edition that the compliance officer WROTE has no audience of its own. A compliance officer reviews newsletters and does not send them in the brokerage's name (`lib/kernel/newsletter/assemble.ts` `resolveEditionAudience`), so the edition was held for good. The only way out was to re-create it from another account, which lost who wrote it and its review. The takeover is now a real action, `app/actions/ai-newsletter.ts` `takeOverNewsletterEdition`. An authorized seat takes the edition over EXPLICITLY:
+- an active agent, as their own edition;
+- a broker, the owner, an admin or a team lead, as the brokerage edition to their own offices or teams. Lane QA's `resolveActingSender` decides whether the seat may send in the brokerage's name, so in a tenant with more than one office an office broker without a marketing delegation is refused;
+- a campaign delegate, for the brokerage.
+
+The creator stays `newsletter_campaigns.created_by`. The taker is recorded as the edition's owner and editor. The record names:
+- the basis;
+- the authority's own words;
+- the audience and the brand, before → after;
+- the revision taken over.
+
+Approval goes back to review, and the approval binds that exact revision: an edit after the takeover holds the issue at send. Each takeover leaves an action-ledger receipt (`marketing.newsletter.edition_takeover`). `newsletter_campaigns` has no column for the owner or the record, so the action has nowhere to write them.
+
+**The change** (file lines 22–29, SQL lines 70–102). Everything uses `IF NOT EXISTS`.
+- Two nullable columns on `newsletter_campaigns`:
+  - `edition_owner_user_id uuid` → `public.users(id) ON DELETE SET NULL`. A deleted taker un-owns the edition, which is then held again. It is never sent under a seat that no longer exists.
+  - `edition_takeover jsonb`, the record (format `newsletter_edition_takeover_v1`).
+- A partial index on `edition_owner_user_id`, covering taken-over rows only.
+- The function `newsletter_edition_takeover_is_server_written()` (pinned `search_path`) and a trigger of the same name. A browser session (`current_user` is `authenticated` or `anon`) may not write either column (42501). Only the server action writes them, on the service role, after its authority check and with its receipt. A takeover is never forged by a direct table update.
+
+No new table is added, so there is no new RLS. The table's existing row-level security is unchanged and covers both columns for reads.
+
+**The embed note (CLAUDE.md §3, PGRST201).** The new column is a SECOND foreign key from `newsletter_campaigns` to `users`. Any bare `users(…)` embed from `newsletter_campaigns` becomes ambiguous and is refused once the packet is applied. A search of `app/`, `lib/` and `hooks/` found no such embed today, and no `newsletter_campaigns(…)` embed from `users` (the one `newsletter_campaigns(…)` embed, in `app/dashboard/marketing/studio/marketing-studio-client.tsx`, is from `newsletter_scheduled_sends`, which has one foreign key to it). The code reads the owner by id in a separate query. Any future embed must name its foreign key.
+
+**BEFORE readback** (file lines 31–37):
+- the two columns are absent (0 rows);
+- record the row count;
+- row security is on;
+- the function is absent (0).
+
+**AFTER readback** (file lines 39–57):
+- **Positive:** the column query returns 2 rows (`edition_owner_user_id` uuid, nullable; `edition_takeover` jsonb, nullable). The row count is unchanged, no row is taken over yet (0), row security is still on, and the trigger exists (1 row). As `postgres`, in a transaction that ends in ROLLBACK, an update of `edition_takeover` returns its row.
+- **Negative:** as `authenticated`, in a transaction that ends in ROLLBACK, the same update is refused 42501, or matches 0 rows under row security.
+- Then the integrator regenerates the schema caches (snapshot, foreign-key map, live tables) so that `newsletter_campaigns` lists the two columns, and removes the rows below.
+
+**Rollback** (file lines 59–68, exact). Run it only while nothing has been taken over. Export any row that has `edition_takeover` first, because it is the record of who took an edition over. The rollback drops the trigger, the function, the index and the two columns. The code keeps working: the action refuses in words naming this packet, and a compliance-written edition stays held.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `app/actions/ai-newsletter.ts` | `takeOverNewsletterEdition` | read | `newsletter_campaigns.edition_owner_user_id` | `test:wave159-qn` | `QZ18 PACKET-ONLY TAKEOVER READ (m1535 NOT applied)` | It drives the action on today's live schema, built with `missingColumns: { newsletter_campaigns: ["edition_owner_user_id", "edition_takeover"] }`, so the first read is refused 42703. The owner's takeover is refused with the words "Taking over an edition is not recorded in this workspace yet (owner action pending: packet m1535)" and the reason `takeover:not_recordable`. No ledger row is written, and the campaign is unchanged. |
+| `app/actions/ai-newsletter.ts` | `takeOverNewsletterEdition` | write | `newsletter_campaigns.edition_owner_user_id` | `test:wave159-qn` | `QZ18 PACKET-ONLY TAKEOVER WRITE (m1535 NOT applied)` | The read is answered, and the update naming the two columns is refused PGRST204. The action refuses in the same m1535 words, with the reason `takeover:not_recorded`. The ledger receipt settles `failed`, and the campaign is unchanged: no owner, no record, approval as before. |
+| `app/actions/ai-newsletter.ts` | `takeOverNewsletterEdition` | write | `newsletter_campaigns.edition_takeover` | `test:wave159-qn` | `QZ18 PACKET-ONLY TAKEOVER WRITE (m1535 NOT applied)` | The same statement and the same assertions. |
+| `lib/kernel/newsletter/assemble.ts` | `resolveEditionAudience` | read | `newsletter_campaigns.edition_owner_user_id` | `test:wave159-qn` | `QZ18 PACKET-ONLY AUDIENCE READ (m1535 NOT applied)` | On today's schema a compliance-written brokerage edition reads 42703. The audience is refused as `brokerage_edition:compliance_creator_unowned:takeover_not_recordable`, and the publish cron holds the edition with 0 mailed. It is never sent in the brokerage's name unowned. |
+| `lib/kernel/newsletter/assemble.ts` | `resolveEditionAudience` | read | `newsletter_campaigns.edition_takeover` | `test:wave159-qn` | `QZ18 PACKET-ONLY AUDIENCE READ (m1535 NOT applied)` | The same statement and the same assertions. |
+| `lib/kernel/newsletter/assemble.ts` | `resolveNewsletterSendFrame` | read | `newsletter_campaigns.edition_owner_user_id` | `test:wave159-qn` | `QZ18 PACKET-ONLY FRAME READ (m1535 NOT applied)` | On today's schema the owner read is refused 42703, and the frame falls back to the creator's own frame. The audience is still refused, so nothing is sent. A control shows that any other refusal of that read is `sender_unreadable` (fail closed), never the creator's frame. |
+| `lib/kernel/newsletter/assemble.ts` | `resolveNewsletterSendFrame` | read | `newsletter_campaigns.edition_takeover` | `test:wave159-qn` | `QZ18 PACKET-ONLY FRAME READ (m1535 NOT applied)` | The same statement and the same assertions. On the post-packet schema an edition a campaign delegate took over is framed as the brokerage (no office), as its record says. |
+
+Until the packet is applied, a newsletter that the compliance officer wrote is held, and the takeover action says why. Nothing is sent under the brokerage's name without a named seat.
+
+**Owner one-liner.** When your compliance officer drafts a brokerage newsletter, you — or a seat you have given marketing authority for the brokerage — can take it over in one step. It keeps who wrote it, records who took it over and why, and goes back for approval before it is sent.

@@ -395,7 +395,11 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // 60 → 61 (round QZ, lane QC2 — QZ08 office telephone numbers; owner SQL packet, NOT APPLIED; the OWNER runs it):
 // m1495-an-office-number-names-its-office.sql (tenant_phone_numbers.location_id and a CHECK that only a brokerage line
 // may name an office). 60 + 1 = 61, every file named.
-const NOT_APPLIED_BASELINE = 61 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 61 → 62 (wave 159 round QZ, lane QN — gate QZ18, the newsletter edition takeover; owner SQL packet, NOT APPLIED; the OWNER
+// runs it): m1535-a-compliance-written-newsletter-is-sent-only-once-a-named-seat-takes-it-over.sql (newsletter_campaigns
+// edition_owner_user_id / edition_takeover, written only by the server action). 61 + 1 = 62, every file named. Sibling QZ lanes
+// bump this line for their own packets — the integrator sums them.
+const NOT_APPLIED_BASELINE = 62 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

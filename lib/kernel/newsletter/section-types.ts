@@ -386,7 +386,7 @@ export function editorialReviewInWords(critical: ReadonlyArray<{ category: strin
       case "no_business_address": s = "No business mailing address is on file, and a marketing email must carry one. Add the brokerage address in settings."; break
       case "no_agent_identity": s = "The agent's name is missing from the sender details. Complete the agent's profile."; break
       case "image_without_alt": s = "The listing photo has no description for people using screen readers. Add one."; break
-      case "masthead_contrast": s = "The brand colour is too light for the header text to be readable. Choose a darker brand colour."; break
+      case "masthead_contrast": s = "The brand color is too light for the header text to be readable. Choose a darker brand color."; break
       case "cross_tenant_brand": s = "The brand on this issue is not this brokerage's. It cannot be sent."; break
       case "no_brand_name": s = "No brand name is on file. Add the brokerage name in settings."; break
       case "no_brand_frame": s = "The brand details could not be loaded. Try again shortly."; break
@@ -419,7 +419,16 @@ export function newsletterHoldInWords(reason: string | null | undefined): string
       if (tail.startsWith("creator_not_tenant_staff")) return "A brokerage edition must be created by a broker or a brokerage admin, and this one was not, so it was not sent."
       if (tail.startsWith("no_creator")) return "This brokerage edition has no recorded creator, so nobody can sign it. Create it again from a broker's account."
       if (tail.startsWith("no_office_scope")) return "The person who created this brokerage edition is not assigned to an office, so it has no audience. Assign them an office, then schedule it again."
-      if (tail.startsWith("compliance_creator_unowned")) return "This brokerage edition was written from a compliance account, so it is held and is not sent by anyone or on a schedule. A compliance officer reviews newsletters; a brokerage edition goes out under a broker's or the owner's name. Have a broker or the owner create it from their own account to send it."
+      // WAVE 159 round QZ (lane QN): the held compliance-written edition now has a way out that keeps who wrote it — the TAKEOVER
+      // (app/actions/ai-newsletter.ts takeOverNewsletterEdition). TOMBSTONE: "Have a broker or the owner create it from their own
+      // account" (re-creating lost the creator and the review). SURVIVOR: take it over, then approve that exact revision.
+      if (tail.startsWith("compliance_creator_unowned:takeover_not_recordable")) return "This brokerage edition was written from a compliance account, so it is held until a broker, the owner, an active agent or a campaign delegate takes it over. Taking over is not recorded in this workspace yet (owner action pending), so for now it stays held."
+      if (tail.startsWith("compliance_creator_unowned")) return "This brokerage edition was written from a compliance account, so it is held and is not sent by anyone or on a schedule. A broker or the owner can take it over as the brokerage edition, an active agent as their own edition, or a campaign delegate for the brokerage; the writer stays on record, and the taken-over version goes back for approval."
+      if (tail.startsWith("takeover_revision_changed")) return "This edition was changed after it was taken over, so the approved version is not the one on file. Take it over again to bind this version, and send it for approval."
+      if (tail.startsWith("takeover_delegation_ended")) return "The campaign delegate who took this edition over no longer holds a marketing delegation for the brokerage, so it was not sent. Another authorized seat can take it over."
+      if (tail.startsWith("takeover_owner_not_staff")) return "The seat that took this edition over is no longer a brokerage staff seat, so it was not sent. Another authorized seat can take it over."
+      if (tail.startsWith("takeover_record_invalid")) return "The record of who took this edition over does not match the edition, so it was not sent. Take it over again from an authorized seat."
+      if (tail.startsWith("takeover_unreadable")) return "Who took this edition over could not be read when it was due, so nothing was mailed. It is tried again on the next send run."
       if (tail.startsWith("team_lead_leads_no_team")) return "The team lead who created this brokerage edition does not lead a team right now, so it has no audience and nothing was mailed. Anchor them to their team, or create it from a broker's account, then schedule it again."
       return "The audience for this brokerage edition could not be worked out, so nothing was mailed. Schedule it again shortly."
     case "sections_unreadable": return "The issue's content could not be read when it was due to send. Nothing was mailed. Schedule it again shortly."

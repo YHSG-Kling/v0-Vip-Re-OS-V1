@@ -604,7 +604,7 @@ export function parseResponsibilities(permissions: unknown): ScopedResponsibilit
 }
 
 /** PURE: is this entry in force on `asOf` (YYYY-MM-DD or ISO)? Not ended, started, and not past its end date. */
-export function responsibilityInForce(e: ScopedResponsibility, asOf: string): boolean {
+function responsibilityInForce(e: ScopedResponsibility, asOf: string): boolean {
   const d = asOf.slice(0, 10)
   return !e.ended_at && e.effective_from.slice(0, 10) <= d && (!e.effective_to || e.effective_to.slice(0, 10) >= d)
 }

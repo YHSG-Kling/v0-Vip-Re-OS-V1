@@ -540,6 +540,7 @@ export interface BoundedLearningRun { ok: boolean; written: boolean; frozen: str
  * The weekly bounded update for ONE tenant (rides runStrategyLearning — app/api/cron/network-intelligence, per tenant). Every read is
  * pinned to brokerageId; a refused read skips that domain (said), never learns from zeros. Fails closed: an unreadable experiments
  * policy writes nothing; the kill switch or `disabled ⊇ ["bounded_learning"]` freezes every weight (re-checked inside the write).
+ * @proofSeam scripts/wave159-ql-guard.ts and scripts/outcome-learning-guard.ts drive it for one tenant; its production caller is runStrategyLearning below (this file), which the network-intelligence cron reaches.
  */
 export async function runBoundedLearning(svc: Svc, brokerageId: string, opts: { now?: Date; windowDays?: number } = {}): Promise<BoundedLearningRun> {
   const run: BoundedLearningRun = { ok: false, written: false, frozen: null, updates: [], errors: [], policyVersion: null }

@@ -609,7 +609,7 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     // creating staff seat, to that seat's offices) — and whether THIS session may send it (decideNewsletterSendNow, pure). The
     // tenant is the session's, verified above, before the service client is used (gate first).
     const svc = (await import("@/lib/supabase/service")).createServiceClient()
-    const campaignFrame = { brokerage_id: sessionBrokerageId, agent_id: nlRow.agent_id ?? null, created_by: nlRow.created_by ?? null }
+    const campaignFrame = { id: params.newsletterId, brokerage_id: sessionBrokerageId, agent_id: nlRow.agent_id ?? null, created_by: nlRow.created_by ?? null }
     const audience = await assembly.resolveEditionAudience(svc, campaignFrame)
     // WAVE 159 round Z (ZRB A2): REACH over another seat's edition is the ONE oversight rule's answer (assertOverseesAgentWork —
     // owner-of-record seats by office, a team lead by the teams they lead, the compliance officer as a review reach), asked only
@@ -701,9 +701,33 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
     const nlQr = await planner.resolveNewsletterEmailQr(svc as never, { id: nl.id, brokerage_id: sessionBrokerageId, agent_id: nl.agent_id ?? null, created_by: nl.created_by ?? null, marketing_campaign_id: nl.marketing_campaign_id ?? null }, issue.provenance)
 
     // WAVE 159 (ZN — P10): a refused sections read refuses the send in words, before anyone is mailed.
-    try { await resolveSectionsForRecipient({ brokerageId: sessionBrokerageId, newsletterId, recipientPersona: null, recipientLocation: null }) }
+    let previewSections: Awaited<ReturnType<typeof resolveSectionsForRecipient>>
+    try { previewSections = await resolveSectionsForRecipient({ brokerageId: sessionBrokerageId, newsletterId, recipientPersona: null, recipientLocation: null }) }
     catch { return { success: false, error: "Not sent: this newsletter's sections could not be read. Nothing was mailed — try again shortly." } }
     const issueDate = String(nlRow.send_date ?? new Date().toISOString()).slice(0, 10)
+
+    // WAVE 159 round QZ (lane QN — ZN "still short": send-now did not re-run the final compliance gate). THE SAME final-shape gate
+    // the scheduled sender runs (app/api/cron/publish-newsletters/route.ts "Check (3)"): the ASSEMBLED issue, judged as one
+    // document, as the edition's actor (a users id and its own role). A gate that throws refuses (fail closed); nobody is mailed.
+    const previewAssembled = assembleNewsletterHtml({
+      context: { campaignId: params.newsletterId, brokerageId: sessionBrokerageId, newsletterId, campaignSubject: (newsletter as { subject_line?: string | null }).subject_line ?? null, campaignBodyHtml: issue.introHtml },
+      sections: previewSections, editorial, brand: frame, storedSections: issue.sections, issueDate,
+    })
+    const { evaluateTenantOutbound } = await import("@/lib/kernel/tenant-config-reads")
+    const finalGate = await evaluateTenantOutbound({
+      actorContext: { userId: decision.actorUserId, role: audience.ok ? audience.actorRole : "agent", brokerageId: sessionBrokerageId },
+      journeyType: "seller", persona: "other", messageType: "email", content: previewAssembled.text,
+    }, svc as never).catch((e: unknown) => ({ allowed: false, violations: [`gate_unavailable:${e instanceof Error ? e.message : String(e)}`] }))
+    if (!finalGate.allowed) {
+      // HELD like the scheduled sender's deferCampaign — back to review, with the reason recorded (one row must match).
+      const reason = `final_compliance:${finalGate.violations.slice(0, 3).join("|") || "blocked"}`
+      const { data: held, error: holdErr } = await supabase.from("newsletter_campaigns")
+        .update({ status: "deferred", approval_status: "pending_review", defer_reason: reason })
+        .eq("id", params.newsletterId).eq("brokerage_id", sessionBrokerageId).select("id")
+      const heldRecorded = !holdErr && (held ?? []).length === 1
+      if (!heldRecorded) console.error(`[ai-newsletter] final-compliance hold not recorded for ${params.newsletterId}: ${holdErr?.message ?? "matched no row"}`)
+      return { success: false, error: "Not sent: the final compliance check on the assembled issue did not pass, and nothing was mailed. It is back in review — revise the issue, then send it again.", held: heldRecorded, reason }
+    }
 
     for (const subscriber of subscribers) {
       const contactObj = (subscriber as { contact?: { email?: string | null; contact_persona?: string | null; city?: string | null; state?: string | null; zip_code?: string | null } }).contact
@@ -815,12 +839,116 @@ export async function sendNewsletter(params: { newsletterId: string; agentId?: s
       suppressed,
       errors,
       edition: decision.edition,
-      // What readers see in place of a module this issue holds (the agent is told on the send result, in plain words).
+      // What this issue left out (readers see no note and no slot — the remaining sections move up; the agent is told here, in
+      // plain words, why each was left out).
       heldModules: decision.held.map((h) => ({ label: h.label, sentence: h.sentence })),
     }
   } catch (error) {
     console.error("[AI Newsletter] Send error:", error)
     return handleError(error, "sendNewsletter")
+  }
+}
+
+// ============================================
+// 6b. TAKE OVER A COMPLIANCE-WRITTEN EDITION (wave 159 round QZ, lane QN — QZ18)
+// ============================================
+/**
+ * A brokerage edition written from a compliance account has no audience of its own, so it is held for every sender
+ * (lib/kernel/newsletter/assemble.ts resolveEditionAudience). An AUTHORIZED seat takes it over here, explicitly: an active agent
+ * (as their own edition), an owner-of-record seat or a team lead (as the brokerage edition, to their own offices / teams), or a
+ * campaign delegate for the brokerage (a compliance officer only this way). The tenant is the SESSION's; the authority is the
+ * one marketing authority (lib/kernel/approval-authority.ts resolveActingSender) and the pure rule decideEditionTakeover. The
+ * creator stays `created_by`; the taker becomes the edition's owner and editor (packet m1535 columns); the record and the
+ * action-ledger receipt name the audience and brand before → after (never a silent rebrand or re-target); approval goes back
+ * to review and binds the exact revision taken over. Until m1535 is applied the takeover is refused in words (fail closed).
+ */
+export async function takeOverNewsletterEdition(params: { newsletterId: string; as: "brokerage" | "agent" }) {
+  try {
+    const ctx = await getStaffAgentContext()
+    if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { success: false, error: "Unauthorized" }
+    const brokerageId = ctx.brokerageId, userId = ctx.userId
+    if (!isValidUUID(params?.newsletterId)) return { success: false, error: "Invalid IDs" }
+    const as = params.as === "agent" ? "agent" : params.as === "brokerage" ? "brokerage" : null
+    if (!as) return { success: false, error: "Say whether you are taking it over as your own agent edition or as the brokerage edition." }
+
+    // Gate first: every read below is pinned to the SESSION's tenant before the service client acts (CLAUDE.md §4).
+    const svc = (await import("@/lib/supabase/service")).createServiceClient()
+    const { data: rows, error: readErr } = await svc.from("newsletter_campaigns").select("id, brokerage_id, agent_id, created_by, content, subject_line, status, approval_status").eq("id", params.newsletterId).eq("brokerage_id", brokerageId).limit(1)
+    if (readErr) return { success: false, error: "The newsletter could not be read, so nothing was changed. Try again shortly." }
+    const nl = ((rows ?? []) as Array<{ id: string; agent_id: string | null; created_by: string | null; content: unknown; subject_line: string | null; status: string | null; approval_status: string | null }>)[0]
+    if (!nl) return { success: false, error: "Newsletter not found" }
+    // The takeover columns (packet m1535). Absent (42703): refused in words, nothing changed — the edition stays held.
+    const { data: tk, error: tkErr } = await svc.from("newsletter_campaigns").select("edition_owner_user_id").eq("id", nl.id).eq("brokerage_id", brokerageId).limit(1)
+    if (tkErr) return { success: false, error: /42703|does not exist|schema cache|column/i.test(`${tkErr.code ?? ""} ${tkErr.message ?? ""}`) ? "Taking over an edition is not recorded in this workspace yet (owner action pending: packet m1535). Nothing was changed; the edition stays held." : "The edition's owner could not be read, so nothing was changed. Try again shortly.", reason: "takeover:not_recordable" }
+    const ownerUserId = ((tk ?? []) as Array<{ edition_owner_user_id: string | null }>)[0]?.edition_owner_user_id ?? null
+
+    const [creatorRead, seatRead, agentRead] = await Promise.all([
+      nl.created_by ? svc.from("users").select("user_type").eq("id", nl.created_by).eq("brokerage_id", brokerageId).limit(1) : Promise.resolve({ data: [], error: null }),
+      svc.from("users").select("user_type").eq("id", userId).eq("brokerage_id", brokerageId).limit(1),
+      svc.from("agents").select("id, is_active").eq("user_id", userId).eq("brokerage_id", brokerageId).limit(1),
+    ])
+    for (const r of [creatorRead, seatRead, agentRead]) if ((r as { error: unknown }).error) return { success: false, error: "Your seat or the edition's creator could not be read, so nothing was changed. Try again shortly." }
+    const creatorType = String(((creatorRead.data ?? []) as Array<{ user_type: string | null }>)[0]?.user_type ?? "") || null
+    const takerType = String(((seatRead.data ?? []) as Array<{ user_type: string | null }>)[0]?.user_type ?? "")
+    if (!takerType) return { success: false, error: "Your seat in this workspace could not be found." }
+    const agentRow = ((agentRead.data ?? []) as Array<{ id: string; is_active: boolean | null }>)[0] ?? null
+
+    const assembly = await import("@/lib/kernel/newsletter/assemble")
+    let actingSender: { ok: true; basis: string } | { ok: false; reason: string } | null = null
+    let audience: Awaited<ReturnType<typeof assembly.resolveEditionAudience>> | null = null
+    if (as === "brokerage") {
+      const { resolveActingSender } = await import("@/lib/kernel/approval-authority")
+      const r = await resolveActingSender(svc as never, { brokerageId, actorUserId: userId, actorUserType: takerType, actsFor: "brokerage" })
+      actingSender = r.ok ? { ok: true, basis: r.basis } : { ok: false, reason: r.reason }
+      if (r.ok && !/^delegated marketing grant/.test(r.basis)) audience = await assembly.resolveEditionAudience(svc, { brokerage_id: brokerageId, agent_id: null, created_by: userId })
+    }
+    const decision = assembly.decideEditionTakeover({
+      taker: { userId, userType: takerType, agentId: agentRow?.id ?? null, agentActive: agentRow?.is_active !== false && !!agentRow },
+      edition: { agentId: nl.agent_id, creatorType, ownerUserId, status: nl.status },
+      as, actingSender, audience,
+    })
+    if (!decision.ok) return { success: false, error: decision.words, reason: decision.reason }
+
+    const revision = await assembly.editionRevision(nl)
+    const record: import("@/lib/kernel/newsletter/assemble").EditionTakeoverRecord = {
+      format: assembly.EDITION_TAKEOVER_FORMAT, by: userId, byType: takerType, creator: nl.created_by ?? "", at: new Date().toISOString(),
+      as: decision.as, basis: decision.basis, authority: decision.authority, agentId: decision.as === "agent" ? agentRow!.id : null,
+      from: decision.from, to: decision.to, revision,
+    }
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    type TakeoverResult = { success: true; as: "brokerage" | "agent"; from: string; to: string; revision: string; approvalStatus: "pending_review" } | { success: false; error: string; reason?: string }
+    const result = await withActionLedger<TakeoverResult>({
+      brokerageId, action: "marketing.newsletter.edition_takeover",
+      actor: { type: "user", userId, agentId: agentRow?.id ?? null }, subject: { type: "newsletter_campaign", id: nl.id },
+      reasonCode: "HUMAN_REQUESTED", riskClass: "LOW_RISK_WRITE", idempotencyKey: `newsletter_edition_takeover:${nl.id}:${revision}:${userId}`,
+      approvalBasis: decision.authority,
+      dependencies: [{ type: "newsletter_campaign", id: nl.id, version: revision }],
+      detail: { creator: nl.created_by, creator_type: creatorType, taker: userId, taker_type: takerType, as: decision.as, basis: decision.basis, from: decision.from, to: decision.to, revision, approval_before: nl.approval_status },
+    }, async () => {
+      // One row, tenant-pinned, COUNTED (CLAUDE.md §3: an update that matches nothing also resolves). Back to review: the
+      // approval that follows binds THIS revision (resolveEditionAudience refuses a different one at send).
+      // status → draft: the approval door (lib/kernel/approval-queue-aggregator.ts applyMarketingAssetApproval) schedules a
+      // draft it approves; a held (deferred) edition would otherwise stay deferred after approval.
+      const { data: upd, error: updErr } = await svc.from("newsletter_campaigns")
+        .update({ edition_owner_user_id: userId, edition_takeover: record, approval_status: "pending_review", status: "draft", defer_reason: null, ...(decision.as === "agent" ? { agent_id: agentRow!.id } : {}) })
+        .eq("id", nl.id).eq("brokerage_id", brokerageId).select("id")
+      if (updErr) return { success: false, error: /42703|PGRST204|does not exist|schema cache|column/i.test(`${updErr.code ?? ""} ${updErr.message ?? ""}`) ? "Taking over an edition is not recorded in this workspace yet (owner action pending: packet m1535). Nothing was changed; the edition stays held." : "The takeover could not be recorded, so nothing was changed. Try again shortly.", reason: "takeover:not_recorded" }
+      if ((upd ?? []).length !== 1) return { success: false, error: "The takeover matched no newsletter in your workspace, so nothing was changed.", reason: "takeover:no_row" }
+      return { success: true, as: decision.as, from: decision.from, to: decision.to, revision, approvalStatus: "pending_review" }
+    }, {
+      settle: (r) => r.success ? { status: "executed", outcome: "edition_taken_over" } : { status: "failed", outcome: r.reason ?? "refused", error: r.error },
+      replay: (claim) => claim.kind === "replay" && claim.entry.status === "executed"
+        ? { success: true, as: decision.as, from: decision.from, to: decision.to, revision, approvalStatus: "pending_review" }
+        : { success: false, error: claim.kind === "refused" ? claim.error : "This takeover is already being recorded. Refresh in a moment.", reason: `takeover:${claim.kind}` },
+    })
+    if (result.success) {
+      revalidatePath("/newsletters")
+      revalidatePath("/dashboard/marketing/studio")
+    }
+    return result
+  } catch (error) {
+    console.error("[AI Newsletter] Takeover error:", error)
+    return handleError(error, "takeOverNewsletterEdition")
   }
 }
 

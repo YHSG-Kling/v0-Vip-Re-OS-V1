@@ -49,7 +49,6 @@
     "lib/agents/agent-deactivation.ts": 1,
     "lib/agents/buyer-match-reel-producer.ts": 1,
     "lib/agents/buyer-reel-delivery.ts": 2,
-    "lib/agents/coverage-mode.ts": 1,
     "lib/agents/education-delivery-producer.ts": 6,
     "lib/agents/recruit-outreach-producer.ts": 1,
     "lib/agents/referral-closer.ts": 1,
@@ -145,7 +144,7 @@
     "lib/data-guard/index.ts": 1,
     "lib/design-studio/design-store.ts": 2,
     "lib/did/avatar-completion.ts": 2,
-    "lib/did/speech-route.ts": 4,
+    "lib/did/speech-route.ts": 3,
     "lib/did/voice-consent.ts": 3,
     "lib/direct-mail/address-suppression.ts": 2,
     "lib/direct-mail/orchestrate-bundle-send.ts": 1,
@@ -249,7 +248,7 @@
     "lib/intelligence/roi-ledger.ts": 6,
     "lib/intelligence/skill-freshness-board.ts": 2,
     "lib/intelligence/steer-my-day.ts": 1,
-    "lib/intelligence/strategy-learning.ts": 2,
+    "lib/intelligence/strategy-learning.ts": 4,
     "lib/intelligence/time-to-value-radar.ts": 1,
     "lib/intent/external-activity.ts": 2,
     "lib/intent/movement-signals.ts": 2,
@@ -262,7 +261,7 @@
     "lib/kernel/anniversary-equity.ts": 5,
     "lib/kernel/appointment-noshow-autopilot.ts": 3,
     "lib/kernel/appraiser-packet.ts": 1,
-    "lib/kernel/approval-authority.ts": 2,
+    "lib/kernel/approval-authority.ts": 3,
     "lib/kernel/area-query.ts": 2,
     "lib/kernel/autonomy-budgets.ts": 2,
     "lib/kernel/bidding-war-concierge.ts": 4,
@@ -659,7 +658,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14476,
+  "census": 14598,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -708,7 +707,7 @@
     "app/actions/admin/team-members.ts": 3,
     "app/actions/admin/tenant-policy.ts": 3,
     "app/actions/admin/tenant-readiness.ts": 2,
-    "app/actions/admin/update-user.ts": 1,
+    "app/actions/admin/update-user.ts": 2,
     "app/actions/agent-action-queue.ts": 1,
     "app/actions/agent-deactivation.ts": 5,
     "app/actions/agent-insights.ts": 1,
@@ -757,7 +756,7 @@
     "app/actions/ai-listing-presentation.ts": 2,
     "app/actions/ai-market-intelligence.ts": 3,
     "app/actions/ai-marketing-automation.ts": 3,
-    "app/actions/ai-newsletter.ts": 12,
+    "app/actions/ai-newsletter.ts": 13,
     "app/actions/ai-offer-creation.ts": 9,
     "app/actions/ai-predictions.ts": 23,
     "app/actions/ai-property-matching.ts": 4,
@@ -784,7 +783,7 @@
     "app/actions/autonomy-halt.ts": 1,
     "app/actions/avatar-video.ts": 2,
     "app/actions/avatar-voice-catalog.ts": 3,
-    "app/actions/billing.ts": 14,
+    "app/actions/billing.ts": 18,
     "app/actions/blog-cadence-policy.ts": 2,
     "app/actions/blog.ts": 13,
     "app/actions/brand-template-registry.ts": 12,
@@ -852,7 +851,7 @@
     "app/actions/coaching.ts": 1,
     "app/actions/collaborative-search.ts": 20,
     "app/actions/coming-soon-content.ts": 1,
-    "app/actions/command-center.ts": 8,
+    "app/actions/command-center.ts": 11,
     "app/actions/commission-agreement-history.ts": 1,
     "app/actions/commission-policy/agreements.ts": 9,
     "app/actions/commission-policy/client-agreement-fees.ts": 4,
@@ -908,7 +907,7 @@
     "app/actions/crm.ts": 4,
     "app/actions/cron-kernel.ts": 5,
     "app/actions/ctv-ads.ts": 5,
-    "app/actions/custom-domains.ts": 10,
+    "app/actions/custom-domains.ts": 12,
     "app/actions/custom-video.ts": 5,
     "app/actions/data-health.ts": 4,
     "app/actions/deal-autopsies.ts": 1,
@@ -1075,7 +1074,7 @@
     "app/actions/pattern-actions.ts": 7,
     "app/actions/phone-connect.ts": 3,
     "app/actions/phone-port-in.ts": 3,
-    "app/actions/phone-provisioning.ts": 10,
+    "app/actions/phone-provisioning.ts": 11,
     "app/actions/phone-test-call.ts": 2,
     "app/actions/photo-management.ts": 14,
     "app/actions/pl-truth-engine.ts": 3,
@@ -1153,7 +1152,7 @@
     "app/actions/settings/listing-task-templates.ts": 4,
     "app/actions/settings/manage-notification-rules.ts": 4,
     "app/actions/settings/provider-settings-actions.ts": 3,
-    "app/actions/settings/public-site-links.ts": 1,
+    "app/actions/settings/public-site-links.ts": 4,
     "app/actions/settings/recruiting-pitch.ts": 2,
     "app/actions/settings/reputation-preferences.ts": 2,
     "app/actions/settings/revenue-share-setting.ts": 5,
@@ -1173,7 +1172,7 @@
     "app/actions/social-publishing.ts": 5,
     "app/actions/social-share.ts": 3,
     "app/actions/source-analytics.ts": 6,
-    "app/actions/sponsor-conversion.ts": 8,
+    "app/actions/sponsor-conversion.ts": 11,
     "app/actions/standup-audio.ts": 1,
     "app/actions/steer-my-day.ts": 1,
     "app/actions/stock-library.ts": 3,
@@ -1182,7 +1181,7 @@
     "app/actions/superadmin/a2p-verify.ts": 1,
     "app/actions/superadmin/active-listing-sources.ts": 2,
     "app/actions/superadmin/ai-ops.ts": 7,
-    "app/actions/superadmin/brokerage-management.ts": 10,
+    "app/actions/superadmin/brokerage-management.ts": 13,
     "app/actions/superadmin/config-snapshots.ts": 4,
     "app/actions/superadmin/connector-healing.ts": 7,
     "app/actions/superadmin/connector-health.ts": 3,
@@ -1243,7 +1242,7 @@
     "app/actions/title/closing-appointment.ts": 3,
     "app/actions/title-portal.ts": 9,
     "app/actions/tour-planner.ts": 13,
-    "app/actions/transaction-compliance.ts": 6,
+    "app/actions/transaction-compliance.ts": 7,
     "app/actions/transaction-document-signatures.ts": 4,
     "app/actions/transaction-hazard-insurance.ts": 7,
     "app/actions/transaction-inspections.ts": 9,
@@ -1901,7 +1900,7 @@
     "app/components/layout/header.tsx": 1,
     "app/components/layout/impersonation-banner.tsx": 1,
     "app/components/layout/mobile-bottom-nav.tsx": 1,
-    "app/components/layout/plain-label.ts": 1,
+    "app/components/layout/plain-label.ts": 2,
     "app/components/layout/shell-context.tsx": 2,
     "app/components/layout/sidebar.tsx": 1,
     "app/components/layout/tos-reacceptance-banner.tsx": 1,
@@ -2000,7 +1999,7 @@
     "app/components/settings/SettingsCard.tsx": 1,
     "app/components/settings/SettingsSidebar.tsx": 1,
     "app/components/settings/VoiceAccessSettings.tsx": 1,
-    "app/components/settings/YourWebsiteCard.tsx": 1,
+    "app/components/settings/YourWebsiteCard.tsx": 2,
     "app/components/shared/ActionPlanCard.tsx": 1,
     "app/components/shared/DocumentSignaturePanel.tsx": 1,
     "app/components/shared/FinancialMeaningCard.tsx": 1,
@@ -2113,7 +2112,7 @@
     "app/dashboard/admin/billing/manage-billing-button.tsx": 1,
     "app/dashboard/admin/billing/referral-earnings-card.tsx": 1,
     "app/dashboard/admin/billing/revenue-summary-card.tsx": 1,
-    "app/dashboard/admin/billing/seat-door-card.tsx": 1,
+    "app/dashboard/admin/billing/seat-door-card.tsx": 2,
     "app/dashboard/admin/billing/sponsor-conversion-card.tsx": 2,
     "app/dashboard/admin/billing/subscription-agreement-card.tsx": 1,
     "app/dashboard/admin/brand/brand-client.tsx": 1,
@@ -2125,10 +2124,10 @@
     "app/dashboard/admin/command-center/autonomy-accuracy-card.tsx": 1,
     "app/dashboard/admin/command-center/autonomy-halt-banner.tsx": 1,
     "app/dashboard/admin/command-center/command-bar.tsx": 1,
-    "app/dashboard/admin/command-center/command-center-client.tsx": 4,
+    "app/dashboard/admin/command-center/command-center-client.tsx": 5,
     "app/dashboard/admin/command-center/coverage-card.tsx": 1,
     "app/dashboard/admin/command-center/earned-autonomy-panel.tsx": 1,
-    "app/dashboard/admin/command-center/exceptions-first-panel.tsx": 6,
+    "app/dashboard/admin/command-center/exceptions-first-panel.tsx": 8,
     "app/dashboard/admin/command-center/manager-activity-feed.tsx": 1,
     "app/dashboard/admin/command-center/manager-talk-feed.tsx": 1,
     "app/dashboard/admin/command-center/missions-card.tsx": 1,
@@ -2633,7 +2632,7 @@
     "app/dashboard/settings/license-ce/ce-center-panel.tsx": 1,
     "app/dashboard/settings/license-ce/license-ce-client.tsx": 1,
     "app/dashboard/settings/listing-task-templates/listing-task-templates-client.tsx": 1,
-    "app/dashboard/settings/offices/actions.ts": 2,
+    "app/dashboard/settings/offices/actions.ts": 5,
     "app/dashboard/settings/podcast-channels/podcast-channels-client.tsx": 1,
     "app/dashboard/settings/required-documents/required-doc-row-actions.tsx": 1,
     "app/dashboard/settings/required-documents/required-docs-settings-client.tsx": 1,
@@ -2987,7 +2986,7 @@
     "app/settings/phone/phone-connect-form.tsx": 1,
     "app/settings/users/brokerage-adoption-card.tsx": 2,
     "app/settings/users/sso-connection-card.tsx": 1,
-    "app/settings/users/users-management-client.tsx": 1,
+    "app/settings/users/users-management-client.tsx": 2,
     "app/site/[slug]/events/[eventId]/page.tsx": 1,
     "app/site/[slug]/lm/[formSlug]/page.tsx": 1,
     "app/site/[slug]/page.tsx": 1,
@@ -3108,7 +3107,7 @@
     "lib/agentic-os/vendor-capability-registry.ts": 4,
     "lib/agentic-os/vendor-ownership.ts": 3,
     "lib/agents/agent-books.ts": 5,
-    "lib/agents/agent-client-messages.ts": 3,
+    "lib/agents/agent-client-messages.ts": 5,
     "lib/agents/agent-deactivation.ts": 8,
     "lib/agents/agent-for-user.ts": 1,
     "lib/agents/asset-manager-actions.ts": 3,
@@ -3259,7 +3258,7 @@
     "lib/assets/screenshot-uses.ts": 9,
     "lib/assistant/smart-suggestion.ts": 1,
     "lib/audiences/audience-sync.ts": 3,
-    "lib/auth/agent-work-oversight.ts": 21,
+    "lib/auth/agent-work-oversight.ts": 25,
     "lib/auth/authorize-for-user.ts": 1,
     "lib/auth/contact-access.ts": 2,
     "lib/auth/crm-contact-staff.ts": 1,
@@ -3267,7 +3266,7 @@
     "lib/auth/isa-actor.ts": 2,
     "lib/auth/lead-visibility.ts": 11,
     "lib/auth/permissions-client.ts": 3,
-    "lib/auth/platform-guard.ts": 5,
+    "lib/auth/platform-guard.ts": 9,
     "lib/auth/provision-isa-actor.ts": 1,
     "lib/auth/require-admin-maintenance-access.ts": 1,
     "lib/auth/require-brokerage-admin.ts": 1,
@@ -3285,7 +3284,7 @@
     "lib/billing/discount-codes.ts": 5,
     "lib/billing/dunning.ts": 3,
     "lib/billing/past-due-clock.ts": 2,
-    "lib/billing/phone-plan-resolve.ts": 3,
+    "lib/billing/phone-plan-resolve.ts": 6,
     "lib/billing/phone-plan.ts": 3,
     "lib/billing/plan-catalog.ts": 13,
     "lib/billing/plan-tier.ts": 3,
@@ -3297,7 +3296,7 @@
     "lib/billing/stripe-overage-meter.ts": 13,
     "lib/billing/stripe-portal.ts": 1,
     "lib/billing/stripe-status.ts": 4,
-    "lib/billing/stripe-subscription-ops.ts": 22,
+    "lib/billing/stripe-subscription-ops.ts": 23,
     "lib/billing/stripe-webhook-registration.ts": 3,
     "lib/billing/stripe-webhook-secrets.ts": 2,
     "lib/billing/subscriber-billing-handoff.ts": 1,
@@ -3591,10 +3590,10 @@
     "lib/db/best-effort.ts": 1,
     "lib/deal-health/category-weights.ts": 2,
     "lib/deal-health/health-scorer.ts": 1,
-    "lib/design-studio/design-document.ts": 67,
+    "lib/design-studio/design-document.ts": 68,
     "lib/design-studio/design-store.ts": 14,
     "lib/design-studio/template-copy.ts": 2,
-    "lib/did/agent-presenter.ts": 4,
+    "lib/did/agent-presenter.ts": 6,
     "lib/did/agents.ts": 3,
     "lib/did/avatar-completion.ts": 4,
     "lib/did/avatar-consent-gate.ts": 1,
@@ -3606,7 +3605,7 @@
     "lib/did/live-session-metering.ts": 12,
     "lib/did/platform-live-agent.ts": 5,
     "lib/did/result-url-rehost-sweep.ts": 1,
-    "lib/did/speech-route.ts": 15,
+    "lib/did/speech-route.ts": 18,
     "lib/did/voice-consent.ts": 12,
     "lib/did/webhook.ts": 3,
     "lib/direct-mail/address-suppression.ts": 4,
@@ -3959,7 +3958,7 @@
     "lib/intelligence/standup-narrative.ts": 1,
     "lib/intelligence/steer-my-day-runner.ts": 1,
     "lib/intelligence/steer-my-day.ts": 2,
-    "lib/intelligence/strategy-learning.ts": 8,
+    "lib/intelligence/strategy-learning.ts": 10,
     "lib/intelligence/stuck-stage-detector-runner.ts": 1,
     "lib/intelligence/stuck-stage-detector.ts": 3,
     "lib/intelligence/time-to-value-radar.ts": 3,
@@ -4006,7 +4005,7 @@
     "lib/kernel/appointment-noshow-autopilot.ts": 4,
     "lib/kernel/appraisal-negotiation.ts": 1,
     "lib/kernel/appraiser-packet.ts": 2,
-    "lib/kernel/approval-authority.ts": 23,
+    "lib/kernel/approval-authority.ts": 38,
     "lib/kernel/approval-queue-aggregator.ts": 6,
     "lib/kernel/approval-sla.ts": 3,
     "lib/kernel/approval-sources.ts": 4,
@@ -4052,7 +4051,7 @@
     "lib/kernel/compliance/check-suppression.ts": 3,
     "lib/kernel/compliance/consent-component.ts": 21,
     "lib/kernel/compliance/outbound-predicates.ts": 4,
-    "lib/kernel/compliance/representation-gate.ts": 19,
+    "lib/kernel/compliance/representation-gate.ts": 20,
     "lib/kernel/compliance/require-contact-consent.ts": 14,
     "lib/kernel/compliance/unsubscribe-link.ts": 2,
     "lib/kernel/compliance-ledger.ts": 5,
@@ -4102,7 +4101,7 @@
     "lib/kernel/exception-center.ts": 2,
     "lib/kernel/exceptions-first.ts": 9,
     "lib/kernel/experiment-pipeline.ts": 10,
-    "lib/kernel/experiments.ts": 3,
+    "lib/kernel/experiments.ts": 8,
     "lib/kernel/farm-play.ts": 3,
     "lib/kernel/financial.ts": 32,
     "lib/kernel/financing-pit-stop.ts": 8,
@@ -4159,8 +4158,8 @@
     "lib/kernel/missions.ts": 31,
     "lib/kernel/morning-standup.ts": 3,
     "lib/kernel/neighbor-farm.ts": 3,
-    "lib/kernel/newsletter/assemble.ts": 7,
-    "lib/kernel/newsletter/section-planner.ts": 18,
+    "lib/kernel/newsletter/assemble.ts": 9,
+    "lib/kernel/newsletter/section-planner.ts": 20,
     "lib/kernel/newsletter/section-types.ts": 6,
     "lib/kernel/newsletter/template-blueprint.ts": 1,
     "lib/kernel/nothing-dropped-runner.ts": 1,
@@ -4209,7 +4208,7 @@
     "lib/kernel/reporting.ts": 11,
     "lib/kernel/reputation.ts": 5,
     "lib/kernel/resolve-event-contacts.ts": 1,
-    "lib/kernel/resolve-user-office.ts": 12,
+    "lib/kernel/resolve-user-office.ts": 15,
     "lib/kernel/resolve-user-team.ts": 6,
     "lib/kernel/resource-allocation.ts": 16,
     "lib/kernel/returning-customer.ts": 8,
@@ -4219,7 +4218,7 @@
     "lib/kernel/schema-adaptation.ts": 4,
     "lib/kernel/schema-memory.ts": 4,
     "lib/kernel/scraping.ts": 8,
-    "lib/kernel/seat-usage.ts": 6,
+    "lib/kernel/seat-usage.ts": 10,
     "lib/kernel/second-opinion-runner.ts": 1,
     "lib/kernel/second-opinion.ts": 1,
     "lib/kernel/self-book.ts": 7,
@@ -4239,7 +4238,7 @@
     "lib/kernel/skill-marketplace.ts": 12,
     "lib/kernel/skill-registry.ts": 22,
     "lib/kernel/social-proof.ts": 2,
-    "lib/kernel/sponsor-conversion.ts": 20,
+    "lib/kernel/sponsor-conversion.ts": 25,
     "lib/kernel/stalled-deferrals-runner.ts": 1,
     "lib/kernel/stalled-deferrals.ts": 1,
     "lib/kernel/standup-action.ts": 4,
@@ -4253,14 +4252,14 @@
     "lib/kernel/tenancy-principal.ts": 1,
     "lib/kernel/tenant-config-reads.ts": 3,
     "lib/kernel/tenant-creation-rollback.ts": 1,
-    "lib/kernel/tenant-creation.ts": 15,
+    "lib/kernel/tenant-creation.ts": 26,
     "lib/kernel/tenant-guard.ts": 1,
     "lib/kernel/tenant-operating-baseline.ts": 3,
     "lib/kernel/tenant-policy.ts": 19,
     "lib/kernel/tenant-provisioning-spec.ts": 3,
     "lib/kernel/tenant-readiness.ts": 4,
     "lib/kernel/tenant-scope.ts": 10,
-    "lib/kernel/tier-role-matrix.ts": 22,
+    "lib/kernel/tier-role-matrix.ts": 23,
     "lib/kernel/title-closing-watchtower.ts": 8,
     "lib/kernel/tour-optimizer.ts": 14,
     "lib/kernel/transactions.ts": 20,
@@ -4268,7 +4267,7 @@
     "lib/kernel/types.ts": 1,
     "lib/kernel/unambiguous-tenant.ts": 3,
     "lib/kernel/urgent-sla.ts": 2,
-    "lib/kernel/users.ts": 11,
+    "lib/kernel/users.ts": 13,
     "lib/kernel/vendor-categories.ts": 3,
     "lib/kernel/vendor-coverage-forecast.ts": 4,
     "lib/kernel/vendor-doc-compliance.ts": 4,
@@ -4581,7 +4580,7 @@
     "lib/net/public-address.ts": 3,
     "lib/net-sheet/net-sheet-guard-runner.ts": 1,
     "lib/net-sheet/net-sheet-reconciler.ts": 4,
-    "lib/newsletter/insider-edit.ts": 1,
+    "lib/newsletter/insider-edit.ts": 2,
     "lib/newsletter/local-events.ts": 5,
     "lib/newsletter/schedule-time.ts": 1,
     "lib/newsletter/seo-score.ts": 2,
@@ -4618,7 +4617,7 @@
     "lib/onboarding/certificate-pdf.ts": 1,
     "lib/onboarding/certification-engine.ts": 6,
     "lib/onboarding/checkin-cadence.ts": 3,
-    "lib/onboarding/critical-setup.ts": 4,
+    "lib/onboarding/critical-setup.ts": 5,
     "lib/onboarding/integration-tester.ts": 1,
     "lib/onboarding/license-lookup.ts": 3,
     "lib/onboarding/license-review.ts": 2,
@@ -4662,8 +4661,8 @@
     "lib/platform/engagement-risk.ts": 2,
     "lib/platform/expansion-advisor.ts": 1,
     "lib/platform/go-live-readiness.ts": 8,
-    "lib/platform/growth-funnel.ts": 7,
-    "lib/platform/impersonation.ts": 11,
+    "lib/platform/growth-funnel.ts": 9,
+    "lib/platform/impersonation.ts": 20,
     "lib/platform/launch-checklist.ts": 1,
     "lib/platform/manager-ops.ts": 7,
     "lib/platform/nps.ts": 5,
@@ -4674,7 +4673,7 @@
     "lib/platform/platform-providers.ts": 3,
     "lib/platform/platform-sentinel.ts": 6,
     "lib/platform/platform-social.ts": 14,
-    "lib/platform/platform-staff-roster.ts": 11,
+    "lib/platform/platform-staff-roster.ts": 14,
     "lib/platform/product-brand.ts": 6,
     "lib/platform/product-content-autopilot.ts": 3,
     "lib/platform/product-content.ts": 6,
@@ -4687,7 +4686,6 @@
     "lib/platform/provider-posture.ts": 7,
     "lib/platform/public-tiers.ts": 6,
     "lib/platform/referral-payouts.ts": 7,
-    "lib/platform/require-capability.ts": 2,
     "lib/platform/revenue-analytics.ts": 2,
     "lib/platform/saas-operations.ts": 6,
     "lib/platform/sales-rep.ts": 3,
@@ -4786,7 +4784,7 @@
     "lib/providers/calendar/personal-calendar.ts": 7,
     "lib/providers/campaign-purpose.ts": 5,
     "lib/providers/content-safety.ts": 1,
-    "lib/providers/dispatch.ts": 22,
+    "lib/providers/dispatch.ts": 23,
     "lib/providers/dormant-adapters.ts": 1,
     "lib/providers/elevenlabs/client.ts": 4,
     "lib/providers/email/personal-email-adapter.ts": 3,
@@ -4994,7 +4992,7 @@
     "lib/transactions/cda-pdf-fill.ts": 1,
     "lib/transactions/cda-signing-policy.ts": 13,
     "lib/transactions/cda-template-fields.ts": 2,
-    "lib/transactions/closing-compliance-core.ts": 13,
+    "lib/transactions/closing-compliance-core.ts": 15,
     "lib/transactions/closing-compliance.ts": 8,
     "lib/transactions/closing-dates.ts": 7,
     "lib/transactions/closing-orchestration.ts": 3,
@@ -5545,7 +5543,8 @@
       "repairMyTenantReadiness"
     ],
     "app/actions/admin/update-user.ts": [
-      "updateUser"
+      "updateUser",
+      "revokeMemberAccess"
     ],
     "app/actions/agent-action-queue.ts": [
       "getAgentActionQueue"
@@ -5888,6 +5887,7 @@
       "aiPersonalizeNewsletter",
       "createNewsletterCampaign",
       "sendNewsletter",
+      "takeOverNewsletterEdition",
       "getNewsletterAnalytics",
       "aiAnalyzeNewsletterPerformance",
       "manageSubscribers",
@@ -6094,7 +6094,11 @@
       "cancelSubscription",
       "getSeatDoorAction",
       "setLicensedProducerAction",
+      "previewSeatPurchaseAction",
       "buySeatPackagesAction",
+      "setSeatSpendCapAction",
+      "getSeatLedgerAction",
+      "getBillingAdminAction",
       "changePlanTierAction",
       "applyDiscountCodeAction",
       "getOfficeBillingViewAction"
@@ -6572,7 +6576,10 @@
       "listHeldSendPageAction",
       "approveAgentAction",
       "rejectAgentAction",
-      "runTeamCommand"
+      "runTeamCommand",
+      "recordMachineGrantAction",
+      "revokeMachineGrantAction",
+      "setDecisionCoverageAction"
     ],
     "app/actions/commission-agreement-history.ts": [
       "listCommissionAgreementHistoryAction"
@@ -6935,7 +6942,9 @@
       "checkEmbedDomainOwnershipAction",
       "grantEmbedDomainAction",
       "revokeEmbedDomainGrantAction",
-      "removeEmbedDomainAction"
+      "removeEmbedDomainAction",
+      "requestPresenceDomainAction",
+      "checkPresenceDomainProofAction"
     ],
     "app/actions/custom-video.ts": [
       "previewDescribedVideoAction",
@@ -8121,6 +8130,7 @@
       "autoProvisionAgentPhone",
       "manuallyAddAgentPhone",
       "getPhoneAllowanceStatusAction",
+      "setTelephoneSpendCapAction",
       "getTenantPhoneMeterAction",
       "searchBrokerageNumbersAction",
       "suggestLocalNumbersAction",
@@ -8662,7 +8672,10 @@
       "saveProviderOverride"
     ],
     "app/actions/settings/public-site-links.ts": [
-      "getMyPublicSiteLinks"
+      "getMyPublicSiteLinks",
+      "getWebsiteTelephoneBoardAction",
+      "createPresenceWebsiteAction",
+      "requestPresenceNumberAction"
     ],
     "app/actions/settings/recruiting-pitch.ts": [
       "getRecruitingPitch",
@@ -8792,7 +8805,10 @@
       "requestSponsorItemsReleaseAction",
       "getPayerSponsorConversionViewAction",
       "decideDepartedDealCustodyAction",
-      "offerSponsorConversionForSeatAction"
+      "offerSponsorConversionForSeatAction",
+      "getSponsorOfferByLinkAction",
+      "respondToSponsorOfferByLinkAction",
+      "startSponsorOwnPlanByLinkAction"
     ],
     "app/actions/standup-audio.ts": [
       "generateStandupAudio"
@@ -8833,6 +8849,9 @@
     "app/actions/superadmin/brokerage-management.ts": [
       "listBrokeragesAction",
       "getBrokerageDetailAction",
+      "openTenantSupportGrantFormAction",
+      "endTenantSupportGrantFormAction",
+      "compareTenantUserViewAction",
       "changeBrokerageTierAction",
       "suspendBrokerageAction",
       "reactivateBrokerageAction",
@@ -9244,7 +9263,8 @@
       "canProceedToClosingPrep",
       "getTransactionComplianceChecks",
       "getAllTransactionComplianceLogs",
-      "batchPassComplianceChecks"
+      "batchPassComplianceChecks",
+      "submitComplianceEvidence"
     ],
     "app/actions/transaction-document-signatures.ts": [
       "sendDocumentForSignature",
@@ -11527,7 +11547,8 @@
       "MobileBottomNav"
     ],
     "app/components/layout/plain-label.ts": [
-      "plainLabel"
+      "plainLabel",
+      "plainScopeBasis"
     ],
     "app/components/layout/shell-context.tsx": [
       "ShellProvider",
@@ -11832,7 +11853,8 @@
       "VoiceAccessSettings"
     ],
     "app/components/settings/YourWebsiteCard.tsx": [
-      "YourWebsiteCard"
+      "YourWebsiteCard",
+      "WebsiteTelephoneBoard"
     ],
     "app/components/shared/ActionPlanCard.tsx": [
       "ActionPlanCard"
@@ -12189,7 +12211,8 @@
       "RevenueSummaryCard"
     ],
     "app/dashboard/admin/billing/seat-door-card.tsx": [
-      "SeatDoorCard"
+      "SeatDoorCard",
+      "SeatPurchasePanel"
     ],
     "app/dashboard/admin/billing/sponsor-conversion-card.tsx": [
       "SponsorConversionOfferCard",
@@ -12231,7 +12254,8 @@
       "CommandCenterClient",
       "DecisionQueueProvider",
       "decisionOutcomeOf",
-      "DecisionRail"
+      "DecisionRail",
+      "AuthorityControls"
     ],
     "app/dashboard/admin/command-center/coverage-card.tsx": [
       "CoverageCard"
@@ -12243,9 +12267,11 @@
       "commandCenterRoleShape",
       "commandCenterScopeOptions",
       "decisionRailFor",
+      "nextActionVerdictFor",
       "handledAutomaticallyFor",
       "workspaceSignals",
-      "ExceptionsFirstPanel"
+      "ExceptionsFirstPanel",
+      "AuthorityInspectorPanel"
     ],
     "app/dashboard/admin/command-center/manager-activity-feed.tsx": [
       "ManagerActivityFeed"
@@ -13799,7 +13825,10 @@
     ],
     "app/dashboard/settings/offices/actions.ts": [
       "grantOfficeMembershipAction",
-      "revokeOfficeMembershipAction"
+      "revokeOfficeMembershipAction",
+      "assignResponsibilityAction",
+      "endResponsibilityAction",
+      "getResponsibilityBoardAction"
     ],
     "app/dashboard/settings/podcast-channels/podcast-channels-client.tsx": [
       "PodcastChannelsClient"
@@ -14913,7 +14942,8 @@
       "SsoConnectionCard"
     ],
     "app/settings/users/users-management-client.tsx": [
-      "UsersManagementClient"
+      "UsersManagementClient",
+      "BusinessAdminHub"
     ],
     "app/site/[slug]/events/[eventId]/page.tsx": [
       "generateMetadata"
@@ -15448,8 +15478,10 @@
     ],
     "lib/agents/agent-client-messages.ts": [
       "proposeClientMessage",
+      "sendOrHoldMachineMessage",
       "approveClientMessage",
-      "rejectClientMessage"
+      "rejectClientMessage",
+      "releaseClientMessageAsMachine"
     ],
     "lib/agents/agent-deactivation.ts": [
       "emptyMovedWork",
@@ -16446,13 +16478,17 @@
       "resolveAgentWorkListScope",
       "agentWorkInListScope",
       "applyAgentWorkListScope",
+      "commissionBoardReach",
+      "loadAgentWorkBoard",
       "resolveBookingAgentUserId",
       "assertOfficeBillingReach",
       "assertMoneyPolicyReach",
       "authorizeComplianceWrite",
       "complianceCorrectionReach",
       "complianceGrantReach",
-      "withComplianceWrite"
+      "withComplianceWrite",
+      "readListingPrivateTerms",
+      "readListingPrivateTermsAsSystem"
     ],
     "lib/auth/authorize-for-user.ts": [
       "authorizeForUser"
@@ -16493,7 +16529,11 @@
     "lib/auth/platform-guard.ts": [
       "requirePlatformStaff",
       "requireSuperadmin",
+      "resolvePlatformRole",
       "requirePlatformCapability",
+      "requirePlatformStepUp",
+      "loadTenantlessStaffSeat",
+      "requireTenantSupportGrant",
       "requireProviders",
       "requireMarketing"
     ],
@@ -16619,7 +16659,10 @@
     "lib/billing/phone-plan-resolve.ts": [
       "evaluateTenantNumberProvisioning",
       "readTenantNumberProvisioning",
-      "loadTenantPhoneMeter"
+      "loadTenantPhoneMeter",
+      "parseTelephoneSpendCap",
+      "judgeTelephoneSpend",
+      "readTelephoneSpend"
     ],
     "lib/billing/phone-plan.ts": [
       "resolvePhoneAllowance",
@@ -16698,6 +16741,7 @@
     ],
     "lib/billing/stripe-subscription-ops.ts": [
       "isStripeConfigured",
+      "stripeKeyMode",
       "stripeCancelAtPeriodEnd",
       "stripeResume",
       "stripeSwapPrice",
@@ -18484,6 +18528,7 @@
       "bleedExtend",
       "validateDesignStructure",
       "sellerQrProblems",
+      "printQaBlockerCount",
       "printQaPanelHtml",
       "designWords",
       "designDigest",
@@ -18545,7 +18590,9 @@
       "capabilitiesFor",
       "isDidSentiment",
       "presenterTypeForTwin",
-      "buildAgentPresenter"
+      "buildAgentPresenter",
+      "loadDidSdk",
+      "loadedDidSdk"
     ],
     "lib/did/agents.ts": [
       "ensureDIDAgent",
@@ -18638,6 +18685,9 @@
       "stockVoiceHonestyLines",
       "honestPromptForVoice",
       "speechReceiptPlan",
+      "avatarRenderPath",
+      "stampSpeechPlan",
+      "planBooks",
       "voiceSourceRows"
     ],
     "lib/did/voice-consent.ts": [
@@ -20624,6 +20674,8 @@
       "compareStrategies",
       "strategyFinding",
       "calibrateDecisionWindows",
+      "boundedLearningUpdate",
+      "runBoundedLearning",
       "runStrategyLearning",
       "strategyLearningForSelection"
     ],
@@ -20954,6 +21006,21 @@
       "parseStandingAutomationPolicies",
       "standingPolicySignerPermitted",
       "decideScheduledSendAuthority",
+      "routineMessageRevision",
+      "selectDecisionActor",
+      "authorizeDecisionActor",
+      "rerouteDecision",
+      "decideWithClaim",
+      "listDecisionCardsForActor",
+      "listOpenEscalationsForActor",
+      "inspectDecisionAuthority",
+      "validateMachineGrantClass",
+      "machineGrantDigest",
+      "parseMachineGrants",
+      "decideMachineRelease",
+      "gatherMachineReleaseFacts",
+      "machineGrantCoversSend",
+      "loadAuthorityControls",
       "marketingAssetFingerprint",
       "marketingScopeKey"
     ],
@@ -21301,6 +21368,7 @@
       "loadAndDecideOfferRepresentation",
       "recordRepresentationDecision",
       "decisionBlockerLines",
+      "decisionNoticeLines",
       "attachFormStandings",
       "isSoloTierPrincipal",
       "formLicenseStanding"
@@ -21631,6 +21699,11 @@
       "proposeVideoFirstSellerExperiments"
     ],
     "lib/kernel/experiments.ts": [
+      "parseLearnedWeights",
+      "learnedWeightsFor",
+      "boundedChoice",
+      "stableShare",
+      "learningChannelFamily",
       "assignExperimentArm",
       "experimentLedgerDetail",
       "loadExperimentPolicy"
@@ -22111,6 +22184,8 @@
       "resolveSectionsForRecipient",
       "resolveNewsletterSendFrame",
       "resolveEditionAudience",
+      "editionRevision",
+      "decideEditionTakeover",
       "decideNewsletterSendNow",
       "narrowToEditionScope",
       "assembleNewsletterHtml",
@@ -22120,6 +22195,7 @@
       "gatherSectionCandidates",
       "chooseIssueThesis",
       "selectNewsletterSections",
+      "decideIssueSubstance",
       "renderPlanForPrompt",
       "enforcePlanOnSections",
       "editorialRecordMissing",
@@ -22134,7 +22210,8 @@
       "verifyIssueProvenance",
       "scoreEditorialIssue",
       "editorialBlockReason",
-      "resolveNewsletterEmailQr"
+      "resolveNewsletterEmailQr",
+      "rungIndex"
     ],
     "lib/kernel/newsletter/section-types.ts": [
       "normalizeSectionType",
@@ -22483,6 +22560,7 @@
       "resolveUserOffice",
       "ownerOfRecordFrom",
       "isOwnerOfRecord",
+      "resolveOwnerOfRecordSeat",
       "resolveHierarchyScope",
       "resolveViewerHierarchy",
       "resolveRecordGateScope",
@@ -22490,7 +22568,9 @@
       "recordInScope",
       "loadOfficeDirectory",
       "resolveSeatPayer",
-      "resolveSessionSeatWords"
+      "resolveSessionSeatWords",
+      "parseResponsibilities",
+      "listResponsibilityHolders"
     ],
     "lib/kernel/resolve-user-team.ts": [
       "resolveLedTeamId",
@@ -22569,12 +22649,16 @@
       "retryFailedSourceBatch"
     ],
     "lib/kernel/seat-usage.ts": [
+      "holdsWorkingSeatStatus",
       "resolveSeatUsage",
       "setLicensedProducerExemption",
       "resolveCatalogSeatLimits",
       "resolveTenantSeatTerms",
       "seatGate",
-      "locationSeatGate"
+      "locationSeatGate",
+      "isNotCountedRow",
+      "resolveSeatLedger",
+      "previewSeatPackageChange"
     ],
     "lib/kernel/second-opinion-runner.ts": [
       "requestSecondOpinion"
@@ -22718,6 +22802,10 @@
       "issueSponsorConversionOffers",
       "respondToSponsorConversionOffer",
       "activateSponsorConversion",
+      "verifySponsorOfferLink",
+      "readSponsorOfferByLink",
+      "respondToSponsorOfferByLink",
+      "startSponsorOwnPlanByLink",
       "reconcileSponsorReinstatement",
       "runSponsorConversionSweep",
       "listMySponsorOffers",
@@ -22731,7 +22819,8 @@
       "sponsorConversionBillingState",
       "listMyJoinInvitations",
       "listPayerCustodyTasks",
-      "makeSponsorshipSeatStanding"
+      "makeSponsorshipSeatStanding",
+      "sponsorSeatExclusion"
     ],
     "lib/kernel/stalled-deferrals-runner.ts": [
       "runStalledDeferralNudges"
@@ -22819,7 +22908,18 @@
       "planTenantOffices",
       "materializeOwnerLeadershipGrant",
       "revokeScopeMemberships",
-      "provisionTenantStructure"
+      "assignScopedResponsibility",
+      "endScopedResponsibility",
+      "provisionTenantStructure",
+      "moveSeatToTeam",
+      "buildPresenceBoard",
+      "readPresenceFacts",
+      "resolvePresenceActor",
+      "requestPresenceNumber",
+      "requestPresenceDomain",
+      "readPresenceDomainRequest",
+      "settlePresenceDomainRequest",
+      "mintPresenceWebsite"
     ],
     "lib/kernel/tenant-guard.ts": [
       "logTenantFinding"
@@ -22877,6 +22977,7 @@
       "normalizeCatalogSeatLimit",
       "formatSeatLimit",
       "formatTenantSeatLimit",
+      "userTypeLabel",
       "isCanonicalTier",
       "tierCarriesOffices",
       "seatableUserTypes",
@@ -22973,7 +23074,9 @@
       "redispatchInvitation",
       "inviteTenantMember",
       "provisionTenantOwner",
-      "emitUserProvisionedEvent"
+      "emitUserProvisionedEvent",
+      "releaseInvitationSeat",
+      "invitationSeatReleaseNote"
     ],
     "lib/kernel/vendor-categories.ts": [
       "isVendorCategory",
@@ -24866,6 +24969,7 @@
       "actualSignature"
     ],
     "lib/newsletter/insider-edit.ts": [
+      "insiderDirectionForPlan",
       "enforceInsiderTone"
     ],
     "lib/newsletter/local-events.ts": [
@@ -25113,6 +25217,7 @@
     ],
     "lib/onboarding/critical-setup.ts": [
       "normalizeCriticalRole",
+      "seesTenantSetupChecklist",
       "emptyCriticalSetupFacts",
       "composeSetupReadiness",
       "loadCriticalSetupFacts"
@@ -25419,7 +25524,9 @@
       "composeProspectNudge",
       "proposalPricingLine",
       "proposalToClipboardText",
-      "composeProspectOutreach"
+      "composeProspectOutreach",
+      "prospectStatedNeeds",
+      "composeProspectArtifactTouch"
     ],
     "lib/platform/impersonation.ts": [
       "isSessionActive",
@@ -25432,7 +25539,16 @@
       "decideSupportGrant",
       "loadSupportGrantFacts",
       "resolveSupportGrant",
-      "recordSupportGrantEntry"
+      "recordSupportGrantEntry",
+      "tenantSectionsFor",
+      "validateTenantAccessRequest",
+      "verifyTenantAccessCase",
+      "listTenantAccessCases",
+      "loadTenantAccessGrant",
+      "findLiveTenantAccessGrant",
+      "recordTenantAccessEntry",
+      "redactSupportPayload",
+      "tenantHealthOf"
     ],
     "lib/platform/launch-checklist.ts": [
       "buildLaunchChecklist"
@@ -25520,6 +25636,9 @@
       "resolvePlatformRoleIdentity",
       "isOverridablePlatformRole",
       "platformStaffCan",
+      "decidePlatformStepUp",
+      "forgedIdentityFieldsIn",
+      "platformStaffTenantRefusal",
       "validateStaffInput"
     ],
     "lib/platform/product-brand.ts": [
@@ -25610,10 +25729,6 @@
       "listReferralEarningsForBrokerage",
       "markReferralPayoutReceived",
       "summarizeLedgerByProspect"
-    ],
-    "lib/platform/require-capability.ts": [
-      "resolvePlatformRole",
-      "requirePlatformCapability"
     ],
     "lib/platform/revenue-analytics.ts": [
       "rollupRevenueAnalytics",
@@ -26185,6 +26300,7 @@
       "intentLedgerContext",
       "redispatchSendIntent",
       "lobIntentKey",
+      "autonomyHoldFor",
       "channelPurposeFor",
       "smsChannelPurpose",
       "dispatchEmail",
@@ -27375,6 +27491,8 @@
       "compareDealRecordTerms",
       "findingToLogRow",
       "decideComplianceCheckChange",
+      "isComputedComplianceCheck",
+      "decideEvidenceAutoVerify",
       "readinessDigest",
       "buildClosingReadiness",
       "closingReviewRequired",

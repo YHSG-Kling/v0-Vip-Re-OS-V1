@@ -22,7 +22,8 @@ import { generateAIResponse } from "@/lib/ai"
 /**
  * The Insider curator voice. Verbatim from the deleted
  * insider-edit-generate/route.ts:7-20 — quiet confidence, micro-editorial,
- * hard forbidden-word list.
+ * hard forbidden-word list. WAVE 159 round QZ (lane QN): its "feature ONE listing … a deal of the week" sentence now says at
+ * most one listing, and only when the plan lists one (an issue with no planned listing is not padded with one).
  */
 export const INSIDER_CURATOR_SYSTEM_PROMPT = `You are "The Insider," a curated real estate newsletter curator with quiet confidence and specific editorial taste. Your tone is low-stress, high-quality, and micro-editorial.
 
@@ -35,20 +36,21 @@ REQUIRED TONE:
 - Micro-editorial (like a fine magazine)
 - Personal POV mixed with market insight
 
-You are generating curated weekly opportunity newsletters that feature ONE listing but frame it through lifestyle, community, and opportunity lenses. The newsletter is NOT a property blast—it's a "deal of the week" that tells a story.
+You are generating a curated insider newsletter that frames this issue's planned sections — at most ONE listing, and only when the plan lists one — through lifestyle, community, and opportunity lenses. The newsletter is NOT a property blast; it tells a story with what is verified this issue, and leaves out what is not.
 
 Each section should be 150-200 words, specific, and avoid all hard-sell language.`
 
 /**
- * Per-section writing direction for the five insider sections. Verbatim from
- * the deleted generate route (SECTION_PROMPTS), keyed by the section ids the
- * insider template declares.
+ * Per-section writing direction for the insider sections, keyed by the section ids the insider template declares. From the
+ * deleted generate route (SECTION_PROMPTS). WAVE 159 round QZ (lane QN): each is now GROUNDED in what the planner selected —
+ * TOMBSTONE: "2-3 LOCAL events happening this week" / "2-3 items" (a count the writer filled whatever was on file). SURVIVOR:
+ * the planned item(s) only, exactly as listed under the section (insiderDirectionForPlan below).
  */
 export const INSIDER_SECTION_PROMPTS: Record<string, string> = {
-  hook: `"The Hook" — a personal point of view about the market THIS WEEK. A single paragraph with quiet confidence about market dynamics (e.g., "The market isn't crashing, it's calibrating" or "Inventory isn't tight, it's curated"). An insider sharing a genuine perspective, not a sales pitch; the opening line of a thoughtful blog post.`,
-  events: `"Curated Events" — 2-3 LOCAL events happening this week in the neighborhood. For each: Event Name, Date/Time, Vibe (1-2 words describing the feeling). Events should feel authentic to the neighborhood's character, not generic. End with a casual connector to why these events matter for understanding the lifestyle.`,
-  civic: `"Development Watch" — civic/infrastructure news in the neighborhood: new schools opening, zoning changes, hospital expansions, transit improvements, or neighborhood development. Written in the tone of "here's what's actually happening that matters." 2-3 items, 1-2 sentences each.`,
-  deal: `"The Opportunity" — present the listing. START with: "For the buyer who wants [specific lifestyle/outcome]:" then describe the property focusing on: 1) The lifestyle fit, 2) One unique/hidden value point, 3) Market positioning. Avoid MLS-speak. A discovery, not a listing.`,
+  hook: `"The Hook" — a personal point of view about what this issue's thesis means for the reader right now. A single paragraph with quiet confidence (e.g., "The market isn't crashing, it's calibrating" or "Inventory isn't tight, it's curated"). An insider sharing a genuine perspective, not a sales pitch; the opening line of a thoughtful blog post. No figure, price, rate or date here: those live in the market section, with their source.`,
+  events: `"Curated Events" — the planned LOCAL event(s) ONLY, exactly as listed under the section. For each: Event Name, Date/Time, Vibe (1-2 words describing the feeling). End with a casual connector to why it matters for understanding the lifestyle.`,
+  civic: `"Development Watch" — the planned civic/infrastructure news item(s) ONLY, exactly as listed under the section (a school, a zoning change, a transit or neighborhood project). Written in the tone of "here's what's actually happening that matters." 1-2 sentences each.`,
+  deal: `"The Opportunity" — present the planned listing ONLY. START with: "For the buyer who wants [specific lifestyle/outcome]:" then describe the property focusing on: 1) The lifestyle fit, 2) One unique/hidden value point, 3) Market positioning, with the price exactly as listed. Avoid MLS-speak. A discovery, not a listing.`,
   eats: `"Community & Eats" — a single paragraph recommending ONE restaurant/cafe in the neighborhood, like a personal recommendation from someone who knows the area. Focus on the experience/vibe, not just food. End with why locals love it.`,
 }
 
@@ -59,6 +61,25 @@ export const INSIDER_SECTION_TITLES: Record<string, string> = {
   civic: "Development Watch",
   deal: "The Opportunity",
   eats: "Community & Eats",
+}
+
+/**
+ * WAVE 159 round QZ (lane QN, QZ18): THE INSIDER EDIT RUNS THROUGH THE NEWSLETTER PLANNER (lib/kernel/newsletter/section-planner.ts
+ * — the one planner; no second list here). It used to author its five fixed sections whatever was on file, and with no verified
+ * local item it was told to "write the section without naming any (invite readers to ask the agent what is coming up)" — filler
+ * in every empty slot. TOMBSTONE: that direction, in lib/kernel/content-creators.ts authorNewsletterContent. SURVIVOR: the
+ * planner's sections, each planned module written in its Insider title and direction above. A section with no planned module is
+ * OMITTED — and "Community & Eats" always is, because no verified-business module exists to plan it from (a published blind spot).
+ */
+export const INSIDER_MODULE_SECTIONS: Readonly<Record<string, string>> = { lead_feature: "hook", local_news: "civic", local_event: "events", active_listing: "deal" }
+/** PURE — the Insider's title + direction for each module the PLAN selected (in plan order); nothing for a module it omitted. */
+export function insiderDirectionForPlan(plannedModules: readonly string[]): string {
+  const lines = plannedModules.filter((m) => !!INSIDER_MODULE_SECTIONS[m])
+    .map((m) => { const k = INSIDER_MODULE_SECTIONS[m]; return `• the section of type "${m}" — titled "${INSIDER_SECTION_TITLES[k]}": ${INSIDER_SECTION_PROMPTS[k]}` })
+  return `\n═══ THE INSIDER EDIT — VOICE FOR THE PLANNED SECTIONS ═══
+This issue is a curated insider newsletter, NOT a property blast. Write EXACTLY the sections the plan above lists, in its order; give these their Insider titles and direction:
+${lines.join("\n") || "• (no local section is planned this issue)"}
+Every other planned section keeps its own title. A section the plan does not list is not written — no placeholder, no "ask me what is coming up" line, no invented event, business or civic item. Keep each section specific and free of hard-sell language.\n`
 }
 
 /**

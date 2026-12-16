@@ -1347,7 +1347,8 @@ function normalizeMessageText(s: string | null | undefined): string {
     .replace(/\?&+/g, "?").replace(/&{2,}/g, "&").replace(/[?&](?=[\s#)]|$)/g, "")
     .replace(/\s+/g, " ").trim()
 }
-/** The revision of a routine message — the fingerprint of what the recipient would read (channel, subject, body). */
+/** The revision of a routine message — the fingerprint of what the recipient would read (channel, subject, body).
+ *  @proofSeam scripts/wave159-qa-guard.ts pins the revision rule directly; its production callers are the approval and machine-release reads in this file. */
 export function routineMessageRevision(m: { channel?: string | null; subject?: string | null; body?: string | null }): string {
   return approvalFingerprint({ channel: String(m.channel ?? "portal"), subject: normalizeMessageText(m.subject), body: normalizeMessageText(m.body) })
 }
@@ -2274,7 +2275,7 @@ export async function machineGrantCoversSend(client: Db | undefined, input: { br
 
 /** PURE. The client side an AI ISA message to a contact is for — the convention its contact engine writes a held draft with
  *  (app/actions/ai-isa/engage-contact.ts `journeyType`: a seller is a seller; everyone else is addressed as a buyer). */
-export function machineAudienceFor(contactType: string | null | undefined): "buyer" | "seller" {
+function machineAudienceFor(contactType: string | null | undefined): "buyer" | "seller" {
   return contactType === "seller" ? "seller" : "buyer"
 }
 

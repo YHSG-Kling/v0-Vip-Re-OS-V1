@@ -1604,7 +1604,7 @@ export interface InvitationSeatHolder {
   otherPending: boolean
 }
 
-export async function invitationSeatHolder(
+async function invitationSeatHolder(
   service: ReturnType<typeof createServiceClient>,
   p: { brokerageId: string; email: string; invitationId: string },
 ): Promise<InvitationSeatHolder | { ok: false; error: string }> {

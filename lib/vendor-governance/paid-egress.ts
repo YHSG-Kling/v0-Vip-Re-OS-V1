@@ -79,9 +79,10 @@ export type ReservedBudgetResult = VendorBudgetResult & { heldUsd: number; heldC
 
 /**
  * Wave 159 (lane QD): the reservation read + the fail-closed spend read, for ONE claimed purchase (`ownKey` excludes its own claim).
- * Exported for the lane's proof; runPaidEgress is its one caller.
+ * Module-private: runPaidEgress is its one caller, and the lane's proof drives it through runPaidEgress (wave 159 QZ integration —
+ * un-exported so the orphan-export ratchet holds; nothing outside this file names it).
  */
-export async function reservePaidEgressBudget(brokerageId: string, estimatedCostUsd: number, ownKey: string | null, now: Date = new Date()): Promise<ReservedBudgetResult> {
+async function reservePaidEgressBudget(brokerageId: string, estimatedCostUsd: number, ownKey: string | null, now: Date = new Date()): Promise<ReservedBudgetResult> {
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
   const refused = (refusal: string): ReservedBudgetResult => ({ allowed: false, spent: 0, budget: 0, percent: 0, softWarning: false, planTier: "unknown", degraded: true, refusal, heldUsd: 0, heldClaims: 0 })
   let held = 0, heldClaims = 0
