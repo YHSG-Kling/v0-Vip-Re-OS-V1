@@ -18,10 +18,10 @@
 // agent's OWN recorded history (median, OWN_HISTORY_MIN_DEALS or more) → otherwise NO figure, in
 // words (IMPACT_NOT_ESTIMATED). The revenue forecast (lib/financials/revenue-projection.ts
 // estimateGci) reads the first three rungs from here; the income engine's ranked actions and the
-// agent action queue read all of it. The only read here is loadOwnCommissionHistory, which takes
-// the caller's client and is pinned to the seat's agent AND tenant.
+// agent action queue read all of it. The reads here are loadOwnCommissionHistory and loadOwnCommissionTotals (the agent's
+// own money tiles, foldOwnCommission below), which take the caller's client and are pinned to the seat's agent AND tenant.
 
-import { PIPELINE_COLUMN_STATUSES } from "@/lib/transactions/transaction-status"
+import { PIPELINE_COLUMN_STATUSES, TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
 
 // The commission calc runs synchronously on close; a couple of days of slack
 // covers manual reconciliation before we flag a genuine miss.
@@ -206,6 +206,114 @@ export function storedImpact(cents: unknown, description: string | null | undefi
     return { dollars, words: `about ${usdWords(dollars)} — ${m[2]}`, note: m[2], description: rest || null }
   }
   return { dollars: null, words: IMPACT_NOT_ESTIMATED, note: IMPACT_NOT_ESTIMATED, description: rest || null }
+}
+
+// ─── THE AGENT'S OWN MONEY TILES (wave 159, lane FB) ─────────────────────────────────────────────────────────────────────
+// The agent home showed "YTD Gross $0 · Pending Commission $0" (getAgentStats hard-coded both: "Would need commissions
+// table") while Coaching said "$22,572 GCI year-to-date" for the same agent. Both now fold the agent's own deals HERE:
+// "year-to-date gross" is the RECORDED commission (recordedCommission) on the agent's deals in the canonical CLOSED column
+// this year, and "pending commission" is the ladder's own-deal rungs (dealCommissionFigure) over the agent's deals IN
+// ESCROW. The agent home's tiles (app/actions/agents.ts getAgentStats) and the coaching brief's production line
+// (lib/intelligence/agent-scorecard.ts) both read it. A figure nobody recorded is null plus a sentence, never $0.
+// (Kept below impactFigure and loadOwnCommissionHistory: lib/lifetime-customer-npv/scorer.ts cites both at file:line.)
+
+/** One of the agent's own deals, as the money fold reads it (transactions columns; every field optional). */
+interface OwnDealMoneyRow {
+  id?: string | null
+  status?: string | null
+  close_date?: string | null
+  estimated_close_date?: string | null
+  property_address?: string | null
+  commission_amount?: unknown
+  estimated_commission?: unknown
+  commission_percentage?: unknown
+  purchase_price?: unknown
+}
+
+export interface OwnCommissionTotals {
+  /** Σ the RECORDED commission on deals closed since `since`. Null = such deals exist and none has a commission recorded. */
+  ytdGross: number | null
+  /** Deals in the canonical closed column since `since` (recorded or not). */
+  ytdClosings: number
+  /** Of those, how many have no commission recorded (not counted in ytdGross, and said so in ytdNote). */
+  ytdUnrecorded: number
+  /** What to show beside the figure, or null when there is nothing to add. */
+  ytdNote: string | null
+  /** Σ the ladder's own-deal rungs over deals in escrow. Null = deals in escrow and none carries a figure. */
+  pending: number | null
+  /** The deals in escrow (soonest expected close first), each with its figure or null. */
+  pendingDeals: Array<{ id: string | null; address: string | null; closeDate: string | null; figure: CommissionFigure | null }>
+  pendingUnestimated: number
+  pendingNote: string | null
+}
+
+const CLOSED_COLUMN = new Set<string>(PIPELINE_COLUMN_STATUSES.closed as readonly string[])
+const IN_ESCROW = new Set<string>(TRANSACTION_STATUSES_IN_ESCROW as readonly string[])
+
+/**
+ * PURE — the agent's own money tiles from their own deals. `since` is a YYYY-MM-DD (the first day of the year for
+ * "year to date"). Never derives a closed deal's commission from its price; never shows $0 for a figure nobody entered.
+ * @proofSeam scripts/wave159-fb-guard.ts drives it with closed, unrecorded and in-escrow deals.
+ */
+export function foldOwnCommission(rows: readonly OwnDealMoneyRow[] | null | undefined, since: string): OwnCommissionTotals {
+  const all = Array.isArray(rows) ? rows : []
+  const closed = all.filter((r) => CLOSED_COLUMN.has(String(r.status ?? "").toLowerCase()) && !!r.close_date && String(r.close_date).slice(0, 10) >= since)
+  let ytdSum = 0
+  let ytdUnrecorded = 0
+  for (const r of closed) {
+    const recorded = recordedCommission(r.commission_amount)
+    if (recorded == null) ytdUnrecorded++
+    else ytdSum += recorded
+  }
+  const ytdRecorded = closed.length - ytdUnrecorded
+  const ytdGross = closed.length === 0 ? 0 : ytdRecorded === 0 ? null : ytdSum
+  const ytdNote = closed.length === 0 ? "No deals closed yet this year." : closedWithoutCommissionNote(ytdUnrecorded, "closed")
+
+  const escrow = all
+    .filter((r) => IN_ESCROW.has(String(r.status ?? "").toLowerCase()))
+    .map((r) => ({
+      id: r.id ?? null,
+      address: r.property_address ?? null,
+      closeDate: r.estimated_close_date ?? null,
+      figure: dealCommissionFigure({ commission_amount: r.commission_amount, estimated_commission: r.estimated_commission, commission_percent: r.commission_percentage, price: r.purchase_price }),
+    }))
+    .sort((a, b) => (a.closeDate ?? "9999").localeCompare(b.closeDate ?? "9999"))
+  const pendingUnestimated = escrow.filter((d) => d.figure == null).length
+  const pendingSum = escrow.reduce((s, d) => s + (d.figure?.amount ?? 0), 0)
+  const pending = escrow.length === 0 ? 0 : pendingUnestimated === escrow.length ? null : pendingSum
+  const pendingNote = escrow.length === 0 ? "No deals in escrow right now." : closedWithoutCommissionNote(pendingUnestimated, "open")
+  return { ytdGross, ytdClosings: closed.length, ytdUnrecorded, ytdNote, pending, pendingDeals: escrow, pendingUnestimated, pendingNote }
+}
+
+/** The first day of `now`'s calendar year (UTC), as foldOwnCommission's `since`. */
+function yearStartOf(now: Date = new Date()): string {
+  return `${now.getUTCFullYear()}-01-01`
+}
+
+/**
+ * The agent's OWN money tiles, read: their closed and in-escrow deals in THIS tenant. Both the agent and the tenant come from
+ * the caller's session; either missing → refused. A refused read is `{ ok: false }` — the caller shows "could not be read",
+ * never a confident zero (CLAUDE.md §3). Rows are re-checked after the read so a looser client cannot let another agent in.
+ */
+export async function loadOwnCommissionTotals(
+  db: { from(table: string): any },
+  seat: { agentId: string | null | undefined; brokerageId: string | null | undefined },
+  now: Date = new Date(),
+): Promise<{ ok: true; totals: OwnCommissionTotals } | { ok: false; error: string }> {
+  const { agentId, brokerageId } = seat
+  if (!agentId || !brokerageId) return { ok: false, error: "No agent on this session." }
+  const statuses = [...CLOSED_COLUMN, ...IN_ESCROW]
+  const { data, error } = await db
+    .from("transactions")
+    .select("id, status, close_date, estimated_close_date, property_address, commission_amount, estimated_commission, commission_percentage, purchase_price, agent_id, brokerage_id")
+    .eq("agent_id", agentId)
+    .eq("brokerage_id", brokerageId)
+    .in("status", statuses)
+    .limit(1000)
+  if (error) return { ok: false, error: `Your deals could not be read: ${String(error.message ?? error)}` }
+  const mine = ((Array.isArray(data) ? data : []) as Array<OwnDealMoneyRow & { agent_id?: string | null; brokerage_id?: string | null }>)
+    .filter((r) => r.agent_id === agentId && r.brokerage_id === brokerageId)
+  return { ok: true, totals: foldOwnCommission(mine, yearStartOf(now)) }
 }
 
 export function classifyCommissionLeak(input: CommissionLeakInput): CommissionLeakAction {

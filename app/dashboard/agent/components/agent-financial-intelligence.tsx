@@ -7,11 +7,13 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { DollarSign, TrendingUp, TrendingDown } from "lucide-react"
+import { usd } from "@/lib/format/money"
 
-interface Commission {
-  amount: number
+/** One of the agent's own commission records awaiting payout (the kernel commission queue, own reach only). */
+interface AwaitingPayout {
+  agentCommission?: number | null
   status: string
-  transactions?: { id?: string; property_address: string; close_date: string | null } | null
+  transactionId?: string | null
 }
 
 interface Expense {
@@ -20,67 +22,61 @@ interface Expense {
   description: string
 }
 
+/** A deal in escrow and its commission figure, from THE ONE FOLD (lib/finance/commission-leak-policy.ts foldOwnCommission). */
+interface PendingDealFigure {
+  id: string | null
+  address: string | null
+  closeDate: string | null
+  figure: { amount: number; basis: string } | null
+}
+
 interface AgentFinancialIntelligenceProps {
-  commissions: Commission[]
+  /** Σ the commission figure over the deals in escrow; null = no figure (shown "—" with pendingNote). */
+  pendingGCI: number | null
+  pendingNote?: string | null
+  /** Σ the recorded commission on this year's closed deals; null = no figure (shown "—" with ytdNote). */
+  ytdGCI: number | null
+  ytdNote?: string | null
+  pendingDeals: PendingDealFigure[]
+  awaitingPayout?: AwaitingPayout[]
   monthlyExpenses: Expense[]
-  ytdGCI: number
-  activeTransactionCount: number
   loading: boolean
 }
 
+
+/**
+ * WAVE 159 (lane FB): every money figure here is the SAME figure the radar tiles show — getAgentStats → foldOwnCommission —
+ * so "Pending Commission" and "YTD Gross" cannot disagree between two cards on one page, or with Coaching. The pending total
+ * used to be summed from getCommissionRecords' rows, which never loaded on this page (it was called without the tenant), so
+ * it read $0 beside a deal in escrow. A figure nobody recorded reads "—" and says why.
+ */
 export function AgentFinancialIntelligence({
-  commissions,
-  monthlyExpenses,
+  pendingGCI,
+  pendingNote,
   ytdGCI,
-  activeTransactionCount,
-  loading
+  ytdNote,
+  pendingDeals,
+  awaitingPayout = [],
+  monthlyExpenses,
+  loading,
 }: AgentFinancialIntelligenceProps) {
-  // Computed values
-  const pendingTotal = commissions
-    .filter(c => c.status === 'pending')
-    .reduce((sum, c) => sum + c.amount, 0)
+  const monthExpenseTotal = monthlyExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+  const netPipelineValue = pendingGCI == null ? null : pendingGCI - monthExpenseTotal
 
-  const monthExpenseTotal = monthlyExpenses.reduce((sum, e) => sum + e.amount, 0)
-  const netPipelineValue = pendingTotal - monthExpenseTotal
-
-  // Group expenses by category
   const expenseByCategory = monthlyExpenses.reduce((acc, exp) => {
-    acc[exp.category] = (acc[exp.category] || 0) + exp.amount
+    acc[exp.category] = (acc[exp.category] || 0) + (Number(exp.amount) || 0)
     return acc
   }, {} as Record<string, number>)
+  const topCategories = Object.entries(expenseByCategory).sort((a, b) => b[1] - a[1]).slice(0, 3)
 
-  const topCategories = Object.entries(expenseByCategory)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
+  const datedDeals = pendingDeals.filter((d) => d.closeDate)
+  const soonestClose = datedDeals[0]
+  const pipelineHealth = pendingGCI != null && pendingGCI > 0 ? (pendingGCI / Math.max(pendingGCI + monthExpenseTotal, 1)) * 100 : null
 
-  // Soonest close
-  const pendingDeals = commissions
-    .filter(c => c.status === 'pending' && c.transactions?.close_date)
-    .sort((a, b) => {
-      const dateA = new Date(a.transactions!.close_date!).getTime()
-      const dateB = new Date(b.transactions!.close_date!).getTime()
-      return dateA - dateB
-    })
+  const payoutRows = awaitingPayout.filter((c) => c.status === "pending" || c.status === "approved")
+  const payoutTotal = payoutRows.reduce((s, c) => s + (Number(c.agentCommission) || 0), 0)
 
-  const soonestClose = pendingDeals[0]
-
-  // Pipeline health bar
-  const pipelineHealth = pendingTotal / Math.max(pendingTotal + monthExpenseTotal, 1) * 100
-
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(value)
-  }
-
-  const getDaysUntil = (dateStr: string) => {
-    const date = new Date(dateStr)
-    const now = new Date()
-    return Math.ceil((date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-  }
+  const getDaysUntil = (dateStr: string) => Math.ceil((new Date(dateStr).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
 
   if (loading) {
     return (
@@ -109,61 +105,65 @@ export function AgentFinancialIntelligence({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* 2x2 Metrics Grid */}
         <div className="grid grid-cols-2 gap-3">
-          <div className="p-3 bg-muted/50 rounded-lg">
+          <div className="p-3 bg-muted/50 rounded-lg min-w-0">
             <p className="text-xs text-muted-foreground">Pending Commission</p>
-            <p className={`text-lg font-bold ${pendingTotal > 0 ? 'text-green-700' : ''}`}>
-              {formatCurrency(pendingTotal)}
+            <p className={`text-lg font-bold ${pendingGCI != null && pendingGCI > 0 ? "text-green-700" : ""}`}>
+              {pendingGCI == null ? "—" : usd(pendingGCI)}
             </p>
+            {pendingGCI == null && pendingNote && <p className="text-[11px] text-muted-foreground">{pendingNote}</p>}
           </div>
-          <div className="p-3 bg-muted/50 rounded-lg">
+          <div className="p-3 bg-muted/50 rounded-lg min-w-0">
             <p className="text-xs text-muted-foreground">YTD Gross Income</p>
-            <p className="text-lg font-bold">{formatCurrency(ytdGCI)}</p>
+            <p className="text-lg font-bold">{ytdGCI == null ? "—" : usd(ytdGCI)}</p>
+            {ytdGCI == null && ytdNote && <p className="text-[11px] text-muted-foreground">{ytdNote}</p>}
           </div>
-          <div className="p-3 bg-muted/50 rounded-lg">
+          <div className="p-3 bg-muted/50 rounded-lg min-w-0">
             <p className="text-xs text-muted-foreground">Month Expenses</p>
-            <p className={`text-lg font-bold ${monthExpenseTotal > 500 ? 'text-amber-700' : ''}`}>
-              {formatCurrency(monthExpenseTotal)}
-            </p>
+            <p className={`text-lg font-bold ${monthExpenseTotal > 500 ? "text-amber-700" : ""}`}>{usd(monthExpenseTotal)}</p>
           </div>
-          <div className="p-3 bg-muted/50 rounded-lg">
+          <div className="p-3 bg-muted/50 rounded-lg min-w-0">
             <p className="text-xs text-muted-foreground">Net Pipeline Value</p>
-            <p className={`text-lg font-bold flex items-center gap-1 ${netPipelineValue >= 0 ? 'text-green-700' : 'text-red-600'}`}>
-              {netPipelineValue >= 0 ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />}
-              {formatCurrency(netPipelineValue)}
-            </p>
+            {netPipelineValue == null ? (
+              <>
+                <p className="text-lg font-bold">—</p>
+                <p className="text-[11px] text-muted-foreground">No commission is estimated on a deal in escrow yet.</p>
+              </>
+            ) : (
+              <p className={`text-lg font-bold flex items-center gap-1 ${netPipelineValue >= 0 ? "text-green-700" : "text-red-600"}`}>
+                {netPipelineValue >= 0 ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />}
+                {usd(netPipelineValue)}
+              </p>
+            )}
           </div>
         </div>
+        {(ytdGCI != null && ytdNote && ytdGCI > 0) || (pendingGCI != null && pendingNote && pendingGCI > 0) ? (
+          <p className="text-[11px] text-muted-foreground">{[ytdGCI != null && ytdGCI > 0 ? ytdNote : null, pendingGCI != null && pendingGCI > 0 ? pendingNote : null].filter(Boolean).join(" ")}</p>
+        ) : null}
 
-        {/* Pipeline Health Bar */}
-        <div>
-          <div className="flex justify-between text-xs mb-1">
-            <span className="text-muted-foreground">Pipeline health</span>
-            <span className="font-medium">{Math.round(pipelineHealth)}%</span>
+        {pipelineHealth != null && (
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-muted-foreground">Pending commission against this month&apos;s expenses</span>
+              <span className="font-medium">{Math.round(pipelineHealth)}%</span>
+            </div>
+            <Progress value={pipelineHealth} className="h-2" />
           </div>
-          <Progress value={pipelineHealth} className="h-2" />
-        </div>
+        )}
 
-        {/* Pending Deals Mini-list */}
         {pendingDeals.length > 0 && (
           <div className="space-y-2">
-            <p className="text-xs font-medium text-muted-foreground">Pending Deals</p>
+            <p className="text-xs font-medium text-muted-foreground">Deals in escrow</p>
             {pendingDeals.slice(0, 3).map((deal, idx) => (
-              <div key={idx} className="flex items-center justify-between text-sm">
-                <div className="truncate max-w-[150px]">
-                  {deal.transactions?.property_address || 'Deal'}
-                </div>
-                <div className="flex items-center gap-2">
+              <div key={deal.id ?? idx} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-sm">
+                <div className="min-w-0 flex-1 truncate">{deal.address || "Deal"}</div>
+                <div className="flex shrink-0 items-center gap-2">
                   <span className="text-xs text-muted-foreground">
-                    {deal.transactions?.close_date
-                      ? new Date(deal.transactions.close_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-                      : '—'}
+                    {deal.closeDate ? new Date(deal.closeDate).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—"}
                   </span>
-                  <span className="font-medium">{formatCurrency(deal.amount)}</span>
-                  <Badge variant="outline" className="text-xs">{plainLabel(STATUS_LABEL, deal.status)}</Badge>
-                  {deal.transactions?.id && (
-                    <Link href={`/dashboard/transactions/${deal.transactions.id}`} className="text-xs text-primary hover:underline">
+                  <span className="font-medium">{deal.figure ? usd(deal.figure.amount) : "—"}</span>
+                  {deal.id && (
+                    <Link href={`/dashboard/transactions/${deal.id}`} className="text-xs text-primary hover:underline">
                       View
                     </Link>
                   )}
@@ -173,30 +173,36 @@ export function AgentFinancialIntelligence({
           </div>
         )}
 
-        {/* Expense Categories */}
+        {payoutRows.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant="outline" className="text-xs">{plainLabel(STATUS_LABEL, payoutRows[0].status)}</Badge>
+            <span>
+              {payoutRows.length} commission record{payoutRows.length === 1 ? "" : "s"} awaiting payout
+              {payoutTotal > 0 ? ` · your share ${usd(payoutTotal)}` : ""}
+            </span>
+          </div>
+        )}
+
         {topCategories.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {topCategories.map(([category, amount]) => (
               <Badge key={category} variant="secondary" className="text-xs">
-                {category}: {formatCurrency(amount)}
+                {category}: {usd(amount)}
               </Badge>
             ))}
           </div>
         )}
 
-        {/* AI Insight */}
-        {soonestClose && soonestClose.transactions?.close_date && (
+        {soonestClose && soonestClose.closeDate && (
           <div className="p-3 bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900 rounded-lg">
             <p className="text-sm text-blue-800 dark:text-blue-200">
-              Soonest closing: {soonestClose.transactions.property_address} ·{' '}
-              {getDaysUntil(soonestClose.transactions.close_date)} days ·{' '}
-              est. {formatCurrency(soonestClose.amount)}
+              Soonest expected closing: {soonestClose.address ?? "a deal in escrow"} · {Math.max(0, getDaysUntil(soonestClose.closeDate))} days
+              {soonestClose.figure ? ` · est. ${usd(soonestClose.figure.amount)}` : ""}
             </p>
           </div>
         )}
 
-        {/* Footer Buttons */}
-        <div className="flex gap-2 pt-2">
+        <div className="flex flex-wrap gap-2 pt-2">
           <Link href="/dashboard/financials/agent">
             <Button variant="outline" size="sm">Open Full Financials</Button>
           </Link>

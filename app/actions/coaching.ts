@@ -32,10 +32,11 @@ export async function generateWeeklyCoachingReport(
   if (!caller.ok) throw new Error(caller.error)
   const report = await runAgentCoachingForAgent(agentId, caller.brokerageId, { actorUserId: caller.userId })
   // runAgentCoachingForAgent returns null only when the agent is unknown — surface a
-  // safe, honest empty report rather than throwing (the dashboard renders its empty state).
+  // safe, honest empty report rather than throwing (the dashboard renders its empty state). No activity is NO score —
+  // this used to award 70 (wave 159, lane FB; the same rule as coachingScore in lib/kernel/agent-coaching.ts).
   return (
     report ?? {
-      overall_score: 70,
+      overall_score: null,
       headline: "Getting started",
       wins: [],
       gaps: [],

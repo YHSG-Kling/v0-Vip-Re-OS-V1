@@ -105,15 +105,33 @@ export default function AgentDashboard() {
   const [agentName, setAgentName] = useState("Agent")
   const [agentId, setAgentId] = useState("")
   const [brokerageId, setBrokerageId] = useState("")
-  const [stats, setStats] = useState({
+  // WAVE 159 (lane FB): the money figures are `number | null` — null is "no figure", shown as "—" with its note, never $0.
+  // Both come from getAgentStats, which reads THE ONE FOLD (lib/finance/commission-leak-policy.ts foldOwnCommission) that the
+  // coaching brief's production line reads too.
+  const [stats, setStats] = useState<{
+    activeTransactions: number
+    pendingGCI: number | null
+    pendingGCINote: string | null
+    ytdGCI: number | null
+    ytdGCINote: string | null
+    contactCount: number
+    newContactsToday: number
+    pendingTasks: number
+    upcomingShowings: number
+  }>({
     activeTransactions: 0,
-    pendingGCI: 0,
-    ytdGCI: 0,
+    pendingGCI: null,
+    pendingGCINote: null,
+    ytdGCI: null,
+    ytdGCINote: null,
     contactCount: 0,
     newContactsToday: 0,
     pendingTasks: 0,
     upcomingShowings: 0
   })
+  // True once the agent's contact and deal counts were read cleanly — only then may an empty card say "No contacts yet".
+  const [bookKnown, setBookKnown] = useState(false)
+  const [pendingDeals, setPendingDeals] = useState<Array<{ id: string | null; address: string | null; closeDate: string | null; figure: { amount: number; basis: string } | null }>>([])
   const [briefing, setBriefing] = useState<any>(null)
   const [userTypeBrief, setUserTypeBrief] = useState<UserTypeBrief | null>(null)
   // WAVE 159 (159K1): the brief's own state, so the card's place says "loading" or "could not load" instead of vanishing.
@@ -447,7 +465,10 @@ export default function AgentDashboard() {
           getUpcomingShowings(),
           getActiveTransactions(),
           getUpcomingAnniversaries(),
-          getCommissionRecords({ status: 'pending' }),
+          // WAVE 159 (lane FB): called WITHOUT the tenant, this always answered "Valid brokerageId is required", so the card's
+          // pending total read $0. It now names the session's own brokerage (the kernel queue refuses any other) and this agent,
+          // and feeds only the "awaiting payout" line — the money totals come from getAgentStats' one fold.
+          getCommissionRecords({ brokerageId: agentRow?.brokerage_id ?? undefined, agentId: agentRow?.id ?? undefined, status: 'pending' }),
           // pass 12: scope to this agent's book — business_expenses.agent_id is
           // agents.id; unscoped, the read leaned on RLS breadth instead of intent.
           getExpenses({ agentId: agentRow?.id, startDate: monthStart }),
@@ -463,12 +484,18 @@ export default function AgentDashboard() {
           setStats(prev => ({
             ...prev,
             activeTransactions: agentStats.activeDeals || 0,
-            pendingGCI: agentStats.pendingGCI || 0,
-            ytdGCI: agentStats.ytdGCI || 0,
+            // No `|| 0`: a null figure is "not recorded" and must reach the tile as null (it shows "—" and the note).
+            pendingGCI: agentStats.pendingGCI ?? null,
+            pendingGCINote: agentStats.pendingGCINote ?? null,
+            ytdGCI: agentStats.ytdGCI ?? null,
+            ytdGCINote: agentStats.ytdGCINote ?? null,
             contactCount: agentStats.contactCount || 0,
             newContactsToday: agentStats.newContactsToday || 0,
             pendingTasks: agentStats.pendingTasks || 0
           }))
+          setPendingDeals(agentStats.pendingDeals ?? [])
+          const degradedReads: string[] = agentStats.degraded ?? []
+          setBookKnown(!["contacts", "transactions", "no agent on this session", "not your numbers"].some((d) => degradedReads.includes(d)))
         }
 
         if (results[1].status === 'fulfilled' && results[1].value) {
@@ -735,17 +762,12 @@ export default function AgentDashboard() {
 
         <ApprovalsBanner />
 
-        {/* Tenant→platform NPS — renders only when the quarter-eligibility
-            rule says so (app/actions/nps.ts); dismiss hides for this session. */}
-        <NpsSurveyCard />
-
-        {/* Critical setup (round 42) — the compact per-agent meter: items the
-            OS engines no-op without (license → signature gate, calendar →
-            scheduling, push → field alerts, contacts → portal invites). */}
-        <CriticalSetupMeterClient variant="compact" />
-
-        {/* Role-aware setup readiness — what the agent still needs to configure to sell */}
-        <SetupReadinessCardClient />
+        {/* ONE setup meter (wave 159, lane FB). The personal checklist — what the agent still needs to configure to sell, with
+            the next step named — while its required steps are unfinished; once they are done, the compact critical meter
+            (round 42: items the OS engines no-op without — license → signature gate, calendar → scheduling, push → field
+            alerts, contacts → portal invites) takes over, and hides itself when those are in place. The two used to stack
+            with two different percentages ("Critical setup 17% · 1/6" over "Complete your setup 11% · 1 of 9"). */}
+        <SetupReadinessCardClient whenRequiredDone={<CriticalSetupMeterClient variant="compact" />} />
 
         {/* Staff autonomy halt — honest "your AI team is paused" notice (renders only when halted) */}
         <AutonomyHaltNotice />
@@ -754,9 +776,7 @@ export default function AgentDashboard() {
         <BudgetWarningBanner />
 
         <AgentCommandStrip
-          agentName={agentName}
           briefing={briefing}
-          actionPlans={actionPlans}
           onRefreshBriefing={handleRefreshBriefing}
           refreshing={refreshing}
         />
@@ -924,6 +944,13 @@ export default function AgentDashboard() {
                       <ReactMarkdown>{gameplan.ai_summary}</ReactMarkdown>
                     </div>
                   )}
+                  {/* WAVE 159 (lane FB): generateDailyGameplan returns `ai_unavailable` (it used to THROW → a 500 on every load)
+                      when the AI could not write the summary; the lists above are plain reads and still current. */}
+                  {gameplan.ai_unavailable && (
+                    <p role="status" className="md:col-span-3 pt-2 border-t text-xs text-muted-foreground">
+                      No AI summary today. {gameplan.ai_unavailable_reason ?? ""} The lists here are read directly from your deals and contacts.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1076,7 +1103,7 @@ export default function AgentDashboard() {
         {aiInsights.length > 0 && <AiInsightsFeedCard insights={aiInsights} />}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6">
+          <div className="lg:col-span-2 space-y-6 min-w-0">
             <AgentNextBestActions
               briefingActions={briefing?.top_priority_actions || []}
               dealsAtRisk={briefing?.deals_at_risk || []}
@@ -1084,15 +1111,31 @@ export default function AgentDashboard() {
               actionPlans={actionPlans}
               onResolveAutopilot={handleResolveAutopilot}
               autopilotResolvedToday={autopilotResolvedToday}
+              excludeTitles={(userTypeBrief?.priorities ?? []).map((p) => p.title)}
+              bookSize={bookKnown ? { contacts: stats.contactCount, activeDeals: stats.activeTransactions } : undefined}
             />
             <AgentDealIntelligence transactions={transactions} loading={loading} />
+            {/* WAVE 159 (lane FB): the money card and the week sit in the wide column beside the deals they describe. At
+                1280/1440 the right column ran far longer than this one and left a large empty area under "Lifetime Customer
+                Opportunities"; moving these two here balances the columns. */}
+            <AgentFinancialIntelligence
+              pendingGCI={stats.pendingGCI}
+              pendingNote={stats.pendingGCINote}
+              ytdGCI={stats.ytdGCI}
+              ytdNote={stats.ytdGCINote}
+              pendingDeals={pendingDeals}
+              awaitingPayout={commissions}
+              monthlyExpenses={monthlyExpenses}
+              loading={loading}
+            />
             <AgentLifetimeCustomersPanel
               anniversaries={anniversaries}
               lifeChanges={lifeChanges}
               loading={loading}
             />
+            {agentId && <ThisWeekPreview agentId={agentId} />}
           </div>
-          <div className="space-y-6">
+          <div className="space-y-6 min-w-0">
             <AgentSuperpowersPanel
               agentId={agentId}
               brokerageId={brokerageId}
@@ -1102,13 +1145,6 @@ export default function AgentDashboard() {
             {/* Market Pulse — AI-generated from agent's pipeline data */}
             <MarketInsightWidget />
 
-            <AgentFinancialIntelligence
-              commissions={commissions}
-              monthlyExpenses={monthlyExpenses}
-              ytdGCI={stats.ytdGCI}
-              activeTransactionCount={stats.activeTransactions}
-              loading={loading}
-            />
             {motivatedSellers.length > 0 && (
               <Card>
                 <CardHeader className="pb-2">
@@ -1174,9 +1210,12 @@ export default function AgentDashboard() {
               </CardContent>
             </Card>
 
-            {agentId && <ThisWeekPreview agentId={agentId} />}
           </div>
         </div>
+
+        {/* Tenant→platform NPS — renders only when the quarter-eligibility rule says so (app/actions/nps.ts); dismiss hides
+            for this session. WAVE 159 (lane FB): moved from third on the page (above the agent's real work) to the end. */}
+        <NpsSurveyCard />
 
       </div>
     </div>

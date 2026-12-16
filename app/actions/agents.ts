@@ -5,15 +5,15 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { isValidUUID } from "@/lib/validations"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-// resolveUserOffice / pickUserOffice / isBrokerageFinanceAdmin /
-// resolveTenantPrincipalTeamLead were imported here for addAgentCommission and
-// addAgentExpense only. Both were retired in wave 27 (tombstones below); their
-// survivors import what they need themselves, so the imports went with them.
+// resolveUserOffice / pickUserOffice / isBrokerageFinanceAdmin / resolveTenantPrincipalTeamLead were imported here for
+// addAgentCommission and addAgentExpense only. Both were retired in wave 27 (tombstones below); their survivors import
+// what they need themselves, so the imports went with them.
 import { ensureAgentCapWindow } from "@/lib/commission/cap-resolver"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 // A new `agents` row invalidates any memoized "this user has no agent record" answer.
 import { invalidateAgentIdentity } from "@/lib/kernel/agent-identity-resolver"
 import { TRANSACTION_STATUSES, isInEscrow } from "@/lib/transactions/transaction-status"
+import { loadOwnCommissionTotals, type OwnCommissionTotals } from "@/lib/finance/commission-leak-policy"
 
 /** The live "in escrow" status set, derived through the canonical predicate rather than a
  *  second hand-copy of the array — isInEscrow stays the one place that decision is made. */
@@ -938,9 +938,12 @@ export async function getExpenseSummary(
 export async function getAgentStats(userIdOrAgentId: string) {
   const empty = {
     activeDeals: 0,
-    pendingGCI: 0,
-    ytdVolume: 0,
-    ytdGCI: 0,
+    pendingGCI: null as number | null,
+    pendingGCINote: null as string | null,
+    pendingDeals: [] as OwnCommissionTotals["pendingDeals"],
+    ytdGCI: null as number | null,
+    ytdGCINote: null as string | null,
+    ytdClosings: null as number | null,
     newContactsToday: 0,
     contactCount: 0,
     activeTransactions: 0,
@@ -989,11 +992,25 @@ export async function getAgentStats(userIdOrAgentId: string) {
       .eq("brokerage_id", brokerageId).eq("agent_id", agentId).gte("created_at", today)),
   ])
 
+  // WAVE 159 (lane FB): THE MONEY TILES READ THE ONE FOLD. These were hard-coded 0 ("Would need commissions table"), so the
+  // home said "YTD Gross $0" while Coaching said "$22,572 GCI year-to-date" for the same agent. Now both read
+  // lib/finance/commission-leak-policy.ts foldOwnCommission over the SESSION agent's own deals: year-to-date gross is the
+  // RECORDED commission on this year's closed deals, pending is the deal ladder over the deals in escrow. A figure nobody
+  // recorded is null with its reason (the tile shows "—"), never $0; a refused read is null with "could not be read".
+  const money = await loadOwnCommissionTotals(supabase, { agentId, brokerageId })
+  if (!money.ok) {
+    console.error(`[agents.ts] getAgentStats: commission read refused: ${money.error}`)
+    degraded.push("commission")
+  }
+  const unread = "Your deals could not be read just now."
   return {
     activeDeals: activeTransactions,
-    pendingGCI: 0, // Would need commissions table
-    ytdVolume: 0, // Would need transactions with purchase_price
-    ytdGCI: 0, // Would need commissions table
+    pendingGCI: money.ok ? money.totals.pending : null,
+    pendingGCINote: money.ok ? money.totals.pendingNote : unread,
+    pendingDeals: money.ok ? money.totals.pendingDeals : [],
+    ytdGCI: money.ok ? money.totals.ytdGross : null,
+    ytdGCINote: money.ok ? money.totals.ytdNote : unread,
+    ytdClosings: money.ok ? money.totals.ytdClosings : null,
     newContactsToday,
     contactCount,
     activeTransactions,

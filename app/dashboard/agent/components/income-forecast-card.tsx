@@ -69,18 +69,19 @@ export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
     return (
       <Card className="border-sky-200 bg-gradient-to-br from-sky-50 to-white">
         <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base flex items-center gap-2">
-              <CalendarRange className="h-4 w-4 text-sky-600" />
+          {/* WAVE 159 (lane FB): at 360 px the title and the button shared one row and squeezed each other; they wrap now. */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base flex min-w-0 items-center gap-2">
+              <CalendarRange className="h-4 w-4 shrink-0 text-sky-600" />
               Income Forecast (30 / 60 / 90)
             </CardTitle>
-            <Button size="sm" variant="outline" disabled={refreshing} onClick={handleRefresh} className="h-7 text-xs gap-1.5">
+            <Button size="sm" variant="outline" disabled={refreshing} onClick={handleRefresh} className="h-7 shrink-0 text-xs gap-1.5">
               {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
               Run first forecast
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Pipeline × stage probability + sphere-referral expected value. Once the cron runs you&apos;ll see what you can expect to close in the next 30, 60, and 90 days.
+            Pipeline × stage probability + sphere-referral expected value. After tonight&apos;s update you&apos;ll see what you can expect to close in the next 30, 60, and 90 days — or run it now.
           </p>
         </CardHeader>
       </Card>
@@ -99,12 +100,12 @@ export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
   return (
     <Card className="border-sky-200 bg-gradient-to-br from-sky-50 via-white to-white">
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base flex items-center gap-2">
-            <CalendarRange className="h-4 w-4 text-sky-600" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-base flex min-w-0 items-center gap-2">
+            <CalendarRange className="h-4 w-4 shrink-0 text-sky-600" />
             Income Forecast (30 / 60 / 90)
           </CardTitle>
-          <Button size="sm" variant="ghost" disabled={refreshing} onClick={handleRefresh} className="h-7 text-xs gap-1.5">
+          <Button size="sm" variant="ghost" disabled={refreshing} onClick={handleRefresh} className="h-7 shrink-0 text-xs gap-1.5">
             {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
             Refresh
           </Button>
@@ -115,7 +116,7 @@ export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
         <div>
           <p className="text-[11px] text-muted-foreground uppercase tracking-wide">90-day forecast ({data.totalIncludesSphere ? "pipeline + sphere referrals" : "pipeline only"})</p>
           <div className="flex items-baseline gap-3 mt-0.5">
-            <p className="text-3xl font-bold text-sky-900 tabular-nums">{formatUsd(data.totalForecast90)}</p>
+            <p className="text-2xl font-bold text-sky-900 tabular-nums sm:text-3xl">{formatUsd(data.totalForecast90)}</p>
             {trend && data.weighted90Delta != null && (
               <span className={cn("inline-flex items-center gap-0.5 text-xs font-medium", trend.color)}>
                 {trend.icon}
@@ -129,7 +130,7 @@ export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
         </div>
 
         {/* 30 / 60 / 90 columns */}
-        <div className="grid grid-cols-3 gap-3 border-t pt-3">
+        <div className="grid grid-cols-1 gap-3 border-t pt-3 min-[400px]:grid-cols-3">
           <div>
             <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Next 30d</p>
             <p className="text-xl font-semibold tabular-nums mt-0.5">{formatUsd(data.weighted30)}</p>

@@ -1188,7 +1188,10 @@ export async function generateWeeklyPlan(params: {
       .eq("agent_id", params.agentId)
       .eq("year", startDate.getUTCFullYear()) // agent_goals partitions by year, not period
 
-    const { object: weeklyPlan } = await generateObject({
+    // WAVE 159 (lane FB): AI UNAVAILABLE IS A TYPED RESULT. A generation failure (no AI key configured, the gateway out of
+    // credit) is caught HERE and returned as `{ success: false, aiUnavailable: true, error }`: the receipt still settles FAILED
+    // (settleToolResult reads `error`), and the widget says why in words instead of reading a bare refusal.
+    const generated = await generateObject({
       model: resolveModel("anthropic/claude-sonnet-4-20250514"),
       schema: z.object({
         weekOverview: z.object({
@@ -1247,7 +1250,18 @@ Create a balanced weekly plan that:
 3. Handles admin efficiently
 4. Promotes work-life balance
 5. Aligns with goals`,
-    })
+    }).catch((aiError: unknown) => ({ aiError }))
+    if ("aiError" in generated) {
+      const { friendlyAiError, isAiBillingError, isAiConfigError } = await import("@/lib/ai/ai-error")
+      const aiError = generated.aiError
+      console.error("[generateWeeklyPlan] AI unavailable:", aiError instanceof Error ? aiError.message : String(aiError))
+      return {
+        success: false as const,
+        aiUnavailable: true as const,
+        error: isAiConfigError(aiError) || isAiBillingError(aiError) ? friendlyAiError(aiError) : "This week's plan could not be written right now.",
+      }
+    }
+    const weeklyPlan = generated.object
 
     // Save the weekly plan
     await bestEffort(supabase.from("weekly_plans").upsert({
@@ -1259,7 +1273,7 @@ Create a balanced weekly plan that:
 
     return { success: true, weeklyPlan }
     }
-    return brokerageId && userId ? ledgerSessionAction({ brokerageId: brokerageId, action: "calendar.weekly_plan.generate", actor: { type: "user", userId: userId }, subject: { type: "user", id: userId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { agent_id: params.agentId } }, ledgered).then((r) => ("weeklyPlan" in r ? r : { success: false as const, error: r.error ?? "Not run" })) : ledgered()
+    return brokerageId && userId ? ledgerSessionAction({ brokerageId: brokerageId, action: "calendar.weekly_plan.generate", actor: { type: "user", userId: userId }, subject: { type: "user", id: userId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { agent_id: params.agentId } }, ledgered).then((r) => ("weeklyPlan" in r || "aiUnavailable" in r ? r : { success: false as const, error: r.error ?? "Not run" })) : ledgered()
   } catch (error) {
     return handleError(error, "generateWeeklyPlan")
   }

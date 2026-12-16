@@ -810,6 +810,28 @@ export async function aggregatePendingApprovals(
   return items.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 }
 
+/**
+ * THE VIEWER'S PENDING APPROVALS — the ONE read behind every "N items waiting for your approval" (wave 159, lane FB).
+ * The agent home showed the banner ("2 items waiting for your approval", app/components/ApprovalsBanner.tsx via
+ * /api/approvals/pending) beside Today's focus saying "What needs your judgment: Nothing is waiting" — the brief never asked.
+ * Both now read this: the SESSION seat (who and which tenant come from the caller's session, never a parameter it was handed
+ * by a client), scoped by resolveAgentWorkListScope exactly as the route scoped it. A scope that cannot be read, or a refused
+ * source read, is `{ ok: false }` — never "nothing pending" (fail closed).
+ */
+export async function pendingApprovalsForViewer(seat: { userId: string; brokerageId: string; userType: string | null | undefined }): Promise<
+  { ok: true; items: UnifiedApprovalItem[] } | { ok: false; error: string }
+> {
+  try {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const ls = await resolveAgentWorkListScope(createServiceClient(), { userId: seat.userId, brokerageId: seat.brokerageId, userType: seat.userType })
+    if (!ls.ok) return { ok: false, error: "Your approval queue could not be scoped — try again in a moment." }
+    return { ok: true, items: await aggregatePendingApprovals(seat.brokerageId, null, { listScope: ls.scope }) }
+  } catch (e) {
+    console.error("[approval-queue] pending approvals read refused:", e instanceof Error ? e.message : String(e))
+    return { ok: false, error: "Your approval queue could not be read — try again in a moment." }
+  }
+}
+
 // ─── Dispatch approve / reject by prefix ─────────────────────────────────────
 
 export type CascadeOutcome =

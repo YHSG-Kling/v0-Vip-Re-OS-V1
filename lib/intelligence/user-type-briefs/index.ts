@@ -11,7 +11,7 @@
  * putting users.id there violated the FK and broke briefing caching entirely.
  */
 
-import type { UserTypeBrief } from "./types"
+import type { UserTypeBrief, BriefPriority } from "./types"
 import { generateBrokerBrief } from "./broker"
 import { generateTeamLeadBrief, isTeamLead } from "./team-lead"
 import {
@@ -48,21 +48,30 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
       // Reuse existing rich agent generator — wraps in the new shape
       const { generateDailyBriefing } = await import("@/lib/intelligence/daily-briefing-generator")
       const agent = await generateDailyBriefing(userId, brokerageId ?? "", forceRegenerate ?? false)
+      // WAVE 159 (lane FB): the approvals waiting on this agent, read through THE SAME helper the approvals banner's route
+      // reads (lib/kernel/approval-queue-aggregator.ts pendingApprovalsForViewer). The brief never asked, so "What needs your
+      // judgment" said "Nothing is waiting" under a banner reading "2 items waiting for your approval". Read live (never from
+      // the day's cached briefing) and appended LAST, so the day's top action is unchanged. A queue that could not be read
+      // says so — it never reads as "nothing waiting".
+      const approvals = brokerageId ? await agentApprovalsPriority({ userId, brokerageId }) : null
       return {
         userId: agent.user_id ?? agent.agent_id ?? userId,
         userType: "agent",
         brokerageId: agent.brokerage_id,
         briefingDate: agent.briefing_date,
         summary: agent.summary,
-        priorities: (agent.top_priority_actions ?? []).map((p, i) => ({
-          id: `agent-priority-${i}`,
-          title: p.action,
-          body: p.context,
-          severity:
-            p.priority === "high" ? "high" : p.priority === "medium" ? "medium" : "low",
-          manager: p.manager,
-          ctas: buildAgentPriorityCtas(p),
-        })),
+        priorities: [
+          ...(agent.top_priority_actions ?? []).map((p, i): BriefPriority => ({
+            id: `agent-priority-${i}`,
+            title: p.action,
+            body: p.context,
+            severity:
+              p.priority === "high" ? "high" : p.priority === "medium" ? "medium" : "low",
+            manager: p.manager,
+            ctas: buildAgentPriorityCtas(p),
+          })),
+          ...(approvals ? [approvals] : []),
+        ],
         metrics: [
           { label: "Hot contacts", value: agent.hot_leads?.length ?? 0, href: "/crm?filter=hot" }, // QZ09: these are the agent's CONTACTS (an agent sees no lead KPI)
           { label: "Deals at risk", value: agent.deals_at_risk?.length ?? 0, href: "/dashboard/transactions?risk=high" },
@@ -123,6 +132,32 @@ function emptyBrief(userId: string, userType: string, brokerageId: string | null
     priorities: [],
     metrics: [],
     generatedAt: new Date().toISOString(),
+  }
+}
+
+/**
+ * WAVE 159 (lane FB): the agent's approvals as ONE brief priority — the same count the approvals banner shows, read through
+ * the same helper (pendingApprovalsForViewer). Its id starts "pending-approvals", which Today's focus files under "What needs
+ * your judgment" (app/components/shell/todays-focus-card.tsx LENS_BY_ID_PREFIX). None waiting → no item (the card's own
+ * "Nothing is waiting on your decision" is then TRUE). A queue that could not be read → an item that says so.
+ */
+async function agentApprovalsPriority(seat: { userId: string; brokerageId: string }): Promise<BriefPriority | null> {
+  const { pendingApprovalsForViewer } = await import("@/lib/kernel/approval-queue-aggregator")
+  const pending = await pendingApprovalsForViewer({ userId: seat.userId, brokerageId: seat.brokerageId, userType: "agent" })
+  if (!pending.ok) {
+    return {
+      id: "pending-approvals-unread", lens: "needs_judgment", severity: "medium",
+      title: "Your approval queue could not be checked", body: pending.error,
+      ctas: [{ label: "Open approvals", href: "/approvals" }],
+    }
+  }
+  const n = pending.items.length
+  if (n === 0) return null
+  return {
+    id: "pending-approvals", lens: "needs_judgment", severity: n >= 5 ? "high" : "medium",
+    title: `${n} ${n === 1 ? "item" : "items"} waiting for your approval`,
+    body: "Content and offers your AI team staged go out only after you approve them.",
+    ctas: [{ label: "Review them", href: "/approvals" }],
   }
 }
 

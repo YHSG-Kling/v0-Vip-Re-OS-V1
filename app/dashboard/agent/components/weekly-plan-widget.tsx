@@ -34,11 +34,14 @@ export function WeeklyPlanWidget({ agentId }: Props) {
   // action when the AI service does not answer — used to fall through to "No plan generated for this week yet" (and a throw
   // escaped as an unhandled rejection), so "nobody could write it" read as "nothing was asked for". It is said now, in words.
   const [failed, setFailed] = useState(false)
+  // WAVE 159 (lane FB): the action's typed "AI unavailable" result (it used to throw) — its words, shown under the failure line.
+  const [unavailableReason, setUnavailableReason] = useState<string | null>(null)
   const [, startTransition] = useTransition()
 
   async function load(forceRegenerate = false) {
     setLoading(true)
     setFailed(false)
+    setUnavailableReason(null)
     try {
       const result = await generateWeeklyPlan({
         agentId,
@@ -50,6 +53,7 @@ export function WeeklyPlanWidget({ agentId }: Props) {
       } else {
         setPlan(null)
         setFailed(true)
+        if ((result as any).aiUnavailable) setUnavailableReason((result as any).error ?? null)
       }
     } catch {
       setPlan(null)
@@ -110,6 +114,9 @@ export function WeeklyPlanWidget({ agentId }: Props) {
         ) : failed ? (
           <div role="status" className="text-sm text-muted-foreground text-center py-4 space-y-2">
             <p>This week&apos;s plan could not be written right now. Nothing was changed.</p>
+            {unavailableReason && unavailableReason !== "This week's plan could not be written right now." && (
+              <p className="text-xs">{unavailableReason}</p>
+            )}
             <Button size="sm" variant="outline" onClick={() => load()}>
               Try again
             </Button>

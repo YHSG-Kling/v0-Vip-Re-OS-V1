@@ -191,7 +191,7 @@ export async function executeAITool(toolName: string, inputData: any, context: a
 // compliance-first ruling keeps it maintained, and its violations land in the
 // canonical compliance ledger rather than this twin's activities rows.
 
-// TOMBSTONE (wave 158, lane 158P): generateCopilotPlan MOVED VERBATIM to app/actions/copilot.ts:1209 — the copilot's
+// TOMBSTONE (wave 158, lane 158P): generateCopilotPlan MOVED VERBATIM to app/actions/copilot.ts:1235 — the copilot's
 // contact actions live there. Here it pulled this file's whole AI-tool dispatcher into the CRM page's import graph.
 
 /**

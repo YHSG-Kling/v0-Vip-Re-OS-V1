@@ -46,7 +46,7 @@ import { createTask } from "@/app/actions/tasks"
 
 interface WeeklyReport {
   id: string
-  overall_score: number
+  overall_score: number | null; score_basis?: string // the score's basis in words (lib/kernel/agent-coaching.ts)
   headline: string
   wins: string[]
   gaps: string[]
@@ -149,18 +149,15 @@ function ScoreDial({ score }: { score: number }) {
     score >= 80 ? "#22c55e" : score >= 60 ? "#f59e0b" : score >= 40 ? "#f97316" : "#ef4444"
 
   return (
-    <div className="relative mx-auto h-36 w-36">
-      <svg className="h-full w-full -rotate-90" viewBox="0 0 140 140">
-        {/* Background circle */}
+    <div className="relative mx-auto h-36 w-36" role="img" aria-label={`Weekly coaching score: ${score} out of 100`}>
+      <svg className="h-full w-full -rotate-90" viewBox="0 0 140 140" aria-hidden="true">
         <circle
-          cx="70"
-          cy="70"
+          cx="70" cy="70"
           r={radius}
           fill="none"
           stroke="#e5e7eb"
           strokeWidth="12"
         />
-        {/* Progress circle */}
         <circle
           cx="70"
           cy="70"
@@ -176,7 +173,7 @@ function ScoreDial({ score }: { score: number }) {
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span className="text-3xl font-bold text-foreground">{score}</span>
-        <span className="text-xs text-muted-foreground">Score</span>
+        <span className="text-xs text-muted-foreground">out of 100</span>
       </div>
     </div>
   )
@@ -484,14 +481,14 @@ export function CoachingDashboardClient({
       }
 
       setLocalSuggestions((prev) => prev.filter((s) => s.id !== id))
-      toast.success(action === "executed" ? "Action executed" : "Suggestion dismissed")
+      toast.success(action === "executed" ? "Marked done" : "Suggestion dismissed")
     } finally {
       setExecutingId(null)
     }
   }
 
   return (
-    <div className="min-h-screen bg-background p-6">
+    <div className="min-h-screen bg-background p-4 sm:p-6">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-foreground">Training & Coaching</h1>
         <p className="text-muted-foreground">
@@ -596,7 +593,10 @@ export function CoachingDashboardClient({
             <CardContent className="space-y-4">
               {weeklyReport ? (
                 <>
-                  <ScoreDial score={weeklyReport.overall_score} />
+                  {/* No activity is NO score (lib/kernel/agent-coaching.ts coachingScore → null); a score says what it measures. */}
+                  {weeklyReport.overall_score != null && (<>
+                    <ScoreDial score={weeklyReport.overall_score} />
+                    {weeklyReport.score_basis && <p className="text-center text-xs text-muted-foreground">{weeklyReport.score_basis}</p>}</>)}
                   <p className="text-center text-sm font-medium text-foreground">
                     {weeklyReport.headline}
                   </p>
@@ -616,8 +616,8 @@ export function CoachingDashboardClient({
                     </ul>
                   </div>}
 
-                  {/* Gaps */}
-                  <div>
+                  {/* Gaps — like Wins, no heading over nothing; the focused gap is the Top Recommendation below, said once. */}
+                  {(weeklyReport.gaps?.length ?? 0) > 0 && <div>
                     <h4 className="mb-2 flex items-center gap-1 text-sm font-medium text-amber-700">
                       <AlertTriangle className="h-4 w-4" />
                       Areas to Improve
@@ -629,7 +629,7 @@ export function CoachingDashboardClient({
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </div>}
 
                   {/* Top Recommendation */}
                   <div className="rounded-lg bg-primary/10 p-3">
@@ -734,7 +734,7 @@ export function CoachingDashboardClient({
                   </TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="buyers" className="max-h-[600px] overflow-y-auto">
+                <TabsContent value="buyers" className="lg:max-h-[600px] lg:overflow-y-auto">
                   {buyerListUnread || buyerCoachingUnread > 0 ? (
                     <p role="status" className="mb-3 flex items-start gap-2 rounded-lg border border-vip-caution/40 bg-vip-caution/10 px-3 py-2 text-sm text-foreground">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-vip-caution" aria-hidden="true" />
@@ -748,6 +748,13 @@ export function CoachingDashboardClient({
                       <div className="py-12 text-center">
                         <Users className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
                         <p className="text-muted-foreground">No active buyers in pipeline</p>
+                        {/* A first step, not a dead end (wave 159 FB): the contact form opens on the Buyer type. */}
+                        <Button asChild size="sm" variant="outline" className="mt-4">
+                          <Link href="/crm/contacts/new">
+                            <Users className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                            Add a buyer
+                          </Link>
+                        </Button>
                       </div>
                     )
                   ) : (
@@ -764,7 +771,7 @@ export function CoachingDashboardClient({
                   )}
                 </TabsContent>
 
-                <TabsContent value="sellers" className="max-h-[600px] overflow-y-auto">
+                <TabsContent value="sellers" className="lg:max-h-[600px] lg:overflow-y-auto">
                   {sellerCoaching.length === 0 ? (
                     <div className="py-12 text-center">
                       <Home className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
@@ -785,7 +792,7 @@ export function CoachingDashboardClient({
                 </TabsContent>
 
                 {/* Goal Coaching Tab */}
-                <TabsContent value="goals" className="max-h-[600px] overflow-y-auto space-y-4">
+                <TabsContent value="goals" className="space-y-4 lg:max-h-[600px] lg:overflow-y-auto">
                   {goalCoachingLoading ? (
                     <div className="flex items-center gap-2 py-8 justify-center text-muted-foreground text-sm">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -894,7 +901,7 @@ export function CoachingDashboardClient({
                 </TabsContent>
 
                 {/* AI Insights Tab */}
-                <TabsContent value="insights" className="max-h-[600px] overflow-y-auto space-y-4">
+                <TabsContent value="insights" className="space-y-4 lg:max-h-[600px] lg:overflow-y-auto">
                   {aiInsightsLoading ? (
                     <div className="flex items-center gap-2 py-8 justify-center text-muted-foreground text-sm">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -979,7 +986,7 @@ export function CoachingDashboardClient({
                 Interventions ({localInterventions.length})
               </CardTitle>
             </CardHeader>
-            <CardContent className="max-h-[300px] space-y-3 overflow-y-auto">
+            <CardContent className="space-y-3 lg:max-h-[300px] lg:overflow-y-auto">
               {localInterventions.length === 0 ? (
                 <p className="py-4 text-center text-sm text-muted-foreground">
                   No active interventions
@@ -1042,9 +1049,9 @@ export function CoachingDashboardClient({
               <CardContent className="space-y-3">
                 {callCoachingTips.map((tip, i) => (
                   <div key={`${tip.category}-${i}`} className="rounded-lg border bg-card p-3">
-                    <div className="mb-1 flex items-start justify-between gap-2">
+                    <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
                       {/* WAVE 159 round Z (lane ZP, running app): the stored insight_type ("objection_handling") showed as "Objection_handling" */}
-                      <Badge variant="outline" className="capitalize">{String(tip.category ?? "").replace(/_/g, " ")}</Badge>
+                      <Badge variant="outline" className="max-w-full whitespace-normal text-left capitalize">{String(tip.category ?? "").replace(/_/g, " ")}</Badge>
                       <Badge
                         variant="outline"
                         className={tip.priority === "high"
@@ -1070,7 +1077,7 @@ export function CoachingDashboardClient({
                 Suggestions ({localSuggestions.length})
               </CardTitle>
             </CardHeader>
-            <CardContent className="max-h-[300px] space-y-3 overflow-y-auto">
+            <CardContent className="space-y-3 lg:max-h-[300px] lg:overflow-y-auto">
               {localSuggestions.length === 0 ? (
                 <p className="py-4 text-center text-sm text-muted-foreground">
                   No pending suggestions
@@ -1081,8 +1088,8 @@ export function CoachingDashboardClient({
                     key={suggestion.id}
                     className="rounded-lg border bg-card p-3"
                   >
-                    <div className="mb-2 flex items-start justify-between">
-                      <p className="text-sm font-medium text-foreground">{suggestion.title}</p>
+                    <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                      <p className="min-w-0 break-words text-sm font-medium text-foreground">{suggestion.title}</p>
                       {/* WAVE 159 round Z (lane ZP, running app): priority is the word the CHECK admits (low | medium | high); "P{priority}" printed "Phigh" */}
                       {suggestion.priority ? <Badge variant="secondary" className="capitalize">{String(suggestion.priority).replace(/_/g, " ")}</Badge> : null}
                     </div>
@@ -1098,7 +1105,7 @@ export function CoachingDashboardClient({
                         {executingId === suggestion.id ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
                         ) : (
-                          "Execute"
+                          "Mark done"
                         )}
                       </Button>
                       <Button

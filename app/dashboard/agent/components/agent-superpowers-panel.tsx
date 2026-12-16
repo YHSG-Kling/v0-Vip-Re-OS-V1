@@ -534,11 +534,9 @@ export function AgentSuperpowersPanel({ agentId, brokerageId, hotLeadName }: Age
                           <p className="text-xs text-muted-foreground mb-3">
                             Take this content to the full studio to add images, schedule posts, track performance, and more.
                           </p>
-                          <Link href={power.href} className="block">
-                            <Button className="w-full" size="sm">
-                              {power.linkText}
-                            </Button>
-                          </Link>
+                          <Button asChild className="w-full" size="sm">
+                            <Link href={power.href}>{power.linkText}</Link>
+                          </Button>
                         </div>
                       </div>
                     )}
@@ -548,7 +546,7 @@ export function AgentSuperpowersPanel({ agentId, brokerageId, hotLeadName }: Age
                 {/* Footer */}
                 <DialogFooter className="border-t pt-4 flex-row items-center justify-between">
                   <p className="text-xs text-muted-foreground">
-                    Content generated instantly with GPT-4 • Compliance verified • Your brand voice applied
+                    Content generated instantly • Compliance checked • Your brand voice applied
                   </p>
                   <DialogClose asChild>
                     <Button variant="outline">Close</Button>
@@ -563,15 +561,18 @@ export function AgentSuperpowersPanel({ agentId, brokerageId, hotLeadName }: Age
         <div className="p-4 bg-muted/50 rounded-lg">
           <div className="flex items-center gap-2 mb-3">
             <Megaphone className="h-5 w-5 text-primary" />
-            <p className="text-sm font-medium">Launch a Full Campaign — one action, all channels</p>
+            <p className="min-w-0 text-sm font-medium">Launch a Full Campaign — one action, all channels</p>
           </div>
-          <div className="flex gap-2">
-            <Link href="/dashboard/campaigns/sequences">
-              <Button variant="outline" size="sm">Launch Listing Campaign</Button>
-            </Link>
-            <Link href="/dashboard/marketing/studio">
-              <Button variant="outline" size="sm">Marketing Studio</Button>
-            </Link>
+          {/* WAVE 159 (lane FB): the two buttons sat on one row that could not wrap, so "Marketing Studio" was clipped past the
+              card's edge at 360/390 and in the narrow column at 1280/1440. The row wraps now, and each button fills the width on
+              a phone. One element per control (a Button rendered as the link), never a button nested inside a link. */}
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm" className="w-full sm:w-auto">
+              <Link href="/dashboard/campaigns/sequences">Launch Listing Campaign</Link>
+            </Button>
+            <Button asChild variant="outline" size="sm" className="w-full sm:w-auto">
+              <Link href="/dashboard/marketing/studio">Marketing Studio</Link>
+            </Button>
           </div>
         </div>
       </CardContent>
