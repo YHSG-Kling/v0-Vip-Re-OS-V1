@@ -410,7 +410,7 @@
     "lib/kernel/write-sentinel.ts": 1,
     "lib/lead-assignment/rule-matcher.ts": 2,
     "lib/lead-governance/protected-class-signals.ts": 4,
-    "lib/lead-governance/seller-signal-strength.ts": 4,
+    "lib/lead-governance/seller-signal-strength.ts": 3,
     "lib/lead-intelligence/behavioral-summary.ts": 4,
     "lib/lead-intelligence/person-identification-supplier.ts": 1,
     "lib/lead-intelligence/visitor-email-capture.ts": 1,
@@ -666,7 +666,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14681,
+  "census": 14696,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -675,7 +675,7 @@
     "app/(external-portal)/components/os/external-doc-status-panel.tsx": 1,
     "app/(external-portal)/components/os/external-next-actions-panel.tsx": 1,
     "app/(external-portal)/components/os/external-partner-command-strip.tsx": 1,
-    "app/academy/components/os/academy-command-strip.tsx": 3,
+    "app/academy/components/os/academy-command-strip.tsx": 4,
     "app/academy/components/os/ai-tutor-panel.tsx": 1,
     "app/academy/components/os/embedded-leaderboard-widget.tsx": 1,
     "app/academy/components/os/learning-path-panel.tsx": 1,
@@ -1036,7 +1036,7 @@
     "app/actions/missions.ts": 7,
     "app/actions/mls-check.ts": 1,
     "app/actions/movement-signals.ts": 6,
-    "app/actions/multi-persona.ts": 27,
+    "app/actions/multi-persona.ts": 28,
     "app/actions/negotiation-copilot.ts": 2,
     "app/actions/negotiation-strategy.ts": 6,
     "app/actions/neighbor-notifications.ts": 5,
@@ -1879,7 +1879,7 @@
     "app/components/features/offers/offer-workspace.tsx": 1,
     "app/components/features/onboarding/AISetupAssistant.tsx": 1,
     "app/components/features/portal/base/PortalNav.tsx": 1,
-    "app/components/features/portal/portal-facts.ts": 5,
+    "app/components/features/portal/portal-facts.ts": 6,
     "app/components/features/transactions/repair-copilot-panel.tsx": 1,
     "app/components/features/video/VideosDashboard.tsx": 4,
     "app/components/financials/CapProgressBar.tsx": 1,
@@ -2057,7 +2057,7 @@
     "app/crm/actions/ask-relationship-ai.ts": 1,
     "app/crm/components/ai-pilot-control.tsx": 1,
     "app/crm/components/closing-workflow-tab.tsx": 1,
-    "app/crm/components/contact-header-card.tsx": 1,
+    "app/crm/components/contact-header-card.tsx": 2,
     "app/crm/components/contacts-analytics-strip.tsx": 3,
     "app/crm/components/financial-verification-panel.tsx": 1,
     "app/crm/components/listing-consultation-scheduler.tsx": 1,
@@ -2368,7 +2368,7 @@
     "app/dashboard/content/panels/performance-costs-panel.tsx": 1,
     "app/dashboard/content/panels/seo-hashtags-panel.tsx": 1,
     "app/dashboard/coordination/coordination-dashboard-client.tsx": 1,
-    "app/dashboard/coordinator/components/closing-readiness-gate.tsx": 1,
+    "app/dashboard/coordinator/components/closing-readiness-gate.tsx": 2,
     "app/dashboard/coordinator/components/os/closing-prep-panel.tsx": 1,
     "app/dashboard/coordinator/components/os/compliance-monitor-panel.tsx": 1,
     "app/dashboard/coordinator/components/os/coordinator-command-strip.tsx": 1,
@@ -2816,6 +2816,7 @@
     "app/dashboard/transactions/components/transaction-command-strip.tsx": 1,
     "app/dashboard/transactions/deals-lost-board.tsx": 1,
     "app/dashboard/transactions/portfolio-risk-scan.tsx": 1,
+    "app/dashboard/transactions/score-deal-button.tsx": 1,
     "app/dashboard/vendors/bench-coverage-panel.tsx": 1,
     "app/dashboard/vendors/premium-placement-panel.tsx": 1,
     "app/dashboard/vendors/vendor-access-panel.tsx": 1,
@@ -3285,7 +3286,7 @@
     "lib/auth/require-brokerage-admin.ts": 1,
     "lib/auth/require-caller.ts": 15,
     "lib/auth/resolve-user-role.ts": 14,
-    "lib/auth/role-grants.ts": 10,
+    "lib/auth/role-grants.ts": 11,
     "lib/auth/useAuth.ts": 1,
     "lib/avm/provider-chain.ts": 10,
     "lib/behavior-learning/prediction-engine.ts": 2,
@@ -3549,7 +3550,7 @@
     "lib/contact-promotion/qualification.ts": 2,
     "lib/contact-promotion/welcome-avatar-video.ts": 1,
     "lib/contact-promotion/welcome-situation.ts": 2,
-    "lib/contact-types.ts": 11,
+    "lib/contact-types.ts": 14,
     "lib/contact-validation.ts": 3,
     "lib/contacts/accessibility-preferences.ts": 5,
     "lib/contacts/buyer-stage.ts": 1,
@@ -3681,7 +3682,7 @@
     "lib/education/content-freshness.ts": 5,
     "lib/education/curriculum-author.ts": 8,
     "lib/education/dedup-guard.ts": 4,
-    "lib/education/delivery-format.ts": 5,
+    "lib/education/delivery-format.ts": 7,
     "lib/education/depth-reauthor.ts": 3,
     "lib/education/knowledge-gap-detector.ts": 1,
     "lib/education/onboarding-authoring.ts": 2,
@@ -3795,7 +3796,7 @@
     "lib/finance/scoped-accounting-export.ts": 2,
     "lib/finance/tax-assistance.ts": 1,
     "lib/finance/tax-planning.ts": 10,
-    "lib/finance/team-pl-writer.ts": 2,
+    "lib/finance/team-pl-writer.ts": 3,
     "lib/finance/team-pl.ts": 1,
     "lib/finance/usage-metering.ts": 1,
     "lib/financials/revenue-projection.ts": 3,
@@ -4751,7 +4752,7 @@
     "lib/portal/question-answer-decision.ts": 16,
     "lib/portal/require-contact-access.ts": 2,
     "lib/portal/resolve-education-context.ts": 1,
-    "lib/portal/resolve-seller-context.ts": 4,
+    "lib/portal/resolve-seller-context.ts": 5,
     "lib/portal/saved-homes.ts": 9,
     "lib/portal/seller-context-presentation.ts": 1,
     "lib/portal/seller-journey-copy.ts": 2,
@@ -4932,7 +4933,7 @@
     "lib/services/social-publishing.service.ts": 5,
     "lib/services/transaction-management.service.ts": 4,
     "lib/settings/brokerage-settings-columns.ts": 5,
-    "lib/settings/brokerage-settings-merge.ts": 1,
+    "lib/settings/brokerage-settings-merge.ts": 2,
     "lib/showings/dispatchers.ts": 3,
     "lib/showings/showing-brief.ts": 3,
     "lib/showings/showingtime-ingest.ts": 3,
@@ -5337,6 +5338,7 @@
     "app/academy/components/os/academy-command-strip.tsx": [
       "AcademyCommandStrip",
       "categoryCountLabel",
+      "academyCategoryState",
       "CategoryCard"
     ],
     "app/academy/components/os/ai-tutor-panel.tsx": [
@@ -7881,6 +7883,7 @@
       "trackConditionClearance",
       "trackTitleIssues",
       "calculateComplianceRiskScore",
+      "requestCoordinatorProfileSetup",
       "bulkUpdateMilestones",
       "getCoordinatorDashboard",
       "getLenderDashboard",
@@ -11478,7 +11481,8 @@
       "buyerSearchFacts",
       "fillWidgetsFromSearchFacts",
       "listingMarketLine",
-      "sellerVendorTeam"
+      "sellerVendorTeam",
+      "sellerVendorPage"
     ],
     "app/components/features/transactions/repair-copilot-panel.tsx": [
       "RepairCoPilotPanel"
@@ -12050,6 +12054,7 @@
       "ClosingWorkflowTab"
     ],
     "app/crm/components/contact-header-card.tsx": [
+      "contactPhoneNumbers",
       "ContactHeaderCard"
     ],
     "app/crm/components/contacts-analytics-strip.tsx": [
@@ -13007,7 +13012,8 @@
       "CoordinationDashboardClient"
     ],
     "app/dashboard/coordinator/components/closing-readiness-gate.tsx": [
-      "ClosingReadinessGate"
+      "ClosingReadinessGate",
+      "AskAdminSetupButton"
     ],
     "app/dashboard/coordinator/components/os/closing-prep-panel.tsx": [
       "ClosingPrepPanel"
@@ -14440,6 +14446,9 @@
     ],
     "app/dashboard/transactions/portfolio-risk-scan.tsx": [
       "PortfolioRiskScan"
+    ],
+    "app/dashboard/transactions/score-deal-button.tsx": [
+      "ScoreDealButton"
     ],
     "app/dashboard/vendors/bench-coverage-panel.tsx": [
       "BenchCoveragePanel"
@@ -16649,6 +16658,7 @@
     ],
     "lib/auth/role-grants.ts": [
       "readRoleGrants",
+      "authorityRankOf",
       "selectTenantGrant",
       "selectTenantBrokerageId",
       "selectVendorGrant",
@@ -18252,6 +18262,9 @@
       "canonicalContactType",
       "isStorableContactType",
       "isLifetimeCustomerType",
+      "contactRosterOrTerms",
+      "contactRosterOrFilter",
+      "isOnContactRoster",
       "isLifetimeRelationshipType",
       "isBuyerSideContactType",
       "classifyContactType",
@@ -19127,6 +19140,8 @@
     "lib/education/delivery-format.ts": [
       "resolveMaterialFormat",
       "channelsForFormat",
+      "academyResourceType",
+      "isAuthoredAcademyType",
       "isVideoFormat",
       "voiceForAudience",
       "resolveContactDeliveryFormat"
@@ -19859,7 +19874,8 @@
     ],
     "lib/finance/team-pl-writer.ts": [
       "runTeamPnl",
-      "runTeamPnlAll"
+      "runTeamPnlAll",
+      "readTeamMonthBooks"
     ],
     "lib/finance/team-pl.ts": [
       "computeTeamPnl"
@@ -26140,9 +26156,10 @@
       "resolveEducationContext"
     ],
     "lib/portal/resolve-seller-context.ts": [
+      "readSellerListing",
       "resolveSellerContext",
       "getShowingStats",
-      "getRecentFeedback",
+      "readRecentFeedback",
       "getOfferSummary"
     ],
     "lib/portal/saved-homes.ts": [
@@ -27194,6 +27211,7 @@
       "saveReputationProfiles"
     ],
     "lib/settings/brokerage-settings-merge.ts": [
+      "nextVersion",
       "mergeBrokerageSettings"
     ],
     "lib/showings/dispatchers.ts": [
