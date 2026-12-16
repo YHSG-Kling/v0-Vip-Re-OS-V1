@@ -4804,7 +4804,7 @@ export function TransactionDetailClient({
                               <p className="text-xs text-muted-foreground mt-1">{a.resolution_notes}</p>
                             )}
                             {a.status !== "pass" && a.status !== "waived" && evidenceFor !== a.id && (
-                              <Button size="sm" variant="outline" className="mt-2 h-7 text-xs" onClick={() => { setEvidenceFor(a.id); setEvidenceDocId(""); setEvidenceNote("") }}>
+                              <Button size="sm" variant="outline" className="mt-2 min-h-touch text-xs sm:min-h-0 sm:h-7" onClick={() => { setEvidenceFor(a.id); setEvidenceDocId(""); setEvidenceNote("") }}>
                                 {a.status === "needs_review" ? "Add more evidence" : "Submit evidence"}
                               </Button>
                             )}
@@ -4825,7 +4825,7 @@ export function TransactionDetailClient({
                                   placeholder="For example: seller signed and initialed every page on March 3; copy uploaded to the deal." />
                                 <p className="text-xs text-muted-foreground">A reviewer verifies it — the compliance officer or a broker who is not on this deal. You cannot verify your own evidence.</p>
                                 <div className="flex gap-2">
-                                  <Button size="sm" className="h-7 text-xs" disabled={isPending} onClick={() => {
+                                  <Button size="sm" className="min-h-touch text-xs sm:min-h-0 sm:h-7" disabled={isPending} onClick={() => {
                                     startTransition(async () => {
                                       const { submitComplianceEvidence } = await import("@/app/actions/transaction-compliance")
                                       const res = await submitComplianceEvidence({ checkId: a.id, transactionId: transaction.id, documentId: evidenceDocId || null, source: "deal_upload", note: evidenceNote })
@@ -4833,7 +4833,7 @@ export function TransactionDetailClient({
                                       else toast.error(res.error ?? "The evidence could not be submitted")
                                     })
                                   }}>Send for review</Button>
-                                  <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEvidenceFor(null)}>Cancel</Button>
+                                  <Button size="sm" variant="ghost" className="min-h-touch text-xs sm:min-h-0 sm:h-7" onClick={() => setEvidenceFor(null)}>Cancel</Button>
                                 </div>
                               </div>
                             )}

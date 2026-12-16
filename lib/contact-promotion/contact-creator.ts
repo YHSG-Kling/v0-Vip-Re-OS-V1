@@ -618,11 +618,11 @@ async function convertLeadOnce(
       if (!error) { contact = row; break }
       const message = String(error.message ?? "")
       const absentColumnRefusal = error.code ? ["42703", "PGRST204"].includes(String(error.code)) : /does not exist|schema cache/.test(message)
-      const absent = absentColumnRefusal ? pendingContactCols.find((c) => c in payload && message.includes(c)) : undefined
-      if (!absent) throw new Error(`Failed to create contact: ${message}`)
-      const p = LEAD_CONTACT_FIELD_DICTIONARY.pending[absent as keyof typeof LEAD_CONTACT_FIELD_DICTIONARY.pending]
-      pending.push({ field: `contacts.${absent}`, packet: p.packet, group: p.group })
-      const { [absent]: _dropped, ...rest } = payload
+      const absentContactColumn = absentColumnRefusal ? pendingContactCols.find((c) => c in payload && message.includes(c)) : undefined
+      if (!absentContactColumn) throw new Error(`Failed to create contact: ${message}`)
+      const p = LEAD_CONTACT_FIELD_DICTIONARY.pending[absentContactColumn as keyof typeof LEAD_CONTACT_FIELD_DICTIONARY.pending]
+      pending.push({ field: `contacts.${absentContactColumn}`, packet: p.packet, group: p.group })
+      const { [absentContactColumn]: _dropped, ...rest } = payload
       payload = rest
     }
     if (!contact) throw new Error("Failed to create contact: no row came back")

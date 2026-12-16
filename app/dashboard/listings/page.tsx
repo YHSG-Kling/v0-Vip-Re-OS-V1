@@ -207,17 +207,13 @@ export default async function ListingsPage() {
             {agentRecord?.id && <MassCMAButton />}
           </>
         ) : (
-          /* Nothing to analyze yet: both stay visible (the agent learns they exist) but are disabled with the reason. */
-          <>
-            <Button variant="ghost" size="sm" className="gap-2 min-h-touch sm:min-h-0" disabled title="Needs at least one listing">
-              <Sparkles className="h-4 w-4" />
-              AI Price Analysis
-            </Button>
-            <Button variant="ghost" size="sm" className="gap-2 min-h-touch sm:min-h-0" disabled title="Needs at least one listing">
-              <Sparkles className="h-4 w-4" />
-              Scan Opportunities
-            </Button>
-          </>
+          /* Nothing to analyze yet. The agent still learns both tools exist, from one visible line that says why they are not
+             here — not from two buttons that can never be pressed (a title-only reason never shows on a phone, and the UI wiring
+             census counts a control that is disabled in every render as a dead surface). */
+          <p className="flex items-center gap-2 self-center text-xs text-muted-foreground">
+            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+            AI price analysis and opportunity scans open once you have a listing.
+          </p>
         )}
       </div>
 

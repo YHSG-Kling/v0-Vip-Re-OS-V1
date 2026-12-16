@@ -344,6 +344,7 @@ export interface ClassifiedSite extends HonestSite { cls: SurfaceClass | null; d
  * against the tree (C3: a row whose sentence is gone fails, so the list can never outlive the copy it explains).
  */
 export const CLASSIFIED_SURFACES: ReadonlyArray<{ file: string; match?: string; cls: SurfaceClass; why: string; action: string }> = [
+  { file: "app/components/features/admin/overage-calculator.tsx", match: "Usage projection isn't available yet", cls: "implemented-missing-owner-config", why: "the overage projection is built; it has nothing to project against when the tenant has no subscription on record or the subscription has no plan limits (wave 159 round QZ, lane FJ: the typed `unavailable` result, never a $0 exposure)", action: "kept: honest configuration copy, with a link to this period's usage" },
   { file: "app/components/settings/BenefitOfferingsCard.tsx", cls: "implemented-missing-owner-config", why: "the brokerage has not described its benefit distribution — a tenant-owner setting on the same card", action: "kept: honest owner-setting copy (the toggle pays nothing until the distribution is described)" },
   // TOMBSTONE (wave 152, lane 152J — C3: a row whose sentence is gone is deleted): the portal dialog's "Storage not
   // configured. Please contact support." is gone. A storage refusal is now told to the Contact in the presenter's words

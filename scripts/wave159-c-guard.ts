@@ -797,6 +797,7 @@ const SWEEP_REVIEWED: Array<{ file: string; match: string; n: number; verdict: "
   { file: "lib/video/body-visual-model.ts", match: "* 0.06", n: 2, verdict: "legitimate", why: "video safe-area margins, not money" },
   { file: "remotion/ProductPromoReel.tsx", match: "* 0.06", n: 1, verdict: "legitimate", why: "font size relative to frame width, not money" },
   { file: "remotion/ProductPromoReel.tsx", match: "* 0.03", n: 1, verdict: "legitimate", why: "font size relative to frame width, not money" },
+  { file: "app/dashboard/marketing/video-staging/staging-client.tsx", match: "* 0.03", n: 2, verdict: "legitimate", why: "frame-preview text inset, 3% of the frame width on each side (wave 159 round QZ), not money" },
   { file: "lib/kernel/broker-objectives.ts", match: "gci: 0.1", n: 2, verdict: "legitimate", why: "relevance weight of the GCI signal in an objective map, not a rate or money" },
   { file: "lib/kernel/appraisal-negotiation.ts", match: "* 0.03", n: 1, verdict: "legitimate", why: "economics.expectedValueUsd is read only by the model router (lib/ai/models.ts shouldUseExpensiveReasoning) to pick a model tier; never shown, stored as revenue, or invoiced" },
   { file: "lib/offers/offer-strategy-advisor.ts", match: "* 0.025", n: 1, verdict: "legitimate", why: "economics.expectedValueUsd — the same model-routing value hint, never shown or summed as money" },
