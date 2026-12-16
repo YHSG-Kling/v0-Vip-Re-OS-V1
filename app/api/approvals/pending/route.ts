@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { getAgentContext } from "@/lib/identity"
-import { aggregatePendingApprovals } from "@/lib/kernel/approval-queue-aggregator"
+import { pendingApprovalsForViewer } from "@/lib/kernel/approval-queue-aggregator"
 
 /**
  * Daily approval queue — unified across content channels.
@@ -45,16 +45,14 @@ export async function GET() {
     // (or a one-office tenant) and compliance see the tenant, an office broker their offices, a team lead their teams, an agent
     // their own; a contact, vendor or lead-desk seat sees nothing. It listed the whole tenant to every non-agent seat before.
     // A scope that cannot be read refuses (fail closed). agentScopeId is no longer passed: the scope supersedes it.
-    const { createServiceClient } = await import("@/lib/supabase/service")
-    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
-    const ls = await resolveAgentWorkListScope(createServiceClient(), { userId, brokerageId, userType })
-    if (!ls.ok) {
-      return NextResponse.json({ error: "Your approval queue could not be scoped — try again in a moment." }, { status: 503 })
+    // WAVE 159 (lane FB): the scope + read is ONE helper (pendingApprovalsForViewer), so the agent's Today's focus brief
+    // counts exactly what this banner lists — the two used to disagree ("2 items waiting" beside "Nothing is waiting").
+    const pending = await pendingApprovalsForViewer({ userId, brokerageId, userType })
+    if (!pending.ok) {
+      return NextResponse.json({ error: pending.error }, { status: 503 })
     }
 
-    const items = await aggregatePendingApprovals(brokerageId, null, { listScope: ls.scope })
-
-    return NextResponse.json({ items, total: items.length })
+    return NextResponse.json({ items: pending.items, total: pending.items.length })
   } catch (error) {
     console.error("[Approvals Pending] Unexpected error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

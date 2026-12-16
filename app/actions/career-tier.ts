@@ -3,11 +3,13 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveTenantAdmin } from "@/lib/auth/resolve-user-role"
 import { requireCaller } from "@/lib/auth/require-caller"
-import { gatherTierStats, tierProgress, TIER_GATES, TIER_ORDER, type CareerTier, type TierProgress } from "@/lib/recruiting/career-tier"
+import { displayedCareerTier, gatherTierStats, tierProgress, TIER_GATES, TIER_ORDER, type CareerTier, type TierProgress } from "@/lib/recruiting/career-tier"
 
 export interface AgentCareerProgress {
   current: CareerTier
   currentLabel: string
+  /** The shown tier is earned by the stats but the weekly evaluation has not written it to the record yet. */
+  earnedNotRecorded: boolean
   ladder: Array<{ tier: CareerTier; label: string; reached: boolean; requiresApproval: boolean }>
   progress: TierProgress
   nextLabel: string | null
@@ -70,12 +72,17 @@ export async function getAgentCareerProgress(agentId: string): Promise<AgentCare
     if (!listed.ok || !agentWorkInListScope(listed.scope, { agentId: a.id })) return null
   }
 
-  const current = (a.career_tier ?? "rookie") as CareerTier
   const stats = await gatherTierStats(svc, a, new Date())
+  // The SHOWN tier is the stored one or the one the stats already earn, whichever is higher (wave 159, lane FB): the
+  // weekly evaluation writes the column, and until it runs "Rookie · Next: Associate 100%" told the agent the opposite
+  // of the truth. Progress is measured from the shown tier, so an earned step never reads as 100% still to go.
+  const shown = displayedCareerTier(a.career_tier, stats)
+  const current = shown.tier
   const progress = tierProgress(current, stats)
   return {
     current,
     currentLabel: TIER_GATES[current].label,
+    earnedNotRecorded: shown.earnedNotRecorded,
     ladder: TIER_ORDER.map((t) => ({ tier: t, label: TIER_GATES[t].label, reached: TIER_ORDER.indexOf(t) <= TIER_ORDER.indexOf(current), requiresApproval: TIER_GATES[t].requiresApproval })),
     progress,
     nextLabel: progress.nextTier ? TIER_GATES[progress.nextTier].label : null,

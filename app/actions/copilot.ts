@@ -657,9 +657,17 @@ export async function generateDailyGameplan(userId: string) {
     }
   }
 
-  // Generate AI-powered gameplan summary
-  const { text: aiSummary } = await generateText({
-    brokerageId: profile.brokerage_id,
+  // Generate AI-powered gameplan summary.
+  //
+  // WAVE 159 (lane FB): AI UNAVAILABLE IS A TYPED RESULT, NOT A THROW. With no AI key configured (or the gateway out of
+  // credit) generateText threw, the action rejected, and the browser logged "500 POST /dashboard/agent" on every load of the
+  // agent home. The four lists above are plain reads the agent still needs, so the result carries them with
+  // `ai_summary: null`, `ai_unavailable: true` and the words to show (friendlyAiError). It also carries `error`, so the
+  // receipt settles FAILED exactly as before (settleToolResult reads it) — the ledger still records that the AI did not run.
+  let aiSummary: string
+  try {
+    const generated = await generateText({
+      brokerageId: profile.brokerage_id,
     model: "openai/gpt-4o-mini",
     prompt: `You are an AI real estate copilot helping agents prioritize their day.
 
@@ -678,8 +686,26 @@ ${contentToPost.map((content) => `- Video: ${content.title || "Untitled"} for ${
 ${overdueTasks?.map((task) => `- ${task.title} (${task.contacts?.first_name || "No contact"})`).join("\n") || "Nothing overdue"}
 
 Format as actionable priorities with time estimates and recommended order of execution.`,
-    temperature: 0.7,
-  })
+      temperature: 0.7,
+    })
+    aiSummary = generated.text
+  } catch (aiError) {
+    // Infra words only (a missing key, an unfunded gateway); any other provider text stays in the log, never on screen.
+    const { friendlyAiError, isAiBillingError, isAiConfigError } = await import("@/lib/ai/ai-error")
+    const words = isAiConfigError(aiError) || isAiBillingError(aiError) ? friendlyAiError(aiError) : "Your AI summary could not be written right now."
+    console.error("[copilot] daily gameplan summary unavailable:", aiError instanceof Error ? aiError.message : String(aiError))
+    return {
+      people_to_call: hotLeads || [],
+      deals_to_protect: atRiskDeals || [],
+      content_to_post: contentToPost,
+      overdue_tasks: overdueTasks || [],
+      ai_summary: null,
+      ai_unavailable: true as const,
+      ai_unavailable_reason: words,
+      error: words,
+      generated_at: new Date().toISOString(),
+    }
+  }
 
   // Track usage
   await incrementUsage(profile.brokerage_id, "llm_calls", 1)
@@ -905,7 +931,7 @@ export async function suggestNextActions(agentId: string) {
     suggestions.push({
       type: "reply_to_client",
       priority: "high",
-      action: `Reply to ${unansweredMessages.length} unanswered messages`,
+      action: `Reply to ${unansweredMessages.length} unanswered ${unansweredMessages.length === 1 ? "message" : "messages"}`,
       contact_ids: unansweredMessages.map((m: any) => m.contact_id),
     })
   }
@@ -923,7 +949,7 @@ export async function suggestNextActions(agentId: string) {
     suggestions.push({
       type: "collect_feedback",
       priority: "medium",
-      action: `Get feedback on ${showingsNoFeedback.length} recent showings`,
+      action: `Get feedback on ${showingsNoFeedback.length} recent ${showingsNoFeedback.length === 1 ? "showing" : "showings"}`,
       showing_ids: showingsNoFeedback.map((s: any) => s.id),
     })
   }
@@ -948,7 +974,7 @@ export async function suggestNextActions(agentId: string) {
     suggestions.push({
       type: "check_in",
       priority: "medium",
-      action: `Check in with ${staleContacts.length} contacts (no contact in 14+ days)`,
+      action: `Check in with ${staleContacts.length} ${staleContacts.length === 1 ? "contact" : "contacts"} (no contact in 14+ days)`,
       contact_ids: staleContacts.map((c: any) => c.id),
     })
   }

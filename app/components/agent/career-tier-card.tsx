@@ -20,6 +20,9 @@ export function AgentCareerTierCard({ agentId }: { agentId: string }) {
 
   if (!data) return null
   const { progress: prog } = data
+  // Team Lead and Partner are never automatic: stats that meet the gate read "ready for broker approval", not "100%"
+  // still to go (wave 159, lane FB).
+  const readyForApproval = data.nextRequiresApproval && prog.pctToNext >= 100
 
   return (
     <Card>
@@ -35,11 +38,16 @@ export function AgentCareerTierCard({ agentId }: { agentId: string }) {
             <div key={t.tier} className={`flex-1 h-1.5 rounded ${t.reached ? "bg-amber-500" : "bg-muted"}`} title={t.label} />
           ))}
         </div>
+        {data.earnedNotRecorded && (
+          <p className="text-xs text-muted-foreground">
+            Earned on your closings and time with the brokerage — your record is updated at the next weekly tier review.
+          </p>
+        )}
         {data.nextLabel && prog.nextTier ? (
           <>
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
               <span className="text-muted-foreground">Next: <span className="font-medium text-foreground">{data.nextLabel}</span></span>
-              <span className="font-semibold">{prog.pctToNext}%</span>
+              <span className="font-semibold">{readyForApproval ? "Ready for broker approval" : `${prog.pctToNext}%`}</span>
             </div>
             <div className="h-2 w-full rounded bg-muted overflow-hidden">
               <div className="h-full bg-amber-500" style={{ width: `${prog.pctToNext}%` }} />

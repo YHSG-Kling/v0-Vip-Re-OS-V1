@@ -95,7 +95,8 @@ function sourceLayer() {
   check("the server action loads the current user's readiness", /export async function getMySetupReadiness/.test(src("app/actions/setup-readiness.ts")))
   check("the getting-started page renders checklist + overview", /loadSetupReadiness/.test(src("app/dashboard/getting-started/page.tsx")) && /Your AI team/.test(src("app/dashboard/getting-started/page.tsx")))
   check("mounted on the broker (server) dashboard", /<SetupReadinessCard \/>/.test(src("app/dashboard/brokerage/page.tsx")))
-  check("mounted on the agent (client) dashboard", /<SetupReadinessCardClient \/>/.test(src("app/dashboard/agent/page.tsx")))
+  // Same assertion, wider shape: the agent page passes the critical meter as `whenRequiredDone` (wave 159, lane FB — one setup meter at a time).
+  check("mounted on the agent (client) dashboard", /<SetupReadinessCardClient[\s/>]/.test(src("app/dashboard/agent/page.tsx")))
   const reg = src("lib/kernel/manager-registry.ts")
   check("burn domain owned by data_steward with a runnable proof", /setup_readiness:\s*\{\s*manager:\s*"data_steward",\s*proof:\s*"test:setup-readiness"/.test(reg))
   check("package.json wires the proof", /"test:setup-readiness":\s*"tsx scripts\/setup-readiness-simulator\.ts"/.test(src("package.json")))

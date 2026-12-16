@@ -17,6 +17,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted } from "@/lib/ai/models"
 import { KernelEvent } from "@/lib/kernel/events"
+import { TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -172,12 +173,11 @@ export async function generateDailyBriefing(
       .order("due_date", { ascending: true })
       .limit(20),
 
-    // Transactions: active deals
     supabase
       .from("transactions")
       .select("id, deal_name, property_address, stage, purchase_price, close_date, health_score")
       .eq("agent_id", agentsId)
-      .not("stage", "in", '("closed","cancelled")')
+      .in("status", [...TRANSACTION_STATUSES_IN_ESCROW]) // Transactions: active deals = IN ESCROW, the one definition the "Active Deals" tile counts (wave 159 FB; the old stage filter passed stored-UPPERCASE "CLOSED")
       .limit(10),
 
     // Leads: new leads by score

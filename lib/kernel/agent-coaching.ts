@@ -490,7 +490,7 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
     candidates.push({ key: "competency_gap", value: g.score, line: COMPETENCY_GAP_SCORE, sample: null,
       text: `Competency gap: ${g.label} scores ${g.score}/100 — ${g.evidence}.${others.length ? ` Also below the line: ${others.join(", ")}.` : ""} A module for this gap is queued in the Academy.`,
       focus: `Close the ${g.label.toLowerCase()} gap (${g.score}/100) — the Academy module assigned for it is the week's one rep.`,
-      evidence: [`Competency model: ${g.label} ${g.score}/100 (${g.evidence}).`] })
+      evidence: [`Measured from: ${g.evidence}.`] }) // the basis only — the label and score are already in the focus line (wave 159 FB)
   }
 
   // ── Production (a genuine, earned strength — only when real GCI/closings exist) ──
@@ -642,12 +642,13 @@ function renderCoachingMessage(stats: AgentCoachingStats, brief: CoachingBrief):
 //   focusThisWeek   → top_recommendation
 //   leaks/strengths → recommended_actions (the actionable focus + a couple of leak fixes)
 //   focusThisWeek   → deal_focus
-// overall_score is a PURE, deterministic 1:1 of the brief (no fabricated number): 100 minus a
-// documented penalty per leak, floored, with an honest mid-score for the not-enough-data case.
+// overall_score is a PURE, deterministic 1:1 of the brief (no fabricated number): a base minus a
+// documented penalty per leak, floored — and NO score (null) for the not-enough-data case.
 
 /** The dashboard's Weekly Report shape — kept in lockstep with the coaching-dashboard client. */
 export interface WeeklyCoachingReport {
-  overall_score: number
+  overall_score: number | null
+  score_basis?: string // what overall_score measures, in words — absent when there is no score
   headline: string
   wins: string[]
   gaps: string[]
@@ -662,14 +663,14 @@ export interface WeeklyCoachingReport {
   next_plan?: { basis: NextCoachingPlan["basis"]; label: string; evidence: string[] } | null
 }
 
-/** PURE + deterministic. A 0-100 coaching score from the brief — never a fabricated number:
- *  each real leak costs LEAK_PENALTY (capped), a clean brief with strengths sits high, and the
- *  honest not-enough-data case is a neutral 70 (a "we don't know yet" placeholder, not praise). */
-const LEAK_PENALTY = 12
-export function coachingScore(brief: CoachingBrief): number {
-  if (brief.notEnoughData) return 70
-  const base = brief.strengths.length > 0 ? 92 : 80
-  return Math.max(40, base - brief.leaks.length * LEAK_PENALTY)
+/** PURE + deterministic. A 0-100 coaching score from the brief — never a fabricated number: each real leak costs LEAK_PENALTY
+ *  (floored), a brief with strengths starts higher, and NO activity is NO score (null — a 70 there read as a grade; wave 159 FB). */
+const LEAK_PENALTY = 12, STRONG_BASE = 92, PLAIN_BASE = 80, SCORE_FLOOR = 40
+const SCORE_BASIS = `Weekly coaching score: starts at ${STRONG_BASE} when something is working (${PLAIN_BASE} otherwise) and drops ${LEAK_PENALTY} for each thing to fix, never below ${SCORE_FLOOR}.`
+export function coachingScore(brief: CoachingBrief): number | null {
+  if (brief.notEnoughData) return null
+  const base = brief.strengths.length > 0 ? STRONG_BASE : PLAIN_BASE
+  return Math.max(SCORE_FLOOR, base - brief.leaks.length * LEAK_PENALTY)
 }
 
 /** PURE. Map a composed brief into the dashboard's WeeklyCoachingReport shape. */
@@ -678,8 +679,7 @@ function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): W
     return {
       overall_score: coachingScore(brief),
       headline: `${stats.name} — getting started`,
-      wins: [],
-      gaps: [],
+      wins: [], gaps: [],
       top_recommendation: brief.focusThisWeek,
       recommended_actions: ["Book showings", "Log your conversations", "Build a real activity base to coach on"],
       deal_focus: brief.focusThisWeek,
@@ -688,15 +688,15 @@ function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): W
   const headline = brief.leaks.length > 0
     ? `${brief.leaks.length} thing${brief.leaks.length === 1 ? "" : "s"} to fix this week`
     : "On track — keep it up"
-  // recommended_actions = the single focus first, then up to two more leak fixes (deduped).
-  const actions = [brief.focusThisWeek, ...brief.leaks.slice(0, 2)].filter(
-    (a, i, arr) => a && arr.indexOf(a) === i,
-  )
+  // recommended_actions = the single focus first, then up to two OTHER leaks (the focused leak is said once, as the focus).
+  const others = brief.leaks.filter((l) => l !== brief.ranked?.[0]?.text)
+  const actions = [brief.focusThisWeek, ...others.slice(0, 2)].filter((a, i, arr) => a && arr.indexOf(a) === i)
   return {
-    overall_score: coachingScore(brief),
+    overall_score: coachingScore(brief), score_basis: SCORE_BASIS,
     headline,
     wins: brief.strengths,
-    gaps: brief.leaks,
+    // The focused leak IS the top recommendation; listing it again under "Areas to improve" said it twice (wave 159 FB).
+    gaps: others,
     top_recommendation: brief.focusThisWeek,
     recommended_actions: actions,
     deal_focus: brief.focusThisWeek,
