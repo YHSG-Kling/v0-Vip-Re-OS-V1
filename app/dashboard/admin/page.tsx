@@ -10,7 +10,7 @@ import { RevenueProtectionRollupWidget } from './components/revenue-protection-r
 import { BrokerageIntelligenceWidget } from './components/brokerage-intelligence-widget'
 import WorkflowReportsWidget from './components/workflow-reports-widget'
 import { getBrokerageAgentLicenseStatuses } from '@/app/actions/admin/license-tracking'
-import { requirePlatformCapability } from '@/lib/platform/require-capability'
+import { requirePlatformCapability } from '@/lib/auth/platform-guard'
 
 // Force dynamic rendering to prevent build-time prerendering errors
 export const dynamic = 'force-dynamic'

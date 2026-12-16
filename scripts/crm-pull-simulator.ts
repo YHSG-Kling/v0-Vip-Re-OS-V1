@@ -178,7 +178,7 @@ console.log("\n── SOURCE: one pipeline, gated end to end ──")
   check("superadmin tenant panel hosts the pull with the gate explained to the operator",
     panel.includes("same safeguards") && panel.includes("consent is never imported as opted-in"))
   check("panel mounted on the superadmin brokerage page",
-    src("app/dashboard/superadmin/brokerages/[id]/page.tsx").includes("<TenantCrmPullPanel brokerageId={brokerage.id} />"))
+    src("app/dashboard/superadmin/brokerages/[id]/page.tsx").includes("<TenantCrmPullPanel brokerageId={brokerage.id} grantId={support.grant.id} />"))
 
   const cron = src("app/api/cron/open-house-followup/route.ts")
   check("open-house post-event cron: 1–25h window + completed-flip idempotency", cron.includes("25 * 3_600_000") && cron.includes("processEventFollowups"))

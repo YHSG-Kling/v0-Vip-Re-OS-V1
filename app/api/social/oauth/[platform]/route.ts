@@ -35,7 +35,7 @@ import {
   completePlatformChannelConnect,
   isPlatformSocialChannel,
 } from "@/lib/platform/platform-social"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { platformStaffCan, resolvePlatformRoleIdentity } from "@/lib/platform/platform-staff-roster"
 import { encryptSecret, isEncryptionConfigured } from "@/lib/security/secret-crypto"
 

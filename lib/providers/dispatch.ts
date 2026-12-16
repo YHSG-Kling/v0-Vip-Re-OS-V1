@@ -1158,7 +1158,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
 //   0 WHO ASKED (159I, the OS-coverage P0 `provider_egress:dispatchPlatformEmail` — this lane added this function in e4a574871 and
 //     fixes it here, where it lives): a REQUIRED initiator, never inferred. Platform staff whose own users row resolves
 //     (platform-staff-roster.ts resolvePlatformRoleIdentity) to a role holding the 'marketing' capability (platformStaffCan), AND
-//     whose session gate (require-capability.ts requirePlatformCapability('marketing', { requireWrite: true }) — the override layer
+//     whose session gate (lib/auth/platform-guard.ts requirePlatformCapability('marketing', { requireWrite: true }) — the override layer
 //     lives there) said so for that same user; or ONE of the platform's registered automations (platform-marketing-loop.ts
 //     PLATFORM_SEND_AUTOMATIONS), verified by the cron secret. A tenant seat, an anonymous caller and a model on its own match
 //     neither and are refused. Then the ACCOUNTABLE MANAGER must resolve from the registry (platformAccountableManager — never a

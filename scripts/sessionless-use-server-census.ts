@@ -826,7 +826,7 @@ console.log("\n═══ 7. THE ROUTE ITSELF (lane 88F) — no cron/webhook rout
     "lib/kernel/agent-onboarding.ts", "lib/kernel/ai-model.ts", "lib/kernel/calendar-engine.ts",
     "lib/kernel/calendar-sync.ts", "lib/kernel/education.ts", "lib/kernel/helpers.ts", "lib/kernel/listings.ts",
     "lib/kernel/notification-center.ts", "lib/kernel/offers.ts", "lib/kernel/onboarding-reminders.ts",
-    "lib/kernel/portal.ts", "lib/kernel/video.ts", "lib/platform/require-capability.ts",
+    "lib/kernel/portal.ts", "lib/kernel/video.ts", "lib/auth/platform-guard.ts", // was lib/platform/require-capability.ts — the same gate, merged onto its survivor (wave 159 QZ, lane QP)
   ])
   const pcPlain = runCensus({
     files: ["app/api/cron/raw/route.ts", "lib/raw/processor.ts"],

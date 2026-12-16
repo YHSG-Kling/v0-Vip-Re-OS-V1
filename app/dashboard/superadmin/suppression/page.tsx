@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { listSuppressionAction } from "@/app/actions/superadmin/suppression"
 import { SuppressionManager } from "./suppression-manager"
 

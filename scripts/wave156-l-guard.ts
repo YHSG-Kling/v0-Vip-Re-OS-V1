@@ -440,10 +440,14 @@ async function main() {
       // lib/platform/ modules THOSE import (two hops — the staff evidence door, the capability gate and its override layer). The
       // roster of capability NAMES is excepted (a vocabulary the tenant table names its authorities with). Not the transitive
       // closure: through the action ledger the platform half also reaches the shared kernel core, which every page reaches anyway.
-      const hop = (f: string) => w.edges(f).filter((t) => rel(ROOT, t).startsWith("lib/platform/") && !t.endsWith("platform-staff-roster.ts"))
+      // The capability gate lives in lib/auth/platform-guard.ts (wave 159 QZ, lane QP: lib/platform/require-capability.ts merged
+      // onto it and was deleted), so a hop follows it too. lib/platform/impersonation.ts is excepted like the roster: it is the
+      // act-as session reader that tenant requests consult (809 app entries reached it at base), not a staff-only module.
+      const hop = (f: string) => w.edges(f).filter((t) => (rel(ROOT, t).startsWith("lib/platform/") || rel(ROOT, t) === "lib/auth/platform-guard.ts")
+        && !t.endsWith("platform-staff-roster.ts") && !t.endsWith("lib/platform/impersonation.ts"))
       const staff = new Set([plat, ...hop(plat), ...hop(plat).flatMap(hop)].map((p) => rel(ROOT, p)))
       check("POSITIVE CONTROL (real tree): the platform half reaches the platform evidence door and the capability gate (the derived set is not empty)",
-        staff.has("lib/platform/platform-evidence.ts") && staff.has("lib/platform/require-capability.ts"), [...staff])
+        staff.has("lib/platform/platform-evidence.ts") && staff.has("lib/auth/platform-guard.ts") && staff.has("lib/platform/capability-overrides.ts"), [...staff])
       const fromTiers = [...w.reach(tiers).seen].map((p) => rel(ROOT, p)).filter((m) => staff.has(m))
       check(`the tenant half reaches none of the ${staff.size} platform staff modules`, fromTiers.length === 0, fromTiers)
       const crm = tryFile(path.join(ROOT, "app/crm/page.tsx"))

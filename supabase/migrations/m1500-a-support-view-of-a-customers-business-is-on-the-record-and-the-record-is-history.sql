@@ -10,13 +10,13 @@
 -- overlap: support_grant.% there, tenant_access.% and tenant_directory.view here). It creates NO table, NO column, NO policy.
 --
 -- THE CODE ALREADY HOLDS THE RULE (nothing in it reads an object this packet creates; it works the same before and after):
---   - app/actions/superadmin/brokerage-management.ts openTenantSupportGrantAction writes the tenant_access.grant row (purpose,
+--   - app/actions/superadmin/brokerage-management.ts openTenantSupportGrantFormAction writes the tenant_access.grant row (purpose,
 --     case kind, a case proven to be this tenant's, a note of at least 10 characters, expiry 60 minutes ahead) after the
 --     platform 'tenants' capability gate; getBrokerageDetailAction and compareTenantUserViewAction write a tenant_access.view row
 --     naming the grant BEFORE any tenant row is read, and refuse to show anything when that write fails;
---     endTenantSupportGrantAction appends a tenant_access.end row (the grant row is never changed); listBrokeragesAction writes a
---     tenant_directory.view row before it returns a page. Every one of them only INSERTS.
---   - lib/platform/impersonation.ts (TENANT_ACCESS_* constants, decideTenantAccessGrant, loadTenantAccessGrant) is the one
+--     endTenantSupportGrantFormAction appends a tenant_access.end row (the grant row is never changed); listBrokeragesAction writes
+--     tenant_directory.view first; every panel door on the view writes its view row (requireTenantSupportGrant). All only INSERT.
+--   - lib/platform/impersonation.ts (TENANT_ACCESS_* constants, loadTenantAccessGrant and the rule it applies) is the one
 --     vocabulary: the five purposes and four case kinds below are copied from it.
 -- THIS PACKET is the database's half:
 --   (1) every tenant_access.* and tenant_directory.view row is history: never changed, never deleted;

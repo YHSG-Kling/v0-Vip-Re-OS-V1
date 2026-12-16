@@ -5,7 +5,7 @@
  * WHAT IS RENDERED (said plainly): a COMPONENT RENDER, NOT A LIVE APP. The REAL pages
  * (app/dashboard/superadmin/brokerages/page.tsx and app/dashboard/superadmin/brokerages/[id]/page.tsx) are awaited as the server
  * would await them, and their data comes from the REAL doors (listBrokeragesAction, getBrokerageDetailAction,
- * compareTenantUserViewAction, openTenantSupportGrantAction in app/actions/superadmin/brokerage-management.ts) running on the
+ * compareTenantUserViewAction, openTenantSupportGrantFormAction in app/actions/superadmin/brokerage-management.ts) running on the
  * in-memory database seeded with the QP world (scripts/wave159-qp-world.ts) — the same world the guard drives. Only the session
  * seams are stubbed (the signed-in support seat, the capability gate's answer, next/*). The pre-existing management panels
  * below the support view (setup, readiness, entitlements, autonomy, snapshots, import, CRM pull, portal clients, listing sources,
@@ -45,7 +45,7 @@ const STUBS: Record<string, string> = {
   "next/link": `export default function Link(p) { const R = ${S}.React; const { href, children, prefetch, replace, scroll, shallow, passHref, legacyBehavior, ...rest } = p; return R.createElement('a', { ...rest, href: typeof href === 'string' ? href : String(href?.pathname ?? '') }, children) }`,
   "@/lib/ai/models": `const no = async () => { throw new Error("model seam: no model call in this render") }; export const AI_TASK_ROUTING = {}; export function modelIdentityFor(){ return { provider: "fixture", model: "fixture" } } export function selectModelForTask(){ return "fixture" } export class AIFairUseError extends Error {} export const generateAIResponse = no, generateObjectRouted = no, generateTextRouted = no, streamTextRouted = no, generateSimpleText = no, generatePublicContent = no, generateOutboundMessage = no`,
   "@/lib/teams/team-scope": `export async function leadsAgentsTeam(){ return { ok: true, leads: false, ledTeamId: null } }`,
-  "@/lib/platform/require-capability": `export async function requirePlatformCapability(){ return { ok: true, userId: ${S}.authUser?.id ?? null, role: "support", access: "full", error: null } }`,
+  "@/lib/auth/platform-guard": `export async function requirePlatformCapability(){ return { ok: true, userId: ${S}.authUser?.id ?? null, role: "support", access: "full", error: null } }`,
   "@/app/actions/superadmin/demo-tenant": `export async function getDemoTenantStatusAction(){ return { ok: true, status: null } }`,
   "./demo-showcase-card": `export function DemoShowcaseCard() { const R = ${S}.React; return R.createElement('div', { className: 'rounded-lg border border-dashed p-4 text-sm text-muted-foreground' }, 'Demo showroom card — existing panel, drawn by its own component (not part of this render)') }`,
   "./brokerage-actions": PANEL("BrokerageActions", "Plan and account actions (change plan, pause, suspend, refund)"),
@@ -68,7 +68,7 @@ registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     const parent = decodeURIComponent(String(ctx.parentURL ?? ""))
     // Relative panel stubs and the page's own capability gate apply only to the two pages; every other module keeps its real import.
-    const pageOnly = spec.startsWith("./") || spec === "@/lib/platform/require-capability"
+    const pageOnly = spec.startsWith("./") || spec === "@/lib/auth/platform-guard"
     if (STUBS[spec] !== undefined && (!pageOnly || /superadmin\/brokerages\/(\[id\]\/)?page\.tsx$/.test(parent))) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
     if (spec.startsWith("@/components/")) { const a = aliasPath(`components/${spec.slice(13)}`) ?? aliasPath(`app/components/${spec.slice(13)}`); if (a) return next(pathToFileURL(a).href, ctx) }
     const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
@@ -93,9 +93,13 @@ async function main() {
   // One world, one support seat signed in now. The grant is opened through the REAL door, exactly as the form would.
   G.__QPS.mem = world()
   G.__QPS.authUser = { id: U_SUP, email: "support.seat@example.test", last_sign_in_at: new Date().toISOString() }
-  const opened = await BM.openTenantSupportGrantAction({ brokerageId: BA, purpose: "troubleshoot", caseKind: "support_ticket", caseRef: T_OPEN, note: "The agent says a listing vanished from her list after the office move" })
-  if (!opened?.ok) throw new Error(`the grant door refused the render's grant: ${opened?.error}`)
-  const grant = String(opened.grantId)
+  // The page's FORM door is the one public endpoint that opens a grant; it lands on the tenant page with ?grant=<id> (or ?grantError=).
+  const form = new FormData()
+  for (const [k, v] of Object.entries({ brokerageId: BA, purpose: "troubleshoot", case: `support_ticket:${T_OPEN}`, note: "The agent says a listing vanished from her list after the office move" })) form.set(k, v)
+  const landed = await BM.openTenantSupportGrantFormAction(form).then(() => "", (e: Error) => String(e?.message ?? e))
+  const landing = new URL(landed.replace(/^NEXT_REDIRECT /, ""), "http://render.invalid")
+  const grant = landing.searchParams.get("grant") ?? ""
+  if (!grant) throw new Error(`the grant door refused the render's grant: ${landing.searchParams.get("grantError") ?? landed}`)
 
   const SHOTS: Shot[] = [
     { key: "directory", title: "All brokerages (support seat)", render: () => Directory({ searchParams: Promise.resolve({}) }) },

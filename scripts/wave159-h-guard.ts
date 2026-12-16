@@ -80,6 +80,10 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/supabase/server": "export async function createClient(){ return globalThis.__C.mem }",
   // §K: the platform capability gate is the session seam — the guard sets the verdict a signed-in staff member would get.
   "@/lib/platform/require-capability": "export async function requirePlatformCapability(){ return globalThis.__C.gate }",
+  // lib/platform/require-capability.ts merged onto lib/auth/platform-guard.ts (wave 159 QZ, lane QP): the same seam, at the
+  // survivor — every other export of the real module stays real (a local export shadows the star re-export). The old key
+  // above stays so a W159H_ROOT pointed at a pre-merge tree still gets its seam; nothing at head imports that path.
+  "@/lib/auth/platform-guard": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/auth/platform-guard.ts")).href)}; export async function requirePlatformCapability(){ return globalThis.__C.gate }`,
 }
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 function aliasPath(rel: string): string | null {

@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { getAiOpsAction } from "@/app/actions/superadmin/ai-ops"
 import { AiOpsConsole } from "./ai-ops-console"
 import { ManagerOpsPanel } from "./manager-ops-panel"

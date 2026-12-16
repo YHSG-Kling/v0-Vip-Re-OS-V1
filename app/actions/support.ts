@@ -37,7 +37,7 @@ import {
   type TicketStatus, type TicketPriority, type TicketLane, type SupportTicket, type HelpArticle,
 } from "@/lib/support/ticket-constants"
 import { BROKERAGE_ADMIN_USER_TYPES } from "@/lib/auth/require-brokerage-admin"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { presentTenantError } from "@/lib/errors"
 
 /** WAVE 150 (lane 150DAC — "tenant-safe errors"): a refused database read / write is LOGGED in full for staff and the

@@ -8,7 +8,7 @@
 // healthy.
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 // The queue reads live in ONE place — the gated actions in
 // app/actions/superadmin/connector-healing.ts, which the approve/reject buttons on this page
 // already use. This page used to re-inline both SELECTs against the service client, which is

@@ -2,7 +2,7 @@
 // support). Surfaces cross-brokerage vendor-spend health for triaging platform
 // issues. Support staff get visibility but NOT platform configuration (the
 // brokerage-warning toggle lives on the superadmin page).
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { redirect } from "next/navigation"
 import { getPlatformVendorSpendOverview, getPlatformVendorBreakdown } from "@/app/actions/vendor-budget"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"

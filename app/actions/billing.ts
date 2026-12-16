@@ -560,7 +560,7 @@ export async function cancelSubscription(subscriptionId: string) {
 // ═══════════════════════════════════════════════════════════════════════════════
 //
 // Everything below this line reads or writes ACROSS EVERY TENANT. The gate is
-// lib/platform/require-capability.ts:requirePlatformCapability — the ONE gate that
+// lib/auth/platform-guard.ts:requirePlatformCapability — the ONE gate that
 // resolves platform_role the canonical way and answers from the capability map
 // (+ superadmin overrides). It is NOT interchangeable with a tenant-role list:
 // 'admin' and 'broker' are TENANT user_types in this schema, so a list like

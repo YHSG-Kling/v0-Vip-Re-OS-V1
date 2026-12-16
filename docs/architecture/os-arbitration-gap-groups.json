@@ -1,19 +1,19 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3061,
-  "owner-held": 63,
+  "working": 3071,
+  "owner-held": 67,
   "missing": 59
  },
  "classification": {
-  "OWNER_HELD": 63,
+  "OWNER_HELD": 67,
   "DECLARATIVE_READ_ONLY": 54,
   "SIMULATED_ONLY": 4,
   "UNKNOWN": 1
  },
  "classificationByDomain": {
   "platform": {
-   "OWNER_HELD": 28,
+   "OWNER_HELD": 32,
    "SIMULATED_ONLY": 1,
    "DECLARATIVE_READ_ONLY": 25
   },
@@ -91,10 +91,10 @@
    ]
   },
   "OWNER_HELD": {
-   "rows": 63,
+   "rows": 67,
    "byKind": {
     "kernel_event": 38,
-    "server_action": 24,
+    "server_action": 28,
     "http": 1
    },
    "evidenceClass": {
@@ -106,11 +106,15 @@
     "OWNER_HELD entry: owner-held (platform-staff door: gateStaffAction @ app/actions/superadmin/secret-migration.ts:18): Platform-staff acts: on": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: platformStaffCan @ app/actions/superadmin/stripe-webhook-events.ts:32): Platform-staff ac": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/ai-ops.ts:32): Platform-staff acts: on": 1,
+    "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/brokerage-management.ts:690): Platform": 1,
+    "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/brokerage-management.ts:736): Platform": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/platform-announcements.ts:23): Platfor": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/platform-social.ts:38): Platform-staff": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/provider-posture.ts:55): Platform-staf": 1,
+    "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/tenant-users.ts:168): Platform-staff a": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requireProviders @ app/actions/superadmin/platform-reception.ts:36): Platform-staff acts:": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requireSuperadminAuth @ app/api/admin/system/providers/test/route.ts:108): Platform-staff": 1,
+    "OWNER_HELD entry: owner-held (platform-staff door: requireTenantSupportGrant @ app/actions/superadmin/tenant-setup.ts:78): Platform-staff ac": 1,
     "OWNER_HELD entry: owner-held pending owner decision (lane 155R29, Q1): WIRE OR RETIRE? A staff re-match of one stored visitor signal to a co": 1,
     "OWNER_HELD entry: owner-held pending owner decision 2 (does a registered manager's deterministic evidence rule count as the decision owner?)": 1,
     "OWNER_HELD entry: owner-held pending owner decision 3 (lane 155R18), the same question as its sibling draftTeamAnnouncementAction: a princip": 1,

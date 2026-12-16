@@ -1,4 +1,4 @@
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { redirect } from "next/navigation"
 import { listAgenticTokens } from "@/app/actions/agentic-tokens"
 import { ApiTokensClient } from "./api-tokens-client"

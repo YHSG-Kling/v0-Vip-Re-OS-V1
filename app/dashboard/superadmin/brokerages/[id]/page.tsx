@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Building2, ArrowLeft, Clock, KeyRound, ShieldCheck, Users, Briefcase, CreditCard, PlugZap, AlertTriangle, Eye, History } from "lucide-react"
 import Link from "next/link"
 import type { ReactNode } from "react"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { redirect } from "next/navigation"
 import {
   getBrokerageDetailAction, compareTenantUserViewAction, openTenantSupportGrantFormAction, endTenantSupportGrantFormAction,
@@ -488,41 +488,41 @@ export default async function SuperadminBrokerageDetailPage(
       <h2 id="manage" className="scroll-mt-4 pt-2 text-lg font-semibold">Manage this brokerage</h2>
 
       {/* Staff-assisted onboarding — the tenant's setup readiness, worked on their behalf */}
-      <TenantSetupPanel brokerageId={brokerage.id} />
+      <TenantSetupPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* The tenant readiness CONTRACT — provisioned and ready to operate? (wave 140B+K; repairs via self-healing) */}
-      <TenantReadinessPanel brokerageId={brokerage.id} />
+      <TenantReadinessPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* Admin actions card (QZ06: every change here also needs a fresh sign-in — step-up) */}
       <BrokerageActions brokerage={brokerage} />
 
       {/* Per-tenant autonomy halt — pause this tenant's autonomous AI (staff-only lever) */}
-      <TenantAutonomyPanel brokerageId={brokerage.id} />
+      <TenantAutonomyPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* Team members — actionable cross-tenant user management */}
       <TenantUsersPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* Portal clients — accepted/pending portal access + users-row backfill
           (portal clients ARE users: user_type='contact', impersonable) */}
-      <PortalClientsPanel brokerageId={brokerage.id} />
+      <PortalClientsPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* Per-tenant entitlements — feature flags + AI-token quota overrides */}
-      <TenantEntitlementsPanel brokerageId={brokerage.id} />
+      <TenantEntitlementsPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* Platform-managed active-listing sources — the billed BatchData on-market opt-in
           (wave 69: idx/rentcast is derived, never a tenant or superadmin choice) */}
-      <ListingSourcesPanel brokerageId={brokerage.id} />
+      <ListingSourcesPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* Config snapshots — capture this tenant as a template / apply a template here */}
-      <TenantSnapshotsPanel brokerageId={brokerage.id} />
+      <TenantSnapshotsPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* Onboarding — white-glove data migration: land the subscriber's old-CRM
           CSV (contacts / draft listings) in THIS tenant. Inbound mirror of the
           export card below. */}
-      <TenantImportPanel brokerageId={brokerage.id} />
+      <TenantImportPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* The API half of the same white-glove migration — CSV above, vendor pull here. */}
-      <TenantCrmPullPanel brokerageId={brokerage.id} />
+      <TenantCrmPullPanel brokerageId={brokerage.id} grantId={support.grant.id} />
 
       {/* Offboarding — the tenant's data, downloadable. Export never deletes;
           retention-law records stay put regardless of tenancy. */}

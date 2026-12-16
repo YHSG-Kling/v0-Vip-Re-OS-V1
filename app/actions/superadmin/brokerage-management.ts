@@ -21,11 +21,11 @@
  * WAVE 159 ROUND QZ (lane QP, gate QZ06) — platform support diagnoses WITHOUT act-as:
  *   listBrokeragesAction(filter)          — PAGINATED directory (search, status, tier, setup, health, incidents, seats,
  *                                           subscription, usage, offices), one tenant_directory.view audit row per view
- *   openTenantSupportGrantAction(…)       — a recorded read grant: purpose + a case proven to be this tenant's + a note
+ *   openTenantSupportGrantFormAction(form) — a recorded read grant: purpose + a case proven to be this tenant's + a note
  *   getBrokerageDetailAction(id, {grantId}) — the tenant's business under that grant; one tenant_access.view row per view
  *                                           (written BEFORE the read); secrets and payment instruments redacted; lists capped
  *   compareTenantUserViewAction(…)        — "what this user sees", from the product's own scope resolvers, no impersonation
- *   endTenantSupportGrantAction(…)        — close a grant early (append-only end row)
+ *   endTenantSupportGrantFormAction(form)  — close a grant early (append-only end row)
  * Every lifecycle MUTATION below also needs STEP-UP (lib/auth/platform-guard.ts:requirePlatformStepUp) after its role gate.
  *
  * Lifecycle: active ⇄ suspended → cancelled → archived (terminal).
@@ -39,10 +39,9 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
 import { redirect } from "next/navigation"
-import { requireSuperadmin, requirePlatformStepUp } from "@/lib/auth/platform-guard"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requireSuperadmin, requirePlatformStepUp, requirePlatformCapability, loadTenantlessStaffSeat, type TenantlessStaffSeat } from "@/lib/auth/platform-guard"
 import {
-  resolvePlatformRoleIdentity, forgedIdentityFieldsIn, platformStaffTenantRefusal, FORGED_IDENTITY_REFUSAL,
+  forgedIdentityFieldsIn, FORGED_IDENTITY_REFUSAL,
 } from "@/lib/platform/platform-staff-roster"
 import {
   TENANT_ACCESS_ACTIONS, TENANT_ACCESS_TTL_MINUTES, SUPPORT_VIEW_ROW_CAP,
@@ -98,26 +97,15 @@ type CanonicalTier = "solo_agent" | "team" | "brokerage" | "multi_location"
  *  WAVE 159 ROUND QZ (lane QP, QZ06): the gate now also resolves WHO is reading — the staff seat's role (which support sections
  *  it may see) and its tenantlessness (a platform seat attached to a brokerage is the shape of a forged own-row platform_role,
  *  lib/platform/platform-staff-roster.ts:platformStaffTenantRefusal; the database half is OWNER SQL m1373, NOT APPLIED). */
-async function requireTenantRead(): Promise<{ ok: true; actor: SupportActor } | { ok: false; error: string }> {
+async function requireTenantRead(): Promise<{ ok: true; actor: TenantlessStaffSeat } | { ok: false; error: string }> {
   const gate = await requirePlatformCapability("tenants")
   if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
-  return supportActorAfterGate(gate.userId)
+  return loadTenantlessStaffSeat(gate.userId)
 }
 
-type SupportActor = { userId: string; email: string; role: string }
-
-/** After the capability gate admitted a session: read the staff seat once from the SERVICE client (never the body). */
-async function supportActorAfterGate(userId: string): Promise<{ ok: true; actor: SupportActor } | { ok: false; error: string }> {
-  const svc = createServiceClient()
-  const { data, error } = await svc.from("users").select("email, user_type, platform_role, brokerage_id").eq("id", userId).maybeSingle()
-  if (error) return { ok: false, error: "Your platform account could not be read. Nothing was shown." }
-  const row = data as { email: string | null; user_type: string | null; platform_role: string | null; brokerage_id: string | null } | null
-  const role = row ? resolvePlatformRoleIdentity(row.user_type, row.platform_role) : null
-  if (!row || !role) return { ok: false, error: "Forbidden — platform staff only" }
-  const attached = platformStaffTenantRefusal(row.brokerage_id)
-  if (attached) return { ok: false, error: attached }
-  return { ok: true, actor: { userId, email: row.email ?? "", role } }
-}
+// TOMBSTONE (wave 159 round QZ, lane QP): the local supportActorAfterGate that read the staff seat and refused a
+// tenant-attached one moved, unchanged, to lib/auth/platform-guard.ts:loadTenantlessStaffSeat — the panels' doors
+// (requireTenantSupportGrant) need the same answer, and one seat reader cannot drift from itself.
 
 async function requestMeta(): Promise<{ ipAddress: string | null; userAgent: string | null }> {
   const h = await headers()
@@ -687,12 +675,21 @@ export async function getBrokerageDetailAction(brokerageId: string, opts?: { gra
 
 // ── SUPPORT ACCESS: open, close, and "what this user sees" (wave 159 round QZ, lane QP, gate QZ06) ─────────────────────────
 
-/** Open a recorded read grant on ONE tenant: purpose + a case that is proven to be this tenant's + a note. Returns its id. */
-export async function openTenantSupportGrantAction(input: { brokerageId: string; purpose: string; caseKind: string; caseRef: string; note: string }):
+/** The NAMES a form sent (values ignored) — what forgedIdentityFieldsIn needs to refuse a role or actor field at a form door. */
+function formFieldNames(formData: FormData): Record<string, true> {
+  const names: Record<string, true> = {}
+  formData.forEach((_value, key) => { names[key] = true })
+  return names
+}
+
+/** Open a recorded read grant on ONE tenant: purpose + a case that is proven to be this tenant's + a note. Returns its id.
+ *  NOT exported: the page's form door below is the one public endpoint. (Exported, this was a second endpoint that accepted any
+ *  body keys and that no product surface called — only a proof did; wave 159 QZ lane QP, orphan-export follow-up.) */
+async function openTenantSupportGrant(input: { brokerageId: string; purpose: string; caseKind: string; caseRef: string; note: string }):
   Promise<{ ok: true; grantId: string; expiresAt: string } | { ok: false; error: string }> {
   const gate = await requirePlatformCapability("tenants")
   if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
-  const who = await supportActorAfterGate(gate.userId)
+  const who = await loadTenantlessStaffSeat(gate.userId)
   if (!who.ok) return who
   if (forgedIdentityFieldsIn(input).length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
   const valid = validateTenantAccessRequest(input ?? {})
@@ -714,28 +711,31 @@ export async function openTenantSupportGrantAction(input: { brokerageId: string;
   return { ok: true, grantId: recorded.id, expiresAt }
 }
 
-/** The page's form door for openTenantSupportGrantAction — lands on the tenant page under the new grant, or with the refusal. */
+/** The page's form door for openTenantSupportGrant (the only public endpoint that opens a grant) — lands on the tenant page under the new grant, or with the refusal. */
 export async function openTenantSupportGrantFormAction(formData: FormData): Promise<void> {
   const brokerageId = String(formData.get("brokerageId") ?? "")
+  const base = `/dashboard/superadmin/brokerages/${encodeURIComponent(brokerageId)}`
+  // A field naming a role or an actor is refused at the door, not merely left unread (EV-PRIV-04: the session decides who acts).
+  if (forgedIdentityFieldsIn(formFieldNames(formData)).length) redirect(`${base}?grantError=${encodeURIComponent(FORGED_IDENTITY_REFUSAL)}`)
   const picked = String(formData.get("case") ?? "")
   const [pickedKind, pickedId] = picked.includes(":") ? [picked.slice(0, picked.indexOf(":")), picked.slice(picked.indexOf(":") + 1)] : ["", ""]
   const outside = String(formData.get("outsideRef") ?? "").trim()
-  const r = await openTenantSupportGrantAction({
+  const r = await openTenantSupportGrant({
     brokerageId,
     purpose: String(formData.get("purpose") ?? ""),
     caseKind: outside && !pickedKind ? "customer_contact" : pickedKind,
     caseRef: outside && !pickedKind ? outside : pickedId,
     note: String(formData.get("note") ?? ""),
   })
-  const base = `/dashboard/superadmin/brokerages/${encodeURIComponent(brokerageId)}`
   redirect(r.ok ? `${base}?grant=${r.grantId}` : `${base}?grantError=${encodeURIComponent(r.error)}`)
 }
 
-/** Close a grant early (the staff member's own). Appends an end row; the grant row itself is never changed. */
-export async function endTenantSupportGrantAction(input: { brokerageId: string; grantId: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+/** Close a grant early (the staff member's own). Appends an end row; the grant row itself is never changed. NOT exported: the
+ *  form door below is the one public endpoint (as for openTenantSupportGrant above). */
+async function endTenantSupportGrant(input: { brokerageId: string; grantId: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   const gate = await requirePlatformCapability("tenants")
   if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
-  const who = await supportActorAfterGate(gate.userId)
+  const who = await loadTenantlessStaffSeat(gate.userId)
   if (!who.ok) return who
   if (forgedIdentityFieldsIn(input).length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
   const svc = createServiceClient()
@@ -750,11 +750,12 @@ export async function endTenantSupportGrantAction(input: { brokerageId: string; 
   return { ok: true }
 }
 
-/** The page's form door for endTenantSupportGrantAction. */
+/** The page's form door for endTenantSupportGrant (the only public endpoint that closes a grant). */
 export async function endTenantSupportGrantFormAction(formData: FormData): Promise<void> {
   const brokerageId = String(formData.get("brokerageId") ?? "")
-  const r = await endTenantSupportGrantAction({ brokerageId, grantId: String(formData.get("grantId") ?? "") })
   const base = `/dashboard/superadmin/brokerages/${encodeURIComponent(brokerageId)}`
+  if (forgedIdentityFieldsIn(formFieldNames(formData)).length) redirect(`${base}?grantError=${encodeURIComponent(FORGED_IDENTITY_REFUSAL)}`)
+  const r = await endTenantSupportGrant({ brokerageId, grantId: String(formData.get("grantId") ?? "") })
   redirect(r.ok ? base : `${base}?grantError=${encodeURIComponent(r.error)}`)
 }
 
@@ -790,7 +791,7 @@ export async function compareTenantUserViewAction(input: { brokerageId: string; 
   Promise<{ ok: true; comparison: TenantUserViewComparison } | { ok: false; error: string }> {
   const gate = await requirePlatformCapability("tenants")
   if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
-  const who = await supportActorAfterGate(gate.userId)
+  const who = await loadTenantlessStaffSeat(gate.userId)
   if (!who.ok) return who
   if (forgedIdentityFieldsIn(input).length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
   const svc = createServiceClient()

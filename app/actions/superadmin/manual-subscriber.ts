@@ -16,7 +16,7 @@
  */
 
 import { createClient } from "@/lib/supabase/server"
-import { resolvePlatformRole } from "@/lib/platform/require-capability"
+import { resolvePlatformRole } from "@/lib/auth/platform-guard"
 import { platformStaffCan } from "@/lib/platform/platform-staff-roster"
 import { createServiceClient } from "@/lib/supabase/service"
 import { createSubscriber } from "@/app/actions/admin/create-subscriber"

@@ -17,10 +17,10 @@
  * Red at base:  W159QP_ROOT=<pre-lane tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx --conditions=react-server scripts/wave159-qp-guard.ts
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync } from "node:fs"
+import { readFileSync, existsSync, statSync, readdirSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
-import { stripComments } from "./strip-comments"
+import { stripComments, blankStrings } from "./strip-comments"
 import { type MemClient, type Row } from "./in-memory-supabase"
 // The world (three customers and a demo, tenant users, platform staff, planted secrets): ONE fixture, read by this guard and by
 // scripts/wave159-qp-screens.ts.
@@ -94,8 +94,24 @@ async function main() {
   const IM = await load("app/actions/superadmin/impersonation.ts")
   const ROSTER = await load("lib/platform/platform-staff-roster.ts")
   const LIB = await load("lib/platform/impersonation.ts")
-  const list = fn(BM, "listBrokeragesAction"), detail = fn(BM, "getBrokerageDetailAction"), openGrant = fn(BM, "openTenantSupportGrantAction")
-  const endGrant = fn(BM, "endTenantSupportGrantAction"), compare = fn(BM, "compareTenantUserViewAction"), suspend = fn(BM, "suspendBrokerageAction")
+  // Opening and closing a grant are driven through the page's FORM doors — the only public endpoints for them (the object-shaped
+  // helpers behind them are module-private). A form door lands on the tenant page: ?grant=<id> when opened, ?grantError=<words>
+  // when refused, the bare page when closed. Every key of the input is sent as a form field, so a forged role field reaches the door.
+  const viaForm = (door: any) => (door ? async (input: Record<string, unknown>) => {
+    const form = new FormData()
+    const { caseKind, caseRef, ...rest } = input as { caseKind?: unknown; caseRef?: unknown } & Record<string, unknown>
+    for (const [k, v] of Object.entries(rest)) if (v !== undefined && v !== null) form.set(k, String(v))
+    if (caseKind === "customer_contact") form.set("outsideRef", String(caseRef ?? ""))
+    else if (caseKind !== undefined) form.set("case", `${String(caseKind)}:${String(caseRef ?? "")}`)
+    let landed = ""
+    try { await door(form) } catch (e) { landed = String((e as Error)?.message ?? e) }
+    if (!landed.startsWith("NEXT_REDIRECT ")) return { ok: false, error: landed || "the form door did not land on a page", landedNowhere: true }
+    const to = new URL(landed.slice("NEXT_REDIRECT ".length), "http://guard.invalid")
+    const refused = to.searchParams.get("grantError")
+    return refused !== null ? { ok: false, error: refused } : { ok: true, grantId: to.searchParams.get("grant") ?? undefined }
+  } : null)
+  const list = fn(BM, "listBrokeragesAction"), detail = fn(BM, "getBrokerageDetailAction"), openGrant = viaForm(fn(BM, "openTenantSupportGrantFormAction"))
+  const endGrant = viaForm(fn(BM, "endTenantSupportGrantFormAction")), compare = fn(BM, "compareTenantUserViewAction"), suspend = fn(BM, "suspendBrokerageAction")
   const enter = fn(IM, "enterTenantAction")
   check("QZ06 the product doors load (brokerage-management, impersonation)", !!list && !!detail && !!enter, BM.__err ?? IM.__err)
   const GRANT_IN = (extra: Record<string, unknown> = {}) => ({ brokerageId: BA, purpose: "troubleshoot", caseKind: "support_ticket", caseRef: T_OPEN, note: NOTE, ...extra })
@@ -332,8 +348,230 @@ async function main() {
     check("QZ06 — the drill-in page shows the grant form when no grant is open, renders the support view, and never prints raw audit JSON",
       /openTenantSupportGrantFormAction/.test(page) && /support\.people\.rows/.test(page) && !/JSON\.stringify\(a\.details\)/.test(page) && /<EnterTenantButton brokerageId=\{brokerage\.id\} grantId=/.test(page))
     check("QZ06 — the directory page pages and filters through the ONE list door (no second console)", /listBrokeragesAction\(filter\)/.test(dir) && /Page \{result\.page\} of \{result\.pageCount\}/.test(dir) && !existsSync(join(ROOT, "app/dashboard/superadmin/tenants-directory")))
+    check("QZ06 — opening and closing a grant have ONE public endpoint each, the page's form door (the object-shaped helpers behind them are not exported, so no second endpoint takes arbitrary body keys)",
+      !!fn(BM, "openTenantSupportGrantFormAction") && !!fn(BM, "endTenantSupportGrantFormAction") && !fn(BM, "openTenantSupportGrantAction") && !fn(BM, "endTenantSupportGrantAction") && !fn(LIB, "decideTenantAccessGrant") && !!fn(LIB, "loadTenantAccessGrant"),
+      Object.keys(BM).filter((k) => /TenantSupportGrant/.test(k)))
     const pg = code("lib/auth/platform-guard.ts")
     check("QZ06 — step-up lives in the platform-guard survivor and its rule in the roster survivor", /export async function requirePlatformStepUp/.test(pg) && /decidePlatformStepUp\(/.test(pg) && /export function decidePlatformStepUp/.test(code("lib/platform/platform-staff-roster.ts")))
+  }
+
+  // ═══ J — the panels on the support view: every read and write runs under the recorded grant ═════════════════════════════════
+  section("J · QZ06 — the panels mounted on the support view (people, autonomy) read and write ONLY under the recorded grant")
+  {
+    const TU = await load("app/actions/superadmin/tenant-users.ts")
+    const TE = await load("app/actions/superadmin/tenant-entitlements.ts")
+    const people = fn(TU, "listTenantUsersAction"), autonomy = fn(TE, "getTenantAutonomyStateAction"), halt = fn(TE, "setTenantAutonomyHaltAction")
+    check("QZ06 the panel doors load (tenant-users, tenant-entitlements)", !!people && !!autonomy && !!halt, TU.__err ?? TE.__err)
+    const door = (ww: MemClient, d: string) => audit(ww, "tenant_access.view").filter((v) => (v.details as any)?.door === d)
+    const alphaPeople = (ww: MemClient) => rowsOf(ww, "users").filter((u) => u.brokerage_id === BA && !u.deleted_at).length
+    const haltRows = (ww: MemClient) => rowsOf(ww, "feature_access_overrides").filter((r) => r.brokerage_id === BA && r.feature_key === "autonomy")
+
+    const wP = world()
+    const g = await as(wP, U_SUP, () => call(openGrant, GRANT_IN()))
+    const ppl = await as(wP, U_SUP, () => call(people, BA, g?.grantId))
+    const pplRows = door(wP, "people.list")
+    check("QZ06 POSITIVE (RED AT BASE: the panel read the roster with no grant and left no record) — people: under a live grant the roster comes back whole, and ONE tenant_access.view row names the grant, its purpose, its case and the door",
+      ppl?.ok === true && (ppl.users ?? []).length === alphaPeople(wP) && pplRows.length === 1 && (pplRows[0].details as any)?.grant_id === g?.grantId
+        && (pplRows[0].details as any)?.purpose === "troubleshoot" && (pplRows[0].details as any)?.case_id === T_OPEN && pplRows[0].actor_user_id === U_SUP && pplRows[0].target_id === BA,
+      { ok: ppl?.ok, err: ppl?.error, users: ppl?.users?.length, rows: pplRows.map((r) => r.details) })
+    const aut = await as(wP, U_SUP, () => call(autonomy, BA, g?.grantId))
+    const autRows = door(wP, "autonomy.read")
+    check("QZ06 POSITIVE (RED AT BASE) — autonomy: under the same grant the state reads (not paused) and ONE view row names the door 'autonomy.read'",
+      aut?.ok === true && aut.data?.halted === false && autRows.length === 1 && (autRows[0].details as any)?.grant_id === g?.grantId && (autRows[0].details as any)?.write === false,
+      { aut, rows: autRows.map((r) => r.details) })
+
+    const wN = world()
+    const noPeople = await as(wN, U_SUP, () => call(people, BA))
+    const blankPeople = await as(wN, U_SUP, () => call(people, BA, ""))
+    const noAut = await as(wN, U_SUP, () => call(autonomy, BA))
+    check("QZ06 NEGATIVE (RED AT BASE: both panels returned the tenant to any staff seat) — with NO grant, people and autonomy are refused in words, return no records, and leave no view row",
+      noPeople?.ok === false && blankPeople?.ok === false && noAut?.ok === false && ENGLISH(noPeople.error) && ENGLISH(noAut.error)
+        && !("users" in (noPeople ?? {})) && !("data" in (noAut ?? {})) && audit(wN, "tenant_access.view").length === 0,
+      { noPeople, blankPeople, noAut })
+    const wE = world((s) => { s.superadmin_audit_log.push({ id: id("e", 2), action: "tenant_access.grant", actor_user_id: U_SUP, target_type: "brokerage", target_id: BA, created_at: at(-120), details: { purpose: "troubleshoot", case_kind: "support_ticket", case_id: T_OPEN, case_label: "Ticket: x", note: NOTE, expires_at: at(-60) } }) })
+    const oldPeople = await as(wE, U_SUP, () => call(people, BA, id("e", 2)))
+    const oldAut = await as(wE, U_SUP, () => call(autonomy, BA, id("e", 2)))
+    const gB = await as(wE, U_SUP, () => call(openGrant, GRANT_IN()))
+    const crossPeople = await as(wE, U_SUP, () => call(people, BB, gB?.grantId))
+    const theirPeople = await as(wE, U_SUP2, () => call(people, BA, gB?.grantId))
+    check("QZ06 NEGATIVE — an EXPIRED grant, a grant on Alpha used on Beta, and another staff member's grant each open nothing in either panel (refused in words, no view row)",
+      oldPeople?.ok === false && oldAut?.ok === false && crossPeople?.ok === false && theirPeople?.ok === false && ENGLISH(oldPeople.error) && audit(wE, "tenant_access.view").length === 0,
+      { oldPeople: oldPeople?.error, oldAut: oldAut?.error, crossPeople: crossPeople?.error, theirPeople: theirPeople?.error })
+
+    const wH = world()
+    const reason = "Runaway follow-up sends reported on the open ticket"
+    const hNo = await as(wH, U_SUP, () => call(halt, { brokerageId: BA, halt: true, reason }))
+    const gH = await as(wH, U_SUP, () => call(openGrant, GRANT_IN()))
+    const hStale = await as(wH, U_SUP, () => call(halt, { brokerageId: BA, halt: true, reason, grantId: gH?.grantId }), false)
+    check("QZ06 NEGATIVE (RED AT BASE: a support seat paused a customer's AI with no case and from a three-hour-old sign-in) — the autonomy pause is refused with no grant, and refused under a grant from a stale sign-in (step-up); nothing paused, no view row",
+      hNo?.ok === false && hStale?.ok === false && ENGLISH(hNo.error) && ENGLISH(hStale.error) && haltRows(wH).length === 0 && door(wH, "autonomy.halt").length === 0,
+      { hNo, hStale, paused: haltRows(wH).length })
+    const hOk = await as(wH, U_SUP, () => call(halt, { brokerageId: BA, halt: true, reason, grantId: gH?.grantId }))
+    const hRows = door(wH, "autonomy.halt")
+    check("QZ06 POSITIVE — under the grant and a fresh sign-in the pause lands (one 'disable' override on Alpha) and its view row is marked as a write under that grant",
+      hOk?.ok === true && haltRows(wH).length === 1 && haltRows(wH)[0].override_type === "disable" && hRows.length === 1 && (hRows[0].details as any)?.write === true && (hRows[0].details as any)?.grant_id === gH?.grantId,
+      { hOk, paused: haltRows(wH), rows: hRows.map((r) => r.details) })
+  }
+
+  // ═══ K — source: every action a support-view panel calls goes through the grant check ═══════════════════════════════════════
+  section("K · QZ06 — source: every server action the support-view panels call checks the grant before it touches the tenant")
+  {
+    const PANEL_DIR = "app/dashboard/superadmin/brokerages/[id]"
+    const PANELS: Array<[string, string]> = [
+      ["tenant-setup-panel", "TenantSetupPanel"], ["tenant-readiness-panel", "TenantReadinessPanel"], ["tenant-autonomy-panel", "TenantAutonomyPanel"],
+      ["tenant-users-panel", "TenantUsersPanel"], ["portal-clients-panel", "PortalClientsPanel"], ["tenant-entitlements-panel", "TenantEntitlementsPanel"],
+      ["listing-sources-panel", "ListingSourcesPanel"], ["tenant-snapshots-panel", "TenantSnapshotsPanel"], ["tenant-import-panel", "TenantImportPanel"],
+      ["tenant-crm-pull-panel", "TenantCrmPullPanel"],
+    ]
+    // A door that checks the grant with its own reader (driven in section H), not the shared gate.
+    const OWN_GRANT_CHECK: Record<string, RegExp> = { enterTenantAction: /loadTenantAccessGrant\(/ }
+    // Shared doors with a SECOND caller outside the support view, which omits the grant: the rollout cohort board
+    // (setTenantFeatureOverrideAction — superadmin + step-up), the voice admin route (createTenantUserAction — superadmin +
+    // step-up), and the add-subscriber form's template list (listSnapshotsAction — superadmin; the platform library, no tenant
+    // rows). Published as exceptions; each must still carry the grant arm AND, for the two writes, step-up on the other arm.
+    const GRANT_ARM_ONLY_WHEN_SENT: Record<string, RegExp | null> = { setTenantFeatureOverrideAction: /requirePlatformStepUp\(/, createTenantUserAction: /requirePlatformStepUp\(/, listSnapshotsAction: null }
+    const tokens = (s: string) => blankStrings(stripComments(s))
+    const bodyOf = (src: string, name: string): string | null => {
+      const m = new RegExp(`export\\s+async\\s+function\\s+${name}\\s*[(<]`).exec(src)
+      if (!m) return null
+      const rest = src.slice(m.index + m[0].length)
+      const next = rest.search(/\nexport\s/)
+      return next < 0 ? rest : rest.slice(0, next)
+    }
+    /** null = the action checks the grant before its first tenant touch; otherwise the reason it does not. */
+    const judgeAction = (src: string, name: string): string | null => {
+      const b = bodyOf(tokens(src), name)
+      if (b === null) return "no exported async function of that name"
+      if (OWN_GRANT_CHECK[name]) return OWN_GRANT_CHECK[name].test(b) ? null : "its own grant reader is gone"
+      const grant = b.indexOf("requireTenantSupportGrant(")
+      if (grant < 0) return "no grant check"
+      const touches = [b.indexOf("createServiceClient("), b.search(/\.from\(/), b.search(/\.rpc\(/)].filter((i) => i >= 0)
+      if (touches.length > 0 && Math.min(...touches) < grant) return "touches the database before the grant check"
+      const conditional = /if\s*\(\s*[\w.?]*(grantId|scope)\s*!==\s*undefined\s*\)/.test(b)
+      if (conditional && !(name in GRANT_ARM_ONLY_WHEN_SENT)) return "the grant check runs only when the caller sends one"
+      if (conditional && GRANT_ARM_ONLY_WHEN_SENT[name] && !GRANT_ARM_ONLY_WHEN_SENT[name]!.test(b)) return "the arm without a grant lost its step-up"
+      return null
+    }
+    /** The server actions a panel calls: named imports from @/app/actions/* that the panel invokes. */
+    const actionsCalled = (panelSrc: string): Array<{ local: string; name: string; file: string }> => {
+      const out: Array<{ local: string; name: string; file: string }> = []
+      const body = panelSrc.replace(/import[^;]*?from\s*["'][^"']+["']/g, "")
+      for (const m of panelSrc.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']@\/(app\/actions\/[^"']+)["']/g)) {
+        for (const part of m[1].split(",").map((x) => x.trim()).filter((x) => x && !x.startsWith("type "))) {
+          const [name, local = name] = part.split(/\s+as\s+/).map((x) => x.trim())
+          if (new RegExp(`\\b${local}\\s*\\(`).test(body)) out.push({ local, name, file: `${m[2]}.ts` })
+        }
+      }
+      return out
+    }
+    /** Every call of `local(...)` in the panel passes the page's grant (balanced-paren argument text names grantId). */
+    const sendsGrant = (panelSrc: string, local: string): boolean => {
+      const body = tokens(panelSrc.replace(/import[^;]*?from\s*["'][^"']+["']/g, ""))
+      const re = new RegExp(`\\b${local}\\s*\\(`, "g")
+      let m: RegExpExecArray | null, calls = 0
+      while ((m = re.exec(body))) {
+        let depth = 1, i = m.index + m[0].length
+        for (; i < body.length && depth > 0; i++) { if (body[i] === "(") depth++; else if (body[i] === ")") depth--; }
+        calls++
+        if (!/\bgrantId\b/.test(body.slice(m.index + m[0].length, i))) return false
+      }
+      return calls > 0
+    }
+
+    const GOOD = `export async function readGood(brokerageId, grantId) { const gate = await requirePlatformCapability("tenants"); const access = await requireTenantSupportGrant(gate, { brokerageId, grantId, door: "x" }); const svc = createServiceClient(); return svc.from("users").select("id") }\n`
+    const EARLY = `export async function readEarly(brokerageId, grantId) { const svc = createServiceClient(); const { data } = await svc.from("users").select("id"); const access = await requireTenantSupportGrant(gate, { brokerageId, grantId, door: "x" }); return data }\n`
+    const NONE = `export async function readNone(brokerageId) { const svc = createServiceClient(); return svc.from("users").select("id") }\n`
+    const SOMETIMES = `export async function readSometimes(p) { if (p.grantId !== undefined) { await requireTenantSupportGrant(gate, { brokerageId: p.brokerageId, grantId: p.grantId, door: "x" }) } return createServiceClient().from("users").select("id") }\n`
+    const PANEL_SPECIMEN = `import { readGood, readNone } from "@/app/actions/superadmin/specimen"\nimport { type Row } from "@/app/actions/superadmin/specimen"\nexport function P({ brokerageId, grantId }) { readGood(brokerageId, grantId); readNone(brokerageId) }`
+    check("QZ06 POSITIVE CONTROL — the panel-door finder passes a door that checks the grant first, and flags a door that reads before the grant, one with no grant check, and one whose check runs only when a grant is sent",
+      judgeAction(GOOD, "readGood") === null && judgeAction(EARLY, "readEarly") === "touches the database before the grant check" && judgeAction(NONE, "readNone") === "no grant check"
+        && judgeAction(SOMETIMES, "readSometimes") === "the grant check runs only when the caller sends one",
+      { good: judgeAction(GOOD, "readGood"), early: judgeAction(EARLY, "readEarly"), none: judgeAction(NONE, "readNone"), sometimes: judgeAction(SOMETIMES, "readSometimes") })
+    check("QZ06 POSITIVE CONTROL — the call-site finder reads a panel's action imports (types skipped) and flags a call that does not send the grant",
+      JSON.stringify(actionsCalled(PANEL_SPECIMEN).map((a) => a.name)) === JSON.stringify(["readGood", "readNone"]) && sendsGrant(PANEL_SPECIMEN, "readGood") && !sendsGrant(PANEL_SPECIMEN, "readNone"),
+      actionsCalled(PANEL_SPECIMEN))
+
+    const ungated: string[] = [], unsent: string[] = [], seen: string[] = []
+    let panelsRead = 0
+    for (const [file] of PANELS) {
+      const src = code(`${PANEL_DIR}/${file}.tsx`)
+      if (!src) { ungated.push(`${file}: panel missing`); continue }
+      panelsRead++
+      for (const a of actionsCalled(src)) {
+        seen.push(`${file} → ${a.name}`)
+        const why = judgeAction(raw(a.file), a.name)
+        if (why) ungated.push(`${a.file}:${a.name} (${why})`)
+        if (!sendsGrant(src, a.local)) unsent.push(`${file} → ${a.local}`)
+      }
+    }
+    console.log(`    (denominator: ${panelsRead} panels, ${seen.length} panel→action calls, ${new Set(seen.map((s) => s.split(" → ")[1])).size} distinct actions; exceptions: ${Object.keys(GRANT_ARM_ONLY_WHEN_SENT).join(", ")} grant-only-when-sent, ${Object.keys(OWN_GRANT_CHECK).join(", ")} own grant reader)`)
+    check(`QZ06 NEGATIVE (RED AT BASE: none of them checked the grant) — every server action the ${PANELS.length} support-view panels call checks the recorded grant before it touches the tenant`,
+      panelsRead === PANELS.length && seen.length >= 20 && ungated.length === 0, { panelsRead, calls: seen.length, ungated })
+    check("QZ06 NEGATIVE (RED AT BASE) — every one of those calls sends the page's grant", panelsRead === PANELS.length && unsent.length === 0, unsent)
+    const page = code(`${PANEL_DIR}/page.tsx`)
+    const unmounted = PANELS.filter(([, comp]) => !new RegExp(`<${comp}\\s+brokerageId=\\{brokerage\\.id\\}\\s+grantId=\\{support\\.grant\\.id\\}\\s*/>`).test(page)).map(([, comp]) => comp)
+    check("QZ06 NEGATIVE (RED AT BASE) — the drill-in page hands its grant to every panel it mounts", page.length > 0 && unmounted.length === 0, unmounted)
+    // The PANELS list is the scan's denominator, so it must be the page's whole set: every sibling component the drill-in page
+    // imports is either scanned above or published here with the reason it is not a tenant-reading panel. A panel added later
+    // and left off the list turns this red instead of going unscanned.
+    const NOT_A_PANEL: Record<string, string> = {
+      "enter-tenant-button": "act-as — enterTenantAction checks the grant with its own reader (section H drives it; OWN_GRANT_CHECK)",
+      "brokerage-actions": "lifecycle doors (tier, suspend, reactivate, cancel, trial, pause, refund) — step-up + their own audit row (QZ06-d); no tenant read",
+    }
+    // Comments stripped (a tombstone naming an old import is not an import); strings kept, because the import path IS a string.
+    const siblingsOf = (src: string) => [...stripComments(src).matchAll(/import\s*\{[^}]*\}\s*from\s*["']\.\/([\w-]+)["']/g)]
+      .map((m) => m[1]).filter((v, i, a) => a.indexOf(v) === i)
+    const unlistedIn = (files: string[]) => files.filter((f) => !PANELS.some(([p]) => p === f) && !(f in NOT_A_PANEL))
+    const siblingImports = siblingsOf(page)
+    const unlisted = unlistedIn(siblingImports)
+    const listSpecimen = `import { A } from "./tenant-users-panel"\n// import { Old } from "./retired-panel"\nimport { B } from "./brand-new-panel"\n`
+    const specimenUnlisted = unlistedIn(siblingsOf(listSpecimen))
+    check("QZ06 POSITIVE CONTROL — the panel-list completeness finder flags a sibling component the list does not name",
+      JSON.stringify(specimenUnlisted) === JSON.stringify(["brand-new-panel"]), specimenUnlisted)
+    check(`QZ06 — the scan's panel list is the drill-in page's whole set (${siblingImports.length} sibling components: ${PANELS.length} scanned, ${Object.keys(NOT_A_PANEL).length} published as not a tenant-reading panel)`,
+      page.length > 0 && siblingImports.length >= PANELS.length && unlisted.length === 0, { unlisted, siblingImports })
+  }
+
+  // ═══ L — ONE capability gate: the duplicate is gone and the survivor honours the override layer ══════════════════════════════
+  section("L · orphan doctrine — ONE requirePlatformCapability (lib/auth/platform-guard.ts); the duplicate is deleted; overrides bind")
+  {
+    const PG = await load("lib/auth/platform-guard.ts")
+    const cap = fn(PG, "requirePlatformCapability")
+    const revoke = (role: string, access = "write", allowed = false) => (s: Record<string, Row[]>) => { s.platform_role_capability_overrides.push({ role, capability: "tenants", allowed, access }) }
+    const wDefault = world(), wRevoked = world(revoke("support")), wRead = world(revoke("support", "read", true)), wSuper = world(revoke("superadmin"))
+    const dflt = await as(wDefault, U_SUP, () => call(cap, "tenants"))
+    const revoked = await as(wRevoked, U_SUP, () => call(cap, "tenants"))
+    const readOnly = await as(wRead, U_SUP, () => call(cap, "tenants", { requireWrite: true }))
+    const readOk = await as(wRead, U_SUP, () => call(cap, "tenants"))
+    const sup = await as(wSuper, U_SUPER, () => call(cap, "tenants", { requireWrite: true }))
+    check("POSITIVE CONTROL — with no override a support seat holds 'tenants' with write access (the code-map default)", dflt?.ok === true && (dflt.role ?? "support") === "support" && (dflt.access ?? "write") === "write", dflt)
+    check("NEGATIVE (RED AT BASE: the survivor ignored the override table, so a capability a superadmin REVOKED still opened every door gated here) — a revoked 'tenants' refuses the support seat",
+      revoked?.ok === false && revoked.role === "support", revoked)
+    check("NEGATIVE (RED AT BASE) — a 'read' override admits a read and refuses a write ({ requireWrite }); superadmin is never overridable",
+      readOk?.ok === true && readOk.access === "read" && readOnly?.ok === false && sup?.ok === true && sup.access === "write", { readOk, readOnly, sup })
+    const IMPORT_OLD = /from\s*["']@\/lib\/platform\/require-capability["']|import\(\s*["']@\/lib\/platform\/require-capability["']\s*\)/
+    check("POSITIVE CONTROL — the importer finder recognises a static and a dynamic import of the deleted module, and not a comment naming it",
+      IMPORT_OLD.test(`import { requirePlatformCapability } from "@/lib/platform/require-capability"`) && IMPORT_OLD.test(`const m = await import("@/lib/platform/require-capability")`)
+        && !IMPORT_OLD.test(stripComments(`// was "@/lib/platform/require-capability"\nconst x = 1`)))
+    const importers: string[] = []
+    let scanned = 0
+    const walk = (dir: string) => {
+      const abs = join(ROOT, dir)
+      if (!existsSync(abs)) return
+      for (const e of readdirSync(abs, { withFileTypes: true })) {
+        if (e.name === "node_modules" || e.name.startsWith(".")) continue
+        const rel = `${dir}/${e.name}`
+        if (e.isDirectory()) walk(rel)
+        else if (/\.(ts|tsx|mts)$/.test(e.name)) { scanned++; if (IMPORT_OLD.test(code(rel))) importers.push(rel) }
+      }
+    }
+    for (const d of ["app", "lib", "components", "hooks"]) walk(d)
+    console.log(`    (denominator: ${scanned} .ts/.tsx files under app, lib, components, hooks)`)
+    check("NEGATIVE (RED AT BASE: 81 entries reached the duplicate) — lib/platform/require-capability.ts is deleted and no product file imports it",
+      !existsSync(join(ROOT, "lib/platform/require-capability.ts")) && importers.length === 0 && scanned > 1000, { exists: existsSync(join(ROOT, "lib/platform/require-capability.ts")), importers: importers.slice(0, 8), n: importers.length })
+    const pg = raw("lib/auth/platform-guard.ts")
+    check("the survivor carries the tombstone naming the deleted file and itself as the survivor",
+      /TOMBSTONE[^]*lib\/platform\/require-capability\.ts[^]*is DELETED[^]*Survivor: lib\/auth\/platform-guard\.ts:requirePlatformCapability/.test(pg))
   }
 
   console.log(`\n${"═".repeat(72)}\n${passed} passed, ${failed} failed`)
@@ -344,9 +582,11 @@ async function main() {
     append-only rule for tenant_access.* audit rows is OWNER SQL m1500 — NOT APPLIED; the code only ever inserts them.
   - Step-up's second-factor arm (assurance level aal2) is driven only as the pure rule; the in-memory auth client has no MFA API, so
     the door is driven on the sign-in-recency arm. Lifecycle doors other than suspend share the same two lines (source-checked).
-  - The client panels on the drill-in page (people management, entitlements, autonomy, import, snapshots, portal clients, listing
-    sources, setup, readiness) keep their OWN actions, which check the platform role but not the read grant; the page mounts them
-    only under a grant. Their reads are not counted by the tenant_access.view rows.
+  - The panels on the drill-in page are DRIVEN for two doors (people, autonomy: read and write); the other panel doors are held by
+    the source scan (section K: grant check before the first database touch, the grant sent at every call site). Three shared doors
+    run their grant check only when a grant is sent, because a second caller outside the support view has no case: the rollout
+    cohort board (feature override) and the voice admin route (create user) — both superadmin + step-up on that arm — and the
+    add-subscriber form's template list (superadmin; the platform library, no tenant rows).
   - Section visibility follows the CODE capability map; per-role capability overrides (platform_role_capability_overrides) decide
     page entry but not which support sections show.
   - The directory reads every tenant and incident row to filter and count; incident counts above 5,000 open rows per source are a

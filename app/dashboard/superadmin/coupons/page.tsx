@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { listCouponsAction, listBrokeragesForCouponAction, getRetentionOfferConfigAction } from "@/app/actions/superadmin/coupons"
 import { CouponsManager } from "./coupons-manager"
 

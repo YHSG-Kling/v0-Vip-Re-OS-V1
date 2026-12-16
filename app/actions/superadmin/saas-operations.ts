@@ -15,7 +15,7 @@
 
 import { revalidatePath } from "next/cache"
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { PLATFORM_SUPPORT_SUBJECT_TYPE, transitionMission } from "@/lib/kernel/missions"
 
 export async function decidePlatformSupportMission(input: { missionId: string; decision: "approve" | "dismiss"; reason?: string }): Promise<{ ok: boolean; error?: string; state?: string }> {

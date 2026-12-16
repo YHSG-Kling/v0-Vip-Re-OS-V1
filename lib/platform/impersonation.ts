@@ -498,8 +498,9 @@ export interface TenantAccessGrantRow {
 const isPurpose = (v: unknown): v is TenantAccessPurpose => typeof v === "string" && (TENANT_ACCESS_PURPOSES as readonly string[]).includes(v)
 const isCaseKind = (v: unknown): v is TenantAccessCaseKind => typeof v === "string" && (TENANT_ACCESS_CASE_KINDS as readonly string[]).includes(v)
 
-/** PURE: may THIS staff member read THIS tenant under THIS grant, now? Every refusal is a sentence, never a code. */
-export function decideTenantAccessGrant(f: { row: TenantAccessGrantRow | null; ended: boolean; actorUserId: string; brokerageId: string; now: Date }): TenantAccessDecision {
+/** PURE: may THIS staff member read THIS tenant under THIS grant, now? Every refusal is a sentence, never a code. Module-private:
+ *  its only callers are loadTenantAccessGrant and findLiveTenantAccessGrant below, which every door goes through. */
+function decideTenantAccessGrant(f: { row: TenantAccessGrantRow | null; ended: boolean; actorUserId: string; brokerageId: string; now: Date }): TenantAccessDecision {
   const no = (code: Exclude<TenantAccessDecision, { ok: true }>["code"], error: string): TenantAccessDecision => ({ ok: false, code, error })
   const r = f.row
   if (!r || r.action !== TENANT_ACCESS_ACTIONS.grant || r.target_type !== TENANT_ACCESS_TARGET_TYPE) {
@@ -692,17 +693,6 @@ export function redactSupportPayload<T>(value: T): { value: T; redacted: string[
     return v
   }
   return { value: walk(value, "") as T, redacted }
-}
-/** "jane.doe@example.com" → "j•••@example.com". A customer's contact details are evidence of a record, not something to copy. */
-export function maskEmail(email: string | null | undefined): string | null {
-  if (!email || !email.includes("@")) return email ? "•••" : null
-  const [local, domain] = email.split("@")
-  return `${local.slice(0, 1)}•••@${domain}`
-}
-/** "+1 850 555 1234" → "•••-•••-1234". */
-export function maskPhone(phone: string | null | undefined): string | null {
-  const digits = String(phone ?? "").replace(/\D/g, "")
-  return digits.length >= 4 ? `•••-•••-${digits.slice(-4)}` : phone ? "•••" : null
 }
 
 // ── Tenant health (pure) — the directory's one-word answer to "is this customer OK?" ─────────────────────────────────────

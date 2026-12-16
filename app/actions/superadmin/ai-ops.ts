@@ -14,7 +14,7 @@ import { loadAiOps, type AiOps } from "@/lib/platform/ai-ops"
 import { loadManagerOps, type ManagerOps, loadVoiceToolRoundDeadlineStats, type VoiceToolRoundDeadlineStats } from "@/lib/platform/manager-ops"
 import { loadRotationRisks, type RotationRisk } from "@/lib/security/credential-rotation"
 import { runCredentialRefresh } from "@/lib/security/oauth-refresh"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 
 /**
  * Platform staff only — through THE ONE capability gate the console page already uses

@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { deriveA2pProfile, nextA2pStep, a2pCampaignApproved, type A2pState } from "@/lib/voice/a2p-registration"
 import { readBusinessRegistration, pickRepresentative, REPRESENTATIVE_ORDER, type RepresentativeSeat } from "@/lib/branding/business-registration"

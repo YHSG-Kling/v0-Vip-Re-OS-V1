@@ -5,7 +5,7 @@
  * WHY A SEPARATE MODULE. lib/kernel/approval-tiers.ts is the D22 table and the PURE decision, and it runs TENANT acts on the
  * existing action ledger. A platform act's decision and receipt are superadmin_audit_log rows through the platform's ONE evidence
  * door (recordPlatformEvidence, lib/platform/platform-evidence.ts — re-exported by staff-action-gate.ts), and its initiator is read through requirePlatformCapability
- * (lib/platform/require-capability.ts, capability-overrides.ts). Living in one module, every TENANT page that runs a tenant act
+ * (lib/auth/platform-guard.ts, capability-overrides.ts). Living in one module, every TENANT page that runs a tenant act
  * (the CRM page, through app/actions/communications.ts) compiled the platform staff gate it never calls. Now a tenant caller imports
  * lib/kernel/approval-tiers.ts runTenantUnderApprovalTier and reaches no platform staff module; a platform door imports this one.
  *
@@ -84,7 +84,7 @@ export async function runUnderApprovalTier<T>(
  * decision and AGAIN at execution (the re-check re-reads the authority; a revoked or downgraded grant refuses).
  */
 async function platformSessionInitiator(capability: PlatformCapability): Promise<Extract<ApprovalInitiator, { kind: "session_user" }> | null> {
-  const { requirePlatformCapability } = await import("@/lib/platform/require-capability")
+  const { requirePlatformCapability } = await import("@/lib/auth/platform-guard")
   const g = await requirePlatformCapability(capability)
   if (!g.ok || !g.userId) return null
   return { kind: "session_user", userId: g.userId, verifiedBy: `requirePlatformCapability(${capability})`, capability, access: g.access ?? null }
