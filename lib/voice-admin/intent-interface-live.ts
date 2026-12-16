@@ -512,7 +512,12 @@ export const CREATION_ACTIONS: Readonly<Record<string, string>> = {
 }
 const undoActionOf = (action: string): string => action.replace(/\.[a-z_]+$/, ".assistant_undo")
 
-type Reversal = { kind: "design" | "marketing_asset" | "message_draft" | "course" | "coordinator_assignment" | "responsibility"; id: string; revision?: number | null; role?: string | null }
+type Reversal = {
+  kind: "design" | "marketing_asset" | "message_draft" | "course" | "coordinator_assignment" | "responsibility"; id: string; revision?: number | null; role?: string | null
+  /** coordinator_assignment (fix lane FP1): the deal, the coordinator assigned, and the PRIMARY it replaced (null = none), so the
+   *  undo puts the deal back as it was rather than leaving it with no coordinator. */
+  transactionId?: string | null; coordinatorId?: string | null; previousCoordinatorId?: string | null
+}
 type Made =
   | { ok: true; say: string; record: NonNullable<IntentReceipt["record"]>; reversal: Reversal | null; followOn: string | null }
   | { ok: false; status: IntentExecution["status"]; say: string; error: string | null }
@@ -665,7 +670,7 @@ async function executeCreation(route: IntentRoute, i: IntentInterpretation, ctx:
       case "deal_coordinator_assign": {
         const dealId = (i.params.deal ?? "").startsWith("id:") ? (i.params.deal as string).slice(3) : null
         if (!dealId) return notMade("needs_info", "Which deal? Open the deal and ask again.")
-        const { data: deal, error: dErr } = await svc.from("transactions").select("id, property_address").eq("id", dealId).eq("brokerage_id", tenant).is("deleted_at", null).maybeSingle()
+        const { data: deal, error: dErr } = await svc.from("transactions").select("id, property_address, coordinator_id").eq("id", dealId).eq("brokerage_id", tenant).is("deleted_at", null).maybeSingle()
         if (dErr) return notMade("failed", `I couldn't read that deal (${dErr.message}).`, dErr.message)
         if (!deal) return notMade("refused", "That deal isn't in your workspace, so I didn't touch it.")
         const name = (i.params.coordinator ?? "").replace(/[%_,()]/g, "").trim()
@@ -675,13 +680,23 @@ async function executeCreation(route: IntentRoute, i: IntentInterpretation, ctx:
         if (!tcs.ok) return notMade("failed", `I couldn't read your coordinators (${tcs.error}).`, tcs.error)
         const pool = tcs.rows
         if (pool.length !== 1) return notMade("needs_info", pool.length === 0 ? `${name || "That person"} isn't an active coordinator here. Moving a deal to another agent is a transfer — it starts from the deal's transfer screen.` : `I found more than one coordinator (${pool.map((p) => p.display_name).join(" / ")}) — which one?`)
+        // THE PRIMARY THIS REPLACES (fix lane FP1 — independent review B). The door keeps the outgoing primary on the deal as a
+        // named helper; the undo only ended the new assignment, so the deal was left with NO coordinator and the person it had
+        // before stayed a helper. Read who was primary now (the live rows, else the deal's own coordinator_id) and record it in
+        // the reversal, so the undo can put them back. A refused read assigns nothing (fail closed).
+        const { readLiveAssignmentRows } = await import("@/lib/auth/agent-work-oversight")
+        const live = await readLiveAssignmentRows(svc, tenant, { transactionIds: [dealId] })
+        if (!live.ok) return notMade("failed", `I couldn't read the deal's coordinators (${live.error}), so I didn't assign anyone.`, live.error)
+        const primaries = live.rows.filter((x) => x.is_primary === true && x.coordinator_id !== pool[0].id).map((x) => x.coordinator_id)
+        const dealCoordinator = (deal as { coordinator_id?: string | null }).coordinator_id ?? null
+        const previousCoordinatorId = primaries.length === 1 ? primaries[0] : primaries.length === 0 && dealCoordinator && dealCoordinator !== pool[0].id ? dealCoordinator : null
         const { assignTransactionToCoordinator } = await import("@/app/dashboard/settings/team/tc/tc-actions")
         const r = (await assignTransactionToCoordinator({ transactionId: dealId, coordinatorId: pool[0].id, brokerageId: tenant, reason: draftValue(draft, "note"), keepPreviousAsHelper: true })) as { success: boolean; error?: string; assignment?: { id: string } }
         if (!r.success || !r.assignment?.id) return notMade(r.success ? "failed" : "refused", r.error ?? "The coordinator door didn't return the assignment.", r.error ?? "no assignment")
         const addr = (deal as { property_address?: string | null }).property_address ?? "the deal"
         return { ok: true, say: `${pool[0].display_name ?? "The coordinator"} is assigned to ${addr}. The coordinator door checked your authority and recorded it.`,
           record: { kind: "Coordinator assignment", id: r.assignment.id, label: `${pool[0].display_name ?? "Coordinator"} on ${addr}`, status: "Assigned", href: `/dashboard/transactions/${dealId}` },
-          reversal: { kind: "coordinator_assignment", id: r.assignment.id }, followOn: "The coordinator sees it on their board now." }
+          reversal: { kind: "coordinator_assignment", id: r.assignment.id, transactionId: dealId, coordinatorId: pool[0].id, previousCoordinatorId }, followOn: "The coordinator sees it on their board now." }
       }
       case "course_draft": {
         // WAVE 159 QZ (test:wave159-f6): this door is reached from the voice route, which portal seats also fetch, so it does not
@@ -755,11 +770,18 @@ async function executeCreation(route: IntentRoute, i: IntentInterpretation, ctx:
   )
   if (!made.ok) return out(made.status, made.say, { draft, error: made.error })
   // 5 · THE RECEIPT — the ledger row read back (its id is the undo handle), never assumed.
-  const { data: led, error: ledErr } = await svc.from("agent_action_ledger").select("id, status, outcome").eq("brokerage_id", tenant).eq("idempotency_key", idempotencyKey).maybeSingle()
-  const ledRow = (led ?? null) as { id: string; status: string | null; outcome: string | null } | null
+  const { data: led, error: ledErr } = await svc.from("agent_action_ledger").select("id, status, outcome, detail").eq("brokerage_id", tenant).eq("idempotency_key", idempotencyKey).maybeSingle()
+  const ledRow = (led ?? null) as { id: string; status: string | null; outcome: string | null; detail: Record<string, unknown> | null } | null
+  // THE OFFER IS THE SERVER'S OWN CONDITION (fix lane FP1 — independent review B). undoIntentAction undoes only a receipt that is
+  // executed and CARRIES its reversal (detail.governance.reversal); a request retried after a refusal re-claims its one ledger row,
+  // and that claim does not carry the reversal onto it — so the receipt offered an undo the server then refused. It is offered
+  // only when the row read back holds exactly what the undo will check.
+  const recordedReversal = ((ledRow?.detail?.governance as Record<string, unknown> | undefined)?.reversal ?? null) as { id?: string } | null
+  const undoable = !!made.reversal && !!ledRow?.id && ledRow.status === "executed" && !!recordedReversal?.id
   const receipt: IntentReceipt = {
     ledgerId: ledErr ? null : ledRow?.id ?? null, action, status: ledRow?.status ?? null, outcome: ledRow?.outcome ?? null, record: made.record,
-    undo: made.reversal && ledRow?.id ? { available: true, reason: "You can undo this while it is untouched." } : { available: false, reason: ledErr ? `The receipt couldn't be read back (${ledErr.message}).` : "This one is reversed from its own screen." },
+    undo: undoable ? { available: true, reason: "You can undo this while it is untouched." }
+      : { available: false, reason: ledErr ? `The receipt couldn't be read back (${ledErr.message}).` : made.reversal ? "The undo wasn't recorded on this receipt, so it is reversed from its own screen." : "This one is reversed from its own screen." },
     followOn: made.followOn,
   }
   return out("done", made.say, { draft, receipt, ledger: receipt.ledgerId, results: [{ title: made.record.label, detail: `${made.record.kind} · ${made.record.status}`, href: made.record.href }] })
@@ -809,8 +831,25 @@ export async function undoIntentAction(input: { receiptId: string }, ctx: { acto
         return why ? notMade("refused", why, why) : ok("Undone — the course draft is archived.")
       }
       if (rev.kind === "coordinator_assignment") {
-        const { unassignTransactionFromCoordinator } = await import("@/app/dashboard/settings/team/tc/tc-actions")
-        const r = (await unassignTransactionFromCoordinator(rev.id)) as { success: boolean; error?: string }
+        const tc = await import("@/app/dashboard/settings/team/tc/tc-actions")
+        // RESTORE THE PRIMARY IT REPLACED (fix lane FP1 — independent review B). Only while the deal is as the assistant left it —
+        // the coordinator it assigned is still the one primary — and the coordinator before is still on the deal (kept as a
+        // helper): then the coordinator door makes them primary again and ends this assignment (keepPreviousAsHelper false), with
+        // the same authority check. Changed since → left alone, in words. A refused read undoes nothing.
+        if (rev.previousCoordinatorId && rev.transactionId && rev.coordinatorId) {
+          const { readLiveAssignmentRows } = await import("@/lib/auth/agent-work-oversight")
+          const live = await readLiveAssignmentRows(svc, tenant, { transactionIds: [rev.transactionId] })
+          if (!live.ok) return notMade("failed", `I couldn't read the deal's coordinators (${live.error}), so I didn't undo anything.`, live.error)
+          const primaries = live.rows.filter((x) => x.is_primary === true)
+          if (primaries.length !== 1 || primaries[0].coordinator_id !== rev.coordinatorId) return notMade("refused", "The deal's coordinator has changed since, so I left it — change it from the deal.")
+          if (live.rows.some((x) => x.coordinator_id === rev.previousCoordinatorId)) {
+            const r = (await tc.assignTransactionToCoordinator({ transactionId: rev.transactionId, coordinatorId: rev.previousCoordinatorId, brokerageId: tenant, reason: "undone from the assistant's receipt", keepPreviousAsHelper: false })) as { success: boolean; error?: string }
+            return r.success ? ok("Undone — the previous coordinator is primary again, and this assignment is ended (its history is kept).") : notMade("refused", r.error ?? "The coordinator door refused the undo.", r.error ?? null)
+          }
+          const r = (await tc.unassignTransactionFromCoordinator(rev.id)) as { success: boolean; error?: string }
+          return r.success ? ok("Undone — the assignment is ended (its history is kept). The coordinator before it is no longer on the deal, so it has no coordinator now.") : notMade("refused", r.error ?? "The coordinator door refused the undo.", r.error ?? null)
+        }
+        const r = (await tc.unassignTransactionFromCoordinator(rev.id)) as { success: boolean; error?: string }
         return r.success ? ok("Undone — the assignment is ended (its history is kept).") : notMade("refused", r.error ?? "The coordinator door refused the undo.", r.error ?? null)
       }
       const { endResponsibilityAction } = await import("@/app/dashboard/settings/offices/actions")

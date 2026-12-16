@@ -45,6 +45,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { toCanonicalRole } from "@/lib/security/types"
 
 /** One row of user_role_assignments, narrowed to what any chooser here needs. */
 export type RoleGrant = {
@@ -99,6 +100,23 @@ const ROLE_AUTHORITY_RANK = [
   "superadmin", "broker_owner", "broker", "admin", "compliance_officer",
   "team_lead", "tc", "agent", "isa", "title_agent", "lender", "vendor", "contact",
 ] as const
+
+/**
+ * A role's place in ROLE_AUTHORITY_RANK as a number — 0 is the most authoritative; a role the list does not name is looked up
+ * by its canonical alias (lib/security/types.ts LEGACY_ROLE_MAP: `broker_admin` is a broker), and a role with neither sorts
+ * last (the list's length). PURE.
+ *
+ * Still ORDER, not ACCESS: this grants nothing. The one door that refuses by it (wave 159 round QZ, fix lane FP1 — independent
+ * review A, P2-7: app/actions/admin/update-user.ts revokeMemberAccess — nobody removes the access of a seat ranked at or
+ * above their own) owns that rule; it reads the ordering here rather than writing a second one.
+ */
+export function authorityRankOf(role: string | null | undefined): number {
+  const raw = String(role ?? "")
+  const at = ROLE_AUTHORITY_RANK.indexOf(raw as never)
+  if (at !== -1) return at
+  const alias = ROLE_AUTHORITY_RANK.indexOf(String(toCanonicalRole(raw) ?? "") as never)
+  return alias === -1 ? ROLE_AUTHORITY_RANK.length : alias
+}
 
 /** Comparator implementing ROLE_AUTHORITY_RANK with a stable by-name fallback. */
 function byAuthority(a: { role: string | null }, b: { role: string | null }): number {

@@ -1769,11 +1769,19 @@ async function askCourseReviewers(svc: Svc, a: { brokerageId: string; moduleId: 
  * tag is never duplicated: a published or waiting one is reported, a person's draft is left to its author, a declined one is not
  * re-made, and only the empty system OUTLINE the earlier drafter wrote is upgraded in place. A refused read writes nothing.
  */
-async function authorCoachingCourse(svc: Svc, a: { brokerageId: string; kind: TeachableMomentKind; agentId: string; templateId: string | null; now: Date }): Promise<CourseAuthoring> {
+async function authorCoachingCourse(svc: Svc, a: { brokerageId: string; kind: TeachableMomentKind; agentId: string; agentUserId: string; templateId: string | null; now: Date }): Promise<CourseAuthoring> {
   const gapTag = `moment:${a.kind}`
-  const { data: rows, error } = await svc.from("learning_modules").select("id, status, authored_by, quiz_questions, title").eq("brokerage_id", a.brokerageId).contains("gap_tags", [gapTag]).limit(5)
+  // TEAM SCOPE (wave 159 round QZ, fix lane FP1 — independent review A, P2-3). The kind's existing course is reused only when it is
+  // in THIS agent's scope — the whole brokerage's (no team) or their own team's — by the ONE team rule matchCourseByTerms already
+  // applies (resolveUserTeam + rowInTeamScope). Another team's course for the same moment was linked to this agent's moment and,
+  // once published, enrolled them in a course their team never adopted. The read itself asks for in-scope rows, so other teams'
+  // courses cannot use up the five it reads.
+  const { resolveUserTeam, rowInTeamScope } = await import("@/lib/kernel/resolve-user-team")
+  const team = await resolveUserTeam(svc as never, a.agentUserId, a.agentId)
+  const { data: rows, error } = await svc.from("learning_modules").select("id, team_id, status, authored_by, quiz_questions, title").eq("brokerage_id", a.brokerageId).contains("gap_tags", [gapTag])
+    .or(team.teamId ? `team_id.is.null,team_id.eq.${team.teamId}` : "team_id.is.null").limit(5)
   if (error) return { status: "refused", reason: `the course catalog could not be read (${error.message}), so no course was made` }
-  const found = (rows ?? []) as Array<{ id: string; status: string | null; authored_by: string | null; quiz_questions: unknown; title: string | null }>
+  const found = ((rows ?? []) as Array<{ id: string; team_id: string | null; status: string | null; authored_by: string | null; quiz_questions: unknown; title: string | null }>).filter((r) => rowInTeamScope(r.team_id, team.teamId))
   const { parseQuizQuestions, resolveCoursePassingScore } = await import("@/lib/academy/quiz")
   const rank = (s: string | null) => (s === "published" ? 0 : s === "pending_review" ? 1 : s === "draft" ? 2 : 3)
   const best = [...found].sort((x, y) => rank(x.status) - rank(y.status) || (x.id < y.id ? -1 : 1))[0]
@@ -1865,11 +1873,22 @@ async function enrollInMomentCourse(svc: Svc, brokerageId: string, momentId: str
  */
 async function adoptAuthoredCourse(svc: Svc, brokerageId: string, row: MomentRow, s: MomentState): Promise<"adopted" | "not_ready" | "refused"> {
   if (s.courseId || !s.courseDraftId) return "not_ready"
-  const { data, error } = await svc.from("learning_modules").select("id, title, status, quiz_questions").eq("id", s.courseDraftId).eq("brokerage_id", brokerageId).maybeSingle()
+  const { data, error } = await svc.from("learning_modules").select("id, team_id, title, status, quiz_questions").eq("id", s.courseDraftId).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) { console.error(`[agent-coaching] authored course not checked for moment ${row.id}: ${error.message}`); return "refused" }
-  const m = data as { id: string; title: string | null; status: string | null; quiz_questions: unknown } | null
+  const m = data as { id: string; team_id: string | null; title: string | null; status: string | null; quiz_questions: unknown } | null
   const { parseQuizQuestions, resolveCoursePassingScore } = await import("@/lib/academy/quiz")
   if (!m || m.status !== "published" || parseQuizQuestions(m.quiz_questions).length === 0) return "not_ready"
+  // TEAM SCOPE at adoption too (fix lane FP1 — review A, P2-3): a course linked while it was the whole brokerage's and published
+  // as ONE team's is not adopted by another team's moment — never enrolled, never told it is ready. The stale link is cleared so
+  // the moment's plan stops naming it (the next routing finds or writes a course in scope).
+  if (m.team_id) {
+    const { resolveUserTeam, rowInTeamScope } = await import("@/lib/kernel/resolve-user-team")
+    const team = await resolveUserTeam(svc as never, s.agentUserId, s.agentId)
+    if (!rowInTeamScope(m.team_id, team.teamId)) {
+      if (!(await saveMoment(svc, brokerageId, row.id, { ...s, courseDraftId: null, grants: [...s.grants] }, undefined, row.description ?? undefined))) return "refused"
+      return "not_ready"
+    }
+  }
   const next: MomentState = { ...s, courseId: m.id, grants: [...s.grants] }
   if (!(await saveMoment(svc, brokerageId, row.id, next, undefined, row.description ?? undefined))) return "refused"
   if (next.decision === "accepted") {
@@ -1988,7 +2007,7 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
   let courseDraftId: string | null = null
   let authoring: CourseAuthoring | null = null
   if (!course) {
-    authoring = await authorCoachingCourse(svc, { brokerageId: input.brokerageId, kind: input.kind, agentId: agent.id, templateId: template?.id ?? null, now })
+    authoring = await authorCoachingCourse(svc, { brokerageId: input.brokerageId, kind: input.kind, agentId: agent.id, agentUserId: input.agentUserId, templateId: template?.id ?? null, now })
     if (authoring.status === "refused") console.error(`[agent-coaching] no course authored for ${input.kind}: ${authoring.reason}`)
     else courseDraftId = authoring.id
   }

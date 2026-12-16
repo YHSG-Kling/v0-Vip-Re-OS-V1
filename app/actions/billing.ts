@@ -1004,12 +1004,17 @@ export async function setSeatSpendCapAction(capCents: number | null): Promise<{ 
   const cap = capCents === null ? null : Math.floor(Number(capCents))
   if (cap !== null && (!Number.isFinite(cap) || cap < 0 || cap > 100_000_000)) return { ok: false, error: "The cap must be a dollar amount between $0 and $1,000,000 a month." }
   const svc = createServiceClient()
-  const { data: b, error: bErr } = await svc.from("brokerages").select("billing_metadata").eq("id", auth.brokerageId).maybeSingle()
+  type BillingRow = { billing_metadata?: Record<string, unknown> | null; updated_at?: string | null }
+  const readBilling = () => svc.from("brokerages").select("billing_metadata, updated_at").eq("id", auth.brokerageId).maybeSingle()
+  const { data: b, error: bErr } = await readBilling()
   if (bErr || !b) return { ok: false, error: `Your plan could not be read${bErr ? ` (${bErr.message})` : ""} — the cap was not changed.` }
-  const before = (b as { billing_metadata?: Record<string, unknown> | null }).billing_metadata ?? {}
-  const next: Record<string, unknown> = { ...before }
-  if (cap === null) delete next.seat_spend_cap_cents
-  else next.seat_spend_cap_cents = cap
+  const before = (b as BillingRow).billing_metadata ?? {}
+  const withCap = (current: Record<string, unknown>): Record<string, unknown> => {
+    const next: Record<string, unknown> = { ...current }
+    if (cap === null) delete next.seat_spend_cap_cents
+    else next.seat_spend_cap_cents = cap
+    return next
+  }
   // Consequential (FINANCIAL — LAW 5): who moved the cap, from what to what, and whether it landed, on the action ledger. Each
   // press is its own action (a later A→B after B→A is a real change, not a replay); writing the same value twice is harmless.
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
@@ -1020,10 +1025,25 @@ export async function setSeatSpendCapAction(capCents: number | null): Promise<{ 
       reasonCode: "HUMAN_REQUESTED", reasonDetail: `monthly seat-spend cap ${fromCents ?? "none"} → ${cap ?? "none"} (cents)`, riskClass: "FINANCIAL",
       systemSource: "billing_lifecycle", detail: { from_cents: fromCents, to_cents: cap } },
     async () => {
-      const { data: up, error: upErr } = await svc.from("brokerages").update({ billing_metadata: next }).eq("id", auth.brokerageId).select("id")
-      if (upErr) return { ok: false, error: `The cap was refused (${upErr.message}).` }
-      if ((up ?? []).length !== 1) return { ok: false, error: "The cap was not recorded (the update matched no row)." }
-      return { ok: true }
+      // COMPARE-AND-SET (wave 159 round QZ, fix lane FP1 — independent review A, P2-6). billing_metadata is one jsonb many writers
+      // share (the provisioning record, the setup-fee waiver, the telephone cap, plan presence). Writing back the whole object
+      // read before the ledger claim erased any key another writer landed in between. The cap is now merged onto the CURRENT
+      // object and written only while brokerages.updated_at is still the version that object was read at (the
+      // lib/settings/brokerage-settings-merge.ts precedent; its nextVersion stamps the write). Matched nothing → re-read and
+      // merge again, a bounded number of times; still moving → refuse in words. Never a blind overwrite.
+      const { nextVersion } = await import("@/lib/settings/brokerage-settings-merge")
+      let row = b as BillingRow
+      for (let attempt = 0; attempt < 4; attempt++) {
+        let q = svc.from("brokerages").update({ billing_metadata: withCap(row.billing_metadata ?? {}), updated_at: nextVersion(row.updated_at, new Date()) }).eq("id", auth.brokerageId)
+        q = row.updated_at == null ? q.is("updated_at", null) : q.eq("updated_at", row.updated_at)
+        const { data: up, error: upErr } = await q.select("id")
+        if (upErr) return { ok: false, error: `The cap was refused (${upErr.message}).` }
+        if ((up ?? []).length === 1) return { ok: true }
+        const { data: again, error: againErr } = await readBilling()
+        if (againErr || !again) return { ok: false, error: `Your plan could not be re-read${againErr ? ` (${againErr.message})` : ""} — the cap was not changed.` }
+        row = again as BillingRow
+      }
+      return { ok: false, error: "Your billing record kept changing while the cap was being saved — nothing was overwritten. Try again." }
     },
     {
       settle: (r) => ({ status: r.ok ? "executed" : "failed", outcome: r.ok ? "cap_recorded" : "cap_refused", error: r.error ?? null }),

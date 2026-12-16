@@ -795,9 +795,15 @@ export async function setDecisionCoverageAction(input: { userId?: string | null;
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
     const reach = await assertOverseesAgentWork(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role }, target, "availability")
     if (!reach.ok) return { ok: false, error: reach.error }
+    // A COMPLIANCE REVIEW IS NOT MANAGEMENT (wave 159 round QZ, fix lane FP1 — independent review B). The compliance officer's
+    // reach is tenant-wide for REVIEWING an agent's work (assertOverseesAgentWork answers it with complianceReview), and this
+    // door read that reach as authority to mark another agent away and name the backup who then decides their clients' messages
+    // — the compliance officer could route an agent's decisions to themselves. Availability is the person's own, their team
+    // lead's or their office's broker's to record.
+    if (reach.complianceReview) return { ok: false, error: "A compliance officer reviews an agent's work but does not set their availability or backups — the person themselves, their team lead or the office's broker does." }
   }
   const authority = await import("@/lib/kernel/approval-authority")
-  const backups = [...new Set((input?.backupUserIds ?? []).map(String).filter((b) => b && b !== target))].slice(0, 5)
+  const backups =[...new Set((input?.backupUserIds ?? []).map(String).filter((b) => b && b !== target))].slice(0, 5)
   if (backups.length) {
     const { data: seats, error: sErr } = await svc.from("users").select("id").eq("brokerage_id", actor.brokerageId).in("id", backups)
     if (sErr) return { ok: false, error: "The backups could not be checked — nothing was saved." }

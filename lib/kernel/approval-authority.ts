@@ -1418,12 +1418,20 @@ interface AuthorityContext {
 }
 
 async function loadAuthorityContext(svc: Db, brokerageId: string, rule: DecisionDomainRule, now: Date, onlyUserIds?: string[]): Promise<{ ok: true; ctx: AuthorityContext } | { ok: false; reason: string }> {
-  let mq = svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, role, revoked_at, permissions").eq("brokerage_id", brokerageId)
-  if (onlyUserIds) mq = mq.in("user_id", onlyUserIds)
-  const { data: mem, error: mErr } = await mq.limit(2000)
-  if (mErr) return { ok: false, reason: `the tenant's memberships could not be read (${mErr.message ?? "refused"})` }
+  // EVERY ROW, PAGED (wave 159 round QZ, fix lane FP1 — independent review A, P2-1/P2-2). These three reads were capped (2,000
+  // memberships, 200 seats, 2,000 route rows) and unordered, and PostgREST answers at most its max-rows anyway: past the cap a
+  // person's bounding membership, away record or seat silently vanished — the away agent read as available, their recorded backup
+  // was not a candidate, and the card went to the wrong person or to nobody. readRosterPages (lib/kernel/resolve-user-team.ts) is
+  // the one paged read: ordered by a unique column, to the end, and a refused page refuses the whole selection (fail closed).
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const memRead = await readRosterPages<MembershipRow>((from, to) => {
+    let mq = svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, role, revoked_at, permissions").eq("brokerage_id", brokerageId)
+    if (onlyUserIds) mq = mq.in("user_id", onlyUserIds)
+    return mq.order("id", { ascending: true }).range(from, to)
+  })
+  if (!memRead.ok) return { ok: false, reason: `the tenant's memberships could not be read (${memRead.error})` }
   const memberships = new Map<string, MembershipRow[]>()
-  for (const r of (mem ?? []) as MembershipRow[]) { if (!r.user_id) continue; const l = memberships.get(r.user_id) ?? []; l.push(r); memberships.set(r.user_id, l) }
+  for (const r of memRead.rows) { if (!r.user_id) continue; const l = memberships.get(r.user_id) ?? []; l.push(r); memberships.set(r.user_id, l) }
   const roleHolders = [...memberships.values()].flat().filter((r) => !r.revoked_at && !!r.role && rule.seats.has(r.role)).map((r) => r.user_id)
   // DESK DUTIES (lane QC1): every holder in force today of a role this kind of decision admits — primary and backup, each in its
   // office / team / tenant scope — through the ONE reader. A refused read refuses the selection (fail closed): a primary
@@ -1437,11 +1445,12 @@ async function loadAuthorityContext(svc: Db, brokerageId: string, rule: Decision
     const l = holders.get(h.userId) ?? []; l.push(h); holders.set(h.userId, l)
     roleHolders.push(h.userId)
   }
-  let uq = svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("brokerage_id", brokerageId)
-  uq = onlyUserIds ? uq.in("id", onlyUserIds) : uq.in("user_type", [...rule.seats])
-  const { data: us, error: uErr } = await uq.limit(200)
-  if (uErr) return { ok: false, reason: `the tenant's seats could not be read (${uErr.message ?? "refused"})` }
-  const seats = new Map<string, SeatRow>(((us ?? []) as SeatRow[]).map((u) => [u.id, u]))
+  const seatRead = await readRosterPages<SeatRow>((from, to) => {
+    const uq = svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("brokerage_id", brokerageId)
+    return (onlyUserIds ? uq.in("id", onlyUserIds) : uq.in("user_type", [...rule.seats])).order("id", { ascending: true }).range(from, to)
+  })
+  if (!seatRead.ok) return { ok: false, reason: `the tenant's seats could not be read (${seatRead.error})` }
+  const seats = new Map<string, SeatRow>(seatRead.rows.map((u) => [u.id, u]))
   const missing = [...new Set(roleHolders)].filter((id) => !seats.has(id))
   if (!onlyUserIds && missing.length) {
     const { data: more, error: moreErr } = await svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("brokerage_id", brokerageId).in("id", missing)
@@ -1455,10 +1464,11 @@ async function loadAuthorityContext(svc: Db, brokerageId: string, rule: Decision
   const machineUserId = (brk as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
   // WORKLOAD — decisions routed to each person in the last three days (the ledger's own route rows; read, never guessed).
   const since = new Date(now.getTime() - 3 * 86_400_000).toISOString()
-  const { data: routed, error: rErr } = await svc.from("agent_action_ledger").select("detail").eq("brokerage_id", brokerageId).eq("action", DECISION_LEDGER_ACTIONS.route).gte("created_at", since).limit(2000)
-  if (rErr) return { ok: false, reason: `the decisions already routed could not be read (${rErr.message ?? "refused"})` }
+  const routed = await readRosterPages<{ detail?: { assignee_user_id?: string } | null }>((from, to) =>
+    svc.from("agent_action_ledger").select("id, detail").eq("brokerage_id", brokerageId).eq("action", DECISION_LEDGER_ACTIONS.route).gte("created_at", since).order("id", { ascending: true }).range(from, to))
+  if (!routed.ok) return { ok: false, reason: `the decisions already routed could not be read (${routed.error})` }
   const workload = new Map<string, number>()
-  for (const r of (routed ?? []) as Array<{ detail?: { assignee_user_id?: string } | null }>) {
+  for (const r of routed.rows) {
     const a = r.detail?.assignee_user_id
     if (a) workload.set(a, (workload.get(a) ?? 0) + 1)
   }
@@ -2295,11 +2305,24 @@ async function readMachineGrantFacts(svc: Db, brokerageId: string, now: Date): P
   const grants = parseMachineGrants((st as { settings?: unknown } | null)?.settings)
   const machineUserId = ((br as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id) ?? null
   if (grants.length === 0) return { ok: true, machineUserId, grants: [] }
-  const { data: receipts, error: rErr } = await svc.from("agent_action_ledger").select("action, status, detail, created_at").eq("brokerage_id", brokerageId)
-    .in("action", [MACHINE_GRANT_ACTIONS.record, MACHINE_GRANT_ACTIONS.revoke, MACHINE_GRANT_ACTIONS.release]).limit(2000)
-  if (rErr) return { ok: false, reason: "the grants' signing records could not be read" }
-  const rows = (receipts ?? []) as Array<{ action: string; status: string; detail: Record<string, any> | null; created_at: string | null }>
+  // THE GRANTS' OWN ROWS, EVERY ONE (wave 159 round QZ, fix lane FP1 — independent review A, P2-1). One unordered read capped at
+  // 2,000 rows of all three actions — the tenant's whole history of releases — lost the signing receipt behind older rows (a valid
+  // grant read as unreceipted) and, worse, lost today's releases (a spent daily cap read as room left: FAIL OPEN). Now: the signing
+  // and revocation receipts OF THESE GRANTS, and today's executed releases UNDER THESE GRANTS, each paged to the end
+  // (readRosterPages); a refused page refuses the whole judgement.
+  type ReceiptRow = { action: string; status: string; detail: Record<string, any> | null; created_at: string | null }
   const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  const grantIds = grants.map((g) => g.id)
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const [signedRead, releasedRead] = await Promise.all([
+    readRosterPages<ReceiptRow>((from, to) => svc.from("agent_action_ledger").select("id, action, status, detail, created_at").eq("brokerage_id", brokerageId)
+      .in("action", [MACHINE_GRANT_ACTIONS.record, MACHINE_GRANT_ACTIONS.revoke]).in("detail->>grant_id", grantIds).order("id", { ascending: true }).range(from, to)),
+    readRosterPages<ReceiptRow>((from, to) => svc.from("agent_action_ledger").select("id, action, status, detail, created_at").eq("brokerage_id", brokerageId)
+      .eq("action", MACHINE_GRANT_ACTIONS.release).eq("status", "executed").in("detail->>grant_id", grantIds).gte("created_at", new Date(dayStart).toISOString())
+      .order("id", { ascending: true }).range(from, to)),
+  ])
+  if (!signedRead.ok || !releasedRead.ok) return { ok: false, reason: "the grants' signing records could not be read" }
+  const rows: ReceiptRow[] = [...signedRead.rows, ...releasedRead.rows]
   const out: MachineReleaseFacts["grants"] = []
   for (const g of grants) {
     const { digest: _d, revoked_at: _r, revoked_by: _b, revoke_reason: _w, ...signed } = g
@@ -2410,9 +2433,13 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
   const { data: brk, error: bErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", session.brokerageId).maybeSingle()
   if (bErr) return { ok: false, reason: "the brokerage's AI ISA identity could not be read" }
   const machineUserId = (brk as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id ?? null
-  const { data: people, error: pErr } = await svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at").eq("brokerage_id", session.brokerageId).in("user_type", [...DECISION_DOMAINS.routine_message.seats]).limit(200)
-  if (pErr) return { ok: false, reason: "the people of your brokerage could not be read" }
-  const backupChoices = ((people ?? []) as Array<SeatRow>)
+  // EVERY seat that may decide (wave 159 round QZ, fix lane FP1 — review A, P2-2): this read stopped at 200 unordered rows, so in a
+  // larger brokerage the person's own team lead could be missing from the choices. Paged to the end; a refused page refuses.
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const people = await readRosterPages<SeatRow>((from, to) => svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at").eq("brokerage_id", session.brokerageId)
+    .in("user_type", [...DECISION_DOMAINS.routine_message.seats]).order("id", { ascending: true }).range(from, to))
+  if (!people.ok) return { ok: false, reason: "the people of your brokerage could not be read" }
+  const backupChoices = people.rows
     .filter((u) => u.id !== session.userId && u.id !== machineUserId && !u.deleted_at && !INACTIVE_SEAT_STATUSES.has(String(u.status ?? "").toLowerCase()))
     .map((u) => ({ userId: u.id, name: personName(u), seatWords: seatWords(u.user_type) }))
     .sort((a, b) => a.name.localeCompare(b.name))

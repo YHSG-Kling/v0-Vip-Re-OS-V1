@@ -466,18 +466,24 @@ async function resolveAnnouncementRecipients(
   if (params.scope === "office" && params.officeId) {
     return resolveOfficeRecipients(svc, params.brokerageId, params.officeId)
   }
+  // EVERY RECIPIENT, PAGED (wave 159 round QZ, fix lane FP1 — independent review B). These roster reads were capped (500 / 1,000
+  // / 2,000) and unordered, and PostgREST answers at most its max-rows anyway: in a large brokerage the announcement reached the
+  // first 1,000 people and said it was sent. readRosterPages (lib/kernel/resolve-user-team.ts) reads to the end, ordered by id;
+  // a refused page refuses the send (nothing is sent to a partial audience).
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   if (params.scope === "team" && params.teamId) {
     // Team scope: the team's ACTIVE agents + the team lead.
-    const { data: teamAgents, error: agentsErr } = await svc
+    const teamAgents = await readRosterPages<{ user_id: string | null }>((from, to) => svc
       .from("agents")
-      .select("user_id")
+      .select("id, user_id")
       .eq("brokerage_id", params.brokerageId)
       .eq("team_id", params.teamId)
       .eq("is_active", true)
       .not("user_id", "is", null)
-      .limit(500)
-    if (agentsErr) return refused
-    for (const a of (teamAgents ?? []) as Array<{ user_id: string | null }>) {
+      .order("id", { ascending: true })
+      .range(from, to))
+    if (!teamAgents.ok) return refused
+    for (const a of teamAgents.rows) {
       if (a.user_id) ids.add(a.user_id)
     }
     const { data: team, error: teamErr } = await svc
@@ -491,25 +497,27 @@ async function resolveAnnouncementRecipients(
   } else {
     // Brokerage scope: every ACTIVE agent + broker/admin/TC staff seats.
     const [agentsRes, staffRes] = await Promise.all([
-      svc
+      readRosterPages<{ user_id: string | null }>((from, to) => svc
         .from("agents")
-        .select("user_id")
+        .select("id, user_id")
         .eq("brokerage_id", params.brokerageId)
         .eq("is_active", true)
         .not("user_id", "is", null)
-        .limit(1000),
-      svc
+        .order("id", { ascending: true })
+        .range(from, to)),
+      readRosterPages<{ id: string }>((from, to) => svc
         .from("users")
         .select("id")
         .eq("brokerage_id", params.brokerageId)
         .in("user_type", BROKERAGE_STAFF_TYPES as unknown as string[])
-        .limit(500),
+        .order("id", { ascending: true })
+        .range(from, to)),
     ])
-    if (agentsRes.error || staffRes.error) return refused
-    for (const a of (agentsRes.data ?? []) as Array<{ user_id: string | null }>) {
+    if (!agentsRes.ok || !staffRes.ok) return refused
+    for (const a of agentsRes.rows) {
       if (a.user_id) ids.add(a.user_id)
     }
-    for (const u of (staffRes.data ?? []) as Array<{ id: string }>) {
+    for (const u of staffRes.rows) {
       if (u.id) ids.add(u.id)
     }
   }
@@ -525,18 +533,23 @@ async function resolveAnnouncementRecipients(
  */
 async function resolveOfficeRecipients(svc: any, brokerageId: string, officeId: string): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
   const { pickUserOffice } = await import("@/lib/kernel/resolve-user-office")
+  // Paged to the end, ordered by id (fix lane FP1 — see resolveAnnouncementRecipients above); a refused page refuses the send.
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   const [agentsRes, pinnedRes, teamsRes] = await Promise.all([
-    svc.from("agents").select("user_id, team_id, location_id").eq("brokerage_id", brokerageId).eq("is_active", true).not("user_id", "is", null).limit(2000),
-    svc.from("users").select("id, location_id, team_id, user_type").eq("brokerage_id", brokerageId).or("location_id.not.is.null,team_id.not.is.null").limit(2000),
-    svc.from("teams").select("id, location_id, team_lead_id").eq("brokerage_id", brokerageId).is("deleted_at", null).limit(500),
+    readRosterPages<{ user_id: string | null; team_id: string | null; location_id: string | null }>((from, to) =>
+      svc.from("agents").select("id, user_id, team_id, location_id").eq("brokerage_id", brokerageId).eq("is_active", true).not("user_id", "is", null).order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ id: string; location_id: string | null; team_id: string | null; user_type: string | null }>((from, to) =>
+      svc.from("users").select("id, location_id, team_id, user_type").eq("brokerage_id", brokerageId).or("location_id.not.is.null,team_id.not.is.null").order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ id: string; location_id: string | null; team_lead_id: string | null }>((from, to) =>
+      svc.from("teams").select("id, location_id, team_lead_id").eq("brokerage_id", brokerageId).is("deleted_at", null).order("id", { ascending: true }).range(from, to)),
   ])
-  if (agentsRes.error || pinnedRes.error || teamsRes.error) return { ok: false, error: "The office's people could not be read right now — nothing was sent." }
-  const teams = (teamsRes.data ?? []) as Array<{ id: string; location_id: string | null; team_lead_id: string | null }>
+  if (!agentsRes.ok || !pinnedRes.ok || !teamsRes.ok) return { ok: false, error: "The office's people could not be read right now — nothing was sent." }
+  const teams = teamsRes.rows
   const teamOffice = new Map(teams.map((t) => [t.id, t.location_id ?? null]))
-  const pinned = (pinnedRes.data ?? []) as Array<{ id: string; location_id: string | null; team_id: string | null; user_type: string | null }>
+  const pinned = pinnedRes.rows
   const person = new Map(pinned.map((u) => [u.id, u]))
   const ids = new Set<string>()
-  for (const a of (agentsRes.data ?? []) as Array<{ user_id: string | null; team_id: string | null; location_id: string | null }>) {
+  for (const a of agentsRes.rows) {
     if (!a.user_id) continue
     const teamId = a.team_id ?? person.get(a.user_id)?.team_id ?? null
     const office = (teamId ? teamOffice.get(teamId) ?? null : null) ?? pickUserOffice(person.get(a.user_id)?.location_id ?? null, a.location_id).locationId

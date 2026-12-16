@@ -299,9 +299,33 @@ export async function revokeMemberAccess(params: { userId: string; reason?: stri
   const userId = String(params?.userId ?? "").trim()
   if (!userId) return { success: false, error: "Choose a member." }
   if (userId === user.id) return { success: false, error: "You cannot remove your own access." }
-  const { data: target, error: tErr } = await service.from("users").select("id, email, status, brokerage_id").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  const { data: target, error: tErr } = await service.from("users").select("id, email, status, brokerage_id, user_type").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
   if (tErr) return { success: false, error: `That member could not be read (${tErr.message}) — nothing was changed.` }
   if (!target) return { success: false, error: "Forbidden: user belongs to a different brokerage" }
+  // RANK (wave 159 round QZ, fix lane FP1 — independent review A, P2-7). The money roster above admits broker, broker_admin,
+  // broker_owner and admin alike, so a broker_admin could suspend the broker_owner — and rejectIfSuspended then locked the owner
+  // out of their own tenant. Nobody removes the access of the tenant's owner (the owner of record, lib/kernel/resolve-user-office.ts
+  // ownerOfRecordFrom, or a team-scale tenant's principal, resolveTenantPrincipalTeamLead), nor of a seat ranked AT OR ABOVE their
+  // own by the one authority ordering (lib/auth/role-grants.ts authorityRankOf — the user type and every grant pinned to this
+  // tenant; the owner of record and a tenant principal rank as the broker_owner). Peers therefore do not remove each other — the
+  // owner does. Every fact is read; a read that fails refuses (fail closed).
+  const [{ authorityRankOf, readRoleGrants }, { ownerOfRecordFrom }, { resolveTenantPrincipalTeamLead }] = await Promise.all([
+    import("@/lib/auth/role-grants"), import("@/lib/kernel/resolve-user-office"), import("@/lib/auth/resolve-user-role"),
+  ])
+  const [{ data: brk, error: brkErr }, callerGrants, targetGrants, targetPrincipal] = await Promise.all([
+    service.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle(),
+    readRoleGrants(service, user.id), readRoleGrants(service, userId), resolveTenantPrincipalTeamLead(service, userId, brokerageId),
+  ])
+  if (brkErr || !brk || !callerGrants.ok || !targetGrants.ok || !targetPrincipal.ok) {
+    return { success: false, error: "That member's seat could not be compared with yours — nothing was changed." }
+  }
+  const ownerOfRecord = ownerOfRecordFrom((brk as { billing_metadata?: unknown }).billing_metadata)
+  if (ownerOfRecord === userId || targetPrincipal.isPrincipal) return { success: false, error: "That member owns this brokerage — their access is not removed here." }
+  const rankOf = (userType: string | null | undefined, grants: Array<{ role: string | null; brokerage_id: string | null }>, owner: boolean) =>
+    Math.min(authorityRankOf(userType), ...grants.filter((g) => g.brokerage_id === brokerageId).map((g) => authorityRankOf(g.role)), owner ? authorityRankOf("broker_owner") : Number.POSITIVE_INFINITY)
+  const callerRank = rankOf(callerRole, callerGrants.grants, ownerOfRecord === user.id || seat.via === "tenant_principal")
+  const targetRank = rankOf((target as { user_type?: string | null }).user_type, targetGrants.grants, false)
+  if (targetRank <= callerRank) return { success: false, error: "That member's seat is at or above yours — only someone senior to them can remove their access." }
   const email = String((target as { email?: string | null }).email ?? "").trim().toLowerCase()
   const reason = String(params?.reason ?? "").trim().slice(0, 280) || null
 
