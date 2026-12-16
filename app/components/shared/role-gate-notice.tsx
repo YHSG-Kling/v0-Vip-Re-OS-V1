@@ -35,7 +35,10 @@ export function RoleGateNotice({
   fallbackLabel?: string
 }) {
   return (
-    <div data-role-gate="" className="flex min-h-[60vh] items-center justify-center px-4 py-10">
+    // Anchored near the top of the page, not centred in it (wave 159 round QZ, fix lane FQ1): inside a main stretched to the
+    // sidebar's height (2,788px on the agent's Command Center at 1440) a vertically centred card landed at y≈840–1100, below the
+    // first screen, so the page read as blank.
+    <div data-role-gate="" className="flex items-start justify-center px-4 pb-10 pt-12 sm:pt-20">
       <section
         aria-labelledby="role-gate-title"
         className="mx-auto w-full max-w-lg space-y-3 rounded-panel border border-border bg-card p-6 text-center shadow-panel sm:p-8"

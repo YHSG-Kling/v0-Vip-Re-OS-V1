@@ -499,7 +499,9 @@ async function main() {
       /No contacts yet\./.test(newBook) && /Add your first contact/.test(newBook) && !/Great work/i.test(newBook), newBook)
     const clear = nba({ bookSize: { contacts: 4, activeDeals: 1 } })
     check("I2 a real book with nothing waiting says so plainly (not \"No contacts yet\", not a celebration)",
-      /Nothing is waiting on you right now/.test(clear) && !/No contacts yet/.test(clear) && !/Great work/i.test(clear), clear)
+      // Sentence updated by wave 159 round QZ fix lane FQ1 (same assertion): the card reads only today's brief, so it says nothing
+      // from the BRIEF is waiting — it said "Nothing is waiting on you" above a full Action Queue.
+      /Nothing from today's brief is waiting on you right now/.test(clear) && !/No contacts yet/.test(clear) && !/Great work/i.test(clear), clear)
   } else check("I1 Next Best Actions renders", false, NBA.__err)
   const nbaTag = /<AgentNextBestActions[\s\S]*?\/>/.exec(PAGE)?.[0] ?? ""
   check("I3 the page hands Next Best Actions the brief's titles (excludeTitles) and the book size (bookSize)", /excludeTitles=/.test(nbaTag) && /bookSize=/.test(nbaTag), nbaTag.slice(0, 200))

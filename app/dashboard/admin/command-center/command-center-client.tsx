@@ -159,7 +159,7 @@ export function CommandCenterClient({
           {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). */}
           <h2 className={CC_H2}>Managers and approvals</h2>
           <p className="text-sm text-muted-foreground">
-            {scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers&apos; live work and the approvals waiting on you
+            {`${scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers' live work and the approvals waiting on you`}
           </p>
           <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-flex min-h-touch items-center text-sm text-primary underline underline-offset-2">
             Compliance ledger: every message that went out, and why
@@ -172,7 +172,7 @@ export function CommandCenterClient({
 
       {/* Summary — the tiles count the ONE roster the "Managers on duty" section lists (managersOnDuty, lane FA). */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <Stat label="Managers on duty" value={onDuty.length} accent="text-vip-ink" hint="With work waiting or a live session" />
+        <Stat label={onDuty.length === 1 ? "Manager on duty" : "Managers on duty"} value={onDuty.length} accent="text-vip-ink" hint="With work waiting or a live session" />
         <Stat label="Running now" value={summary.activeSessions} accent="text-green-700" hint={`${pluralize(summary.idleSessions, "idle session")}`} />
         <Stat label="Errored" value={summary.erroredSessions} accent="text-red-700" hint="Sessions that stopped on an error" />
         <Stat label="Pending approvals" value={summary.pendingApprovals} accent="text-blue-700" />
@@ -338,8 +338,8 @@ export function CommandCenterClient({
               person) — marked in place, never printed twice (lane FA: the reviewer read it as a card AND as move 1). */}
           <div className="space-y-2">
             {data.weeklyExecPlan.moves.map((mv) => {
-              const band = mv.impactBand === "high" ? "text-red-700 bg-red-50" : mv.impactBand === "medium" ? "text-amber-700 bg-amber-50" : "text-slate-600 bg-slate-50"
-              const dollars = mv.estimatedImpactCents ? `$${Math.round(mv.estimatedImpactCents / 100).toLocaleString()}` : mv.impactBand
+              const chip = execMoveChip(mv)
+              const band = chip.tone === "urgent" ? "text-red-700 bg-red-50" : chip.tone === "high" ? "text-red-700 bg-red-50" : chip.tone === "medium" ? "text-amber-700 bg-amber-50" : "text-slate-600 bg-slate-50"
               const isAsk = !!oneAsk && oneAsk.rank === mv.rank && oneAsk.kind === mv.kind
               return (
                 <Card key={`${mv.kind}-${mv.rank}-${mv.entityId ?? mv.manager}`} className={"p-3" + (isAsk ? " border-l-4 border-l-indigo-500 bg-indigo-50/50" : "")}>
@@ -353,7 +353,7 @@ export function CommandCenterClient({
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">{mv.why}</p>
                     </div>
-                    <span className={"shrink-0 text-xs font-semibold px-2 py-1 rounded " + band} title={`Impact band: ${mv.impactBand}`}>{dollars}</span>
+                    <span className={"shrink-0 text-xs font-semibold px-2 py-1 rounded " + band} data-move-chip={chip.tone}>{chip.text}</span>
                   </div>
                 </Card>
               )
@@ -1489,8 +1489,15 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
   // may act on.
   const totals = canDecide ? null : authority.totals
   const platform = authority.mode === "platform"
+  // A REVIEW seat (team lead, compliance officer, broker admin, agent…) is a delegated decider (owner ruling: "team lead, broker
+  // admin, compliance officer, agent, TC and ISA need the decision cards"): its rail is "Decisions for you" — how many are its own
+  // (none, in review mode: a card would have made it a decide rail) beside how many in its scope wait on SOMEONE ELSE. It used
+  // to be headed "Waiting on a broker" above "Nothing your teams have waiting is yours to decide" — two deciders named for one
+  // count (wave 159 round QZ, fix lane FQ1).
+  const review = authority.mode === "review"
   const waiting = totals ? totals.waiting : actions.length
   const overdue = totals ? totals.overdue : actions.filter((a) => a.slaLevel === "breached").length
+  const yours = canDecide ? actions.length : 0
   // The rail opens on the most urgent few (the loader already orders by urgency) so the page stays scannable on a phone; the
   // rest are one press away — never hidden from the count above.
   const [showAll, setShowAll] = useState(false)
@@ -1512,20 +1519,22 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
       <header className="border-b border-border px-5 pb-4 pt-5">
         <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-brand-cyan">
           <span aria-hidden="true" className="h-px w-6 bg-vip-champagne" />
-          {platform ? "Across every tenant" : canDecide ? "Your decisions" : "In your scope"}
+          {platform ? "Across every tenant" : "Your decisions"}
         </p>
         <div className="mt-1 flex items-end justify-between gap-3">
           <h2 id="decision-rail-heading" ref={headingRef} tabIndex={-1} className="rounded-md font-display text-feature font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {platform ? "Decisions waiting" : canDecide ? "Decisions for you" : "Waiting on a broker"}
+            {platform ? "Decisions waiting" : "Decisions for you"}
           </h2>
-          <p aria-hidden="true" className="font-display text-figure tabular-nums text-vip-ink">{waiting}</p>
+          <p aria-hidden="true" className="font-display text-figure tabular-nums text-vip-ink">{platform ? waiting : yours}</p>
         </div>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{authority.line}</p>
         {!platform ? (
           <ul aria-label="Decision status" className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
-            <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">{canDecide ? "Waiting on you" : "Waiting on a broker"}: {waiting}</li>
+            <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on you: {yours}</li>
+            {review ? <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">Waiting on someone else: {waiting}</li> : null}
             <li className={overdue > 0 ? "rounded-full bg-destructive px-3 py-1 text-destructive-foreground" : "rounded-full bg-vip-sand px-3 py-1 text-vip-ink"}>Overdue: {overdue}</li>
-            <li className="rounded-full border border-vip-success px-3 py-1 text-success">{autoHandled ? `Handled automatically ${autoHandled.when}: ${autoHandled.count.toLocaleString("en-US")}` : "Handled automatically: count unavailable"}</li>
+            {/* "Handled automatically" is the hero's number (ExceptionsFirstPanel) — printed once at the top of the page, not
+                again here (the reviewer counted it three times on one screen; a missing count read "count unavailable" here). */}
           </ul>
         ) : null}
       </header>
@@ -1541,7 +1550,7 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
           ) : null}
           {totals && totals.byManager.length > 0 ? (
             <>
-              <h3 className={`${platform ? "mt-5" : ""} text-sm font-semibold text-foreground`}>Waiting, by manager</h3>
+              <h3 className={`${platform ? "mt-5" : ""} text-sm font-semibold text-foreground`}>{platform ? "Waiting, by manager" : "Waiting on someone else, by manager"}</h3>
               <ul className="mt-2 divide-y divide-border text-sm">
                 {totals.byManager.map((m) => (
                   <li key={m.label} className="flex items-center justify-between gap-3 py-2"><span className="text-foreground">{m.label}</span><span className="tabular-nums text-foreground">{m.count}</span></li>
@@ -1551,9 +1560,9 @@ export function DecisionRail({ authority, heldSendTotals = null, autoHandled = n
             </>
           ) : platform ? <p className="mt-4 text-sm text-muted-foreground">No tenant has a decision waiting.</p> : (
             <div className="rounded-2xl border border-dashed border-border bg-background px-5 py-6">
-              <p className="font-display text-title text-vip-ink">Nothing in your scope is waiting on a broker</p>
+              <p className="font-display text-title text-vip-ink">Nothing in your scope is waiting on anyone</p>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                When a manager drafts something for your part of the brokerage that needs a broker's decision, it is counted here.
+                When a manager drafts something for your part of the brokerage that needs a person&apos;s decision, it is counted here — as a card when it is yours.
                 {autoHandled && autoHandled.count > 0 ? ` ${autoHandled.count.toLocaleString("en-US")} ${autoHandled.count === 1 ? "item was" : "items were"} handled automatically under your rules ${autoHandled.when}.` : ""}
               </p>
             </div>
@@ -1937,6 +1946,7 @@ const AC_CHANNELS: ReadonlyArray<{ key: string; label: string }> = [{ key: "emai
 const AC_AUDIENCES: ReadonlyArray<{ key: string; label: string }> = [{ key: "buyer", label: "Buyer clients" }, { key: "seller", label: "Seller clients" }]
 const AC_FIELD = "min-h-touch w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 const AC_BUTTON = "inline-flex min-h-touch items-center justify-center rounded-full px-5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+const AC_FOCUS = "rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 function acDay(iso: string | null): string {
   if (!iso) return ""
@@ -2080,8 +2090,12 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
               ))}
             </ul>
           ) : <p className="mt-3 text-sm text-muted-foreground">No standing grant is on record, so the AI ISA releases nothing on its own.</p>}
-          <fieldset className="mt-4 space-y-3">
-            <legend className="text-sm font-semibold text-foreground">Record a new grant</legend>
+          {/* The custom form is one step away (wave 159 round QZ, fix lane FQ1 — the review read the one-click offer and this open
+              form as two ways to do one thing): the offer stays the first door, this is for different kinds, channels or limits. */}
+          <details className="mt-4 rounded-2xl border border-border px-4 py-2">
+          <summary className={`flex min-h-touch cursor-pointer items-center text-sm font-semibold text-foreground ${AC_FOCUS}`}>{routineGrant && !routineCovered ? "Or record a grant with your own kinds, channels and limits" : "Record a new grant"}</summary>
+          <fieldset className="mt-2 space-y-3 pb-2">
+            <legend className="sr-only">Record a new grant</legend>
             {([["What it may send", purposeChoices, purposes, setPurposes], ["How", AC_CHANNELS, channels, setChannels], ["To which clients", AC_AUDIENCES, audiences, setAudiences]] as const).map(([legend, choices, picked, set]) => (
               <fieldset key={legend}>
                 <legend className={AC_GROUP_LEGEND}>{legend}</legend>
@@ -2094,9 +2108,24 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
             </div>
             <button type="button" disabled={pending || !purposes.length || !channels.length || !audiences.length} onClick={recordGrant} className={`${AC_BUTTON} bg-primary text-primary-foreground`}>Record grant</button>
           </fieldset>
+          </details>
           {grantMsg ? <p role="status" className="mt-2 text-sm text-foreground">{grantMsg}</p> : null}
         </div>
       ) : null}
     </section>
   )
+}
+
+/** PURE — the chip beside one move of the AI executive standup (wave 159 round QZ, fix lane FQ1). It printed the raw impact band
+ *  ("medium") whenever no dollar figure existed — so an SLA-BREACHED approval read "medium" in the standup while the hero above
+ *  called the same work "Act today" / overdue. Time first: an overdue approval (the plan's approval_backlog move — every one of
+ *  them is SLA-breached, lib/intelligence/manager-weekly-exec-plan.ts) or any move the plan scores at the breach urgency reads
+ *  "Overdue — act today"; otherwise the dollar figure when there is an honest one, else the band in words — never the stored
+ *  value. */
+export function execMoveChip(mv: { kind: string; urgency: number; estimatedImpactCents: number | null; impactBand: "high" | "medium" | "low" }): { text: string; tone: "urgent" | "high" | "medium" | "low" } {
+  if (mv.kind === "approval_backlog" || mv.urgency >= 90) {
+    return { text: mv.estimatedImpactCents ? `Overdue — act today · $${Math.round(mv.estimatedImpactCents / 100).toLocaleString("en-US")}` : "Overdue — act today", tone: "urgent" }
+  }
+  if (mv.estimatedImpactCents) return { text: `$${Math.round(mv.estimatedImpactCents / 100).toLocaleString("en-US")}`, tone: mv.impactBand }
+  return { text: mv.impactBand === "high" ? "High impact" : mv.impactBand === "medium" ? "Medium impact" : "Low impact", tone: mv.impactBand }
 }

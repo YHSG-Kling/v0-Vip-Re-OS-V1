@@ -709,7 +709,9 @@ export async function recordMachineGrantAction(input: { purposes: string[]; chan
   if ("error" in actor) return { ok: false, error: actor.error }
   const svc = createServiceClient()
   const authority = await import("@/lib/kernel/approval-authority")
-  const signer = await authority.standingPolicySignerPermitted(svc, actor.brokerageId, actor.userId)
+  // The same question the offer asks (lib/kernel/approval-authority.ts machineGrantSignerPermitted — wave 159 round QZ, lane FQ1):
+  // an approver seat whose routine reach is the whole brokerage, because a grant covers every client of it.
+  const signer = await authority.machineGrantSignerPermitted(svc, actor.brokerageId, actor.userId)
   if (!signer.ok) return { ok: false, error: `Not recorded — ${signer.reason}.` }
   const { data: br, error: brErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", actor.brokerageId).maybeSingle()
   if (brErr) return { ok: false, error: "Not recorded — the AI ISA's identity could not be read." }

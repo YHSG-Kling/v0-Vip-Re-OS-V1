@@ -51,7 +51,7 @@ const SOURCE_LABEL: Record<ManagerActivityEntry["source"], string> = {
 function feedEmptySentence(handled: { count: number; when: string } | null | undefined): string {
   if (!handled) return "No finished work to show in this view, and the count of what ran is unavailable."
   if (handled.count === 0) return `Nothing ran ${handled.when}.`
-  return `${pluralize(handled.count, "action")} ran ${handled.when} (counted under Handled automatically above); none of them was a finished campaign, message, ad or clean-up job, which is what this list shows.`
+  return `${pluralize(handled.count, "action")} ran ${handled.when}; none of them was a finished campaign, message, ad or clean-up job, which is what this list shows.`
 }
 
 export function ManagerActivityFeed({ activity, handled = null }: { activity: ManagerActivityEntry[]; handled?: { count: number; when: string } | null }) {
@@ -63,9 +63,10 @@ export function ManagerActivityFeed({ activity, handled = null }: { activity: Ma
   // Wave 150 (lane 150DAC): an empty feed SAYS so — a section that vanished read as "not built".
   if (!activity || activity.length === 0) {
     return (
-      <section aria-label="What the managers did" className="space-y-1">
-        <h2 className="font-display text-title font-normal text-vip-ink">What the managers did</h2>
-        <p className="text-sm text-muted-foreground" data-feed-empty>{feedEmptySentence(handled)}</p>
+      // ONE line when there is nothing to list (wave 159 round QZ, fix lane FQ1 — "if there is nothing new, then dont show those
+      // sections"): a heading over a sentence that says nothing finished pushed the page's real work down.
+      <section aria-label="What the managers did">
+        <p className="text-sm text-muted-foreground" data-feed-empty><span className="font-medium text-foreground">What the managers did:</span> {feedEmptySentence(handled)}</p>
       </section>
     )
   }

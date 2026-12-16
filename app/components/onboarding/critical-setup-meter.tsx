@@ -160,7 +160,7 @@ export function CriticalSetupMeter({
                 <button
                   type="button"
                   onClick={() => dismiss(g.key)}
-                  className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent"
+                  className="inline-flex min-h-touch min-w-touch items-center justify-center rounded-md text-base text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   title="Hide this row (it still counts against the meter until configured)"
                   aria-label={`Dismiss ${g.title}`}
                 >
@@ -176,7 +176,7 @@ export function CriticalSetupMeter({
           {`${hiddenCount} hidden ${hiddenCount === 1 ? "step still counts" : "steps still count"} until ${hiddenCount === 1 ? "it is" : "they are"} done. `}
           <button
             type="button"
-            className="underline"
+            className="inline-flex min-h-touch items-center underline"
             onClick={() => { setDismissed(new Set()); saveDismissed(new Set()) }}
           >
             Show all

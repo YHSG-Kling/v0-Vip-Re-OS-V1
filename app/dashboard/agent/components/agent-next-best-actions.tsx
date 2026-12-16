@@ -107,14 +107,16 @@ export function AgentNextBestActions({
               </Button>
             </div>
           ) : (
-            <div className="py-6 text-center">
-              <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-muted-foreground" aria-hidden="true" />
-              <p className="text-sm text-muted-foreground">
+            // Never "nothing is waiting on you" (wave 159 round QZ, fix lane FQ1): this card reads only today's brief, and the
+            // Action Queue above it was full while it said so. It says what IT holds, and where the rest is, in one line.
+            <p className="flex items-start gap-2 text-sm text-muted-foreground" data-nba-empty={statedAbove ? "stated-above" : "clear"}>
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span>
                 {statedAbove
-                  ? "Nothing else is waiting on you. Your next step is in Today's focus above."
-                  : "Nothing is waiting on you right now. New tasks, showings and follow-ups appear here."}
-              </p>
-            </div>
+                  ? "Nothing more from today's brief. Your next step is in Today's focus above; the Action Queue lists the rest."
+                  : "Nothing from today's brief is waiting on you right now. New tasks, showings and follow-ups appear here; the Action Queue lists the rest."}
+              </span>
+            </p>
           )}
         </CardContent>
       </Card>
