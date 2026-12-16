@@ -104,7 +104,9 @@ and where its evidence is kept.
   rolled-back probes). The role is `postgres`.
   - Preflight read: `transaction_read_only` off, bypasses RLS, a member of anon and authenticated.
   - It is NOT a member of `supabase_admin` or `supabase_storage_admin`. Any step that needs those roles is reported as not
-    performed. It is never attempted.
+    performed. It is never attempted. Membership is not the test, though: `postgres` CAN create, alter and drop policies on
+    `storage.objects` (measured 2026-12-16 inside two rolled-back transactions, round QZ evidence 09-storage-privilege-probe.md:
+    CREATE POLICY OK, ALTER POLICY OK, DROP POLICY OK, 39 policies before and after), so the storage steps are not privileged.
 - **Purpose:** to apply the reviewed Wave 159 owner SQL packets, in the dependency order of `WAVE159-OWNER-ACTION-SHEET.md` Step 6
   (as corrected by lane QS's plan). Each packet is run only after its own BEFORE is re-read live. After each packet, its AFTER
   readback runs, with positive and negative probes inside BEGIN … ROLLBACK. The N28 two-tenant probe runs once before the batch and
@@ -214,7 +216,7 @@ literal sha256 `4edb30b56e3dd78f117e735ab45bac5012efc6ea7ac4cbae5d160d9711786887
 
 **After the batch:** ledger 1062 rows, head `20261216043543` (m1414, applied last). The N28 two-tenant probe moved from
 PASS 442 of 1237 gating checks BEFORE to PASS 666 of 1302 AFTER, ALLOWED-where-it-should-be-refused 283 → 56, and stays
-**BLOCKED**: of the 56, 9 are storage policies that need `supabase_storage_admin`, 36 waited on m1369 and 8 on m1472 (both since applied, rows 54–55; the N28 re-run reads them), 1 is m1470
+**BLOCKED**: of the 56, 9 are storage policies (thought then to need `supabase_storage_admin`; corrected below — `postgres` can write them), 36 waited on m1369 and 8 on m1472 (both since applied, rows 54–55; the N28 re-run reads them), 1 is m1470
 (the authenticated role still holds SELECT on `on_camera_releases`) and 2 are m1535's null-tenant arm. INCONCLUSIVE 570 (a
 missing target row or a refusal that came before the policy is not a pass). REFUSED-where-allowed 10, unchanged.
 
@@ -240,7 +242,10 @@ fixtures; (c) `agents_read_brokerage` admits `vendor` seats to every agents row 
 helper's RPC output, F2 assert the copied policies in step 0, F5 one shared type list) is a follow-up packet too.
 
 **Privileged steps NOT performed** (postgres is not a member of either role, and none was attempted):
-- Storage Steps 1 and 2 (the storage policies) need `supabase_storage_admin`.
+- ~~Storage Steps 1 and 2 (the storage policies) need `supabase_storage_admin`.~~ CORRECTED 2026-12-16: that was never measured,
+  and it is false. `postgres` creates, alters and drops `storage.objects` policies (round QZ evidence 09, both probes rolled
+  back). The storage steps are therefore ordinary reviewed packets under the owner's §10 authorization, not a privileged step;
+  they are drafted by lane SQ-ST and are not applied yet, so the 45 storage rows of the N28 re-run stay open.
 - `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM anon, authenticated;` needs
   a `supabase_admin` session (Supabase support). Today 0 public tables are owned by `supabase_admin`; m1414 closed TRUNCATE on
   every table that exists.

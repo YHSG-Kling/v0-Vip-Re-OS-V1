@@ -109,7 +109,7 @@ and none of them is MET.
   `offer-documents` and `transaction-documents` are private buckets with 0 objects, and 19 PERMISSIVE bucket-wide policies for
   `authenticated` name them; 0 are RESTRICTIVE. `documents` has 0 policies (service only). Register OI-01. **Put no customer
   material in these buckets before this step's After read.**
-- **Who:** the owner, as `supabase_storage_admin` (Dashboard → Storage → Policies, or the SQL editor). `postgres` is refused.
+- **Who:** the integrator, under the owner's §10 authorization of 2026-12-15, once the reviewed storage packet exists (lane SQ-ST), or the owner from the Dashboard (Storage → Policies). CORRECTED 2026-12-16: an earlier line said `postgres` is refused; that was never measured and is false — `postgres` creates, alters and drops `storage.objects` policies (round QZ evidence 09-storage-privilege-probe.md, rolled back).
 - **Before:** WAVE159-OWNER-SQL-PACKETS.md R-1 "Before": run LR45 and expect 19 bucket-wide policies, 0 RESTRICTIVE and 0
   objects. STOP if any object exists or the read differs.
 - **Do:** OWNER-SQL §F, then §G (route B), in the order of §N.1.
@@ -127,7 +127,7 @@ and none of them is MET.
 - **Category:** critical Storage/Media policies
 - **Live today (2026-12-07, lane 159B, LR45):** 4 PERMISSIVE listing-media policies (delete, update and upload for
   `authenticated`; read for `public`), all bucket-wide, and 0 RESTRICTIVE. Register OI-02.
-- **Who:** the owner, as `supabase_storage_admin`.
+- **Who:** the integrator under the owner's §10 authorization, or the owner — the same correction as Step 1: `postgres` can write these policies (round QZ evidence 09).
 - **Before:** LR45. Expect 4 PERMISSIVE and 0 RESTRICTIVE.
 - **Do:** OWNER-SQL §M.1 as one transaction. Do not use §L L3, which is superseded and too wide.
 - **After:** Positive: §N.1c lists the 3 `listing-media tenant listing folder *` RESTRICTIVE rows beside the 4 permissive ones,
@@ -141,9 +141,9 @@ and none of them is MET.
 ## Step 3 — §R.6, the five deal tables' INSERT side (readback R-3)
 
 - **Category:** §R.6 if not applied
-- **Live today (2026-12-07, lane 159B, LR46 and LR51; NOT applied):** all 10 `trx_agent_*` / `trx_broker_*` fingerprints equal
-  the 2026-12-04 reading; every `trx_agent_*` WITH CHECK is still `brokerage_id = current_user_brokerage_id()` only; 0 rows on
-  the five tables. Register OI-03.
+- **Live today (2026-12-16: APPLIED — see the R6 status line below; on 2026-12-07, lane 159B, LR46 and LR51, it read NOT applied):** then, all 10 `trx_agent_*` / `trx_broker_*` fingerprints equaled
+  the 2026-12-04 reading and every `trx_agent_*` WITH CHECK was `brokerage_id = current_user_brokerage_id()` only; 0 rows on
+  the five tables. After the 2026-12-16 apply every `trx_agent_*` names the deal. Register OI-03.
 - **Who:** the owner, in the Supabase SQL editor (`postgres`, the table owner). **Decide first:** the held text keeps the
   transaction coordinator (`tc`) in its tenant-wide broker tier, which conflicts with OC-5 (a coordinator reaches assigned deals
   only). Take the assigned-deal arm m1348 uses, or rule otherwise, before running it.
@@ -159,7 +159,7 @@ and none of them is MET.
 - **Unblocks:** obligation R6; part of SECURITY READBACK GREEN.
 - **Status line** (read by `scripts/release-rules.ts` `r6AppliedLive`). It lifts R6 only when it reads `APPLIED LIVE <date> —`
   with the project id, the After read's `10 rows` and the two-tenant `REFUSED` lines.
-- R6 status: HELD — not applied on the live project (last read 2026-12-07 17:55 UTC by lane 159B, LR46: every fingerprint equals 2026-12-04); the coordinator arm needs the owner's ruling first (OC-5)
+- R6 status: APPLIED LIVE 2026-12-16 — hrvaqgvukzxfskkcrwbt AFTER read-back 10 rows (every trx_agent_* names the deal; every trx_broker_* is the desk tier with the assigned-only coordinator arm of OC-5, as R-3 directs); two-tenant script (§6 step 5) in one transaction on the live project, 11 of 11 as expected, every expect-REFUSED line REFUSED (tenant B's broker on tenant A's deal, a coordinator on an unassigned deal, a coordinator after its assignment ended), then ROLLBACK; applied by the integrator under the owner's §10 authorization of 2026-12-15 (ledger 20261216033334, round QZ evidence 02-applies.md §25). The packet's role path read 42P17 that day (the recursion m1565 removed); the N28 re-run after m1565 reads m1348's 32 gating checks 32 of 32.
 
 ## Step 4 — the four portal seed seats (readback R-6; OWNER-SQL §I)
 
