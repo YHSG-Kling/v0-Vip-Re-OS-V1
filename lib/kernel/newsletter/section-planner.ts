@@ -587,10 +587,13 @@ const THESES: readonly ThesisDef[] = [
     personas: { expired: 1, fsbo: 1, downsize: 0.6, upsize: 0.6, senior: 0.4, divorce: 0.3, probate: 0.3, other: 0.3 }, needs: "market_figures", goal: /pric|worth|value|list(ing)? price|sell(ing)? for/i,
     relevant: ["market_education", "active_listing", "community_value"], mustCover: ["how a price is set from recent sales", "why list and sale prices differ", "what that means before listing"],
     explainer: "how a comparative market analysis is built", cta: { label: "Ask what your home would list for", outcome: "a pricing conversation built on recent sales near you" } },
-  { key: "reading_pending", title: () => "How to read a local market report, and why this month's carries no figures", angle: "A number without its window and source misleads; here is what to look for, and why this issue waits for a current reading.",
+  // WAVE 159 round QZ (lane QN): this thesis no longer tells the reader the month "carries no figures" (TOMBSTONE: that title,
+  // its "why this issue waits for a current reading" angle and the "why no figure is printed this month" must-cover) — an
+  // omitted rung is not announced (owner, 2026-12-15). SURVIVOR: the same deliberate lesson, labeled as evergreen education.
+  { key: "reading_pending", title: () => "How to read a local market report", angle: "A number without its window and its source can describe another month or another area; here is what to look for in any market report.",
     personas: { other: 0.3, first_time: 0.3, upsize: 0.3, downsize: 0.3, investor: 0.3 }, needs: "market_held", goal: /market|report|stat|number|trend/i,
-    relevant: ["community_value", "local_event", "local_news", "active_listing"], mustCover: ["what a market report measures", "why the window and the source matter", "why no figure is printed this month"],
-    explainer: "how to read a market report: inventory, days on market and price trends", cta: { label: "Ask for the reading when it lands", outcome: "the current figures for your area as soon as they are recorded" } },
+    relevant: ["community_value", "local_event", "local_news", "active_listing"], mustCover: ["what a market report measures", "why the window and the source matter", "how to tell a current figure from a stale one"],
+    explainer: "how to read a market report: inventory, days on market and price trends", cta: { label: "Ask for the numbers for your street", outcome: "a current reading for your area, with its date and its source" } },
   { key: "buying_power", title: () => "What sets your buying power before you tour a single home", angle: "Pre-approval, the monthly payment and the cash to close decide the search more than the list price does.",
     personas: { first_time: 0.7, relocated: 0.6, upsize: 0.5, military: 0.6, luxury: 0.3 }, needs: null, goal: /afford|budget|mortgage|rate|pre-?approv|loan|payment|down payment/i,
     relevant: ["community_value", "active_listing", "market_education"], mustCover: ["pre-qualified versus pre-approved", "the costs beyond the price", "why the payment matters more than the price"],
@@ -775,9 +778,21 @@ export function selectNewsletterSections(candidates: readonly SectionCandidate[]
 
 
 const MAX_THESIS_FACTS = 4
+/**
+ * WAVE 159 round QZ (lane QN, QZ18 — owner, 2026-12-15: "newsletter need a rung"; "those sections if nothing is new, then dont
+ * show those sections for that market"): THE EDITORIAL PRIORITY RUNG. An issue reads top to bottom in this order — the lead
+ * story, then verified local market facts and local news, then a relevant dated event, then original insight (the answer to a
+ * question readers keep asking, then a deliberate, labeled explainer), then a real listing when one is authorized, and last
+ * the one next step. A rung with no new, sourced, dated evidence for THIS market is not planned and is not drawn: the rungs
+ * below it move up (the layout reads the same order — lib/kernel/newsletter/assemble.ts renderEditorialIssue). The staff
+ * record keeps what was omitted and why (SectionPlan.omitted / held); a reader never sees a slot for it.
+ */
+export const EDITORIAL_RUNG: readonly SectionModule[] = ["lead_feature", "market_education", "local_news", "local_event", "community_value", "evergreen_education", "active_listing", "next_action"]
+export const rungIndex = (m: string | null | undefined): number => { const i = EDITORIAL_RUNG.indexOf(m as SectionModule); return i < 0 ? EDITORIAL_RUNG.length : i }
 /** PURE — the thesis plan: the lead story, the fact modules that SERVE the thesis (off-thesis ones omitted by name; at most
- *  four — the market band, the event card, the spotlight, the Q&A), an explainer when the facts are thin or the market reading
- *  is held, and one restrained next step (persona variants of the lead ride beside it). */
+ *  four — the market band, the event card, the spotlight, the Q&A), a LABELED explainer only when it is chosen deliberately
+ *  (the facts on the thesis are thin, or the thesis is the explainer's own), and one restrained next step (persona variants of
+ *  the lead ride beside it), in the rung's order. */
 function selectForThesis(candidates: readonly SectionCandidate[], opts: { recentModules?: readonly string[]; now?: Date; thesis: IssueThesis; held?: readonly HeldModuleRecord[] }): SectionPlan {
   const now = opts.now ?? new Date()
   const t = opts.thesis
@@ -805,14 +820,43 @@ function selectForThesis(candidates: readonly SectionCandidate[], opts: { recent
     why: `the issue's thesis: ${t.title}`,
     facts: [`Thesis: ${t.title} — ${t.angle}`, `${t.lead.minWords}–${t.lead.maxWords} words of real explanation, in the reader's terms. Cover: ${t.lead.mustCover.join("; ")}.`, "No figure, price, rate or date in the lead: the figures live in the market band, with their window and source."],
   }
-  const marketHeld = (opts.held ?? []).some((h) => h.module === "market_education") && !kept.some((k) => k.module === "market_education")
-  const explainer: PlannedSection[] = kept.length < 2 || (marketHeld && t.relevantModules.includes("market_education")) || t.key === "reading_pending"
-    ? [{ module: "evergreen_education", sectionType: "tips", quality: 0.5, local: false, assetReady: true, label: "How it works", provenance: null, score: 0.5, why: kept.length < 2 ? "too few verified modules on the thesis: an explainer, not a filler fact" : "the market reading is held: explain it rather than print a number",
-        facts: ["Evergreen education only: no statistic, price, date, business, event or listing may be named.", `Subject: ${t.explainerSubject}. Teach how buying, selling or the market works — not home maintenance.`, ...(marketHeld ? ["The market reading is held this issue: say plainly that figures return when a current reading is recorded; state none."] : [])] }]
+  // TOMBSTONE (wave 159 round QZ, lane QN): "an explainer because the market reading is held", whose direction told the writer
+  // to "say plainly that figures return when a current reading is recorded" — a maintenance line standing in the market's slot.
+  // A rung with nothing new is OMITTED (owner, 2026-12-15). SURVIVOR: the explainer below, chosen only deliberately and labeled.
+  const explainer: PlannedSection[] = kept.length < 2 || t.key === "reading_pending"
+    ? [{ module: "evergreen_education", sectionType: "tips", quality: 0.5, local: false, assetReady: true, label: "How it works (evergreen education, labeled)", provenance: null, score: 0.5, why: kept.length < 2 ? "too few verified modules on the thesis: a deliberate, labeled explainer — never a filler fact" : "the thesis is the explainer's own",
+        facts: ["Evergreen education only: no statistic, count, price, date, business, event or listing may be named.", `Subject: ${t.explainerSubject}. Teach how buying, selling or the market works — not home maintenance.`, "It is labeled as background reading that holds in any month; it never stands in for a market reading, an event or a listing."] }]
     : []
   const next: PlannedSection = { ...NEXT_ACTION, score: 1, why: "every issue ends with one restrained next step", facts: [`One next step, no urgency or scarcity: "${t.cta.label}" — ${t.cta.outcome}.`] }
-  const selected = [lead, ...kept, ...explainer, next].sort((x, y) => NEWSLETTER_SECTION_TYPES[x.sectionType].defaultOrder - NEWSLETTER_SECTION_TYPES[y.sectionType].defaultOrder)
+  const selected = [lead, ...kept, ...explainer, next].sort((x, y) => rungIndex(x.module) - rungIndex(y.module))
   return { format: SECTION_PLAN_FORMAT, decidedAt: now.toISOString(), selected, omitted, thesis: t, held: [...(opts.held ?? [])] }
+}
+
+/** The local rungs — the modules that carry new, sourced, dated evidence for ONE market. */
+export const LOCAL_EVIDENCE_MODULES: readonly SectionModule[] = ["market_education", "local_news", "local_event", "active_listing"]
+const GATHER_TASK: Partial<Record<SectionModule, (area: string) => string>> = {
+  market_education: (a) => `Record a current market reading for ${a}: dated within the last ${MARKET_PLAN_MAX_AGE_DAYS} days, with its source.`,
+  local_news: (a) => `Add one local news item for ${a} from the last ${NEWS_MAX_AGE_DAYS} days, with its publisher and a link to it.`,
+  local_event: (a) => `Add one upcoming event in ${a} within the next ${EVENT_HORIZON_DAYS} days, with its exact date, its place and a public source link.`,
+  active_listing: () => "Feature one of your active listings, with its current price and a photo you have the rights to use.",
+}
+export type IssueSubstance =
+  | { ok: true; localModules: SectionModule[] }
+  | { ok: false; reason: string; words: string; gather: string[] }
+/**
+ * PURE — WAVE 159 round QZ (QN, DIRECTIVE §7: "If no sufficient substantive issue, hold with reason and task to gather
+ * information, no fake event/market data"): is there enough for THIS issue? An edition whose premise is local curation (the
+ * Insider Edit — events, development watch, the deal of the week) needs at least one local rung with new, sourced, dated
+ * evidence; with none it is HELD with the reason in words and one gathering task per missing rung — never padded with an
+ * invented event, a seasonal tip or an apology band. Any other template may run as a deliberate, labeled educational issue.
+ */
+export function decideIssueSubstance(plan: SectionPlan, opts: { requireLocal: boolean; area?: string | null }): IssueSubstance {
+  const localModules = plan.selected.map((s) => s.module).filter((m) => LOCAL_EVIDENCE_MODULES.includes(m))
+  if (!opts.requireLocal || localModules.length > 0) return { ok: true, localModules }
+  const area = clean(opts.area) || plan.thesis?.locality || "your market"
+  const gather = LOCAL_EVIDENCE_MODULES.map((m) => GATHER_TASK[m]?.(area)).filter((x): x is string => !!x)
+  const why = plan.omitted.filter((o) => LOCAL_EVIDENCE_MODULES.includes(o.module)).map((o) => `${o.module}:${o.reason}`).join("|")
+  return { ok: false, reason: `insufficient_substance:local_curation${why ? `:${why}` : ""}`.slice(0, 300), words: `Held: this edition is built from local news, events and listings, and nothing new with a source and a date is on file for ${area} this time. Nothing was written or kept. To run it, gather one of these, then draft again: ${gather.join(" ")}`, gather }
 }
 
 /** PURE — the writer's section directive. It replaces the template's fixed list; it is also the RULE. */
@@ -825,7 +869,7 @@ Thesis: ${t.title}
 Angle: ${t.angle}
 Why this thesis: ${t.whyChosen.join("; ")}
 ${t.locality ? `Area: ${t.locality}\n` : ""}Every section serves this thesis; a module that does not was omitted. The lead story (section_type="agent_intro") explains the thesis in ${t.lead.minWords}–${t.lead.maxWords} words, opens with the reader's situation (not the agent), states no figure, and ends on the one next step.
-${t.variants.length ? `Persona variants of the lead — write ONE extra agent_intro per line, with target_personas set to that persona, on its own angle:\n${t.variants.map((v) => `   • persona="${v.persona}": ${v.title} — ${v.angle}`).join("\n")}\n` : ""}${(plan.held ?? []).length ? `HELD THIS ISSUE (the layout shows each as held — do NOT write them or hint at a figure): ${(plan.held ?? []).map((h) => `${h.label} (${h.sentence})`).join(" | ")}\n` : ""}Q&A wording: a question our clients ask is "a question our clients keep asking"; a public-conversation question is never called our clients'. Quote no one; name no one.\nSet each section's "type" to the type shown on its line (it tells the layout which module the section is).\n\n` : ""
+${t.variants.length ? `Persona variants of the lead — write ONE extra agent_intro per line, with target_personas set to that persona, on its own angle:\n${t.variants.map((v) => `   • persona="${v.persona}": ${v.title} — ${v.angle}`).join("\n")}\n` : ""}${(plan.held ?? []).length ? `NOT IN THIS ISSUE (no new, sourced, dated evidence for this market — the layout omits them and the sections below move up; do NOT write them, mention that they are missing, or hint at a figure): ${(plan.held ?? []).map((h) => h.label).join(", ")}\n` : ""}Write the sections in the order listed (the editorial rung: market facts and local news, then the event, then the insight, then the listing, then the next step).\nQ&A wording: a question our clients ask is "a question our clients keep asking"; a public-conversation question is never called our clients'. Quote no one; name no one.\nSet each section's "type" to the type shown on its line (it tells the layout which module the section is).\n\n` : ""
   return `${thesis}═══ SECTIONS SELECTED FOR THIS ISSUE (from verified facts) ═══\nWrite EXACTLY these ${plan.selected.length} sections (persona / location variants of the same section are allowed). State only the facts listed under each section; a figure, listing, event, business or client quote that is not listed must not appear.\n${lines.join("\n")}${omitted}`
 }
 
@@ -1128,6 +1172,25 @@ function wordedFigures(text: string): Array<{ said: string; values: Array<{ valu
   }
   return out
 }
+// WAVE 159 round QZ (lane QN, Z08): a COUNT is a figure ("42 homes sold", "forty-two new listings"), and so is a small amount
+// written in WORDS ("five hundred dollars" — wordedFigures above judges words only from one thousand). A count is a number
+// beside a market noun; counts under five read as ordinary speech ("carrying two homes for a while") and are not judged (a
+// published blind spot), as is a count with no market noun after it.
+const COUNT_NOUN = "(?:homes?|houses?|listings?|sales?|properties|property|condos?|townhomes?|buyers?|sellers?|offers?|units?|transactions?|closings?|showings?|households)"
+const COUNT_LEAD = "(?:(?:new|active|more|fewer|additional|closed|pending|sold|listed|available)\\s+)?"
+const NUM_WORD = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
+const NUM_PHRASE = `${NUM_WORD}(?:[\\s-]+(?:and[\\s-]+)?${NUM_WORD})*`
+const COUNT_DIGIT_RE = new RegExp(`(?<![$\\d.,])\\b(\\d{1,3}(?:,\\d{3})+|\\d+)\\s+${COUNT_LEAD}${COUNT_NOUN}\\b`, "gi")
+const COUNT_WORD_RE = new RegExp(`\\b(${NUM_PHRASE})\\s+${COUNT_LEAD}${COUNT_NOUN}\\b`, "gi")
+const SMALL_MONEY_WORD_RE = new RegExp(`\\b(${NUM_PHRASE})\\s+dollars?\\b`, "gi")
+/** PURE — the counts and the small worded amounts a passage states (each with the words a reviewer reads in the reason). */
+function countedFigures(text: string): Array<{ value: number; said: string }> {
+  const out: Array<{ value: number; said: string }> = []
+  for (const m of text.matchAll(COUNT_DIGIT_RE)) { const v = Number(m[1].replace(/,/g, "")); if (Number.isFinite(v) && v >= 5) out.push({ value: v, said: m[0].trim() }) }
+  for (const m of text.matchAll(COUNT_WORD_RE)) { const v = writtenAmounts(m[1])[0]?.value; if (typeof v === "number" && Number.isInteger(v) && v >= 5) out.push({ value: v, said: `${m[0].trim()} (${v})` }) }
+  for (const m of text.matchAll(SMALL_MONEY_WORD_RE)) { const v = writtenAmounts(m[1])[0]?.value; if (typeof v === "number" && v > 0 && v < 1_000) out.push({ value: v, said: `words:${v}` }) }
+  return out
+}
 const MAINTENANCE_RE = /\b(?:gutters?|furnace filters?|air filters?|hvac|smoke (?:alarms?|detectors?)|caulk(?:ing)?|lawn|mulch|pressure[- ]wash(?:ing)?|dryer vents?|winteriz(?:e|ing)|leaf blow|fallen leaves|water heater)\b/i
 const CLICHE_RE = /\b(?:dream home|in today'?s market|don'?t hesitate|nestled|look no further|hot market|act now|perfect for|whether you'?re)\b/gi
 const EXPLAIN_RE = /\b(?:because|which means|so that|that is why|this matters|in practice|for example|for instance|if you)\b/gi
@@ -1182,6 +1245,16 @@ export function scoreEditorialIssue(a: {
       crit("source_fidelity", r.module === "market_education" ? (ed?.pulse ? `figure_not_in_reading:${w.said}` : "market_section_without_reading") : r.module === "active_listing" ? `figure_not_on_listing:${w.said}` : `unsourced_figure:${r.module ?? r.type}:${w.said}`)
     }
   }
+  // …and a COUNT or a small worded amount (wave 159 round QZ, QN — Z08): in the market module it must be a count the reading
+  // holds; outside the modules that carry their own source (the listing, the event, the news item) it has none.
+  const pulseCounts = (ed?.pulse?.figures ?? []).filter((f) => !/[%$]/.test(f.value)).map((f) => Math.abs(f.raw))
+  for (const r of parts) {
+    if (r.module === "local_event" || r.module === "local_news" || r.module === "active_listing") continue
+    for (const c of countedFigures(r.text)) {
+      if (r.module === "market_education") { if (ed?.pulse && !c.said.startsWith("words:") && pulseCounts.includes(c.value)) continue; crit("source_fidelity", ed?.pulse ? `figure_not_in_reading:${c.said}` : "market_section_without_reading"); continue }
+      crit("source_fidelity", `unsourced_figure:${r.module ?? r.type}:${c.said}`)
+    }
+  }
   if (ed?.event && (!/^\d{4}-\d{2}-\d{2}$/.test(ed.event.date) || !clean(ed.event.place) || !/^https?:\/\//.test(ed.event.sourceUrl))) crit("source_fidelity", "event_card_unverified")
   if (ed?.pulse) note.source_fidelity.push(`market figures from ${ed.pulse.source}, as of ${ed.pulse.asOf}`)
 
@@ -1229,7 +1302,10 @@ export function scoreEditorialIssue(a: {
 
   // 5 · design sophistication — the layout's modules are present and there is ONE next step.
   const universalCtas = parts.filter((r) => r.type === "cta" && !(r.s.target_personas ?? []).length).length
-  const design = (leads.length ? 1 : 0) + (ed?.pulse || ed?.held.some((h) => h.module === "market_education") ? 1 : 0) + (ed?.event || ed?.spotlight ? 1 : 0) + (ed?.qa ? 1 : 0) + (universalCtas === 1 ? 1 : 0)
+  // The market rung earns its point by a sourced band, or by being OMITTED cleanly — no market section printed without a reading
+  // (wave 159 round QZ, QN: a held module is no longer drawn for the reader, so a band in its place earns nothing).
+  const marketClean = !!ed?.pulse || !parts.some((r) => r.module === "market_education" || r.type === "market_update")
+  const design = (leads.length ? 1 : 0) + (marketClean ? 1 : 0) + (ed?.event || ed?.spotlight ? 1 : 0) + (ed?.qa ? 1 : 0) + (universalCtas === 1 ? 1 : 0)
   if (universalCtas > 1) note.design_sophistication.push(`${universalCtas} competing next steps`)
 
   // 6 · legal compliance — fair housing, the listing's representation, no identifiable consumer, the sender's identity.

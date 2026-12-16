@@ -313,8 +313,8 @@ add("email", "secret", [
 ])
 add("email", "config", [
   ["SENDGRID_FROM_EMAIL", "Default from address. Must belong to a SendGrid-AUTHENTICATED domain/sender or deliverability suffers."],
-  ["OUTBOUND_EMAIL_FROM", "From address for email presets; a LITERAL default 'noreply@vipre.io' ships (lib/email/orchestrate-email-preset-send.ts:88) — set it to an authenticated sender before launch.", "DEGRADED"],
-  ["NEWSLETTER_FROM_DOMAIN", "Domain for newsletter@…; a LITERAL default 'platform.com' ships (app/actions/ai-newsletter.ts:587) — set it to an authenticated domain before any newsletter sends.", "DEGRADED"],
+  ["OUTBOUND_EMAIL_FROM", "From address for email presets. No default ships (wave 153, lane 153P): an unset value is refused by name (sender_unset) and the preset send sends nothing (lib/email/orchestrate-email-preset-send.ts). Set it to a SendGrid-authenticated sender before launch.", "DEGRADED"],
+  ["NEWSLETTER_FROM_DOMAIN", "Domain for newsletter@…. No default ships (wave 153, lane 153P): an unset value is refused by name (sender_unset) — send-now sends nothing and the scheduled sender defers the campaign (app/actions/ai-newsletter.ts sendNewsletter, app/api/cron/publish-newsletters/route.ts). Set it to a SendGrid-authenticated domain before any newsletter sends.", "DEGRADED"],
 ])
 
 // ── Mail ───────────────────────────────────────────────────────────────────

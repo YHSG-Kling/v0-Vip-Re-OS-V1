@@ -11,8 +11,8 @@
  *              that do not serve the thesis are omitted by name; with nothing to go on it is an approved educational issue and
  *              the agent is ASKED; recipients of different personas read different lead stories.
  *   Z08        the market pulse carries every figure with its window, source, as-of date and the uncertainty said out loud; a
- *              stale, thin or unreadable reading is HELD visibly (a band the reader sees, no figure); a chart only with a
- *              sourced axis label.
+ *              stale, thin or unreadable reading is HELD — omitted from the issue, the reason on the staff record (wave 159
+ *              round QZ, lane QN: no band the reader sees, no figure); a chart only with a sourced axis label.
  *   Z17        the event card only with an exact date, a place, a public source and verified availability (else held — never a
  *              seasonal tip in the slot); the spotlight carries the brokerage's representation, the current price and a photo
  *              ONLY with recorded rights; first-party and public questions are labelled distinctly; identifiable consumers are
@@ -704,8 +704,15 @@ async function main() {
     const html = String(sent[0]?.html ?? "")
     check("tenant B sends its own edition to its own four subscribers (no tenant A reader)", sent.length === 4 && sent.every((s) => /^reader1[1-4]@/.test(s.to)), { sent: sent.map((s) => s.to), err: made.err, reason: db.tables.newsletter_campaigns[0]?.defer_reason })
     check("its thesis differs from tenant A's (a different audience, a different issue)", !!made.a?.thesis?.key && made.a.thesis.key !== agentIssue.a?.thesis?.key, `${made.a?.thesis?.key} vs ${agentIssue.a?.thesis?.key}`)
-    check("THE MISSING READING HOLDS THE MODULE: a visible held band, no market figure, no chart", html.includes('data-held-module="market_education"') && /too old to describe this month/.test(html) && !html.includes("data-chart") && !/\$\d/.test(visibleText(html)))
-    check("the unsourced event is held in words (no event card, no tip in its slot)", html.includes('data-held-module="local_event"') && /no public source/.test(html) && !html.includes("Bayfront evening concert"))
+    // WAVE 159 round QZ (lane QN — the owner: "those sections if nothing is new, then dont show those sections for that market"):
+    // a held module is OMITTED from what readers get — no band, no slot, no note — and the issue reflows; its reason stays on
+    // the STAFF record (editorial.held), where the agent reads it. TOMBSTONE: "a visible held band" (data-held-module +
+    // "too old to describe this month" in the reader's html). SURVIVOR: the staff record + the omission asserted below.
+    const recB = made.row ? fromStored?.(JSON.parse(String(made.row.content))) : null
+    const heldB = (recB?.held ?? []) as Array<{ module: string; sentence: string }>
+    check("THE MISSING READING HOLDS THE MODULE: a visible held band, no market figure, no chart — SUPERSEDED (wave 159 round QZ, lane QN): the band is gone; the module is OMITTED (no market block, no held band, no figure, no chart) and the reason is kept on the staff record", !!html && !html.includes('data-rung="market"') && !html.includes("data-held-module") && !/held this issue/i.test(visibleText(html)) && !html.includes("data-chart") && !/\$\d/.test(visibleText(html)) && heldB.some((h) => h.module === "market_education" && /too old to describe this month/.test(h.sentence)), heldB)
+    check("the unsourced event is held in words (no event card, no tip in its slot) — SUPERSEDED (wave 159 round QZ, lane QN): the words are on the staff record only; the event is OMITTED from the issue, no note in its place", !!html && !html.includes('data-rung="event"') && !/no public source/.test(html) && !html.includes("Bayfront evening concert") && heldB.some((h) => h.module === "local_event" && /no public source/.test(h.sentence)), heldB)
+    check("CONTROL — the same issue still carries the rungs it HAS (its question), so the omission is not an empty issue", html.includes('data-rung="insight"') && html.includes('data-rung="cta"'))
     check("the public question carries the PUBLIC label (never 'our clients')", html.includes('data-qa-source="public"') && html.includes("Asked in public conversation, not by our clients") && !html.includes("A question our clients keep asking"))
     check("no brand colour on file → the neutral masthead (never a platform token), the brand name as a wordmark, never tenant A's", html.includes("background:#2b2f33") && html.includes("Birch Homes") && !/Alder/.test(html))
     writeRender("tenantB-held", html)
@@ -931,7 +938,7 @@ async function main() {
       const madeB = await authorAndCreate(dbB, { userId: U_AGB1, brokerageId: BB }, "Monthly newsletter", "This month at Birch Homes")
       const b = madeB.row ? await drive(dbB, madeB.row.id, seat(U_AGB1, AGB1, BB, "agent")) : null
       const hm = (b?.r?.heldModules ?? []) as Array<{ label: string; sentence: string }>
-      check("POSITIVE — a send with HELD modules reports them in plain words (what readers see in place of the market pulse and the event)", !!b && b.r.success === true && hm.some((h) => h.label === "Market pulse" && /too old to describe this month/.test(h.sentence)) && hm.some((h) => h.label === "Local event" && /no public source/.test(h.sentence)) && hm.every((h) => LEAKS(`${h.label} ${h.sentence}`).snake.length === 0), b ? { held: hm, r: b.r } : madeB.err)
+      check("POSITIVE — a send with HELD modules reports them in plain words (what is left out of the issue: the market pulse and the event)", !!b && b.r.success === true && hm.some((h) => h.label === "Market pulse" && /too old to describe this month/.test(h.sentence)) && hm.some((h) => h.label === "Local event" && /no public source/.test(h.sentence)) && hm.every((h) => LEAKS(`${h.label} ${h.sentence}`).snake.length === 0), b ? { held: hm, r: b.r } : madeB.err)
 
       // THE WRITE ACTION carries the review's words to the screen: the idea, the held modules and — when nothing on file points
       // to a subject (no subscriber on file, no verified local fact, no goal typed) — the QUESTION back to the agent.
@@ -1004,8 +1011,9 @@ async function main() {
   console.log(`\nBLIND SPOTS: the thesis is a scored catalogue (nine theses + the educational fallback), not open-ended insight; the goal is
 read for the readers and the place it names against the readers on file (eight persona cues; a place is an audience city, or a
 capitalised word after in / around / near / on) — it is the typed topic of this issue, since no stored monthly goal exists; a NAME is caught only beside a cue (my husband John, Sarah K. asks, — Tom R., my name is,
-Mrs. Alvarez) — a bare name reads like a place; a COUNT (in digits or words) and a worded amount under one thousand are not figures to
-the rubric; the rubric is deterministic; the newsletter screen is server-rendered from its own code (no click is driven: the wizard's
+Mrs. Alvarez) — a bare name reads like a place; a COUNT under five, or of a noun that is not a market noun, is not a figure to the
+rubric (wave 159 round QZ, QN: a count of five or more homes / listings / sales / buyers…, and a worded amount under one thousand,
+are — test:wave159-qn); the rubric is deterministic; the newsletter screen is server-rendered from its own code (no click is driven: the wizard's
 step-3 notice is rendered as the component the step mounts, the campaign list as the page renders it); the content studio's hold and
 question are checked by its stripped source (STRUCTURAL), not rendered; the send-now session is stubbed (no cookie); no provider,
 email client or row security is exercised.`)

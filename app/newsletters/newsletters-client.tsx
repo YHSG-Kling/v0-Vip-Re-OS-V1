@@ -82,6 +82,9 @@ import {
   // every one of them answered "Campaign not found". These are the newsletter
   // -lane counterparts.
   deleteNewsletterCampaign,
+  // WAVE 159 round QZ (QN, QZ18): a brokerage edition written from a compliance account is held for every sender until an
+  // authorized seat takes it over — the held card offers that step (the server decides who may; nothing is decided here).
+  takeOverNewsletterEdition,
 } from "@/app/actions/ai-newsletter"
 import { fetchLocalNews, setupLocalNewsSource, recordNewsletterLocalContent } from "@/app/actions/newsletter/fetch-local-news"
 import { scheduleNewsletter, scheduleExistingNewsletter } from "@/app/actions/newsletter/schedule-newsletter"
@@ -281,11 +284,11 @@ export function EditorialReviewNotice({ notice, goal, onGoal, onRewrite, busy }:
       )}
       {notice.held.length > 0 && (
         <div className="rounded-md border border-dashed p-3 text-sm" data-editorial-held>
-          <p className="font-medium">Held this month</p>
+          <p className="font-medium">Left out of this issue</p>
           <ul className="mt-1 space-y-1">
             {notice.held.map((h, i) => <li key={i}><span className="font-medium">{h.label}:</span> <span className="text-muted-foreground">{h.sentence}</span></li>)}
           </ul>
-          <p className="mt-2 text-xs text-muted-foreground">Readers see this note in place of the section. Nothing is made up to fill the space.</p>
+          <p className="mt-2 text-xs text-muted-foreground">Readers do not see these sections or any note about them: the rest of the issue moves up. Nothing is made up to fill the space.</p>
         </div>
       )}
     </div>
@@ -637,6 +640,7 @@ export function NewslettersClient({
   // Campaign list actions
   const [sendingId, setSendingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [takingOverId, setTakingOverId] = useState<string | null>(null)
   const [scheduleDate, setScheduleDate] = useState("")
 
   // Analytics
@@ -1044,17 +1048,38 @@ export function NewslettersClient({
   // ── Campaign list actions ────────────────────────────────────────────────
 
   /** WAVE 159 (ZN follow-up): a send-now result on the screen, in the server's plain words — a HOLD marks the campaign held
-   *  with its reason on the card; a send names what readers see in place of a held module. */
+   *  with its reason on the card; a send names the modules left out of the issue (readers see the rest reflowed — no band). */
   function applySendResult(campaignId: string, result: { success?: boolean; error?: string; held?: boolean; recipientCount?: number; heldModules?: Array<{ label: string; sentence: string }> }, failedLead: string) {
     if (result.success) {
       setCampaigns((prev) => prev.map((c) => (c.id === campaignId ? { ...c, status: "sent" } : c)))
       const held = result.heldModules ?? []
-      toast.success(`Sent to ${result.recipientCount ?? 0} subscribers`, held.length ? { description: `Held this month: ${held.map((h) => `${h.label} (${h.sentence})`).join(" ")}`, duration: 12_000 } : undefined)
+      toast.success(`Sent to ${result.recipientCount ?? 0} subscribers`, held.length ? { description: `Left out of this issue: ${held.map((h) => `${h.label} (${h.sentence})`).join(" ")}`, duration: 12_000 } : undefined)
       return
     }
     const words = result.error ?? "The newsletter could not be sent."
-    if (result.held) setCampaigns((prev) => prev.map((c) => (c.id === campaignId ? { ...c, status: "deferred", approval_status: "pending_review", hold_words: words } : c)))
+    // The reason code rides along only to decide whether the held card offers the takeover step; the reader sees `words`.
+    const reason = typeof (result as { reason?: unknown }).reason === "string" ? (result as { reason: string }).reason : null
+    if (result.held) setCampaigns((prev) => prev.map((c) => (c.id === campaignId ? { ...c, status: "deferred", approval_status: "pending_review", hold_words: words, defer_reason: reason ?? c.defer_reason } : c)))
     toast.error(failedLead, { description: words, duration: 12_000 })
+  }
+
+  /** WAVE 159 round QZ (QN, QZ18): take a compliance-written edition over — the server checks the seat's authority, records the
+   *  creator and the taker, names the audience before → after, and sends it back to review bound to this exact revision. */
+  async function handleTakeOver(campaignId: string, as: "brokerage" | "agent") {
+    setTakingOverId(campaignId)
+    try {
+      const result = await takeOverNewsletterEdition({ newsletterId: campaignId, as })
+      if (result.success && "from" in result) {
+        setCampaigns((prev) => prev.map((c) => (c.id === campaignId ? { ...c, status: "draft", approval_status: "pending_review", hold_words: null, defer_reason: null } : c)))
+        toast.success(as === "agent" ? "Taken over as your edition" : "Taken over as the brokerage edition", { description: `Before: ${result.from}. Now: ${result.to}. The writer stays on record; this version is back in review and goes out once approved.`, duration: 12_000 })
+        return
+      }
+      toast.error("Not taken over.", { description: (result as { error?: string }).error ?? "The edition could not be taken over. Nothing was changed.", duration: 12_000 })
+    } catch {
+      toast.error("Unexpected error taking over the edition")
+    } finally {
+      setTakingOverId(null)
+    }
   }
 
   async function handleSend(campaignId: string) {
@@ -2171,6 +2196,17 @@ export function NewslettersClient({
                       <p className="text-xs mt-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" data-campaign-hold>
                         {campaign.hold_words ?? newsletterHoldInWords(campaign.defer_reason) ?? "This issue was held before sending. Open it to review what needs to change."}
                       </p>
+                    )}
+                    {campaign.status === "deferred" && /^brokerage_edition:(?:compliance_creator_unowned|takeover_)/.test(campaign.defer_reason ?? "") && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-edition-takeover>
+                        <Button size="sm" variant="outline" className="h-8" disabled={takingOverId === campaign.id} onClick={() => handleTakeOver(campaign.id, "brokerage")}>
+                          {takingOverId === campaign.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                          Take over as the brokerage edition
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-8" disabled={takingOverId === campaign.id} onClick={() => handleTakeOver(campaign.id, "agent")}>
+                          Take over as my edition
+                        </Button>
+                      </div>
                     )}
                     <p className="text-xs text-muted-foreground mt-1">
                       Created {format(new Date(campaign.created_at), "MMM d, yyyy")}
