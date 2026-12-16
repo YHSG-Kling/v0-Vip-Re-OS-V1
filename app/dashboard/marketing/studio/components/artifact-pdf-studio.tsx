@@ -1,7 +1,7 @@
 "use client"
 
-// CREATE → BOOK / PRESENTATION (wave 157, lane 157D). Mounted on the Command tab of the existing Marketing Studio, beside the
-// Content and Channel Command Center and the calculator studio. One path for both products:
+// CREATE → BOOK / PRESENTATION (wave 157, lane 157D). Mounted on the Command tab of the existing Marketing Studio, under the
+// studio's Catalog (the calculator studio has its own tab since round QZ pass 2). One path for both products:
 //   · BOOK — a book written by the book pipeline (book_projects); approve each chapter's text, then create the printed edition
 //     (page size, purpose, audience, tracked QR) from the APPROVED chapter versions;
 //   · PRESENTATION — a stored listing / CMA presentation as a slide PDF, in the copy chosen: the agent's private meeting copy (the
@@ -11,7 +11,7 @@
 // size and checksum; preview opens every page through the signed document door; approval binds to the checksum you previewed.
 // It acts only through app/actions/artifact-pdf-actions.ts (session-gated doors); nothing here decides who may do what.
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   getArtifactStudioAction, approveBookChapterAction, createBookEditionAction, createListingPresentationPdfAction, createEducationalDeckAction, approveArtifactAction,
   setBookEditionLayoutAction, restructureArtifactAction, getArtifactChannelVariantsAction,
@@ -44,9 +44,34 @@ type Variants = Extract<Awaited<ReturnType<typeof getArtifactChannelVariantsActi
 const CHANNEL_LABEL: Record<string, string> = { email: "Email", sms: "Text message", portal: "Their portal", direct_mail: "Mail" }
 const STATE_LABEL: Record<string, string> = { draft: "Draft", render_failed: "Render failed", rendered_verified: "Rendered & verified", approved: "Approved", delivered: "Delivered" }
 
+/** PURE — a stored presentation in the chooser, the part that tells two apart FIRST (round QZ pass 2, lane FQ2: at 390 the select cut
+ *  "120 Marsh Hawk Lane, Port Wren, FL · 6 sli" — every presentation of one listing starts with the same address; reviewer S2). */
+function presentationOptionLabel(p: { address: string; builtAt: string | null; slides: number }): string {
+  const built = p.builtAt && /^\d{4}-\d{2}-\d{2}/.test(p.builtAt) ? `built ${new Date(`${p.builtAt.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : null
+  return [built, p.slides ? `${p.slides} slides` : "no deck", p.address].filter(Boolean).join(" · ")
+}
+/** PURE — the made-PDF list's empty line names the next step of the tab that is OPEN (it said "choose a copy" on the Book tab). */
+function emptyShelfLine(kind: Kind): string {
+  if (kind === "book") return "No PDFs made yet — choose a book, approve its chapters and press Create printed edition."
+  if (kind === "education_deck") return "No PDFs made yet — give the deck a title and an outline, then press Create deck."
+  return "No PDFs made yet — choose a copy and press Create."
+}
+/** PURE — why the book's Create is not ready, or null when it is (round QZ pass 2: with no book chosen the section said "press Create"
+ *  and showed no Create button at all — reviewer S1). */
+function bookCreateBlocker(books: ReadonlyArray<unknown>, book: { ready: boolean } | null): string | null {
+  if (!books.length) return "No book has been started yet. A book appears here once the book pipeline has written its chapters."
+  if (!book) return "Choose a book first."
+  return book.ready ? null : "Approve every chapter first."
+}
+/** @proofSeam test:wave159-fq2 drives these; their production caller is ArtifactPdfStudio below. */
+export const artifactPdfStudioProofSeam = { presentationOptionLabel, emptyShelfLine, bookCreateBlocker }
+
 export default function ArtifactPdfStudio() {
   const [data, setData] = useState<Studio | null>(null)
   const [kind, setKind] = useState<Kind>("book")
+  // round QZ pass 2 (lane FQ2): choosing a kind brings its panel to the top of the screen (the presentation's copy choice sat
+  // ~2,950 px down the page under the catalog — reviewer S2)
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const [bookId, setBookId] = useState("")
   const [presentationId, setPresentationId] = useState("")
   const [bookSize, setBookSize] = useState("trade_6x9")
@@ -96,14 +121,14 @@ export default function ArtifactPdfStudio() {
 
   return (
     <section className="mt-8 space-y-4 rounded-lg border p-4" aria-label="Create a book or presentation">
-      <div>
+      <div ref={panelRef} className="scroll-mt-4">
         <h2 className="text-lg font-semibold">Create → Book / Presentation</h2>
         <p className="text-sm text-muted-foreground">Print-ready PDFs in your brand: a book from your approved chapters, or a slide deck from your stored presentation or your own outline. Figures, dates and names come only from your records — nothing is invented, and a photo without a recorded right to use it is left out.</p>
       </div>
 
       <div className="flex flex-wrap gap-2 text-sm" role="tablist">
         {([["book", "Book"], ["listing_deck", "Listing / CMA presentation"], ["education_deck", "Educational or consultation deck"]] as const).map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={kind === k} className={`rounded-md border px-3 py-1.5 ${kind === k ? "bg-primary text-primary-foreground" : ""}`} onClick={() => setKind(k)}>{label}</button>
+          <button key={k} role="tab" aria-selected={kind === k} className={`min-h-touch rounded-md border px-3 py-1.5 ${kind === k ? "bg-primary text-primary-foreground" : ""}`} onClick={() => { setKind(k); requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start" })) }}>{label}</button>
         ))}
       </div>
 
@@ -147,15 +172,16 @@ export default function ArtifactPdfStudio() {
                 ))}
               </ul>
               <label className="inline-flex items-center gap-1 text-sm"><input type="checkbox" checked={includeQr} onChange={(e) => setIncludeQr(e.target.checked)} />Print a tracked QR to the book's published landing page{book.distributed ? "" : " (this book has no lead magnet yet)"}</label>
-              <div>
-                <button className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={busy || !book.ready}
-                  onClick={() => run(() => createBookEditionAction({ bookId: book.id, pageSize: bookSize, purpose, audience, includeQr }), "Edition rendered and verified — preview it below, then approve.")}>
-                  {busy ? "Working…" : "Create printed edition"}
-                </button>
-                {!book.ready && <span className="ml-2 text-xs text-muted-foreground">Approve every chapter first.</span>}
-              </div>
             </div>
           )}
+          {/* ONE Create, shown whether or not a book is chosen — disabled with the reason until it can run */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={busy || !book?.ready} aria-describedby={bookCreateBlocker(data?.books ?? [], book) ? "pdf-book-blocker" : undefined}
+              onClick={() => { if (book) void run(() => createBookEditionAction({ bookId: book.id, pageSize: bookSize, purpose, audience, includeQr }), "Edition rendered and verified — preview it below, then approve.") }}>
+              {busy ? "Working…" : "Create printed edition"}
+            </button>
+            {bookCreateBlocker(data?.books ?? [], book) ? <span id="pdf-book-blocker" className="text-xs text-muted-foreground">{bookCreateBlocker(data?.books ?? [], book)}</span> : null}
+          </div>
         </div>
       )}
 
@@ -164,7 +190,7 @@ export default function ArtifactPdfStudio() {
           <label className="space-y-1 text-sm">Stored presentation
             <select className={input} value={presentationId} onChange={(e) => setPresentationId(e.target.value)}>
               <option value="">Choose a presentation…</option>
-              {(data?.presentations ?? []).map((p) => <option key={p.id} value={p.id} disabled={p.slides === 0}>{p.address}{p.slides ? ` · ${p.slides} slides` : " · no deck"}{p.builtAt && /^\d{4}-\d{2}-\d{2}/.test(p.builtAt) ? ` · built ${new Date(`${p.builtAt.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : ""}</option>)}
+              {(data?.presentations ?? []).map((p) => <option key={p.id} value={p.id} disabled={p.slides === 0}>{presentationOptionLabel(p)}</option>)}
             </select>
           </label>
           <label className="space-y-1 text-sm">Slide size
@@ -227,7 +253,7 @@ export default function ArtifactPdfStudio() {
       <div className="space-y-2">
         <h3 className="font-medium">Your books and presentations</h3>
         {/* round QZ (lane FD): it said "Nothing created yet." under a stored presentation — the list is of PDFs made here */}
-        {(data?.artifacts ?? []).length === 0 && <p className="text-sm text-muted-foreground">No PDFs made yet — choose a copy and press Create.</p>}
+        {(data?.artifacts ?? []).length === 0 && <p className="text-sm text-muted-foreground">{emptyShelfLine(kind)}</p>}
         <ul className="space-y-2">
           {(data?.artifacts ?? []).map((a) => (
             <li key={a.documentId} className="rounded-md border p-3 text-sm">

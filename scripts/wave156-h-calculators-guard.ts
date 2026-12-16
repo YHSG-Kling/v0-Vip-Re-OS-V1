@@ -377,8 +377,11 @@ async function main() {
     /computeCalculatorArtifactAction\(/.test(comp) && /optInCalculatorArtifactAction\(/.test(comp) && /<ConsentBoxes/.test(comp) && comp.indexOf("optInCalculatorArtifactAction(") > comp.indexOf("function submitOptIn") && !/captureFormSubmission/.test(comp))
   check("MOBILE WIDTH: a single column that widens at sm, full-width inputs, no fixed pixel width", /grid-cols-1 gap-4 sm:grid-cols-2/.test(comp) && /w-full/.test(comp) && !/(?<![-\w])w-\[\d{3,}px\]/.test(comp))
   const studio = stripComments(raw("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
-  check("AUTHORING lives in the existing Command Center (the Command tab of the Marketing Studio) and publishes through the existing publish door",
-    /<TabsContent value="command"[\s\S]{0,300}<CalculatorStudio \/>/.test(studio) && /publishLeadMagnetAction\(c\.id, channels\)/.test(stripComments(raw("app/components/calculators/CalculatorStudio.tsx"))))
+  // round QZ pass 2 (lane FQ2): the studio moved CalculatorStudio from the Command tab to its OWN "Calculators" tab of the same
+  // Marketing Studio (owner: move Calculators to its own tab; a ~30-field form stacked under the catalog). Same rule — one mount,
+  // inside the existing studio, on a tab — repointed to the tab it lives on now.
+  check("AUTHORING lives in the existing Marketing Studio (its Calculators tab) and publishes through the existing publish door",
+    /<TabsContent value="calculators"[\s\S]{0,300}<CalculatorStudio \/>/.test(studio) && (studio.match(/<CalculatorStudio \/>/g) ?? []).length === 1 && /publishLeadMagnetAction\(c\.id, channels\)/.test(stripComments(raw("app/components/calculators/CalculatorStudio.tsx"))))
 
   await roundTwo()
 

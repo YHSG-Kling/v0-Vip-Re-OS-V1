@@ -319,19 +319,43 @@ async function main() {
         if ((h.match(/aria-pressed="true"/g) ?? []).length !== 1) why.push([name, "pressed chips"])
       }
       if (!/role="status"[^>]*>[^]*?12 Pier Road, Seaview/.test(withListing)) why.push("the listing banner does not name the bound listing")
-      if ((sample.match(/>Sample listing</g) ?? []).length !== T.length) why.push(["sample tags", (sample.match(/>Sample listing</g) ?? []).length])
+      // Round QZ pass 2 (lane FQ2): the tag names EVERY sample the card draws — the listing, market figures, photos — and nothing
+      // it does not draw ("SAMPLE LISTING" sat on the newsletter, which prints no listing; its four market labels had no values —
+      // reviewer S2). The pin used to count one "Sample listing" per card, which held only while every card claimed the listing
+      // whatever it showed. Same assertion, derived per card from the TEMPLATE itself: the sample listing is claimed exactly where
+      // a visible listing field sits on the shown page and no listing of the piece's own is bound; figures exactly where a market
+      // figure field sits; photos exactly where a visible photo slot sits (https origin, so every slot draws one).
+      const expectTag = (tpl: any, ownListing: boolean): string | undefined => {
+        const shown = tpl.build().pages[0].layers.filter((l: any) => !l.hidden)
+        const parts = [
+          !ownListing && shown.some((l: any) => l.kind === "field" && String(l.field).startsWith("listing.")) ? "listing" : null,
+          shown.some((l: any) => l.kind === "field" && String(l.field).startsWith("market.") && l.field !== "market.source") ? "figures" : null,
+          shown.some((l: any) => l.kind === "image" && l.role !== "logo") ? "photos" : null,
+        ].filter((x): x is string => !!x)
+        return parts.length ? `Sample ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`}` : undefined
+      }
+      const tagOf = (card: string) => card.match(/>(Sample (?:listing|figures|photos)(?:, (?:figures|photos))?(?: and (?:figures|photos))?)</)?.[1]
+      const byLabel = new Map(T.map((x) => [x.label, x]))
+      let sampleListingTags = 0
+      for (const card of sample.split(/(?=<li>)/).slice(1)) {
+        const label = card.match(/aria-label="Start from ([^"]+)"/)?.[1]?.replace(/&amp;/g, "&") ?? "", tpl = byLabel.get(label)
+        if (!tpl) { why.push(["unknown card", label]); continue }
+        const tag = tagOf(card), want = expectTag(tpl, false)
+        if (tag !== want) why.push([tpl.id, "no listing", tag, want])
+        if (/^Sample listing/.test(tag ?? "")) sampleListingTags++
+      }
+      if (sampleListingTags === 0) why.push("no card in the no-listing view claims the sample listing (the finder is blind)")
       // with a listing: a piece ABOUT a listing (the type createFrom binds) previews ITS facts and is tagged for its sample photos
       // only; every other piece previews the labeled sample listing — no card shows a listing its design would not carry.
       // Round QZ (lane FD): the tag says what IS sample, so a listing piece with no photo slot on its shown page (the two signs)
       // carries no tag — nothing on it is sample (the thumbnail now reports whether a sample photo was drawn; reviewer B saw the
       // gallery claim sample photos over blank slots). Same rule, made accurate: the photo slot is read from the template itself.
-      const byLabel = new Map(T.map((x) => [x.label, x]))
       for (const card of withListing.split(/(?=<li>)/).slice(1)) {
         const label = card.match(/aria-label="Start from ([^"]+)"/)?.[1]?.replace(/&amp;/g, "&") ?? "", tpl = byLabel.get(label)
         if (!tpl) { why.push(["unknown card", label]); continue }
-        const about = !!D.DESIGN_ARTIFACT_TYPES[tpl.artifactType]?.listing, tag = card.match(/>(Sample listing|Sample photos)</)?.[1]
-        const photoSlot = tpl.build().pages[0].layers.some((l: any) => l.kind === "image" && l.role !== "logo" && !l.hidden)
-        if (tag !== (about ? (photoSlot ? "Sample photos" : undefined) : "Sample listing")) why.push([tpl.id, about ? "listing piece" : "other piece", tag])
+        const about = !!D.DESIGN_ARTIFACT_TYPES[tpl.artifactType]?.listing, tag = tagOf(card)
+        if (tag !== expectTag(tpl, about)) why.push([tpl.id, about ? "listing piece" : "other piece", tag, expectTag(tpl, about)])
+        if (about && /listing/.test(tag ?? "")) why.push([tpl.id, "a listing piece bound to the listing claims the sample listing"])
         if (!about && card.includes("12 Pier Road")) why.push([tpl.id, "a piece that is not about a listing previews the bound listing"])
       }
       return [why.length === 0, why]

@@ -388,8 +388,12 @@ async function main() {
   const actionsRow = /<div class="([^"]*)"[^>]*data-presentation-actions/.exec(pvHtml)?.[1] ?? /<div class="(flex items-center gap-2 shrink-0)">/.exec(pvHtml)?.[1] ?? ""
   check("P the actions (the seller note, the slide count, Present) WRAP under the address instead of running off the right edge", /\bflex-wrap\b/.test(actionsRow) && !/(^|\s)shrink-0(\s|$)/.test(actionsRow), actionsRow)
   check("P the agent line truncates on one line (it wrapped one word per line)", /<p class="text-xs text-muted-foreground truncate">Jordan Reyes · Larkhaven Realty Group<\/p>/.test(pvHtml))
-  const card = /<div[^>]*\bclass="([^"]*\bmin-h-\[[^"]*)"/.exec(pvHtml)?.[1] ?? ""
-  check("P the slide is shorter and less padded on a phone (min-h 40vh, p-5; 60vh and p-12 from sm) so Back / Next land on the first screen", /\bmin-h-\[40vh\]/.test(card) && /\bsm:min-h-\[60vh\]/.test(card) && /\bp-5\b/.test(card) && /\bsm:p-12\b/.test(card), card)
+  // Round QZ pass 2 (lane FQ2): the frame is a SLIDE's shape now — 16:9, growing only for content — not a viewport-height box
+  // (min-h 60vh drew a ~1,570 px cover, 80% blank, in a tall window; reviewer S3). The rule this check holds is unchanged — the
+  // slide is short and less padded on a phone so Back / Next land on the first screen — and a 16:9 frame at 390 is ~200 px; the
+  // pin moves from the vh classes to the frame's shape, and refuses any viewport-height minimum coming back.
+  const card = /<div[^>]*\bclass="([^"]*)"[^>]*data-slide-card/.exec(pvHtml)?.[1] ?? ""
+  check("P the slide keeps a slide's shape (16:9, aspect-video — no viewport-height minimum) and is less padded on a phone (p-5; p-12 from sm) so Back / Next land on the first screen", /\baspect-video\b/.test(card) && !/\bmin-h-\[\d+vh\]/.test(card) && /\bp-5\b/.test(card) && /\bsm:p-12\b/.test(card), card)
   check("P the back control has an accessible name", /<a[^>]*href="\/dashboard\/listings"[^>]*aria-label="Back to listings"|<a[^>]*aria-label="Back to listings"[^>]*href="\/dashboard\/listings"/.test(pvHtml))
   check("CONTROL — the 159K3 handoff on this screen is intact (the buyer's pack door and its label)", /createBuyerConsultationPackAction\(\{ presentationId: presentation\.id \}\)/.test(code("app/dashboard/listings/presentations/[id]/presentation-viewer.tsx")) && /Prepare the buyer's pack/.test(code("app/dashboard/listings/presentations/[id]/presentation-viewer.tsx")))
 

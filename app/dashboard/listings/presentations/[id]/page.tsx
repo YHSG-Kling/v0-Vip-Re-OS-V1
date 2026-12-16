@@ -23,10 +23,13 @@ interface PageProps {
  * platform key; pricing on the plan page still also needs the agent's recorded share of the approved estimate for that version.
  * A buyer consultation, a closed plan or no signing key → no link, and the reason is said.
  */
-async function sellerShare(supabase: Awaited<ReturnType<typeof createClient>>, pres: Record<string, any>): Promise<{ sellerShareUrl: string | null; sellerShareNote: string | null }> {
+async function sellerShare(supabase: Awaited<ReturnType<typeof createClient>>, pres: Record<string, any>): Promise<{ sellerShareUrl: string | null; sellerShareNote: string | null; sellerShareNext?: { label: string; href: string } | null }> {
   const { isBuyerConsultationType, signSellerPlanShare, sellerPlanShareUrl } = await import("@/lib/listing-presentation/presell-policy")
   if (isBuyerConsultationType(pres.presentation_type)) return { sellerShareUrl: null, sellerShareNote: null }
-  if (!pres.contact_id) return { sellerShareUrl: null, sellerShareNote: "No seller on record — no private link." }
+  // round QZ pass 2 (lane FQ2): "No seller on record — no private link." was a status with no next step (reviewer S3). The seller is
+  // linked when the listing appointment is booked for their contact (lib/workflow-orchestrator/chains/listing-appt-prep.ts fills
+  // contact_id), and the calendar is where that booking is made.
+  if (!pres.contact_id) return { sellerShareUrl: null, sellerShareNote: "No seller on record yet — book the listing appointment with the seller's contact and their private link is issued here.", sellerShareNext: { label: "Book it in the calendar", href: "/dashboard/calendar" } }
   const { readSellerPacketAccess } = await import("@/lib/listing-presentation/box-kit-pieces")
   const access = await readSellerPacketAccess(supabase as never, { presentationId: String(pres.id), linkVersion: null })
   if (!access.open || !access.currentVersion) return { sellerShareUrl: null, sellerShareNote: `No private link yet: ${access.reason}.` }
@@ -57,10 +60,20 @@ export default async function ListingPresentationPage({ params }: PageProps) {
     if (u) agentName = `${u.first_name ?? ""} ${u.last_name ?? ""}`.trim() || null
   }
   let brokerageName: string | null = null
+  // round QZ pass 2 (lane FQ2): the cover is TITLED in the brokerage's own color and logo (or its initials) — it was a white card
+  // with an address on it (reviewer S3). A refused read leaves the cover in the neutral ink and says nothing false: no color or
+  // logo is invented.
+  let brandColor: string | null = null
+  let brandLogoUrl: string | null = null
   if (pres.brokerage_id) {
-    const { data: b } = await supabase
-      .from("brokerages").select("name").eq("id", pres.brokerage_id).maybeSingle()
-    if (b) brokerageName = b.name ?? null
+    const { data: b, error: bErr } = await supabase
+      .from("brokerages").select("name, logo_url, primary_color").eq("id", pres.brokerage_id).maybeSingle()
+    if (bErr) console.error(`[presentation] brokerage brand unreadable: ${bErr.message}`)
+    if (b) {
+      brokerageName = b.name ?? null
+      brandColor = typeof b.primary_color === "string" ? b.primary_color : null
+      brandLogoUrl = typeof b.logo_url === "string" && /^https:\/\//.test(b.logo_url) ? b.logo_url : null
+    }
   }
 
   const presentation: Presentation = {
@@ -83,6 +96,8 @@ export default async function ListingPresentationPage({ params }: PageProps) {
     status:            pres.status ?? "ready",
     agentName,
     brokerageName,
+    brandColor,
+    brandLogoUrl,
     presentationType:  pres.presentation_type ?? null,
     ...(await sellerShare(supabase, pres)),
   }
