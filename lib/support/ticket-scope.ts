@@ -20,7 +20,7 @@
 //
 // THE PLATFORM HALF IS NOT RE-DERIVED HERE. The cross-tenant verdict is produced
 // by the ONE platform capability gate the support console already uses —
-// requirePlatformCapability("support") (lib/platform/require-capability.ts:
+// requirePlatformCapability("support") (lib/auth/platform-guard.ts:
 // platform_role → resolvePlatformRoleIdentity → platformStaffCan, plus the
 // superadmin-edited overrides). app/actions/support.ts hands that verdict in as
 // `platformSupport`; this module only refuses to let a user_type widen it.

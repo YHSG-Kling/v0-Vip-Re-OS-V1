@@ -36,7 +36,7 @@ function fmtInviter(userId: string | null, name: string | null, noneLabel: strin
   return noneLabel
 }
 
-export function PortalClientsPanel({ brokerageId }: { brokerageId: string }) {
+export function PortalClientsPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [clients, setClients] = useState<PortalClientRow[]>([])
   const [pendingInvites, setPendingInvites] = useState<PendingPortalInviteRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -45,19 +45,19 @@ export function PortalClientsPanel({ brokerageId }: { brokerageId: string }) {
   const [pending, startTransition] = useTransition()
 
   function refresh() {
-    listPortalClientsAction(brokerageId).then((r) => {
+    listPortalClientsAction(brokerageId, grantId).then((r) => {
       if (r.ok) { setClients(r.clients); setPendingInvites(r.pending) } else setErr(r.error)
       setLoading(false)
     })
   }
-  useEffect(refresh, [brokerageId])
+  useEffect(refresh, [brokerageId, grantId])
 
   const missingUserRows = clients.filter((c) => !c.userLinked).length
 
   function runBackfill() {
     setErr(null); setBackfillMsg(null)
     startTransition(async () => {
-      const r = await backfillPortalClientUsersAction(brokerageId)
+      const r = await backfillPortalClientUsersAction(brokerageId, grantId)
       if (!r.ok) { setErr(r.error ?? "Backfill failed"); return }
       setBackfillMsg(
         `Backfill: ${r.created} created · ${r.alreadyExisted} already existed · ${r.noAuthUser} without an auth user` +

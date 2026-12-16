@@ -20,10 +20,9 @@ import { inviteTenantMember, seatSubjectForEmail, redispatchInvitation, type Use
 // `SEAT_ROLES` has 37, both still in lib/kernel/tier-role-matrix.ts.
 import { tierAllowsRole, roleRefusalReason, seatableUserTypes, LICENSED_SEAT_ROLES } from "@/lib/kernel/tier-role-matrix"
 import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
-import { requireSuperadmin } from "@/lib/auth/platform-guard"
+import { requireSuperadmin, requirePlatformCapability, resolvePlatformRole, requireTenantSupportGrant, requirePlatformStepUp } from "@/lib/auth/platform-guard"
 import { invitationLandingUrl } from "@/lib/platform/site-url"
 import { seatGate, setLicensedProducerExemption } from "@/lib/kernel/seat-usage"
-import { requirePlatformCapability, resolvePlatformRole } from "@/lib/platform/require-capability"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
 
@@ -91,20 +90,30 @@ async function lastSignInsFor(svc: ReturnType<typeof createServiceClient>, ids: 
  * below returns the same identity fields for the same capability, cross-tenant,
  * and has done since it was written. Every MUTATION in this file
  * (create/suspend/resend/revoke) remains superadmin-only.
+ *
+ * WAVE 159 QZ (lane QP, QZ06): this panel lives on the support view, so every door it calls runs under that view's recorded
+ * grant (lib/auth/platform-guard.ts:requireTenantSupportGrant) — no grant, nothing read or changed; one tenant_access.view
+ * row naming the case per call, written first; every mutation also needs step-up, and a row it changes must belong to the
+ * brokerage the grant opened.
  */
-export async function listTenantUsersAction(brokerageId: string): Promise<
+export async function listTenantUsersAction(brokerageId: string, grantId: string): Promise<
   | { ok: true; users: TenantUserRow[]; invites: TenantInviteRow[]; teams: TenantTeamRow[]; planTier: string | null }
   | { ok: false; error: string }
 > {
   const gate = await requirePlatformCapability("tenants")
   if (!gate.ok) return { ok: false, error: gate.error ?? "Forbidden" }
+  const access = await requireTenantSupportGrant(gate, { brokerageId, grantId, door: "people.list" })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
-  const [{ data: users }, { data: invites }, { data: teams }, { data: brk }] = await Promise.all([
-    svc.from("users").select("id, email, first_name, last_name, user_type, status, team_id").eq("brokerage_id", brokerageId).is("deleted_at", null).limit(500),
-    svc.from("user_invitations").select("id, email, user_type, status, expires_at, created_at, team_id, accepted_user_id").eq("brokerage_id", brokerageId).order("created_at", { ascending: false }).limit(200),
-    svc.from("teams").select("id, name, team_lead_id").eq("brokerage_id", brokerageId).is("deleted_at", null).order("name").limit(100),
-    svc.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle(),
+  const scoped = access.brokerageId
+  const [{ data: users, error: usersErr }, { data: invites, error: invitesErr }, { data: teams, error: teamsErr }, { data: brk, error: brkErr }] = await Promise.all([
+    svc.from("users").select("id, email, first_name, last_name, user_type, status, team_id").eq("brokerage_id", scoped).is("deleted_at", null).limit(500),
+    svc.from("user_invitations").select("id, email, user_type, status, expires_at, created_at, team_id, accepted_user_id").eq("brokerage_id", scoped).order("created_at", { ascending: false }).limit(200),
+    svc.from("teams").select("id, name, team_lead_id").eq("brokerage_id", scoped).is("deleted_at", null).order("name").limit(100),
+    svc.from("brokerages").select("plan_tier").eq("id", scoped).maybeSingle(),
   ])
+  // A refused read is not an empty roster: say so rather than render "no people".
+  if (usersErr || invitesErr || teamsErr || brkErr) return { ok: false, error: "This brokerage's people could not be read just now. Nothing was changed." }
 
   const userRows = (users ?? []) as any[]
   const lastSignIn = await lastSignInsFor(svc, new Set(userRows.map((u) => u.id as string)))
@@ -152,12 +161,15 @@ export interface CrossTenantUserHit {
 /** Find users by email ACROSS every tenant — "which brokerage is this person
  *  in?" without opening tenants one by one. Read-only; gated on the platform
  *  'tenants' capability (every staff role oversees subscribers). */
-export async function searchUsersByEmailAction(query: string): Promise<
+export async function searchUsersByEmailAction(query: string, scope: { brokerageId: string; grantId: string }): Promise<
   | { ok: true; hits: CrossTenantUserHit[] }
   | { ok: false; error: string }
 > {
   const gate = await requirePlatformCapability("tenants")
   if (!gate.ok) return { ok: false, error: gate.error ?? "Forbidden" }
+  // Asked from inside a customer's support view, so it is recorded against that view's case (the query itself is not stored).
+  const access = await requireTenantSupportGrant(gate, { brokerageId: scope?.brokerageId, grantId: scope?.grantId, door: "people.search" })
+  if (!access.ok) return { ok: false, error: access.error }
   const q = (query ?? "").trim().toLowerCase()
   if (q.length < 3) return { ok: false, error: "Enter at least 3 characters of the email" }
 
@@ -242,9 +254,20 @@ export async function createTenantUserAction(params: {
    *  AND records the exemption on the tenant. Omitted keeps the inference.
    *  Never consulted for agent / team_lead (always a seat). */
   produces?: boolean
+  /** The support view's recorded grant. TWO doors share this one write: the support view (which always sends its grant,
+   *  and is refused without a live one) and the superadmin voice command (app/api/internal/voice-command/route.ts), which
+   *  provisions by spoken request with no customer case — it omits the field. Both need step-up. */
+  grantId?: string | null
 }): Promise<{ ok: boolean; userId?: string; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  if (params.grantId !== undefined) {
+    const access = await requireTenantSupportGrant(auth, { brokerageId: params.brokerageId, grantId: params.grantId, door: "people.create", write: true })
+    if (!access.ok) return { ok: false, error: access.error }
+  } else {
+    const stepUp = await requirePlatformStepUp()
+    if (!stepUp.ok) return { ok: false, error: stepUp.error }
+  }
   const email = params.email?.trim().toLowerCase()
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Valid email required" }
   if (!params.brokerageId) return { ok: false, error: "Target brokerage required" }
@@ -343,12 +366,16 @@ export async function createTenantUserAction(params: {
 }
 
 /** Activate / suspend any tenant's user (cross-tenant). */
-export async function setTenantUserStatusAction(params: { userId: string; status: "active" | "suspended" }): Promise<{ ok: boolean; error?: string }> {
+export async function setTenantUserStatusAction(params: { userId: string; status: "active" | "suspended"; brokerageId: string; grantId: string }): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
   if (params.status !== "active" && params.status !== "suspended") return { ok: false, error: "Invalid status" }
+  const access = await requireTenantSupportGrant(auth, { brokerageId: params.brokerageId, grantId: params.grantId, door: "people.status", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
-  const { data: target } = await svc.from("users").select("brokerage_id, user_type, platform_role").eq("id", params.userId).maybeSingle()
+  // The person must belong to the brokerage the grant opened — never a seat of another customer.
+  const { data: target, error: targetErr } = await svc.from("users").select("brokerage_id, user_type, platform_role").eq("id", params.userId).eq("brokerage_id", access.brokerageId).maybeSingle()
+  if (targetErr) return { ok: false, error: "That person could not be read. Nothing was changed." }
   if (!target) return { ok: false, error: "User not found" }
   // SELF-PROTECTION THAT NEVER FIRED. This read only target.user_type ===
   // 'superadmin' — a value no live row carries, because the platform superadmin
@@ -373,8 +400,10 @@ export async function setTenantUserStatusAction(params: { userId: string; status
     }
   }
 
-  const { error } = await svc.from("users").update({ status: params.status, updated_at: new Date().toISOString() }).eq("id", params.userId)
+  const { data: changed, error } = await svc.from("users").update({ status: params.status, updated_at: new Date().toISOString() })
+    .eq("id", params.userId).eq("brokerage_id", access.brokerageId).select("id")
   if (error) return { ok: false, error: error.message }
+  if (!changed || (changed as unknown[]).length === 0) return { ok: false, error: "That person was not changed (they no longer belong to this brokerage)." }
   await audit(auth.userId, auth.email, params.status === "suspended" ? "user.suspended" : "user.reactivated", params.userId, { brokerage_id: (target as any).brokerage_id, status: params.status })
   if ((target as any).brokerage_id) revalidatePath(`/dashboard/superadmin/brokerages/${(target as any).brokerage_id}`)
   return { ok: true }
@@ -384,11 +413,13 @@ export async function setTenantUserStatusAction(params: { userId: string; status
  *  (lib/kernel/users.ts redispatchInvitation, shared with the tenant's own Resend): the email is
  *  re-attempted in THIS request and its result READ (wave 141B); the window is re-armed only when the
  *  dispatch did not fail. The tenant is the row's own brokerage, never a request body. */
-export async function resendTenantInviteAction(invitationId: string): Promise<{ ok: boolean; error?: string; dispatched?: boolean; note?: string }> {
+export async function resendTenantInviteAction(invitationId: string, scope: { brokerageId: string; grantId: string }): Promise<{ ok: boolean; error?: string; dispatched?: boolean; note?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  const access = await requireTenantSupportGrant(auth, { brokerageId: scope?.brokerageId, grantId: scope?.grantId, door: "people.invite_resend", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
-  const { data: inv, error: readErr } = await svc.from("user_invitations").select("brokerage_id, status").eq("id", invitationId).maybeSingle()
+  const { data: inv, error: readErr } = await svc.from("user_invitations").select("brokerage_id, status").eq("id", invitationId).eq("brokerage_id", access.brokerageId).maybeSingle()
   if (readErr) return { ok: false, error: readErr.message }
   if (!inv) return { ok: false, error: "Invitation not found" }
   if ((inv as any).status === "accepted") return { ok: false, error: "Already accepted" }
@@ -402,15 +433,20 @@ export async function resendTenantInviteAction(invitationId: string): Promise<{ 
 }
 
 /** Revoke a pending invitation (cross-tenant). */
-export async function revokeTenantInviteAction(invitationId: string): Promise<{ ok: boolean; error?: string }> {
+export async function revokeTenantInviteAction(invitationId: string, scope: { brokerageId: string; grantId: string }): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  const access = await requireTenantSupportGrant(auth, { brokerageId: scope?.brokerageId, grantId: scope?.grantId, door: "people.invite_revoke", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
-  const { data: inv } = await svc.from("user_invitations").select("brokerage_id, status").eq("id", invitationId).maybeSingle()
+  const { data: inv, error: readErr } = await svc.from("user_invitations").select("brokerage_id, status").eq("id", invitationId).eq("brokerage_id", access.brokerageId).maybeSingle()
+  if (readErr) return { ok: false, error: readErr.message }
   if (!inv) return { ok: false, error: "Invitation not found" }
   if ((inv as any).status === "accepted") return { ok: false, error: "Cannot revoke an accepted invitation" }
-  const { error } = await svc.from("user_invitations").update({ status: "revoked", updated_at: new Date().toISOString() }).eq("id", invitationId)
+  const { data: revoked, error } = await svc.from("user_invitations").update({ status: "revoked", updated_at: new Date().toISOString() })
+    .eq("id", invitationId).eq("brokerage_id", access.brokerageId).select("id")
   if (error) return { ok: false, error: error.message }
+  if (!revoked || (revoked as unknown[]).length === 0) return { ok: false, error: "The invitation was not revoked (it no longer belongs to this brokerage)." }
   await audit(auth.userId, auth.email, "invitation.revoked", invitationId, { brokerage_id: (inv as any).brokerage_id })
   if ((inv as any).brokerage_id) revalidatePath(`/dashboard/superadmin/brokerages/${(inv as any).brokerage_id}`)
   return { ok: true }

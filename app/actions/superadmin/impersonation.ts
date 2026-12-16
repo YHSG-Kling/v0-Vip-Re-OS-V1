@@ -9,14 +9,15 @@
 // tenant's workspace context (see lib/platform/impersonation.ts).
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformStaff, requirePlatformCapability } from "@/lib/auth/platform-guard"
+import { requirePlatformStaff, requirePlatformCapability, requirePlatformStepUp } from "@/lib/auth/platform-guard"
 import {
   startImpersonation, endImpersonation, loadActiveImpersonation, endImpersonationSessionById, isSessionActive,
   loadSupportGrantFacts, decideSupportGrant, recordSupportGrantEntry, isSupportGrantAudience,
   SUPPORT_GRANT_ACTIONS, SUPPORT_GRANT_TARGET_TYPE, SUPPORT_GRANT_REASON_MIN, BREAK_GLASS_REASON_MIN, BREAK_GLASS_TTL_MINUTES,
+  loadTenantAccessGrant,
   type ImpersonationMode, type SupportGrantAudience,
 } from "@/lib/platform/impersonation"
-import { platformStaffCan } from "@/lib/platform/platform-staff-roster"
+import { platformStaffCan, forgedIdentityFieldsIn, FORGED_IDENTITY_REFUSAL } from "@/lib/platform/platform-staff-roster"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
 
@@ -64,15 +65,27 @@ export interface SupportGrantQueueItem {
  *  targets go through /dashboard (the entry router resolves their role route). A
  *  user_type='contact' target is a PORTAL CLIENT — their workspace is
  *  /portal/[contactId], so we resolve their contact row (contact_user_id link
- *  first, then email within the tenant) and land the impersonator THERE. */
+ *  first, then email within the tenant) and land the impersonator THERE.
+ *
+ *  THE REASON IS THE CASE (wave 159 round QZ, lane QP, gate QZ06). The god console used to send a hard-coded reason —
+ *  "god-console enter" (enter-tenant-button.tsx), "god-console view-as-user" / "god-console enter-as-user"
+ *  (tenant-users-panel.tsx) — so every session row's "stated reason" said nothing about why anyone walked the account.
+ *  On a CUSTOMER's workspace the body's reason is now ignored: the door requires the caller's own live tenant read grant
+ *  (`grantId`, lib/platform/impersonation.ts:loadTenantAccessGrant) and writes the session reason FROM it — the purpose,
+ *  the case and the note recorded when the grant was opened. A FULL (write-capable) session on a customer's workspace also
+ *  needs STEP-UP (lib/auth/platform-guard.ts:requirePlatformStepUp). A DEMO workspace (brokerages.is_demo true) is a
+ *  showroom: no grant, no step-up, but a stated reason of at least SUPPORT_GRANT_REASON_MIN characters. */
 export async function enterTenantAction(params: {
   brokerageId: string
   targetUserId?: string | null
   mode?: ImpersonationMode
   reason?: string
+  /** The caller's own live tenant read grant on this brokerage (required for a customer's workspace). */
+  grantId?: string | null
 }): Promise<{ ok: boolean; error?: string; expiresAt?: string; redirectTo?: string }> {
   const auth = await requirePlatformStaff()
   if (!auth.ok) return auth
+  if (forgedIdentityFieldsIn(params).length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
   if (!params.brokerageId) return { ok: false, error: "Target brokerage required" }
 
   const svc = createServiceClient()
@@ -86,6 +99,22 @@ export async function enterTenantAction(params: {
   // Only an explicit true is a demo: a missing or null flag is a customer's workspace (fail closed).
   if (!platformStaffCan(auth.role, "impersonate") && (brk as any).is_demo !== true) {
     return { ok: false, error: "Opening a customer's workspace is a support act, and your platform role may tour demo workspaces only. Nothing was opened." }
+  }
+  const mode: ImpersonationMode = params.mode === "read_only" ? "read_only" : "full"
+  let reason: string
+  let grantEvidence: Record<string, unknown> = {}
+  if ((brk as any).is_demo === true) {
+    reason = (params.reason ?? "").trim()
+    if (reason.length < SUPPORT_GRANT_REASON_MIN) return { ok: false, error: `Say why you are touring this demo workspace (at least ${SUPPORT_GRANT_REASON_MIN} characters). Nothing was opened.` }
+  } else {
+    const live = await loadTenantAccessGrant(svc, { grantId: params.grantId ?? null, actorUserId: auth.userId, brokerageId: params.brokerageId })
+    if (!live.ok) return { ok: false, error: `${live.error} Acting as someone in a customer's workspace starts from a recorded support case.` }
+    if (mode === "full") {
+      const stepUp = await requirePlatformStepUp()
+      if (!stepUp.ok) return { ok: false, error: stepUp.error }
+    }
+    reason = `${live.grant.purposeLabel} · ${live.grant.caseLabel} · ${live.grant.note}`.slice(0, 600)
+    grantEvidence = { grant_id: live.grant.id, purpose: live.grant.purpose, case_kind: live.grant.caseKind, case_id: live.grant.caseId }
   }
   // A named target user must actually belong to the target tenant.
   let redirectTo = "/dashboard"
@@ -114,16 +143,16 @@ export async function enterTenantAction(params: {
   const started = await startImpersonation({
     actorUserId: auth.userId, actorEmail: auth.email,
     targetBrokerageId: params.brokerageId, targetUserId: params.targetUserId ?? null,
-    mode: params.mode ?? "full", reason: params.reason ?? null,
+    mode, reason,
     ipAddress: h.get("x-forwarded-for") ?? h.get("x-real-ip"), userAgent: h.get("user-agent"),
     client: svc,
   })
   if (!started.ok) return { ok: false, error: started.error }
 
   await audit(auth.userId, auth.email, "impersonation.enter", params.brokerageId, {
-    session_id: started.sessionId, target_user_id: params.targetUserId ?? null, mode: params.mode ?? "full",
-    reason: params.reason ?? null, expires_at: started.expiresAt, brokerage_name: (brk as any).name,
-    redirect_to: redirectTo,
+    session_id: started.sessionId, target_user_id: params.targetUserId ?? null, mode,
+    reason, expires_at: started.expiresAt, brokerage_name: (brk as any).name,
+    redirect_to: redirectTo, ...grantEvidence,
   })
   revalidatePath("/dashboard")
   return { ok: true, expiresAt: started.expiresAt, redirectTo }

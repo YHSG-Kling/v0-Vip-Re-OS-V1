@@ -292,6 +292,52 @@ export function platformStaffCan(role: string | null | undefined, capability: Pl
   return caps === "*" || caps.includes(capability)
 }
 
+// ── Step-up for sensitive platform writes (pure; wave 159 round QZ, lane QP, gate QZ06) ─────────────────────────────────
+// A platform session that has sat open all day must not reprice, suspend, cancel, refund or act with WRITE power inside a
+// customer's workspace on the strength of that old sign-in alone. Step-up is satisfied by a second factor on this session
+// (Supabase assurance level aal2) OR a sign-in inside the last PLATFORM_STEP_UP_WINDOW_MINUTES. The decision is pure so a
+// guard can drive both arms; the session half lives in lib/auth/platform-guard.ts:requirePlatformStepUp. Fail closed: an
+// unreadable or missing sign-in time is NOT recent.
+export const PLATFORM_STEP_UP_WINDOW_MINUTES = 15
+export type PlatformStepUpDecision = { ok: true; basis: "second_factor" | "recent_sign_in" } | { ok: false; error: string }
+export function decidePlatformStepUp(input: { assuranceLevel?: string | null; lastSignInAt?: string | null; now: Date }): PlatformStepUpDecision {
+  if (input.assuranceLevel === "aal2") return { ok: true, basis: "second_factor" }
+  const at = input.lastSignInAt ? Date.parse(input.lastSignInAt) : NaN
+  const ageMs = input.now.getTime() - at
+  if (Number.isFinite(at) && ageMs >= 0 && ageMs <= PLATFORM_STEP_UP_WINDOW_MINUTES * 60_000) return { ok: true, basis: "recent_sign_in" }
+  return {
+    ok: false,
+    error: `This change needs a fresh sign-in. Sign out and back in (or confirm with your second factor), then try again within ${PLATFORM_STEP_UP_WINDOW_MINUTES} minutes. Nothing was changed.`,
+  }
+}
+
+// ── Forged identity in a request body (pure; QZ06 / EV-PRIV-04) ──────────────────────────────────────────────────────────
+// Who the caller is comes from the SESSION (CLAUDE.md §4). A platform door that is HANDED a role, a platform role, a user
+// type or an actor in its body refuses the whole request in words — it never silently ignores the field, so a forgery leaves
+// a visible refusal instead of an unexplained success. The tenant a support view reads is the door's TARGET, never the
+// caller's own tenant; the fields below are the ones that would claim WHO is asking.
+export const FORGEABLE_IDENTITY_FIELDS = [
+  "platform_role", "platformRole", "user_type", "userType", "role", "actorUserId", "actor_user_id", "actorEmail", "actor_email",
+  "isSuperadmin", "is_superadmin", "capabilities", "staffBrokerageId",
+] as const
+export function forgedIdentityFieldsIn(body: unknown): string[] {
+  if (!body || typeof body !== "object") return []
+  return FORGEABLE_IDENTITY_FIELDS.filter((k) => Object.prototype.hasOwnProperty.call(body, k))
+}
+export const FORGED_IDENTITY_REFUSAL = "Who you are comes from your sign-in, never from the request. This request named a role or an actor itself, so it was refused and nothing was read or changed."
+
+/**
+ * Platform staff are TENANTLESS (QZ06 / EV-PRIV-04). Every staff seat the staff door makes has no brokerage
+ * (app/actions/superadmin/platform-staff.ts: promote writes brokerage_id null). A row that carries a platform role AND a
+ * tenant is the shape a tenant user who wrote platform_role onto their OWN row would have — the database half that stops
+ * that write is OWNER SQL m1373 (NOT APPLIED), so the cross-tenant support view refuses the shape itself.
+ */
+export function platformStaffTenantRefusal(staffBrokerageId: string | null | undefined): string | null {
+  return staffBrokerageId
+    ? "This platform account is attached to a brokerage, and platform staff accounts belong to none. A superadmin has to review this account before it can open another brokerage's records. Nothing was opened."
+    : null
+}
+
 /** A superadmin-set override row (platform_role_capability_overrides). Shared
  *  DTO for the server loader AND the client matrix editor. The MERGE semantics
  *  live in ONE place: mergeCapability (lib/platform/capability-overrides.ts). */

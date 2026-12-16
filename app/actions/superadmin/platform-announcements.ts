@@ -10,7 +10,7 @@
 // table; posts are audited in superadmin_audit_log.
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { notifyPlatformStaff, PLATFORM_ANNOUNCEMENT_TYPE } from "@/lib/notifications/platform-staff"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"

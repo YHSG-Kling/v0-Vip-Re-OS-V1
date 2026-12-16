@@ -8,8 +8,7 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { headers } from "next/headers"
 import { getPlatformControls, setPlatformControls, type PlatformControls } from "@/lib/platform/platform-controls"
-import { requireSuperadmin } from "@/lib/auth/platform-guard"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requireSuperadmin, requirePlatformCapability } from "@/lib/auth/platform-guard"
 
 // TOMBSTONE: local requireSuperadmin merged onto lib/auth/platform-guard.ts:91
 // requireSuperadmin (imported above) — §1/§6 SAME BODY census round 3,

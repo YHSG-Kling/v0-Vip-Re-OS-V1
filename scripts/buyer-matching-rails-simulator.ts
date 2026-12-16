@@ -356,7 +356,7 @@ function activeListingSourceOrderWave69() {
     /setBrokerageActiveListingSourcesAction/.test(superadminPanel))
   const brokerageDetailPage = stripped("app/dashboard/superadmin/brokerages/[id]/page.tsx")
   check("the superadmin tenant-detail page mounts the panel",
-    /<ListingSourcesPanel brokerageId={brokerage\.id} \/>/.test(brokerageDetailPage))
+    /<ListingSourcesPanel brokerageId={brokerage\.id} grantId={support\.grant\.id} \/>/.test(brokerageDetailPage))
 
   // ── FEED PANEL ───────────────────────────────────────────────────────────────────────────────
   const actions = stripped("app/actions/lead-scraping-config.ts")

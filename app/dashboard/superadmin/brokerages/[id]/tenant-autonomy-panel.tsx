@@ -13,7 +13,7 @@ import {
   getTenantAutonomyStateAction, setTenantAutonomyHaltAction, type TenantAutonomyState,
 } from '@/app/actions/superadmin/tenant-entitlements'
 
-export function TenantAutonomyPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantAutonomyPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [state, setState] = useState<TenantAutonomyState | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -21,18 +21,18 @@ export function TenantAutonomyPanel({ brokerageId }: { brokerageId: string }) {
   const [pending, startTransition] = useTransition()
 
   function refresh() {
-    getTenantAutonomyStateAction(brokerageId).then((r) => {
+    getTenantAutonomyStateAction(brokerageId, grantId).then((r) => {
       if (r.ok) setState(r.data); else setErr(r.error)
       setLoading(false)
     })
   }
-  useEffect(refresh, [brokerageId])
+  useEffect(refresh, [brokerageId, grantId])
 
   function toggle(halt: boolean) {
     setErr(null)
     if (!reason.trim()) { setErr('A reason is required — it is audited and shown to the tenant.'); return }
     startTransition(async () => {
-      const r = await setTenantAutonomyHaltAction({ brokerageId, halt, reason })
+      const r = await setTenantAutonomyHaltAction({ brokerageId, halt, reason, grantId })
       if (!r.ok) setErr(r.error ?? 'Failed'); else setReason('')
       refresh()
     })

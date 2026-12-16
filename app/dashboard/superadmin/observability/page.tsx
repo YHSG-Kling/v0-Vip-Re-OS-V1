@@ -1,6 +1,6 @@
 import { fetchAutomationErrors, fetchCalendarSyncLogs, fetchObservabilityDashboard, fetchEventProcessingHealth } from "@/app/actions/observability/observability-actions"
 import { createClient } from "@/lib/supabase/server"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import type { AutomationErrorRow } from "@/lib/kernel/observability"
 import type { CalendarSyncLogRow } from "@/lib/kernel/calendar-sync"
 

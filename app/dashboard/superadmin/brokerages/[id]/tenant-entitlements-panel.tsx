@@ -13,7 +13,7 @@ import {
   type TenantEntitlements,
 } from '@/app/actions/superadmin/tenant-entitlements'
 
-export function TenantEntitlementsPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantEntitlementsPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [data, setData] = useState<TenantEntitlements | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -22,17 +22,17 @@ export function TenantEntitlementsPanel({ brokerageId }: { brokerageId: string }
   const [s, setS] = useState({ seats: '', reason: '' })
 
   function refresh() {
-    getTenantEntitlementsAction(brokerageId).then((r) => {
+    getTenantEntitlementsAction(brokerageId, grantId).then((r) => {
       if (r.ok) setData(r.data); else setErr(r.error)
       setLoading(false)
     })
   }
-  useEffect(refresh, [brokerageId])
+  useEffect(refresh, [brokerageId, grantId])
 
   function flip(featureKey: string, action: 'grant_trial' | 'disable' | 'clear') {
     setErr(null)
     startTransition(async () => {
-      const r = await setTenantFeatureOverrideAction({ brokerageId, featureKey, action, trialDays: 30 })
+      const r = await setTenantFeatureOverrideAction({ brokerageId, featureKey, action, trialDays: 30, grantId })
       if (!r.ok) setErr(r.error ?? 'Failed'); refresh()
     })
   }
@@ -42,14 +42,14 @@ export function TenantEntitlementsPanel({ brokerageId }: { brokerageId: string }
     if (!Number.isFinite(n) || n <= 0) { setErr('Enter a positive token amount'); return }
     if (!q.reason.trim()) { setErr('A reason is required (audited)'); return }
     startTransition(async () => {
-      const r = await grantTenantQuotaAction({ brokerageId, extraTokens: n, days: Number(q.days) || undefined, reason: q.reason })
+      const r = await grantTenantQuotaAction({ brokerageId, extraTokens: n, days: Number(q.days) || undefined, reason: q.reason, grantId })
       if (!r.ok) setErr(r.error ?? 'Failed'); else setQ({ extraTokens: '', days: '30', reason: '' })
       refresh()
     })
   }
   function revoke(id: string) {
     setErr(null)
-    startTransition(async () => { const r = await revokeTenantQuotaAction(id); if (!r.ok) setErr(r.error ?? 'Failed'); refresh() })
+    startTransition(async () => { const r = await revokeTenantQuotaAction(id, { brokerageId, grantId }); if (!r.ok) setErr(r.error ?? 'Failed'); refresh() })
   }
   function setSeats(clear: boolean) {
     setErr(null)
@@ -57,7 +57,7 @@ export function TenantEntitlementsPanel({ brokerageId }: { brokerageId: string }
     if (!clear && (!Number.isInteger(n) || (n as number) < 0)) { setErr('Seat override must be a whole number ≥ 0'); return }
     if (!s.reason.trim()) { setErr('A reason is required (audited)'); return }
     startTransition(async () => {
-      const r = await setTenantSeatOverrideAction({ brokerageId, seatOverride: n, reason: s.reason })
+      const r = await setTenantSeatOverrideAction({ brokerageId, seatOverride: n, reason: s.reason, grantId })
       if (!r.ok) setErr(r.error ?? 'Failed'); else setS({ seats: '', reason: '' })
       refresh()
     })

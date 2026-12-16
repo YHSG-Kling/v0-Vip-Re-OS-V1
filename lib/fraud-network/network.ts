@@ -16,7 +16,7 @@
 // SURVIVORS REUSED (LAW 1): the wire-fraud sentinel (lib/wire-fraud/wire-fraud-sentinel.ts, wire-fraud-runner.ts — the
 // Deal Coordinator's; a bulletin match there PROPOSES a verification task through proposeWireVerificationTasks below);
 // the deal desk (lib/transactions/role-guard.ts requireDealDesk — the ONE "may this seat see this deal" answer, asked
-// before a case may name a deal); the platform-staff gate (lib/platform/require-capability.ts, capability `support`) and
+// before a case may name a deal); the platform-staff gate (lib/auth/platform-guard.ts, capability `support`) and
 // its notifier (lib/notifications/platform-staff.ts); the Support system (a named subject's correction arrives as a
 // support ticket — the request row carries its id); the ONE topic producer (lib/content-intel/topic-intake.ts
 // intakeTopicIdeas — called, never edited); the action ledger (lib/kernel/action-ledger.ts — LAW 5 receipts); the

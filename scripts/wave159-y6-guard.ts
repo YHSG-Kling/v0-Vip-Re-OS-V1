@@ -49,7 +49,7 @@ const ENGLISH = (s: unknown) => typeof s === "string" && s.length > 0 && !/\b[a-
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__Y6 = { mem: null as MemClient | null, authUser: null as null | { id: string; email: string | null }, session: null as unknown }
+G.__Y6 = { mem: null as MemClient | null, authUser: null as null | { id: string; email: string | null; last_sign_in_at?: string }, session: null as unknown }
 const S = "globalThis.__Y6"
 const STUBS: Record<string, string> = {
   "server-only": "export {}",
@@ -154,7 +154,9 @@ async function signedIn<R>(w: MemClient, s: Seat, f: () => Promise<R>, extra: Re
   const prev = { mem: G.__Y6.mem, session: G.__Y6.session, authUser: G.__Y6.authUser }
   G.__Y6.mem = w
   G.__Y6.session = { userId: s.userId, agentId: s.agentId ?? null, brokerageId: s.brokerageId, teamId: null, userType: s.userType, role: s.userType, isAuthenticated: true, isImpersonating: false, impersonatorUserId: null, ...extra }
-  G.__Y6.authUser = { id: s.userId, email: `seat-${s.userId.slice(-2)}@example.test` }
+  // last_sign_in_at (wave 159 round QZ, lane QP): a sign-in from this run, so a door that needs step-up (a FULL act-as on a
+  // customer's workspace, lib/auth/platform-guard.ts:requirePlatformStepUp) sees a fresh session. Derived from the run clock.
+  G.__Y6.authUser = { id: s.userId, email: `seat-${s.userId.slice(-2)}@example.test`, last_sign_in_at: new Date().toISOString() }
   try { return await f() } finally { G.__Y6.mem = prev.mem; G.__Y6.session = prev.session; G.__Y6.authUser = prev.authUser }
 }
 /** A platform staff member signed in (the cookie client's auth user only; their seat is resolved by the door). */
@@ -459,8 +461,15 @@ async function main() {
     const mktDemo = await staffIn(wD, U_MKT, () => call(enterDoor, { brokerageId: BDEMO, mode: "full", reason: "demo showcase live tour" }))
     check("N25 POSITIVE (DG-09) — the same marketing seat tours the demo workspace: one session row on the showroom, actor the marketing seat",
       mktDemo?.ok === true && sessionsOf(wD).length === 1 && sessionsOf(wD)[0].target_brokerage_id === BDEMO && sessionsOf(wD)[0].actor_user_id === U_MKT, { mktDemo, sessions: sessionsOf(wD) })
-    const wS = withDemo()
-    const sup = await staffIn(wS, U_STAFF, () => call(enterDoor, { brokerageId: BA, mode: "full", reason: "Tenant asked support to repair the presentation log" }))
+    // Wave 159 round QZ (lane QP, QZ06): a customer's workspace is entered from the caller's own recorded support case (a
+    // tenant_access.grant row naming purpose and case); the session reason is written FROM it, never from the body.
+    const TA_GRANT = id("e", 1)
+    const wS = world((s) => {
+      s.brokerages.push({ id: BDEMO, plan_tier: "solo_agent", billing_metadata: {}, name: "Showroom", is_demo: true })
+      s.superadmin_audit_log.push({ id: TA_GRANT, action: "tenant_access.grant", actor_user_id: U_STAFF, target_type: "brokerage", target_id: BA, created_at: at(-1),
+        details: { purpose: "troubleshoot", case_kind: "customer_contact", case_id: "Call 2291", case_label: "Outside reference Call 2291 (not verified in this system)", note: SESSION_WHY, expires_at: at(59), scope: "read" } })
+    })
+    const sup = await staffIn(wS, U_STAFF, () => call(enterDoor, { brokerageId: BA, mode: "full", grantId: TA_GRANT }))
     check("N25 POSITIVE (DG-09) — a support seat (holds `impersonate`) opens the customer's workspace: one session row on tenant A, actor the support seat",
       sup?.ok === true && sessionsOf(wS).length === 1 && sessionsOf(wS)[0].target_brokerage_id === BA && sessionsOf(wS)[0].actor_user_id === U_STAFF, { sup, sessions: sessionsOf(wS) })
   }

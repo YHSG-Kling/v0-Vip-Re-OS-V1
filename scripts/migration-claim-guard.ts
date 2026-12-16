@@ -382,7 +382,11 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // m1510-a-roster-row-left-behind-by-a-team-move-is-ended-not-deleted.sql (stale active team_members rows ended, split terms kept,
 // rollback evidence in a service-only table) and m1511-a-closed-deal-stays-with-the-brokerage-it-closed-in.sql (a trigger refuses
 // re-homing a closed or funded deal). 53 + 2 = 55, every file named.
-const NOT_APPLIED_BASELINE = 55 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 55 → 56 (round QZ, lane QP — QZ06 support view; owner SQL packet, NOT APPLIED; the OWNER runs it):
+// m1500-a-support-view-of-a-customers-business-is-on-the-record-and-the-record-is-history.sql (the tenant_access.* and
+// tenant_directory.view audit rows are honest and append-only). 55 + 1 = 56, every file named. Sibling round-QZ lanes bump
+// this line for their own packets — the integrator sums them.
+const NOT_APPLIED_BASELINE = 56 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

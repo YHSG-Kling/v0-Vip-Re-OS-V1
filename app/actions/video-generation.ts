@@ -1874,10 +1874,10 @@ export async function saveVideoTemplate(data: {
   // CROSS-TENANT WRITE (wave 159, lane 159A4, §7.2). "Brokerage admins only" did NOT prevent the pollution the note above
   // names: the library is GLOBAL, so a broker or team lead of tenant A published a template into EVERY tenant's picker
   // (getVideoTemplates reads it for all of them). A write to a cross-tenant library is the PLATFORM's — the platform
-  // 'marketing' capability, write, through the one platform gate (lib/platform/require-capability.ts) — and a tenant seat is
+  // 'marketing' capability, write, through the one platform gate (lib/auth/platform-guard.ts) — and a tenant seat is
   // refused in words until tenant-owned templates exist: OWNER SQL PACKET
   // supabase/migrations/m1351-video-templates-tenant-library.sql (NOT APPLIED) adds the tenant column that makes them possible.
-  const { requirePlatformCapability } = await import("@/lib/platform/require-capability")
+  const { requirePlatformCapability } = await import("@/lib/auth/platform-guard")
   const platform = await requirePlatformCapability("marketing", { requireWrite: true })
   if (!platform.ok || !platform.userId) {
     throw new Error("Video templates are a shared library for every brokerage, so only the platform's marketing team can add one. Brokerage-owned templates are not available yet.")

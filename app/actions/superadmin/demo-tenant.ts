@@ -15,7 +15,7 @@
 // additionally hard-guarded inside lib/platform/demo-tenant.ts — it re-checks
 // is_demo = true on the target row and refuses anything else.
 
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"

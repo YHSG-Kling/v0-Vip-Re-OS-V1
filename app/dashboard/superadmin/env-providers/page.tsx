@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { ProvidersClient } from "./providers-client"
 
 export const dynamic = "force-dynamic"

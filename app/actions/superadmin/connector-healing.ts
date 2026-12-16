@@ -2,7 +2,7 @@
 
 import { headers } from "next/headers"
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { revalidatePath } from "next/cache"
 // Wave 159 resume (159H, G159-16): the owner-capped field pilot's run door — the module is already on this page's graph.
 import { FIELD_PILOT_DESIGN, authorizeFieldPilot, runFieldPilotCalls, type FieldPilotCall, type FieldPilotRunResult } from "@/lib/providers/provider-pilot"

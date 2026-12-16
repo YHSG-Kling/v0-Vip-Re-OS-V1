@@ -13,8 +13,11 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolvePlatformRole } from "./require-capability"
-import { platformStaffCan, type PlatformCapability } from "./platform-staff-roster"
+// The role is read with the roster survivor directly (resolvePlatformRoleIdentity) rather than the row adapter that lived in
+// lib/platform/require-capability.ts (deleted wave 159 QZ, lane QP; adapter now lib/auth/platform-guard.ts:resolvePlatformRole):
+// importing the gate module here would pull the session gate, its override layer and the support-grant reader into every
+// page that reaches this evidence door.
+import { platformStaffCan, resolvePlatformRoleIdentity, type PlatformCapability } from "./platform-staff-roster"
 import { headers } from "next/headers"
 import { redactSecretValues } from "@/lib/security/export-credential-scan"
 
@@ -44,7 +47,8 @@ export async function gateStaffAction(capability: PlatformCapability): Promise<S
   const { data: profile, error: profileError } = await supabase
     .from("users").select("user_type, platform_role, email").eq("id", user.id).maybeSingle()
   if (profileError) return { ok: false, error: `Your staff identity could not be read: ${profileError.message}` }
-  const role = resolvePlatformRole(profile as any)
+  const row = profile as { user_type?: string | null; platform_role?: string | null } | null
+  const role = resolvePlatformRoleIdentity(row?.user_type, row?.platform_role)
   if (!platformStaffCan(role, capability)) {
     return { ok: false, error: `Forbidden — requires platform '${capability}' capability` }
   }

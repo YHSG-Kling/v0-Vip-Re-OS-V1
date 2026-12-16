@@ -324,7 +324,11 @@ async function main() {
   }
   const owner = await asUser("uAdmin"), support = await asUser("uStaffSupport"), staff = await asUser("uStaffMkt")
   check("a tenant brokerage owner gets { visible: false } and NO platform table is read", owner.out?.visible === false && owner.reads.length === 0, owner)
-  check("a platform staffer without the marketing capability (support) gets { visible: false } and nothing is read", support.out?.visible === false && support.reads.length === 0, support)
+  // The ONE capability gate (lib/auth/platform-guard.ts:requirePlatformCapability — wave 159 QZ lane QP merged the duplicate
+  // lib/platform/require-capability.ts onto it) consults the superadmin override table before it answers a non-superadmin, because
+  // an override can GRANT a capability the code map withholds. That read is the gate deciding, not campaign data being read.
+  check("a platform staffer without the marketing capability (support) gets { visible: false } and no campaign data is read (only the capability gate's own override table)",
+    support.out?.visible === false && support.reads.every((t) => t === "platform_role_capability_overrides"), support)
   check("POSITIVE CONTROL: marketing staff see the platform's counts — discarded drafts and tenant campaigns excluded",
     staff.out?.visible === true && staff.out?.drafts?.draft === 2 && staff.out?.drafts?.approved === 1 && staff.out?.drafts?.posted === 1 && staff.out?.campaigns?.total === 2 && staff.out?.campaigns?.live === 1, staff.out)
   G.__W159K2.authUser = null

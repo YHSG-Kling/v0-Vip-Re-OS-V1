@@ -197,13 +197,13 @@ export async function requestPlatformDemoAction(input: {
 // REVOKED, or downgraded to read-only, could still convert a prospect — which creates a tenant. It is now the two survivors,
 // composed, never a third checker: gateStaffAction("marketing") (lib/platform/staff-action-gate.ts — the staff action gate: the
 // identity read fails closed, the actor's email for the evidence) AND requirePlatformCapability("marketing", { requireWrite })
-// (lib/platform/require-capability.ts — the gate that honours platform_role_capability_overrides and a read-only downgrade). Both
+// (lib/auth/platform-guard.ts — the gate that honours platform_role_capability_overrides and a read-only downgrade). Both
 // must admit the SAME person. Every write needs WRITE access (the default); only the two reads below pass `readOnly: true`.
 async function requireMarketingStaff(opts: { readOnly?: boolean } = {}): Promise<{ ok: true; userId: string; email: string; role: string } | { ok: false; error: string }> {
   const { gateStaffAction } = await import("@/lib/platform/staff-action-gate")
   const staff = await gateStaffAction("marketing")
   if (!staff.ok) return { ok: false, error: staff.error }
-  const { requirePlatformCapability } = await import("@/lib/platform/require-capability")
+  const { requirePlatformCapability } = await import("@/lib/auth/platform-guard")
   const cap = await requirePlatformCapability("marketing", { requireWrite: opts.readOnly !== true })
   if (!cap.ok || cap.userId !== staff.userId || !cap.role) return { ok: false, error: cap.error ?? "Forbidden — platform marketing access required" }
   return { ok: true, userId: staff.userId, email: staff.email, role: cap.role }

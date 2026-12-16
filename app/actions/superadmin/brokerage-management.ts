@@ -18,6 +18,16 @@
  *   listSuperadminAuditLogAction(limit)   — read the ledger (audit viewer page)
  *   issueRefundAction({brokerageId, reason, amountCents?})
  *
+ * WAVE 159 ROUND QZ (lane QP, gate QZ06) — platform support diagnoses WITHOUT act-as:
+ *   listBrokeragesAction(filter)          — PAGINATED directory (search, status, tier, setup, health, incidents, seats,
+ *                                           subscription, usage, offices), one tenant_directory.view audit row per view
+ *   openTenantSupportGrantFormAction(form) — a recorded read grant: purpose + a case proven to be this tenant's + a note
+ *   getBrokerageDetailAction(id, {grantId}) — the tenant's business under that grant; one tenant_access.view row per view
+ *                                           (written BEFORE the read); secrets and payment instruments redacted; lists capped
+ *   compareTenantUserViewAction(…)        — "what this user sees", from the product's own scope resolvers, no impersonation
+ *   endTenantSupportGrantFormAction(form)  — close a grant early (append-only end row)
+ * Every lifecycle MUTATION below also needs STEP-UP (lib/auth/platform-guard.ts:requirePlatformStepUp) after its role gate.
+ *
  * Lifecycle: active ⇄ suspended → cancelled → archived (terminal).
  *   active     → can do anything
  *   suspended  → all logins blocked, data retained (e.g. failed payment, abuse review)
@@ -28,8 +38,23 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
-import { requireSuperadmin } from "@/lib/auth/platform-guard"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { redirect } from "next/navigation"
+import { requireSuperadmin, requirePlatformStepUp, requirePlatformCapability, loadTenantlessStaffSeat, type TenantlessStaffSeat } from "@/lib/auth/platform-guard"
+import {
+  forgedIdentityFieldsIn, FORGED_IDENTITY_REFUSAL,
+} from "@/lib/platform/platform-staff-roster"
+import {
+  TENANT_ACCESS_ACTIONS, TENANT_ACCESS_TTL_MINUTES, SUPPORT_VIEW_ROW_CAP,
+  loadTenantAccessGrant, findLiveTenantAccessGrant, listTenantAccessCases, verifyTenantAccessCase, validateTenantAccessRequest,
+  recordTenantAccessEntry, redactSupportPayload, tenantHealthOf, tenantSectionsFor,
+  type TenantAccessGrant, type TenantAccessSection, type TenantAccessCaseKind, type TenantHealth,
+} from "@/lib/platform/impersonation"
+import { resolveSeatUsage, resolveTenantSeatTerms } from "@/lib/kernel/seat-usage"
+import { effectiveSeatLimit } from "@/lib/kernel/tier-role-matrix"
+import { resolveAgentWorkListScope, applyAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { resolveLeadVisibility, applyLeadRowScope } from "@/lib/auth/lead-visibility"
+import { getNavigationForRole } from "@/app/config/navigation-config"
+import { toCanonicalRoles } from "@/lib/security/types"
 import { syncAiSubscriptionTier } from "@/lib/entitlements/ai-subscription-tier"
 import {
   stripeCancelAtPeriodEnd, stripeResume, stripeSwapPrice, stripeExtendTrial, stripePauseCollection,
@@ -68,11 +93,23 @@ type CanonicalTier = "solo_agent" | "team" | "brokerage" | "multi_location"
 // file (tier change, suspend, cancel, refund, trial, pause) stays superadmin-only.
 
 /** Read-only tenant oversight: the platform 'tenants' capability, which the
- *  capability map grants to all four staff roles. Same gate as the pages. */
-async function requireTenantRead(): Promise<{ ok: true } | { ok: false; error: string }> {
+ *  capability map grants to all four staff roles. Same gate as the pages.
+ *  WAVE 159 ROUND QZ (lane QP, QZ06): the gate now also resolves WHO is reading — the staff seat's role (which support sections
+ *  it may see) and its tenantlessness (a platform seat attached to a brokerage is the shape of a forged own-row platform_role,
+ *  lib/platform/platform-staff-roster.ts:platformStaffTenantRefusal; the database half is OWNER SQL m1373, NOT APPLIED). */
+async function requireTenantRead(): Promise<{ ok: true; actor: TenantlessStaffSeat } | { ok: false; error: string }> {
   const gate = await requirePlatformCapability("tenants")
-  if (!gate.ok) return { ok: false, error: gate.error ?? "Forbidden" }
-  return { ok: true }
+  if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
+  return loadTenantlessStaffSeat(gate.userId)
+}
+
+// TOMBSTONE (wave 159 round QZ, lane QP): the local supportActorAfterGate that read the staff seat and refused a
+// tenant-attached one moved, unchanged, to lib/auth/platform-guard.ts:loadTenantlessStaffSeat — the panels' doors
+// (requireTenantSupportGrant) need the same answer, and one seat reader cannot drift from itself.
+
+async function requestMeta(): Promise<{ ipAddress: string | null; userAgent: string | null }> {
+  const h = await headers()
+  return { ipAddress: h.get("x-forwarded-for") ?? h.get("x-real-ip"), userAgent: h.get("user-agent") }
 }
 
 async function writeAuditLog(params: {
@@ -107,6 +144,8 @@ async function writeAuditLog(params: {
 export interface BrokerageListRow {
   id:                 string
   name:               string | null
+  slug:               string | null
+  is_demo:            boolean
   plan_tier:          CanonicalTier
   tier_display_name:  string | null
   status:             "active" | "suspended" | "cancelled" | "archived"
@@ -123,18 +162,77 @@ export interface BrokerageListRow {
   created_at:         string
   city:               string | null
   state:              string | null
+  /** WAVE 159 ROUND QZ (QP, QZ06) — the operator's questions: how many offices, is billing current, what is open, is it OK. */
+  offices:            number
+  subscription_status: string | null
+  open_incidents:     number
+  health:             TenantHealth
+  health_reasons:     string[]
 }
 
-export async function listBrokeragesAction(filter?: {
-  status?:   "active" | "suspended" | "cancelled" | "archived"
-  tier?:     CanonicalTier
-  search?:   string
-}): Promise<
-  | { ok: true; rows: BrokerageListRow[]; totals: { count: number; total_mrr_cents: number; total_ai_cents: number } }
+/** The directory's filters. Every value is checked against the vocabulary below; an unknown value is REFUSED in words, never
+ *  read as "no filter" (a typo must not silently show every tenant). */
+export interface TenantDirectoryFilter {
+  status?: string
+  tier?: string
+  search?: string
+  setup?: string
+  health?: string
+  incidents?: string
+  seats?: string
+  subscription?: string
+  usage?: string
+  offices?: string
+  sort?: string
+  page?: number
+  pageSize?: number
+}
+const DIRECTORY_VOCAB: Record<string, readonly string[]> = {
+  status: ["active", "suspended", "cancelled", "archived"],
+  tier: ["solo_agent", "team", "brokerage", "multi_location"],
+  setup: ["pending", "in_progress", "completed", "abandoned"],
+  health: ["healthy", "attention", "at_risk"],
+  incidents: ["open", "none"],
+  seats: ["no_people", "pending_invites", "has_people"],
+  subscription: ["active", "trialing", "past_due", "paused", "cancelled", "none"],
+  usage: ["ok", "warning", "blocked", "unlimited"],
+  offices: ["none", "one", "several"],
+  sort: ["newest", "health", "revenue", "name"],
+}
+/** A directory page is at most this many tenants. A larger page is refused: the directory is for finding a tenant, not exporting the platform. */
+const DIRECTORY_PAGE_MAX = 50
+const DIRECTORY_PAGE_DEFAULT = 25
+const HEALTH_ORDER: Record<TenantHealth, number> = { at_risk: 0, attention: 1, healthy: 2 }
+
+export async function listBrokeragesAction(filter?: TenantDirectoryFilter): Promise<
+  | {
+      ok: true
+      rows: BrokerageListRow[]
+      totals: { count: number; total_mrr_cents: number; total_ai_cents: number }
+      page: number
+      pageSize: number
+      pageCount: number
+      /** Tenants per health level across the WHOLE platform (not only this filter), so a chip can say how many it would show. */
+      healthCounts: Record<TenantHealth, number>
+      /** True when an incident source returned its full read cap — the incident counts are then a floor, and the page says so. */
+      incidentCountsCapped: boolean
+    }
   | { ok: false; error: string }
 > {
   const auth = await requireTenantRead()   // read-only: the whole staff roster
   if (!auth.ok) return auth
+  const forged = forgedIdentityFieldsIn(filter)
+  if (forged.length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
+  for (const [key, allowed] of Object.entries(DIRECTORY_VOCAB)) {
+    const v = (filter as unknown as Record<string, unknown> | undefined)?.[key]
+    if (v !== undefined && v !== null && v !== "" && !allowed.includes(String(v))) {
+      return { ok: false, error: "One of the filters is not one this directory knows. Clear the filters and choose again." }
+    }
+  }
+  const pageSize = filter?.pageSize === undefined ? DIRECTORY_PAGE_DEFAULT : Math.floor(Number(filter.pageSize))
+  if (!Number.isFinite(pageSize) || pageSize < 1 || pageSize > DIRECTORY_PAGE_MAX) {
+    return { ok: false, error: `A directory page shows at most ${DIRECTORY_PAGE_MAX} brokerages. The directory is for finding a customer, not for exporting the platform.` }
+  }
   const svc = createServiceClient()
 
   // Pull from v_platform_margin (Commit B) + brokerages base + onboarding rollup
@@ -143,12 +241,36 @@ export async function listBrokeragesAction(filter?: {
 
   const { data: brokerages, error: bErr } = await svc
     .from("brokerages")
-    .select("id, name, plan_tier, status, signup_source, onboarding_status, trial_ends_at, created_at, city, state")
+    .select("id, name, slug, is_demo, plan_tier, status, signup_source, onboarding_status, trial_ends_at, created_at, city, state")
   if (bErr) return { ok: false, error: bErr.message }
 
-  const { data: progressRows } = await svc
-    .from("v_brokerage_onboarding_progress")
-    .select("brokerage_id, team_member_count, pending_invites")
+  // The operator's other questions, one read each — every read's refusal is a refusal of the page (§3: a refused read is
+  // byte-identical to "nothing open", and "nothing open" on an incident column is a false all-clear).
+  const INCIDENT_CAP = 5000
+  const [progressRes, locRes, subRes, ticketRes, findingRes, errorRes] = await Promise.all([
+    svc.from("v_brokerage_onboarding_progress").select("brokerage_id, team_member_count, pending_invites"),
+    svc.from("locations").select("brokerage_id, status"),
+    svc.from("subscriptions").select("brokerage_id, status, created_at").order("created_at", { ascending: false }),
+    svc.from("support_tickets").select("brokerage_id").eq("lane", "tenant_to_platform").in("status", ["open", "in_progress"]).limit(INCIDENT_CAP),
+    svc.from("platform_sentinel_actions").select("brokerage_id").in("status", ["proposed", "approved"]).limit(INCIDENT_CAP),
+    svc.from("automation_errors").select("brokerage_id").in("status", ["open", "investigating"]).limit(INCIDENT_CAP),
+  ])
+  const refused = [progressRes, locRes, subRes, ticketRes, findingRes, errorRes].find((r) => r.error)
+  if (refused) return { ok: false, error: "Part of the directory could not be read (setup, offices, billing or incidents), so it is not shown rather than shown wrong. Try again." }
+  const progressRows = progressRes.data
+  const incidentCountsCapped = [ticketRes, findingRes, errorRes].some((r) => (r.data ?? []).length >= INCIDENT_CAP)
+  const countBy = (rows: Array<{ brokerage_id?: string | null }>) => {
+    const m = new Map<string, number>()
+    for (const r of rows) if (r.brokerage_id) m.set(r.brokerage_id, (m.get(r.brokerage_id) ?? 0) + 1)
+    return m
+  }
+  const incidentsOf = new Map<string, number>()
+  for (const src of [ticketRes, findingRes, errorRes]) for (const [k, n] of countBy((src.data ?? []) as Array<{ brokerage_id?: string | null }>)) incidentsOf.set(k, (incidentsOf.get(k) ?? 0) + n)
+  const officesOf = countBy(((locRes.data ?? []) as Array<{ brokerage_id?: string | null; status?: string | null }>).filter((l) => l.status !== "inactive" && l.status !== "archived"))
+  const subscriptionOf = new Map<string, string>()
+  for (const s of (subRes.data ?? []) as Array<{ brokerage_id?: string | null; status?: string | null }>) {
+    if (s.brokerage_id && !subscriptionOf.has(s.brokerage_id)) subscriptionOf.set(s.brokerage_id, String(s.status ?? ""))
+  }
 
   const marginMap   = new Map((marginRows ?? []).map((r: any) => [r.brokerage_id, r]))
   const progressMap = new Map((progressRows ?? []).map((r: any) => [r.brokerage_id, r]))
@@ -156,54 +278,142 @@ export async function listBrokeragesAction(filter?: {
   const allRows: BrokerageListRow[] = (brokerages ?? []).map((b: any) => {
     const m = marginMap.get(b.id) as any
     const p = progressMap.get(b.id) as any
+    const status = (b.status ?? "active") as BrokerageListRow["status"]
+    const onboarding = b.onboarding_status ?? "pending"
+    const people = Number(p?.team_member_count ?? 0)
+    const incidents = incidentsOf.get(b.id) ?? 0
+    const subscription = subscriptionOf.get(b.id) ?? null
+    const health = tenantHealthOf({ status, subscriptionStatus: subscription, quotaStatus: m?.quota_status ?? null, openIncidents: incidents, setupComplete: onboarding === "completed", peopleCount: people })
     return {
       id:                b.id,
       name:              b.name,
+      slug:              b.slug ?? null,
+      is_demo:           b.is_demo === true,
       plan_tier:         (b.plan_tier ?? "solo_agent") as CanonicalTier,
       tier_display_name: m?.tier_display_name ?? null,
-      status:            (b.status ?? "active") as BrokerageListRow["status"],
+      status,
       signup_source:     b.signup_source ?? "superadmin",
-      onboarding_status: b.onboarding_status ?? "pending",
+      onboarding_status: onboarding,
       mrr_cents:         Number(m?.mrr_cents ?? 0),
       ai_cost_cents:     Number(m?.ai_cost_cents ?? 0),
       margin_cents:      Number(m?.margin_cents ?? 0),
       margin_percent:    m?.margin_percent !== null && m?.margin_percent !== undefined ? Number(m.margin_percent) : null,
       quota_status:      m?.quota_status ?? null,
-      team_member_count: Number(p?.team_member_count ?? 0),
+      team_member_count: people,
       pending_invites:   Number(p?.pending_invites ?? 0),
       trial_ends_at:     b.trial_ends_at,
       created_at:        b.created_at,
       city:              b.city,
       state:             b.state,
+      offices:           officesOf.get(b.id) ?? 0,
+      subscription_status: subscription,
+      open_incidents:    incidents,
+      health:            health.level,
+      health_reasons:    health.reasons,
     }
   })
+
+  const healthCounts: Record<TenantHealth, number> = { healthy: 0, attention: 0, at_risk: 0 }
+  for (const r of allRows) healthCounts[r.health]++
 
   let filtered = allRows
   if (filter?.status) filtered = filtered.filter(r => r.status === filter.status)
   if (filter?.tier)   filtered = filtered.filter(r => r.plan_tier === filter.tier)
+  if (filter?.setup)  filtered = filtered.filter(r => r.onboarding_status === filter.setup)
+  if (filter?.health) filtered = filtered.filter(r => r.health === filter.health)
+  if (filter?.incidents) filtered = filtered.filter(r => (filter.incidents === "open" ? r.open_incidents > 0 : r.open_incidents === 0))
+  if (filter?.seats)  filtered = filtered.filter(r => filter.seats === "no_people" ? r.team_member_count === 0 : filter.seats === "pending_invites" ? r.pending_invites > 0 : r.team_member_count > 0)
+  if (filter?.subscription) filtered = filtered.filter(r => (filter.subscription === "none" ? r.subscription_status === null : r.subscription_status === filter.subscription))
+  if (filter?.usage)  filtered = filtered.filter(r => r.quota_status === filter.usage)
+  if (filter?.offices) filtered = filtered.filter(r => filter.offices === "none" ? r.offices === 0 : filter.offices === "one" ? r.offices === 1 : r.offices > 1)
   if (filter?.search) {
-    const q = filter.search.toLowerCase()
-    filtered = filtered.filter(r =>
+    const q = filter.search.trim().toLowerCase().slice(0, 80)
+    if (q) filtered = filtered.filter(r =>
       (r.name?.toLowerCase().includes(q)) ||
+      (r.slug?.toLowerCase().includes(q)) ||
       (r.city?.toLowerCase().includes(q)) ||
       (r.state?.toLowerCase().includes(q))
     )
   }
+  const sort = filter?.sort || "newest"
+  filtered = [...filtered].sort((a, b) =>
+    sort === "health" ? HEALTH_ORDER[a.health] - HEALTH_ORDER[b.health] || b.open_incidents - a.open_incidents
+    : sort === "revenue" ? b.mrr_cents - a.mrr_cents
+    : sort === "name" ? String(a.name ?? "").localeCompare(String(b.name ?? ""))
+    : new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const page = Math.min(Math.max(1, Math.floor(Number(filter?.page ?? 1)) || 1), pageCount)
+  const rows = filtered.slice((page - 1) * pageSize, page * pageSize)
+
+  // ONE AUDIT ROW PER VIEW (QZ06). Fail closed: a directory nobody recorded is a directory nobody saw.
+  const meta = await requestMeta()
+  const setFilters = Object.fromEntries(Object.entries(filter ?? {}).filter(([k, v]) => k !== "page" && k !== "pageSize" && v !== undefined && v !== null && v !== ""))
+  const viewed = await recordTenantAccessEntry(svc, {
+    action: TENANT_ACCESS_ACTIONS.directory, actorUserId: auth.actor.userId, actorEmail: auth.actor.email, brokerageId: null,
+    details: { filters: setFilters, page, page_size: pageSize, shown: rows.length, matched: filtered.length, role: auth.actor.role },
+    ...meta,
+  })
+  if (!viewed.ok) return { ok: false, error: viewed.error }
 
   return {
     ok: true,
-    rows: filtered.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+    rows,
     totals: {
       count:           filtered.length,
       total_mrr_cents: filtered.reduce((s, r) => s + r.mrr_cents, 0),
       total_ai_cents:  filtered.reduce((s, r) => s + r.ai_cost_cents, 0),
     },
+    page,
+    pageSize,
+    pageCount,
+    healthCounts,
+    incidentCountsCapped,
   }
 }
 
 // ── DETAIL ───────────────────────────────────────────────────────────────────
 
-export async function getBrokerageDetailAction(brokerageId: string): Promise<
+/** The tenant's business as platform support sees it under a recorded grant (QZ06). Every list is capped at
+ *  SUPPORT_VIEW_ROW_CAP; secrets and payment instruments are replaced before the payload leaves the server. */
+export interface TenantSupportView {
+  grant: TenantAccessGrant
+  sections: TenantAccessSection[]
+  /** Paths of every value the redaction replaced (provider secrets, payment instruments) — counted on the page. */
+  redactedFields: string[]
+  /** Sections whose read was refused — shown as "could not be read", never as zero. */
+  unreadable: string[]
+  counts: Record<"people" | "memberships" | "offices" | "teams" | "deals" | "listings" | "contacts" | "leads" | "campaigns", number | null>
+  people: { rows: Array<{ id: string; name: string; email: string | null; userType: string | null; status: string | null; office: string | null; joinedAt: string | null }>; page: number; pageSize: number; total: number; pageCount: number }
+  offices: Array<{ id: string; name: string; place: string | null; status: string | null; seatCap: number | null }>
+  teams: Array<{ id: string; name: string; office: string | null; lead: string | null }>
+  setup: { onboardingStatus: string | null; steps: Array<{ step: string; state: string }> }
+  billing: null | {
+    subscription: { status: string | null; periodEnd: string | null; trialEnd: string | null; cancelAt: string | null; extraSeats: number } | null
+    seats: { used: number | null; limit: number | null }
+    invoices: Array<{ date: string | null; amountCents: number | null; status: string | null; paidAt: string | null }>
+    mrrCents: number | null; aiCostCents: number | null; quotaStatus: string | null
+  }
+  providers: null | {
+    connectors: Array<{ provider: string; status: string | null; checkedAt: string | null; problem: string | null }>
+    domains: Array<{ domain: string; status: string | null; verifiedAt: string | null; problem: string | null }>
+    phoneNumbers: Array<{ number: string | null; department: string | null; active: boolean }>
+    savedConnections: Array<{ provider: string; active: boolean }>
+  }
+  errors: null | {
+    tickets: Array<{ id: string; subject: string; status: string | null; priority: string | null; openedAt: string | null }>
+    findings: Array<{ id: string; title: string; severity: string | null; status: string | null; openedAt: string | null }>
+    systemErrors: Array<{ id: string; where: string; message: string | null; severity: string | null; status: string | null; at: string | null }>
+  }
+  sellerDecisions: Array<{ at: string | null; what: string; listing: string | null; detail: string | null }>
+}
+
+const sentence = (s: unknown) => String(s ?? "").replace(/[_.]+/g, " ").replace(/\s+/g, " ").trim()
+/** A provider, a step or an event shown as a name: "follow_up_boss" → "Follow up boss". */
+const named = (s: unknown) => { const t = sentence(s); return t ? t.charAt(0).toUpperCase() + t.slice(1) : t }
+const countOf = (r: { count?: number | null; data?: unknown[] | null; error?: unknown }) => (r.error ? null : typeof r.count === "number" ? r.count : (r.data ?? []).length)
+
+export async function getBrokerageDetailAction(brokerageId: string, opts?: { grantId?: string | null; peoplePage?: number; peoplePageSize?: number }): Promise<
   | {
       ok: true
       brokerage: any
@@ -219,12 +429,47 @@ export async function getBrokerageDetailAction(brokerageId: string): Promise<
         subscribedAt: string | null
         cancelledAt: string | null
       } | null
+      support: TenantSupportView
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; needsGrant?: true; gate?: { brokerageName: string | null; cases: Array<{ kind: TenantAccessCaseKind; id: string; label: string; openedAt: string | null }>; casesError: string | null } }
 > {
   const auth = await requireTenantRead()   // read-only: the whole staff roster
   if (!auth.ok) return auth
+  if (forgedIdentityFieldsIn(opts).length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
+  const peoplePageSize = opts?.peoplePageSize === undefined ? SUPPORT_VIEW_ROW_CAP : Math.floor(Number(opts.peoplePageSize))
+  if (!Number.isFinite(peoplePageSize) || peoplePageSize < 1 || peoplePageSize > SUPPORT_VIEW_ROW_CAP) {
+    return { ok: false, error: `A support view lists at most ${SUPPORT_VIEW_ROW_CAP} people at a time. There is no bulk export here; a superadmin offboarding export is its own audited step.` }
+  }
   const svc = createServiceClient()
+
+  // ── THE GRANT (QZ06 / EV-PRIV-01..02): no purpose and case on the record, no records shown. ─────────────────────────────
+  const decision = opts?.grantId
+    ? await loadTenantAccessGrant(svc, { grantId: opts.grantId, actorUserId: auth.actor.userId, brokerageId })
+    : await findLiveTenantAccessGrant(svc, { actorUserId: auth.actor.userId, brokerageId })
+  if (!decision.ok) {
+    if (decision.code === "unreadable") return { ok: false, error: decision.error }
+    const { data: named, error: nameErr } = await svc.from("brokerages").select("id, name").eq("id", brokerageId).maybeSingle()
+    if (nameErr) return { ok: false, error: "This brokerage could not be read right now. Nothing was shown." }
+    if (!named) return { ok: false, error: "Brokerage not found" }
+    const cases = await listTenantAccessCases(svc, brokerageId)
+    return {
+      ok: false, needsGrant: true, error: decision.error,
+      gate: { brokerageName: (named as { name: string | null }).name ?? null, cases: cases.ok ? cases.cases : [], casesError: cases.ok ? null : cases.error },
+    }
+  }
+  const grant = decision.grant
+  const sections = tenantSectionsFor(auth.actor.role)
+  const can = (s: TenantAccessSection) => sections.includes(s)
+  const peoplePage = Math.max(1, Math.floor(Number(opts?.peoplePage ?? 1)) || 1)
+
+  // ── ONE AUDIT ROW PER VIEW, written BEFORE anything is read (no audit, no view). ───────────────────────────────────────
+  const meta = await requestMeta()
+  const viewed = await recordTenantAccessEntry(svc, {
+    action: TENANT_ACCESS_ACTIONS.view, actorUserId: auth.actor.userId, actorEmail: auth.actor.email, brokerageId,
+    details: { grant_id: grant.id, purpose: grant.purpose, case_kind: grant.caseKind, case_id: grant.caseId, sections, people_page: peoplePage, role: auth.actor.role },
+    ...meta,
+  })
+  if (!viewed.ok) return { ok: false, error: viewed.error }
 
   // ── WHO WALKED THIS ACCOUNT (wave H5) ───────────────────────────────────
   // lib/platform/impersonation.ts:155 stamps actor_email, reason, ip_address
@@ -245,10 +490,13 @@ export async function getBrokerageDetailAction(brokerageId: string): Promise<
   // pixel. AI is platform-covered with per-tier overage (§5), so "on the Growth tier
   // since March" is a billing-relevant fact about this account, and an operator asking
   // why an overage looks the way it does had no way to see it.
-  const [{ data: brokerage, error }, { data: users }, { data: subs }, { data: audit }, { data: sessions }, aiTierRes] = await Promise.all([
-    svc.from("brokerages").select("*").eq("id", brokerageId).maybeSingle(),
-    svc.from("users").select("id, email, first_name, last_name, user_type, created_at").eq("brokerage_id", brokerageId).order("created_at", { ascending: false }).limit(50),
-    svc.from("subscriptions").select("id, tier_id, status, current_period_start, current_period_end, created_at").eq("brokerage_id", brokerageId).order("created_at", { ascending: false }).limit(10),
+  // QZ06: the brokerage row is read by NAMED columns (it used to be select("*"), which carried twilio_subaccount_sid and the
+  // whole billing_metadata to the browser); billing_metadata is read for its setup record and passes the redaction below.
+  const [{ data: brokerage, error }, { data: subs }, { data: audit }, { data: sessions }, aiTierRes] = await Promise.all([
+    svc.from("brokerages").select("id, name, slug, plan_tier, status, signup_source, onboarding_status, trial_ends_at, created_at, cancelled_at, city, state, is_demo, billing_metadata").eq("id", brokerageId).maybeSingle(),
+    can("billing")
+      ? svc.from("subscriptions").select("id, tier_id, status, current_period_start, current_period_end, trial_end, cancel_at, extra_seats, created_at").eq("brokerage_id", brokerageId).order("created_at", { ascending: false }).limit(10)
+      : Promise.resolve({ data: [] as any[], error: null }),
     svc.from("superadmin_audit_log").select("id, action, actor_email, details, created_at").eq("target_type", "brokerage").eq("target_id", brokerageId).order("created_at", { ascending: false }).limit(30),
     svc.from("platform_impersonation_sessions")
       .select("id, actor_user_id, actor_email, target_user_id, mode, reason, ip_address, user_agent, started_at, expires_at, ended_at")
@@ -273,12 +521,142 @@ export async function getBrokerageDetailAction(brokerageId: string): Promise<
     | { tier_name: string | null; is_active: boolean | null; subscribed_at: string | null; cancelled_at: string | null }
     | null
 
+  // ── THE BUSINESS (QZ06): counts, people (paged), offices, teams, setup; then billing / providers / errors by capability. ──
+  const unreadable: string[] = []
+  const head = { count: "exact" as const, head: true }
+  const [peopleCnt, memberCnt, dealCnt, listingCnt, contactCnt, leadCnt, campaignCnt, peopleRes, officeRes, teamRes] = await Promise.all([
+    svc.from("users").select("id", head).eq("brokerage_id", brokerageId).is("deleted_at", null),
+    svc.from("organization_members").select("id", head).eq("brokerage_id", brokerageId).is("revoked_at", null),
+    svc.from("transactions").select("id", head).eq("brokerage_id", brokerageId).is("deleted_at", null),
+    svc.from("listings").select("id", head).eq("brokerage_id", brokerageId).is("deleted_at", null),
+    svc.from("contacts").select("id", head).eq("brokerage_id", brokerageId).is("deleted_at", null),
+    svc.from("leads").select("id", head).eq("brokerage_id", brokerageId),
+    svc.from("marketing_campaigns").select("id", head).eq("brokerage_id", brokerageId),
+    svc.from("users").select("id, first_name, last_name, email, user_type, status, location_id, created_at")
+      .eq("brokerage_id", brokerageId).is("deleted_at", null).order("created_at", { ascending: false })
+      .range((peoplePage - 1) * peoplePageSize, peoplePage * peoplePageSize - 1),
+    svc.from("locations").select("id, name, city, state, status, seat_cap").eq("brokerage_id", brokerageId).order("name", { ascending: true }).limit(SUPPORT_VIEW_ROW_CAP),
+    svc.from("teams").select("id, name, location_id, team_lead_id").eq("brokerage_id", brokerageId).is("deleted_at", null).order("name", { ascending: true }).limit(SUPPORT_VIEW_ROW_CAP),
+  ])
+  for (const [label, r] of [["people", peopleRes], ["offices", officeRes], ["teams", teamRes]] as const) if (r.error) unreadable.push(label)
+  const officeName = new Map(((officeRes.data ?? []) as Array<{ id: string; name: string | null }>).map((o) => [o.id, o.name || "Unnamed office"]))
+  const peopleRows = (peopleRes.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; email: string | null; user_type: string | null; status: string | null; location_id: string | null; created_at: string | null }>
+  const leadIds = [...new Set(((teamRes.data ?? []) as Array<{ team_lead_id: string | null }>).map((t) => t.team_lead_id).filter((x): x is string => !!x))]
+  const { data: leadPeople } = leadIds.length ? await svc.from("users").select("id, first_name, last_name").in("id", leadIds).eq("brokerage_id", brokerageId) : { data: [] as any[] }
+  const personName = (u: { first_name?: string | null; last_name?: string | null } | undefined) => [u?.first_name, u?.last_name].filter(Boolean).join(" ") || "Name not set"
+  const leadName = new Map(((leadPeople ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>).map((u) => [u.id, personName(u)]))
+  const peopleTotal = countOf(peopleCnt as any) ?? peopleRows.length
+  const provisioning = ((brokerage as any).billing_metadata?.provisioning ?? {}) as Record<string, unknown>
+  const stepsRaw = (provisioning.steps ?? {}) as Record<string, unknown>
+  const steps = Object.entries(stepsRaw).map(([step, v]) => ({ step: named(step), state: sentence(typeof v === "object" && v ? (v as any).status ?? (v as any).state ?? "" : v) || "not recorded" }))
+
+  let billing: TenantSupportView["billing"] = null
+  if (can("billing")) {
+    const [seatUsage, seatTerms, invoiceRes, marginRes] = await Promise.all([
+      resolveSeatUsage(svc, brokerageId),
+      resolveTenantSeatTerms(svc, brokerageId),
+      svc.from("billing_invoices").select("invoice_date, amount_cents, status, paid_at").eq("brokerage_id", brokerageId).order("invoice_date", { ascending: false }).limit(6),
+      svc.from("v_platform_margin").select("mrr_cents, ai_cost_cents, quota_status").eq("brokerage_id", brokerageId).maybeSingle(),
+    ])
+    if (!seatUsage.ok || !seatTerms.ok) unreadable.push("seats")
+    if (invoiceRes.error) unreadable.push("invoices")
+    if (marginRes.error) unreadable.push("revenue")
+    const sub = ((subs ?? []) as any[])[0] ?? null
+    const m = marginRes.data as { mrr_cents?: number | null; ai_cost_cents?: number | null; quota_status?: string | null } | null
+    billing = {
+      subscription: sub ? { status: sub.status ?? null, periodEnd: sub.current_period_end ?? null, trialEnd: sub.trial_end ?? null, cancelAt: sub.cancel_at ?? null, extraSeats: Number(sub.extra_seats ?? 0) } : null,
+      seats: {
+        used: seatUsage.ok ? seatUsage.seatCount : null,
+        limit: seatTerms.ok ? effectiveSeatLimit((brokerage as any).plan_tier, null, null, seatTerms.terms as any).limit : null,
+      },
+      invoices: ((invoiceRes.data ?? []) as any[]).map((i) => ({ date: i.invoice_date ?? null, amountCents: i.amount_cents ?? null, status: i.status ?? null, paidAt: i.paid_at ?? null })),
+      mrrCents: m?.mrr_cents ?? null, aiCostCents: m?.ai_cost_cents ?? null, quotaStatus: m?.quota_status ?? null,
+    }
+  }
+
+  let providers: TenantSupportView["providers"] = null
+  if (can("providers")) {
+    const [conn, dom, phones, creds] = await Promise.all([
+      svc.from("connector_health_log").select("provider, status, checked_at, error, http_status").eq("brokerage_id", brokerageId).order("checked_at", { ascending: false }).limit(SUPPORT_VIEW_ROW_CAP),
+      svc.from("tenant_custom_domains").select("domain, status, verified_at, error_detail").eq("brokerage_id", brokerageId).limit(SUPPORT_VIEW_ROW_CAP),
+      svc.from("tenant_phone_numbers").select("phone_number, department, is_active").eq("brokerage_id", brokerageId).limit(SUPPORT_VIEW_ROW_CAP),
+      // Which providers hold a saved credential — never the credential: api_key / api_secret are not selected at all.
+      svc.from("integration_credentials").select("provider_name, is_active").eq("brokerage_id", brokerageId).limit(SUPPORT_VIEW_ROW_CAP),
+    ])
+    for (const [label, r] of [["connected services", conn], ["domains", dom], ["phone numbers", phones], ["saved credentials", creds]] as const) if (r.error) unreadable.push(label)
+    const latest = new Map<string, any>()
+    for (const c of (conn.data ?? []) as any[]) if (!latest.has(c.provider)) latest.set(c.provider, c)
+    providers = {
+      connectors: [...latest.values()].map((c) => ({ provider: named(c.provider), status: c.status ?? null, checkedAt: c.checked_at ?? null, problem: c.error ? String(c.error).slice(0, 200) : c.http_status && Number(c.http_status) >= 400 ? `The service answered ${c.http_status}` : null })),
+      domains: ((dom.data ?? []) as any[]).map((d) => ({ domain: String(d.domain ?? ""), status: d.status ?? null, verifiedAt: d.verified_at ?? null, problem: d.error_detail ? String(d.error_detail).slice(0, 200) : null })),
+      phoneNumbers: ((phones.data ?? []) as any[]).map((p) => ({ number: p.phone_number ?? null, department: p.department ? sentence(p.department) : null, active: p.is_active !== false })),
+      savedConnections: ((creds.data ?? []) as any[]).map((c) => ({ provider: named(c.provider_name), active: c.is_active !== false })),
+    }
+  }
+
+  let errors: TenantSupportView["errors"] = null
+  if (can("errors")) {
+    const [tickets, findings, systemErrors] = await Promise.all([
+      svc.from("support_tickets").select("id, subject, status, priority, created_at").eq("brokerage_id", brokerageId).eq("lane", "tenant_to_platform").in("status", ["open", "in_progress"]).order("created_at", { ascending: false }).limit(SUPPORT_VIEW_ROW_CAP),
+      svc.from("platform_sentinel_actions").select("id, title, severity, status, created_at").eq("brokerage_id", brokerageId).in("status", ["proposed", "approved"]).order("created_at", { ascending: false }).limit(SUPPORT_VIEW_ROW_CAP),
+      svc.from("automation_errors").select("id, workflow_name, error_message, severity, status, created_at").eq("brokerage_id", brokerageId).in("status", ["open", "investigating"]).order("created_at", { ascending: false }).limit(SUPPORT_VIEW_ROW_CAP),
+    ])
+    for (const [label, r] of [["support tickets", tickets], ["platform findings", findings], ["system errors", systemErrors]] as const) if (r.error) unreadable.push(label)
+    errors = {
+      tickets: ((tickets.data ?? []) as any[]).map((t) => ({ id: t.id, subject: sentence(t.subject) || "Untitled ticket", status: t.status ?? null, priority: t.priority ?? null, openedAt: t.created_at ?? null })),
+      findings: ((findings.data ?? []) as any[]).map((f) => ({ id: f.id, title: sentence(f.title) || "Untitled finding", severity: f.severity ?? null, status: f.status ?? null, openedAt: f.created_at ?? null })),
+      systemErrors: ((systemErrors.data ?? []) as any[]).map((e) => ({ id: e.id, where: sentence(e.workflow_name) || "An automation", message: e.error_message ? String(e.error_message).slice(0, 240) : null, severity: e.severity ?? null, status: e.status ?? null, at: e.created_at ?? null })),
+    }
+  }
+
+  // ── SELLER DECISIONS, DIAGNOSABLE (QZ06): the decision log names its LISTING BY ADDRESS, never by an anonymous id. ─────────
+  const { data: decisionRows, error: decisionErr } = await svc.from("activities").select("activity_type, listing_id, entity_id, metadata, created_at")
+    .eq("brokerage_id", brokerageId).like("activity_type", "seller.%").order("created_at", { ascending: false }).limit(SUPPORT_VIEW_ROW_CAP)
+  if (decisionErr) unreadable.push("seller decision log")
+  const decisionListingIds = [...new Set(((decisionRows ?? []) as any[]).map((d) => d.listing_id ?? d.entity_id).filter((x): x is string => typeof x === "string"))]
+  const { data: decisionListings, error: dlErr } = decisionListingIds.length
+    ? await svc.from("listings").select("id, address, city, state").in("id", decisionListingIds).eq("brokerage_id", brokerageId)
+    : { data: [] as any[], error: null }
+  if (dlErr) unreadable.push("listing addresses")
+  const addressOf = new Map(((decisionListings ?? []) as any[]).map((l) => [l.id, [l.address, [l.city, l.state].filter(Boolean).join(", ")].filter(Boolean).join(", ") || "Address not recorded"]))
+  const sellerDecisions = ((decisionRows ?? []) as any[]).map((d) => {
+    const meta = (d.metadata ?? {}) as Record<string, unknown>
+    const to = meta.to_state ?? meta.toState ?? meta.state
+    return {
+      at: d.created_at ?? null,
+      what: named(String(d.activity_type ?? "").replace(/^seller\./, "")) || "Seller decision",
+      listing: addressOf.get(d.listing_id ?? d.entity_id) ?? (d.listing_id || d.entity_id ? "A listing of another brokerage or a removed listing" : "No listing named"),
+      detail: typeof to === "string" ? `Moved to: ${sentence(to).toLowerCase()}` : null,
+    }
+  })
+
+  const supportRaw = {
+    grant, sections, unreadable,
+    counts: {
+      people: countOf(peopleCnt as any), memberships: countOf(memberCnt as any), offices: officeRes.error ? null : (officeRes.data ?? []).length,
+      teams: teamRes.error ? null : (teamRes.data ?? []).length, deals: countOf(dealCnt as any), listings: countOf(listingCnt as any),
+      contacts: countOf(contactCnt as any), leads: countOf(leadCnt as any), campaigns: countOf(campaignCnt as any),
+    },
+    people: {
+      rows: peopleRows.map((u) => ({ id: u.id, name: personName(u), email: u.email ?? null, userType: u.user_type ?? null, status: u.status ?? null, office: u.location_id ? officeName.get(u.location_id) ?? "Another office" : null, joinedAt: u.created_at ?? null })),
+      page: peoplePage, pageSize: peoplePageSize, total: peopleTotal, pageCount: Math.max(1, Math.ceil(peopleTotal / peoplePageSize)),
+    },
+    offices: ((officeRes.data ?? []) as any[]).map((o) => ({ id: o.id, name: o.name || "Unnamed office", place: [o.city, o.state].filter(Boolean).join(", ") || null, status: o.status ?? null, seatCap: o.seat_cap ?? null })),
+    teams: ((teamRes.data ?? []) as any[]).map((t) => ({ id: t.id, name: t.name || "Unnamed team", office: t.location_id ? officeName.get(t.location_id) ?? null : null, lead: t.team_lead_id ? leadName.get(t.team_lead_id) ?? "Lead not in this brokerage" : null })),
+    setup: { onboardingStatus: (brokerage as any).onboarding_status ?? null, steps },
+    billing, providers, errors, sellerDecisions,
+  }
+  // REDACTION (QZ06 / EV-PRIV-03): the whole support payload AND the legacy fields pass ONE redaction before they leave.
+  const red = redactSupportPayload({ support: supportRaw, brokerage, subscriptions: subs ?? [], auditEntries: audit ?? [] })
+  const support: TenantSupportView = { ...(red.value.support as unknown as TenantSupportView), redactedFields: red.redacted }
+  const { billing_metadata: _billingMetadata, ...brokerageSafe } = red.value.brokerage as unknown as Record<string, unknown>
+
   return {
     ok: true,
-    brokerage,
-    users: users ?? [],
-    subscriptions: subs ?? [],
-    auditEntries: audit ?? [],
+    brokerage: brokerageSafe,
+    users: [],
+    subscriptions: red.value.subscriptions as any[],
+    auditEntries: red.value.auditEntries as any[],
     accessSessions: sessions ?? [],
     aiEntitlement: aiTierRow
       ? {
@@ -291,6 +669,192 @@ export async function getBrokerageDetailAction(brokerageId: string): Promise<
           cancelledAt: aiTierRow.cancelled_at ?? null,
         }
       : null,
+    support,
+  }
+}
+
+// ── SUPPORT ACCESS: open, close, and "what this user sees" (wave 159 round QZ, lane QP, gate QZ06) ─────────────────────────
+
+/** The NAMES a form sent (values ignored) — what forgedIdentityFieldsIn needs to refuse a role or actor field at a form door. */
+function formFieldNames(formData: FormData): Record<string, true> {
+  const names: Record<string, true> = {}
+  formData.forEach((_value, key) => { names[key] = true })
+  return names
+}
+
+/** Open a recorded read grant on ONE tenant: purpose + a case that is proven to be this tenant's + a note. Returns its id.
+ *  NOT exported: the page's form door below is the one public endpoint. (Exported, this was a second endpoint that accepted any
+ *  body keys and that no product surface called — only a proof did; wave 159 QZ lane QP, orphan-export follow-up.) */
+async function openTenantSupportGrant(input: { brokerageId: string; purpose: string; caseKind: string; caseRef: string; note: string }):
+  Promise<{ ok: true; grantId: string; expiresAt: string } | { ok: false; error: string }> {
+  const gate = await requirePlatformCapability("tenants")
+  if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
+  const who = await loadTenantlessStaffSeat(gate.userId)
+  if (!who.ok) return who
+  if (forgedIdentityFieldsIn(input).length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
+  const valid = validateTenantAccessRequest(input ?? {})
+  if (!valid.ok) return valid
+  const svc = createServiceClient()
+  const { data: b, error: bErr } = await svc.from("brokerages").select("id").eq("id", input.brokerageId).maybeSingle()
+  if (bErr) return { ok: false, error: "This brokerage could not be read right now. Nothing was opened." }
+  if (!b) return { ok: false, error: "Brokerage not found" }
+  const proven = await verifyTenantAccessCase(svc, { brokerageId: input.brokerageId, caseKind: valid.value.caseKind, caseRef: valid.value.caseRef })
+  if (!proven.ok) return proven
+  const expiresAt = new Date(Date.now() + TENANT_ACCESS_TTL_MINUTES * 60_000).toISOString()
+  const recorded = await recordTenantAccessEntry(svc, {
+    action: TENANT_ACCESS_ACTIONS.grant, actorUserId: who.actor.userId, actorEmail: who.actor.email, brokerageId: input.brokerageId,
+    details: { purpose: valid.value.purpose, case_kind: valid.value.caseKind, case_id: proven.caseId, case_label: proven.caseLabel, note: valid.value.note, expires_at: expiresAt, scope: "read", role: who.actor.role },
+    ...(await requestMeta()),
+  })
+  if (!recorded.ok) return { ok: false, error: "The support access could not be recorded, so nothing was opened. Try again." }
+  revalidatePath(`/dashboard/superadmin/brokerages/${input.brokerageId}`)
+  return { ok: true, grantId: recorded.id, expiresAt }
+}
+
+/** The page's form door for openTenantSupportGrant (the only public endpoint that opens a grant) — lands on the tenant page under the new grant, or with the refusal. */
+export async function openTenantSupportGrantFormAction(formData: FormData): Promise<void> {
+  const brokerageId = String(formData.get("brokerageId") ?? "")
+  const base = `/dashboard/superadmin/brokerages/${encodeURIComponent(brokerageId)}`
+  // A field naming a role or an actor is refused at the door, not merely left unread (EV-PRIV-04: the session decides who acts).
+  if (forgedIdentityFieldsIn(formFieldNames(formData)).length) redirect(`${base}?grantError=${encodeURIComponent(FORGED_IDENTITY_REFUSAL)}`)
+  const picked = String(formData.get("case") ?? "")
+  const [pickedKind, pickedId] = picked.includes(":") ? [picked.slice(0, picked.indexOf(":")), picked.slice(picked.indexOf(":") + 1)] : ["", ""]
+  const outside = String(formData.get("outsideRef") ?? "").trim()
+  const r = await openTenantSupportGrant({
+    brokerageId,
+    purpose: String(formData.get("purpose") ?? ""),
+    caseKind: outside && !pickedKind ? "customer_contact" : pickedKind,
+    caseRef: outside && !pickedKind ? outside : pickedId,
+    note: String(formData.get("note") ?? ""),
+  })
+  redirect(r.ok ? `${base}?grant=${r.grantId}` : `${base}?grantError=${encodeURIComponent(r.error)}`)
+}
+
+/** Close a grant early (the staff member's own). Appends an end row; the grant row itself is never changed. NOT exported: the
+ *  form door below is the one public endpoint (as for openTenantSupportGrant above). */
+async function endTenantSupportGrant(input: { brokerageId: string; grantId: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const gate = await requirePlatformCapability("tenants")
+  if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
+  const who = await loadTenantlessStaffSeat(gate.userId)
+  if (!who.ok) return who
+  if (forgedIdentityFieldsIn(input).length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
+  const svc = createServiceClient()
+  const live = await loadTenantAccessGrant(svc, { grantId: input.grantId, actorUserId: who.actor.userId, brokerageId: input.brokerageId })
+  if (!live.ok) return { ok: false, error: live.error }
+  const ended = await recordTenantAccessEntry(svc, {
+    action: TENANT_ACCESS_ACTIONS.end, actorUserId: who.actor.userId, actorEmail: who.actor.email, brokerageId: input.brokerageId,
+    details: { grant_id: input.grantId, purpose: live.grant.purpose, case_kind: live.grant.caseKind, case_id: live.grant.caseId }, ...(await requestMeta()),
+  })
+  if (!ended.ok) return { ok: false, error: "The support access could not be closed. It still ends on its own when its hour is up." }
+  revalidatePath(`/dashboard/superadmin/brokerages/${input.brokerageId}`)
+  return { ok: true }
+}
+
+/** The page's form door for endTenantSupportGrant (the only public endpoint that closes a grant). */
+export async function endTenantSupportGrantFormAction(formData: FormData): Promise<void> {
+  const brokerageId = String(formData.get("brokerageId") ?? "")
+  const base = `/dashboard/superadmin/brokerages/${encodeURIComponent(brokerageId)}`
+  if (forgedIdentityFieldsIn(formFieldNames(formData)).length) redirect(`${base}?grantError=${encodeURIComponent(FORGED_IDENTITY_REFUSAL)}`)
+  const r = await endTenantSupportGrant({ brokerageId, grantId: String(formData.get("grantId") ?? "") })
+  redirect(r.ok ? base : `${base}?grantError=${encodeURIComponent(r.error)}`)
+}
+
+export interface TenantUserViewComparison {
+  user: { id: string; name: string; email: string | null; userType: string | null; status: string | null; office: string | null }
+  roles: string[]
+  memberships: Array<{ reach: string; level: string | null }>
+  scope: { kind: string; words: string; basis: string[] }
+  /** Each book as THIS user's list scope admits it, beside the tenant total — a gap is the usual answer to "why can't I see it". */
+  visible: Array<{ book: string; sees: number | null; tenantTotal: number | null }>
+  leads: { sees: number | null; tenantTotal: number | null; words: string }
+  menu: string[]
+  diagnosis: string[]
+}
+
+const SCOPE_WORDS: Record<string, string> = {
+  tenant: "Sees the whole brokerage's books",
+  offices: "Sees the books of the offices this person oversees",
+  teams: "Sees the books of the teams this person leads",
+  own: "Sees only their own records",
+  assigned: "Sees their own records and the ones assigned to them",
+  lead_desk: "Works the lead desk: leads only, no agent's records",
+  none: "Oversees no agent's records",
+}
+
+/**
+ * WHAT THIS USER SEES — computed from the user's seat with the product's OWN scope resolvers (resolveAgentWorkListScope,
+ * resolveLeadVisibility, getNavigationForRole), WITHOUT impersonating: no platform_impersonation_sessions row is written, the
+ * staff member's context is never repointed, and every count is a count, not a row. Needs a live grant on the tenant; one audit
+ * row per comparison names the user compared.
+ */
+export async function compareTenantUserViewAction(input: { brokerageId: string; grantId: string; userId: string }):
+  Promise<{ ok: true; comparison: TenantUserViewComparison } | { ok: false; error: string }> {
+  const gate = await requirePlatformCapability("tenants")
+  if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
+  const who = await loadTenantlessStaffSeat(gate.userId)
+  if (!who.ok) return who
+  if (forgedIdentityFieldsIn(input).length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
+  const svc = createServiceClient()
+  const live = await loadTenantAccessGrant(svc, { grantId: input.grantId, actorUserId: who.actor.userId, brokerageId: input.brokerageId })
+  if (!live.ok) return { ok: false, error: live.error }
+  const { data: u, error: uErr } = await svc.from("users").select("id, first_name, last_name, email, user_type, status, location_id, brokerage_id").eq("id", input.userId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (uErr) return { ok: false, error: "That person could not be read. Nothing was compared." }
+  if (!u) return { ok: false, error: "That person is not in this brokerage. Nothing was compared." }
+  const user = u as { id: string; first_name: string | null; last_name: string | null; email: string | null; user_type: string | null; status: string | null; location_id: string | null }
+
+  const recorded = await recordTenantAccessEntry(svc, {
+    action: TENANT_ACCESS_ACTIONS.view, actorUserId: who.actor.userId, actorEmail: who.actor.email, brokerageId: input.brokerageId,
+    details: { grant_id: live.grant.id, purpose: live.grant.purpose, case_kind: live.grant.caseKind, case_id: live.grant.caseId, sections: ["compare"], compared_user_id: user.id, role: who.actor.role },
+    ...(await requestMeta()),
+  })
+  if (!recorded.ok) return { ok: false, error: recorded.error }
+
+  const [rolesRes, memberRes, officeRes] = await Promise.all([
+    svc.from("user_role_assignments").select("role").eq("user_id", user.id).eq("brokerage_id", input.brokerageId),
+    svc.from("organization_members").select("scope_kind, access_level, location_id, team_id").eq("user_id", user.id).eq("brokerage_id", input.brokerageId).is("revoked_at", null),
+    user.location_id ? svc.from("locations").select("name").eq("id", user.location_id).eq("brokerage_id", input.brokerageId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ])
+  const roles = [...new Set([user.user_type, ...(((rolesRes.data ?? []) as Array<{ role: string | null }>).map((r) => r.role))].filter((x): x is string => !!x))]
+  const scopeRes = await resolveAgentWorkListScope(svc, { userId: user.id, brokerageId: input.brokerageId, userType: user.user_type })
+  const tenantCount = async (table: string) => { const r = await svc.from(table).select("id", { count: "exact", head: true }).eq("brokerage_id", input.brokerageId).is("deleted_at", null); return countOf(r as any) }
+  const scopedCount = async (table: string, record: "contact" | "listing" | "deal") => {
+    if (!scopeRes.ok) return null
+    const r = await applyAgentWorkListScope(svc.from(table).select("id", { count: "exact", head: true }).eq("brokerage_id", input.brokerageId), scopeRes.scope, { agent: "agent_id", record }).is("deleted_at", null)
+    return countOf(r as any)
+  }
+  const books = [["Deals", "transactions", "deal"], ["Listings", "listings", "listing"], ["Contacts", "contacts", "contact"]] as const
+  const visible = await Promise.all(books.map(async ([book, table, record]) => ({ book, sees: await scopedCount(table, record), tenantTotal: await tenantCount(table) })))
+
+  const lv = await resolveLeadVisibility(svc, { userId: user.id, userType: user.user_type, platformRole: null, brokerageId: input.brokerageId })
+  const leadTotalRes = await svc.from("leads").select("id", { count: "exact", head: true }).eq("brokerage_id", input.brokerageId)
+  const leadSeesRes = lv.allowed ? await applyLeadRowScope(svc.from("leads").select("id", { count: "exact", head: true }).eq("brokerage_id", input.brokerageId), lv.scope) : null
+  const leads = {
+    sees: lv.allowed ? countOf(leadSeesRes as any) : 0,
+    tenantTotal: countOf(leadTotalRes as any),
+    words: lv.allowed ? (lv.scope.kind === "brokerage" ? "Sees every lead of the brokerage" : "Sees the leads of the agents in their scope") : `Sees no leads: ${sentence(lv.reason).toLowerCase()}`,
+  }
+  const nav = getNavigationForRole(toCanonicalRoles(roles as any))
+  const menu = (nav.sidebarItems ?? []).map((i: any) => String(i.label ?? "")).filter((l: string) => l && !/^-+$/.test(l)).slice(0, 40)
+
+  const diagnosis: string[] = []
+  if (user.status && user.status !== "active") diagnosis.push(`This account is ${sentence(user.status).toLowerCase()}, so they may not be able to sign in at all.`)
+  if (!scopeRes.ok) diagnosis.push(`Their record scope could not be worked out: ${scopeRes.error}`)
+  else if (scopeRes.scope.kind === "own" && visible[0].sees === 0) diagnosis.push("They see only their own deals and have none, so their deal list is empty by design.")
+  for (const v of visible) if (v.sees !== null && v.tenantTotal !== null && v.sees < v.tenantTotal) diagnosis.push(`${v.book}: they see ${v.sees} of the brokerage's ${v.tenantTotal}. Records outside their scope are hidden from them on purpose.`)
+  if (!lv.allowed) diagnosis.push("Leads belong to the brokerage; this seat is not on the lead desk, so a lead reaches them only once it is qualified and assigned.")
+  if (((memberRes.data ?? []) as unknown[]).length === 0 && scopeRes.ok && ["offices", "teams"].includes(scopeRes.scope.kind) === false && ["broker", "broker_admin", "team_lead", "compliance_officer"].includes(String(user.user_type))) {
+    diagnosis.push("They hold a leadership role but no recorded office or team grant, so their reach falls back to what their role alone allows.")
+  }
+
+  return {
+    ok: true,
+    comparison: {
+      user: { id: user.id, name: [user.first_name, user.last_name].filter(Boolean).join(" ") || "Name not set", email: user.email ?? null, userType: user.user_type, status: user.status, office: (officeRes.data as { name?: string | null } | null)?.name ?? null },
+      roles,
+      memberships: ((memberRes.data ?? []) as Array<{ scope_kind: string | null; access_level: string | null }>).map((m) => ({ reach: m.scope_kind === "tenant" ? "The whole brokerage" : m.scope_kind === "location" ? "One office" : m.scope_kind === "team" ? "One team" : "Not recorded", level: m.access_level ? sentence(m.access_level) : null })),
+      scope: scopeRes.ok ? { kind: scopeRes.scope.kind, words: SCOPE_WORDS[scopeRes.scope.kind] ?? "Scope not recognized", basis: scopeRes.scope.basis } : { kind: "unknown", words: "Could not be worked out", basis: [scopeRes.error] },
+      visible, leads, menu, diagnosis,
+    },
   }
 }
 
@@ -320,6 +884,9 @@ export async function changeBrokerageTierAction(params: {
 }): Promise<{ ok: boolean; error?: string; previousTier?: string; stripeApplied?: boolean; stripeError?: string; aiEntitlementError?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
+  const stepUp = await requirePlatformStepUp()
+  if (!stepUp.ok) return { ok: false, error: stepUp.error }
   if (!["solo_agent","team","brokerage","multi_location"].includes(params.newTier)) {
     return { ok: false, error: "Invalid tier" }
   }
@@ -448,6 +1015,9 @@ export async function suspendBrokerageAction(params: {
 }): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
+  const stepUp = await requirePlatformStepUp()
+  if (!stepUp.ok) return { ok: false, error: stepUp.error }
   if (!params.reason || params.reason.trim().length < 5) {
     return { ok: false, error: "Suspend reason required (5+ chars)" }
   }
@@ -480,6 +1050,9 @@ export async function suspendBrokerageAction(params: {
 export async function reactivateBrokerageAction(brokerageId: string): Promise<{ ok: boolean; error?: string; stripeApplied?: boolean; stripeError?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
+  const stepUp = await requirePlatformStepUp()
+  if (!stepUp.ok) return { ok: false, error: stepUp.error }
   const svc = createServiceClient()
   const { error } = await svc
     .from("brokerages")
@@ -531,6 +1104,9 @@ export async function cancelBrokerageAction(params: {
 }): Promise<{ ok: boolean; error?: string; stripeApplied?: boolean; stripeError?: string ; aiEntitlementCancelError?: string | null }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
+  const stepUp = await requirePlatformStepUp()
+  if (!stepUp.ok) return { ok: false, error: stepUp.error }
   if (!params.reason || params.reason.trim().length < 5) {
     return { ok: false, error: "Cancellation reason required (5+ chars)" }
   }
@@ -631,6 +1207,9 @@ export async function cancelBrokerageAction(params: {
 export async function extendTrialAction(params: { brokerageId: string; days: number; reason?: string }): Promise<{ ok: boolean; error?: string; newTrialEnd?: string; stripeApplied?: boolean }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
+  const stepUp = await requirePlatformStepUp()
+  if (!stepUp.ok) return { ok: false, error: stepUp.error }
   const days = Math.floor(params.days)
   if (!(days > 0) || days > 365) return { ok: false, error: "Days must be 1–365" }
   const svc = createServiceClient()
@@ -666,6 +1245,9 @@ export async function extendTrialAction(params: { brokerageId: string; days: num
 export async function pauseSubscriptionAction(params: { brokerageId: string; pause: boolean; reason?: string }): Promise<{ ok: boolean; error?: string; stripeApplied?: boolean }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
+  const stepUp = await requirePlatformStepUp()
+  if (!stepUp.ok) return { ok: false, error: stepUp.error }
   const svc = createServiceClient()
   const { data: sub } = await svc.from("subscriptions").select("id, stripe_subscription_id, status").eq("brokerage_id", params.brokerageId).order("created_at", { ascending: false }).limit(1).maybeSingle()
   if (!sub) return { ok: false, error: "No subscription to pause" }
@@ -731,6 +1313,9 @@ export async function issueRefundAction(params: {
 }): Promise<{ ok: boolean; refundedCents?: number | null; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return { ok: false, error: auth.error }
+  // QZ06 STEP-UP: a sensitive platform write needs a fresh sign-in or a second factor (lib/auth/platform-guard.ts:requirePlatformStepUp).
+  const stepUp = await requirePlatformStepUp()
+  if (!stepUp.ok) return { ok: false, error: stepUp.error }
   if (!params.reason?.trim()) return { ok: false, error: "A reason is required for every refund" }
 
   const svc = createServiceClient()
