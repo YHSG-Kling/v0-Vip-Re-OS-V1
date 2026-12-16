@@ -39,6 +39,39 @@ export interface UpdateUserResult {
 // plan, with the sentence the invite path uses. Tenant admins/brokers may still promote users to admin/broker WITHIN their
 // own brokerage (the scope guard below rejects any cross-brokerage target).
 
+/**
+ * THE ONE RANK RULE FOR CHANGING ANOTHER MEMBER — written by fix lane FP1 inside revokeMemberAccess (wave 159 round QZ, independent
+ * review A, P2-7) and moved here, unchanged, by fix lane FP3 (FP1 note 5) so updateUser asks the SAME question: updateUser could
+ * set the broker_owner's `status` to suspended, or change their role, from a peer admin seat — the very act revokeMemberAccess
+ * refuses. Nobody changes the tenant's owner (the owner of record, lib/kernel/resolve-user-office.ts ownerOfRecordFrom, or a
+ * team-scale tenant's principal, resolveTenantPrincipalTeamLead), nor a seat ranked AT OR ABOVE their own by the one authority
+ * ordering (lib/auth/role-grants.ts authorityRankOf — the user type and every grant pinned to this tenant; the owner of record and
+ * a tenant principal rank as the broker_owner). Every fact is read; a read that fails refuses (fail closed). Returns null when the
+ * change may go ahead, otherwise the door's own sentence. NOT exported ("use server": every export is a public endpoint).
+ */
+async function memberRankRefusal(
+  service: ReturnType<typeof createServiceClient>,
+  at: { brokerageId: string; callerUserId: string; callerRole: string; callerIsPrincipal: boolean; targetUserId: string; targetUserType: string | null | undefined },
+  words: { owner: string; atOrAbove: string; unreadable: string },
+): Promise<string | null> {
+  const [{ authorityRankOf, readRoleGrants }, { ownerOfRecordFrom }, { resolveTenantPrincipalTeamLead }] = await Promise.all([
+    import("@/lib/auth/role-grants"), import("@/lib/kernel/resolve-user-office"), import("@/lib/auth/resolve-user-role"),
+  ])
+  const [{ data: brk, error: brkErr }, callerGrants, targetGrants, targetPrincipal] = await Promise.all([
+    service.from("brokerages").select("billing_metadata").eq("id", at.brokerageId).maybeSingle(),
+    readRoleGrants(service, at.callerUserId), readRoleGrants(service, at.targetUserId), resolveTenantPrincipalTeamLead(service, at.targetUserId, at.brokerageId),
+  ])
+  if (brkErr || !brk || !callerGrants.ok || !targetGrants.ok || !targetPrincipal.ok) return words.unreadable
+  const ownerOfRecord = ownerOfRecordFrom((brk as { billing_metadata?: unknown }).billing_metadata)
+  if (ownerOfRecord === at.targetUserId || targetPrincipal.isPrincipal) return words.owner
+  const rankOf = (userType: string | null | undefined, grants: Array<{ role: string | null; brokerage_id: string | null }>, owner: boolean) =>
+    Math.min(authorityRankOf(userType), ...grants.filter((g) => g.brokerage_id === at.brokerageId).map((g) => authorityRankOf(g.role)), owner ? authorityRankOf("broker_owner") : Number.POSITIVE_INFINITY)
+  const callerRank = rankOf(at.callerRole, callerGrants.grants, ownerOfRecord === at.callerUserId || at.callerIsPrincipal)
+  const targetRank = rankOf(at.targetUserType, targetGrants.grants, false)
+  if (targetRank <= callerRank) return words.atOrAbove
+  return null
+}
+
 export async function updateUser({ userId, updates }: UpdateUserParams): Promise<UpdateUserResult> {
   // ── 1. Auth gate ──────────────────────────────────────────────────────────
   const supabase = await createClient()
@@ -100,11 +133,28 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
   const service = createServiceClient()
 
   // ── 5. Snapshot current state for audit ──────────────────────────────────
-  const { data: before } = await service
+  // The error is read (fix lane FP3): the rank rule below and the seat gate both judge from this row, so a refused read refuses.
+  const { data: before, error: beforeErr } = await service
     .from("users")
     .select("first_name, last_name, phone, user_type, role, status, brokerage_id")
     .eq("id", userId)
     .maybeSingle()
+  if (beforeErr) return { success: false, error: `That member could not be read (${beforeErr.message}) — nothing was changed.` }
+
+  // ── 5a. RANK — the same rule revokeMemberAccess applies (fix lane FP3, FP1 note 5) ──
+  // Editing ANOTHER member is refused when they own the tenant or hold a seat at or above the caller's. One's own name and phone
+  // stay editable (a self-edit is not a change to someone else's seat).
+  if (userId !== user.id) {
+    const refused = await memberRankRefusal(service, {
+      brokerageId: caller.brokerage_id, callerUserId: user.id, callerRole, callerIsPrincipal: callerSeat.via === "tenant_principal",
+      targetUserId: userId, targetUserType: (before as { user_type?: string | null } | null)?.user_type,
+    }, {
+      owner: "That member owns this brokerage — their account is not changed here. Nothing was changed.",
+      atOrAbove: "That member's seat is at or above yours — only someone senior to them can change it. Nothing was changed.",
+      unreadable: "That member's seat could not be compared with yours — nothing was changed.",
+    })
+    if (refused) return { success: false, error: refused }
+  }
 
   // ── 5b. Tier-aware role matrix for role changes (composes with guard 4) ──
   // A role CHANGE is a seat change: the target tenant's plan tier bounds which
@@ -180,14 +230,19 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
   // Before any write, so a refused move leaves the whole edit unsaved. The team is checked against the CALLER's tenant (a
   // team id from another workspace is refused — the raw write that stood below accepted it), the old team's membership and
   // roster row end, and two editors moving one person at once cannot both win (lib/kernel/tenant-creation.ts moveSeatToTeam).
+  // THE MOVE STAYS FIRST, AND A LATER FAILURE SAYS SO (fix lane FP3 — A-P2-13): a write below that fails after a move was made
+  // reports "The team move was made; the other changes were not saved" — never a bare error that reads as "nothing changed".
+  let teamMoveMade = false
   if (updates.team_id !== undefined) {
     if (!caller?.brokerage_id) return { success: false, error: "Forbidden: no brokerage scope" }
     const { moveSeatToTeam } = await import("@/lib/kernel/tenant-creation")
     const moved = await moveSeatToTeam(service, { brokerageId: caller.brokerage_id, userId, toTeamId: updates.team_id || null, actorUserId: user.id, via: "admin_update_user" })
     if (!moved.ok) return { success: false, error: moved.error }
+    teamMoveMade = !moved.replay
     // The team board and every dashboard view that reads the person's team re-render from the new facts (a replay changed nothing).
     if (!moved.replay) { revalidatePath("/dashboard/team"); revalidatePath("/dashboard", "layout") }
   }
+  const afterMove = (why: string) => teamMoveMade ? `The team move was made; the other changes were not saved (${why}).` : why
 
   // ── 6. Build users table patch ────────────────────────────────────────────
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -210,12 +265,16 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
   // TOMBSTONE (wave 159 round QZ, lane QM2): `patch.team_id = updates.team_id` stood here — an unvalidated team id written on its
   // own. users.team_id is written by moveSeatToTeam above (step 5d), with the rest of the move.
 
-  const { error: updateError } = await service
+  // COUNTED (CLAUDE.md §3 — an UPDATE matching nothing resolves too), and tenant-pinned to the caller's brokerage.
+  const { data: updatedRows, error: updateError } = await service
     .from("users")
     .update(patch)
     .eq("id", userId)
+    .eq("brokerage_id", caller.brokerage_id)
+    .select("id")
 
-  if (updateError) return { success: false, error: updateError.message }
+  if (updateError) return { success: false, error: afterMove(updateError.message) }
+  if (!Array.isArray(updatedRows) || updatedRows.length !== 1) return { success: false, error: afterMove("the member's record matched no row") }
 
   // ── 7. Sync user_role_assignments when role or brokerage changes ──────────
   // Delegate to kernel commands that handle full RBAC sync
@@ -308,24 +367,17 @@ export async function revokeMemberAccess(params: { userId: string; reason?: stri
   // ownerOfRecordFrom, or a team-scale tenant's principal, resolveTenantPrincipalTeamLead), nor of a seat ranked AT OR ABOVE their
   // own by the one authority ordering (lib/auth/role-grants.ts authorityRankOf — the user type and every grant pinned to this
   // tenant; the owner of record and a tenant principal rank as the broker_owner). Peers therefore do not remove each other — the
-  // owner does. Every fact is read; a read that fails refuses (fail closed).
-  const [{ authorityRankOf, readRoleGrants }, { ownerOfRecordFrom }, { resolveTenantPrincipalTeamLead }] = await Promise.all([
-    import("@/lib/auth/role-grants"), import("@/lib/kernel/resolve-user-office"), import("@/lib/auth/resolve-user-role"),
-  ])
-  const [{ data: brk, error: brkErr }, callerGrants, targetGrants, targetPrincipal] = await Promise.all([
-    service.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle(),
-    readRoleGrants(service, user.id), readRoleGrants(service, userId), resolveTenantPrincipalTeamLead(service, userId, brokerageId),
-  ])
-  if (brkErr || !brk || !callerGrants.ok || !targetGrants.ok || !targetPrincipal.ok) {
-    return { success: false, error: "That member's seat could not be compared with yours — nothing was changed." }
-  }
-  const ownerOfRecord = ownerOfRecordFrom((brk as { billing_metadata?: unknown }).billing_metadata)
-  if (ownerOfRecord === userId || targetPrincipal.isPrincipal) return { success: false, error: "That member owns this brokerage — their access is not removed here." }
-  const rankOf = (userType: string | null | undefined, grants: Array<{ role: string | null; brokerage_id: string | null }>, owner: boolean) =>
-    Math.min(authorityRankOf(userType), ...grants.filter((g) => g.brokerage_id === brokerageId).map((g) => authorityRankOf(g.role)), owner ? authorityRankOf("broker_owner") : Number.POSITIVE_INFINITY)
-  const callerRank = rankOf(callerRole, callerGrants.grants, ownerOfRecord === user.id || seat.via === "tenant_principal")
-  const targetRank = rankOf((target as { user_type?: string | null }).user_type, targetGrants.grants, false)
-  if (targetRank <= callerRank) return { success: false, error: "That member's seat is at or above yours — only someone senior to them can remove their access." }
+  // owner does. Every fact is read; a read that fails refuses (fail closed). The rule itself is memberRankRefusal above — the ONE
+  // copy, which updateUser now asks too (fix lane FP3); the sentences below are this door's, unchanged.
+  const rankRefused = await memberRankRefusal(service, {
+    brokerageId, callerUserId: user.id, callerRole, callerIsPrincipal: seat.via === "tenant_principal",
+    targetUserId: userId, targetUserType: (target as { user_type?: string | null }).user_type,
+  }, {
+    owner: "That member owns this brokerage — their access is not removed here.",
+    atOrAbove: "That member's seat is at or above yours — only someone senior to them can remove their access.",
+    unreadable: "That member's seat could not be compared with yours — nothing was changed.",
+  })
+  if (rankRefused) return { success: false, error: rankRefused }
   const email = String((target as { email?: string | null }).email ?? "").trim().toLowerCase()
   const reason = String(params?.reason ?? "").trim().slice(0, 280) || null
 

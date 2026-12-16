@@ -64,7 +64,7 @@ import type { UserDomainRole, UserProvisioningParams, ProvisioningResult } from 
 import type { SeatGateVerdict } from "@/lib/kernel/seat-usage"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { isIndependentSubscriberTier } from "@/lib/kernel/brokerage-identity"
-import { PIPELINE_COLUMN_STATUSES, TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
+import { PIPELINE_COLUMN_STATUSES, TRANSACTION_STATUSES_OPEN, TRANSACTION_STATUSES_TERMINAL } from "@/lib/transactions/transaction-status"
 
 // ── Vocabulary (ONE spelling; m765 CHECKs mirror these) ───────────────────────
 
@@ -194,25 +194,51 @@ export const TRANSFER_DATA_FAMILIES: readonly { table: string; what: string }[] 
 
 /** The deal statuses an adoption never moves (the boards' CLOSED column). */
 export const TRANSFER_RETAINED_DEAL_STATUSES: readonly string[] = PIPELINE_COLUMN_STATUSES.closed
+/**
+ * EVERY OTHER ENDED STATUS (wave 159 round QZ, fix lane FP3 — A-P2-12): the vocabulary's TERMINAL statuses that are not in the
+ * boards' closed column (today `lost` and `archived`). planDealRetention sorted deals into "closed" and "open" only, so a deal in
+ * any other status fell in neither set: it moved with the person, was not named on the agreement record, and its books (a deal
+ * archived after it closed still has its commission rows here) were split from it — the defect QZ12 fixed for closed deals. An
+ * ended deal is the origin's history (owner: "closed deal history is stored even if an agent leaves"), so it STAYS, with its
+ * linked rows, exactly like a closed one. DERIVED from lib/transactions/transaction-status.ts (the CHECK vocabulary's own sets),
+ * never typed here, so a terminal status added there is retained without an edit here.
+ */
+export const TRANSFER_RETAINED_ENDED_DEAL_STATUSES: readonly string[] = TRANSACTION_STATUSES_TERMINAL.filter((s: string) => !TRANSFER_RETAINED_DEAL_STATUSES.includes(s))
+/** Where a deal goes on an adoption, by status: `retained` (closed column), `ended` (every other terminal status — also retained),
+ *  `open` (TRANSACTION_STATUSES_OPEN — moves under the recorded consent) or `other` (a pre-contract status, an unknown one or none —
+ *  moves under the same consent and is named on the record). Every value of the vocabulary lands in exactly one class. */
+function classifyTransferDealStatus(status: string | null | undefined): "retained" | "ended" | "open" | "other" {
+  const s = String(status ?? "")
+  if (TRANSFER_RETAINED_DEAL_STATUSES.includes(s)) return "retained"
+  if (TRANSFER_RETAINED_ENDED_DEAL_STATUSES.includes(s)) return "ended"
+  if ((TRANSACTION_STATUSES_OPEN as readonly string[]).includes(s)) return "open"
+  return "other"
+}
 /** Families whose rows name a deal by `transaction_id` — a row naming a retained deal stays with it. */
 export const TRANSFER_DEAL_CHILDREN_BY_TRANSACTION = ["transaction_tasks", "offers", "contract_term_versions", "tasks", "activities", "documents", "client_documents", "marketing_attribution_credits"] as const
 /** Families whose rows name an offer by `offer_id` — a row naming a retained deal's offer stays with it. */
 export const TRANSFER_DEAL_CHILDREN_BY_OFFER = ["contract_term_versions", "outside_offer_messages"] as const
 const RETENTION_IN_CHUNK = 200
 
-type DealRetentionPlan = { ok: true; closed: string[]; open: string[]; retained: Record<string, Set<string>> } | { ok: false; error: string }
+type DealRetentionPlan = { ok: true; closed: string[]; ended: string[]; open: string[]; other: Array<{ id: string; status: string | null }>; retained: Record<string, Set<string>> } | { ok: false; error: string }
 
-/** READ ONLY: which of the source's rows stay with its closed deals. Every read pinned to the source, paged to the end, refused
- *  in words (a refused read is never "nothing to keep" — that would move a closed deal's children away from it). */
+/** READ ONLY: which of the source's rows stay with its closed and ended deals. Every read pinned to the source, paged to the end,
+ *  refused in words (a refused read is never "nothing to keep" — that would move a closed deal's children away from it). Every
+ *  deal is classified (classifyTransferDealStatus): `closed` + `ended` stay; `open` + `other` travel under the recorded consent. */
 async function planDealRetention(svc: any, sourceId: string): Promise<DealRetentionPlan> {
   const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   const deals = await readRosterPages<{ id: string; status: string | null; offer_id: string | null }>((f, t) =>
     svc.from("transactions").select("id, status, offer_id").eq("brokerage_id", sourceId).order("id", { ascending: true }).range(f, t))
   if (!deals.ok) return { ok: false, error: `the workspace's deals could not be read (${deals.error})` }
-  const closed = deals.rows.filter((d) => TRANSFER_RETAINED_DEAL_STATUSES.includes(String(d.status ?? "")))
-  const open = deals.rows.filter((d) => (TRANSACTION_STATUSES_OPEN as readonly string[]).includes(String(d.status ?? ""))).map((d) => d.id)
+  const classOf = (d: { status: string | null }) => classifyTransferDealStatus(d.status)
+  const closedDeals = deals.rows.filter((d) => classOf(d) === "retained")
+  const ended = deals.rows.filter((d) => classOf(d) === "ended").map((d) => d.id)
+  const open = deals.rows.filter((d) => classOf(d) === "open").map((d) => d.id)
+  const other = deals.rows.filter((d) => classOf(d) === "other").map((d) => ({ id: d.id, status: d.status ?? null }))
+  // A closed deal and an ended one are kept the same way: the deal, every row that names it, its offer and that offer's rows.
+  const closed = deals.rows.filter((d) => classOf(d) === "retained" || classOf(d) === "ended")
   const retained: Record<string, Set<string>> = {}
-  if (!closed.length) return { ok: true, closed: [], open, retained }
+  if (!closed.length) return { ok: true, closed: [], ended: [], open, other, retained }
   const idsWhere = async (table: string, column: string, values: string[]): Promise<string[] | { error: string }> => {
     const out: string[] = []
     for (let i = 0; i < values.length; i += RETENTION_IN_CHUNK) {
@@ -241,7 +267,7 @@ async function planDealRetention(svc: any, sourceId: string): Promise<DealRetent
     if (!Array.isArray(r)) return { ok: false, error: r.error }
     add(table, r)
   }
-  return { ok: true, closed: dealIds, open, retained }
+  return { ok: true, closed: closedDeals.map((d) => d.id), ended, open, other, retained }
 }
 
 /** One family moved EXCEPT the retained rows: the source's ids read (paged), the rest moved in pinned chunks (counted), and the
@@ -559,9 +585,13 @@ export interface TransferMigrationRecord {
    *  with the consent they travelled under. Optional: records written before it carry none. */
   deals?: {
     retained_closed: number
+    /** fix lane FP3: the ENDED deals (TRANSFER_RETAINED_ENDED_DEAL_STATUSES) also kept in the origin. Absent on older records. */
+    retained_ended?: number
     retained_children: Record<string, number>
     moved_open: number
     open_deal_ids: string[]
+    /** fix lane FP3: deals that moved in a status that is neither open nor ended (pre-contract, unknown, none), with that status. */
+    moved_other?: Array<{ id: string; status: string | null }>
     agreement: { request_id: string; consent_by: string | null; consent_at: string | null; consent_channel: string | null; approved_by: string | null } | null
     at: string
   }
@@ -1190,14 +1220,21 @@ export async function runBrokerageTransferMigration(svc: any, input: RunTransfer
       // consent — both written on the record before anything moves (a retry re-plans from what is still in the source).
       const plan = await planDealRetention(svc, sourceId)
       if (!plan.ok) return { error: plan.error }
-      if (plan.open.length && req.consent?.decision !== "consent") return { error: `${plan.open.length} open deal(s) would move without the person's recorded agreement — nothing moved` }
+      // Every deal that travels — open, pre-contract or of unknown status (fix lane FP3) — travels under the same agreement and is
+      // named on the record; an ended deal (lost, archived) stays with the closed ones.
+      const travelling = plan.open.length + plan.other.length
+      if (travelling && req.consent?.decision !== "consent") return { error: `${travelling} deal(s) still in progress would move without the person's recorded agreement — nothing moved` }
       const prevOpen = record.deals?.open_deal_ids ?? []
       const openIds = [...new Set([...prevOpen, ...plan.open])]
+      const prevOther = record.deals?.moved_other ?? []
+      const otherMoved = [...new Map([...prevOther, ...plan.other].map((d) => [d.id, d])).values()]
       record.deals = {
         retained_closed: plan.closed.length,
+        retained_ended: plan.ended.length,
         retained_children: Object.fromEntries(Object.entries(plan.retained).filter(([t]) => t !== "transactions").map(([t, set]) => [t, set.size])),
         moved_open: Math.max(record.deals?.moved_open ?? 0, openIds.length), open_deal_ids: openIds.slice(0, 50),
-        agreement: openIds.length ? { request_id: req.id, consent_by: req.consent?.user_id ?? null, consent_at: req.consent?.at ?? null, consent_channel: req.consent?.channel ?? null, approved_by: approvingAdminUserId ?? null } : null,
+        moved_other: otherMoved.slice(0, 50),
+        agreement: openIds.length || otherMoved.length ? { request_id: req.id, consent_by: req.consent?.user_id ?? null, consent_at: req.consent?.at ?? null, consent_channel: req.consent?.channel ?? null, approved_by: approvingAdminUserId ?? null } : null,
         at: nowIso(deps),
       }
       for (const fam of TRANSFER_DATA_FAMILIES) {

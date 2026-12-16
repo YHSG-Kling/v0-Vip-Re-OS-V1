@@ -225,6 +225,8 @@ export interface ProvisionNumberParams {
    *  overage → hard cap); the staff fleet console leaves this off (staff
    *  provision on a tenant's behalf and see the numbers console directly). */
   enforceTenantAllowance?: boolean
+  /** The person pressing buy (the SESSION's acting user) — named on the purchase's ledger receipt. Fix lane FP3. */
+  actorUserId?: string | null
 }
 
 export type ProvisionNumberResult =
@@ -234,12 +236,48 @@ export type ProvisionNumberResult =
   /** `spendCapRequired` / `overSpendCap` (wave 159 QZ, lane QC2): a PAID number (beyond the plan's included count) refused
    *  BEFORE Twilio because no monthly telephone spending cap is recorded, or because it would not fit the recorded one.
    *  `packetPending` names the owner packet a scope waits on (an office number — m1495). */
-  | { ok: false; error: string; notConfigured?: boolean; capReached?: boolean; priceNotConfigured?: boolean; spendCapRequired?: boolean; overSpendCap?: boolean; packetPending?: string }
+  | { ok: false; error: string; notConfigured?: boolean; capReached?: boolean; priceNotConfigured?: boolean; spendCapRequired?: boolean; overSpendCap?: boolean; packetPending?: string; /** fix lane FP3: the provider SOLD the number and the row was not saved (money spent; reconcile). */ purchasedUnsaved?: boolean }
 
 /** The full purchase pipeline — the ONE implementation both the tenant action
  *  and the staff console run. Failures are honest: a purchase that lands but
- *  fails to save is logged 'failed' with a reconcile note, never swallowed. */
+ *  fails to save is logged 'failed' with a reconcile note, never swallowed.
+ *
+ *  A TENANT purchase RESERVES before it buys (wave 159 round QZ, fix lane FP3 — FP1 B12): the gate, the purchase and the save run
+ *  inside ONE action-ledger claim (withActionLedger, LAW 5) whose detail carries `reserved_numbers`, and the spend gate inside it
+ *  (lib/billing/phone-plan-resolve.ts readTelephoneSpend) counts every OTHER purchase still in flight as bought. Each press is its
+ *  own claim; a claim the ledger refuses refuses the purchase (nothing bought). The claim settles `executed` once the number row
+ *  is saved, `executed` with outcome purchased_not_saved when the provider sold a number the row could not hold (money was spent),
+ *  and `skipped` when nothing was bought — the release. The staff fleet console (no allowance) runs the pipeline as before. */
 export async function provisionNumber(svc: any, params: ProvisionNumberParams): Promise<ProvisionNumberResult> {
+  if (!params.enforceTenantAllowance) return provisionNumberPipeline(svc, params, null)
+  const [{ withActionLedger }, { TELEPHONE_NUMBER_PURCHASE_ACTION }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/billing/phone-plan-resolve")])
+  const reservationKey = `telephony:number_purchase:${params.brokerageId}:${globalThis.crypto.randomUUID()}`
+  return withActionLedger<ProvisionNumberResult>(
+    {
+      brokerageId: params.brokerageId, action: TELEPHONE_NUMBER_PURCHASE_ACTION,
+      actor: params.actorUserId ? { type: "user", userId: params.actorUserId } : { type: "system" },
+      subject: { type: "brokerage", id: params.brokerageId, ref: `${params.scopeType} number` },
+      reasonCode: "HUMAN_REQUESTED", riskClass: "FINANCIAL", systemSource: "number_provisioning", idempotencyKey: reservationKey,
+      // The number itself is named by its last four digits only (the phone_a2p evidence rule below).
+      detail: { reserved_numbers: 1, scope_type: params.scopeType, team_id: params.teamId ?? null, location_id: params.locationId ?? null, requested_last4: params.phoneNumber ? params.phoneNumber.replace(/\D/g, "").slice(-4) || null : null, area_code: params.areaCode ?? null },
+    },
+    () => provisionNumberPipeline(svc, params, { ownIdempotencyKey: reservationKey }),
+    {
+      settle: (r) => r.ok
+        ? { status: "executed", outcome: `purchased:${r.billing ?? "included"}`, providerRef: r.twilioSid, error: null }
+        : r.purchasedUnsaved
+          ? { status: "executed", outcome: "purchased_not_saved", error: r.error }
+          : { status: "skipped", outcome: "not_bought", error: r.error },
+      replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `The purchase could not be recorded (${claim.error}) — nothing was bought.` : "This purchase is already being recorded — nothing more was bought." }),
+    },
+    { client: svc },
+  )
+}
+
+/** The pipeline itself (allowance gate → spend gate → owner checks → search → purchase → persist → audit → bind → registration).
+ *  Module-private: provisionNumber above is its one caller. `reservation` = the calling purchase's own ledger claim (tenant
+ *  purchases), so the spend gate leaves it out of what other purchases hold. */
+async function provisionNumberPipeline(svc: any, params: ProvisionNumberParams, reservation: { ownIdempotencyKey: string } | null): Promise<ProvisionNumberResult> {
   // 0. Plan-allowance gate (tenant purchases only). The bundle is metered resale:
   //    inside the included count is free, beyond it is billable overage, and the
   //    hard cap is a runaway backstop — the ONLY case that blocks a purchase.
@@ -261,7 +299,7 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
     // monthly telephone spending cap the finance seat recorded, and only when every paid number, this one included, fits it
     // (lib/billing/phone-plan-resolve.ts judgeTelephoneSpend). Counted and read with their errors — a refused read refuses.
     const { readTelephoneSpend } = await import("@/lib/billing/phone-plan-resolve")
-    const spend = await readTelephoneSpend(svc, params.brokerageId)
+    const spend = await readTelephoneSpend(svc, params.brokerageId, 1, { ownIdempotencyKey: reservation?.ownIdempotencyKey ?? null })
     if (!spend.ok) return { ok: false, error: spend.error }
     if (!spend.verdict.allowed) return { ok: false, error: spend.verdict.reason ?? "This number would be paid beyond your plan — nothing was bought.", spendCapRequired: spend.verdict.capRequired, overSpendCap: !spend.verdict.capRequired && spend.verdict.perNumberCents !== null }
     if (spend.verdict.paid) { billing = "overage"; monthlyOverageCents = spend.verdict.perNumberCents ?? monthlyOverageCents }
@@ -344,7 +382,7 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
       eventType: "failed", source: params.eventSource, twilioSid: purchasedSid,
       notes: `Number PURCHASED on Twilio but the assignment save failed: ${saveErr.message} -- reconcile manually`,
     })
-    return { ok: false, error: `Number purchased but not saved (${saveErr.message}) -- support has been notified via the audit log` }
+    return { ok: false, error: `Number purchased but not saved (${saveErr.message}) -- support has been notified via the audit log`, purchasedUnsaved: true }
   }
   const numberRowId = (inserted as any)?.id ?? null
 

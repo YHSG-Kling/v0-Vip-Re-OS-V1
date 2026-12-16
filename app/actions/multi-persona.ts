@@ -977,7 +977,7 @@ export async function getTeamDashboard(teamId: string) {
   //   · WHO: the one list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope) must cover the team — the tenant
   //     (owner, compliance read), a team lead's LED teams, an office broker's granted teams or a team based in their office.
   //     Anyone else (an agent, a coordinator, another team's lead) is refused in words. A scope that cannot be read refuses.
-  //   · WHAT: the team's agents NOW (agents.team_id — the operational column), and their open deals, tenant-pinned, read on
+  //   · WHAT: the team's agents NOW (the one precedence rule — see below), and their open deals, tenant-pinned, read on
   //     the service client after that gate, each read's error read (a refused read throws; the page renders the row as before).
   const svc = createServiceClient()
   const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
@@ -998,11 +998,23 @@ export async function getTeamDashboard(teamId: string) {
     || ((scope.kind === "teams" || scope.kind === "offices") && (scope.teamIds.includes(teamId) || (!!teamOffice && scope.locationIds.includes(teamOffice))))
   if (!teamInOversight) throw new Error("This team is outside your oversight — a team lead sees the teams they lead, and an office broker the teams of their office.")
 
-  const { data: teamMembers, error: membersErr } = await svc
-    .from("agents")
-    .select("*")
-    .eq("brokerage_id", auth.brokerageId)
-    .eq("team_id", teamId)
+  // WHO IS ON THE TEAM NOW is the ONE precedence rule (wave 159 round QZ, fix lane FP3 — A-P2-5): lib/kernel/resolve-user-team.ts
+  // resolveTenantAgentTeams, the rule public.agent_team_id() applies in RLS (the lead link → users.team_id → a current
+  // team_members row → agents.team_id). `agents.team_id` alone is the LAST step of that rule: a member moved by users.team_id or a
+  // newer membership still counted here under the old team, and the team they moved to did not show them. A refused roster read
+  // throws, never an empty team. The rows themselves are then read by id, tenant-pinned.
+  const { resolveTenantAgentTeams } = await import("@/lib/kernel/resolve-user-team")
+  const roster = await resolveTenantAgentTeams(svc as never, auth.brokerageId)
+  if (!roster.ok) throw new Error("The team's agents could not be read right now.")
+  const rosterIds = roster.agents.filter((a) => a.teamId === teamId).map((a) => a.agentId)
+  const { data: teamMembers, error: membersErr } = rosterIds.length > 0
+    ? await svc
+        .from("agents")
+        .select("*")
+        .eq("brokerage_id", auth.brokerageId)
+        .in("id", rosterIds)
+        .order("id", { ascending: true })
+    : { data: [] as any[], error: null }
   if (membersErr) throw new Error("The team's agents could not be read right now.")
   const agentIds = ((teamMembers ?? []) as Array<{ id: string }>).map((a) => a.id)
 

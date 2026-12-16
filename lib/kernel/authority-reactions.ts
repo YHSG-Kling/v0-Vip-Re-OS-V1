@@ -258,23 +258,34 @@ export interface MembershipRecheckOutcome {
  *     is eligible, otherwise to the agent who owns the records.
  *   · APPROVALS and COMMAND-CENTER CARDS hold no assignee — they are resolved at read time (approverFor; the list scope), so the
  *     move itself re-routes them; nothing is written for them here.
- * A refused read or write throws (the ledger row settles failed and says why); bounded to QUEUE_PAGE per kind.
+ * A refused read or write throws (the ledger row settles failed and says why).
+ * EVERY READ HERE IS PAGED TO THE END (wave 159 round QZ, fix lane FP3 — A-P2-8). The old lead's open tasks were read unordered up
+ * to QUEUE_PAGE and only then narrowed to the mover's records: a lead with more open tasks than that kept, silently, every task the
+ * planner left out — on records they no longer reach — and the receipt said `tasks=N` as if N were all. The posts and newsletters
+ * had the same cap. Now each list is read in full by the ONE pager (lib/kernel/resolve-user-team.ts readRosterPages, ordered by
+ * id) BEFORE anything is changed, so a row that leaves the list cannot shift a page; a list too long to finish refuses in words
+ * (the ledger row settles failed with that reason) instead of reading part of it as the whole. The mover's records are matched in
+ * chunks, so a long task list never becomes one over-long `in (...)` filter.
  */
+const OWNED_ID_CHUNK = 200
 async function rerouteTeamMoveWork(svc: Svc, brokerageId: string, userId: string, m: { fromTeamId: string | null; toTeamId: string | null }, now: Date): Promise<{ queueReturned: number; tasksRerouted: number }> {
   const { delegatedQueueVerdict } = await import("@/lib/marketing/agent-delegated-work")
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   let queueReturned = 0
-  const { data: posts, error: pErr } = await svc.from("social_posts").select("id, brokerage_id, post_brief, social_account_id").eq("brokerage_id", brokerageId).eq("user_id", userId).eq("status", "scheduled").limit(QUEUE_PAGE)
-  if (pErr) throw new Error(`the scheduled posts could not be read: ${pErr.message}`)
-  for (const post of (posts ?? []) as Array<{ id: string; brokerage_id: string | null; post_brief: unknown; social_account_id: string | null }>) {
+  const posts = await readRosterPages<{ id: string; brokerage_id: string | null; post_brief: unknown; social_account_id: string | null }>((from, to) =>
+    svc.from("social_posts").select("id, brokerage_id, post_brief, social_account_id").eq("brokerage_id", brokerageId).eq("user_id", userId).eq("status", "scheduled").order("id", { ascending: true }).range(from, to))
+  if (!posts.ok) throw new Error(`the scheduled posts could not be read in full: ${posts.error}`)
+  for (const post of posts.rows) {
     if ((await delegatedQueueVerdict(svc as never, post, now, "social_posts")).verdict === "returned") queueReturned += 1
   }
   const { data: ag, error: agErr } = await svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId).maybeSingle()
   if (agErr) throw new Error(`the agent profile could not be read: ${agErr.message}`)
   const agentId = (ag as { id?: string } | null)?.id ?? null
   if (!agentId) return { queueReturned, tasksRerouted: 0 }
-  const { data: letters, error: nErr } = await svc.from("newsletter_campaigns").select("id, brokerage_id").eq("brokerage_id", brokerageId).eq("agent_id", agentId).eq("status", "scheduled").limit(QUEUE_PAGE)
-  if (nErr) throw new Error(`the scheduled newsletters could not be read: ${nErr.message}`)
-  for (const n of (letters ?? []) as Array<{ id: string; brokerage_id: string | null }>) {
+  const letters = await readRosterPages<{ id: string; brokerage_id: string | null }>((from, to) =>
+    svc.from("newsletter_campaigns").select("id, brokerage_id").eq("brokerage_id", brokerageId).eq("agent_id", agentId).eq("status", "scheduled").order("id", { ascending: true }).range(from, to))
+  if (!letters.ok) throw new Error(`the scheduled newsletters could not be read in full: ${letters.error}`)
+  for (const n of letters.rows) {
     if ((await delegatedQueueVerdict(svc as never, n, now, "newsletter_campaigns")).verdict === "returned") queueReturned += 1
   }
 
@@ -294,17 +305,22 @@ async function rerouteTeamMoveWork(svc: Svc, brokerageId: string, userId: string
   if (!oldLead.agentId) return { queueReturned, tasksRerouted: 0 }
   if (oldLead.userId === userId) return { queueReturned, tasksRerouted: 0 }
   const { CLOSED_TASK_STATUSES } = await import("@/lib/agents/agent-deactivation")
-  const { data: tasks, error: tErr } = await svc.from("tasks").select("id, contact_id, transaction_id, listing_id").eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", oldLead.agentId)
-    .not("status", "in", `(${CLOSED_TASK_STATUSES.join(",")})`).limit(QUEUE_PAGE)
-  if (tErr) throw new Error(`the old team lead's open tasks could not be read: ${tErr.message}`)
-  const open = (tasks ?? []) as Array<{ id: string; contact_id: string | null; transaction_id: string | null; listing_id: string | null }>
+  const oldLeadAgentId = oldLead.agentId
+  const tasks = await readRosterPages<{ id: string; contact_id: string | null; transaction_id: string | null; listing_id: string | null }>((from, to) =>
+    svc.from("tasks").select("id, contact_id, transaction_id, listing_id").eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", oldLeadAgentId)
+      .not("status", "in", `(${CLOSED_TASK_STATUSES.join(",")})`).order("id", { ascending: true }).range(from, to))
+  if (!tasks.ok) throw new Error(`the old team lead's open tasks could not be read in full: ${tasks.error}`)
+  const open = tasks.rows
   if (!open.length) return { queueReturned, tasksRerouted: 0 }
   const owned = async (table: "contacts" | "transactions" | "listings", ids: Array<string | null>): Promise<Set<string>> => {
     const want = [...new Set(ids.filter((x): x is string => !!x))]
-    if (!want.length) return new Set()
-    const { data, error } = await svc.from(table).select("id").eq("brokerage_id", brokerageId).eq("agent_id", agentId).in("id", want)
-    if (error) throw new Error(`the agent's ${table} could not be read: ${error.message}`)
-    return new Set(((data ?? []) as Array<{ id: string }>).map((r) => r.id))
+    const out = new Set<string>()
+    for (let i = 0; i < want.length; i += OWNED_ID_CHUNK) {
+      const { data, error } = await svc.from(table).select("id").eq("brokerage_id", brokerageId).eq("agent_id", agentId).in("id", want.slice(i, i + OWNED_ID_CHUNK))
+      if (error) throw new Error(`the agent's ${table} could not be read: ${error.message}`)
+      for (const r of (data ?? []) as Array<{ id: string }>) out.add(r.id)
+    }
+    return out
   }
   const [contacts, deals, listings] = await Promise.all([owned("contacts", open.map((t) => t.contact_id)), owned("transactions", open.map((t) => t.transaction_id)), owned("listings", open.map((t) => t.listing_id))])
   const theirs = open.filter((t) => (t.contact_id && contacts.has(t.contact_id)) || (t.transaction_id && deals.has(t.transaction_id)) || (t.listing_id && listings.has(t.listing_id)))

@@ -235,14 +235,31 @@ export function judgeTelephoneSpend(p: { activeNumbers: number; includedNumbers:
 }
 
 /**
- * The spend verdict from live rows: the plan's bundle and rate (the same resolver the allowance uses), the ACTIVE number count
- * and the recorded cap — each read with its error checked. A refused read is `ok:false` (the purchase door refuses), never a guess.
+ * THE RESERVATION (wave 159 round QZ, fix lane FP3 — FP1 B12). The cap was CHECKED and not RESERVED: two purchases pressed at once
+ * each counted the active numbers before either number was saved, each fit the cap alone, and both were bought — together over
+ * it. Now every tenant purchase runs inside the action ledger (lib/voice/number-provisioning.ts provisionNumber) under this action
+ * name, its claim carrying `detail.reserved_numbers`, and this read counts every OTHER claim still in flight as already bought —
+ * the paid-egress shape (lib/vendor-governance/paid-egress.ts reservePaidEgressBudget): each door INSERTS its claim before it
+ * READS the others, so of two concurrent purchases at least one sees the other; both may refuse when only one fits (the
+ * conservative side), never both pass. A purchase that ends settles its claim (executed once its number row is saved — the
+ * active count then holds it; skipped when nothing was bought — that is the release). A claim not touched for
+ * TELEPHONE_RESERVATION_HOLD_MINUTES holds nothing (a run that died). The claims are paged to the end; a refused read refuses.
+ */
+export const TELEPHONE_NUMBER_PURCHASE_ACTION = "telephony.number.purchase" as const
+const TELEPHONE_RESERVATION_HOLD_MINUTES = 15
+
+/**
+ * The spend verdict from live rows: the plan's bundle and rate (the same resolver the allowance uses), the ACTIVE number count,
+ * the numbers other purchases have RESERVED and not yet saved (above), and the recorded cap — each read with its error checked.
+ * A refused read is `ok:false` (the purchase door refuses), never a guess. `ownIdempotencyKey` is the calling purchase's own
+ * claim, left out of what is held.
  */
 export async function readTelephoneSpend(
   svc: Svc,
   brokerageId: string,
   adding = 1,
-): Promise<{ ok: true; verdict: TelephoneSpendVerdict; activeNumbers: number; includedNumbers: number } | { ok: false; error: string }> {
+  opts: { ownIdempotencyKey?: string | null; now?: Date } = {},
+): Promise<{ ok: true; verdict: TelephoneSpendVerdict; activeNumbers: number; includedNumbers: number; heldNumbers: number } | { ok: false; error: string }> {
   // STRICT (fix lane FP1 — review A, P2-9): this verdict is what the purchase door buys on, so a plan or allowance that cannot be
   // read refuses — it never falls back to a default bundle.
   const plan = await readTenantPhoneAllowance(svc, brokerageId)
@@ -256,10 +273,31 @@ export async function readTelephoneSpend(
   if (countErr) return { ok: false, error: `Your active numbers could not be counted (${countErr.message}) — nothing was bought.` }
   const { data: b, error: bErr } = await svc.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle()
   if (bErr || !b) return { ok: false, error: `Your telephone spending cap could not be read${bErr ? ` (${bErr.message})` : ""} — nothing was bought.` }
+  // The numbers OTHER purchases have reserved and not yet saved (the reservation above).
+  const now = opts.now ?? new Date()
+  const windowStart = new Date(now.getTime() - TELEPHONE_RESERVATION_HOLD_MINUTES * 60_000).toISOString()
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  type Claim = { idempotency_key: string | null; detail: Record<string, unknown> | null; created_at: string | null; updated_at: string | null }
+  const claims = await readRosterPages<Claim>((from, to) => svc.from("agent_action_ledger")
+    .select("id, idempotency_key, detail, created_at, updated_at")
+    .eq("brokerage_id", brokerageId).eq("action", TELEPHONE_NUMBER_PURCHASE_ACTION).eq("status", "proposed")
+    .not("detail->>reserved_numbers", "is", null)
+    .or(`created_at.gte.${windowStart},updated_at.gte.${windowStart}`)
+    .order("id", { ascending: true }).range(from, to))
+  if (!claims.ok) return { ok: false, error: `The numbers already being bought could not be read (${claims.error}) — nothing was bought.` }
+  const at = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : 0)
+  let heldNumbers = 0
+  for (const c of claims.rows) {
+    if (opts.ownIdempotencyKey && c.idempotency_key === opts.ownIdempotencyKey) continue
+    const n = Math.floor(Number(c.detail?.reserved_numbers))
+    if (!(n > 0)) continue
+    if (now.getTime() - Math.max(at(c.created_at), at(c.updated_at)) > TELEPHONE_RESERVATION_HOLD_MINUTES * 60_000) continue
+    heldNumbers += n
+  }
   const activeNumbers = count ?? 0
   const verdict = judgeTelephoneSpend({
-    activeNumbers, includedNumbers: allowance.includedNumbers, overageNumberCents: allowance.overageNumberCents,
+    activeNumbers: activeNumbers + heldNumbers, includedNumbers: allowance.includedNumbers, overageNumberCents: allowance.overageNumberCents,
     capCents: parseTelephoneSpendCap((b as { billing_metadata?: unknown }).billing_metadata), adding,
   })
-  return { ok: true, verdict, activeNumbers, includedNumbers: allowance.includedNumbers }
+  return { ok: true, verdict, activeNumbers, includedNumbers: allowance.includedNumbers, heldNumbers }
 }
