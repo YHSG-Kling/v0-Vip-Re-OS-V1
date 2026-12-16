@@ -20,6 +20,12 @@
  *         and funded deals and every row linked to them, moves open deals under the recorded consent, and writes that agreement
  *         on the migration record; a commission's split row carries the team of record (metadata.team_id) and the team P&L
  *         credits a stamped commission to that team whoever its agent is with now.
+ *   157E  (integrator ruling) the departing agent's own-plan offer is reachable WITHOUT a seat: a signed link (the one
+ *         purpose-token signer, lib/security/secret-crypto.ts, purpose SPONSOR_OFFER_LINK_PURPOSE) bound to the person, the offer
+ *         and the offer's state, expiring with the offer's window. Its landing page (app/own-plan/[token]/page.tsx, public by name,
+ *         outside the tenant shell) lets them accept and start their own plan and nothing else. POSITIVE: the suspended agent opens
+ *         and accepts through the link, then starts the plan. NEGATIVE: the link reads no tenant record; an expired, reused,
+ *         tampered, other-purpose or other-user link is refused; the suspended seat's normal sign-in is still refused.
  *
  * Loaded from W159QM2_ROOT (default: this tree) so the same file run against the base tree shows each NEGATIVE red there.
  * SIMULATED: no live database, no row security, no CHECK / FK, no provider, no model, no send. Every id is fixed. Console
@@ -27,7 +33,9 @@
  *
  * Stubbed with registerHooks (counted, never a product edit): server-only, next/cache (revalidations recorded), next/headers,
  * next/navigation; the supabase clients (the in-memory client; auth.getUser answers the seat; rpc refused, never faked); the
- * model router; every dispatcher; the kernel event emitter and lifecycle transition.
+ * model router; every dispatcher (e-mail recipients recorded); the kernel event emitter and lifecycle transition; createTenantCore
+ * ONLY while a check sets a counted stand-in (every other tenant-creation export is the real one); password sign-in answers as a
+ * named user and sign-out is counted. "use client" components are inert stand-ins of the same export names.
  *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx --conditions=react-server scripts/wave159-qm2-guard.ts
  * Red at base:  W159QM2_ROOT=<base tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx --conditions=react-server scripts/wave159-qm2-guard.ts
@@ -37,6 +45,7 @@ import { readFileSync, existsSync, statSync, readdirSync } from "node:fs"
 import { pathToFileURL, fileURLToPath } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
+import { randomBytes } from "node:crypto"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
@@ -53,9 +62,16 @@ function check(name: string, ok: boolean, detail?: unknown) {
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
+// A throwaway signing key for the one purpose-token signer (lib/security/secret-crypto.ts) — generated here, never printed, never real.
+process.env.SECRETS_ENCRYPTION_KEY = randomBytes(32).toString("hex")
+process.env.NEXT_PUBLIC_APP_URL = "https://app.example.test"
 const G = globalThis as any
 G.__QM2 = { mem: null as MemClient | null, seat: null as string | null, refuse: null as null | ((table: string, method: string, args: unknown[]) => boolean),
-  calls: { model: 0, sends: 0, emit: 0, lifecycle: 0 }, revalidated: [] as string[] }
+  calls: { model: 0, sends: 0, emit: 0, lifecycle: 0, signOut: 0, tenants: 0 }, revalidated: [] as string[], sentTo: [] as string[],
+  /** The own-plan start's new account (lib/kernel/tenant-creation.ts createTenantCore) — a counted stand-in when set, never Stripe. */
+  createTenant: null as null | ((svc: unknown, input: Record<string, any>) => Promise<unknown>),
+  /** Who a password sign-in authenticates as (app/actions/auth.ts loginUser) — the password itself is never checked here. */
+  signInAs: null as string | null }
 type Refusal = { data: null; error: { message: string; code: string } }
 const REFUSAL: Refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
 /** The live partial unique index organization_members_active_scope_key — ONE active row per (tenant, user, scope, office, team) —
@@ -75,7 +91,9 @@ const activeScopeDuplicate = (table: string, method: string, args: unknown[]): R
 G.__QM2.base = () => {
   const m = G.__QM2.mem as MemClient
   const client: any = m as any
-  client.auth = { getUser: async () => ({ data: { user: G.__QM2.seat ? { id: G.__QM2.seat, email: "seat@example.test", user_metadata: {}, app_metadata: {} } : null }, error: G.__QM2.seat ? null : { message: "no session" } }) }
+  client.auth = { getUser: async () => ({ data: { user: G.__QM2.seat ? { id: G.__QM2.seat, email: "seat@example.test", user_metadata: {}, app_metadata: {} } : null }, error: G.__QM2.seat ? null : { message: "no session" } }),
+    signInWithPassword: async () => (G.__QM2.signInAs ? { data: { user: { id: G.__QM2.signInAs, email: "seat@example.test" }, session: {} }, error: null } : { data: { user: null, session: null }, error: { message: "Invalid login credentials" } }),
+    signOut: async () => { G.__QM2.calls.signOut++; return { error: null } } }
   if (typeof client.rpc !== "function") client.rpc = async (fn: string) => ({ data: null, error: { message: `rpc ${fn} is not modelled (refused, not faked)`, code: "42883" } })
   const userRule = G.__QM2.refuse as null | ((t: string, k: string, a: unknown[]) => boolean)
   const realFrom = m.from.bind(m)
@@ -102,10 +120,12 @@ const OVERRIDE: Record<string, string> = {
   "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__QM2.base() }; export async function createServerClient(){ return globalThis.__QM2.base() }",
   "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__QM2.base() }",
   "lib/ai/models.ts": `export async function generateTextRouted(){ ${C}.model++; return { text: 'stub', usage: {} } }; export async function generateObjectRouted(){ ${C}.model++; return { object: {}, usage: {} } }`,
-  "lib/providers/dispatch.ts": `const s = () => { ${C}.sends++; return { success: true, providerKey: 'simulated', messageId: 'sim-' + ${C}.sends } }; export async function dispatchEmail(){ return s() }; export async function dispatchPlatformEmail(){ return s() }; export async function dispatchSms(){ return s() }; export async function dispatchDirectMail(){ return s() }; export async function dispatchVideo(){ return s() }`,
+  "lib/providers/dispatch.ts": `const s = () => { ${C}.sends++; return { success: true, providerKey: 'simulated', messageId: 'sim-' + ${C}.sends } }; export async function dispatchEmail(p){ globalThis.__QM2.sentTo.push(String(p?.to ?? '')); return s() }; export async function dispatchPlatformEmail(){ return s() }; export async function dispatchSms(){ return s() }; export async function dispatchDirectMail(){ return s() }; export async function dispatchVideo(){ return s() }`,
   "lib/kernel/emit.ts": `export async function emitKernelEvent(){ ${C}.emit++; return { inserted: true, lifecycleEventId: 'ev-' + ${C}.emit, fanOutOk: true, error: null } }`,
   "lib/kernel/lifecycle.ts": `export async function transitionLifecycle(){ ${C}.lifecycle++; return { success: true } }`,
   "lib/identity/ensure-agent-context.ts": "export async function ensureAgentContextInPlace(){}",
+  // Only createTenantCore is routed (when a check sets G.__QM2.createTenant): every other export is the real module's.
+  "lib/kernel/tenant-creation.ts": `import { createTenantCore as __realCTC } from ${JSON.stringify(pathToFileURL(join(process.env.W159QM2_ROOT || process.cwd(), "lib/kernel/tenant-creation.ts")).href)}; export async function createTenantCore(s, i){ const f = globalThis.__QM2.createTenant; if (f) { ${C}.tenants++; return f(s, i) } return __realCTC(s, i) }`,
 }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
@@ -121,6 +141,8 @@ function clientStub(file: string): string | null {
   if (!/^\s*["']use client["']/.test(stripComments(src))) return null
   const names = new Set<string>()
   for (const m of src.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)) names.add(m[1])
+  // …and an export LIST (`export { Button, buttonVariants }`, `export { X as Y }`) — the shadcn components export that way.
+  for (const m of stripComments(src).matchAll(/^export\s*\{([^}]*)\}/gm)) for (const part of m[1].split(",")) { const n = part.trim().split(/\s+as\s+/).pop()?.trim(); if (n && /^[A-Za-z_$][\w$]*$/.test(n) && n !== "default") names.add(n) }
   const hasDefault = /^export\s+default\b/m.test(src)
   return [...names].map((n) => `export function ${n}(){ return null }`).join("; ") + (hasDefault ? "; export default function ClientStub(){ return null }" : "")
 }
@@ -223,7 +245,7 @@ type Drive = { r: any; writes: Array<{ table: string; op: string; matched: numbe
 /** A fresh world (unless `keep`), the seat signed in, the call made quietly; what it wrote and called is returned beside its result. */
 async function drive(seat: string | null, f: () => Promise<any>, opts: { world?: () => MemClient; prep?: (t: Record<string, Row[]>) => void; refuse?: (table: string, method: string, args: unknown[]) => boolean; keep?: boolean } = {}): Promise<Drive> {
   if (!opts.keep) G.__QM2.mem = (opts.world ?? teamWorld)()
-  G.__QM2.seat = seat; G.__QM2.refuse = opts.refuse ?? null; G.__QM2.revalidated = []
+  G.__QM2.seat = seat; G.__QM2.refuse = opts.refuse ?? null; G.__QM2.revalidated = []; G.__QM2.sentTo = []
   for (const k of Object.keys(G.__QM2.calls)) G.__QM2.calls[k] = 0
   if (opts.prep) opts.prep((G.__QM2.mem as MemClient).tables)
   const before = ((G.__QM2.mem as MemClient).writes ?? []).length
@@ -469,6 +491,223 @@ async function main() {
     check("QZ11 NEGATIVE (fail closed) the seat cannot be switched off → the agent row is NOT deactivated either, and the result says why",
       seatHeld.r?.agentDeactivated === false && agentRow(AGA1)?.is_active === true && user(U_AGA1)?.status === "active" && /could not be switched off/.test(String(seatHeld.r?.seatNotEnded ?? "")),
       { r: seatHeld.r && { deact: seatHeld.r.agentDeactivated, why: seatHeld.r.seatNotEnded }, agent: agentRow(AGA1)?.is_active })
+  }
+
+  // ═══ 157E · THE OWN-PLAN OFFER WITHOUT A SEAT (integrator ruling on the 157E open item) ══════════════════════════════════════
+  section("157E (integrator ruling) · the departing agent's own-plan offer opens WITHOUT a seat — a signed, expiring link bound to the person and the offer")
+  {
+    const SC = await load("lib/kernel/sponsor-conversion.ts")
+    const ACT = await load("app/actions/sponsor-conversion.ts")
+    const AUTH = await load("app/actions/auth.ts")
+    const CRYPTO = await load("lib/security/secret-crypto.ts")
+    const AUTHC = await load("app/constants/auth.ts")
+    const PAGE = await load("app/own-plan/[token]/page.tsx")
+    const fn = (m: any, k: string) => typeof m?.[k] === "function"
+    const DAY = 86_400_000, REAL = Date.now()
+    const OFFER = id("5", 1), OFFER_B = id("5", 2), TEAM_OFFER = id("5", 3), NEW_B = id("1", 9), TX_HIST = id("d", 201), SUB = id("4", 1)
+    // The purpose's one spelling is the signer's export; the literal is only the fallback at base, where that export is absent.
+    const PURPOSE = String(CRYPTO.SPONSOR_OFFER_LINK_PURPOSE ?? "sponsor-conversion-offer-link:v1")
+    const offerRow = (oid: string, uid: string, kind: "agent" | "team", paidThrough: number, status = "offered", seatIds: string[] = [uid]): Row => {
+      const pt = new Date(paidThrough).toISOString(), we = new Date(paidThrough + 30 * DAY).toISOString()
+      return { id: oid, brokerage_id: BA, payer_subscription_id: SUB, subject_user_id: uid, subject_kind: kind, team_id: kind === "team" ? TA1 : null, cycle_key: `${SUB}:2026-01-01#1`,
+        trigger: "sponsorship_removed", paid_through_at: pt, window_ends_at: we, status, offered_tier: "solo_agent", terms_digest: `digest-${oid.slice(-4)}`,
+        terms: { version: 1, sponsor: { brokerage_id: BA, name: "Tenant A" }, kind, subject_name: kind === "team" ? "Team One" : "Agent One", tier: "solo_agent", tier_label: "Solo Agent",
+          seats: seatIds.length, seat_cap: 2, seat_user_ids: seatIds, price: { configured: true, custom_priced: false, monthly_cents: 9900, annual_cents: 99000, setup_fee_cents: null, currency: "usd" },
+          paid_through_at: pt, effective_at: pt, window_ends_at: we, window_days: 30, charge_statement: "Nothing is charged unless you accept these exact terms and then pay on the checkout page.",
+          continues: ["Your own profile"], needs_permission: [], stays_with_brokerage: ["Client records"], licence_note: null, controller_deadline_note: "" },
+        consent: null, holds: null, decided_at: null, converted_brokerage_id: null, converted_subscription_id: null, created_at: V0, updated_at: V0 }
+    }
+    /** Agent 1 has LEFT (sponsorship removed): the seat is switched off, the agent row inactive, an own-plan offer open, and the
+     *  former brokerage still holds their closed deal at a named address and their client — the records the link must never reach. */
+    const departed = (paidThrough: number, status = "offered") => (t: Record<string, Row[]>) => {
+      user(U_AGA1)!.status = "suspended"; agentRow(AGA1)!.is_active = false
+      t.sponsor_conversion_offers = [offerRow(OFFER, U_AGA1, "agent", paidThrough, status), offerRow(OFFER_B, U_AGA2, "agent", paidThrough),
+        offerRow(TEAM_OFFER, U_LEADA1, "team", paidThrough, "offered", [U_LEADA1, U_AGA1, U_AGA2])]
+      t.transactions.push({ id: TX_HIST, brokerage_id: BA, agent_id: AGA1, contact_id: C_A1, status: "closed", close_date: "2026-05-20", property_address: "12 Hidden Lane" })
+      t.subscriptions = [{ id: SUB, brokerage_id: BA, status: "active", current_period_end: new Date(paidThrough).toISOString(), cancel_at: null, tier_id: null }]
+      t.sequence_enrollments = []
+    }
+    const LEAKS = ["Avery", "a1@example.test", "12 Hidden Lane", TX_HIST, C_A1, BA, U_AGA2, U_LEADA1, AGA1, AGA2]
+    const leaked = (x: unknown) => { const j = JSON.stringify(x ?? null); return LEAKS.filter((v) => j.includes(v)) }
+    const mint = (claims: Record<string, string>, ttlSeconds: number, at = REAL, purpose = PURPOSE): string | null =>
+      fn(CRYPTO, "signPurposeToken") ? CRYPTO.signPurposeToken(purpose, claims, { ttlSeconds, now: at }) : null
+    /** A link carrying the claims the kernel's minter signs ({ u, o, s } — lib/kernel/sponsor-conversion.ts sponsorOfferLink, not
+     *  exported), living until the offer's window end. The kernel's OWN minting is held by source (157E-L2) and driven at the
+     *  acceptance, whose 'accepted' link the kernel mints and e-mails (157E-P3). */
+    const link = (status: "offered" | "accepted", oid = OFFER, uid = U_AGA1, paidThrough = REAL - DAY): string | null =>
+      mint({ u: uid, o: oid, s: status }, Math.floor((paidThrough + 30 * DAY - REAL) / 1000))
+    const form = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f }
+    const redirectOf = (d: Drive): string => (/^REDIRECT:(.*)$/.exec(String(d.r?.__threw ?? "")) ?? [])[1] ?? ""
+    const offer = (oid = OFFER) => T("sponsor_conversion_offers").find((r) => r.id === oid)
+    const view = (token: string | null) => fn(ACT, "getSponsorOfferByLinkAction") ? ACT.getSponsorOfferByLinkAction(String(token ?? "")) : Promise.resolve({ __absent: "getSponsorOfferByLinkAction" })
+    const respond = (o: Record<string, string>) => fn(ACT, "respondToSponsorOfferByLinkAction") ? ACT.respondToSponsorOfferByLinkAction(form(o)) : Promise.resolve({ __absent: "respondToSponsorOfferByLinkAction" })
+    const start = (token: string | null) => fn(ACT, "startSponsorOwnPlanByLinkAction") ? ACT.startSponsorOwnPlanByLinkAction(form({ token: String(token ?? "") })) : Promise.resolve({ __absent: "startSponsorOwnPlanByLinkAction" })
+    const render = (token: string | null, searchParams: Record<string, string> = {}) =>
+      fn(PAGE, "default") ? PAGE.default({ params: Promise.resolve({ token: String(token ?? "") }), searchParams: Promise.resolve(searchParams) }) : Promise.resolve({ __absent: "app/own-plan/[token]/page.tsx" })
+    /** Every string a rendered tree carries (text and string props), and every <form> with its action and fields. */
+    const walk = (node: any, out: { text: string[]; forms: Array<{ action: unknown; fields: Record<string, string> }> } = { text: [], forms: [] }) => {
+      if (node == null || typeof node === "boolean") return out
+      if (typeof node === "string" || typeof node === "number") { out.text.push(String(node)); return out }
+      if (Array.isArray(node)) { for (const n of node) walk(n, out); return out }
+      if (typeof node === "object" && node.props) {
+        if (node.type === "form") {
+          const fields: Record<string, string> = {}
+          const inputs = (n: any): void => { if (n == null || typeof n !== "object") return; if (Array.isArray(n)) { n.forEach(inputs); return } if (n.type === "input" && n.props?.name) fields[n.props.name] = String(n.props.value ?? ""); inputs(n.props?.children) }
+          inputs(node.props.children)
+          out.forms.push({ action: node.props.action, fields })
+        }
+        for (const [k, v] of Object.entries(node.props)) { if (k === "children") walk(v, out); else if (typeof v === "string") out.text.push(v) }
+      }
+      return out
+    }
+    G.__QM2.createTenant = async (svc: any, input: Record<string, any>) => {
+      const ad = input.adoptExistingOwner as { userId: string }
+      ;(G.__QM2.mem as MemClient).tables.brokerages.push({ id: NEW_B, name: String(input.brokerageName), plan_tier: String(input.tier), status: "active" })
+      const { data, error } = await svc.from("users").update({ brokerage_id: NEW_B }).eq("id", ad.userId).is("brokerage_id", null).select("id")
+      if (error || (data ?? []).length !== 1) return { ok: false, error: "the account could not be anchored" }
+      ;(G.__QM2.mem as MemClient).tables.agents.push(ag(id("c", 99), ad.userId, NEW_B, null, null))
+      return { ok: true, brokerageId: NEW_B, subscriptionId: id("4", 9), checkoutUrl: "https://checkout.stripe.example.test/own-plan" }
+    }
+
+    // ── the link itself: the one signer, a named ceiling, bound claims ──
+    const t30 = mint({ u: U_AGA1, o: OFFER, s: "offered" }, 30 * 86_400)
+    check("157E-L1 the offer link is the ONE purpose-token signer's (lib/security/secret-crypto.ts), allowed past the hour by a NAMED ceiling: a 30-day link mints, one past 396 days does not, every other purpose keeps the one-hour ceiling, and an inherited key ('constructor') is no ceiling",
+      !!t30 && mint({}, 397 * 86_400) === null && mint({}, 3601, REAL, "p:test") === null && mint({}, 3600, REAL, "p:test") !== null && mint({}, 30 * 86_400, REAL, "constructor") === null,
+      { t30: !!t30 })
+    const L0 = link("offered")
+    const claims = fn(SC, "verifySponsorOfferLink") ? SC.verifySponsorOfferLink(L0, new Date(REAL)) : null
+    const scSrc = stripComments(src("lib/kernel/sponsor-conversion.ts"))
+    check("157E-L2 the kernel's minter binds the link to the person's user id, the offer id and the offer's state, living until the offer's own window end (stripped source); the verifier hands those three back and refuses the link once that window has passed",
+      /signPurposeToken\(SPONSOR_OFFER_LINK_PURPOSE,\s*\{\s*u:\s*offer\.subject_user_id,\s*o:\s*offer\.id,\s*s:\s*offer\.status\s*\}/.test(scSrc)
+        && /const ttlSeconds = Math\.floor\(\(Date\.parse\(offer\.window_ends_at\) - now\.getTime\(\)\) \/ 1000\)/.test(scSrc)
+        && !!L0 && claims?.userId === U_AGA1 && claims?.offerId === OFFER && claims?.state === "offered"
+        && SC.verifySponsorOfferLink(L0, new Date(REAL + 30 * DAY + 60_000)) === null && SC.verifySponsorOfferLink(L0, new Date(REAL + 28 * DAY)) !== null,
+      { claims })
+    check("157E-L3 the issuance e-mail carries the signed link to the landing page outside the tenant shell (stripped source), and the shell link remains only as the no-key fallback",
+      /sponsorOfferLink\(\{\s*id:\s*offerId,\s*subject_user_id:\s*d\.subjectUserId,\s*status:\s*"offered"/.test(src("lib/kernel/sponsor-conversion.ts") && stripComments(src("lib/kernel/sponsor-conversion.ts")))
+        && /token \? `\$\{base\}\$\{SPONSOR_OFFER_LINK_ROUTE\}\/\$\{token\}` : `\$\{base\}\/dashboard\/admin\/billing\?offer=/.test(stripComments(src("lib/kernel/sponsor-conversion.ts"))))
+    check("157E-L4 the landing route is PUBLIC by name (no session read, no 307 to /login) and is not under the tenant shell; the shell stays protected",
+      fn(AUTHC, "classifyProxyPath") && AUTHC.classifyProxyPath(`/own-plan/${L0 ?? "x.y"}`) === "public" && AUTHC.classifyProxyPath("/dashboard/admin/billing") === "protected"
+        && existsSync(join(ROOT, "app/own-plan/[token]/page.tsx")) && !existsSync(join(ROOT, "app/dashboard/own-plan")),
+      fn(AUTHC, "classifyProxyPath") ? AUTHC.classifyProxyPath(`/own-plan/${L0 ?? "x.y"}`) : "absent")
+
+    // ── POSITIVE: the suspended agent opens the offer through the link and accepts ──
+    const pt = REAL - DAY
+    const opened = await drive(null, () => view(L0), { prep: departed(pt) })
+    const t = opened.r?.terms
+    check("157E-P1 POSITIVE the SUSPENDED agent (no seat, no session) opens their offer through the link: its terms come back — the plan, the price, the start date, the terms digest to agree to",
+      user(U_AGA1)?.status === "suspended" && opened.r?.ok === true && t?.state === "offered" && t?.tierLabel === "Solo Agent" && t?.price?.monthlyCents === 9900 && t?.termsDigest === `digest-${OFFER.slice(-4)}` && t?.startsAt === new Date(pt).toISOString(),
+      opened.r)
+    const touched = new Set<string>()
+    await drive(null, () => view(L0), { prep: departed(pt), refuse: (table) => { touched.add(table); return false } })
+    check("157E-N1 NEGATIVE the same link reads NO tenant record: the one table it touches is the offer, and what it returns carries none of the former brokerage's client, deal, address, ids or other people (positive control: the raw offer row and the world DO carry them)",
+      opened.r?.ok === true && [...touched].join(",") === "sponsor_conversion_offers" && leaked(opened.r).length === 0
+        && leaked(T("sponsor_conversion_offers")).length > 0 && leaked(T("contacts")).includes("Avery"),
+      { touched: [...touched], leaked: leaked(opened.r) })
+    const pageD = await drive(null, () => render(L0), { prep: departed(pt) })
+    const pg = walk(pageD.r)
+    const acceptForm = pg.forms.find((f) => f.fields.decision === "accept")
+    check("157E-P2 POSITIVE the landing page renders the offer for the link — the terms and an accept form carrying the link and the terms digest, a decline form, and no tenant record anywhere on it",
+      !pageD.r?.__absent && !pageD.r?.__threw && pg.text.some((s) => /Solo Agent/.test(s)) && !!acceptForm && acceptForm.fields.token === L0 && acceptForm.fields.termsDigest === `digest-${OFFER.slice(-4)}`
+        && acceptForm.action === ACT.respondToSponsorOfferByLinkAction && pg.forms.some((f) => f.fields.decision === "decline") && leaked(pg.text).length === 0,
+      { absent: pageD.r?.__absent, threw: pageD.r?.__threw, forms: pg.forms.map((f) => f.fields), leaked: leaked(pg.text) })
+    const pageSrc = stripComments(src("app/own-plan/[token]/page.tsx"))
+    check("157E-N2 NEGATIVE the page reads no session and no table of its own (stripped source): its one read and its two writes are the link doors",
+      pageSrc.length > 0 && !/\.from\(|createClient|createServiceClient|getUser|cookies\(/.test(pageSrc) && /getSponsorOfferByLinkAction\(/.test(pageSrc) && /action=\{respondToSponsorOfferByLinkAction\}/.test(pageSrc) && /action=\{startSponsorOwnPlanByLinkAction\}/.test(pageSrc))
+    const accepted = await drive(null, () => respond({ token: String(L0), decision: "accept", termsDigest: `digest-${OFFER.slice(-4)}`, billingCycle: "monthly" }), { prep: departed(pt) })
+    const next = /^\/own-plan\/([^?]+)\?done=accepted&emailed=1$/.exec(redirectOf(accepted))?.[1] ?? ""
+    const nextClaims = next && fn(SC, "verifySponsorOfferLink") ? SC.verifySponsorOfferLink(decodeURIComponent(next)) : null
+    // The KERNEL minted this one (lib/kernel/sponsor-conversion.ts respondToSponsorOfferByLink → sponsorOfferLink): its binding and
+    // its life are the kernel's, not the guard's.
+    const nextLives = !!next && SC.verifySponsorOfferLink(decodeURIComponent(next), new Date(REAL + 28 * DAY)) !== null
+      && SC.verifySponsorOfferLink(decodeURIComponent(next), new Date(REAL + 29 * DAY + 60_000)) === null
+    check("157E-P3 POSITIVE the suspended agent ACCEPTS through the link: the offer is accepted on these terms with the link recorded as the channel and the person as the actor; the kernel mints the start link bound to the same person and offer in the 'accepted' state, living until the offer's window end, e-mails it to their own address, and the page moves to it",
+      offer()?.status === "accepted" && (offer()?.consent as Row)?.channel === "offer_link" && (offer()?.consent as Row)?.user_id === U_AGA1 && (offer()?.consent as Row)?.terms_digest === `digest-${OFFER.slice(-4)}`
+        && accepted.calls.sends === 1 && G.__QM2.sentTo[0] === user(U_AGA1)?.email && nextClaims?.state === "accepted" && nextClaims?.offerId === OFFER && nextClaims?.userId === U_AGA1 && nextLives,
+      { redirect: redirectOf(accepted), status: offer()?.status, consent: offer()?.consent, sends: accepted.calls.sends })
+    check("157E-N3 NEGATIVE accepting opened NO tenant door: the seat is still switched off and still in the former brokerage, and nothing outside the offer, the evidence ledger and the payer's notice was written",
+      // Anchored on the acceptance having happened (its offer write): with no acceptance there is nothing to judge.
+      wrote(accepted, "sponsor_conversion_offers") === 1 && user(U_AGA1)?.status === "suspended" && user(U_AGA1)?.brokerage_id === BA
+        && accepted.writes.every((w) => ["sponsor_conversion_offers", "agent_action_ledger", "action_ledger", "notifications"].includes(w.table)),
+      { tables: [...new Set(accepted.writes.map((w) => w.table))] })
+    const signInStill = await drive(null, () => { G.__QM2.signInAs = U_AGA1; return AUTH.loginUser("agent@example.test", "irrelevant") }, { keep: true })
+    G.__QM2.signInAs = null
+    check("157E-N4 NEGATIVE the suspended seat's normal sign-in is still refused and signed straight back out after the link was used — it lands in no tenant",
+      // Anchored on the link having been used (the offer is accepted): the refusal must hold AFTER it, not merely before.
+      offer()?.status === "accepted" && signInStill.r?.success === false && /deactivated/.test(String(signInStill.r?.error ?? "")) && signInStill.calls.signOut === 1, signInStill.r)
+    const reused = await drive(null, () => respond({ token: String(L0), decision: "decline" }), { keep: true })
+    const reusedView = await drive(null, () => view(L0), { keep: true })
+    check("157E-N5 NEGATIVE the REUSED link is refused: the decided offer cannot be decided again through it (it now reads 'already used', with no terms), and nothing is written",
+      /\?e=link_used$/.test(redirectOf(reused)) && wrote(reused) === 0 && offer()?.status === "accepted" && reusedView.r?.ok === false && reusedView.r?.code === "link_used" && !reusedView.r?.terms,
+      { redirect: redirectOf(reused), view: reusedView.r })
+
+    // ── POSITIVE: the 'accepted' link starts the plan; the seat lands in the person's own account, never the old tenant ──
+    const nextTok = decodeURIComponent(next)
+    const started = await drive(null, () => start(nextTok), { keep: true })
+    const oldPlacements = T("organization_members").filter((r) => r.user_id === U_AGA1 && r.brokerage_id === BA && !r.revoked_at)
+    check("157E-P4 POSITIVE the 'accepted' link STARTS the own plan: on to Stripe's hosted checkout, the offer converted, the seat in the person's NEW account and switched back on there — and every placement in the former brokerage revoked",
+      redirectOf(started) === "https://checkout.stripe.example.test/own-plan" && started.calls.tenants === 1 && offer()?.status === "converted" && offer()?.converted_brokerage_id === NEW_B
+        && user(U_AGA1)?.brokerage_id === NEW_B && user(U_AGA1)?.status === "active" && oldPlacements.length === 0,
+      { redirect: redirectOf(started), threw: started.r?.__threw, status: offer()?.status, user: user(U_AGA1) && { b: user(U_AGA1)!.brokerage_id, s: user(U_AGA1)!.status }, old: oldPlacements.length })
+    const startedAgain = await drive(null, () => start(nextTok), { keep: true })
+    check("157E-N6 NEGATIVE the start link REUSED is refused ('already used'): no second account, no second billing relationship",
+      /\?e=link_used$/.test(redirectOf(startedAgain)) && startedAgain.calls.tenants === 0 && wrote(startedAgain) === 0, redirectOf(startedAgain))
+    const signedIn = await drive(null, () => { G.__QM2.signInAs = U_AGA1; return AUTH.loginUser("agent@example.test", "irrelevant") }, { keep: true })
+    G.__QM2.signInAs = null
+    check("157E-P5 POSITIVE once their own plan has started, the person's normal sign-in works — and lands in their own account, outside the former brokerage",
+      signedIn.r?.success === true && user(U_AGA1)?.brokerage_id === NEW_B && user(U_AGA1)?.brokerage_id !== BA, signedIn.r)
+
+    // ── NEGATIVE: expired, other-user, tampered and other-purpose links are refused; a link is not a session ──
+    const expired = mint({ u: U_AGA1, o: OFFER, s: "offered" }, 60, REAL - 2 * 3_600_000)
+    const fresh = mint({ u: U_AGA1, o: OFFER, s: "offered" }, 60)
+    const exp = await drive(null, () => respond({ token: String(expired), decision: "accept", termsDigest: `digest-${OFFER.slice(-4)}` }), { prep: departed(pt) })
+    const expView = await drive(null, () => view(expired), { keep: true })
+    const freshView = await drive(null, () => view(fresh), { keep: true })
+    check("157E-N7 NEGATIVE an EXPIRED link is refused — no read, no write (positive control: the same claims minted now open the offer)",
+      !!expired && /\?e=link_invalid$/.test(redirectOf(exp)) && wrote(exp) === 0 && offer()?.status === "offered" && expView.r?.ok === false && expView.r?.code === "link_invalid" && freshView.r?.ok === true,
+      { redirect: redirectOf(exp), view: expView.r, control: freshView.r?.ok })
+    const otherUser = mint({ u: U_AGA2, o: OFFER, s: "offered" }, 3600)
+    const other = await drive(null, () => respond({ token: String(otherUser), decision: "decline" }), { prep: departed(pt) })
+    const otherView = await drive(null, () => view(otherUser), { keep: true })
+    const otherOwn = await drive(null, () => view(link("offered", OFFER_B, U_AGA2)), { keep: true })
+    check("157E-N8 NEGATIVE an OTHER USER's link is refused on this offer — no terms, no write (positive control: their own link opens their own offer)",
+      !!otherUser && /\?e=not_your_offer$/.test(redirectOf(other)) && wrote(other) === 0 && offer()?.status === "offered" && otherView.r?.code === "not_your_offer" && !otherView.r?.terms && otherOwn.r?.ok === true,
+      { redirect: redirectOf(other), view: otherView.r, control: otherOwn.r?.ok })
+    const tampered = L0 ? `${L0.slice(0, -2)}${L0.slice(-2) === "AA" ? "BB" : "AA"}` : null
+    const otherPurpose = mint({ u: U_AGA1, o: OFFER, s: "offered" }, 300, REAL, "voice-whisper-bridge-answer:v1")
+    const tamp = await drive(null, () => view(tampered), { prep: departed(pt) })
+    const purp = await drive(null, () => view(otherPurpose), { keep: true })
+    check("157E-N9 NEGATIVE a TAMPERED link and a token minted for ANOTHER purpose with the same claims are refused",
+      tamp.r?.code === "link_invalid" && purp.r?.code === "link_invalid" && !!otherPurpose, { tampered: tamp.r, otherPurpose: purp.r })
+    const sessionDoor = await drive(null, () => (fn(ACT, "getMySponsorConversionOffersAction") ? ACT.getMySponsorConversionOffersAction() : { __absent: true }), { prep: departed(pt) })
+    const linkDoors = (() => { const a = stripComments(src("app/actions/sponsor-conversion.ts")); const at = a.indexOf("const linkPage"); return at < 0 ? "" : a.slice(at) })()
+    check("157E-N10 NEGATIVE the link is not a session: with no sign-in the session doors answer nothing, and the link doors read no session, take no id from the caller and verify the link before anything else",
+      sessionDoor.r?.ok === false && (sessionDoor.r?.offers ?? []).length === 0 && linkDoors.length > 0 && !/session\(\)|getUser|createClient\(\)/.test(linkDoors)
+        && (linkDoors.match(/const link = verifySponsorOfferLink\(token\)\s*\n\s*if \(!link\) return/g) ?? []).length === 3 && !/form\.get\("(offerId|userId|brokerageId)"\)/.test(linkDoors),
+      { session: sessionDoor.r, doors: linkDoors.length })
+    const offeredStart = await drive(null, () => start(L0), { prep: departed(pt) })
+    check("157E-N11 NEGATIVE the decide link cannot START a plan (it names the 'offered' state): no account, no write",
+      /\?e=not_accepted$/.test(redirectOf(offeredStart)) && offeredStart.calls.tenants === 0 && wrote(offeredStart) === 0, redirectOf(offeredStart))
+    const early = await drive(null, () => start(link("accepted", OFFER, U_AGA1, REAL + 10 * DAY)), { prep: departed(REAL + 10 * DAY, "accepted") })
+    const earlyView = await drive(null, () => view(link("accepted", OFFER, U_AGA1, REAL + 10 * DAY)), { keep: true })
+    check("157E-N12 NEGATIVE before the paid-through date the start link starts nothing (the seat stays put, still switched off) — and the link stays usable for that date",
+      /\?e=wait$/.test(redirectOf(early)) && early.calls.tenants === 0 && user(U_AGA1)?.brokerage_id === BA && user(U_AGA1)?.status === "suspended" && offer()?.status === "accepted"
+        && earlyView.r?.ok === true && earlyView.r?.terms?.canStart === false,
+      { redirect: redirectOf(early), view: earlyView.r?.terms?.canStart })
+
+    // ── decline, and a TEAM offer's link shows no roster ──
+    const declined = await drive(null, () => respond({ token: String(L0), decision: "decline" }), { prep: departed(pt) })
+    const declinedPage = await drive(null, () => render(L0, { done: "declined" }), { keep: true })
+    check("157E-P6 POSITIVE declining through the link records the decline (nothing charged) and the page says so; the link is then spent",
+      offer()?.status === "declined" && (offer()?.consent as Row)?.channel === "offer_link" && /done=declined$/.test(redirectOf(declined)) && walk(declinedPage.r).text.some((s) => /You declined/.test(s)),
+      { redirect: redirectOf(declined), status: offer()?.status })
+    const teamLink = link("offered", TEAM_OFFER, U_LEADA1)
+    const teamView = await drive(null, () => view(teamLink), { prep: departed(pt) })
+    check("157E-N13 NEGATIVE a TEAM offer's link shows the team's terms and NOT its roster: no member id, no brokerage id (positive control: the stored offer lists the members)",
+      teamView.r?.ok === true && teamView.r?.terms?.kind === "team" && leaked(teamView.r).filter((v) => v !== U_LEADA1).length === 0 && !JSON.stringify(teamView.r).includes(U_LEADA1)
+        && ((offer(TEAM_OFFER)?.terms as Row)?.seat_user_ids as string[] ?? []).includes(U_AGA2),
+      { leaked: leaked(teamView.r) })
+    G.__QM2.createTenant = null
   }
 
   // ═══ QZ36 · STALE ACCESS ═══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -729,6 +968,11 @@ async function main() {
   console.log(`  · A retained closed deal keeps its contact_id / listing_id although that contact and listing move; an owner-authorized`)
   console.log(`    follows_parent child that names a closed deal moves under the owner's authorization; relationship_edges are not retained.`)
   console.log(`  · A same-day move back to an earlier team replays the queue recheck's idempotency key (the second recheck reports, not acts).`)
+  console.log(`  · The offer link is SIGNED, not encrypted: whoever holds it can read the user id and offer id it names (never a tenant record).`)
+  console.log(`    Single use is per STATE (no token store): a link is spent once the offer leaves the state it names. The account's new`)
+  console.log(`    workspace is a counted stand-in for createTenantCore here (no Stripe); the landing page is walked as a tree, not rendered.`)
+  console.log(`  · Starting the own plan lifts the seat-off for trigger sponsorship_removed only, and only from the seat-off value: a staff`)
+  console.log(`    suspension of the same person shares that value (users.status 'suspended') and is lifted with it in the NEW account.`)
   console.log(`  · An agent who LEAVES: the seat-off and the agents write are two statements with a compensating write between them, not one`)
   console.log(`    transaction; a refused compensation is reported in words for an admin, not retried. Turning the seat back on is the`)
   console.log(`    seat-gated reactivation already in place, and it does NOT re-place the office / team memberships the departure revoked.`)

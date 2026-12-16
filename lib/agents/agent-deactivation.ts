@@ -25,7 +25,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import type { createServiceClient } from "@/lib/supabase/service"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { LISTING_STAGES_AFTER } from "@/lib/enrichment/deal-vocabulary"
-import { PRODUCER_SEAT_ROLES } from "@/lib/kernel/tier-role-matrix"
+import { PRODUCER_SEAT_ROLES, SEAT_OFF_STATUS } from "@/lib/kernel/tier-role-matrix"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -350,10 +350,8 @@ export interface DeactivationResult {
   rosterRowsEnded?: number
 }
 
-/** The ONE seat-off status (users.status): sign-in signs it out (app/actions/auth.ts), the canonical seat count leaves it out
- *  (lib/kernel/seat-usage.ts resolveSeatUsage), and turning it back on is a seat add, gated (app/actions/admin/update-user.ts,
- *  app/actions/superadmin/tenant-users.ts). A departed agent's seat takes it. */
-export const SEAT_OFF_STATUS = "suspended"
+// SEAT_OFF_STATUS — the ONE seat-off status — lives with the seat vocabulary: lib/kernel/tier-role-matrix.ts SEAT_OFF_STATUS (moved
+// wave 159 round QZ, lane QM2, so the conversion that lifts it reads the same spelling this deactivation writes).
 
 /**
  * executeAgentDeactivation — the governed operation. Reassigns system-acquired contacts +

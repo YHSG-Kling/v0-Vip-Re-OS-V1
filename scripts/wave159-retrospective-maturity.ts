@@ -533,7 +533,7 @@ const CAPS: Cap[] = [
     src: SRC_157 + " (157E)", keys: ["md:earned_commission_survives_a_tenant_change", "md:sponsor_cancel_self_pay_conversion", "md:departing_agent_deal_mobility"], covers: ["r157_tenant_continuity"],
     chain: "deactivation → issueSponsorConversionOffers → respond / activate → settlement route (brokeragePayoutRoute)",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "none",
-    ev: [["lib/kernel/sponsor-conversion.ts", 590, "issueSponsorConversionOffers", "d"], ["app/actions/agent-deactivation.ts", 120, "issueSponsorConversionOffers", "c"], ["lib/commission/settlement-ledger.ts", 292, "brokeragePayoutRoute", "d"], ["lib/kernel/financial.ts", 1548, "brokeragePayoutRoute", "c"]],
+    ev: [["lib/kernel/sponsor-conversion.ts", 591, "issueSponsorConversionOffers", "d"], ["app/actions/agent-deactivation.ts", 120, "issueSponsorConversionOffers", "c"], ["lib/commission/settlement-ledger.ts", 292, "brokeragePayoutRoute", "d"], ["lib/kernel/financial.ts", 1548, "brokeragePayoutRoute", "c"]],
     note: "Deterministic; complete." },
   { id: "closing_gifts", wave: 157, band: "156–157", req: "Closing gifts by tenant policy, handed off at the final walkthrough.",
     src: SRC_157 + " (157N)", keys: ["md:closing_gift_policy_and_walkthrough_handoff", "md:gift_studio"], covers: ["r157_gifts"],

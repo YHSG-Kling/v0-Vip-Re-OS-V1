@@ -290,7 +290,9 @@ async function rerouteTeamMoveWork(svc: Svc, brokerageId: string, userId: string
     return { userId: leadUser, agentId: (la as { id?: string } | null)?.id ?? null }
   }
   const oldLead = await leadAgentOf(m.fromTeamId)
-  if (!oldLead.agentId || oldLead.userId === userId) return { queueReturned, tasksRerouted: 0 }
+  // Nothing to reroute when the old team had no lead with an agent profile, or when the person who moved WAS that lead.
+  if (!oldLead.agentId) return { queueReturned, tasksRerouted: 0 }
+  if (oldLead.userId === userId) return { queueReturned, tasksRerouted: 0 }
   const { CLOSED_TASK_STATUSES } = await import("@/lib/agents/agent-deactivation")
   const { data: tasks, error: tErr } = await svc.from("tasks").select("id, contact_id, transaction_id, listing_id").eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", oldLead.agentId)
     .not("status", "in", `(${CLOSED_TASK_STATUSES.join(",")})`).limit(QUEUE_PAGE)
