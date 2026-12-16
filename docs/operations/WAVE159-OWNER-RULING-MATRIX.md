@@ -329,7 +329,7 @@ its next action:**
   back). The storage steps are therefore ordinary reviewed packets under the owner's §10 authorization, not a privileged step;
   lane SQ-ST drafted them as m1570, m1571 and m1572, an independent review approved them (after one app-door fix), and the
   integrator applied them on 2026-12-16 (register rows 56–58; evidence 11-storage-applied.md: 39 → 23 storage policies, 0
-  bucket-wide policies on the nine buckets). The final N28 run reads the 45 storage rows (evidence 13).
+  bucket-wide policies on the nine buckets). The final N28 (final2, evidence 16) reads storage 61/61 and 0 allowed-where-refused.
 - `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM anon, authenticated;` needs
   a `supabase_admin` session (Supabase support). Today 0 public tables are owned by `supabase_admin`; m1414 closed TRUNCATE on
   every table that exists.
