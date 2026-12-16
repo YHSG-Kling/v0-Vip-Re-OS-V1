@@ -11,6 +11,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { getConnector, loadConnectorCredential } from "./connectors/registry"
 import { isPerformancePending, type PerformanceFetchResult, type ProviderPerformanceRow } from "./connectors/types"
 import { recordAdPerformanceSnapshot, detectCreativeFatigue } from "./creative-fatigue-runner"
+import { stampReadingProvenance } from "./ad-engagement-decay"
 
 /** Pure: provider performance row → ad_performance insert payload. */
 export function toAdPerformanceRow(brokerageId: string, campaignId: string, p: ProviderPerformanceRow): Record<string, unknown> {
@@ -144,6 +145,17 @@ export async function ingestAdPerformance(
     if (videoCountsDropped) console.error("[ad-performance-ingest] video counts not stored — ad_performance has no video columns yet (owner packet m1471)")
     if (!error) ingested++; else skipped++
     if (error) continue
+
+    // WAVE 159 round QZ (lane QV, RA07) — WHERE THIS READING CAME FROM. The newest reading of this campaign is now the ad
+    // platform's own report; the Ads Manager rotates, learns and moves budget only on such readings
+    // (lib/ads/ad-engagement-decay.ts readingProvenanceOf). A refused or unmatched stamp is said, never read as recorded.
+    {
+      const nextCfg = stampReadingProvenance(c.targeting_config, { source: "provider_api", platform: c.platform, at: new Date().toISOString() })
+      const { data: stamped, error: stampErr } = await supabase.from("ad_campaigns").update({ targeting_config: nextCfg }).eq("id", c.id).eq("brokerage_id", brokerageId).select("id")
+      if (stampErr) console.error("[ad-performance-ingest] reading provenance write refused:", stampErr.message)
+      else if (!Array.isArray(stamped) || stamped.length !== 1) console.error("[ad-performance-ingest] reading provenance write matched no campaign:", c.id)
+      else c.targeting_config = nextCfg
+    }
 
     // Wave 106 (106C) — the Ads Manager WRITES PERFORMANCE BACK to the asset it tested: every creative
     // variation of this campaign that was backed by an Asset Manager asset (source_marketing_asset_id)

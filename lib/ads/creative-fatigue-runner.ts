@@ -112,7 +112,11 @@ export async function detectCreativeFatigue(
       brokerageId: input.brokerageId, fromManager: "ads_manager", toManager: "campaign_orchestrator",
       signalType: "creative_fatigue", message: draft.body,
       entityType: "ad_campaign", entityId: input.adCampaignId,
-      payload: { dropPct: decay.dropPct, decayPerDay: decay.decayPerDay, daysLive: decay.daysLive, refresh_creative_id: refreshCreativeId ?? null, mission_id: missionId, ...(missionLookupRefused ? { mission_lookup_refused: missionLookupRefused } : {}) },
+      payload: { dropPct: decay.dropPct, decayPerDay: decay.decayPerDay, daysLive: decay.daysLive, refresh_creative_id: refreshCreativeId ?? null, mission_id: missionId, ...(missionLookupRefused ? { mission_lookup_refused: missionLookupRefused } : {}),
+        // WAVE 159 round QZ (lane QV, RA07) — THE EVIDENCE the refresh rests on, attributed: the series is written by the
+        // provider sync only (a person's imported report no longer feeds it — lib/ads/chatgpt-campaign.ts), its sample and its
+        // run. No financial return is claimed: a CTR decay is what was measured, and the refresh is a draft a person approves.
+        evidence: { source: "provider_api", series: "ad_performance_history", sample: decay.sample, days_live: decay.daysLive, initial_ctr: decay.initialCtr, current_ctr: decay.currentCtr, reason: decay.reason } },
     }, svc)
     signalId = sig.signalId
   } catch { /* best-effort */ }

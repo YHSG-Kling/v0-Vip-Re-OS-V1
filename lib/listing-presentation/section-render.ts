@@ -482,3 +482,81 @@ export async function renderSectionsForPresentation(
 
   return { rendered, skipped, refused, refusals }
 }
+
+// ── THE VERTICAL CHAPTER (wave 159 round QZ, lane QV — asked by lane QK) ─────────────────────────────────────────────────────
+//
+// The owner: "slides are meant for a video … the deck is for the presentation video explainer." Each chapter above renders as a
+// 16:9 ListingSectionReel; a phone-first seller watches 9:16. Nothing produced that version, though the composition re-frames to
+// any ad placement through its own calculateMetadata (lib/video/duration-model.ts durationMetadata → adPlacementOf). This is the
+// producer: when a chapter's 16:9 master SUCCEEDS, one 9:16 sibling is queued from the master's own props — the same words, the
+// same brand, the same narration clip already made (no second avatar or voice job: the sibling is never narrated again).
+//
+// It is a DIFFERENT entity_type on purpose: lib/listing-presentation/section-narration-orchestrator.ts narrates every QUEUED
+// `listing_presentation` row, and lib/listing-presentation/meeting-kit.ts reads the meeting reel by that entity — a sibling under
+// the master's entity would be narrated (a second paid avatar job) and could be read as the chapter itself. The drip that would
+// offer the vertical link is NOT wired here (lane QK's section-drip; OPEN, named in the lane report).
+export const VERTICAL_CHAPTER_ENTITY_TYPE = "listing_presentation_vertical"
+export const VERTICAL_CHAPTER_PLACEMENT = "vertical_9x16"
+
+export type VerticalChapterResult =
+  | { queued: true; renderId: string }
+  | { queued: false; already?: string; reason: string }
+
+/**
+ * Queue the 9:16 version of one finished chapter. TENANT-PINNED on the caller's brokerage (the post-render pass passes the
+ * render row's own brokerage_id). Idempotent: a sibling already queued, rendering or finished for this master is reported, not
+ * duplicated. The seller's private figures are screened AGAIN (the master's props are re-read, never trusted from the queue): a
+ * refused or unreadable screen stages nothing.
+ */
+export async function queueVerticalChapterVersion(
+  supabase: ReturnType<typeof createServiceClient>,
+  input: { brokerageId: string; renderId: string },
+): Promise<VerticalChapterResult> {
+  const { data: master, error: mErr } = await supabase.from("remotion_composition_renders")
+    .select("id, brokerage_id, composition_id, agent_user_id, entity_type, entity_id, render_status, input_props")
+    .eq("id", input.renderId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (mErr) return { queued: false, reason: `the chapter could not be read (${mErr.message}) — no vertical version was queued` }
+  const m = master as { id: string; composition_id: string | null; agent_user_id: string | null; entity_type: string | null; entity_id: string | null; render_status: string | null; input_props: Record<string, unknown> | null } | null
+  if (!m) return { queued: false, reason: "no such chapter at this brokerage" }
+  if (m.composition_id !== "ListingSectionReel" || m.entity_type !== "listing_presentation" || !m.entity_id) return { queued: false, reason: "only a listing-presentation chapter has a vertical version" }
+  if (m.render_status !== "succeeded") return { queued: false, reason: "the chapter has not finished rendering" }
+  const props = (m.input_props && typeof m.input_props === "object" ? m.input_props : {}) as Record<string, unknown>
+  if (typeof props.placement === "string") return { queued: false, reason: "this render is already a re-framed version, not the chapter's master" }
+
+  const { data: sib, error: sErr } = await supabase.from("remotion_composition_renders")
+    .select("id, render_status")
+    .eq("brokerage_id", input.brokerageId).eq("entity_type", VERTICAL_CHAPTER_ENTITY_TYPE).eq("entity_id", m.entity_id)
+    .filter("input_props->>vertical_of", "eq", m.id)
+    .in("render_status", ["queued", "rendering", "succeeded"]).limit(1)
+  if (sErr) return { queued: false, reason: `the existing vertical versions could not be read (${sErr.message}) — none was queued` }
+  const existing = (Array.isArray(sib) ? sib : [])[0] as { id: string } | undefined
+  if (existing) return { queued: false, already: existing.id, reason: "a vertical version of this chapter is already queued or made" }
+
+  const { data: pres, error: pErr } = await supabase.from("listing_presentations")
+    .select("brokerage_id, cma_low_value, cma_mid_value, cma_high_value, net_sheet")
+    .eq("id", m.entity_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (pErr) return { queued: false, reason: `the presentation could not be read to screen the seller's figures (${pErr.message}) — no vertical version was queued` }
+  if (!pres) return { queued: false, reason: "the chapter's presentation is not at this brokerage" }
+  const privateFigures = sellerPrivateFiguresOf(pres as Parameters<typeof sellerPrivateFiguresOf>[0])
+  const words: Array<[string, unknown]> = [["narration (the spoken audio script)", props.narrationScript], ["captions (the burned-in subtitles)", props.captionScript], ["on-screen bullets", Array.isArray(props.bullets) ? (props.bullets as unknown[]).join(" \n ") : null], ["title", props.title], ["share card", JSON.stringify(props.thumbnail_props ?? null)]]
+  const hits = words.flatMap(([where, v]) => findSellerPrivateFigures(typeof v === "string" ? v : null, privateFigures).map((label) => `${label} in the ${where}`))
+  if (hits.length > 0) return { queued: false, reason: `a private seller figure is in the chapter — ${hits.join("; ")} — no vertical version was queued` }
+
+  const { data: row, error: iErr } = await supabase.from("remotion_composition_renders").insert({
+    brokerage_id:    input.brokerageId,
+    composition_id:  "ListingSectionReel",
+    agent_user_id:   m.agent_user_id ?? null,
+    entity_type:     VERTICAL_CHAPTER_ENTITY_TYPE,
+    entity_id:       m.entity_id,
+    used_did_avatar: false,
+    used_voiceover:  false,
+    render_status:   "queued",
+    input_props:     { ...props, placement: VERTICAL_CHAPTER_PLACEMENT, vertical_of: m.id },
+    scope_type:      "agent",
+    scope_id:        m.agent_user_id ?? null,
+    requested_via:   "cron",
+    is_published:    false,
+  }).select("id").single()
+  if (iErr || !row) return { queued: false, reason: `the vertical version was refused (${iErr?.message ?? "no row"})` }
+  return { queued: true, renderId: (row as { id: string }).id }
+}

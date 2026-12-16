@@ -367,13 +367,21 @@ export async function markChatgptCampaignLaunched(input: {
 }
 
 /** Import an Ads Manager report export for a campaign: one ad_performance
- *  snapshot + one ad_performance_history point (the series the fatigue monitor
- *  and the outcome loop read). */
+ *  snapshot, shown to the person as their imported report.
+ *
+ *  WAVE 159 round QZ (lane QV, RA07): it no longer appends an ad_performance_history point. That series is what the fatigue
+ *  monitor ROTATES creative on and the outcome loop LEARNS from (lib/ads/creative-fatigue-runner.ts detectCreativeFatigue,
+ *  lib/ads/ad-outcome-loop.ts learnedCreativeEmphasis), and a CSV a person exported and uploaded is not a reading the ad
+ *  platform reported — a typo or an edited cell would have refreshed a creative or claimed a winner. The provider sync
+ *  (lib/ads/ad-performance-ingest.ts ingestAdPerformance, which reads the same campaign through OpenAI Ads' API) remains
+ *  the series' writer. The campaign records that its newest reading was IMPORTED (performance_provenance, stamped BEFORE the
+ *  reading is stored: a stamp that cannot be written refuses the import rather than leave an unstamped reading that would
+ *  read as the platform's). */
 export async function importChatgptPerformance(input: {
   brokerageId: string; campaignId: string; csv: string; client?: ReturnType<typeof createServiceClient>
 }): Promise<{ success: boolean; error?: string; row?: ProviderPerformanceRow }> {
   const svc = input.client ?? createServiceClient()
-  const { data: c, error } = await svc.from("ad_campaigns").select("id, platform").eq("id", input.campaignId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  const { data: c, error } = await svc.from("ad_campaigns").select("id, platform, targeting_config").eq("id", input.campaignId).eq("brokerage_id", input.brokerageId).maybeSingle()
   if (error) return { success: false, error: error.message }
   if (!c) return { success: false, error: "Campaign not found" }
   if (c.platform !== "chatgpt") return { success: false, error: "Not a ChatGPT campaign" }
@@ -382,12 +390,16 @@ export async function importChatgptPerformance(input: {
   // ONE writer of a reading (lib/ads/ad-performance-ingest.ts insertAdPerformanceReading, wave 159 lane ZV): a report row that
   // carries video counts before owner packet m1471 adds their columns still lands without them, and the drop is said — a direct
   // insert naming an absent column is refused WHOLE (PGRST204, CLAUDE.md §3).
+  const { stampReadingProvenance } = await import("./ad-engagement-decay")
+  const { data: stamped, error: sErr } = await svc.from("ad_campaigns")
+    .update({ targeting_config: stampReadingProvenance((c as { targeting_config?: unknown }).targeting_config, { source: "report_import", platform: "chatgpt", at: new Date().toISOString() }) })
+    .eq("id", input.campaignId).eq("brokerage_id", input.brokerageId).select("id")
+  if (sErr) return { success: false, error: `the report could not be recorded as imported, so it was not stored: ${sErr.message}` }
+  if (!Array.isArray(stamped) || stamped.length !== 1) return { success: false, error: "the report could not be recorded as imported (no campaign matched), so it was not stored" }
   const { toAdPerformanceRow, insertAdPerformanceReading } = await import("./ad-performance-ingest")
   const { error: pErr, videoCountsDropped } = await insertAdPerformanceReading(svc, toAdPerformanceRow(input.brokerageId, input.campaignId, row))
   if (pErr) return { success: false, error: `ad_performance insert refused: ${pErr.message}` }
   if (videoCountsDropped) console.error("[chatgpt-campaign] video counts not stored — ad_performance has no video columns yet (owner packet m1471)")
-  const { recordAdPerformanceSnapshot } = await import("./creative-fatigue-runner")
-  await recordAdPerformanceSnapshot({ brokerageId: input.brokerageId, adCampaignId: input.campaignId, ctr: row.ctr, impressions: row.impressions, clicks: row.clicks, leads: row.leads, costPerLead: row.costPerLead }, svc)
   return { success: true, row }
 }
 

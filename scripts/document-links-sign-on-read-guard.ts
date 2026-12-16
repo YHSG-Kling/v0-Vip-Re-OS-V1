@@ -304,6 +304,7 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   // render that is not a contact-addressed video project is public media by the host rule. See the lane notes' owner decision.
   { file: "app/portal/listing-plan/[id]/listing-plan-segments.tsx", frag: "current.videoUrl", cls: "PUBLIC", at: "lib/remotion/media-host.ts:63" },
   { file: "app/portal/listing-plan/[id]/listing-plan-segments.tsx", frag: "current.thumbnailUrl", cls: "PUBLIC", at: "lib/remotion/media-host.ts:63" },
+  { file: "app/settings/users/users-management-client.tsx", frag: "i.pdfUrl", cls: "VENDOR", at: "app/api/billing/webhook/route.ts:248" }, // Stripe's own hosted invoice PDF (invoice.invoice_pdf), stored by the billing webhook and shown only to the tenant's billing admin (app/actions/billing.ts BILLING_ADMIN gate) — never a contact surface
   { file: "app/site/[slug]/page.tsx", frag: "heroVideo.", cls: "PUBLIC", at: "lib/video/public-video.ts:167" },
   { file: "lib/commission/agreement-terms.ts", frag: "signed.documentUrl", cls: "UPSTREAM", at: "lib/commission/agreement-terms.ts:199" },
   { file: "lib/integrations/providers/brokermint-provider.ts", frag: "request.documentUrl", cls: "GATEWAY", at: "lib/integrations/providers/brokermint-provider.ts:141" },
@@ -322,6 +323,9 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   // placement is a composition render addressed to no contact (the package carries no contact), so it is public media by the
   // host rule; validateAdReadiness (same file) only checks that both are present before an ad can run.
   { file: "lib/ads/connectors/ad-payload.ts", frag: "thumbnailUrl: string | null", cls: "PUBLIC", at: "lib/remotion/media-host.ts:63" },
+  // Wave 159 round QZ (lane QV): the Video Studio shows each rendered frame's thumbnail as the ONE rendition reader returned it —
+  // a door share link for a stored reference, or a hosted file only after it answered as an image (readVideoRendition).
+  { file: "app/dashboard/marketing/video-staging/staging-client.tsx", frag: "r.thumbnailUrl", cls: "UPSTREAM", at: "lib/video/playable-video.ts:426" },
 ]
 const sharedCamel = new RegExp(`\\b(${SHARED_COLUMNS.map(camel).join("|")})\\b`)
 type MediaSite = { file: string; kind: string; expr: string }

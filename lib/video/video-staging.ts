@@ -240,6 +240,16 @@ export interface OnCameraReleaseVerdict {
   reasons: string[]
 }
 
+/** Wave 159 round QZ (lane QV): the revision stamp the read-modify-writes of video_metadata in this file check, so a write
+ *  that lost a race re-reads instead of writing back a list it never saw. Absent = revision 0 (matched by `is null`). */
+const META_REV_KEY = "meta_rev"
+const META_REV_PATH = `video_metadata->>${META_REV_KEY}`
+const META_WRITE_ATTEMPTS = 3
+function metaRevOf(meta: Record<string, unknown> | null | undefined): number {
+  const n = Number(meta?.[META_REV_KEY])
+  return Number.isInteger(n) && n > 0 ? n : 0
+}
+
 /** The read refused because the table / column does not exist yet — the owner packet is not applied. */
 function notSwitchedOn(err: { code?: string; message?: string } | null | undefined): boolean {
   const code = String(err?.code ?? "")
@@ -426,24 +436,33 @@ export async function attachOnCameraReleaseToVideo(svc: Db, input: { brokerageId
     if (pinnedTo && pinnedTo !== input.videoId) return { ok: false, error: "that release was signed for a different video — record the person's release for this one" }
     const attachedBy = String(input.attachedByUserId ?? "").trim()
     if (!attachedBy) return { ok: false, error: "who is attaching this release? An attach records the person who made it" }
-    const { data: vid, error: vidErr } = await svc.from("ai_video_projects").select("id, video_metadata")
-      .eq("brokerage_id", input.brokerageId).eq("id", input.videoId).maybeSingle()
-    if (vidErr) return { ok: false, error: `the video could not be read: ${vidErr.message ?? "unknown"}` }
-    if (!vid) return { ok: false, error: "no such video in this brokerage" }
-    const rawMeta = (vid as { video_metadata?: unknown }).video_metadata
-    const meta: Record<string, unknown> = rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta) ? { ...(rawMeta as Record<string, unknown>) } : {}
-    const listed = Array.isArray(meta.on_camera_subjects) ? (meta.on_camera_subjects as unknown[]).filter((x) => !!x && typeof x === "object") as Array<Record<string, unknown>> : []
-    if (listed.some((x) => x.release_id === input.releaseId)) return { ok: true, subjects: listed.length }
-    const next = [...listed, {
-      release_id: input.releaseId, name: (rel as { subject_name?: string | null }).subject_name ?? null,
-      contact_id: (rel as { subject_contact_id?: string | null }).subject_contact_id ?? null,
-      attached_by: attachedBy, attached_at: (deps.now ?? new Date()).toISOString(),
-    }]
-    const { data: upd, error: updErr } = await svc.from("ai_video_projects").update({ video_metadata: { ...meta, on_camera_subjects: next } })
-      .eq("brokerage_id", input.brokerageId).eq("id", input.videoId).select("id")
-    if (updErr) return { ok: false, error: `the video was not updated: ${updErr.message ?? "unknown"}` }
-    if (!Array.isArray(upd) || upd.length !== 1) return { ok: false, error: "the video write matched no row" }
-    return { ok: true, subjects: next.length }
+    // WAVE 159 round QZ (lane QV) — THE ATTACH RACE (a ZV shortfall). This was a read-modify-write of the whole
+    // video_metadata: two attaches (or an attach and a staging write) that read the same row both wrote, and the later one
+    // erased the release the earlier one named — the person's release was recorded, the video no longer named it, and the
+    // render door then held a video whose release is on file. The write now matches only while `video_metadata.meta_rev` is
+    // still the one read (videoMetadataRevFilter); a write that lost re-reads and re-applies itself on the fresh row.
+    for (let attempt = 0; attempt < META_WRITE_ATTEMPTS; attempt++) {
+      const { data: vid, error: vidErr } = await svc.from("ai_video_projects").select("id, video_metadata")
+        .eq("brokerage_id", input.brokerageId).eq("id", input.videoId).maybeSingle()
+      if (vidErr) return { ok: false, error: `the video could not be read: ${vidErr.message ?? "unknown"}` }
+      if (!vid) return { ok: false, error: "no such video in this brokerage" }
+      const rawMeta = (vid as { video_metadata?: unknown }).video_metadata
+      const meta: Record<string, unknown> = rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta) ? { ...(rawMeta as Record<string, unknown>) } : {}
+      const listed = Array.isArray(meta.on_camera_subjects) ? (meta.on_camera_subjects as unknown[]).filter((x) => !!x && typeof x === "object") as Array<Record<string, unknown>> : []
+      if (listed.some((x) => x.release_id === input.releaseId)) return { ok: true, subjects: listed.length }
+      const next = [...listed, {
+        release_id: input.releaseId, name: (rel as { subject_name?: string | null }).subject_name ?? null,
+        contact_id: (rel as { subject_contact_id?: string | null }).subject_contact_id ?? null,
+        attached_by: attachedBy, attached_at: (deps.now ?? new Date()).toISOString(),
+      }]
+      const rev = metaRevOf(meta)
+      const { data: upd, error: updErr } = await svc.from("ai_video_projects").update({ video_metadata: { ...meta, on_camera_subjects: next, [META_REV_KEY]: rev + 1 } })
+        .eq("brokerage_id", input.brokerageId).eq("id", input.videoId)
+        .filter(META_REV_PATH, rev === 0 ? "is" : "eq", rev === 0 ? null : String(rev)).select("id")
+      if (updErr) return { ok: false, error: `the video was not updated: ${updErr.message ?? "unknown"}` }
+      if (Array.isArray(upd) && upd.length === 1) return { ok: true, subjects: next.length }
+    }
+    return { ok: false, error: "the video kept changing while the release was being named on it — nothing was overwritten; try again" }
   } catch (e) {
     return { ok: false, error: `the release could not be named on the video: ${e instanceof Error ? e.message : String(e)}` }
   }
@@ -565,12 +584,16 @@ export async function stageVideoForPublication(svc: Db, input: { brokerageId: st
       version: 1, staged_at: now.toISOString(), playable: { ok: playable, basis: playable ? "finished status + hosted file (the playable-output completion rule)" : "not finished or not hosted" },
       rights: { ok: rightsOk, checks }, branding, audience: personal ? "personal" : "public_marketing", channels, approver, blockers,
     }
-    const patch: Record<string, unknown> = { video_metadata: { ...meta, staging: record }, updated_at: now.toISOString() }
+    // Wave 159 round QZ (lane QV): the staging write carries the same revision check as the release attach, so a staging run
+    // that read the row before a release was attached cannot write back the list without it.
+    const rev = metaRevOf(meta)
+    const patch: Record<string, unknown> = { video_metadata: { ...meta, staging: record, [META_REV_KEY]: rev + 1 }, updated_at: now.toISOString() }
     // A rendered draft enters the ONE approval queue (pending_review) — never approved here.
     if (!personal && playable && (row.approval_status === "draft" || !row.approval_status)) patch.approval_status = "pending_review"
-    const w = await svc.from("ai_video_projects").update(patch).eq("id", row.id).eq("brokerage_id", input.brokerageId).select("id")
+    const w = await svc.from("ai_video_projects").update(patch).eq("id", row.id).eq("brokerage_id", input.brokerageId)
+      .filter(META_REV_PATH, rev === 0 ? "is" : "eq", rev === 0 ? null : String(rev)).select("id")
     if (w.error) return { ok: false, error: `the staging record was refused: ${w.error.message ?? "unknown"}` }
-    if (!Array.isArray(w.data) || w.data.length !== 1) return { ok: false, error: "the staging record matched no row" }
+    if (!Array.isArray(w.data) || w.data.length !== 1) return { ok: false, error: "the video changed while it was being staged (a release may have been attached) — nothing was overwritten; stage it again" }
 
     // TELL THE ASSIGNED APPROVER(S) at once — only when there is something for them to approve.
     let notified = 0
@@ -684,5 +707,307 @@ export async function listStagedVideos(svc: Db, input: { brokerageId: string; li
       return { id: r.id, title: r.title ?? null, videoType: r.video_type ?? null, stage: st.stage, blockers: st.blockers, channels: s?.channels ?? [], approverUserIds: s?.approver?.user_ids ?? [], approvalStatus: r.approval_status ?? null, onCamera: onCameraSubjectsOf(r), composition: typeof madeFrom === "string" ? madeFrom : null }
     }),
     error: null,
+  }
+}
+
+// ── THE VIDEO STUDIO (wave 159 round QZ, lane QV — gate QZ26) ─────────────────────────────────────────────────────────────────
+//
+// OWNER (verbatim): "the level of advancement that you did with the design studio needs to be done for the whole app including
+// the video and marketing studio." · "most videos will be done using ai with stock faces and voices or twin avatar." ·
+// the street-interview format "is not necessary and is just something that we can offer as another option."
+//
+// The I/O half of the Video Studio (the PURE half is lib/video/media-variant-contract.ts planVideoStudio; the screen is
+// app/dashboard/marketing/video-staging). No second studio, renderer or queue: the master is the video the Video Director
+// staged (provider_metadata.composition_id + input_props — lib/video/video-director.ts commissionVideo), the person's cut is
+// saved ON that row (provider_metadata.studio, under a revision, the same compare-and-set the Design Studio save uses —
+// lib/design-studio/design-store.ts), and the four frames are queued on the ONE render queue (remotion_composition_renders via
+// lib/remotion/registry.ts recordRenderQueued, entity_type `video_project_placement` — a distinct type, so the render route's
+// post-render pass never overwrites the master's video_url with a frame) and read back through the ONE rendition reader
+// (lib/video/playable-video.ts readVideoRendition: the stored file probed, the player link sealed, the thumbnail file found).
+//
+// WHO PRESENTS (AI-first): the agent's digital TWIN when their face and voice are on file AND their recorded grant covers
+// marketing reels on social posts to the public (lib/did/speech-route.ts checkTwinGrant — THE grant check, asked at use time);
+// otherwise an AI STOCK presenter — a licensed public presenter face and a licensed stock voice
+// (lib/video/assistant-options.ts), disclosed as an AI presenter on every frame's page and in its render props, never spoken
+// AS the agent — and only on broadcast marketing: a video addressed to a contact, or a personal kind, is the agent or their
+// twin (lib/video/video-identity.ts contact-facing rule stands). A STREET INTERVIEW is optional and never the
+// default: no street-interview service is connected; the footage is the agent's, and every person on camera needs a recorded
+// release (verifyOnCameraReleases above, fail closed while owner packet m1470 is unapplied).
+
+const STUDIO_COLUMNS = "id, brokerage_id, agent_id, contact_id, learning_module_id, title, video_type, audience_type, usage_intent, script_content, approval_status, status, is_published, provider_metadata, video_metadata"
+/** The render queue's entity type for a studio frame — never `video_project` (that one rewrites the master on completion). */
+export const STUDIO_PLACEMENT_ENTITY_TYPE = "video_project_placement" as const
+/** The grant reach a studio video asks for: a marketing reel, posted socially, to the public, from a script a person reviewed. */
+const STUDIO_GRANT_REACH = { use: "marketing_reels" as const, channel: "social_post" as const, recipientClass: "public" as const, scriptClass: "reviewed_by_person" as const }
+
+type StudioPresenterT = import("./media-variant-contract").StudioPresenter
+type StudioModeT = import("./media-variant-contract").StudioPresenterMode
+type StudioGrantRequest = { tenantId: string | null; speakerUserId?: string | null; voiceId?: string | null; likenessId?: string | null; use: "marketing_reels"; channel: "social_post"; recipientClass: "public"; scriptClass: "reviewed_by_person"; phase: "render"; now?: Date }
+type StudioGrantDecision =
+  | { allowed: true; voice: { kind: "none" | "stock" | "clone"; voiceId: string | null }; likeness: { likenessId: string | null; evidence: string }; presentation: { mayPresentAsAgent: boolean; disclosure: string } }
+  | { allowed: false; tenantMessage: string }
+
+export interface VideoStudioDeps {
+  now?: Date
+  /** The agent's twin face + voice on file (lib/video/presenter-media.ts resolveAgentPresenterMedia — server-only, hence a seam). */
+  presenterMedia?: (a: { agentUserId: string; brokerageId: string }, svc: Db) => Promise<{ actorId: string | null; voiceId: string | null }>
+  /** THE grant check (lib/did/speech-route.ts checkTwinGrant). */
+  grant?: (svc: Db, req: StudioGrantRequest) => Promise<StudioGrantDecision>
+  /** The ONE render-queue writer (lib/remotion/registry.ts recordRenderQueued). */
+  queue?: (row: { brokerageId: string; compositionId: string; agentUserId: string | null; entityId: string; inputProps: Record<string, unknown> }) => Promise<{ ok: boolean; renderId?: string; error?: string }>
+  /** The fair-housing screen (lib/video/script-compliance.ts detectFairHousingRedFlags) a person's words pass before they are saved. */
+  screen?: (text: string) => string[]
+  /** readVideoRendition's own seams (the stored-file probe, the link sealer, the site origin) — passed through, never replaced. */
+  fetchImpl?: (url: string, init?: { headers?: Record<string, string> }) => Promise<Response>
+  sealer?: import("@/lib/storage/signed-doc-url").ShareGrantSealer
+  origin?: string
+}
+
+export type StudioRenderState = "not_requested" | "queued" | "rendering" | "ready" | "unplayable" | "failed"
+export interface StudioRenderView {
+  placement: string
+  state: StudioRenderState
+  renderId: string | null
+  /** The studio revision this frame was rendered from — a frame from an older cut is labeled so. */
+  revision: number | null
+  current: boolean
+  playUrl: string | null
+  thumbnailUrl: string | null
+  /** What the stored file measured (the probe), never what was asked for. */
+  measured: { width: number | null; height: number | null; seconds: number | null } | null
+  reason: string | null
+}
+
+export type OpenVideoStudioResult =
+  | {
+      ok: true
+      video: { id: string; title: string; videoType: string | null; approvalStatus: string | null; locked: boolean }
+      cut: import("./media-variant-contract").VideoStudioCut | null
+      revision: number
+      presenter: StudioPresenterT
+      presenterOptions: StudioPresenterT[]
+      plan: import("./media-variant-contract").VideoStudioPlan
+      renders: StudioRenderView[]
+      notes: string[]
+    }
+  | { ok: false; error: string }
+
+function isStockFace(id: string, avatars: ReadonlyArray<{ avatarId: string }>): boolean {
+  return /^public_/.test(id) || avatars.some((a) => a.avatarId === id)
+}
+
+async function defaultStudioGrant(svc: Db, req: StudioGrantRequest): Promise<StudioGrantDecision> {
+  const { checkTwinGrant } = await import("@/lib/did/speech-route")
+  const d = await checkTwinGrant(svc as never, req)
+  return d.allowed
+    ? { allowed: true, voice: d.voice, likeness: d.likeness, presentation: { mayPresentAsAgent: d.presentation.mayPresentAsAgent, disclosure: d.presentation.disclosure } }
+    : { allowed: false, tenantMessage: d.tenantMessage }
+}
+
+/** Every presenter this video may have, each with why it is or is not ready, and the one the cut (or the AI-first default) picks. */
+async function resolveStudioPresenters(svc: Db, a: { brokerageId: string; row: Record<string, any>; cut: import("./media-variant-contract").VideoStudioCut | null }, deps: VideoStudioDeps): Promise<{ options: StudioPresenterT[]; chosen: StudioPresenterT }> {
+  const mvc = await import("./media-variant-contract")
+  const { ASSISTANT_EXPRESSIVE_AVATARS, ASSISTANT_VOICE_OPTIONS } = await import("./assistant-options")
+  const grant = deps.grant ?? defaultStudioGrant
+  const now = deps.now
+  const base = (mode: StudioModeT, over: Partial<StudioPresenterT>): StudioPresenterT => ({ mode, ready: false, label: mvc.STUDIO_PRESENTER_LABEL[mode], disclosure: "", reason: "", faceId: null, voiceId: null, ...over })
+
+  // THE TWIN — the agent's own face and voice, under their recorded grant (agents.id → agents.user_id; the ids are disjoint).
+  let twin: StudioPresenterT
+  let agentUserId: string | null = null
+  const ag = a.row.agent_id ? await svc.from("agents").select("user_id").eq("id", a.row.agent_id).eq("brokerage_id", a.brokerageId).maybeSingle() : { data: null, error: null }
+  if (ag.error) twin = base("twin", { reason: "the video's agent could not be read — try again" })
+  else {
+    agentUserId = (ag.data as { user_id?: string | null } | null)?.user_id ?? null
+    if (!agentUserId) twin = base("twin", { reason: "this video has no agent on file to present it" })
+    else {
+      const media = deps.presenterMedia
+        ? await deps.presenterMedia({ agentUserId, brokerageId: a.brokerageId }, svc).catch(() => ({ actorId: null, voiceId: null }))
+        : await (await import("./presenter-media")).resolveAgentPresenterMedia({ agentUserId, brokerageId: a.brokerageId }, svc as never)
+      if (!media.actorId || !media.voiceId) twin = base("twin", { reason: "no digital twin is on file — record your face and voice in Settings → Twin Studio", faceId: media.actorId, voiceId: media.voiceId })
+      else {
+        const g = await grant(svc, { tenantId: a.brokerageId, speakerUserId: agentUserId, voiceId: media.voiceId, likenessId: media.actorId, ...STUDIO_GRANT_REACH, phase: "render", now })
+        if (!g.allowed) twin = base("twin", { reason: g.tenantMessage, faceId: media.actorId, voiceId: media.voiceId })
+        else if (g.voice.kind !== "clone" || !g.presentation.mayPresentAsAgent) twin = base("twin", { reason: "your twin's grant does not let it appear as you in public marketing — add that in Settings → Twin Studio", faceId: media.actorId, voiceId: media.voiceId })
+        else twin = base("twin", { ready: true, disclosure: g.presentation.disclosure, reason: `your recorded grant covers marketing reels shown to the public (${g.likeness.evidence})`, faceId: media.actorId, voiceId: media.voiceId })
+      }
+    }
+  }
+
+  // THE AI STOCK PRESENTER — broadcast marketing only; a licensed public face and a licensed stock voice; never the agent.
+  const broadcast = (PUBLIC_MARKETING_VIDEO_TYPES as readonly string[]).includes(String(a.row.video_type ?? "")) && !a.row.contact_id && !a.row.learning_module_id
+  const pickFace = a.cut?.presenter.mode === "ai_stock" && a.cut.presenter.faceId ? a.cut.presenter.faceId : ASSISTANT_EXPRESSIVE_AVATARS[0]?.avatarId ?? null
+  const pickVoice = a.cut?.presenter.mode === "ai_stock" && a.cut.presenter.voiceId ? a.cut.presenter.voiceId : ASSISTANT_VOICE_OPTIONS[0]?.voiceId ?? null
+  const faceName = ASSISTANT_EXPRESSIVE_AVATARS.find((x) => x.avatarId === pickFace)?.label ?? "a stock presenter"
+  const voiceName = ASSISTANT_VOICE_OPTIONS.find((x) => x.voiceId === pickVoice)?.label ?? null
+  let stock: StudioPresenterT
+  if (!broadcast) stock = base("ai_stock", { reason: "a personal video, or one addressed to a contact, is presented by the agent or their twin — never a stock face", faceId: pickFace, voiceId: pickVoice })
+  else if (!pickFace || !isStockFace(pickFace, ASSISTANT_EXPRESSIVE_AVATARS)) stock = base("ai_stock", { reason: "that face is not in the licensed stock presenter catalog", faceId: pickFace, voiceId: pickVoice })
+  else if (!pickVoice || !voiceName) stock = base("ai_stock", { reason: "that voice is not in the licensed stock voice catalog", faceId: pickFace, voiceId: pickVoice })
+  else {
+    // No speaker is named: a stock presenter never speaks AS the agent (checkTwinGrant presents it as an AI, stockPresentation).
+    const g = await grant(svc, { tenantId: a.brokerageId, speakerUserId: null, voiceId: pickVoice, likenessId: pickFace, ...STUDIO_GRANT_REACH, phase: "render", now })
+    if (!g.allowed) stock = base("ai_stock", { reason: g.tenantMessage, faceId: pickFace, voiceId: pickVoice })
+    else if (g.voice.kind === "clone" || g.presentation.mayPresentAsAgent) stock = base("ai_stock", { reason: "that voice is someone's clone, not a stock voice", faceId: pickFace, voiceId: pickVoice })
+    else stock = base("ai_stock", { ready: true, label: `${mvc.STUDIO_PRESENTER_LABEL.ai_stock} (${faceName}, voice ${voiceName})`, disclosure: mvc.STUDIO_AI_PRESENTER_DISCLOSURE, reason: "a licensed stock presenter, disclosed as AI", faceId: pickFace, voiceId: pickVoice })
+  }
+
+  // THE STREET INTERVIEW — optional, never the default; the people on camera hold recorded releases.
+  const sub = onCameraSubjectsOf(a.row)
+  let street: StudioPresenterT
+  if (sub.subjects.length === 0) street = base("street_talk", { reason: "optional — no street-interview service is connected; film the interviews yourself and record each person's release on this video first" })
+  else {
+    const v = await verifyOnCameraReleases(svc, { brokerageId: a.brokerageId, subjects: sub.subjects, use: "organic", videoId: String(a.row.id) })
+    street = v.ok
+      ? base("street_talk", { ready: true, disclosure: mvc.STUDIO_STREET_TALK_DISCLOSURE, reason: `${v.checked} ${v.checked === 1 ? "person" : "people"} on camera, each with a release covering organic posts` })
+      : base("street_talk", { reason: v.reasons.join("; ") })
+  }
+
+  const options = [stock, twin, street]
+  const asked = a.cut?.presenter.mode ?? null
+  const chosen = asked ? options.find((o) => o.mode === asked)! : twin.ready ? twin : stock
+  return { options, chosen }
+}
+
+/** Read the four studio frames of a video from the ONE render queue, newest per frame, each judged by the ONE rendition reader. */
+async function readStudioRenders(svc: Db, a: { brokerageId: string; videoId: string; revision: number }, deps: VideoStudioDeps): Promise<{ renders: StudioRenderView[]; error: string | null }> {
+  const { AD_PLACEMENT_IDS } = await import("@/lib/remotion/composition-geometry")
+  const empty = (placement: string): StudioRenderView => ({ placement, state: "not_requested", renderId: null, revision: null, current: false, playUrl: null, thumbnailUrl: null, measured: null, reason: null })
+  const { data, error } = await svc.from("remotion_composition_renders").select("id, render_status, input_props, created_at")
+    .eq("brokerage_id", a.brokerageId).eq("entity_type", STUDIO_PLACEMENT_ENTITY_TYPE).eq("entity_id", a.videoId)
+    .order("created_at", { ascending: false }).limit(40)
+  if (error) return { renders: AD_PLACEMENT_IDS.map(empty), error: `the rendered frames could not be read (${error.message ?? "unknown"})` }
+  const rows = (data ?? []) as Array<{ id: string; render_status: string | null; input_props: Record<string, unknown> | null }>
+  const { readVideoRendition } = await import("./playable-video")
+  const out: StudioRenderView[] = []
+  for (const placement of AD_PLACEMENT_IDS) {
+    const r = rows.find((x) => x.input_props?.placement === placement)
+    if (!r) { out.push(empty(placement)); continue }
+    const revision = Number(r.input_props?.studio_revision)
+    const view: StudioRenderView = { ...empty(placement), renderId: r.id, revision: Number.isInteger(revision) ? revision : null, current: revision === a.revision }
+    if (r.render_status === "queued" || r.render_status === "rendering") { out.push({ ...view, state: r.render_status }); continue }
+    if (r.render_status !== "succeeded") { out.push({ ...view, state: "failed", reason: `the render ${r.render_status ?? "did not finish"}` }); continue }
+    const rd = await readVideoRendition({ renderId: r.id }, { client: svc as never, fetchImpl: deps.fetchImpl, origin: deps.origin, now: deps.now, sealer: deps.sealer })
+    out.push(rd.playable
+      ? { ...view, state: "ready", playUrl: rd.playerUrl, thumbnailUrl: rd.thumbnailUrl, measured: { width: rd.width, height: rd.height, seconds: rd.durationSeconds }, reason: rd.playerUrl ? null : "the file plays, but no player link could be sealed" }
+      : { ...view, state: "unplayable", reason: rd.reason })
+  }
+  return { renders: out, error: null }
+}
+
+/** Open ONE video in the studio: its master, the saved cut, who may present it, the plan and the four frames. Never throws. */
+export async function openVideoStudio(svc: Db, input: { brokerageId: string; videoId: string }, deps: VideoStudioDeps = {}): Promise<OpenVideoStudioResult> {
+  try {
+    if (!input.brokerageId) return { ok: false, error: "not signed in" }
+    const { data, error } = await svc.from("ai_video_projects").select(STUDIO_COLUMNS).eq("id", input.videoId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: `the video could not be read (${error.message ?? "unknown"})` }
+    if (!data) return { ok: false, error: "no such video in this brokerage" }
+    const row = data as Record<string, any>
+    const mvc = await import("./media-variant-contract")
+    const pm = (row.provider_metadata ?? {}) as Record<string, unknown>
+    const props = pm.input_props && typeof pm.input_props === "object" ? (pm.input_props as Record<string, unknown>) : null
+    const cut = mvc.studioCutOf(pm)
+    const { data: brk, error: bErr } = await svc.from("brokerages").select("name").eq("id", input.brokerageId).maybeSingle()
+    if (bErr) return { ok: false, error: "the brokerage name could not be read, and every frame must carry it — try again" }
+    const brand = { brokerageName: (brk as { name?: string | null } | null)?.name ?? null, licenseLine: ((props?.brand ?? {}) as { licenseLine?: string | null }).licenseLine ?? null, showEhoMark: true }
+    const { options, chosen } = await resolveStudioPresenters(svc, { brokerageId: input.brokerageId, row, cut }, deps)
+    const plan = mvc.planVideoStudio({ compositionId: typeof pm.composition_id === "string" ? pm.composition_id : null, inputProps: props, script: row.script_content ?? null, title: row.title ?? null, brand, cut, presenter: chosen })
+    const revision = cut?.revision ?? 0
+    const r = await readStudioRenders(svc, { brokerageId: input.brokerageId, videoId: row.id, revision }, deps)
+    const notes = [...(r.error ? [r.error] : [])]
+    const locked = row.approval_status === "approved" || row.approval_status === "published" || row.is_published === true
+    if (locked) notes.push("this video is approved — its cut is locked; new frames render from the approved cut")
+    return {
+      ok: true,
+      video: { id: row.id, title: String(row.title ?? "").trim() || "Untitled video", videoType: row.video_type ?? null, approvalStatus: row.approval_status ?? null, locked },
+      cut, revision, presenter: chosen, presenterOptions: options, plan, renders: r.renders, notes,
+    }
+  } catch (e) {
+    return { ok: false, error: `the studio could not open this video (${e instanceof Error ? e.message : String(e)})` }
+  }
+}
+
+/**
+ * Save the person's cut ON the master, under a revision. The write matches only while the stored revision is still the one
+ * the person started from — of two racing saves exactly one lands; the other writes nothing and is told so. The hook and every
+ * corrected caption pass the fair-housing screen first (a flag refuses; the words are never saved). An approved video's cut is
+ * locked. Counted (CLAUDE.md §3). Never throws.
+ */
+export async function saveVideoStudioCut(svc: Db, input: { brokerageId: string; videoId: string; userId: string; expectedRevision: number; cut: unknown }, deps: VideoStudioDeps = {}): Promise<{ ok: true; revision: number } | { ok: false; error: string; conflict?: boolean }> {
+  try {
+    if (!input.brokerageId || !input.userId) return { ok: false, error: "not signed in" }
+    const mvc = await import("./media-variant-contract")
+    const v = mvc.validateStudioCut(input.cut)
+    if (!v.ok) return { ok: false, error: v.error }
+    const words = [v.cut.hook ?? "", ...Object.values(v.cut.captionEdits ?? {})].filter(Boolean).join("\n")
+    if (words) {
+      const flags = deps.screen ? deps.screen(words) : (await import("./script-compliance")).detectFairHousingRedFlags(words, "seller")
+      if (flags.length) return { ok: false, error: `Not saved — the words failed the fair-housing check: ${flags.join("; ")}` }
+    }
+    const { data, error } = await svc.from("ai_video_projects").select("id, approval_status, is_published, provider_metadata").eq("id", input.videoId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: `the video could not be read (${error.message ?? "unknown"})` }
+    if (!data) return { ok: false, error: "no such video in this brokerage" }
+    const row = data as Record<string, any>
+    if (row.approval_status === "approved" || row.approval_status === "published" || row.is_published === true) return { ok: false, error: "this video is approved — its cut is locked. Ask the approver to reopen it before changing it." }
+    const pm = (row.provider_metadata && typeof row.provider_metadata === "object" ? row.provider_metadata : {}) as Record<string, unknown>
+    if (typeof pm.composition_id !== "string") return { ok: false, error: "this video was not made from a studio layout, so it has no cut to save" }
+    const stored = mvc.studioCutOf(pm)?.revision ?? 0
+    const expected = Number(input.expectedRevision)
+    if (!Number.isInteger(expected) || expected !== stored) return { ok: false, conflict: true, error: `This cut changed elsewhere (now revision ${stored}, you started from ${Number.isFinite(expected) ? expected : "an unknown revision"}). Nothing was overwritten — reload it.` }
+    const revision = stored + 1
+    const studio = { ...v.cut, revision, savedAt: (deps.now ?? new Date()).toISOString(), savedBy: input.userId }
+    const { data: upd, error: updErr } = await svc.from("ai_video_projects").update({ provider_metadata: { ...pm, studio } })
+      .eq("id", input.videoId).eq("brokerage_id", input.brokerageId)
+      .filter("provider_metadata->studio->>revision", stored === 0 ? "is" : "eq", stored === 0 ? null : String(stored)).select("id")
+    if (updErr) return { ok: false, error: `the cut was not saved (${updErr.message ?? "unknown"})` }
+    if (!Array.isArray(upd) || upd.length !== 1) return { ok: false, conflict: true, error: "Another save reached this cut first. Nothing was overwritten — reload it." }
+    return { ok: true, revision }
+  } catch (e) {
+    return { ok: false, error: `the cut could not be saved (${e instanceof Error ? e.message : String(e)})` }
+  }
+}
+
+/**
+ * Queue the four frames (9:16, 4:5, 1:1, 16:9) of the SAVED cut on the ONE render queue. Refused, in words, when the plan
+ * refuses, the presenter is not ready (re-checked now — a grant is asked at use time, never "it was allowed when saved"), or a
+ * person on camera has no release covering organic posts. Idempotent per frame and revision. Nothing is posted and no ad runs:
+ * a frame is a file the person reviews. Never throws.
+ */
+export async function requestStudioFormatRenders(svc: Db, input: { brokerageId: string; videoId: string; userId: string }, deps: VideoStudioDeps = {}): Promise<{ ok: true; queued: string[]; already: string[]; revision: number } | { ok: false; error: string; reasons: string[] }> {
+  try {
+    const open = await openVideoStudio(svc, { brokerageId: input.brokerageId, videoId: input.videoId }, deps)
+    if (!open.ok) return { ok: false, error: open.error, reasons: [open.error] }
+    if (!open.cut) return { ok: false, error: "save the cut first — the frames render from a saved cut", reasons: ["no saved cut"] }
+    if (!open.plan.ok) return { ok: false, error: "the frames cannot be rendered yet", reasons: open.plan.refused }
+    const { data: vrow, error: vErr } = await svc.from("ai_video_projects").select("id, agent_id, video_type, video_metadata").eq("id", input.videoId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (vErr || !vrow) return { ok: false, error: "the video could not be read again — try again", reasons: [vErr?.message ?? "no row"] }
+    const sub = onCameraSubjectsOf(vrow as Record<string, any>)
+    if (sub.required || sub.subjects.length > 0) {
+      const v = await verifyOnCameraReleases(svc, { brokerageId: input.brokerageId, subjects: sub.subjects, use: "organic", videoId: input.videoId })
+      if (!v.ok) return { ok: false, error: "a person on camera has no release that covers this", reasons: v.reasons }
+    }
+    const agentId = (vrow as { agent_id?: string | null }).agent_id ?? null
+    const who = agentId ? await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", input.brokerageId).maybeSingle() : { data: null, error: null }
+    if (who.error) return { ok: false, error: "the video's agent could not be read — try again", reasons: [who.error.message ?? "unknown"] }
+    const agentUserId = (who.data as { user_id?: string | null } | null)?.user_id ?? null
+    const queue = deps.queue ?? (async (row) => {
+      const { recordRenderQueued } = await import("@/lib/remotion/registry")
+      return recordRenderQueued({ brokerageId: row.brokerageId, compositionId: row.compositionId, agentUserId: row.agentUserId, entityType: STUDIO_PLACEMENT_ENTITY_TYPE, entityId: row.entityId, inputProps: row.inputProps, scopeType: "agent", scopeId: row.agentUserId, requestedVia: "manual", usedDidAvatar: open.presenter.mode !== "street_talk", usedVoiceover: true })
+    })
+    const queued: string[] = [], already: string[] = []
+    for (const f of open.plan.formats) {
+      const have = open.renders.find((r) => r.placement === f.placement)
+      if (have && have.current && have.state !== "failed" && have.state !== "unplayable" && have.state !== "not_requested") { already.push(f.placement); continue }
+      const props = {
+        ...f.inputProps, studio_revision: open.revision,
+        presenter: { mode: open.presenter.mode, faceId: open.presenter.faceId, voiceId: open.presenter.voiceId, disclosure: open.presenter.disclosure },
+      }
+      const q = await queue({ brokerageId: input.brokerageId, compositionId: open.plan.compositionId!, agentUserId, entityId: input.videoId, inputProps: props })
+      if (!q.ok || !q.renderId) return { ok: false, error: `the ${f.ratio} frame could not be queued`, reasons: [q.error ?? "no render id returned", ...(queued.length ? [`queued before the refusal: ${queued.join(", ")}`] : [])] }
+      queued.push(f.placement)
+    }
+    return { ok: true, queued, already, revision: open.revision }
+  } catch (e) {
+    return { ok: false, error: "the frames could not be queued", reasons: [e instanceof Error ? e.message : String(e)] }
   }
 }

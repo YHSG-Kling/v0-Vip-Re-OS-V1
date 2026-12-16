@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3214** — working **3089** · partial **0** · missing **58** · owner-held **67**. Consequential rows: 2846.
+Rows: **3216** — working **3091** · partial **0** · missing **58** · owner-held **67**. Consequential rows: 2848.
 
 | population | rows / scanned |
 |---|---|
@@ -18,8 +18,8 @@ Rows: **3214** — working **3089** · partial **0** · missing **58** · owner-
 | provider_egress | 7 |
 | http | 126 |
 | webhook | 28 |
-| server_action | 2059 |
-| server_action (read-only, not rows) | 1206 |
+| server_action | 2061 |
+| server_action (read-only, not rows) | 1207 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
 | runtime files scanned | 5544 |
@@ -34,7 +34,7 @@ Rows: **3214** — working **3089** · partial **0** · missing **58** · owner-
 | manager_signal | 336 | 336 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
 | provider_egress | 7 | 7 | 0 | 0 |
-| server_action | 2059 | 2031 | 0 | 0 |
+| server_action | 2061 | 2033 | 0 | 0 |
 | webhook | 28 | 28 | 0 | 0 |
 
 Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2 · schema 2.
@@ -61,7 +61,7 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2 
 | P3 command center · NL / voice · tasks · approvals | 771 | 755 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 533 | 513 | 0 | 17 |
 | P5 prospects · contacts · portal · conversation | 928 | 910 | 0 | 7 |
-| P6 marketing · content · channels · ads | 1021 | 1008 | 0 | 2 |
+| P6 marketing · content · channels · ads | 1023 | 1010 | 0 | 2 |
 | P7 listings · shopping agent · MLS / IDX | 555 | 551 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 1000 | 991 | 0 | 1 |
 | P9 commission · settlement · brokerage finance | 479 | 470 | 0 | 6 |
@@ -92,7 +92,7 @@ Unclassified rows (no plane matcher): 234.
 | Shopping Agent / property search | 28 | 27 | 0 | 0 | `kernel_event:buyer_search_configured` @ lib/kernel/event-reactor.ts:260 |
 | Market Twin / intelligence graph | 56 | 54 | 0 | 0 | `server_action:app/actions/admin/brokerage-intelligence-doors.ts#seedFarmTerritoriesFromServiceAreaAction` @ app/actions/admin/brokerage-intelligence-doors.ts:39 |
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
-| Brand / asset studio | 318 | 316 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
+| Brand / asset studio | 319 | 317 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 170 | 168 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
 | Outbound channels | 1161 | 1137 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 70 | 70 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:708 → `checkSuppression` @ lib/providers/dispatch.ts:898 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:928 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1063 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1432 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2274.
 
-Per row: 952 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 74 rows hold for a human approver on the path; 2135 rows are decided by the signed-in person.
+Per row: 952 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 74 rows hold for a human approver on the path; 2137 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 

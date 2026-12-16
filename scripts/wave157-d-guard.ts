@@ -386,7 +386,7 @@ async function sectionA(ctx: { bookDoc?: string; bookBytes?: Uint8Array }) {
   const row = docs(m, "book_edition")[0]
   const rec = row?.metadata?.artifact
   const bytes = row ? storedBytes(row.blob_url) : null
-  check("W157-07 POSITIVE · Create → Book renders ONE edition: one generated_documents row (book_edition), one upload, state rendered_verified", made.success && made.state === "rendered_verified" && docs(m, "book_edition").length === 1 && G.__D.uploads.length === 1 && !!bytes, made)
+  check("W157-07 POSITIVE · Create → Book renders ONE edition: one generated_documents row (book_edition), one upload, state rendered_verified", made.success && made.state === "rendered_verified" && docs(m, "book_edition").length === 1 && G.__D.uploads.filter((x: any) => /\.pdf$/.test(x.path)).length === 1 && !!bytes, made) // wave 159 QZ (lane QV): one PDF upload — its preview image (Z17) is stored beside it
   if (!bytes || !rec) return
   ctx.bookDoc = row.id; ctx.bookBytes = bytes
   const up = G.__D.uploads[0]
@@ -470,7 +470,7 @@ async function sectionA2() {
   // Version 1 → approve → regenerate ONE chapter (the real reviseBookChapter) → others stay approved → v2 needs its own approval.
   const v1 = await quiet(() => ed.produceBookEdition({ brokerageId: B1, bookId: BOOK1, actorUserId: U_A1, actorUserType: "agent", pageSize: "trade_6x9", purpose: "guide", audience: "buyers", includeQr: false }, { client: m }))
   const v1again = await quiet(() => ed.produceBookEdition({ brokerageId: B1, bookId: BOOK1, actorUserId: U_A1, actorUserType: "agent", pageSize: "trade_6x9", purpose: "guide", audience: "buyers", includeQr: false }, { client: m }))
-  check("IDEMPOTENT · asking again with nothing changed returns the same edition (no second render, no second upload)", v1.ok && v1again.ok && v1again.reused && v1again.documentId === v1.documentId && G.__D.uploads.length === 1, { v1: v1.ok, again: v1again })
+  check("IDEMPOTENT · asking again with nothing changed returns the same edition (no second render, no second upload)", v1.ok && v1again.ok && v1again.reused && v1again.documentId === v1.documentId && G.__D.uploads.filter((x: any) => /\.pdf$/.test(x.path)).length === 1, { v1: v1.ok, again: v1again })
   if (!v1.ok) return
   const ap1 = await quiet(() => pr.approveArtifact({ brokerageId: B1, documentId: v1.documentId, approverUserId: U_A1, approverUserType: "agent", expectSha256: v1.record.sha256 }, { client: m }))
   const revised = chapterBody(5, 300).replace("Start by writing", "Begin by listing")

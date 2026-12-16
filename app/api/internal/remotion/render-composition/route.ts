@@ -517,6 +517,19 @@ async function runPostRenderCoordination(
     else if (!attached?.length) console.error("[render-composition] platform draft video_url attach matched no row:", row.entity_id)
     return
   }
+  // A listing-presentation chapter's finished 16:9 master queues its 9:16 version (wave 159 round QZ, lane QV — the producer is
+  // lib/listing-presentation/section-render.ts queueVerticalChapterVersion: idempotent, re-screens the seller's figures, never
+  // narrates again). A refusal is said; it never fails the master.
+  if (row.entity_type === "listing_presentation" && row.entity_id && outputUrl) {
+    try {
+      const { queueVerticalChapterVersion } = await import("@/lib/listing-presentation/section-render")
+      const v = await queueVerticalChapterVersion(svc, { brokerageId: row.brokerage_id, renderId: row.id })
+      if (!v.queued && !v.already) console.warn(`[render-composition] vertical chapter for ${row.id} not queued — ${v.reason}`)
+    } catch (e) {
+      console.error("[render-composition] vertical chapter producer failed:", (e as Error).message)
+    }
+    return
+  }
   if (row.entity_type !== "video_project" || !row.entity_id) return
   try {
     const { error: reelCompleteErr } = await svc.from("ai_video_projects")
