@@ -34,9 +34,10 @@ interface ShellContextValue {
   voiceOverlayOpen: boolean
   setVoiceOverlayOpen: (open: boolean) => void
 
-  // Track C (text-only chat FAB) intentionally does NOT have shell state —
-  // FloatingChatFAB dispatches `vip:toggle-ai-assistant` on the window and
-  // InternalAIAssistant listens for it to toggle its panel. The visual D-ID
+  // The typed-chat panel's open state lives in InternalAIAssistant; aiAssistantOpen
+  // above MIRRORS it and toggle/set dispatch the window events the panel listens
+  // for (`vip:toggle-ai-assistant` / `vip:open-ai-assistant` /
+  // `vip:close-ai-assistant`). The visual D-ID
   // avatar widget is mounted only in the contact PORTAL (PortalChatLauncher);
   // staff users get text-only because seeing/hearing their own cloned face is
   // uncanny-valley territory.
@@ -53,13 +54,26 @@ const ShellContext = createContext<ShellContextValue | null>(null)
 
 export function ShellProvider({ children }: { children: React.ReactNode }) {
   const [inboxOpen, setInboxOpen] = useState(false)
-  const [aiAssistantOpen, setAiAssistantOpen] = useState(false)
+  const [aiAssistantOpen, setAiAssistantOpenMirror] = useState(false)
   const [voiceListening, setVoiceListening] = useState(false)
   const [voiceOverlayOpen, setVoiceOverlayOpen] = useState(false)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
 
   const toggleInbox = useCallback(() => setInboxOpen((prev) => !prev), [])
-  const toggleAiAssistant = useCallback(() => setAiAssistantOpen((prev) => !prev), [])
+  // THE ASSISTANT PANEL OWNS ITS OPEN STATE (app/components/shared/internal-ai-assistant.tsx). Wave 159 round QZ, lane FC: this
+  // provider used to keep a SECOND `aiAssistantOpen` that only it flipped — the header's "Open AI assistant" button and the
+  // voice launcher's long press toggled a boolean no panel read (a writer with no reader, CLAUDE.md §1), so both did nothing.
+  // Now they ask the panel through the window events it already listens for, and this value MIRRORS the panel's own state
+  // (`vip:ai-assistant-state`), so the voice launcher can step beside the open panel.
+  const toggleAiAssistant = useCallback(() => { window.dispatchEvent(new Event("vip:toggle-ai-assistant")) }, [])
+  const setAiAssistantOpen = useCallback((open: boolean) => {
+    window.dispatchEvent(new Event(open ? "vip:open-ai-assistant" : "vip:close-ai-assistant"))
+  }, [])
+  useEffect(() => {
+    const onState = (e: Event) => setAiAssistantOpenMirror(!!(e as CustomEvent<{ open?: boolean }>).detail?.open)
+    window.addEventListener("vip:ai-assistant-state", onState)
+    return () => window.removeEventListener("vip:ai-assistant-state", onState)
+  }, [])
   const toggleMobileSidebar = useCallback(() => setMobileSidebarOpen((prev) => !prev), [])
   // The palette listens for ⌘K on DOCUMENT (app/components/command-palette.tsx) — 149Z: an event dispatched on window never
   // reaches a document listener. One dispatcher, so the header button and the `F` shortcut cannot drift apart.

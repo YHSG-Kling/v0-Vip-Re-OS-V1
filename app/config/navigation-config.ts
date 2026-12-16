@@ -1,7 +1,7 @@
 'use strict'
 
 import type { UserRole } from '@/app/types/roles'
-import type { NavigationConfig, NavItem } from '@/app/types/navigation'
+import type { NavigationConfig, NavItem } from '@/app/types/navigation'; import { pluralize, pluralNoun } from '@/lib/utils' // one line on purpose: navigation-config.ts is line-cited
 
 // ─── CROSS-ROLE SURFACE GROUPS ───────────────────────────────────────────────
 //
@@ -1411,7 +1411,7 @@ function navScopeNotice(scope: NavScope | null | undefined): string | null {
   switch (scope.kind) {
     case 'offices': {
       const n = scope.officeCount ?? 0
-      return `You are seeing ${n === 1 ? 'one office' : `${n} offices`} — the office${n === 1 ? '' : 's'} your recorded access covers, not the whole brokerage. ${where}`
+      return `You are seeing ${n === 1 ? 'one office' : pluralize(n, 'office')} — the ${pluralNoun(n, 'office')} your recorded access covers, not the whole brokerage. ${where}`
     }
     case 'teams':
       return `You are seeing your team's work only — no office access is recorded for you. ${where}`
@@ -1628,7 +1628,7 @@ export function scopeWords(kind: 'tenant' | 'offices' | 'teams' | 'own', count?:
     case 'tenant': return { label: 'Whole brokerage', detail: 'You see every office in this brokerage.' }
     case 'offices': {
       const n = count ?? 0
-      return { label: n === 1 ? 'One office' : `${n} offices`, detail: `You see the office${n === 1 ? '' : 's'} your recorded access covers.` }
+      return { label: n === 1 ? 'One office' : pluralize(n, 'office'), detail: `You see the ${pluralNoun(n, 'office')} your recorded access covers.` }
     }
     case 'teams': {
       const n = count ?? 1
@@ -1638,22 +1638,77 @@ export function scopeWords(kind: 'tenant' | 'offices' | 'teams' | 'own', count?:
   }
 }
 
-/** PURE — the scope chip the header shows: how much of the business this person is looking at, in words, counts only
- *  (never an office or team name). From the RECORDED scope the server resolved (nav_scope); for a seat with no roster
- *  scope it is the plain fact of the seat. Null when there is nothing honest to say. Unknown never reads as "everything". */
-export function navScopeChip(scope: NavScope | null | undefined, roles: readonly string[] | undefined | null): { label: string; detail: string; state: 'known' | 'unknown' } | null {
+/** PURE — the scope chip the header shows: how much of the business this person is looking at, in words. From the RECORDED
+ *  scope the server resolved (nav_scope); for a seat with no roster scope it is the plain fact of the seat. Null when there is
+ *  nothing honest to say. Unknown never reads as "everything".
+ *
+ *  `names.scope` (wave 159 round QZ, lane FC — the review: the office broker's chip said "One office" and the team lead had no
+ *  chip at all, while "Harbor Office" / "Coastline Collective" first appeared thousands of pixels down): the NAME of the ONE
+ *  office or team the scope covers, read by the badge route from the SESSION's own hierarchy (never a parameter, never an id).
+ *  Without it the chip says how much in counts, exactly as before; with several offices or teams it still counts. */
+export function navScopeChip(
+  scope: NavScope | null | undefined,
+  roles: readonly string[] | undefined | null,
+  names?: { scope?: string | null } | null,
+): { label: string; detail: string; state: 'known' | 'unknown' } | null {
   const held = new Set((roles ?? []).map((r) => String(r)))
+  const named = typeof names?.scope === 'string' && names.scope.trim() ? names.scope.trim() : null
   if (held.has('superadmin')) return { label: 'Platform', detail: 'Platform staff view: totals across tenants, never a customer’s private records.', state: 'known' }
   if (scope) {
     switch (scope.kind) {
-      case 'tenant': case 'teams': case 'own': return { ...scopeWords(scope.kind), state: 'known' }
-      case 'offices': return { ...scopeWords('offices', scope.officeCount ?? 0), state: 'known' }
+      case 'tenant': case 'own': return { ...scopeWords(scope.kind), state: 'known' }
+      case 'teams': return named ? { label: named, detail: `You see ${named}’s work.`, state: 'known' } : { ...scopeWords('teams'), state: 'known' }
+      case 'offices': return named && scope.officeCount === 1
+        ? { label: named, detail: `You see ${named} — the office your recorded access covers.`, state: 'known' }
+        : { ...scopeWords('offices', scope.officeCount ?? 0), state: 'known' }
       default: return { label: 'Access not confirmed', detail: 'Your access could not be confirmed yet, so office-wide items stay hidden.', state: 'unknown' }
     }
   }
+  // A team lead has no roster scope to narrow (their scope IS their team): the chip names the team they lead, once the server
+  // has read exactly one; with none read it says nothing rather than guess.
+  if (held.has('team_lead') && named) return { label: named, detail: `You lead ${named}; you see your team’s work.`, state: 'known' }
   if (held.has('agent')) return { label: 'Your own work', detail: 'You see your own clients and deals.', state: 'known' }
   if (held.has('isa')) return { label: 'Lead desk', detail: 'You see the leads routed to the lead desk.', state: 'known' }
   return null
+}
+
+/** The Command Center's menu item — the one destination whose page admits fewer seats than the menus that list it. */
+const COMMAND_CENTER_NAV_ID = 'command-center'
+
+/**
+ * PURE — the navigation without the Command Center when the server says this seat's Command Center refuses it (wave 159 round
+ * QZ, lane FC — the review: "AI Command Center is shown to the agent as a highlighted, active navigation item, so the menu leads
+ * the agent to a page they cannot use").
+ *
+ * The agent's menu lists the Command Center on purpose (tier parity: a solo shop's agent IS its principal), so WHO may open it is
+ * not a menu question — it is the page's own entry rule, lib/kernel/command-center-entry.ts resolveCommandCenterEntry, which the
+ * badge route runs from the SESSION and hands the shell as `command_center`. No second list of seats lives here.
+ *   true       → the menu is unchanged;
+ *   false      → the item is absent from every list (sidebar, top, bottom, palette), children included;
+ *   null/undef → not answered yet, or the route failed: absent too (FAIL CLOSED, the same rule scopeNavigation applies to the
+ *                all-office items) — the page itself still gates, so an admin loses nothing but a moment's link.
+ */
+export function withoutRefusedCommandCenter(nav: NavigationConfig, commandCenter: boolean | null | undefined): NavigationConfig {
+  if (commandCenter === true) return nav
+  const drop = (items: NavItem[]): NavItem[] => {
+    const out: NavItem[] = []
+    for (const item of items ?? []) {
+      if (item.id === COMMAND_CENTER_NAV_ID) continue
+      if (item.children) {
+        const children = drop(item.children)
+        if (children.length === 0 && !item.href) continue
+        out.push({ ...item, children })
+      } else out.push(item)
+    }
+    return out
+  }
+  return {
+    ...nav,
+    sidebarItems: drop(nav.sidebarItems),
+    topNavItems: drop(nav.topNavItems),
+    mobileBottomNav: drop(nav.mobileBottomNav),
+    commandPaletteItems: drop(nav.commandPaletteItems),
+  }
 }
 
 /** The shell's context for the page the person is on — everything derived from their OWN menu, so the header can never

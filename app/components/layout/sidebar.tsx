@@ -9,8 +9,7 @@ import type { UserContext } from '@/app/types/roles'
 import { ChevronDown } from 'lucide-react'
 import * as Icons from 'lucide-react'
 import { groupNavigationByJourney } from '@/app/config/navigation-config'
-// WAVE 159 (159I, OC-27): the app header names the product by its ONE configurable name (the neutral default — a client
-// component), never the retired "VIP Agents".
+// WAVE 159 (159I, OC-27): the rail names the product by its ONE configurable name (the neutral default), never "VIP Agents".
 import { DEFAULT_PRODUCT_BRAND } from '@/lib/platform/product-brand'
 
 interface SidebarProps {
@@ -18,6 +17,7 @@ interface SidebarProps {
   userContext: UserContext
   /** Live badge counts resolved from the DB — show badge only when count > 0 */
   badgeCounts?: Partial<BadgeCounts>
+  tenantName?: string | null // the session tenant's name (badge route: brokerages.name of the caller's own brokerage) — QZ/FC
 }
 
 const pathOf = (href: string) => href.split('?')[0].replace(/\/+$/, '') || '/'
@@ -49,7 +49,7 @@ const containsHref = (item: NavItem, href: string | null): boolean =>
  * holds it so. A customer's or partner's short portal menu stays flat. Every section is a labelled heading, the current
  * page carries aria-current, a group is a real button with aria-expanded, and focus is always visible on the navy.
  */
-export function Sidebar({ navigation, userContext, badgeCounts = {} }: SidebarProps) {
+export function Sidebar({ navigation, userContext, badgeCounts = {}, tenantName = null }: SidebarProps) {
   const pathname = usePathname()
   const items = navigation.sidebarItems
   const activeHref = activeHrefFor(pathname, items)
@@ -98,7 +98,9 @@ export function Sidebar({ navigation, userContext, badgeCounts = {} }: SidebarPr
     const label = (
       <>
         {getIcon(item.icon)}
-        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        {/* A long label WRAPS (two lines at most) instead of ending in "…" — the round-QZ review read "Learning Module
+            Approv…" and "Monthly Intelligence Rep…" on the 16rem rail (wave 159 round QZ, lane FC). */}
+        <span className="line-clamp-2 min-w-0 flex-1 break-words">{item.label}</span>
         {badgeCount !== null && (
           <span className="ml-auto rounded-full bg-destructive px-2 py-0.5 text-xs font-semibold tabular-nums text-destructive-foreground dark:text-background">
             {badgeCount > 99 ? '99+' : badgeCount}
@@ -153,13 +155,25 @@ export function Sidebar({ navigation, userContext, badgeCounts = {} }: SidebarPr
 
   return (
     <nav aria-label="Main" className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex items-center gap-3 px-5 pb-4 pt-5">
+      {/* WHOSE WORKSPACE THIS IS (wave 159 round QZ, lane FC — the reviewer found the brokerage's name nowhere): the session
+          tenant's name leads, the product's name and the person follow. Until the badge route answers (or when it could not
+          read the name) the product's name leads, as before — never a guessed tenant. */}
+      <div className="flex items-start gap-3 px-5 pb-4 pt-5">
         <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-cyan text-base font-bold text-primary-foreground">
           {DEFAULT_PRODUCT_BRAND.name.charAt(0)}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-sidebar-accent-foreground">{DEFAULT_PRODUCT_BRAND.name}</p>
-          {name && <p className="truncate text-xs text-sidebar-muted-foreground">{name}</p>}
+          {tenantName ? (
+            <>
+              <p data-tenant-name="" className="line-clamp-2 break-words text-sm font-semibold text-sidebar-accent-foreground">{tenantName}</p>
+              <p className="line-clamp-2 break-words text-xs text-sidebar-muted-foreground">{name ? `${name} · ${DEFAULT_PRODUCT_BRAND.name}` : DEFAULT_PRODUCT_BRAND.name}</p>
+            </>
+          ) : (
+            <>
+              <p className="truncate text-sm font-semibold text-sidebar-accent-foreground">{DEFAULT_PRODUCT_BRAND.name}</p>
+              {name && <p className="truncate text-xs text-sidebar-muted-foreground">{name}</p>}
+            </>
+          )}
         </div>
       </div>
       <div className="flex-1 space-y-5 overflow-y-auto px-3 pb-6">

@@ -73,7 +73,9 @@ const emptyCount = afterShots.filter((s) => s.variant === "empty").length
 const widthsByPage = new Map<string, Set<number>>()
 for (const s of afterShots) if (s.variant === "data") widthsByPage.set(s.page, (widthsByPage.get(s.page) ?? new Set()).add(s.width))
 const fiveWidth = [...widthsByPage.values()].filter((ws) => ws.size >= 5).length
-w(`**Coverage.** ${pagesSeen.length} distinct pages · ${widthsSeen} page×width captures on the after tree (every page at 390 and 1440; ${fiveWidth} pages also at 360, 768 and 1280) plus ${emptyCount} empty-tenant renders — ${ok200} of the ${afterShots.length} answered 200 · device scale ${after.scale}.${before ? ` The before tree: ${before.shots.length} captures of the same plans (${before.shots.filter((s) => s.status === 200).length} answered 200).` : ""}`)
+// counted from the shots, not assumed: a plan may name its own widths (the editor-conflict plans: 1024 and 1440 — pages.ts widthsFor)
+const notAtBoth = [...widthsByPage.entries()].filter(([, ws]) => !(ws.has(390) && ws.has(1440))).map(([p, ws]) => `${p} at ${[...ws].sort((a, b) => a - b).join(" and ")}`)
+w(`**Coverage.** ${pagesSeen.length} distinct pages · ${widthsSeen} page×width captures on the after tree (${notAtBoth.length ? `every page at 390 and 1440 but ${notAtBoth.join(", ")}` : "every page at 390 and 1440"}; ${fiveWidth} pages also at 360, 768 and 1280) plus ${emptyCount} empty-tenant renders — ${ok200} of the ${afterShots.length} answered 200 · device scale ${after.scale}.${before ? ` The before tree: ${before.shots.length} captures of the same plans (${before.shots.filter((s) => s.status === 200).length} answered 200).` : ""}`)
 w()
 
 w("## 1. What was measured on every capture")

@@ -53,6 +53,14 @@
  *       hit from a payload-only hit from a miss.
  *   P10 every capture's caption strip carries the WHOLE label at phone width (scripts/preview/stamp.ts wraps it; the first
  *       cut drew one line and cut it off at 360/390) — positive control: the caption on one line does NOT fit 360.
+ *   P11 the layout audit (scripts/preview/layout-audit.ts, wave 159 round QZ lane FC): a box cut by a clipping ancestor,
+ *       a control past the screen's right edge, overlapping text runs, a control covered by a floating layer, sideways
+ *       scroll inside <main>, and "truncated at N px" — each with its positive control and its exclusions;
+ *       PREVIEW_HARNESS_BROWSER=1 also runs the in-page half in headless Chromium on a static fixture page.
+ *   P12 the four measurement defects reviewer B found (scripts/preview/harness-probes.ts, wave 159 round QZ lane FC): the
+ *       keyboard walk starts at the top of the document (not inside the sidebar its click landed on); a click delegated to an
+ *       ancestor up to seven levels up is not "dead"; the editor coverage check finds the read / review view; a console
+ *       error keeps its whole first line; the editor-conflict plans are taken at 1024 and 1440 only — each with its control.
  *
  * SIMULATED: no live database, no real Supabase host, no provider, no network beyond 127.0.0.1 (the fixture server is
  * started in-process on an ephemeral port and closed). Nothing is written inside the repository.
@@ -456,6 +464,211 @@ async function main() {
     const words = (s: string) => s.split(/[\s·]+/).filter(Boolean)
     check("P10 at 360 px every caption line fits, and together they hold every word of the label, tree, page, width and persona", lines.length > 1 && lines.every((l) => fits(l, 360)) && words(lines.join(" ")).join(" ") === words(caption).join(" "), JSON.stringify(lines))
     check("P10 at 1440 px the caption is one line", wrapCaption(caption, 1440).length === 1)
+  }
+
+  // P11 (wave 159 round QZ, lane FC): the round-QZ manifest said `clipped: []` and `horizontalScroll: null` on screens that
+  // visibly clipped — `clipped` asked only about an element's OWN overflow and `horizontalScroll` only about the DOCUMENT,
+  // while the shell scrolls inside <main>. The layout audit's pure half decides the findings; each detector is driven here with
+  // its positive control and with the exclusions that keep it from accusing deliberate design. `PREVIEW_HARNESS_BROWSER=1`
+  // also runs the in-page half in headless Chromium against a static fixture page (one browser, no app server).
+  console.log("P11 · the layout audit: cut by an ancestor, past the right edge, overlapping text, covered by a floating layer")
+  {
+    const LA = await import("./preview/layout-audit")
+    type N = import("./preview/layout-audit").LayoutNode
+    const node = (p: Partial<N>): N => ({ sel: "x", text: "t", rect: { l: 0, t: 0, r: 10, b: 10 }, textRects: [], interactive: false, textBearing: true, decoration: false, layer: null, clip: null, clipBy: null, clipEllipsis: false, xScroller: "page", ...p })
+    const snap = (nodes: N[], extra: Partial<import("./preview/layout-audit").LayoutSnapshot> = {}) => ({ viewport: { width: 390, height: 844 }, nodes, layers: [], scrollers: [], ellipsisTexts: [], hits: [], nodeCapHit: false, ...extra })
+    const run = (nodes: N[], extra = {}) => LA.analyzeLayout(snap(nodes, extra))
+    const cutBtn = node({ sel: "button.cut", text: "Approve", interactive: true, rect: { l: 300, t: 10, r: 380, b: 50 }, clip: { l: 0, t: 0, r: 360, b: 900 }, clipBy: "div.row" })
+    check("P11 POSITIVE clippedByAncestor: a button running 20 px past a clipping row is reported, naming the row", run([cutBtn]).clippedByAncestor.some((c) => c.sel === "button.cut" && c.by === "div.row" && c.px === 20))
+    check("P11 NEGATIVE clippedByAncestor: inside the clip, within the slack, wholly outside (collapsed / off-canvas), under an ancestor's ellipsis, or a decoration — none reported",
+      run([
+        node({ ...cutBtn, rect: { l: 300, t: 10, r: 350, b: 50 } }), node({ ...cutBtn, rect: { l: 300, t: 10, r: 363, b: 50 } }),
+        node({ ...cutBtn, rect: { l: 400, t: 10, r: 480, b: 50 } }), node({ ...cutBtn, clipEllipsis: true }), node({ ...cutBtn, decoration: true }),
+      ]).counts.clippedByAncestor === 0)
+    const wideSelect = node({ sel: "select.period", text: "Last 30 days", interactive: true, rect: { l: 300, t: 100, r: 420, b: 140 } })
+    check("P11 POSITIVE pastViewportRight: a control 30 px past the 390 px screen inside the page's own scroller (or none) is reported",
+      run([wideSelect, node({ ...wideSelect, sel: "a.next", xScroller: "none" })]).counts.pastViewportRight === 2)
+    check("P11 NEGATIVE pastViewportRight: inside an element scroller (a carousel), wholly off-screen (a drawer), or cut by an ancestor at the edge — none reported",
+      run([node({ ...wideSelect, xScroller: "element" }), node({ ...wideSelect, rect: { l: 400, t: 100, r: 520, b: 140 } }), node({ ...wideSelect, clip: { l: 0, t: 0, r: 390, b: 900 } })]).counts.pastViewportRight === 0)
+    const tA = node({ sel: "h2.a", text: "Pipeline", textRects: [{ l: 10, t: 100, r: 120, b: 120 }] })
+    const tB = node({ sel: "p.b", text: "Seven deals", textRects: [{ l: 60, t: 106, r: 200, b: 126 }] })
+    check("P11 POSITIVE textOverlaps: two text runs crossing by 60×14 px are reported as a pair", run([tA, tB]).textOverlaps.some((o) => o.a !== o.b && o.w === 60 && o.h === 14))
+    check("P11 NEGATIVE textOverlaps: touching lines, an aria-hidden decoration, and page text under a FULL-WIDTH bar — none reported",
+      run([tA, node({ ...tB, textRects: [{ l: 10, t: 120, r: 120, b: 140 }] })]).counts.textOverlaps === 0
+      && run([tA, node({ ...tB, decoration: true })]).counts.textOverlaps === 0
+      && run([tA, node({ ...tB, layer: 0 })], { layers: [{ sel: "nav.bottom", width: 390 }] }).counts.textOverlaps === 0)
+    check("P11 POSITIVE textOverlaps: page text under a NARROW floating layer (a launcher pill) IS reported",
+      run([tA, node({ ...tB, layer: 0 })], { layers: [{ sel: "button.launcher", width: 120 }] }).counts.textOverlaps === 1)
+    const more = node({ sel: "a.more", text: "More", interactive: true, layer: 0, rect: { l: 320, t: 780, r: 380, b: 840 } })
+    const card = node({ sel: "p.card", text: "Due today", rect: { l: 300, t: 700, r: 380, b: 720 } })
+    const layers = [{ sel: "nav[data-mobile-bottom-nav]", width: 390 }, { sel: "button[data-floating-launcher]", width: 56 }]
+    check("P11 POSITIVE occluded: the bottom nav's More covered by a launcher, and page text covered by a launcher, are reported",
+      run([more, card], { layers, hits: [{ node: 0, by: 1 }, { node: 1, by: 1 }] }).counts.occluded === 2)
+    check("P11 NEGATIVE occluded: page text the full-width bottom nav scrolls over is not reported",
+      run([card], { layers, hits: [{ node: 0, by: 0 }] }).counts.occluded === 0)
+    const sc = run([], { scrollers: [{ sel: "main#main-content", scrollWidth: 512, clientWidth: 390, page: true }, { sel: "div.table-wrap", scrollWidth: 900, clientWidth: 360, page: false }] })
+    check("P11 POSITIVE innerHorizontalScroll: the shell's <main> scrolling sideways is reported (the document never does); a table's own scroller is not",
+      sc.innerHorizontalScroll.length === 1 && sc.innerHorizontalScroll[0].sel === "main#main-content")
+    const cut = LA.captureHeightVerdict(25_000, 16_000), whole = LA.captureHeightVerdict(12_000, 12_000)
+    check("P11 POSITIVE/NEGATIVE captureHeightVerdict: a 25,000 px page shot at the 16,000 px cap says truncated at 16000; a page that fits says nothing", cut.truncatedAtPx === 16_000 && cut.contentPx === 25_000 && whole.truncatedAtPx === null)
+    const expr = LA.layoutAuditExpression({ maxNodes: 10 })
+    let parses = false
+    // parsed, never run (node:vm compiles it without executing — it reads `window`, which node has not)
+    try { new (await import("node:vm")).Script(expr); parses = true } catch { parses = false }
+    check("P11 the in-page expression is the collector's own source with an identity __name, and it parses", parses && expr.startsWith("(() => { const __name = (f) => f;") && expr.includes("elementFromPoint"))
+    const cap = stripComments(readFileSync("scripts/preview/capture.ts", "utf8"))
+    check("P11 capture.ts runs the audit and records every new field beside the old ones (clipped, ellipsis, horizontalScroll kept) and the height verdict",
+      /page\.evaluate\(layoutAuditExpression\(/.test(cap) && /analyzeLayout\(/.test(cap) && /captureHeightVerdict\(/.test(cap)
+      && ["clippedByAncestor:", "pastViewportRight:", "textOverlaps:", "occluded:", "ellipsisTexts:", "innerHorizontalScroll:", "layoutCounts:", "captureHeight,"].every((f) => cap.includes(f))
+      && /clipped: m\.clipped, ellipsis: m\.ellipsis, horizontalScroll: m\.horizontalScroll/.test(cap) && /TRUNCATED at/.test(cap))
+    if (process.env.PREVIEW_HARNESS_BROWSER === "1") {
+      const { chromium } = await import("playwright")
+      const browser = await chromium.launch()
+      try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+        await page.setContent(`<!doctype html><html><body style="margin:0;font:16px/1.4 sans-serif">
+          <main style="height:100vh;overflow:auto">
+            <div style="width:200px;overflow:hidden;white-space:nowrap"><button style="margin-left:150px;width:120px">Cut button</button></div>
+            <div style="width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">A long title that the box truncates on purpose</div>
+            <select style="margin-left:300px;width:200px"><option>Wide select</option></select>
+            <h2 style="margin:0">Overlapping heading</h2><p style="margin:-18px 0 0 40px">Overlapping paragraph</p>
+            <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">screen reader only text</span>
+            <div style="overflow-x:auto;width:300px"><div style="width:900px">A wide table inside its own scroller</div></div>
+          </main>
+          <nav style="position:fixed;left:0;right:0;bottom:0;height:60px;background:#fff"><a href="#" style="position:absolute;right:10px;bottom:10px;width:60px">More</a></nav>
+          <button aria-label="Open assistant" style="position:fixed;right:10px;bottom:10px;width:56px;height:56px;border-radius:28px"></button>
+        </body></html>`)
+        const found = LA.analyzeLayout(await page.evaluate(LA.layoutAuditExpression()) as import("./preview/layout-audit").LayoutSnapshot)
+        check("P11 BROWSER (static fixture, headless Chromium) the cut button, the wide select, the overlapping texts, the covered More and the truncated title are each found; the sr-only text and the scrolled table are not",
+          found.clippedByAncestor.some((c) => c.text === "Cut button") && found.pastViewportRight.some((p) => /select/.test(p.sel))
+          && found.textOverlaps.some((o) => /Overlapping/.test(o.aText) && /Overlapping/.test(o.bText)) && found.occluded.some((o) => o.text === "More")
+          && found.ellipsisTexts.some((e) => /truncates on purpose/.test(e.text))
+          && !JSON.stringify(found).includes("screen reader only") && !found.pastViewportRight.some((p) => /wide table/.test(p.text)),
+          JSON.stringify(found).slice(0, 1200))
+      } finally { await browser.close() }
+    } else console.log("  ..  P11 BROWSER skipped (set PREVIEW_HARNESS_BROWSER=1 to run the in-page half in headless Chromium against the static fixture)")
+  }
+
+  // P12 (wave 159 round QZ, lane FC — the four measurement defects independent reviewer B found in the round-QZ capture):
+  // where the keyboard walk starts, how far up the dead-control finder looks for a delegated click, which dialog the editor
+  // coverage check finds, how much of a console error survives, and the widths the editor-conflict plans are taken at.
+  console.log("P12 · the walk's start, delegated clicks, the editor's read view, whole first lines, editor widths")
+  {
+    const HP = await import("./preview/harness-probes")
+    const PG = await import("./preview/pages")
+    const cap = stripComments(readFileSync("scripts/preview/capture.ts", "utf8"))
+
+    // ── console text ──
+    const cause = "AI_GATEWAY_API_KEY is not set for this deployment"
+    const serverError = `[ Server ] Error: ${"the assistant could not answer because the model gateway refused the request; ".repeat(4)}${cause}\n${"    at runAssistant (lib/ai/assistant.ts:120:11)\n".repeat(40)}`
+    const kept = HP.keepFirstLine(serverError)
+    const oldCut = serverError.replace(/\s+/g, " ").slice(0, 300)
+    check("P12 POSITIVE control: the round-QZ 300-character cut loses the cause on a long first line", !oldCut.includes(cause) && serverError.indexOf(cause) > 300)
+    check("P12 keepFirstLine keeps a server error's whole first line (its cause) and cuts only the stack after it to REST_MAX",
+      kept.includes(cause) && kept.includes(" ⏎ at runAssistant") && kept.length <= serverError.split("\n")[0].length + 3 + HP.REST_MAX + 1 && !kept.includes("\n"))
+    check("P12 keepFirstLine: a one-line message is returned whole (whitespace collapsed); a leading newline does not empty it",
+      HP.keepFirstLine("a  b\tc") === "a b c" && HP.keepFirstLine("\n  Error: boom\n  at x") === "Error: boom ⏎ at x")
+    check("P12 capture.ts records console and page errors through keepFirstLine, with no 300-character cut left on either",
+      /page\.on\("console",[^\n]*keepFirstLine\(m\.text\(\)\)/.test(cap) && /page\.on\("pageerror",[^\n]*keepFirstLine\(e\.message\)/.test(cap)
+      && !/page\.on\("(console|pageerror)",[^\n]*slice\(0, 300\)/.test(cap))
+
+    // ── dead controls ──
+    type Chain = import("./preview/harness-probes").ControlChain
+    const chain = (label: string, levels: string[][], extra: Partial<Chain> = {}): Chain => ({ label, levels, composed: false, inNativeActivator: false, ...extra })
+    const printRow = chain("print-row", [[], [], [], [], ["onClick"]])
+    const dialogKey = chain("in-dialog", [[], [], [], ["onKeyDown"], []])
+    const tooFar = chain("too-far", [[], [], [], [], [], [], [], ["onClick"]])
+    const nearKey = chain("near-key", [[], ["onKeyDown"]])
+    const bare = chain("bare", [[], [], []])
+    const old = { walk: HP.NEAR_LEVELS }
+    check("P12 POSITIVE control: the round-QZ three-level walk calls a row clicked through an onClick FOUR levels up dead",
+      HP.deadControlsFrom([printRow], old).includes("print-row"))
+    check("P12 the delegated onClick four levels up (the Print-check finding rows) is now handled",
+      HP.deadControlsFrom([printRow]).length === 0 && HP.DEAD_CONTROL_WALK > 4)
+    check("P12 NEGATIVE beyond the near levels only an onClick counts: a dialog's Escape onKeyDown does not make the buttons in it live; nor does an onClick past the walk",
+      JSON.stringify(HP.deadControlsFrom([dialogKey, tooFar, bare])) === JSON.stringify(["in-dialog", "too-far", "bare"]))
+    check("P12 the near levels keep the original rule: any handler within three levels, a composed (asChild / data-state) control, a control inside label / summary / details",
+      HP.deadControlsFrom([nearKey, chain("own", [["onClick"]]), chain("composed", [[]], { composed: true }), chain("label", [[]], { inNativeActivator: true })]).length === 0
+      && HP.deadControlsFrom([nearKey], old).length === 0)
+    check("P12 capture.ts takes its dead controls from the probe (controlChainsExpression → deadControlsFrom), says so when the scan cannot run, and keeps no three-level walk",
+      /page\.evaluate\(controlChainsExpression\(\)\)/.test(cap) && /deadControlsFrom\(chains\)/.test(cap) && /dead-control scan did not run/.test(cap) && !/depth < 3/.test(cap))
+
+    // ── the editor's dialog ──
+    const editorSrc = stripComments(readFileSync("app/dashboard/marketing/studio/components/design-studio-editor.tsx", "utf8"))
+    const fullScreenIds = [...new Set([...editorSrc.matchAll(/<div role="dialog" aria-modal="true" aria-labelledby="([\w-]+)" className="fixed inset-0\b/g)].map((m) => m[1]))]
+    const covers = (selector: string) => fullScreenIds.every((id) => selector.includes(`[aria-labelledby="${id}"]`))
+    check("P12 POSITIVE control: the editor draws more than one full-screen dialog label, and the round-QZ selector covers only one of them",
+      fullScreenIds.length >= 2 && fullScreenIds.includes("ds-read-title") && !covers('[aria-labelledby="ds-dialog-title"]'), JSON.stringify(fullScreenIds))
+    check("P12 EDITOR_DIALOG_SELECTOR covers every full-screen dialog the editor draws (the editing view AND the read / review view)", covers(HP.EDITOR_DIALOG_SELECTOR), HP.EDITOR_DIALOG_SELECTOR)
+    check("P12 capture.ts's editor coverage check queries EDITOR_DIALOG_SELECTOR and says so when no editor is on screen",
+      /\}, EDITOR_DIALOG_SELECTOR\)/.test(cap) && /document\.querySelector\(selector\)/.test(cap) && /no editor dialog found on screen/.test(cap) && !/querySelector\('\[aria-labelledby="ds-dialog-title"\]'\)/.test(cap))
+
+    // ── the editor-conflict plans' widths ──
+    const editorThreshold = editorSrc.match(/setWide\(window\.innerWidth >= (\d+)\)/)
+    check("P12 EDITOR_MIN_WIDTH is the editor's own threshold (design-studio-editor.tsx setWide)", !!editorThreshold && Number(editorThreshold[1]) === PG.EDITOR_MIN_WIDTH, editorThreshold?.[0] ?? "no setWide(innerWidth >= N) found — the rule cannot be checked")
+    const editPlans = PG.PAGES.filter((p) => p.steps && PG.EDITOR_EDIT_STEPS.includes(p.steps))
+    const base = [390, 1440], extra = [360, 768, 1280]
+    check("P12 POSITIVE control: without its own widths an editing plan would be taken at 390, where the editor has no editing",
+      editPlans.length >= 2 && editPlans.every((p) => PG.widthsFor({ ...p, widths: undefined }, base, extra).some((w) => w < PG.EDITOR_MIN_WIDTH)))
+    check("P12 every plan that drives an editor EDIT is taken at the editor's width and up only (studio-editor-conflict, studio-editor-restore: 1024 and 1440)",
+      editPlans.every((p) => { const ws = PG.widthsFor(p, base, extra); return ws.length >= 2 && ws.every((w) => w >= PG.EDITOR_MIN_WIDTH) && ws.includes(1440) })
+      && ["studio-editor-conflict", "studio-editor-restore"].every((id) => JSON.stringify(PG.widthsFor(PG.PAGES.find((p) => p.id === id)!, base, extra)) === "[1024,1440]"),
+      JSON.stringify(editPlans.map((p) => [p.id, PG.widthsFor(p, base, extra)])))
+    const login = PG.PAGES.find((p) => p.id === "login")!, plain = PG.PAGES.find((p) => !p.extraWidths && !p.widths)!
+    check("P12 NEGATIVE every other plan keeps its widths: 390 / 1440, plus 360 / 768 / 1280 for extraWidths (and not with --no-extra)",
+      JSON.stringify(PG.widthsFor(login, base, extra)) === "[390,1440,360,768,1280]" && JSON.stringify(PG.widthsFor(plain, base, extra)) === "[390,1440]" && JSON.stringify(PG.widthsFor(login, base, [])) === "[390,1440]")
+    check("P12 every editing step a plan names is a step capture.ts drives, and capture.ts chooses each plan's widths through widthsFor",
+      PG.EDITOR_EDIT_STEPS.every((s) => cap.includes(`"${s}": async (page) =>`)) && /const widths = widthsFor\(plan, BASE_WIDTHS, NO_EXTRA \? \[\] : EXTRA_WIDTHS\)/.test(cap))
+
+    // ── where the keyboard walk starts ──
+    check("P12 capture.ts's keyboard walk moves the focus start to the top of the document after its click and before its first Tab",
+      /mouse\.click\(1, 1\)[\s\S]{0,600}page\.evaluate\(focusStartExpression\(\)\)[\s\S]{0,600}keyboard\.press\("Tab"\)/.test(cap) && /startedAtTop, walk: 2/.test(cap))
+    let fsParses = false, ccParses = false
+    try { new (await import("node:vm")).Script(HP.focusStartExpression()); fsParses = true } catch { fsParses = false }
+    try { new (await import("node:vm")).Script(HP.controlChainsExpression()); ccParses = true } catch { ccParses = false }
+    check("P12 both in-page probes are their own source with an identity __name, and parse", fsParses && ccParses && HP.controlChainsExpression().includes(`"levels":${HP.DEAD_CONTROL_WALK}`))
+
+    if (process.env.PREVIEW_HARNESS_BROWSER === "1") {
+      const { chromium } = await import("playwright")
+      const browser = await chromium.launch()
+      try {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+        // the shell's shape: the skip link first, then a sidebar whose brand block sits at (1, 1), then <main>
+        const shell = `<!doctype html><html><body style="margin:0;font:16px/1.4 sans-serif">
+          <a href="#main" style="position:absolute;left:-9999px">Skip to main content</a>
+          <div style="display:flex"><aside style="width:256px"><div style="height:80px">Larkhaven Realty Group</div>
+            <nav><a href="#a">Dashboard</a> <a href="#b">Contacts</a></nav></aside>
+            <main id="main" tabindex="-1"><button type="button">Design Studio</button></main></div></body></html>`
+        const firstStop = async (reset: boolean) => {
+          await page.setContent(shell)
+          await page.mouse.click(1, 1)
+          const took = reset ? await page.evaluate(HP.focusStartExpression()) : null
+          await page.keyboard.press("Tab")
+          await page.waitForTimeout(50)
+          return { took, label: await page.evaluate(() => (document.activeElement?.textContent ?? "").trim()), markLeft: await page.evaluate(() => document.querySelectorAll("[data-harness-focus-start]").length) }
+        }
+        const without = await firstStop(false), withReset = await firstStop(true)
+        check("P12 BROWSER POSITIVE control: after a click on the brand block at (1, 1), Tab skips the skip link and lands in the sidebar", without.label === "Dashboard", JSON.stringify(without))
+        check("P12 BROWSER with the focus start reset, the first Tab is the shell's skip link, and the mark is gone", withReset.took === true && withReset.label === "Skip to main content" && withReset.markLeft === 0, JSON.stringify(withReset))
+
+        await page.setContent(`<!doctype html><html><body>
+          <ul id="list"><li><div><span><button type="button">Finding 1</button></span></div></li></ul>
+          <div id="dlg" role="dialog"><div><div><div><button type="button">Inside dialog</button></div></div></div></div>
+          <button id="own" type="button">Own handler</button>
+          <div role="dialog" aria-modal="true" aria-labelledby="ds-read-title" style="position:fixed;inset:0"><h2 id="ds-read-title">Trifold</h2></div></body></html>`)
+        // a string, not a function: tsx would wrap a named helper in `__name`, which this page (no init script) has not got
+        await page.evaluate(`document.querySelector("#list").__reactProps$fixture = { onClick: function () {} };
+          document.querySelector("#dlg").__reactProps$fixture = { onKeyDown: function () {} };
+          document.querySelector("#own").__reactProps$fixture = { onClick: function () {} };`)
+        const chains = await page.evaluate(HP.controlChainsExpression()) as Chain[]
+        const deadNow = HP.deadControlsFrom(chains).join(" | "), deadOld = HP.deadControlsFrom(chains, old).join(" | ")
+        check("P12 BROWSER the in-page collector reads React props up the tree: the delegated row is live, the dialog's button is dead, the own-handler button is live (and the three-level walk called the row dead)",
+          !/Finding 1/.test(deadNow) && /Inside dialog/.test(deadNow) && !/Own handler/.test(deadNow) && /Finding 1/.test(deadOld), `now: ${deadNow} · old: ${deadOld}`)
+        const found = await page.evaluate((sel) => !!document.querySelector(sel), HP.EDITOR_DIALOG_SELECTOR)
+        const foundOld = await page.evaluate(() => !!document.querySelector('[aria-labelledby="ds-dialog-title"]'))
+        check("P12 BROWSER the read / review view (ds-read-title) is found by EDITOR_DIALOG_SELECTOR and was not by the round-QZ selector", found && !foundOld)
+      } finally { await browser.close() }
+    } else console.log("  ..  P12 BROWSER skipped (set PREVIEW_HARNESS_BROWSER=1 to drive the focus start and the control collector in headless Chromium)")
   }
 
   console.log(`\n${passed} passed, ${failures.length} failed`)

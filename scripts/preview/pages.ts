@@ -20,6 +20,11 @@ export interface PagePlan {
   emptyPersona?: string | null
   /** capture 360 / 768 / 1280 too */
   extraWidths?: boolean
+  /** capture ONLY at these widths, in place of 390 / 1440 and the extra widths (`widthsFor` below). For a plan whose step
+   *  drives the Design Studio editor's EDITING (EDITOR_EDIT_STEPS): the editor edits at 1024 px and up and is a read / review
+   *  view below (design-studio-editor.tsx `setWide(window.innerWidth >= 1024)`), so at 390 the step waited for a control
+   *  that is not there and timed out (independent reviewer B, round QZ). */
+  widths?: readonly number[]
   critical?: boolean
   primary?: string[]
   /** a named interactive state the driver runs before the screenshot */
@@ -40,6 +45,17 @@ export interface PagePlan {
   state?: "denied"
 }
 
+/** the steps that EDIT in the Design Studio editor — a plan running one is captured at EDITOR_MIN_WIDTH px and up only */
+export const EDITOR_EDIT_STEPS: readonly string[] = ["drive-save-conflict", "drive-restore-conflict"]
+/** design-studio-editor.tsx: `setWide(window.innerWidth >= 1024)` — below it the editor is the read / review view */
+export const EDITOR_MIN_WIDTH = 1024
+
+/** The widths a plan is captured at: its own `widths` when it names them, else the base widths plus (for `extraWidths`) the extra. */
+export function widthsFor(plan: Pick<PagePlan, "widths" | "extraWidths">, base: readonly number[], extra: readonly number[]): number[] {
+  if (plan.widths?.length) return [...plan.widths]
+  return [...base, ...(plan.extraWidths ? extra : [])]
+}
+
 const buyer = PERSONAS.buyer.contactId!
 const seller = PERSONAS.seller.contactId!
 
@@ -54,8 +70,8 @@ export const PAGES: PagePlan[] = [
   { id: "studio", title: "Marketing Studio — Content & Channel Command Center", path: "/dashboard/marketing/studio?tab=command", persona: "agent", emptyPersona: "emptyAgent", critical: true, primary: ["Design Studio"] },
   { id: "studio-gallery", title: "Design Studio — template gallery", path: "/dashboard/marketing/studio?tab=command", persona: "agent", critical: true, steps: "open-design-studio-gallery", fitViewport: true },
   { id: "studio-editor", title: "Design Studio editor — trifold (unfolded + folded preview + print check)", path: "/dashboard/marketing/studio?tab=command", persona: "agent", critical: true, steps: "open-design-studio", fitViewport: true },
-  { id: "studio-editor-conflict", title: "Design Studio editor — a save conflict (merge dialog)", path: "/dashboard/marketing/studio?tab=command", persona: "agent", critical: true, steps: "drive-save-conflict", fitViewport: true },
-  { id: "studio-editor-restore", title: "Design Studio editor — a restore that met a newer save", path: "/dashboard/marketing/studio?tab=command", persona: "agent", critical: true, steps: "drive-restore-conflict", fitViewport: true },
+  { id: "studio-editor-conflict", title: "Design Studio editor — a save conflict (merge dialog)", path: "/dashboard/marketing/studio?tab=command", persona: "agent", critical: true, steps: "drive-save-conflict", fitViewport: true, widths: [EDITOR_MIN_WIDTH, 1440] },
+  { id: "studio-editor-restore", title: "Design Studio editor — a restore that met a newer save", path: "/dashboard/marketing/studio?tab=command", persona: "agent", critical: true, steps: "drive-restore-conflict", fitViewport: true, widths: [EDITOR_MIN_WIDTH, 1440] },
   { id: "studio-create-choice", title: "Studio Create — meeting copy or seller copy", path: "/dashboard/marketing/studio?tab=command", persona: "agent", critical: true, steps: "open-create-presentation" },
   { id: "buyer-portal-properties", title: "Buyer portal — properties", path: `/portal/${buyer}/properties`, persona: "buyer", extraWidths: true, critical: true, note: "no seller-private field (walk-away price, net sheet, seller notes) may appear", canaries: SELLER_PRIVATE_CANARIES },
   { id: "canary-control", title: "Listing showings (agent) — canary positive control", path: `/dashboard/listings/${fx("f1", 2)}/showings`, persona: "agent", canaries: SELLER_PRIVATE_CANARIES, canaryExpect: "present", note: "the agent's own listing carries the lockbox instructions; the scan must find them here or its zero on the buyer portal means nothing" },
