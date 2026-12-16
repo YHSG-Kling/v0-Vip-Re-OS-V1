@@ -531,9 +531,16 @@ interface InternalAIAssistantProps {
    * panel; absent on every other page (the panel is exactly as before).
    */
   contextualCreate?: { label: string; node: ReactNode } | null
+  /**
+   * Who opens the panel. "floating" (the default — the portals mount the assistant with no header of their own): its own
+   * launcher in the dock. "header": inside the app shell, whose header carries the assistant's button at every width — the
+   * floating launcher there was a second door to the same panel and covered page content (round-QZ screen reviewers:
+   * leads, transactions, financials, superadmin pages at 1440). The panel and its events are the same either way.
+   */
+  launcher?: "floating" | "header"
 }
 
-export function InternalAIAssistant({ role, wakeWord, userId, pageContext, contextualCreate }: InternalAIAssistantProps) {
+export function InternalAIAssistant({ role, wakeWord, userId, pageContext, contextualCreate, launcher = "floating" }: InternalAIAssistantProps) {
   const [open, setOpen] = useState(false)
   const [minimized, setMinimized] = useState(false)
 
@@ -1000,8 +1007,8 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext, conte
   // ─── Render ─────────────────────────────────────────────────────────────────
   return (
     <>
-      {/* FAB */}
-      {!open && (
+      {/* FAB — only where nothing else opens the panel (launcher "floating"); inside the shell the header's button does */}
+      {!open && launcher === "floating" && (
         <button
           onClick={() => setOpen(true)}
           aria-label="Open AI Assistant"

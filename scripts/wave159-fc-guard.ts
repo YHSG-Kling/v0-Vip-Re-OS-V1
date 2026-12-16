@@ -273,9 +273,18 @@ async function main() {
   check("D NEGATIVE POSITIVE CONTROL: the corner finder flags the round-QZ launchers (the mic at fixed right-4 bottom-20, the setup pill at fixed bottom-6 right-6, the assistant at bottom 24px)",
     CORNER.test("fixed z-40 right-4 bottom-20 lg:bottom-6") && CORNER.test("fixed bottom-6 right-6 z-50 flex") && CORNER.test('bottom: "24px",'))
   const ai = code("app/components/shared/internal-ai-assistant.tsx"), mic = code("app/components/layout/floating-voice-fab.tsx"), setup = code("app/components/features/onboarding/AISetupAssistant.tsx")
-  check("D POSITIVE every launcher the shell mounts reads the dock: the assistant (slot 1, the dock's variables), the voice mic (slot 2), the setup pill (slot 3) — and none keeps a hard-coded corner",
-    /bottom:\s*"var\(--launcher-base, 24px\)"/.test(ai) && /right:\s*"var\(--launcher-right, 24px\)"/.test(ai) && /\blauncher-slot-2\b/.test(mic) && /\blauncher-slot-3\b/.test(setup)
+  // Round-QZ screen loop: inside the shell the assistant opens from the header's button (launcher "header" — its floating
+  // launcher stays for the portals), and the mic moved to slot 1 below lg and into the header at lg and up. Same assertion:
+  // every launcher still reads the dock.
+  check("D POSITIVE every launcher the shell mounts reads the dock: the assistant (slot 1, the dock's variables, where it floats), the voice mic (slot 1 below lg), the setup pill (slot 3) — and none keeps a hard-coded corner",
+    /bottom:\s*"var\(--launcher-base, 24px\)"/.test(ai) && /right:\s*"var\(--launcher-right, 24px\)"/.test(ai) && /\blauncher-slot-1\b/.test(mic) && /\blauncher-slot-3\b/.test(setup)
     && ![ai, mic, setup].some((c) => CORNER.test(c)))
+  const WIDE_CLEAR = (s: string, a: string, m: string, hd: string) => /launcher="header"/.test(s) && /launcher === "floating"/.test(a)
+    && /flex lg:hidden/.test(m) && /placement === "header"/.test(m) && /hidden lg:inline-flex/.test(m) && /<FloatingVoiceFAB placement="header" \/>/.test(hd)
+  check("D NEGATIVE POSITIVE CONTROL: the wide-screen finder refuses the pass-1 shell (the assistant mounted with no launcher choice, the mic floating at every width)",
+    !WIDE_CLEAR("<PageContextAssistant role={primaryRole} userId={id} />", 'launcher === "floating"', "launcher-slot-2 z-40 flex", '<FloatingVoiceFAB placement="header" />'))
+  check("D POSITIVE (round-QZ screen loop) nothing floats over a wide screen inside the shell: the shell mounts the assistant with launcher=\"header\" (its own launcher renders only for \"floating\" — the portals), the mic floats below lg only and the header carries it at lg and up",
+    WIDE_CLEAR(shell, ai, mic, hdr))
   // the header's AI button (and the voice long-press) — the shell used to flip a boolean no panel read
   const SC = await load("app/components/layout/shell-context.tsx")
   const fired = (act: (shellValue: any) => void): string[] => {

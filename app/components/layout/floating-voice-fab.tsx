@@ -26,7 +26,12 @@ import { getVoiceAssistantAccess } from "@/app/actions/voice-access"
 
 const LONG_PRESS_MS = 500
 
-export function FloatingVoiceFAB() {
+/** Where the mic sits. "floating": the launcher dock, below lg only (above the phone's bottom navigation). "header": an icon
+ *  button in the header bar, lg and up — on a wide screen the dock covered page content (round-QZ screen reviewers: an owner
+ *  decision card's "Owner", users-settings' "Edit", coaching chips), and the header already carries the assistant's button. */
+export type VoiceLauncherPlacement = "floating" | "header"
+
+export function FloatingVoiceFAB({ placement = "floating" }: { placement?: VoiceLauncherPlacement } = {}) {
   const {
     voiceOverlayOpen, setVoiceOverlayOpen,
     aiAssistantOpen, setAiAssistantOpen,
@@ -116,10 +121,32 @@ export function FloatingVoiceFAB() {
     }
   }
 
-  // THE LAUNCHER DOCK (app/globals.css, wave 159 round QZ lane FC): slot 2 — beside the assistant's launcher on one baseline,
-  // above the phone's bottom navigation (it sat at bottom-20 over page content, and the assistant over "More"). While the
-  // assistant's panel is open the mic steps beside the panel on a wide screen, and out of the way on a phone, where the panel
-  // spans the width.
+  if (placement === "header") {
+    // The header bar's mic (lg and up): the same press rules — tap to talk, long-press to type — as an icon button beside the
+    // assistant's, so nothing floats over the page on a wide screen.
+    return (
+      <button
+        type="button"
+        onPointerDown={startPress}
+        onPointerUp={endPress}
+        onPointerLeave={cancelPress}
+        onPointerCancel={cancelPress}
+        aria-label={voiceOverlayOpen ? "Voice assistant active" : "Tap to talk; long-press to type"}
+        aria-pressed={voiceOverlayOpen}
+        title="Tap to talk · Long-press for typed chat"
+        data-voice-launcher="header"
+        className={`hidden lg:inline-flex h-10 w-10 items-center justify-center rounded-md select-none touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          voiceOverlayOpen ? "bg-red-500 text-white hover:bg-red-600" : "text-foreground hover:bg-muted"}`}
+      >
+        {voiceOverlayOpen ? <Mic className="h-5 w-5" aria-hidden="true" /> : <MicOff className="h-5 w-5" aria-hidden="true" />}
+      </button>
+    )
+  }
+
+  // THE LAUNCHER DOCK (app/globals.css, wave 159 round QZ lane FC): below lg only — on a wide screen the mic is the header's
+  // (placement "header"). Slot 1, the dock's right edge: inside the shell the assistant opens from the header's button, so the
+  // mic no longer sits beside a floating assistant launcher. Above the phone's bottom navigation; out of the way while the
+  // assistant's panel (which spans a phone's width) is open.
   return (
     <button
       onPointerDown={startPress}
@@ -130,14 +157,14 @@ export function FloatingVoiceFAB() {
       data-floating-launcher=""
       title="Tap to talk · Long-press for typed chat"
       className={`
-        launcher-slot-2 z-40
+        launcher-slot-1 z-40
         h-14 w-14 rounded-full shadow-lg items-center justify-center
         transition-all duration-200 select-none touch-none
         ${voiceOverlayOpen
           ? "bg-red-500 hover:bg-red-600 animate-pulse"
           : "bg-purple-600 hover:bg-purple-700"}
         ${inputFocused ? "opacity-30 hover:opacity-100" : "opacity-100"}
-        ${aiAssistantOpen ? "hidden lg:flex lg:right-[calc(var(--launcher-right)_+_25rem_+_1rem)]" : "flex"}
+        ${aiAssistantOpen ? "hidden" : "flex lg:hidden"}
       `}
     >
       {voiceOverlayOpen ? (

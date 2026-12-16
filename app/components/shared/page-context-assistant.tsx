@@ -39,6 +39,8 @@ interface Props {
   role: string
   userId?: string
   wakeWord?: string
+  /** Forwarded to InternalAIAssistant — the app shell passes "header" (its header's button opens the panel). */
+  launcher?: "floating" | "header"
 }
 
 interface ResolvedContext {
@@ -171,7 +173,7 @@ function ContextualCreate({ screen, context }: { screen: CreationScreen; context
   }
 }
 
-export function PageContextAssistant({ role, userId, wakeWord }: Props) {
+export function PageContextAssistant({ role, userId, wakeWord, launcher }: Props) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
 
@@ -197,6 +199,7 @@ export function PageContextAssistant({ role, userId, wakeWord }: Props) {
       wakeWord={wakeWord}
       pageContext={pageContext}
       contextualCreate={contextualCreate}
+      launcher={launcher}
     />
   )
 }

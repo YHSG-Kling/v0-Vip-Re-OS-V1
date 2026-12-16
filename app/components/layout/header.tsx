@@ -23,6 +23,7 @@ import { UserMenu } from './user-menu'
 import { NotificationBell } from '@/app/components/notifications/notification-bell' // TOMBSTONE (wave 156): the three-line re-export shim app/components/layout/notification-bell.tsx is DELETED — this was its only importer; survivor: app/components/notifications/notification-bell.tsx (the bell, popover and read tracking)
 import { Menu, Inbox, Sparkles, FileText, Search, CircleHelp, CheckSquare, ChevronRight } from 'lucide-react'
 import { useShell } from './shell-context'
+import { FloatingVoiceFAB } from './floating-voice-fab'
 import { navScopeChip, shellPageContext, type NavScope } from '@/app/config/navigation-config'
 
 interface HeaderProps {
@@ -36,6 +37,8 @@ interface HeaderProps {
   scopeName?: string | null
   /** The session tenant's name (brokerages.name, read by the badge route from the caller's own users.brokerage_id). */
   tenantName?: string | null
+  /** The shell mounts the voice assistant for this seat: the header carries its mic at lg and up (the dock, below lg). */
+  voiceLauncher?: boolean
 }
 
 /** A transactions surface, by href — the three spellings the navigation config carries (the title partner's deals surface is
@@ -55,7 +58,7 @@ function findTransactionsNavItem(items: readonly NavItem[] | undefined): NavItem
 
 const ICON_BUTTON = 'h-10 w-10 text-foreground hover:bg-muted'
 
-export function Header({ navigation, userContext, badgeCounts, scope, scopeName, tenantName }: HeaderProps) {
+export function Header({ navigation, userContext, badgeCounts, scope, scopeName, tenantName, voiceLauncher = false }: HeaderProps) {
   const { toggleInbox, toggleAiAssistant, toggleMobileSidebar, openCommandPalette } = useShell()
   const pathname = usePathname() ?? '/'
   const roles = userContext?.roles as readonly string[] | undefined
@@ -209,6 +212,7 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
           <Button variant="ghost" size="icon" className={ICON_BUTTON} onClick={toggleAiAssistant} title="AI Copilot · ask anything" aria-label="Open AI assistant">
             <Sparkles className="h-5 w-5" aria-hidden="true" />
           </Button>
+          {voiceLauncher && <FloatingVoiceFAB placement="header" />}
           <Button variant="ghost" size="icon" className={`${ICON_BUTTON} hidden sm:inline-flex`} onClick={toggleInbox} title="Inbox · press U anywhere" aria-label="Open inbox">
             <Inbox className="h-5 w-5" aria-hidden="true" />
           </Button>

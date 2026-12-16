@@ -237,7 +237,7 @@ export function AppShell({ children }: AppShellProps) {
         </div>
 
         <div className="flex-1 flex flex-col overflow-hidden">
-          <Header navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} scope={badgeCounts?.nav_scope ?? null} scopeName={badgeCounts?.scope_name ?? null} tenantName={tenantName} />
+          <Header navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} scope={badgeCounts?.nav_scope ?? null} scopeName={badgeCounts?.scope_name ?? null} tenantName={tenantName} voiceLauncher={showAIAssistant} />
 
           {/* Staff "act as tenant" banner — visible only during an active impersonation. */}
           <ImpersonationBanner />
@@ -297,6 +297,7 @@ export function AppShell({ children }: AppShellProps) {
           <PageContextAssistant
             role={primaryRole}
             userId={safeUserContext.id}
+            launcher="header"
           />
         )}
 
