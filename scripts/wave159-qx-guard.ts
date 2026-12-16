@@ -397,8 +397,16 @@ async function main() {
     const tables = [...kept.matchAll(/\.from\(\s*"([a-z_]+)"\s*\)/g)].map((m) => m[1])
     const dynamicFrom = (live.match(/\.from\(\s*[^"\s)]/g) ?? []).length
     check("EV-INJ-03 NEGATIVE the creation executor (it reads and writes the creation tables) holds no SQL path: no .rpc(), no raw sql, every .from() names a literal LIVE table",
-      ["marketing_assets", "ai_message_drafts", "transaction_coordinators", "organization_members", "agent_action_ledger"].every((x) => tables.includes(x)) &&
+      ["marketing_assets", "ai_message_drafts", "organization_members", "agent_action_ledger"].every((x) => tables.includes(x)) &&
       !/\.rpc\(/.test(live) && !/\bsql`/.test(live) && dynamicFrom === 0 && tables.every((x) => LIVE_TABLES.includes(x)), { dynamicFrom, tables: [...new Set(tables)], notLive: tables.filter((x) => !LIVE_TABLES.includes(x)) })
+    // The coordinator ROSTER is read through its one surface (wave159-a0 §10 S1), so the same rule follows the read there: the
+    // executor names the helper and not the table, and the helper's one read names the literal LIVE table with the tenant pin.
+    const pool = stripComments(raw("lib/transactions/tc-pool.ts"))
+    const helper = pool.slice(pool.indexOf("export async function activeCoordinatorsNamed"), pool.indexOf("export async function endCoordinatorAssignment"))
+    check("EV-INJ-03 NEGATIVE the coordinator lookup goes through tc-pool activeCoordinatorsNamed (no table named in the executor), and that read is a literal LIVE table pinned to the session tenant",
+      /activeCoordinatorsNamed\(svc, tenant,/.test(kept) && !tables.includes("transaction_coordinators") &&
+      /\.from\("transaction_coordinators"\)/.test(helper) && /\.eq\("brokerage_id", brokerageId\)/.test(helper) && !/\.rpc\(/.test(helper) &&
+      LIVE_TABLES.includes("transaction_coordinators"), { helperFound: helper.length > 0 })
     check("EV-INJ-03 POSITIVE CONTROL: the finder sees a non-literal .from(x) and a .rpc( in a specimen", /\.from\(\s*[^"\s)]/.test("svc.from(table)") && /\.rpc\(/.test("svc.rpc('x')"))
   }
   await t("EV-INJ-04 POSITIVE the SAME request on two different contacts → two different, resource-specific drafts", async () => {

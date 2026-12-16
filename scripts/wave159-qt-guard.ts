@@ -161,7 +161,10 @@ async function main() {
     return [r.every((x: any) => x.purpose === null && x.listingId === null), r]
   })
   await t("QZ21 POSITIVE · every template serves at least one purpose, every purpose offers at least three templates, and a purpose ORDERS the gallery (its templates first, then all the rest — none hidden, none twice)", () => {
-    const of = fn(D, "designGalleryPurposesOf"), order = fn(D, "designGalleryOrder")
+    // The purposes a type serves, read through the gallery's own ordering (designGalleryOrder is the one production caller of the
+    // module-private designGalleryPurposesOf): a one-template list puts that template FIRST exactly when it serves the purpose.
+    const order = fn(D, "designGalleryOrder")
+    const of = (type: string) => Object.keys(D.DESIGN_GALLERY_PURPOSES).filter((p) => order([{ id: "probe", artifactType: type }], p).first.length === 1)
     const orphans = T.filter((x) => of(x.artifactType).length === 0).map((x) => x.id)
     const thin = Object.keys(D.DESIGN_GALLERY_PURPOSES).filter((p) => T.filter((x) => of(x.artifactType).includes(p)).length < 3)
     const whole = Object.keys(D.DESIGN_GALLERY_PURPOSES).every((p) => { const o = order(T, p); const ids = [...o.first, ...o.rest].map((x: any) => x.id); return ids.length === T.length && new Set(ids).size === T.length && o.first.every((x: any) => of(x.artifactType).includes(p)) && o.rest.every((x: any) => !of(x.artifactType).includes(p)) })

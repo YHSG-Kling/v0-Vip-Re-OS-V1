@@ -669,9 +669,11 @@ async function executeCreation(route: IntentRoute, i: IntentInterpretation, ctx:
         if (dErr) return notMade("failed", `I couldn't read that deal (${dErr.message}).`, dErr.message)
         if (!deal) return notMade("refused", "That deal isn't in your workspace, so I didn't touch it.")
         const name = (i.params.coordinator ?? "").replace(/[%_,()]/g, "").trim()
-        const { data: tcs, error: tErr } = await svc.from("transaction_coordinators").select("id, display_name").eq("brokerage_id", tenant).eq("is_active", true).ilike("display_name", `${name.split(/\s+/)[0]}%`).limit(2)
-        if (tErr) return notMade("failed", `I couldn't read your coordinators (${tErr.message}).`, tErr.message)
-        const pool = (tcs ?? []) as Array<{ id: string; display_name: string | null }>
+        // The roster is read through its own surface (lib/transactions/tc-pool.ts activeCoordinatorsNamed), never named here.
+        const { activeCoordinatorsNamed } = await import("@/lib/transactions/tc-pool")
+        const tcs = await activeCoordinatorsNamed(svc, tenant, name)
+        if (!tcs.ok) return notMade("failed", `I couldn't read your coordinators (${tcs.error}).`, tcs.error)
+        const pool = tcs.rows
         if (pool.length !== 1) return notMade("needs_info", pool.length === 0 ? `${name || "That person"} isn't an active coordinator here. Moving a deal to another agent is a transfer — it starts from the deal's transfer screen.` : `I found more than one coordinator (${pool.map((p) => p.display_name).join(" / ")}) — which one?`)
         const { assignTransactionToCoordinator } = await import("@/app/dashboard/settings/team/tc/tc-actions")
         const r = (await assignTransactionToCoordinator({ transactionId: dealId, coordinatorId: pool[0].id, brokerageId: tenant, reason: draftValue(draft, "note"), keepPreviousAsHelper: true })) as { success: boolean; error?: string; assignment?: { id: string } }

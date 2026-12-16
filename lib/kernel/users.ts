@@ -973,6 +973,24 @@ async function recordInviteDispatchFailure(
 }
 
 /**
+ * Supabase auth's "this address already has an account" — read by CODE first, then by wording.
+ * GoTrue's INVITE answers 422 code `email_exists`, "A user with this email address has already been registered";
+ * its SIGN-UP answers code `user_already_exists`, "User already registered". The test that stood at all three invite
+ * sites below — message includes "already registered" — matched only the sign-up wording, so an invite to an address
+ * that already had an account read as a FAILED dispatch (the invitation marked failed, the door reporting an error)
+ * instead of "that account exists — they can sign in". Module-private: the three sites in this file are its callers.
+ */
+function isAlreadyRegisteredAuthError(e: unknown): boolean {
+  if (!e) return false
+  if (typeof e === "object") {
+    const code = (e as { code?: unknown }).code
+    if (code === "email_exists" || code === "user_already_exists") return true
+  }
+  const msg = typeof e === "string" ? e : typeof e === "object" ? String((e as { message?: unknown }).message ?? "") : ""
+  return /already (?:been )?registered/i.test(msg)
+}
+
+/**
  * THE ONE RESEND SEMANTIC (wave 141B — tenant Resend and the god-console Resend both call it): re-attempt
  * the auth invite email IN THIS REQUEST, READ its result, re-arm the 7-day window only when the dispatch
  * did not fail, and evidence + route the outcome. A confirmed account ("already registered") needs no new
@@ -1017,11 +1035,11 @@ export async function redispatchInvitation(
       redirectTo,
     })
     if (data?.user?.id) { dispatched = true; invitedUserId = String(data.user.id) }
-    else if (error?.message?.toLowerCase().includes("already registered")) alreadyRegistered = true
+    else if (isAlreadyRegisteredAuthError(error)) alreadyRegistered = true
     else if (error) dispatchError = error.message
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "invite failed"
-    if (msg.toLowerCase().includes("already registered")) alreadyRegistered = true
+    if (isAlreadyRegisteredAuthError(err)) alreadyRegistered = true
     else dispatchError = msg
   }
 
@@ -1221,10 +1239,10 @@ export async function inviteTenantMember(params: TenantMemberParams): Promise<Te
       })
       authUserId = data?.user?.id ?? null
       if (authUserId) dispatched = true
-      else if (error && !error.message?.toLowerCase().includes("already registered")) dispatchError = error.message
+      else if (error && !isAlreadyRegisteredAuthError(error)) dispatchError = error.message
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "invite failed"
-      if (!msg.toLowerCase().includes("already registered")) dispatchError = msg
+      if (!isAlreadyRegisteredAuthError(err)) dispatchError = msg
     }
     if (dispatchError) {
       await recordInviteDispatchFailure(service, { brokerageId, teamId, callerUserId, email, userType, firstName, lastName, error: dispatchError, owner: opOwner, door })
@@ -1429,12 +1447,12 @@ export async function provisionTenantOwner(params: TenantOwnerParams): Promise<T
       authUserId = inviteData?.user?.id ?? null
       if (authUserId) {
         inviteSent = true
-      } else if (inviteErr && !inviteErr.message?.toLowerCase().includes("already registered")) {
+      } else if (inviteErr && !isAlreadyRegisteredAuthError(inviteErr)) {
         dispatchError = inviteErr.message
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "invite failed"
-      if (!msg.toLowerCase().includes("already registered")) dispatchError = msg
+      if (!isAlreadyRegisteredAuthError(err)) dispatchError = msg
       else inviteError = msg
     }
     if (dispatchError) {

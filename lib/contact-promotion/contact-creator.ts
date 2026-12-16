@@ -611,7 +611,8 @@ async function convertLeadOnce(
     for (let attempt = 0; attempt <= pendingContactCols.length; attempt++) {
       const { data: row, error } = await supabase
         .from("contacts")
-        .insert(payload)
+        // The tenant pin is written AT the insert (not only inside `payload`): a column dropped on retry can never be this one.
+        .insert({ ...payload, brokerage_id: data.brokerageId })
         .select()
         .single()
       if (!error) { contact = row; break }

@@ -4233,9 +4233,9 @@ export type DesignGalleryPurpose = keyof typeof DESIGN_GALLERY_PURPOSES
 const GALLERY_BRAND_TYPES: readonly DesignArtifactType[] = ["agent_team_brochure", "email_header", "slide_deck", "book", "lead_magnet", "thumbnail"]
 const GALLERY_LEARNING_TYPES: readonly DesignArtifactType[] = ["seller_guide", "buyer_guide", "buyer_consultation_worksheet", "lead_magnet", "book", "infographic"]
 const GALLERY_TOUCH_TYPES: readonly DesignArtifactType[] = ["newsletter", "market_newsletter", "email_header", "social_post", "infographic"]
-/** PURE — the purposes an artifact type serves (every type serves at least one; the gallery guard holds that).
- *  @proofSeam scripts/wave159-qt-guard.ts drives it for every artifact type; its production caller is the gallery filter below in this file. */
-export function designGalleryPurposesOf(type: DesignArtifactType): DesignGalleryPurpose[] {
+/** PURE — the purposes an artifact type serves (every type serves at least one; the gallery guard holds that, reading it through
+ *  designGalleryOrder below — its one caller — so it stays module-private). */
+function designGalleryPurposesOf(type: DesignArtifactType): DesignGalleryPurpose[] {
   const t = DESIGN_ARTIFACT_TYPES[type]
   const out: DesignGalleryPurpose[] = []
   if (t.listing) out.push("listing")

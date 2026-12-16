@@ -482,6 +482,26 @@ export async function coordinatorInReach(svc: Svc, brokerageId: string, scope: T
 }
 
 /**
+ * The ACTIVE coordinators in one tenant whose display name starts with `name`'s first word — the roster read a caller that is not
+ * the roster (the assistant's "assign this deal to …") asks here rather than naming the table itself (wave159-a0 §10 S1: one
+ * roster surface). `%`, `_`, `,` and parentheses are stripped so a spoken name cannot widen the pattern; an empty name matches
+ * nobody rather than everybody. A refused read is returned, never read as "no coordinator".
+ */
+export async function activeCoordinatorsNamed(
+  svc: Svc,
+  brokerageId: string,
+  name: string,
+  limit = 2,
+): Promise<{ ok: true; rows: Array<{ id: string; display_name: string | null }> } | { ok: false; error: string }> {
+  const first = name.replace(/[%_,()]/g, "").trim().split(/\s+/)[0] ?? ""
+  if (!first) return { ok: true, rows: [] }
+  const { data, error } = await svc.from("transaction_coordinators").select("id, display_name")
+    .eq("brokerage_id", brokerageId).eq("is_active", true).ilike("display_name", `${first}%`).limit(limit)
+  if (error) return { ok: false, error: error.message }
+  return { ok: true, rows: (data ?? []) as Array<{ id: string; display_name: string | null }> }
+}
+
+/**
  * END one assignment (never delete it) and release the deal's column when it names that coordinator. The caller's scope must
  * hold the DEAL (dealInAssignerReach — the test the pool and the assign action use). Order: the column first (counted,
  * tenant-pinned, only where it still names this coordinator), then the row — a refusal in between leaves the row live and said,
