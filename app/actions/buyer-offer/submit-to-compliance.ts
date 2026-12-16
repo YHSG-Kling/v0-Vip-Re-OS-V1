@@ -704,7 +704,7 @@ export async function submitOfferToCompliance(
   // Compliance's queue. Nothing is stamped and no transaction exists until the decision is `allow` — the same decision every
   // door uses (lib/kernel/compliance/representation-gate.ts), so the webhook, the agent's click and a reviewer's approval agree.
   {
-    const { loadAndDecideOfferRepresentation, decisionBlockerLines, recordRepresentationDecision, resolveAssignedCoordinators } = await import("@/lib/kernel/compliance/representation-gate")
+    const { loadAndDecideOfferRepresentation, decisionBlockerLines, decisionNoticeLines, recordRepresentationDecision, resolveAssignedCoordinators } = await import("@/lib/kernel/compliance/representation-gate")
     const review = await loadAndDecideOfferRepresentation(supabase as any, {
       brokerageId: offer.brokerage_id as string, offerId, packet: governingPacket, gate: { allowed: true, refusals: [] },
     })
@@ -733,7 +733,8 @@ export async function submitOfferToCompliance(
             title:      awaiting
               ? "Executed offer ready for compliance review — every compared term agrees"
               : `Executed offer on hold — ${d.blockingReasons.filter((r) => r.severity !== "review").length} item(s) to fix`,
-            body:       reviewBlockers.join("\n"),
+            // The notification row is the recipient's own; the lines written onto offers.metadata below are the record-safe ones.
+            body:       decisionNoticeLines(d).join("\n"),
             entityType: "offer",
             entityId:   offerId,
             documentId: d.blockingReasons.find((r) => r.documentId)?.documentId ?? null,

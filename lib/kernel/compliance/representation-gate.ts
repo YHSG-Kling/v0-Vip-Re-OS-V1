@@ -138,6 +138,36 @@ export interface BlockingReason {
   field: string | null
   documentSays?: unknown
   recordSays?: unknown
+  /** The same reason in words that carry no private term's value — set where `field` is one of PRIVATE_TERM_FIELDS. */
+  recordMessage?: string
+}
+
+/**
+ * THE PRIVATE TERMS (R2E-04, OWNER SQL m1388 Part B), keyed by the compared FIELD — for a listing, the column's own name; the
+ * listing agreement's rate columns (total_commission_rate, listing_commission_rate) are the same term, compared as commission_rate.
+ * Their VALUES stay in the decision this module returns (the review screen recomputes it for the people its door admits) and in
+ * the notification body sent to the deal's own people (decisionNoticeLines). They never enter a row a wider audience reads:
+ * listings.metadata.compliance_gate is readable by every agent seat of the tenant (agent_read_own_listings is tenant-wide; Part B
+ * hides the three COLUMNS, not the metadata), and the compliance_events receipt by every tenant seat (compliance_events_tenant_select).
+ * scripts/compliance-gate-private-terms-guard.ts holds this set to a superset of m1388's `restricted` list, read from the packet.
+ */
+export const PRIVATE_TERM_FIELDS: ReadonlySet<string> = new Set(["commission_rate", "seller_walkaway_price", "showing_instructions"])
+const isPrivateTerm = (field: string | null | undefined): boolean => !!field && PRIVATE_TERM_FIELDS.has(field.split(":")[0])
+const VALUE_WITHHELD = "withheld: a private term (R2E-04); the review screen shows it to the people who may read it"
+
+/** PURE. A reason as a row read beyond the term's own readers may keep it: a private term's values withheld, everything else as is. */
+function recordSafeReason(r: BlockingReason): BlockingReason {
+  if (!isPrivateTerm(r.field)) return r
+  return {
+    ...r, documentSays: VALUE_WITHHELD, recordSays: VALUE_WITHHELD, recordMessage: undefined,
+    // Fail closed: a private-term reason built without its own record wording still never carries the message that quotes values.
+    message: r.recordMessage ?? `A private term (${r.field}) on this packet needs attention; its values are on the review screen for the people who may read them.`,
+  }
+}
+
+/** PURE. A compared fact as such a row may keep it — the field, the document and whether it agreed; never a private term's values. */
+function recordSafeCompared(c: ComparedFact): ComparedFact {
+  return isPrivateTerm(c.field) ? { ...c, documentSays: VALUE_WITHHELD, recordSays: VALUE_WITHHELD } : c
 }
 
 export interface ReviewerAuthority {
@@ -499,7 +529,8 @@ function compareFact(facts: ComparedFact[], reasons: BlockingReason[], f: Omit<C
   facts.push({ ...f, agrees })
   if (!agrees) {
     reasons.push({ code: "field_mismatch", severity: "hold", documentId: f.documentId, field: f.field, documentSays: f.documentSays, recordSays: f.recordSays,
-      message: `${label} says ${what} is ${String(f.documentSays)}, but the record says ${String(f.recordSays)}. Correct the record or obtain a corrected, re-signed document — the executed original is kept.` })
+      message: `${label} says ${what} is ${String(f.documentSays)}, but the record says ${String(f.recordSays)}. Correct the record or obtain a corrected, re-signed document — the executed original is kept.`,
+      ...(isPrivateTerm(f.field) ? { recordMessage: `${label} and the record state different values for ${what}, a private term; both values are on the review screen for the people who may read them. Correct the record or obtain a corrected, re-signed document — the executed original is kept.` } : {}) })
   }
 }
 
@@ -991,13 +1022,16 @@ async function readHeldAddendumRequests(db: Db, brokerageId: string, packet: { s
  */
 export async function recordRepresentationDecision(db: Db, d: RepresentationDecision, actorUserId: string | null, brokerageId: string):
   Promise<{ ok: boolean; error?: string }> {
+  // R2E-04: every tenant seat reads this row (compliance_events_tenant_select), so a private term's values never enter it — the
+  // field, the document and whether it agreed stay; the evidence hash still binds the values the review screen recomputes.
+  const reasons = d.blockingReasons.map(recordSafeReason)
   const { data, error } = await db.from("compliance_events").insert({
     brokerage_id: brokerageId, gate_name: REPRESENTATION_REVIEW_GATE, entity_type: d.record, entity_id: d.subjectId,
-    allowed: d.verdict === "allow", blocked_reason: d.verdict === "allow" ? null : d.blockingReasons.map((r) => r.message).join(" | ").slice(0, 2000),
+    allowed: d.verdict === "allow", blocked_reason: d.verdict === "allow" ? null : reasons.map((r) => r.message).join(" | ").slice(0, 2000),
     severity: d.verdict === "refuse" || d.verdict === "hold" ? "high" : "info", actor_user_id: actorUserId, actor_role: actorUserId ? "user" : "system",
     violations: d.blockingReasons.filter((r) => r.severity !== "review").map((r) => ({ code: r.code, document_id: r.documentId, field: r.field })),
     details: { kind: "decision", verdict: d.verdict, version: d.version, evidence_hash: d.evidenceHash, idempotency_key: d.idempotencyKey,
-      reviewer_authority: d.reviewerAuthority.roles, reasons: d.blockingReasons, compared: d.evidence.compared,
+      reviewer_authority: d.reviewerAuthority.roles, reasons, compared: d.evidence.compared.map(recordSafeCompared),
       // wave 157 (157O.2): WHO decided — the deterministic auto-pass (its policy version and the compared terms) or a person / nobody yet.
       decided_by: d.autoPass ? "deterministic_auto_pass" : d.approval ? "reviewer" : "pending",
       ...(d.autoPass ? { auto_pass: { policy_ref: d.autoPass.policyRef, compared_terms: d.autoPass.comparedTerms, document_ids: d.autoPass.documentIds } } : {}),
@@ -1008,10 +1042,25 @@ export async function recordRepresentationDecision(db: Db, d: RepresentationDeci
   return { ok: true }
 }
 
-/** PURE. The blocker lines a loop writes back and notifies — every one names its document when there is one. */
+/**
+ * PURE. The blocker lines a loop WRITES BACK onto the record it gates (listings / offers metadata.compliance_gate) and returns to
+ * the door that ran it — every one names its document when there is one. A private term's values are withheld (recordSafeReason):
+ * that metadata is read by every agent seat of the tenant, not only by the people the term's read door admits.
+ */
 export function decisionBlockerLines(d: RepresentationDecision): string[] {
-  return d.blockingReasons.map((r) => `${r.severity === "review" ? "review" : "hold"}: ${r.message}${r.documentId ? ` [document ${r.documentId}]` : ""}${r.repair ? ` — how it ends: ${r.repair}` : ""}`)
+  return d.blockingReasons.map((r) => blockerLine(r, recordSafeReason(r).message))
 }
+
+/**
+ * PURE. The same lines WITH the values, for a notification body only — it goes to the deal's own people (the acting user, the
+ * listing agent, the assigned coordinators, Compliance), each in their own notification row. Never written onto a shared row.
+ */
+export function decisionNoticeLines(d: RepresentationDecision): string[] {
+  return d.blockingReasons.map((r) => blockerLine(r, r.message))
+}
+
+const blockerLine = (r: BlockingReason, message: string): string =>
+  `${r.severity === "review" ? "review" : "hold"}: ${message}${r.documentId ? ` [document ${r.documentId}]` : ""}${r.repair ? ` — how it ends: ${r.repair}` : ""}`
 
 // ─── wave 156 (lane 156R) — the seams between lanes 156B and 156C, at the foot ───────────────────────────────────────────────
 

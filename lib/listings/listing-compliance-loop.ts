@@ -91,6 +91,15 @@
  * the audience is notified only when the set CHANGES — a new blocker, or one
  * cleared. The current blockers are always written back, so the surface a human
  * opens shows the live list even when nobody was paged.
+ *
+ * That metadata is read by every agent seat of the tenant, so the substantive
+ * review's lines written there withhold a PRIVATE TERM's values (R2E-04 — the
+ * commission rate; representation-gate.ts decisionBlockerLines). The values go
+ * only in the notification body (decisionNoticeLines), to the deal's own people.
+ * The review hash is over the written lines plus the evidence hash already on
+ * this metadata — a changed rate still re-notifies, and the hash adds nothing a
+ * reader of the metadata could not compute (a hash of the full lines would let
+ * one guess a low-entropy rate offline).
  */
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createHash } from "node:crypto"
@@ -262,7 +271,7 @@ export async function runListingComplianceLoop(
   // THIS evidence (lib/kernel/compliance/representation-gate.ts). Anything short of `allow` stops here: a HOLD names the form and
   // the term and links the real document; needs_review puts a short item in Compliance's queue. A reader that could not run is
   // unknown — nothing changes and nobody is paged.
-  const { loadAndDecideListingRepresentation, decisionBlockerLines, recordRepresentationDecision, resolveAssignedCoordinators } = await import("@/lib/kernel/compliance/representation-gate")
+  const { loadAndDecideListingRepresentation, decisionBlockerLines, decisionNoticeLines, recordRepresentationDecision, resolveAssignedCoordinators } = await import("@/lib/kernel/compliance/representation-gate")
   const review = await loadAndDecideListingRepresentation(supabase, { brokerageId, listingId, gate })
   if (!review.ok) {
     console.error(`[listing-compliance-loop] listing ${listingId}: the substantive review could NOT run (${review.error}); nothing changed`)
@@ -272,7 +281,7 @@ export async function runListingComplianceLoop(
   if (decision.verdict !== "allow") {
     const awaiting = decision.verdict === "needs_review"
     const reviewBlockers = decisionBlockerLines(decision)
-    const reviewHash = blockerHash(reviewBlockers)
+    const reviewHash = blockerHash([...reviewBlockers, `evidence:${decision.evidenceHash}`])
     const reviewChanged = prior.blockers_hash !== reviewHash
     let reviewNotified = false
     if (reviewChanged) {
@@ -291,7 +300,7 @@ export async function runListingComplianceLoop(
           title:      awaiting
             ? "Listing agreement ready for compliance review — every compared term agrees"
             : `Listing agreement on hold — ${decision.blockingReasons.filter((r) => r.severity !== "review").length} item(s) to fix`,
-          body:       reviewBlockers.join("\n"),
+          body:       decisionNoticeLines(decision).join("\n"),
           entityType: "listing",
           entityId:   listingId,
           documentId: decision.blockingReasons.find((r) => r.documentId)?.documentId ?? null,
