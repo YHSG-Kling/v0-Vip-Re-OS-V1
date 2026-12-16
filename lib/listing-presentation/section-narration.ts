@@ -95,6 +95,11 @@ function speakableSellerText(raw: string | null | undefined, max = 90): string |
   if (typeof raw !== "string") return null
   const t = raw.replace(/\$\s?[\d,.]+\s?[kKmM]?/g, "").replace(/\b\d[\d,.]*\s?(?:k|K|thousand|dollars?)\b/g, "").replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "")
   if (t.length < 3) return null
+  // WAVE 159 round QZ (lane QK — EV-FACT-03): a figure with no "$" and no unit is still the seller's figure. "selling for under
+  // 512,000" lost nothing to the two strips above and was SPOKEN by the chapter's voice and burned into its subtitles. A phrase that
+  // still carries a money-sized number (grouped thousands or five or more digits) or a worded magnitude is dropped whole — never
+  // half-said ("selling for under") — and the chapter says less instead (scripts/wave159-qk-guard.ts drives it).
+  if (/\b\d{1,3}(?:,\d{3})+\b|\b\d{5,}\b|\b(?:thousand|million|grand)\b/i.test(t)) return null
   if (detectFairHousingViolations(t).length > 0) return null
   return t.length > max ? `${t.slice(0, max).replace(/\s+\S*$/, "")}…` : t
 }
