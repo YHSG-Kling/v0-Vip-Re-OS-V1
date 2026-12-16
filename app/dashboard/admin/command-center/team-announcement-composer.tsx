@@ -18,6 +18,13 @@
  * teams inside the sender's reach (a team lead: the teams they lead; an office
  * broker: their offices' teams). It used to offer every seat "Whole brokerage"
  * and every team of the tenant, which the send then refused or rewrote.
+ * Wave 159 round QZ, lane FA: the server also lists the OFFICES the sender
+ * oversees (an office broker's own office, every office for the owner) and
+ * names the viewer's own scope as `defaultAudience`, which is selected first —
+ * an office broker starts on their office, a team lead on their team, the
+ * owner on the whole brokerage. Each choice's value says its kind
+ * ("brokerage", "office:<id>", "team:<id>"); the send is judged again by the
+ * server, which stays the authority.
  */
 
 import { useEffect, useId, useState } from "react"
@@ -41,7 +48,7 @@ export function TeamAnnouncementComposer() {
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
   const [priority, setPriority] = useState<"low" | "medium" | "high">("medium")
-  const [scope, setScope] = useState<string>("") // "brokerage" | team id — "" until the server says what may be addressed
+  const [scope, setScope] = useState<string>("") // "brokerage" | "office:<id>" | "team:<id>" — "" until the server says what may be addressed
   const [audiences, setAudiences] = useState<Audience[] | null>(null)
   const [audienceError, setAudienceError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -54,10 +61,12 @@ export function TeamAnnouncementComposer() {
         if (!r.ok) { setAudiences([]); setAudienceError(r.error ?? "Who you can announce to could not be read right now."); return }
         const list: Audience[] = [
           ...(r.brokerage ? [{ value: "brokerage", label: "Whole brokerage" }] : []),
-          ...(r.teams ?? []).map((t) => ({ value: t.id, label: `Team — ${t.name}` })),
+          ...(r.offices ?? []).map((o) => ({ value: `office:${o.id}`, label: `Office — ${o.name}` })),
+          ...(r.teams ?? []).map((t) => ({ value: `team:${t.id}`, label: `Team — ${t.name}` })),
         ]
         setAudiences(list)
-        setScope(list[0]?.value ?? "")
+        // The viewer's own scope first (the server names it); else the first choice the server listed.
+        setScope(list.find((a) => a.value === r.defaultAudience)?.value ?? list[0]?.value ?? "")
       })
       .catch(() => { setAudiences([]); setAudienceError("Who you can announce to could not be read right now.") })
   }, [])
@@ -88,13 +97,14 @@ export function TeamAnnouncementComposer() {
         subject,
         body,
         priority,
-        scope: scope === "brokerage" ? "brokerage" : "team",
-        teamId: scope === "brokerage" ? null : scope || null,
+        scope: scope.startsWith("office:") ? "office" : scope.startsWith("team:") ? "team" : "brokerage",
+        teamId: scope.startsWith("team:") ? scope.slice("team:".length) : null,
+        officeId: scope.startsWith("office:") ? scope.slice("office:".length) : null,
       })
       if (r.ok) {
         setResult({
           ok: true,
-          message: `Announced to ${r.notified} ${r.notified === 1 ? "person" : "people"}${r.scope === "team" ? " on the team" : " in the brokerage"} — in-app rail only.`,
+          message: `Announced to ${r.notified} ${r.notified === 1 ? "person" : "people"}${r.scope === "team" ? " on the team" : r.scope === "office" ? " in the office" : " in the brokerage"} — in-app rail only.`,
         })
         setSubject("")
         setBody("")
@@ -164,7 +174,7 @@ export function TeamAnnouncementComposer() {
             <div>
               <Label htmlFor={`${fieldId}-audience`} className="text-xs">Audience</Label>
               <Select value={scope} onValueChange={setScope}>
-                <SelectTrigger id={`${fieldId}-audience`} className="mt-1 h-8 w-[190px] text-xs">
+                <SelectTrigger id={`${fieldId}-audience`} className="mt-1 h-8 w-full min-w-[190px] text-xs sm:w-auto">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

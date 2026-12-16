@@ -25,12 +25,13 @@
 
 import type { ReactNode } from "react"
 import { MANAGERS } from "@/lib/kernel/manager-registry"
-import { EXCEPTION_CATEGORIES, type ExceptionCategoryKey, type ExceptionSeverity, type ExceptionItem, type ExceptionsFirstView, type RankedException } from "@/lib/kernel/exceptions-first"
+import { EXCEPTION_CATEGORIES, activityWindowWords, ranSentence, needsYouSentence, type ExceptionCategoryKey, type ExceptionSeverity, type ExceptionItem, type ExceptionsFirstView, type RankedException } from "@/lib/kernel/exceptions-first"
 import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import type { CommandCenterAction } from "@/lib/kernel/command-center"
 import { AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import type { ScopeOption } from "./scope-switcher"
 import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
+import { plural } from "./words"
 
 // ─── The four role shapes (plus the platform's and the office broker's own) ──────────────────────────────────────────────
 
@@ -158,7 +159,7 @@ function runStatus(s: string): string {
   return plainLabel(STATUS_LABEL, s, "not recorded").toLowerCase()
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`
+// `plural` moved to ./words.ts (imported above) so the client board prints counts with the same helper (lane FA).
 
 // ─── The decision rail's authority (wave 159 round Z, lane ZC — Z02) ─────────────────────────────────────────────────────
 
@@ -291,7 +292,16 @@ export function nextActionVerdictFor(input: { item: Pick<ExceptionItem, "manager
 export function handledAutomaticallyFor(view: ExceptionsFirstView | null): { count: number; when: string } | null {
   const total = view?.handledAutomatically.total ?? null
   if (total === null || !view) return null
-  return { count: total, when: view.activity.windowSource === "default_24h" ? "in the last 24 hours" : "since your last visit" }
+  return { count: total, when: activityWindowWords(view.activity.windowSource) }
+}
+
+/** PURE — the same count in the ONE phrase every surface of the page prints beside "Handled automatically" ("0 actions in the
+ *  last 24 hours"): the hero's evidence, the managers' standup and the "What the managers did" feed read THIS (wave 159 round
+ *  QZ, lane FA — the reviewer read "0 activities", "4 manager actions in 24h" and "No manager actions recorded yet" for one
+ *  window, from three sources). Null when the loader could not count it. */
+function handledAutomaticallyLine(view: ExceptionsFirstView | null): string | null {
+  const h = handledAutomaticallyFor(view)
+  return h ? `${plural(h.count, "action")} ${h.when}` : null
 }
 
 // ─── The workspaces strip (wave 159 round Z, lane ZC — DIRECTIVE §2A "a unified Command Center") ─────────────────────────
@@ -339,6 +349,11 @@ export interface ExceptionsFirstPanelProps {
   rail?: ReactNode
   /** The next best action's verdict from the same rail (nextActionVerdictFor). Absent: the item's own door and ask, unjudged. */
   verdict?: NextActionVerdict | null
+  /** How many decisions wait in the rail for this viewer (cards, or the counts a review seat sees). The "Open the approval
+   *  queue" link is drawn only when it is above zero — never a door to an empty queue (wave 159 round QZ, lane FA). */
+  queueWaiting?: number | null
+  /** The tenant's name (brokerages.name, read by the page with the plan tier) — the masthead says whose business this is. */
+  tenantName?: string | null
 }
 
 /** The focus panel's rings — decoration only (aria-hidden), drawn in champagne at low opacity on midnight. */
@@ -353,7 +368,7 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   const top = exceptions[0] ?? null
@@ -369,22 +384,33 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   // where it was checked · Nothing needs you right now · All 0 areas that could be read are clear" and "Needs you 0" — nobody
   // checked, rendered as checked and fine (CLAUDE.md §4, fail closed). It now says that nothing here could be checked.
   const nothingChecked = !!view && published.length === 0
+  // WAVE 159 round QZ (lane FA — the reviewer, office broker: "Not checked / Unknown everywhere", and "could not be read" beside
+  // "deliberately not shown"): when EVERY area is withheld because each covers the whole brokerage (an office's view — the loader
+  // has no office-level narrowing yet), that is ONE fact, said ONCE, with the pages this seat can use — not four "Unknown"
+  // tiles, not eight per-area lines, and never "could not be read" (nothing failed: each check covers the whole brokerage, and the
+  // kernel withholds it from a narrower view on purpose — lib/kernel/exceptions-first.ts composeExceptionsFirst, narrow scope).
+  const scopeUnchecked = nothingChecked && unread.length === 0 && withheld.length > 0
+  const level = shape === "team" ? "Team" : "Office"
   const areaCount = view?.categories.length ?? 0
   const a = view?.activity
-  const when = a?.windowSource === "default_24h" ? "in the last 24 hours" : "since your last visit"
-  const activitySentence = a?.status === "counted" ? `${a.total.toLocaleString("en-US")} ${a.total === 1 ? "activity" : "activities"} occurred ${when}.` : `Activity ${when} could not be counted.`
+  const when = activityWindowWords(a?.windowSource ?? "default_24h")
+  const activitySentence = a ? ranSentence(a, { withReason: false }) : `Activity ${when} could not be counted.`
   const headline = !view
     ? "Your priorities could not be ranked right now."
-    : nothingChecked
-      ? `${activitySentence} No exception area could be checked in this view, so nothing here is counted as clear.`
-      : `${activitySentence} You need to care about ${exceptions.length.toLocaleString("en-US")}.${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}`
+    : scopeUnchecked
+      ? `The exception checks cover the whole brokerage, not one ${level.toLowerCase()}, so nothing in this view is counted as clear. Your own pages are linked below.`
+      : nothingChecked
+        ? `${activitySentence} No exception area could be checked in this view, so nothing here is counted as clear.`
+        : `${activitySentence} ${needsYouSentence(exceptions.length)}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}`
+  const usablePages = (workspaces && !workspaces.platform ? workspaces.tiles : []).slice(0, 4)
 
   const stats: Array<{ label: string; value: string; hint: string }> = [
     { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : exceptions.length.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : "Ranked by urgency" },
-    { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${money.length} item${money.length === 1 ? "" : "s"} that carry a dollar figure` : "No item here carries a dollar figure" },
+    { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${plural(money.length, "item")} that ${money.length === 1 ? "carries" : "carry"} a dollar figure` : "No item here carries a dollar figure" },
     { label: "Oldest waiting", value: waitingFor(oldest, now) ?? (exceptions.length ? "Unknown" : "Nothing waiting"), hint: oldest ? "Since it first needed a person" : "No waiting time recorded" },
     { label: "Handled automatically", value: handled === null ? "Unknown" : handled.toLocaleString("en-US"), hint: handled === null ? "The count is not available" : `Actions ${when}` },
   ]
+  const handledLine = handledAutomaticallyLine(view)
 
   return (
     <section aria-labelledby="command-center-heading" className="space-y-6 sm:space-y-8" data-role-shape={shape}>
@@ -394,6 +420,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           <p className="flex items-center gap-3 text-caption font-semibold uppercase tracking-[0.18em] text-brand-cyan">
             <span aria-hidden="true" className="h-px w-8 bg-vip-champagne" />
             Command Center
+            {tenantName ? <><span aria-hidden="true">·</span><span className="normal-case tracking-normal" data-tenant-name>{tenantName}</span></> : null}
           </p>
           <h1 id="command-center-heading" className="mt-3 font-display text-hero font-normal tracking-[-0.015em] text-vip-ink">
             What needs you <em className="font-normal italic text-vip-marine">right now</em>
@@ -405,7 +432,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-vip-champagne" />
             <span className="font-semibold">{role.label}</span>
             <span aria-hidden="true" className="text-muted-foreground">·</span>
-            <span className="truncate text-muted-foreground">{scopeLabel}</span>
+            <span className="truncate text-muted-foreground" title={scopeLabel}>{scopeLabel}</span>
           </p>
           <p className="max-w-sm text-caption text-muted-foreground sm:text-right">{role.lens}</p>
         </div>
@@ -441,7 +468,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 </dl>
                 <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
                   {/* The verdict is the rail's (nextActionVerdictFor): "Decide now" only when the rail holds this viewer's card for it. */}
-                  <a href={verdict && !verdict.mayDecide ? "#authority-inspector" : top.door.href} data-verdict={verdict ? (verdict.mayDecide ? "decide" : "not-yours") : "unjudged"} className={`inline-flex min-h-touch items-center gap-2 rounded-full bg-vip-champagne px-6 text-sm font-semibold text-vip-ink transition-transform duration-200 ease-premium hover:-translate-y-px ${FOCUS_RING_DARK}`}>
+                  <a href={verdict && !verdict.mayDecide ? "#authority-inspector" : top.door.href} data-verdict={verdict ? (verdict.mayDecide ? "decide" : "not-yours") : "unjudged"} className={`inline-flex min-h-touch items-center gap-2 whitespace-nowrap rounded-full bg-vip-champagne px-6 text-sm font-semibold text-vip-ink transition-transform duration-200 ease-premium hover:-translate-y-px ${FOCUS_RING_DARK}`}>
                     {verdict && !verdict.mayDecide ? "See who decides" : plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
                     <span aria-hidden="true">→</span>
                   </a>
@@ -450,31 +477,43 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                       ? `Not yours to decide — ${verdict.decidedBy ? `it goes to ${verdict.decidedBy}` : "a person whose seat covers it decides"}. You can follow it here.`
                       : verdict && verdict.mine < verdict.of
                         ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`} — the rest go to someone else`
-                        : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${top.evidence.count.toLocaleString("en-US")} record${top.evidence.count === 1 ? "" : "s"}`}
+                        : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${plural(top.evidence.count, "record")}`}
                   </span>
                 </div>
               </div>
             </article>
           ) : (
             <article className="relative isolate order-1 overflow-hidden rounded-panel border border-border bg-card p-6 shadow-panel sm:p-8">
-              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{!view ? "Not ranked" : nothingChecked ? "Not checked" : "All clear where it was checked"}</p>
-              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{!view ? "Your priorities could not be loaded" : nothingChecked ? "No area in this view could be checked" : "Nothing needs you right now"}</h2>
+              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{!view ? "Not ranked" : scopeUnchecked ? `${level}-level view` : nothingChecked ? "Not checked" : "All clear where it was checked"}</p>
+              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{!view ? "Your priorities could not be loaded" : scopeUnchecked ? `Exception checks cover the whole brokerage` : nothingChecked ? "No area in this view could be checked" : "Nothing needs you right now"}</h2>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
                 {!view
                   ? "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."
-                  : nothingChecked
-                    ? areaCount
-                      ? `None of the ${areaCount} exception area${areaCount === 1 ? "" : "s"} could be read for this view, so none is counted as clear. Each one below says why.`
-                      : "No exception area was offered for this view, so nothing is counted as clear."
-                    : `All ${published.length} area${published.length === 1 ? "" : "s"} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`}
+                  : scopeUnchecked
+                    ? `The ${plural(withheld.length, "area")} this page ranks — ${withheld.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")} — each cover${withheld.length === 1 ? "s" : ""} the whole brokerage, so ${withheld.length === 1 ? "it is" : "they are"} not checked for ${shape === "team" ? "one team" : "one office"} and nothing here is counted as clear. ${usablePages.length ? "Your own work is on these pages:" : "Your own work is on the pages in your menu."}`
+                    : nothingChecked
+                      ? areaCount
+                        ? `None of the ${plural(areaCount, "exception area")} could be read for this view, so none is counted as clear. Each one below says why.`
+                        : "No exception area was offered for this view, so nothing is counted as clear."
+                      : `All ${plural(published.length, "area")} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`}
               </p>
-              <a href="#approval-queue" className={`mt-4 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue</a>
+              {scopeUnchecked && usablePages.length > 0 && (
+                <ul className="mt-3 flex flex-wrap gap-2" aria-label="Pages you can use">
+                  {usablePages.map((t) => (
+                    <li key={t.key}><a href={t.href} className={`inline-flex min-h-touch items-center rounded-full border border-border px-4 text-sm font-medium text-foreground hover:border-vip-champagne ${FOCUS_RING}`}>{t.label}</a></li>
+                  ))}
+                </ul>
+              )}
+              {queueWaiting !== null && queueWaiting > 0 && (
+                <a href="#approval-queue" className={`mt-4 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue ({plural(queueWaiting, "decision")} waiting)</a>
+              )}
             </article>
           )}
 
           {/* The four numbers, on a hairline grid. The label comes first in the reading order, the figure under it. */}
           {/* The numbers size to the column they sit in (a container query), not the window: beside the rail on a 1280 screen the
               column is narrower than a phone in landscape, and four figures there would clip. */}
+          {!scopeUnchecked && (
           <div className="@container order-2">
           <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel @2xl:grid-cols-4" aria-label="At a glance">
             {stats.map((s) => {
@@ -489,6 +528,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             })}
           </ul>
           </div>
+          )}
 
           {/* Workspaces — the tenant's own pages, one strip. */}
           {workspaces && (
@@ -558,7 +598,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                       <td className="px-3 py-3.5 text-foreground">{CATEGORY_WORDS[x.category].ask}</td>
                       <td className="px-3 py-3.5"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span></td>
                       <td className="px-5 py-3.5 text-right">
-                        <a href={x.door.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
+                        <a href={x.door.href} className={`inline-flex min-h-touch items-center whitespace-nowrap font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
                       </td>
                     </tr>
                   ))}
@@ -582,7 +622,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           )}
 
           {/* Areas that were not checked — never shown as clear. */}
-          {(unread.length > 0 || withheld.length > 0) && (
+          {!scopeUnchecked && (unread.length > 0 || withheld.length > 0) && (
             <ul className="order-6 space-y-1 text-sm" aria-label="Areas not checked">
               {unread.map((c) => (
                 <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
@@ -603,10 +643,10 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           )}
 
           {/* Evidence — what the AI team and your people handled, and what was checked. */}
-          {view && (
+          {view && !scopeUnchecked && (
             <details className="order-7 rounded-panel border border-border bg-card p-5 shadow-panel">
               <summary className={`cursor-pointer rounded-md font-display text-title font-normal text-vip-ink ${FOCUS_RING}`}>
-                Handled automatically — {handled === null ? "count unavailable" : `${handled.toLocaleString("en-US")} activit${handled === 1 ? "y" : "ies"}`}
+                Handled automatically — {handledLine ?? "count unavailable"}
               </summary>
               {view.handledAutomatically.buckets.length > 0 && (
                 <ol className="mt-3 space-y-2 text-sm">
@@ -630,7 +670,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               </ul>
               <p className="mt-2 text-caption text-muted-foreground">
                 Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : "brokerage"}, {when}.
-                {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${a.blindSpots.length} known gap${a.blindSpots.length === 1 ? "" : "s"} (see the standup below).` : ""}
+                {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${plural(a.blindSpots.length, "known gap")} (see the standup below).` : ""}
               </p>
               <p className="mt-1 text-caption text-muted-foreground">The managers&apos; standup is below, collapsed.</p>
             </details>
@@ -687,9 +727,15 @@ function OpenEscalations({ escalations }: { escalations: NonNullable<AuthorityIn
   )
 }
 
-function InspectorPeople({ people }: { people: import("@/lib/kernel/approval-authority").AuthorityInspection["people"] }) {
-  if (people.length === 0) return <p className="mt-2 text-sm text-muted-foreground">Nobody in this brokerage holds a seat that decides this.</p>
+/** The people list is the viewer's LENS as the server resolved it (inspectDecisionAuthority → inspectorLens): everyone for a
+ *  tenant-wide seat; an office broker's own office, a team lead's own team, each plus whom its decisions go up to; nobody when
+ *  the lens could not be resolved (fail closed, said once). */
+function InspectorPeople({ people, lens }: { people: import("@/lib/kernel/approval-authority").AuthorityInspection["people"]; lens?: import("@/lib/kernel/approval-authority").AuthorityInspection["lens"] }) {
+  if (lens?.kind === "withheld") return <p role="status" className="mt-2 text-sm text-muted-foreground">{lens.words.charAt(0).toUpperCase() + lens.words.slice(1)}.</p>
+  const note = lens?.kind === "scoped" ? <p className="mt-1 text-sm text-muted-foreground" data-inspector-lens="scoped">Showing {lens.words}. People in other offices and teams are not listed.</p> : null
+  if (people.length === 0) return <>{note}<p className="mt-2 text-sm text-muted-foreground">{lens?.kind === "scoped" ? "Nobody you can see holds a seat that decides this." : "Nobody in this brokerage holds a seat that decides this."}</p></>
   return (
+    <>{note}
     <ul className="mt-2 divide-y divide-border rounded-2xl border border-border">
       {people.map((p, i) => (
         <li key={`${p.name}-${i}`} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
@@ -703,6 +749,7 @@ function InspectorPeople({ people }: { people: import("@/lib/kernel/approval-aut
         </li>
       ))}
     </ul>
+    </>
   )
 }
 
@@ -735,7 +782,7 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
         <div className="mt-4 space-y-4">
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-muted-foreground">Who decides</dt><dd className="text-foreground">{g.who}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">You</dt><dd className="text-foreground">{g.you.may ? "You may decide this" : "You may not decide this"} — {g.you.why}.</dd></div>
+            <div><dt className="text-xs text-muted-foreground">You</dt><dd className="text-foreground">{g.you.may ? "You may decide this" : "You may not decide this"} — {g.you.why}.{!g.you.may && g.askWho ? ` Ask ${g.askWho}.` : ""}</dd></div>
             <div><dt className="text-xs text-muted-foreground">It would go to</dt><dd className="text-foreground">{g.decidedBy ?? "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{g.reason.charAt(0).toUpperCase() + g.reason.slice(1)}.</dd></div>
             <div><dt className="text-xs text-muted-foreground">The AI ISA and other machines</dt><dd className="text-foreground">{g.machine}</dd></div>
@@ -746,13 +793,13 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
           ) : g.domain === "routine_message" ? <p className="text-sm text-muted-foreground">No standing grant for the AI ISA is on record, so it releases nothing on its own.</p> : null}
           <div>
             <h3 className="text-sm font-semibold text-foreground">The people, and why</h3>
-            <InspectorPeople people={g.people} />
+            <InspectorPeople people={g.people} lens={g.lens} />
           </div>
           {view.protectedAct ? (
             <div>
               <h3 className="text-sm font-semibold text-foreground">To {view.protectedAct.words}</h3>
               <p className="mt-1 text-sm text-muted-foreground">{g.protectedRule}</p>
-              <InspectorPeople people={view.protectedAct.inspection.people} />
+              <InspectorPeople people={view.protectedAct.inspection.people} lens={view.protectedAct.inspection.lens} />
             </div>
           ) : null}
         </div>

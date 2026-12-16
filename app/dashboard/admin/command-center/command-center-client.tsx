@@ -17,6 +17,7 @@ import { ManagerActivityFeed } from "./manager-activity-feed"
 import { CommandBar } from "./command-bar"
 import { TwinScenarioPanel } from "./twin-scenario-panel"
 import { NetworkBenchmarksCard } from "./network-benchmarks-card"
+import { plural } from "./words"
 
 const SESSION_BADGE: Record<string, string> = {
   running:    "bg-green-100 text-green-800",
@@ -79,8 +80,43 @@ function timeAgo(iso: string | null): string {
   return `${Math.floor(h / 24)}d ago`
 }
 
+/** The board's ONE section-heading style (wave 159 round QZ, lane FA — the reviewer: "one heading style"): the panel's editorial
+ *  serif title, never a second weight-and-size per section. */
+const CC_H2 = "font-display text-title font-normal text-vip-ink"
+
+/** One manager on duty: the pending work it is accountable for (managerBreakdown) and the state of its live sessions. */
+interface ManagerOnDuty { key: string; label: string; pending: number; breached: number; running: number; idle: number; errored: number }
+
+/**
+ * PURE — THE ONE ROSTER behind the summary tiles AND the "Managers on duty" section (wave 159 round QZ, lane FA — the reviewer
+ * read "0 running · 0 idle · 0 errored" in the tiles beside "Managers on duty" listing managers with work, and "2 supervised"
+ * beside them: three readings of "the managers" from three places). A manager is ON DUTY when it is accountable for pending
+ * work (lib/kernel/command-center.ts managerBreakdown) or has a session that has not ended (data.sessions — the same rows the
+ * Running / Idle / Errored counts are taken from). The tiles count THIS list; the section lists it. A session whose kind is not a
+ * registered manager is kept under "Other AI sessions", never dropped.
+ */
+function managersOnDuty(input: { breakdown: ReadonlyArray<{ key: string; label: string; count: number; breached: number }>; sessions: ReadonlyArray<Pick<CommandCenterSession, "agentKind" | "status">> }): ManagerOnDuty[] {
+  const roster = new Map<string, ManagerOnDuty>()
+  const row = (key: string, label: string) => {
+    const r = roster.get(key) ?? { key, label, pending: 0, breached: 0, running: 0, idle: 0, errored: 0 }
+    roster.set(key, r)
+    return r
+  }
+  for (const m of input.breakdown) { const r = row(m.key, m.label); r.pending += m.count; r.breached += m.breached }
+  for (const s of input.sessions) {
+    if (s.status !== "running" && s.status !== "idle" && s.status !== "error") continue
+    const key = s.agentKind && s.agentKind in MANAGERS ? s.agentKind : "other"
+    const r = row(key, key === "other" ? "Other AI sessions" : managerLabelForKind(key))
+    if (s.status === "running") r.running += 1
+    else if (s.status === "idle") r.idle += 1
+    else r.errored += 1
+  }
+  return [...roster.values()].filter((r) => r.pending > 0 || r.running + r.idle + r.errored > 0)
+    .sort((a, b) => b.pending - a.pending || b.running - a.running || a.label.localeCompare(b.label))
+}
+
 export function CommandCenterClient({
-  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all",
+  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all", handled = null,
 }: {
   data: CommandCenterData
   scope: "platform" | "brokerage"
@@ -88,11 +124,22 @@ export function CommandCenterClient({
   canSwitch?: boolean
   scopeOptions?: import("./scope-switcher").ScopeOption[]
   currentView?: string
+  /** What ran without a person, and over which window — exceptions-first-panel.tsx handledAutomaticallyFor, computed on the
+   *  server from the SAME ledger count the page's headline reads. The standup and the "What the managers did" feed print this,
+   *  never a count of their own (lane FA). Null: the count is unavailable, and they say so. */
+  handled?: { count: number; when: string } | null
 }) {
   // WAVE 159 (round Z, lane ZC): the decisions live in the decision rail (DecisionRail below); this board reads the SAME queue
   // through DecisionQueueContext, so its "Pending approvals" count falls the moment the rail resolves an item.
   const queue = useContext(DecisionQueueContext)
   const summary = queue?.live ? { ...data.summary, pendingApprovals: queue.actions.length } : data.summary
+  const onDuty = managersOnDuty({ breakdown: data.managerBreakdown, sessions: data.sessions })
+  // The ledger's own per-manager count for the SAME window (lib/kernel/exceptions-first.ts handledAutomatically.buckets) — what
+  // each standup card says it did; only when the count itself is known.
+  const handledBy = (key: string): number | null => (handled ? (data.exceptionsFirst?.handledAutomatically.buckets.find((b) => b.key === key)?.count ?? 0) : null)
+  const handledLine = handled ? `${plural(handled.count, "action")} ${handled.when}` : "count unavailable"
+  // The week's one ask (lib/intelligence/manager-weekly-exec-plan.ts) — marked on its own ranked move below, never a second card.
+  const oneAsk = data.weeklyExecPlan ? data.weeklyExecPlan.oneAsk : null
 
   // Standup card → jump to that manager's first item in the decision rail (DecisionRail, data-manager on each card).
   function scrollToManagerQueue(managerKey: string) {
@@ -106,10 +153,11 @@ export function CommandCenterClient({
 
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <header className="flex items-center justify-between gap-4">
-        <div>
+      {/* Stacks on a phone (lane FA: at 360 / 390 the heading was squeezed beside the Viewing select, which was cut off). */}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0">
           {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). */}
-          <h2 className="text-xl font-semibold">Managers and approvals</h2>
+          <h2 className={CC_H2}>Managers and approvals</h2>
           <p className="text-sm text-muted-foreground">
             {scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers&apos; live work and the approvals waiting on you
           </p>
@@ -122,11 +170,11 @@ export function CommandCenterClient({
         )}
       </header>
 
-      {/* Summary */}
+      {/* Summary — the tiles count the ONE roster the "Managers on duty" section lists (managersOnDuty, lane FA). */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <Stat label="Running" value={summary.activeSessions} accent="text-green-700" />
-        <Stat label="Idle" value={summary.idleSessions} accent="text-amber-700" />
-        <Stat label="Errored" value={summary.erroredSessions} accent="text-red-700" />
+        <Stat label="Managers on duty" value={onDuty.length} accent="text-vip-ink" hint="With work waiting or a live session" />
+        <Stat label="Running now" value={summary.activeSessions} accent="text-green-700" hint={`${plural(summary.idleSessions, "idle session")}`} />
+        <Stat label="Errored" value={summary.erroredSessions} accent="text-red-700" hint="Sessions that stopped on an error" />
         <Stat label="Pending approvals" value={summary.pendingApprovals} accent="text-blue-700" />
         <Stat label="SLA breached" value={summary.breachedApprovals} accent={summary.breachedApprovals > 0 ? "text-red-700" : "text-slate-500"} />
       </div>
@@ -137,7 +185,7 @@ export function CommandCenterClient({
       {(data.clientDecisions ?? []).length > 0 && (
         <section className="rounded-lg border-2 border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 p-4 space-y-3">
           <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-semibold">🤝 Client decisions awaiting you</h2>
+            <h2 className={CC_H2}>Client decisions awaiting you</h2>
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {data.decisionVelocity?.medianHours != null && (
                 <span className="rounded-full border border-emerald-300 bg-emerald-100/60 dark:bg-emerald-900/30 px-2 py-0.5 font-medium text-emerald-800 dark:text-emerald-200">
@@ -183,17 +231,22 @@ export function CommandCenterClient({
       {data.standup.length > 0 && (
         <details className="space-y-2" open={!data.exceptionsFirst}>
           <summary className="cursor-pointer text-sm text-muted-foreground">
-            Handled automatically — {data.standup.reduce((s, l) => s + l.activity_24h, 0)} manager action{data.standup.reduce((s, l) => s + l.activity_24h, 0) === 1 ? "" : "s"} in 24h across {data.standup.length} manager{data.standup.length === 1 ? "" : "s"}
+            Handled automatically — {handledLine} · {plural(data.standup.length, "manager")} reporting
           </summary>
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-semibold">Manager standup — last 24 hours</h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h2 className={CC_H2}>Manager standup</h2>
             <div className="flex items-center gap-3">
               <StandupAudioButton />
               <span className="text-xs text-muted-foreground">
-                {data.standup.reduce((s, l) => s + l.needs_human, 0)} item{data.standup.reduce((s, l) => s + l.needs_human, 0) === 1 ? "" : "s"} need you
+                {(() => { const n = data.standup.reduce((s, l) => s + l.needs_human, 0); return `${plural(n, "item")} ${n === 1 ? "needs" : "need"} you` })()}
               </span>
             </div>
           </div>
+          <p className="text-xs text-muted-foreground">
+            {handled
+              ? `Each card says what its manager's area shows today. The count beside it is that manager's share of the ${plural(handled.count, "action")} recorded ${handled.when}, the same count the top of the page reads.`
+              : "Each card says what its manager's area shows today. How many actions were recorded could not be counted in this view."}
+          </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {data.standup.map((line) => (
               <Card
@@ -204,10 +257,12 @@ export function CommandCenterClient({
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <Badge className="bg-slate-900 text-white">{line.label}</Badge>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">{line.activity_24h} action{line.activity_24h === 1 ? "" : "s"}/24h</span>
+                    {handledBy(line.manager) !== null && (
+                      <span className="text-xs text-muted-foreground">{plural(handledBy(line.manager) ?? 0, "recorded action")}</span>
+                    )}
                     {line.reaped_24h > 0 && (
                       <Badge className="bg-amber-600 text-white" title="Stuck items the manager's reaper caught & escalated">
-                        🪤 {line.reaped_24h} caught
+                        {line.reaped_24h} caught
                       </Badge>
                     )}
                     {line.needs_human > 0 && (
@@ -222,7 +277,7 @@ export function CommandCenterClient({
                     onClick={() => scrollToManagerQueue(line.manager)}
                     className="mt-2 text-xs font-medium text-blue-700 hover:underline"
                   >
-                    Review {line.label}&apos;s {line.needs_human} item{line.needs_human === 1 ? "" : "s"} ↓
+                    Review {line.label}&apos;s {plural(line.needs_human, "item")} ↓
                   </button>
                 )}
               </Card>
@@ -263,15 +318,90 @@ export function CommandCenterClient({
       {/* What the managers did — the completed-work ledger: the third manager story
           (alongside the pending queue + the talking feed). One chronological,
           manager-attributed timeline composed from the per-manager stores. */}
-      <ManagerActivityFeed activity={data.managerActivity ?? []} />
+      <ManagerActivityFeed activity={data.managerActivity ?? []} handled={handled} />
 
+      {/* THE AI EXECUTIVE STANDUP — the weekly ROI-ranked org plan synthesized across every manager,
+          with the single human ask up top. The executive layer above the per-manager P&L. */}
+      {data.weeklyExecPlan && data.weeklyExecPlan.moves.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-baseline justify-between gap-3 flex-wrap">
+            <h2 className={CC_H2}>AI Executive Standup — your week, ranked by impact</h2>
+            {data.weeklyExecPlan.totalKnownImpactCents > 0 && (
+              <span className="text-sm font-semibold text-green-700">
+                ~${Math.round(data.weeklyExecPlan.totalKnownImpactCents / 100).toLocaleString()} in play
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground">{data.weeklyExecPlan.headline}</p>
+
+          {/* The one ask IS one of the ranked moves (lib/intelligence/manager-weekly-exec-plan.ts: the first move that needs a
+              person) — marked in place, never printed twice (lane FA: the reviewer read it as a card AND as move 1). */}
+          <div className="space-y-2">
+            {data.weeklyExecPlan.moves.map((mv) => {
+              const band = mv.impactBand === "high" ? "text-red-700 bg-red-50" : mv.impactBand === "medium" ? "text-amber-700 bg-amber-50" : "text-slate-600 bg-slate-50"
+              const dollars = mv.estimatedImpactCents ? `$${Math.round(mv.estimatedImpactCents / 100).toLocaleString()}` : mv.impactBand
+              const isAsk = !!oneAsk && oneAsk.rank === mv.rank && oneAsk.kind === mv.kind
+              return (
+                <Card key={`${mv.kind}-${mv.rank}-${mv.entityId ?? mv.manager}`} className={"p-3" + (isAsk ? " border-l-4 border-l-indigo-500 bg-indigo-50/50" : "")}>
+                  <div className="flex items-start gap-3">
+                    <span className="w-7 h-7 shrink-0 rounded-full bg-slate-900 text-white text-sm font-bold flex items-center justify-center">{mv.rank}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold">{mv.title}</span>
+                        <Badge className="bg-slate-100 text-slate-700">{mv.managerLabel}</Badge>
+                        {isAsk ? <Badge className="bg-indigo-600 text-white">The one ask</Badge> : mv.needsHuman && <Badge className="bg-indigo-100 text-indigo-800">needs you</Badge>}
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1">{mv.why}</p>
+                    </div>
+                    <span className={"shrink-0 text-xs font-semibold px-2 py-1 rounded " + band} title={`Impact band: ${mv.impactBand}`}>{dollars}</span>
+                  </div>
+                </Card>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Managers on duty — the SAME roster the "Managers on duty" tile counts (managersOnDuty): every pending activity is owned
+          by an accountable manager, and a manager with a live session is on duty too. */}
+      {onDuty.length > 0 && (
+        <section className="space-y-2" aria-labelledby="managers-on-duty-heading">
+          <h2 id="managers-on-duty-heading" className={CC_H2}>Managers on duty</h2>
+          <div className="flex flex-wrap gap-2">
+            {onDuty.map((m) => (
+              <Card key={m.key} className="px-3 py-2 flex flex-wrap items-center gap-2" title={(MANAGERS as Record<string, { domain?: string }>)[m.key]?.domain ?? ""} data-on-duty={m.key}>
+                <Badge className="bg-slate-900 text-white">{m.label}</Badge>
+                <span className="text-sm font-semibold">{m.pending}</span>
+                <span className="text-xs text-muted-foreground">pending</span>
+                {m.breached > 0 && <Badge className="bg-red-100 text-red-800">{m.breached} breached</Badge>}
+                {m.running + m.idle + m.errored > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    {[m.running ? `${m.running} running` : null, m.idle ? `${m.idle} idle` : null, m.errored ? `${m.errored} errored` : null].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* MORE INSIGHT (wave 159 round QZ, lane FA — the reviewer: the page ran on for screens of analytics below the work). The
+          board's analytic sections — what the AI team delivered and earned, the twin, the ledgers, benchmarks, people health,
+          skills, revenue share, the curriculum, the weekly P&L, the heartbeat and the manager sessions — sit under ONE collapsed
+          disclosure. Every one is still rendered and reachable; nothing was deleted. */}
+      <details id="more-insight" className="rounded-panel border border-border bg-card p-4 shadow-panel sm:p-5">
+        <summary className="cursor-pointer rounded-md font-display text-title font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          More insight
+          <span className="ml-2 font-sans text-sm text-muted-foreground">earnings, people, skills, the weekly P&amp;L and the managers&apos; sessions</span>
+        </summary>
+        <div className="mt-5 space-y-6">
       {/* Unified governed-deliverables rail — every loop's gate proposals in one glance.
           The proof-of-system view: N AI deliverables this week, every one human-approved
           before it shipped. */}
       {data.deliverables && data.deliverables.totals.total > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Governed deliverables — last 7 days</h2>
+            <h2 className={CC_H2}>Governed deliverables — last 7 days</h2>
             <span className="text-xs text-muted-foreground">across all manager loops</span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -303,7 +433,7 @@ export function CommandCenterClient({
       {data.roiLedger && data.roiLedger.headline && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">What your AI team earned</h2>
+            <h2 className={CC_H2}>What your AI team earned</h2>
             <span className="text-xs text-muted-foreground">last {data.roiLedger.periodDays} days · from the ledgers</span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -340,7 +470,7 @@ export function CommandCenterClient({
       {data.brokerageTwin?.workforce && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Brokerage twin — workforce</h2>
+            <h2 className={CC_H2}>Brokerage twin — workforce</h2>
             <span className="text-xs text-muted-foreground">as of {data.brokerageTwin.at.slice(0, 16).replace("T", " ")} · thresholds from {data.brokerageTwin.workforce.thresholdsSource === "policy" ? "tenant policy" : "platform defaults"}</span>
           </div>
           <Card className="p-4 space-y-2">
@@ -356,8 +486,12 @@ export function CommandCenterClient({
                 Seller demand rising: {data.brokerageTwin.workforce.territories.filter((t) => t.trend === "up").map((t) => `${t.territory} (${t.sellerContactsPrev30d}→${t.sellerContacts30d} seller leads, ${t.agentsWithHeadroom} serving with headroom${t.luxuryShare30d >= 0.3 ? `, ${Math.round(t.luxuryShare30d * 100)}% luxury` : ""})`).join("; ")} — recruiting needs are held on the Missions card until you approve them.
               </div>
             )}
+            {/* The twin's blind spots are stored identifiers (a ledger action, a loader name, a withheld slice) — said here as ONE plain
+                sentence; the identifiers ride only in the tooltip, for support (lane FA — the reviewer read the raw names). */}
             {data.brokerageTwin.blindSpots.length > 0 && (
-              <div className="text-xs text-muted-foreground">Blind spots: {data.brokerageTwin.blindSpots.slice(0, 3).join(" · ")}{data.brokerageTwin.blindSpots.length > 3 ? ` · +${data.brokerageTwin.blindSpots.length - 3}` : ""}</div>
+              <div className="text-xs text-muted-foreground" title={data.brokerageTwin.blindSpots.join("\n")}>
+                {`Some of what feeds this picture is not recorded yet (${plural(data.brokerageTwin.blindSpots.length, "gap")}), so a classification can miss an agent it should include. Hover for the details support needs.`}
+              </div>
             )}
             {/* Wave 107D — the what-if engine on this twin (app/actions/twin-scenario.ts; simulation only). */}
             <TwinScenarioPanel territories={data.brokerageTwin.workforce.territories.map((t) => t.territory)} />
@@ -371,7 +505,7 @@ export function CommandCenterClient({
       {data.economicGraph && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Ledger truth — contribution margin</h2>
+            <h2 className={CC_H2}>Ledger truth — contribution margin</h2>
             <span className="text-xs text-muted-foreground">since {data.economicGraph.since.slice(0, 10)} · {data.economicGraph.closings} closings · from the ledgers{data.economicGraph.measured ? "" : " · a read was refused (floor)"}</span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -404,7 +538,7 @@ export function CommandCenterClient({
       {data.roiLedger?.ledgerAttribution && data.roiLedger.ledgerAttribution.outcomes > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold">What produced the revenue</h2>
+            <h2 className={CC_H2}>What produced the revenue</h2>
             <span className="text-xs text-muted-foreground">
               {data.roiLedger.ledgerAttribution.credited} of {data.roiLedger.ledgerAttribution.outcomes} outcomes credited to a preceding action · last {data.roiLedger.periodDays} days
             </span>
@@ -441,7 +575,7 @@ export function CommandCenterClient({
       {data.retentionBoard && data.retentionBoard.scored > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Agent retention board — flight risk</h2>
+            <h2 className={CC_H2}>Agent retention board — flight risk</h2>
             <span className="text-xs text-muted-foreground">
               {data.retentionBoard.scored} scored{data.retentionBoard.asOf ? ` · as of ${data.retentionBoard.asOf}` : ""}
             </span>
@@ -524,8 +658,8 @@ export function CommandCenterClient({
       {data.skillBoard && data.skillBoard.scored > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Skill freshness — keep the team sharp</h2>
-            <span className="text-xs text-muted-foreground">{data.skillBoard.scored} agents</span>
+            <h2 className={CC_H2}>Skill freshness — keep the team sharp</h2>
+            <span className="text-xs text-muted-foreground">{plural(data.skillBoard.scored, "agent")}</span>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <Card className={"p-4 " + (data.skillBoard.needRefresh > 0 ? "border-amber-300 bg-amber-50/40" : "")}>
@@ -538,12 +672,10 @@ export function CommandCenterClient({
           {data.skillBoard.agents.length > 0 && (
             <div className="space-y-1.5">
               {data.skillBoard.agents.map((a) => (
-                <Card key={a.agentId} className={"p-3 flex items-center justify-between gap-3 " + (a.worst === "stale" ? "border-amber-200" : "")}>
-                  <span className="text-sm font-medium truncate">{a.name}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs text-muted-foreground truncate max-w-[16rem]">{a.areas.join(" · ")}</span>
-                    <Badge className={a.worst === "stale" ? "bg-amber-600 text-white" : a.worst === "untested" ? "bg-slate-500 text-white" : "bg-slate-900 text-white"}>{a.worst === "untested" ? "unproven" : a.worst}</Badge>
-                  </div>
+                <Card key={a.agentId} className={"p-3 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 " + (a.worst === "stale" ? "border-amber-200" : "")}>
+                  <span className="text-sm font-medium break-words">{a.name}</span>
+                  <Badge className={"justify-self-end " + (a.worst === "stale" ? "bg-amber-600 text-white" : a.worst === "untested" ? "bg-slate-500 text-white" : "bg-slate-900 text-white")}>{a.worst === "untested" ? "unproven" : a.worst}</Badge>
+                  <span className="col-span-2 text-xs text-muted-foreground break-words">{a.areas.join(" · ")}</span>
                 </Card>
               ))}
             </div>
@@ -555,14 +687,14 @@ export function CommandCenterClient({
               <div className="flex items-baseline justify-between">
                 <span className="text-sm font-medium">Competency gaps</span>
                 <span className="text-xs text-muted-foreground">
-                  {data.skillBoard.competency.withGaps} of {data.skillBoard.competency.scored} agents
+                  {data.skillBoard.competency.withGaps} of {plural(data.skillBoard.competency.scored, "agent")}
                   {data.skillBoard.competency.topGap ? ` · most common: ${data.skillBoard.competency.topGap}` : ""}
                 </span>
               </div>
               {data.skillBoard.competency.agents.map((a) => (
-                <div key={a.agentId} className="flex items-center justify-between gap-3 text-xs">
-                  <span className="font-medium truncate">{a.name}{a.overall != null ? ` · ${a.overall}/100` : ""}</span>
-                  <span className="text-muted-foreground truncate max-w-[22rem]">{a.gaps.join(" · ")}</span>
+                <div key={a.agentId} className="flex flex-col gap-0.5 text-xs sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                  <span className="font-medium break-words">{a.name}{a.overall != null ? ` · ${a.overall}/100` : ""}</span>
+                  <span className="text-muted-foreground break-words sm:text-right">{a.gaps.join(" · ")}</span>
                 </div>
               ))}
             </Card>
@@ -575,7 +707,7 @@ export function CommandCenterClient({
       {data.revenueShareBoard && (data.revenueShareBoard.totalShared > 0 || data.revenueShareBoard.activeRelationships > 0) && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Revenue share — the recruiting growth engine</h2>
+            <h2 className={CC_H2}>Revenue share — the recruiting growth engine</h2>
             <span className="text-xs text-muted-foreground">trailing 12 months</span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -605,7 +737,7 @@ export function CommandCenterClient({
       {data.curriculumBoard && data.curriculumBoard.pending > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">AI-authored curriculum — pending review</h2>
+            <h2 className={CC_H2}>AI-authored curriculum — pending review</h2>
             <span className="text-xs text-muted-foreground">{data.curriculumBoard.pending} draft{data.curriculumBoard.pending === 1 ? "" : "s"} from real knowledge gaps</span>
           </div>
           <div className="space-y-1.5">
@@ -625,61 +757,11 @@ export function CommandCenterClient({
         </section>
       )}
 
-      {/* THE AI EXECUTIVE STANDUP — the weekly ROI-ranked org plan synthesized across every manager,
-          with the single human ask up top. The executive layer above the per-manager P&L. */}
-      {data.weeklyExecPlan && data.weeklyExecPlan.moves.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-baseline justify-between gap-3 flex-wrap">
-            <h2 className="text-lg font-semibold">🎯 AI Executive Standup — your week, ranked by impact</h2>
-            {data.weeklyExecPlan.totalKnownImpactCents > 0 && (
-              <span className="text-sm font-semibold text-green-700">
-                ~${Math.round(data.weeklyExecPlan.totalKnownImpactCents / 100).toLocaleString()} in play
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">{data.weeklyExecPlan.headline}</p>
-
-          {data.weeklyExecPlan.oneAsk && (
-            <Card className="p-4 border-l-4 border-l-indigo-500 bg-indigo-50/50">
-              <div className="flex items-center gap-2 mb-1">
-                <Badge className="bg-indigo-600 text-white">The one ask</Badge>
-                <Badge className="bg-slate-900 text-white">{data.weeklyExecPlan.oneAsk.managerLabel}</Badge>
-              </div>
-              <p className="text-sm font-semibold text-foreground">{data.weeklyExecPlan.oneAsk.title}</p>
-              <p className="text-xs text-muted-foreground mt-1">{data.weeklyExecPlan.oneAsk.why}</p>
-            </Card>
-          )}
-
-          <div className="space-y-2">
-            {data.weeklyExecPlan.moves.map((mv) => {
-              const band = mv.impactBand === "high" ? "text-red-700 bg-red-50" : mv.impactBand === "medium" ? "text-amber-700 bg-amber-50" : "text-slate-600 bg-slate-50"
-              const dollars = mv.estimatedImpactCents ? `$${Math.round(mv.estimatedImpactCents / 100).toLocaleString()}` : mv.impactBand
-              return (
-                <Card key={`${mv.kind}-${mv.rank}-${mv.entityId ?? mv.manager}`} className="p-3">
-                  <div className="flex items-start gap-3">
-                    <span className="w-7 h-7 shrink-0 rounded-full bg-slate-900 text-white text-sm font-bold flex items-center justify-center">{mv.rank}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-semibold">{mv.title}</span>
-                        <Badge className="bg-slate-100 text-slate-700">{mv.managerLabel}</Badge>
-                        {mv.needsHuman && <Badge className="bg-indigo-100 text-indigo-800">needs you</Badge>}
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-1">{mv.why}</p>
-                    </div>
-                    <span className={"shrink-0 text-xs font-semibold px-2 py-1 rounded " + band} title={`Impact band: ${mv.impactBand}`}>{dollars}</span>
-                  </div>
-                </Card>
-              )
-            })}
-          </div>
-        </section>
-      )}
-
       {/* Manager Weekly P&L — the outcome layer: what each manager PRODUCED this week
           vs the prior week. Proves the AI workforce moves the business, not just acts. */}
       {data.weeklyPnl.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-lg font-semibold">Manager weekly P&amp;L — production vs last week</h2>
+          <h2 className={CC_H2}>Manager weekly P&amp;L — production vs last week</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {data.weeklyPnl.map((card) => (
               <Card key={card.manager} className="p-4" title={MANAGERS[card.manager]?.domain ?? ""}>
@@ -721,28 +803,11 @@ export function CommandCenterClient({
         </section>
       )}
 
-      {/* Managers on duty — every pending activity is owned by an accountable manager */}
-      {data.managerBreakdown.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-lg font-semibold">Managers on duty</h2>
-          <div className="flex flex-wrap gap-2">
-            {data.managerBreakdown.map((m) => (
-              <Card key={m.key} className="px-3 py-2 flex items-center gap-2" title={MANAGERS[m.key]?.domain ?? ""}>
-                <Badge className="bg-slate-900 text-white">{m.label}</Badge>
-                <span className="text-sm font-semibold">{m.count}</span>
-                <span className="text-xs text-muted-foreground">pending</span>
-                {m.breached > 0 && <Badge className="bg-red-100 text-red-800">{m.breached} breached</Badge>}
-              </Card>
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* Heartbeat — every scheduled loop that ran is owned by an accountable manager
           (resolveCronManager). The cron owner had no product reader before this. */}
       {(data.cronOwners ?? []).length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-lg font-semibold">Heartbeat — who runs each loop</h2>
+          <h2 className={CC_H2}>Heartbeat — who runs each loop</h2>
           <div className="flex flex-wrap gap-2">
             {data.cronOwners.map((c) => (
               <Card key={c.cronPath} className="px-3 py-2 flex items-center gap-2" title={`${c.cronPath} · ${MANAGERS[c.managerKey]?.domain ?? ""}`}>
@@ -769,15 +834,18 @@ export function CommandCenterClient({
           the retired /api/admin/agents/sessions route (§1.1): last-message
           preview on the row, and a click opens the rubric-evaluation drawer. */}
       <SessionsSection sessions={data.sessions} />
+        </div>
+      </details>
     </div>
   )
 }
 
-function Stat({ label, value, accent }: { label: string; value: number; accent: string }) {
+function Stat({ label, value, accent, hint }: { label: string; value: number; accent: string; hint?: string }) {
   return (
     <Card className="p-4">
       <div className={`text-3xl font-bold ${accent}`}>{value}</div>
       <div className="text-xs uppercase tracking-wide text-muted-foreground mt-1">{label}</div>
+      {hint ? <div className="mt-1 text-xs text-muted-foreground">{hint}</div> : null}
     </Card>
   )
 }
@@ -796,7 +864,7 @@ function SessionsSection({ sessions }: { sessions: CommandCenterSession[] }) {
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h2 className="text-lg font-semibold">Manager sessions</h2>
+        <h2 className={CC_H2}>Manager sessions</h2>
         <div className="flex flex-wrap gap-1.5">
           {SESSION_FILTERS.map((f) => (
             <button
@@ -1901,8 +1969,11 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
   const [purposes, setPurposes] = useState<string[]>([])
   const [channels, setChannels] = useState<string[]>(["email"])
   const [audiences, setAudiences] = useState<string[]>(["buyer", "seller"])
-  const [cap, setCap] = useState(20)
-  const [days, setDays] = useState(30)
+  // The new-grant form starts at the SAME numbers the one-click offer names (routineGrant — lib/kernel/approval-authority.ts
+  // ROUTINE_AI_ISA_GRANT, "up to 50 a day, for 90 days"); it used to start at 20 and 30 (lane FA). A seat that may sign always
+  // receives the offer's class; the fallback is the smallest value the door accepts, never a third number.
+  const [cap, setCap] = useState(routineGrant?.maxPerDay ?? 1)
+  const [days, setDays] = useState(routineGrant?.days ?? 1)
   const [grantMsg, setGrantMsg] = useState<string | null>(null)
   const [revokeWhy, setRevokeWhy] = useState<Record<string, string>>({})
   const nameOf = (uid: string) => backupChoices.find((b) => b.userId === uid)?.name ?? "someone no longer listed"

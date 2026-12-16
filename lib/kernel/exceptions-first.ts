@@ -1,7 +1,8 @@
 // lib/kernel/exceptions-first.ts
 //
 // EXCEPTIONS-FIRST (wave 108, lane 108D — owner: "12,421 activities occurred overnight. You need to
-// care about 6."). The Command Center's (lib/kernel/command-center.ts loadCommandCenter) RANKER: it
+// care about 6."; worded since wave 159 round QZ, lane FA, as "12,421 actions ran since your last visit. 6 items
+// need you." — ranSentence / needsYouSentence below). The Command Center's (lib/kernel/command-center.ts loadCommandCenter) RANKER: it
 // does not read a new world, it RE-ORDERS what the survivors already know so the broker sees what
 // needs attention first and everything the OS handled on its own collapses into COUNTS.
 //
@@ -223,14 +224,30 @@ export function rankExceptions(items: ExceptionItem[]): RankedException[] {
 
 const fmt = (n: number) => n.toLocaleString("en-US")
 
+/** Pure: the activity window in words — the ONE phrase every surface prints beside the count. */
+export function activityWindowWords(source: WindowSource): string {
+  return source === "default_24h" ? "in the last 24 hours" : "since your last visit"
+}
+
+/** Pure: the ONE sentence for what ran in the window (wave 159 round QZ, lane FA — the reviewer read "0 activities occurred in
+ *  the last 24 hours" and asked for "Nothing ran in the last 24 hours."). A refused count is NAMED, never zero; `withReason`
+ *  false leaves the kernel's reason out (the panel's copy, where a reason may carry a stored key). */
+export function ranSentence(activity: ActivityCount, opts: { withReason?: boolean } = {}): string {
+  const when = activityWindowWords(activity.windowSource)
+  if (activity.status !== "counted") return opts.withReason === false ? `Activity ${when} could not be counted.` : `Activity ${when} could not be counted (${activity.reason}).`
+  return activity.total === 0 ? `Nothing ran ${when}.` : `${fmt(activity.total)} ${activity.total === 1 ? "action" : "actions"} ran ${when}.`
+}
+
+/** Pure: the ONE sentence for how many items need the person ("Nothing needs you." / "1 item needs you." / "3 items need you."). */
+export function needsYouSentence(count: number): string {
+  return count === 0 ? "Nothing needs you." : `${fmt(count)} ${count === 1 ? "item needs" : "items need"} you.`
+}
+
 /** Pure: the sentence the page leads with. A refused count or category is NAMED — never zero.
  * @proofSeam exported so scripts/exceptions-first-guard.ts asserts it directly. */
 export function exceptionsHeadline(activity: ActivityCount, exceptionCount: number, refusedLabels: string[]): string {
-  const when = activity.windowSource === "default_24h" ? "in the last 24 hours" : "since your last visit"
-  const first = activity.status === "counted"
-    ? `${fmt(activity.total)} ${activity.total === 1 ? "activity" : "activities"} occurred ${when}.`
-    : `Activity ${when} could not be counted (${activity.reason}).`
-  const second = `You need to care about ${fmt(exceptionCount)}.`
+  const first = ranSentence(activity)
+  const second = needsYouSentence(exceptionCount)
   const third = refusedLabels.length > 0
     ? ` ${refusedLabels.length === 1 ? "1 category" : `${refusedLabels.length} categories`} could not be read — ${refusedLabels.join(", ")} — and ${refusedLabels.length === 1 ? "is" : "are"} NOT counted as clear.`
     : ""
