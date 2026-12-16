@@ -46,7 +46,7 @@ import { RecentMessagesCard } from "@/app/crm/components/recent-messages-card"
 // The reader app/actions/contacts.ts:64-67 ruled had to be built for
 // /api/contacts/analytics — the only computation of by_type / by_persona /
 // by_status / by_timeline / conversion_rate in the product.
-import { ContactsAnalyticsStrip } from "@/app/crm/components/contacts-analytics-strip"
+import { ContactsAnalyticsStrip, ContactsReadFailure, contactsCountLabel } from "@/app/crm/components/contacts-analytics-strip"
 import { scheduleAppointment } from "@/app/actions/ai-isa/schedule-appointment"
 import { analyzeCallTranscript, generateCallSummaryEmail } from "@/app/actions/ai-voice-transcription"
 import { AddressAutocomplete } from "@/app/components/ui/address-autocomplete"
@@ -151,6 +151,9 @@ interface Contact {
   last_name: string
   email: string
   phone?: string | null
+  // On the DETAIL row only (getContactById select("*")) — the list projection does not carry it yet. The detail header
+  // shows both phones when both are listed (owner ruling).
+  phone_secondary?: string | null
   contact_type?: string | null
   contact_persona?: string | null
   buyer_stage?: string | null
@@ -268,6 +271,11 @@ export default function CRMPage() {
   // contacts.agent_id = agents.id — must resolve via agents.user_id = auth user.id
   const [agentId, setAgentId] = useState<string | null>(null)
   const [brokerageId, setBrokerageId] = useState<string | null>(null)
+  // The brokerage's name beside the H1 (identity — the transactions page already shows it). Read from the session's own
+  // brokerage id once it resolves; a refused or empty read omits the label (a name, never a number).
+  const [brokerageName, setBrokerageName] = useState<string | null>(null)
+  // A refused SEARCH is said, never left looking like results for the new term (the previous list stayed on screen).
+  const [searchError, setSearchError] = useState<string | null>(null)
   /** Resolved via lib/kernel/resolve-user-team.ts (THE ONE answer for "which
    *  team is this agent on") — threaded to FormWizard.teamId below, which
    *  scopes e-sign template/provider resolution to the agent's team. */
@@ -492,6 +500,20 @@ export default function CRMPage() {
       .catch(() => {})
   }, [user])
 
+  useEffect(() => {
+    if (!brokerageId) return
+    let live = true
+    createClient()
+      .from("brokerages")
+      .select("name")
+      .eq("id", brokerageId)
+      .maybeSingle()
+      .then(({ data, error: nameError }: { data: { name: string | null } | null; error: unknown }) => {
+        if (live) setBrokerageName(!nameError && data?.name ? data.name : null)
+      }, () => { if (live) setBrokerageName(null) })
+    return () => { live = false }
+  }, [brokerageId])
+
   const loadContacts = useCallback(async () => {
     setLoading(true)
     setError(null)
@@ -502,8 +524,11 @@ export default function CRMPage() {
         if (searchQueryRef.current) {
           // Search is active — re-fetch with current term so filtered reflects fresh data
           getContacts({ search: searchQueryRef.current, limit: 100 })
-            .then((r) => { if (r.success) setFiltered(r.contacts) })
-            .catch(() => {/* non-blocking */})
+            .then((r) => {
+              if (r.success) { setFiltered(r.contacts); setSearchError(null) }
+              else setSearchError("Search couldn't run just now")
+            })
+            .catch(() => setSearchError("Search couldn't run just now"))
         } else {
           setFiltered(result.contacts)
         }
@@ -972,9 +997,13 @@ export default function CRMPage() {
         if (gen !== searchGenRef.current) return  // stale — ignore
         if (result.success) {
           setFiltered(result.contacts)
+          setSearchError(null)
+        } else {
+          setSearchError("Search couldn't run just now")
         }
       } catch {
-        // non-blocking — leave current list intact on error
+        // The list stays as it was, and the notice under the search box SAYS it is not filtered by the new term.
+        if (gen === searchGenRef.current) setSearchError("Search couldn't run just now")
       } finally {
         if (gen === searchGenRef.current) setSearchLoading(false)
       }
@@ -3333,66 +3362,80 @@ export default function CRMPage() {
           return classifyContactType(c.contact_type).type === typeFilter
         })
 
+  // The book-level actions (rank, refresh) only make sense over a book that was READ and is not empty: during a refused
+  // read the failure card's "Try again" is the one action, and on an empty book "Add Contact" is (wave 159 QZ, lane FH).
+  const showBookActions = !loading && !error && contacts.length > 0
+
   // Contact List View
   return (
-    <div className="p-6 space-y-6">
-      {/* C17 (wave 148D): "show me which contacts may need help" · "find buyers interested in acreage". */}
-      <IntentAffordance screen="contacts" title="Ask about your contacts" />
-
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">My Contacts</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            {loading
-              ? "Loading..."
-              : `${displayedContacts.length} contact${displayedContacts.length !== 1 ? "s" : ""}`}
+    <div className="p-4 sm:p-6 space-y-6">
+      {/* Header — stacks below sm so the primary action is on screen at 360–390 (it sat past the right edge, unreachable);
+          "Add Contact" comes first on a phone and last (the primary position) from sm up. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-2xl font-bold text-gray-900">My Contacts</h1>
+            {brokerageName && <span className="text-sm font-medium text-muted-foreground">{brokerageName}</span>}
+          </div>
+          <p className="text-sm text-gray-500 mt-1" data-contacts-count>
+            {contactsCountLabel({ loading, error, count: displayedContacts.length })}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={loadContacts}
-            disabled={loading}
-          >
-            <RefreshCw
-              className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`}
-            />
-            Refresh
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            variant="outline"
-            disabled={bulkScoring || !agentId}
-            onClick={async () => {
-              if (!agentId) return
-              setBulkScoring(true)
-              // Scores the caller's own active pipeline (new/nurturing/qualified),
-              // capped at 50 inside the action.
-              const res = await bulkScoreLeads({ agentId })
-              setBulkScoring(false)
-              if ((res as any).success) {
-                toast.success(`Scored ${(res as any).totalScored} lead${(res as any).totalScored === 1 ? "" : "s"}`)
-                loadContacts()
-              } else {
-                toast.error((res as any)?.error?.message ?? (res as any)?.error ?? "Bulk scoring failed")
-              }
-            }}
-          >
-            {bulkScoring ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Star className="h-4 w-4 mr-2" />}
-            Score Pipeline
-          </Button>
-          <Button
-            size="sm"
-            className="bg-blue-600 hover:bg-blue-700 text-white"
+            className="order-first sm:order-last bg-blue-600 hover:bg-blue-700 text-white min-h-touch sm:min-h-0"
             onClick={handleOpenAddDialog}
           >
             <Plus className="h-4 w-4 mr-2" />
             Add Contact
           </Button>
+          {showBookActions && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="min-h-touch sm:min-h-0"
+              disabled={bulkScoring || !agentId}
+              title="Scores your active contacts (new, nurturing and qualified) by how likely each is to move, so you know who to call first."
+              onClick={async () => {
+                if (!agentId) return
+                setBulkScoring(true)
+                // Scores the caller's own active pipeline (new/nurturing/qualified),
+                // capped at 50 inside the action.
+                const res = await bulkScoreLeads({ agentId })
+                setBulkScoring(false)
+                if ((res as any).success) {
+                  toast.success(`Ranked ${(res as any).totalScored} contact${(res as any).totalScored === 1 ? "" : "s"}`)
+                  loadContacts()
+                } else {
+                  toast.error((res as any)?.error?.message ?? (res as any)?.error ?? "Ranking failed")
+                }
+              }}
+            >
+              {bulkScoring ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Star className="h-4 w-4 mr-2" />}
+              Rank who to call next
+            </Button>
+          )}
+          {showBookActions && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-touch sm:min-h-0"
+              onClick={loadContacts}
+              disabled={loading}
+            >
+              <RefreshCw
+                className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`}
+              />
+              Refresh
+            </Button>
+          )}
         </div>
       </div>
+
+      {/* C17 (wave 148D): "show me which contacts may need help" · "find buyers interested in acreage". Below the page
+          header (it took the focal position above the H1), and not offered over a refused read. */}
+      {!error && <IntentAffordance screen="contacts" title="Ask about your contacts" />}
 
       {/* Book at a glance — /api/contacts/analytics. Sits above the search box
           because it answers a different question from the list: the list is what
@@ -3401,6 +3444,7 @@ export default function CRMPage() {
           is passed to it. */}
       <ContactsAnalyticsStrip />
 
+      {!error && (<>
       {/* Search */}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
@@ -3415,23 +3459,29 @@ export default function CRMPage() {
         )}
       </div>
 
-      {/* Contact type filter tabs */}
-      <div className="flex items-center gap-1 border-b">
+      {searchError && search && (
+        <p role="status" className="-mt-4 text-xs text-amber-700">
+          {searchError} — the list below is not filtered by &ldquo;{search}&rdquo;.
+        </p>
+      )}
+
+      {/* Contact type filter tabs — scroll sideways on a phone rather than clip the last tab */}
+      <div className="flex items-center gap-1 border-b overflow-x-auto">
         {(["all", "buyer", "seller", "both", "lifetime_customer"] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTypeFilter(t)}
             className={cn(
-              "px-3 py-1.5 text-sm font-medium capitalize border-b-2 transition-colors -mb-px whitespace-nowrap",
+              "px-3 py-1.5 text-sm font-medium border-b-2 transition-colors -mb-px whitespace-nowrap",
               typeFilter === t
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground"
             )}
           >
-            {t === "all" ? "All Contacts"
-              : t === "both" ? "Buyers and Sellers"
-              : CONTACT_TYPE_LABELS[t] + "s"}
+            {/* §6 ONE spelling per type — the tab, the row chip and the book's "by type" all say CONTACT_TYPE_LABELS
+                (no hand-made plural, no CSS capitalize: "Buyers And Sellers" was a third spelling of "Buyer and Seller"). */}
+            {t === "all" ? "All Contacts" : CONTACT_TYPE_LABELS[t]}
           </button>
         ))}
         {/* Contact fatigue — re-homed here from the retired /dashboard/buyers lane. Wave 88 (lane 88A):
@@ -3446,6 +3496,7 @@ export default function CRMPage() {
           </Link>
         )}
       </div>
+      </>)}
 
       {/* AI Priority Contacts Strip */}
       {(loadingInsights || contactInsights.length > 0) && (
@@ -3555,17 +3606,10 @@ export default function CRMPage() {
         </section>
       )}
 
-      {/* Error state */}
-      {error && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-          {error}
-          <button
-            onClick={loadContacts}
-            className="ml-2 underline font-medium"
-          >
-            Retry
-          </button>
-        </div>
+      {/* Error state — ONE honest card in place of the list: plain words, nothing changed, a real "Try again" button.
+          The raw reason (database text such as "permission denied for table contacts") is not shown to the agent. */}
+      {error && !loading && (
+        <ContactsReadFailure title="We couldn't load your contacts just now." onRetry={loadContacts} retrying={loading} />
       )}
 
       {/* Loading skeleton */}
@@ -3587,26 +3631,17 @@ export default function CRMPage() {
           <h3 className="text-lg font-medium text-gray-900 mb-1">
             {search ? "No contacts match your search" : "No contacts yet"}
           </h3>
-          <p className="text-sm text-gray-500 mb-4">
+          <p className="text-sm text-gray-500 mb-4 max-w-md mx-auto">
             {search
               ? "Try adjusting your search terms"
-              : "Add your first contact to get started"}
+              : "Add someone you're already working with, or import a list. Qualified leads your brokerage routes to you will appear here too."}
           </p>
-          {!search && (
-            <Button
-              size="sm"
-              className="bg-blue-600 hover:bg-blue-700 text-white"
-              onClick={handleOpenAddDialog}
-            >
-              <Plus className="h-4 w-4 mr-2" />
-              Add Contact
-            </Button>
-          )}
+          {/* No second "Add Contact" here — the header's is the one primary action (it was offered twice). */}
         </div>
       )}
 
       {/* Empty state for active type filter when underlying list is non-empty */}
-      {!loading && filtered.length > 0 && displayedContacts.length === 0 && (
+      {!loading && !error && filtered.length > 0 && displayedContacts.length === 0 && (
         <div className="text-center py-8 text-sm text-muted-foreground">
           No {typeFilter === "all" ? "" : CONTACT_TYPE_LABELS[typeFilter].toLowerCase()} contacts.{" "}
           <button className="underline text-primary" onClick={() => setTypeFilter("all")}>
@@ -3643,8 +3678,8 @@ export default function CRMPage() {
         </div>
       )}
 
-      {/* Contact list */}
-      {!loading && displayedContacts.length > 0 && (
+      {/* Contact list — never drawn under a refused read (a failed refresh left the previous list on screen) */}
+      {!loading && !error && displayedContacts.length > 0 && (
         <div className={cn("space-y-2", searchLoading && "opacity-60 pointer-events-none")}>
           {displayedContacts.map((contact) => {
             const score = leadScores[contact.id]
@@ -3737,9 +3772,11 @@ export default function CRMPage() {
                   {/* Contact details */}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0 text-xs text-muted-foreground">
                     {contact.email && (
-                      <span className="flex items-center gap-0.5 truncate max-w-[150px]">
+                      /* The full address shows wherever the row has room; it truncates only when the row truly runs out
+                         (a fixed 150px cap clipped every address mid-word at every width). */
+                      <span className="flex items-center gap-0.5 min-w-0 max-w-full" title={contact.email}>
                         <Mail className="h-3 w-3 shrink-0" />
-                        {contact.email}
+                        <span className="truncate">{contact.email}</span>
                       </span>
                     )}
                     {contact.phone && (

@@ -10,6 +10,7 @@ import { ListingsNewButton } from "@/app/dashboard/listings/listings-new-button"
 import { resolveUserTeam } from "@/lib/kernel/resolve-user-team"
 import { ListingStatusSelect } from "@/app/components/dashboard/listings/listing-status-select"
 import { MassCMAButton } from "@/app/components/dashboard/listings/mass-cma-button"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 import {
   Home,
   DollarSign,
@@ -22,9 +23,50 @@ import {
   Sparkles,
   ArrowRight,
   Plus,
+  AlertTriangle,
 } from "lucide-react"
 
 export const dynamic = "force-dynamic"
+
+/** Days since the listing entered its current stage — NULL when no stage date is on file (unknown, never 0). */
+function daysOnMarket(stageUpdatedAt: string | null | undefined): number | null {
+  if (!stageUpdatedAt) return null
+  const t = new Date(stageUpdatedAt).getTime()
+  return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 86_400_000)) : null
+}
+
+/** The page header — one name for the screen: "My Listings", the same words as the nav item, top bar and breadcrumb. */
+function ListingsHeader({ brokerageName }: { brokerageName: string | null }) {
+  return (
+    <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-bold text-foreground">My Listings</h1>
+        <p className="text-muted-foreground">Your property inventory and how it is performing</p>
+      </div>
+      {brokerageName && <p className="text-sm font-medium text-muted-foreground sm:shrink-0 sm:pt-1">{brokerageName}</p>}
+    </div>
+  )
+}
+
+/**
+ * WAVE 159 · ROUND QZ · LANE FH — THE FAILED READ IS SAID, NEVER DRAWN AS AN EMPTY BOARD.
+ * A refused read used to fall through to `listings ?? []`: four zero tiles, "0 total" and "No listings found. Create your
+ * first listing" — the empty tenant, pixel for pixel, while the agent's inventory sat untouched on file. That told an agent
+ * to re-create inventory during an outage. On a refused read the page now renders ONLY this card (CLAUDE.md §3, §4 fail closed).
+ */
+function ListingsLoadFailure({ brokerageName }: { brokerageName: string | null }) {
+  return (
+    <div className="px-4 sm:px-6 py-6 space-y-6">
+      <ListingsHeader brokerageName={brokerageName} />
+      <SurfaceState
+        kind="error"
+        title="We couldn't load your listings just now."
+        detail="Nothing has been changed — your listings are still on file. Try again in a moment, or tell your broker if it keeps happening."
+        next={{ label: "Try again", href: "/dashboard/listings" }}
+      />
+    </div>
+  )
+}
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bgColor: string }> = {
   active: { label: "Active", color: "text-green-700", bgColor: "bg-green-100" },
@@ -44,11 +86,13 @@ export default async function ListingsPage() {
     redirect("/login")
   }
 
-  // Load agent record + user profile
-  const [{ data: agentRecord }, { data: userProfile }] = await Promise.all([
+  // Load agent record + user profile. BOTH errors are read (CLAUDE.md §3): a refused agents read used to land on
+  // "Finishing your account setup" — a failure drawn as an onboarding state.
+  const [{ data: agentRecord, error: agentError }, { data: userProfile, error: profileError }] = await Promise.all([
     supabase.from("agents").select("id").eq("user_id", user.id).maybeSingle(),
     supabase.from("users").select("first_name, last_name, brokerage_id").eq("id", user.id).maybeSingle(),
   ])
+  if (agentError || profileError) return <ListingsLoadFailure brokerageName={null} />
 
   // Build query — if no agent record found, fall back to user.id for brokers/admins
   // NOT `?? user.id` (m348) — listings.agent_id FKs agents, so the users id
@@ -62,15 +106,22 @@ export default async function ListingsPage() {
     )
   }
   const brokerageId = userProfile?.brokerage_id ?? ""
+  // The brokerage's name beside the H1 (identity — the transactions page already shows it). The tenant is the session's
+  // own users row. A refused or empty read omits the label; it is a name, never a number.
+  const { data: brokerageRow, error: brokerageError } = brokerageId
+    ? await supabase.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+    : { data: null, error: null }
+  const brokerageName = !brokerageError ? ((brokerageRow as { name?: string | null } | null)?.name ?? null) : null
   // ONE ANSWER for "which team is this agent on" (lib/kernel/resolve-user-team.ts)
   // — threaded to FormWizard.teamId (via ListingsNewButton), which scopes
   // e-sign template/provider resolution to the agent's team.
   const { teamId } = await resolveUserTeam(supabase, user.id, agentId)
 
-  // Fetch listings with correct schema columns
-  const { data: listings } = await supabase
+  // Fetch listings with correct schema columns. The ERROR is read: a refused read renders the failure card, never
+  // the empty board (wave 159 round QZ, lane FH).
+  const { data: listings, error: listingsError } = await supabase
     .from("listings")
-    .select("id, address, city, state, list_price, status, lifecycle_stage, bedrooms, bathrooms, sqft, created_at, stage_updated_at, showing_count")
+    .select("id, address, city, state, list_price, status, lifecycle_stage, bedrooms, bathrooms, sqft, created_at, stage_updated_at, showing_count, primary_photo_url")
     .eq("agent_id", agentId)
     // ARCHIVE FILTER. This is the agent's listings BOARD — the working surface a
     // broker means when they ask for a listing to be removed. A listing is
@@ -85,43 +136,52 @@ export default async function ListingsPage() {
     .order("created_at", { ascending: false })
     .limit(50)
 
-  // Fetch pending offer counts per listing (for badge)
-  const listingIds = listings?.map(l => l.id) ?? []
-  const { data: offerCounts } = listingIds.length > 0
+  if (listingsError) return <ListingsLoadFailure brokerageName={brokerageName} />
+  const board = listings ?? []
+
+  // Fetch pending offer counts per listing (for the offer link). The ERROR is read: a refused offers read is a PARTIAL
+  // failure — the listings still render, and the board says offer counts are unavailable rather than drawing no offers.
+  const listingIds = board.map(l => l.id)
+  const { data: offerCounts, error: offersError } = listingIds.length > 0
     ? await supabase
         .from("offers")
         .select("listing_id")
         .in("listing_id", listingIds)
         .in("status", ["submitted", "pending", "received"])
-    : { data: [] }
+    : { data: [], error: null }
+  const offersUnavailable = !!offersError
 
   const offerCountByListing: Record<string, number> = {}
-  for (const offer of offerCounts ?? []) {
+  for (const offer of offersUnavailable ? [] : (offerCounts ?? [])) {
     offerCountByListing[offer.listing_id] = (offerCountByListing[offer.listing_id] ?? 0) + 1
   }
 
   // Calculate stats
-  const activeListings = listings?.filter(l => l.status === "active") || []
-  const pendingListings = listings?.filter(l => l.status === "pending" || l.status === "under_contract") || []
-  const comingSoonListings = listings?.filter(
+  const activeListings = board.filter(l => l.status === "active")
+  const pendingListings = board.filter(l => l.status === "pending" || l.status === "under_contract")
+  const comingSoonListings = board.filter(
     l => l.lifecycle_stage === "COMING_SOON_PREP" || l.lifecycle_stage === "COMING_SOON_ACTIVE"
-  ) || []
+  )
   const totalVolume = activeListings.reduce((sum, l) => sum + (l.list_price || 0), 0)
-  // Derive DOM from stage_updated_at as a proxy (no days_on_market column)
-  const avgDaysOnMarket = activeListings.length > 0
-    ? Math.round(
-        activeListings.reduce((sum, l) => {
-          const entered = l.stage_updated_at ? new Date(l.stage_updated_at) : null
-          const dom = entered ? Math.floor((Date.now() - entered.getTime()) / 86_400_000) : 0
-          return sum + dom
-        }, 0) / activeListings.length
-      )
-    : 0
+  // Derive DOM from stage_updated_at as a proxy (no days_on_market column). A listing with NO stage date has an UNKNOWN
+  // days on market — it is left out of the average, never counted as a real 0; with none known the tile reads "—", as
+  // Total Volume already does (wave 159 round QZ, lane FH).
+  const knownDoms = activeListings.map(l => daysOnMarket(l.stage_updated_at)).filter((d): d is number => d != null)
+  const avgDaysOnMarket: number | null = knownDoms.length > 0
+    ? Math.round(knownDoms.reduce((sum, d) => sum + d, 0) / knownDoms.length)
+    : null
+  const hasListings = board.length > 0
 
   return (
     <div className="space-y-6">
+      {/* Page Header FIRST — the screen's name and the brokerage lead. At 390 the five actions below wrap into rows, and
+          they used to do it ABOVE the H1, pushing the title down the screen (wave 159 round QZ, lane FH). */}
+      <div className="px-4 sm:px-6 pt-6">
+        <ListingsHeader brokerageName={brokerageName} />
+      </div>
+
       {/* Command Strip — wraps cleanly on mobile */}
-      <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-3 border-b border-border bg-muted/30">
+      <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-3 border-y border-border bg-muted/30">
         <ListingsNewButton brokerageId={brokerageId} agentUserId={user.id} teamId={teamId} />
         <Link href="/dashboard/listings/analytics">
           <Button variant="outline" size="sm" className="gap-2 min-h-touch sm:min-h-0">
@@ -136,22 +196,32 @@ export default async function ListingsPage() {
           </Button>
         </Link>
         <div className="flex-1 hidden sm:block" />
-        <Link href="/dashboard/listings/ai-pricing">
-          <Button variant="ghost" size="sm" className="gap-2 text-primary min-h-touch sm:min-h-0">
-            <Sparkles className="h-4 w-4" />
-            AI Price Analysis
-          </Button>
-        </Link>
-        {agentRecord?.id && <MassCMAButton />}
+        {hasListings ? (
+          <>
+            <Link href="/dashboard/listings/ai-pricing">
+              <Button variant="ghost" size="sm" className="gap-2 text-primary min-h-touch sm:min-h-0">
+                <Sparkles className="h-4 w-4" />
+                AI Price Analysis
+              </Button>
+            </Link>
+            {agentRecord?.id && <MassCMAButton />}
+          </>
+        ) : (
+          /* Nothing to analyze yet: both stay visible (the agent learns they exist) but are disabled with the reason. */
+          <>
+            <Button variant="ghost" size="sm" className="gap-2 min-h-touch sm:min-h-0" disabled title="Needs at least one listing">
+              <Sparkles className="h-4 w-4" />
+              AI Price Analysis
+            </Button>
+            <Button variant="ghost" size="sm" className="gap-2 min-h-touch sm:min-h-0" disabled title="Needs at least one listing">
+              <Sparkles className="h-4 w-4" />
+              Scan Opportunities
+            </Button>
+          </>
+        )}
       </div>
 
       <div className="px-4 sm:px-6 space-y-6">
-        {/* Page Header */}
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Listing Command Center</h1>
-          <p className="text-muted-foreground">Manage your property inventory and market performance</p>
-        </div>
-
         {/* Status Radar */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <Card className="border-l-4 border-l-green-500">
@@ -201,7 +271,12 @@ export default async function ListingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm text-muted-foreground">Avg Days on Market</p>
-                  <p className="text-2xl font-bold text-foreground">{avgDaysOnMarket}</p>
+                  <p className="text-2xl font-bold text-foreground" data-avg-dom>{avgDaysOnMarket ?? "—"}</p>
+                  {avgDaysOnMarket != null && knownDoms.length < activeListings.length && (
+                    <p className="text-xs text-muted-foreground">
+                      from {knownDoms.length} of {activeListings.length} active listings with a start date
+                    </p>
+                  )}
                 </div>
                 <TrendingUp className="h-8 w-8 text-purple-500 opacity-50" />
               </div>
@@ -209,7 +284,7 @@ export default async function ListingsPage() {
           </Card>
 
           {comingSoonListings.length > 0 && (
-            <Card className="border-l-4 border-l-violet-500 md:col-span-4">
+            <Card className="border-l-4 border-l-violet-500 col-span-2 md:col-span-4">
               <CardContent className="p-4 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <span className="relative flex h-3 w-3">
@@ -231,15 +306,21 @@ export default async function ListingsPage() {
         {/* Listings Grid */}
         <Card>
           <CardHeader className="border-b border-border">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-lg">My Listings</CardTitle>
-              <Badge variant="secondary">{listings?.length || 0} total</Badge>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="text-lg">All Listings</CardTitle>
+              <Badge variant="secondary">{board.length} total</Badge>
             </div>
+            {offersUnavailable && (
+              <p role="status" className="flex items-center gap-1.5 text-xs text-amber-700">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                Offers unavailable right now — a listing may have offers that are not shown here.
+              </p>
+            )}
           </CardHeader>
           <CardContent className="p-0">
-            {listings && listings.length > 0 ? (
+            {hasListings ? (
               <div>
-                {listings.map((listing) => {
+                {board.map((listing) => {
                     const isComingSoon =
                       listing.lifecycle_stage === "COMING_SOON_PREP" ||
                       listing.lifecycle_stage === "COMING_SOON_ACTIVE"
@@ -247,64 +328,77 @@ export default async function ListingsPage() {
                       ? STATUS_CONFIG.coming_soon
                       : STATUS_CONFIG[listing.status] || STATUS_CONFIG.active
                     const pendingOffers = offerCountByListing[listing.id] ?? 0
-                    const dom = listing.stage_updated_at
-                      ? Math.floor((Date.now() - new Date(listing.stage_updated_at).getTime()) / 86_400_000)
-                      : null
+                    const dom = daysOnMarket(listing.stage_updated_at)
                     return (
-                      <div key={listing.id} className="flex items-stretch border-b last:border-b-0 border-border hover:bg-muted/50 transition-colors">
+                      /* MOBILE ADAPTS: below sm the row stacks — address (wrapping, never truncated to nothing), then the
+                         facts, then price, then the controls on their own line — so nothing overlaps at 360–390. */
+                      <div key={listing.id} className="flex flex-col sm:flex-row sm:items-stretch border-b last:border-b-0 border-border hover:bg-muted/50 transition-colors">
                         <Link
                           href={`/dashboard/listings/${listing.id}/lifecycle`}
-                          className="flex-1 p-4 flex items-center gap-4 min-w-0"
+                          className="flex-1 p-4 pb-2 sm:pb-4 flex items-start sm:items-center gap-3 sm:gap-4 min-w-0"
                         >
-                          <div className="flex-shrink-0 w-16 h-16 bg-muted rounded-lg flex items-center justify-center">
-                            <Home className="h-6 w-6 text-muted-foreground" />
+                          <div className="flex-shrink-0 w-12 h-12 sm:w-16 sm:h-16 bg-muted rounded-lg overflow-hidden flex items-center justify-center">
+                            {/* The listing's own photo where one is on file; the house glyph only when none is. */}
+                            {listing.primary_photo_url ? (
+                              <img src={listing.primary_photo_url} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              <Home className="h-6 w-6 text-muted-foreground" />
+                            )}
                           </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="font-medium text-foreground truncate">{listing.address}</h3>
-                              <Badge className={`${statusConfig.bgColor} ${statusConfig.color} text-xs flex items-center gap-1`}>
-                                {isComingSoon && (
-                                  <span className="relative flex h-2 w-2">
-                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75" />
-                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-purple-500" />
+                          <div className="flex-1 min-w-0 flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
+                            <div className="min-w-0 sm:flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="font-medium text-foreground break-words sm:truncate">{listing.address}</h3>
+                                <Badge className={`${statusConfig.bgColor} ${statusConfig.color} text-xs flex items-center gap-1`}>
+                                  {isComingSoon && (
+                                    <span className="relative flex h-2 w-2">
+                                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75" />
+                                      <span className="relative inline-flex rounded-full h-2 w-2 bg-purple-500" />
+                                    </span>
+                                  )}
+                                  {statusConfig.label}
+                                </Badge>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-sm text-muted-foreground">
+                                <span className="whitespace-nowrap">
+                                  <MapPin className="inline-block h-3 w-3 mr-1 align-[-0.125em]" aria-hidden="true" />
+                                  {listing.city}, {listing.state}
+                                </span>
+                                {listing.bedrooms && <span className="whitespace-nowrap">{listing.bedrooms} bd</span>}
+                                {listing.bathrooms && <span className="whitespace-nowrap">{listing.bathrooms} ba</span>}
+                                {listing.sqft && <span className="whitespace-nowrap">{listing.sqft.toLocaleString()} sqft</span>}
+                              </div>
+                            </div>
+                            <div className="sm:flex-shrink-0 sm:text-right">
+                              <p className="text-lg font-bold text-foreground">
+                                {listing.list_price != null ? `$${listing.list_price.toLocaleString()}` : "Price not set"}
+                              </p>
+                              <div className="flex items-center sm:justify-end gap-3 mt-0.5 text-xs text-muted-foreground">
+                                {listing.showing_count != null && listing.showing_count > 0 && (
+                                  <span className="flex items-center gap-1">
+                                    <Eye className="h-3 w-3" />
+                                    {listing.showing_count} showings
                                   </span>
                                 )}
-                                {statusConfig.label}
-                              </Badge>
-                              {/* Offer received badge */}
-                              {pendingOffers > 0 && (
-                                <Badge className="bg-blue-100 text-blue-700 text-xs">
-                                  {pendingOffers} Offer{pendingOffers !== 1 ? "s" : ""}
-                                </Badge>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 mt-1 text-sm text-muted-foreground">
-                              <MapPin className="h-3 w-3" />
-                              <span>{listing.city}, {listing.state}</span>
-                              {listing.bedrooms && <span className="ml-2">{listing.bedrooms} bd</span>}
-                              {listing.bathrooms && <span>{listing.bathrooms} ba</span>}
-                              {listing.sqft && <span>{listing.sqft.toLocaleString()} sqft</span>}
+                                {dom != null && (
+                                  <span>{dom} DOM</span>
+                                )}
+                              </div>
                             </div>
                           </div>
-                          <div className="flex-shrink-0 text-right">
-                            <p className="text-lg font-bold text-foreground">
-                              ${listing.list_price?.toLocaleString() || "N/A"}
-                            </p>
-                            <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
-                              {listing.showing_count != null && listing.showing_count > 0 && (
-                                <span className="flex items-center gap-1">
-                                  <Eye className="h-3 w-3" />
-                                  {listing.showing_count} showings
-                                </span>
-                              )}
-                              {dom != null && (
-                                <span>{dom} DOM</span>
-                              )}
-                            </div>
-                          </div>
-                          <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                          <ArrowRight className="hidden sm:block h-4 w-4 shrink-0 text-muted-foreground" />
                         </Link>
-                        <div className="flex items-center gap-1 pr-3">
+                        <div className="flex flex-wrap items-center gap-1 px-4 pb-3 sm:p-0 sm:pr-3 sm:flex-nowrap">
+                          {/* The one obvious next step: an offer on the listing is a link to the seller's decision room,
+                              not a passive chip. Outside the row link (a link inside a link is invalid HTML). */}
+                          {pendingOffers > 0 && (
+                            <Link
+                              href={`/dashboard/listings/${listing.id}/offers`}
+                              className="inline-flex min-h-touch sm:min-h-0 items-center rounded-md bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-200"
+                            >
+                              Review {pendingOffers} offer{pendingOffers !== 1 ? "s" : ""} →
+                            </Link>
+                          )}
                           <ListingStatusSelect
                             listingId={listing.id}
                             currentStatus={listing.status}
@@ -326,13 +420,17 @@ export default async function ListingsPage() {
                 })}
               </div>
             ) : (
+              /* The TRUE empty board — reached only after a read that SUCCEEDED and returned nothing. */
               <div className="p-8 text-center">
                 <Home className="h-12 w-12 mx-auto text-muted-foreground/50 mb-4" />
-                <p className="text-muted-foreground mb-4">No listings found. Create your first listing to get started.</p>
+                <p className="text-base font-medium text-foreground mb-1">You have no listings yet.</p>
+                <p className="text-sm text-muted-foreground mb-4">
+                  Start one for a seller you&apos;re working with — you can prepare it as Coming Soon before it goes live.
+                </p>
                 <Link href="/dashboard/listings?action=new">
                   <Button>
                     <Plus className="h-4 w-4 mr-2" />
-                    Create Listing
+                    New Listing
                   </Button>
                 </Link>
               </div>
@@ -342,7 +440,7 @@ export default async function ListingsPage() {
 
         {/* Market Intelligence — city/state from first active listing, falls back to first any listing */}
         {(() => {
-          const refListing = activeListings[0] ?? listings?.[0]
+          const refListing = activeListings[0] ?? board[0]
           if (!refListing?.city || !refListing?.state) return null
           return (
             <MarketIntelligencePanel
