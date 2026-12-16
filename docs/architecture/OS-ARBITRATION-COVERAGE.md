@@ -22,7 +22,7 @@ Rows: **3216** — working **3091** · partial **0** · missing **58** · owner-
 | server_action (read-only, not rows) | 1207 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
-| runtime files scanned | 5548 |
+| runtime files scanned | 5552 |
 
 | trigger kind | rows | working | partial | missing |
 |---|---|---|---|---|
@@ -44,8 +44,8 @@ Missing links across all rows: worker 82 · owner 26 · trigger 5 · evidence 2.
 | contract step (A1) | existing component (live code) |
 |---|---|
 | OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:71 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 |
-| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3697 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
-| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3682 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
+| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3701 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
+| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3686 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:137 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1897 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
 | EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:708 → `checkSuppression` @ lib/providers/dispatch.ts:898 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:928 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1063 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1432 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2274.
 
-Per row: 952 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 74 rows hold for a human approver on the path; 2137 rows are decided by the signed-in person.
+Per row: 952 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 75 rows hold for a human approver on the path; 2136 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 

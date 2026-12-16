@@ -27,6 +27,7 @@ import {
   type OutsideOfferThread,
 } from "@/app/actions/buyer-offer/outside-offer-loop"
 import { recordContractAddendum } from "@/app/actions/buyer-offer/record-contract-addendum"
+import { StartOfferButton } from "./start-offer-button"
 // WAVE 152 (lane 152F): the requested-signatures door for a PROPOSED addendum — every rule lives behind these actions.
 import {
   proposeContractAddendum,
@@ -103,8 +104,16 @@ export function OutsideOfferThreads({ initialThreads }: { initialThreads: Outsid
 
   if (threads.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
-        No offers on outside listings yet. An offer made on a property that is not listed with this brokerage appears here once it exists.
+      // WAVE 159 QZ (lane FF): the empty line names its NEXT STEP — how an outside-listing offer starts — and offers the
+      // same "Start an offer" picker as the page header (one flow: the buyer's new-offer page, where the address is entered).
+      <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground" data-outside-offers-empty>
+        <p>No offers on outside listings yet.</p>
+        <p className="mt-1 text-xs">
+          Next step: start an offer for a buyer, then enter the address of the property listed elsewhere on their offer page. It appears here once it is saved.
+        </p>
+        <div className="mt-3 flex justify-center">
+          <StartOfferButton variant="outline" label="Start an offer on an outside listing" />
+        </div>
       </div>
     )
   }

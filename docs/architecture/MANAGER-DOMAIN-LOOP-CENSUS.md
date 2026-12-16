@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 190 · `registry-only` 0 · `proof-unregistered` 0 — of 1607 rows, over 5530 source files.
+Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 191 · `registry-only` 0 · `proof-unregistered` 0 — of 1608 rows, over 5533 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 118 domains
 
@@ -207,7 +207,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 |---|---|---|---|---|---|---|---|---|---|---|
 | `autonomous_artifact_set` | loop-complete | action `actions/ai-listing-presentation.ts` | ADGR | `ai-listing-presentation.ts` +7 | activities, calendar_events, direct_mail_campaigns +5 | 321 reader(s) | ✓ | — | — | `test:artifact-set` |
 | `batchdata_active_listing_feed` | loop-complete | cron `api/cron/lead-scraping` (+1) | R | `batchdata-seller-signals.ts` +5 | batchdata_incremental_search_state, market_active_listings, motivated_seller_signals | 16 reader(s) | — | ✓ | — | `test:batchdata-seller-signals` |
-| `client_automation_rulings` | loop-complete | action `actions/contacts.ts` | ADPR | `contacts.ts` +17 | activities, ad_creative_variations, ai_message_drafts +19 | 1386 reader(s) | ✓ | ✓ | ✓ | `test:client-automation-rulings` |
+| `client_automation_rulings` | loop-complete | action `actions/contacts.ts` | ADPR | `contacts.ts` +17 | activities, ad_creative_variations, ai_message_drafts +19 | 1387 reader(s) | ✓ | ✓ | ✓ | `test:client-automation-rulings` |
 | `client_team_narration` | loop-complete | cron `api/cron/voice-week-in-review` (+1) | G | `coordination-kind.ts` +4 | generated_documents, manager_signals, notifications | 154 reader(s) | ✓ | ✓ | — | `test:deal-play` |
 | `conversion_welcome_single` | loop-complete | cron `api/cron/intro-video-email-backfill` (+1) | DG | `PortalWelcomeVideo.tsx` +12 | agent_client_messages, agent_intro_videos, notifications +3 | 223 reader(s) | ✓ | ✓ | ✓ | `test:conversion-welcome` |
 | `event_branding` | loop-complete | cron `api/cron/open-house-followup` (+1) | E | `followup-policy.ts` +4 | ai_autopilot_actions, open_house_attendees, open_house_events +1 | 33 reader(s) | ✓ | — | ✓ | `test:event-branding` |
@@ -334,7 +334,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `referral_closing_loop` | partial (no closure) | action `actions/referrals/agent-referral-actions.ts` (+1) | — | `referral-closer.ts` | referral_partners, referrals | 37 reader(s) | — | — | — | `test:referral-closer` |
 | `scheduled_touchpoint_visibility` | partial (no closure) | cron `api/cron/sphere-resonance` (+1) | — | `run-resonance-scan.ts` | predictive_listing_actions | 5 reader(s) | — | — | — | `test:touchpoint-visibility` |
 
-## Campaign Orchestrator (`campaign_orchestrator`) — 157 domains
+## Campaign Orchestrator (`campaign_orchestrator`) — 158 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -490,6 +490,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `newsletter_editorial_contract_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zn` |
 | `newsletter_editorial_rung_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qn` |
 | `review_repairs_newsletter_teams_learning_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zrb` |
+| `running_app_lead_desk_newsletters_offers_ff` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-ff` |
 | `seo_geo_consolidation` | guard-only | — | — | — | — | — | — | — | — | `test:seo-geo-consolidation` |
 | `sequence_step_ledger` | guard-only | — | — | — | — | — | — | — | — | `test:sequence-step-ledger` |
 | `sequences_workflow_nav` | guard-only | — | — | — | — | — | — | — | — | `test:sequences-workflow-nav` |
@@ -821,7 +822,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `identity_dedup` | loop-complete | cron `api/cron/lead-scraping` (+1) | — | `provider-dedup.ts` +3 | person_identities, person_identity_evidence | 2 reader(s) | ✓ | — | — | `test:identity-dedup` |
 | `identity_orphan_sweep` | loop-complete | cron `api/cron/identity-orphan-sweep` | — | `route.ts` +2 | agent_commission_profiles, agent_onboarding, agents +5 | 1124 reader(s) | ✓ | ✓ | — | `test:identity-orphan-sweep` |
 | `immediate_enrichment` | loop-complete | webhook `api/webhooks/whatsapp` | R | `route.ts` +4 | automation_errors, contacts, lead_enrichment_queue +4 | 738 reader(s) | ✓ | ✓ | — | `test:immediate-enrichment` |
-| `immediate_operations` | loop-complete | action `actions/settings/integrations.ts` | AEG | `integrations.ts` +10 | ad_manager_actions, agent_commission_profiles, agent_onboarding +30 | 1822 reader(s) | ✓ | ✓ | — | `test:immediate-operations` |
+| `immediate_operations` | loop-complete | action `actions/settings/integrations.ts` | AEG | `integrations.ts` +10 | ad_manager_actions, agent_commission_profiles, agent_onboarding +30 | 1823 reader(s) | ✓ | ✓ | — | `test:immediate-operations` |
 | `inbound_seller_intent` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `inbound-seller-intent-runner.ts` +2 | ad_manager_actions, ai_isa_activities, ai_video_projects +12 | 961 reader(s) | ✓ | — | — | `test:inbound-seller-intent` |
 | `integration_status` | loop-complete | cron `api/cron/health-check` | — | `route.ts` +2 | brokerage_integrations, health_check_history, platform_credentials +2 | 61 reader(s) | ✓ | — | — | `test:integration-status` |
 | `intelligence_report` | loop-complete | cron `api/cron/board-packet` (+1) | — | `board-packet.ts` +1 | notifications | 85 reader(s) | ✓ | ✓ | — | `test:intelligence-report` |
@@ -859,9 +860,9 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `one_pull` | loop-complete | cron `api/cron/lead-scraping` | GR | `route.ts` +2 | batchdata_smart_search_subscriptions, lead_scraping_markets, raw_scraped_leads +1 | 48 reader(s) | ✓ | ✓ | — | `test:one-pull` |
 | `online_hunting_scope` | loop-complete | cron `api/cron/lead-scraping` (+1) | EGR | `public-request.ts` +13 | cron_execution_logs, lead_deduplication_log, lead_enrichment_queue +5 | 108 reader(s) | ✓ | ✓ | — | `test:online-hunting` |
 | `orchestrator_dormant_events` | loop-complete | cron `api/cron/platform-product-autopilot` (+1) | — | `lifecycle-awards.ts` +4 | agent_badges, notifications, open_house_events +1 | 131 reader(s) | ✓ | — | — | `test:orchestrator-dormant-events` |
-| `os_arbitration_canaries` | loop-complete | cron `api/cron/approval-push` (+1) | ACDEGPR | `capability-ownership.ts` +25 | activities, agent_action_ledger, agent_cap_tracking +33 | 1195 reader(s) | ✓ | ✓ | ✓ | `test:os-arbitration-canaries` |
+| `os_arbitration_canaries` | loop-complete | cron `api/cron/approval-push` (+1) | ACDEGPR | `capability-ownership.ts` +25 | activities, agent_action_ledger, agent_cap_tracking +33 | 1196 reader(s) | ✓ | ✓ | ✓ | `test:os-arbitration-canaries` |
 | `os_coverage_ledger` | loop-complete | cron `lib/kernel/cron-dispatch.ts` | ADEGP | `app-capability-registry.ts` +10 | ad_manager_actions, ai_isa_activities, ai_video_projects +13 | 983 reader(s) | ✓ | — | ✓ | `test:os-coverage-ledger` |
-| `os_planes_canaries` | loop-complete | cron `api/cron/platform-product-autopilot` | ACDEGPR | `route.ts` +40 | accounting_sync_log, activities, agent_action_ledger +53 | 1638 reader(s) | ✓ | ✓ | ✓ | `test:os-planes-canaries` |
+| `os_planes_canaries` | loop-complete | cron `api/cron/platform-product-autopilot` | ACDEGPR | `route.ts` +40 | accounting_sync_log, activities, agent_action_ledger +53 | 1639 reader(s) | ✓ | ✓ | ✓ | `test:os-planes-canaries` |
 | `outcome_ledger` | loop-complete | cron `api/cron/retry-errors` (+1) | — | `auto-retry.ts` | automation_errors, error_resolution_log | 14 reader(s) | — | ✓ | — | `test:outcome-ledger` |
 | `parent_child_graph` | loop-complete | cron `api/cron/source-conversion-learning` (+1) | P | `exceptions-first.ts` +4 | activities, audit_log, client_friendly_updates +13 | 1253 reader(s) | ✓ | ✓ | ✓ | `test:parent-child-graph` |
 | `permit_prelisting_intent_lane` | loop-complete | cron `api/cron/lead-scraping` | GR | `route.ts` +58 | agent_credentials, agentic_invocation_log, api_response_logs +10 | 132 reader(s) | ✓ | ✓ | — | `test:scrapers` |
@@ -922,7 +923,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `stuck_ad_action_reaper` | loop-complete | cron `api/cron/manager-signals` (+2) | — | `stuck-ad-action-policy.ts` +1 | notifications | 85 reader(s) | ✓ | ✓ | — | `test:stuck-ad-action-reaper` |
 | `stuck_social_post_reaper` | loop-complete | cron `api/cron/manager-signals` (+2) | — | `stuck-social-post-policy.ts` +1 | notifications, social_posts | 137 reader(s) | ✓ | ✓ | — | `test:stuck-social-post-reaper` |
 | `subscriber_convergence` | loop-complete | action `actions/admin/create-subscriber.ts` | A | `create-subscriber.ts` +8 | activities, agents, billing_invoices +14 | 1416 reader(s) | ✓ | ✓ | — | `test:subscriber-convergence` |
-| `subscriber_door` | loop-complete | action `actions/auth/signup-brokerage.ts` | ADR | `signup-brokerage.ts` +9 | activities, agents, brokerages +15 | 1505 reader(s) | ✓ | ✓ | ✓ | `test:subscriber-door` |
+| `subscriber_door` | loop-complete | action `actions/auth/signup-brokerage.ts` | ADR | `signup-brokerage.ts` +9 | activities, agents, brokerages +15 | 1506 reader(s) | ✓ | ✓ | ✓ | `test:subscriber-door` |
 | `subscriber_provisioning_journey` | loop-complete | cron `api/cron/publish-social-posts` (+1) | AG | `subscription-activation.ts` +8 | agent_commission_profiles, agent_onboarding, agents +13 | 1356 reader(s) | ✓ | ✓ | — | `test:subscriber-provisioning` |
 | `support_console` | loop-complete | action `actions/superadmin/support-console.ts` | — | `support-console.ts` +1 | notifications, superadmin_audit_log, support_ticket_messages +1 | 105 reader(s) | ✓ | ✓ | — | `test:support-console` |
 | `support_isolation` | loop-complete | action `actions/support.ts` | A | `support.ts` +4 | notifications, support_tickets | 98 reader(s) | ✓ | — | — | `test:support-isolation` |
@@ -1302,10 +1303,10 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 |---|---|---|---|---|---|---|---|---|---|---|
 | `academy_education_split` | loop-complete | action `actions/education-kernel.ts` (+1) | — | `education.ts` | learning_assignments, learning_modules | 50 reader(s) | ✓ | — | — | `test:academy-education-split` |
 | `adaptive_agent_development` | loop-complete | cron `api/cron/onboarding-reminders` (+1) | — | `skill-freshness-radar.ts` +7 | agent_badges, learning_assignments, notifications +2 | 141 reader(s) | ✓ | — | — | `test:adaptive-development` |
-| `agent_books_reassignment` | loop-complete | cron `lib/kernel/cron-dispatch.ts` | AEG | `agent-deactivation.ts` +12 | agent_book_transfers, agent_client_messages, agents +16 | 1723 reader(s) | ✓ | — | ✓ | `test:agent-books-reassignment` |
+| `agent_books_reassignment` | loop-complete | cron `lib/kernel/cron-dispatch.ts` | AEG | `agent-deactivation.ts` +12 | agent_book_transfers, agent_client_messages, agents +16 | 1724 reader(s) | ✓ | — | ✓ | `test:agent-books-reassignment` |
 | `agent_coaching_loop` | loop-complete | cron `api/cron/agent-coaching` (+1) | GP | `agent-coaching.ts` | learning_assignments, learning_modules, notifications +1 | 177 reader(s) | ✓ | — | — | `test:agent-coaching` |
 | `agent_competency_model` | loop-complete | cron `api/cron/agent-coaching` (+1) | GP | `education-delivery-producer.ts` +5 | learning_assignments, learning_modules, notifications +1 | 177 reader(s) | ✓ | — | — | `test:competency` |
-| `agent_deactivation` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `agent-deactivation.ts` +1 | ad_manager_actions, agent_client_messages, agents +20 | 1804 reader(s) | ✓ | — | — | `test:agent-deactivation` |
+| `agent_deactivation` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `agent-deactivation.ts` +1 | ad_manager_actions, agent_client_messages, agents +20 | 1805 reader(s) | ✓ | — | — | `test:agent-deactivation` |
 | `agent_fatigue_signal` | loop-complete | cron `api/cron/compliance-monitoring` (+1) | — | `after-hours.ts` +5 | agent_retention_scores, notifications | 91 reader(s) | ✓ | — | — | `test:agent-fatigue` |
 | `agent_retention_radar` | loop-complete | cron `api/cron/compliance-monitoring` (+1) | — | `retention-intervention.ts` +2 | agent_retention_scores, notifications | 91 reader(s) | ✓ | — | — | `test:retention-radar` |
 | `book_authority_program` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1042 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |

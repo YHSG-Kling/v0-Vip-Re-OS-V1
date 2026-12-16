@@ -196,6 +196,9 @@ export async function aiWriteNewsletterContent(params: {
   complianceWarnings?: string[]
   /** WAVE 159 (ZN follow-up): the editorial review refused the draft; `error` is its plain-words reason. */
   editorialRefusal?: true
+  /** WAVE 159 round QZ (lane FF): AI writing is not available here (no AI gateway key, or the gateway refused this
+   *  workspace's credentials). Nothing was written; `error` says so in plain words and names what the agent can do. */
+  unavailable?: true
   /** WAVE 159 (ZN follow-up): what the agent reads beside the draft — the issue's idea, the question back to them, a hold, and
    *  the modules held — all plain words from the server (never a reason code). */
   editorial?: { title: string; angle: string; askAgent: string | null; hold: string | null; held: Array<{ label: string; sentence: string }> } | null
@@ -233,8 +236,37 @@ export async function aiWriteNewsletterContent(params: {
     return { ...written, editorial }
   } catch (error) {
     console.error("[AI Newsletter] Content error:", error)
+    // A missing or refused AI gateway is not "a problem on our side, try again": trying again cannot work. Say what
+    // happened and what the agent can do. FAIL CLOSED — nothing was written, and nothing here claims it was.
+    if (aiGatewayUnavailable(error)) {
+      return { success: false, unavailable: true, error: AI_WRITING_UNAVAILABLE_WORDS }
+    }
     return handleError(error, "aiWriteNewsletterContent")
   }
+}
+
+/** The words the newsletter wizard shows when AI writing is unavailable (app/newsletters/newsletter-view.ts reads them). */
+const AI_WRITING_UNAVAILABLE_WORDS = "AI writing isn't available on this workspace right now. Write the sections yourself, or try again later."
+
+/**
+ * MODULE-PRIVATE (a "use server" file's exports are endpoints): is this error the AI gateway being absent or refusing us?
+ * True for the gateway key not being configured (lib/ai/generate.ts and lib/ai/models.ts throw "AI_GATEWAY_API_KEY is
+ * not configured"), and for the gateway's own authentication refusal (@ai-sdk/gateway GatewayAuthenticationError, type
+ * "authentication_error", status 401/403) — anywhere on the error's cause chain. Every other failure is NOT this, and
+ * keeps the generic handled error.
+ */
+function aiGatewayUnavailable(error: unknown): boolean {
+  let e: unknown = error
+  for (let depth = 0; e && depth < 5; depth++) {
+    const o = e as { name?: unknown; message?: unknown; type?: unknown; statusCode?: unknown; status?: unknown; cause?: unknown }
+    const message = typeof o.message === "string" ? o.message : typeof e === "string" ? e : ""
+    if (/AI_GATEWAY_API_KEY is not configured/.test(message)) return true
+    if (o.name === "GatewayAuthenticationError" || o.type === "authentication_error") return true
+    const status = typeof o.statusCode === "number" ? o.statusCode : typeof o.status === "number" ? o.status : null
+    if ((status === 401 || status === 403) && /gateway/i.test(`${String(o.name ?? "")} ${message}`)) return true
+    e = o.cause
+  }
+  return false
 }
 
 // ============================================

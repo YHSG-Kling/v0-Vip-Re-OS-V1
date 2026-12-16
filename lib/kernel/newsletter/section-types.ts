@@ -369,10 +369,12 @@ export function editorialReviewInWords(critical: ReadonlyArray<{ category: strin
     const tail = rest.join(":")
     let s: string
     switch (head) {
-      case "unsourced_figure": { const [mod, ...fig] = rest; s = `The ${moduleWords(mod ?? "")} states a figure (${figureWords(fig.join(":"))}) that has no source. Take it out, or leave figures to the market section, which is backed by the reading.`; break }
-      case "figure_not_in_reading": s = `The market section states ${figureWords(tail)}, which is not in this month's market reading. Use the reading's figure or remove it.`; break
+      case "unsourced_figure": { const [mod, ...fig] = rest; const said = fig.join(":").trim(); s = `The ${mod ? moduleWords(mod) : "issue"} states a figure${said ? ` (${figureWords(said)})` : ""} that has no source. Take it out, or leave figures to the market section, which is backed by the reading.`; break }
+      // WAVE 159 round QZ (lane FF): a reason recorded WITHOUT its figure printed "The market section states , which is not
+      // in …" (a hole where the figure goes). With no figure the sentence names "a figure"; with one, it quotes it.
+      case "figure_not_in_reading": s = tail.trim() ? `The market section states ${figureWords(tail)}, which is not in this month's market reading. Use the reading's figure or remove it.` : "The market section states a figure that is not in this month's market reading. Use the reading's figure or remove it."; break
       case "market_section_without_reading": s = "The market section states figures, but there is no current market reading behind them. Remove the figures, or wait for a fresh reading."; break
-      case "figure_not_on_listing": s = `The listing spotlight states ${figureWords(tail)}, which is not the listing's current price. Use the listed price or remove it.`; break
+      case "figure_not_on_listing": s = tail.trim() ? `The listing spotlight states ${figureWords(tail)}, which is not the listing's current price. Use the listed price or remove it.` : "The listing spotlight states a price that is not the listing's current price. Use the listed price or remove it."; break
       case "event_card_unverified": s = "The event has no confirmed date, place or public source. Remove it or confirm the details."; break
       case "no_thesis": s = "The issue has no single idea it is built around. Re-draft it with the newsletter writer."; break
       case "off_thesis_module": s = `The ${moduleWords(tail)} does not serve this issue's idea. Remove it, or re-draft the issue.`; break

@@ -487,7 +487,7 @@
 | `/dashboard/isa/calling` | ISA | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/isa/campaigns` | ISA | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/isa/scripts` | ISA | yes — empty-state copy | **no** — boundary only (/dashboard/error.tsx) | yes — redirect | capturable |
-| `/leads` | broker, brokerage admin | yes — empty-state copy | yes — in-page (boundary /error.tsx) | yes — tenant-admin gate | planned: `leads` |
+| `/leads` | broker, brokerage admin | yes — shared empty state | yes — in-page (boundary /error.tsx) | yes — tenant-admin gate | planned: `leads` |
 | `/leads/[leadId]` | none in a menu (linked from inside a page) | yes — empty-state copy | yes — in-page (boundary /error.tsx) | yes — redirect | needs a fixture id |
 
 ## Contacts and relationships (CRM) (23)
