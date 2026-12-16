@@ -141,13 +141,19 @@ const PAID_SPEND = {
   ] },
 }
 
+/** Open escalations as listOpenEscalationsForActor shapes them (lib/kernel/approval-authority.ts) — fake people, fake clients. */
+const ESCALATIONS = { refusal: null, items: [
+  { label: "A text message to Fake Buyer One", ownerName: "Fake Agent Four", waitingOn: "you (broker owner), Fake Office Broker (broker), Fake Office Admin (broker admin, away until March 13, 2026)", why: "The assigned agent and the coordinator are both away, and no backup is recorded", since: "March 9, 2026 — 31 hours", sinceAt: "2026-03-09T08:00:00Z" },
+  { label: "An email to Fake Seller Two", ownerName: "Fake Agent One", waitingOn: "you (broker owner), Fake Compliance Officer (compliance officer)", why: "Nobody who may decide it is available", since: "March 10, 2026 — 7 hours", sinceAt: "2026-03-10T08:00:00Z" },
+] }
+
 type Persona = { key: string; title: string; kind: "command" | "mobile"; userType: string; navRoles: string[]; shape: string; scopeLabel: string; actions: any[]; delegated: any; inspector: any | null; controls?: any; mobileItems?: any[]; widths: Array<{ w: number; h: number }> }
 const BACKUPS = [
   { userId: "u-1", name: "Fake Agent One", seatWords: "agent" }, { userId: "u-2", name: "Fake Compliance Officer", seatWords: "compliance officer" },
   { userId: "u-3", name: "Fake Coordinator", seatWords: "transaction coordinator" }, { userId: "u-4", name: "Fake Office Broker", seatWords: "broker" },
 ]
 const PURPOSES = [
-  { key: "ai_isa", label: "The AI ISA's own replies to clients" }, { key: "deal_coordinator", label: "Deal updates" }, { key: "listing_concierge", label: "Listing updates" },
+  { key: "ai_isa", label: "The AI ISA's own messages to clients" }, { key: "deal_coordinator", label: "Deal updates" }, { key: "listing_concierge", label: "Listing updates" },
   { key: "shopping_agent", label: "Home-search updates" }, { key: "sphere_of_influence", label: "Past-client check-ins" },
 ]
 const DESK = [{ w: 1440, h: 900 }, { w: 768, h: 1024 }, { w: 390, h: 844 }]
@@ -155,16 +161,18 @@ const PHONE = [{ w: 390, h: 844 }, { w: 360, h: 780 }]
 const PERSONAS: Persona[] = [
   { key: "team-lead", title: "Team lead — delegated cards and the inspector (campaigns)", kind: "command", userType: "team_lead", navRoles: ["team_lead"], shape: "team", scopeLabel: "My team",
     actions: [MSG1, MSG2, MSG3, TASK], delegated: LEAD_DELEGATED,
-    inspector: { domains: DOMAINS, chosen: "campaign", general: CAMPAIGN_INSPECTION, protectedAct: PAID_SPEND, refusal: null },
+    inspector: { domains: DOMAINS, chosen: "campaign", general: CAMPAIGN_INSPECTION, protectedAct: PAID_SPEND, refusal: null, escalations: { refusal: null, items: [] } },
     controls: { me: { awayFrom: "2026-03-09T08:00:00Z", awayUntil: "2026-03-13T23:59:59Z", backupUserIds: ["u-4"], competencies: [] }, backupChoices: BACKUPS, maySignGrants: false, grants: [], purposeChoices: PURPOSES }, widths: DESK },
   { key: "compliance", title: "Compliance officer — only the client assigned to them", kind: "command", userType: "compliance_officer", navRoles: ["compliance_officer"], shape: "brokerage", scopeLabel: "Brokerage — all locations",
     actions: [MSG1, MSG2, MSG3, TASK], delegated: CO_DELEGATED,
     inspector: { domains: DOMAINS, chosen: "routine_message", general: { ...ROUTINE_INSPECTION, you: { may: true, why: "you are the compliance officer assigned to this client" } }, protectedAct: null, refusal: null }, widths: DESK },
   { key: "owner-inspector", title: "Broker owner — who may decide routine client messages", kind: "command", userType: "broker_owner", navRoles: ["broker_owner"], shape: "multi_office_owner", scopeLabel: "Brokerage — all locations",
     actions: [], delegated: { actionIds: [], cards: {} },
-    inspector: { domains: DOMAINS, chosen: "routine_message", general: ROUTINE_INSPECTION, protectedAct: null, refusal: null },
+    // No standing grant covers the AI ISA's own messages yet: the one-click offer shows, and two held drafts wait on people.
+    inspector: { domains: DOMAINS, chosen: "routine_message", general: { ...ROUTINE_INSPECTION, machineGrants: [] }, protectedAct: null, refusal: null, escalations: ESCALATIONS },
     controls: { me: { awayFrom: null, awayUntil: null, backupUserIds: [], competencies: [] }, backupChoices: BACKUPS, maySignGrants: true, purposeChoices: PURPOSES,
-      grants: [{ id: "g-1", purposes: ["ai_isa", "deal_coordinator"], channels: ["email", "portal"], audiences: ["buyer", "seller"], maxPerDay: 20, expiresAt: "2026-06-01T00:00:00Z", inForce: true, revoked: false }] }, widths: DESK },
+      grants: [{ id: "g-1", purposes: ["deal_coordinator"], channels: ["email", "portal"], audiences: ["buyer", "seller"], maxPerDay: 20, expiresAt: "2026-06-01T00:00:00Z", inForce: true, revoked: false }],
+      routineGrant: { purposes: ["ai_isa"], channels: ["email", "sms", "portal"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 }, routineCovered: false }, widths: DESK },
   { key: "mobile-coordinator", title: "Coordinator — mobile approvals, only their assigned clients", kind: "mobile", userType: "tc", navRoles: ["tc"], shape: "", scopeLabel: "", actions: [], delegated: null, inspector: null, widths: PHONE,
     mobileItems: [
       { id: "m-1", managerLabel: "Deal Coordinator", audience: "seller", channel: "email", subject: "Your inspection response is due Friday (fake)", preview: "Hi Fake Seller, the buyer's inspection report arrived. Two items need your decision by Friday…", ageHours: 30, slaLevel: "breached",

@@ -43,6 +43,10 @@ export const SYSTEM_SOURCE_TO_MANAGER: Readonly<Record<string, ManagerKey>> = {
   newsletter: "campaign_orchestrator",
   ai_isa: "ai_isa",
   ghost_recovery: "ai_isa",
+  // WAVE 159 round QZ (lane QA — owner DIRECTIVE §2, "AI ISA is a machine actor under explicit scoped policy grants … never
+  // self-grants"): the AI ISA's contact engagements (app/actions/ai-isa/engage-contact.ts, email and text) are the AI ISA too.
+  // Unmapped, they were never gated, so a machine messaged a client on its own with no policy on record.
+  ai_isa_contact: "ai_isa",
 }
 
 /** Resolve the acting manager for a send: explicit key wins, else infer from systemSource. */

@@ -103,6 +103,7 @@ import type { ActivationCheckoutInput, ActivationCheckoutResult } from "@/lib/bi
 import type { DeclaredAffiliationInput } from "@/lib/kernel/brokerage-identity"
 import { invitationLandingUrl } from "@/lib/platform/site-url"
 import { tierCarriesOffices } from "@/lib/kernel/tier-role-matrix"
+import { RESPONSIBILITY_ROLES, RESPONSIBILITY_STANDINGS, RESPONSIBILITIES_KEY, parseResponsibilities, type ResponsibilityRole, type ResponsibilityStanding, type ScopedResponsibility } from "@/lib/kernel/resolve-user-office"
 
 export type CanonicalTier = "solo_agent" | "team" | "brokerage" | "multi_location"
 export const CANONICAL_TIERS: readonly CanonicalTier[] = ["solo_agent", "team", "brokerage", "multi_location"]
@@ -1443,53 +1444,11 @@ export async function revokeScopeMemberships(svc: Svc, p: {
 // Record-level assignment keeps its own survivors: a deal's coordinator (transaction_coordinators / transactions.coordinator_id),
 // a contact's TC (contacts.tc_user_id) and a contact's human ISA (contacts.isa_user_id — owner packet m1350).
 
-/** The desk duties a scope may assign — user_type spellings (one vocabulary, CLAUDE.md §6). A team's lead is teams.team_lead_id
- *  and an office's broker of record is locations.managing_broker_user_id; neither is restated here. */
-export const RESPONSIBILITY_ROLES = ["tc", "isa", "compliance_officer", "broker_admin"] as const
-export type ResponsibilityRole = (typeof RESPONSIBILITY_ROLES)[number]
-export const RESPONSIBILITY_STANDINGS = ["primary", "backup"] as const
-export type ResponsibilityStanding = (typeof RESPONSIBILITY_STANDINGS)[number]
-export const RESPONSIBILITIES_KEY = "responsibilities"
-
-export interface ScopedResponsibility {
-  role: ResponsibilityRole
-  standing: ResponsibilityStanding
-  effective_from: string
-  effective_to: string | null
-  granted_by: string | null
-  granted_at: string
-  ended_at?: string | null
-  ended_by?: string | null
-  end_reason?: string | null
-}
-
-export interface ResponsibilityHolder {
-  membershipId: string
-  userId: string
-  role: ResponsibilityRole
-  standing: ResponsibilityStanding
-  scope: MembershipScopeKind
-  locationId: string | null
-  teamId: string | null
-  effectiveFrom: string
-  effectiveTo: string | null
-}
-
-/** PURE: every responsibility entry a membership's permissions carry (ended ones included — they are the evidence). */
-export function parseResponsibilities(permissions: unknown): ScopedResponsibility[] {
-  const p = permissions && typeof permissions === "object" && !Array.isArray(permissions) ? (permissions as Record<string, unknown>)[RESPONSIBILITIES_KEY] : null
-  if (!Array.isArray(p)) return []
-  return p.filter((e): e is ScopedResponsibility => !!e && typeof e === "object"
-    && (RESPONSIBILITY_ROLES as readonly unknown[]).includes((e as ScopedResponsibility).role)
-    && (RESPONSIBILITY_STANDINGS as readonly unknown[]).includes((e as ScopedResponsibility).standing)
-    && typeof (e as ScopedResponsibility).effective_from === "string")
-}
-
-/** PURE: is this entry in force on `asOf` (YYYY-MM-DD or ISO)? Not ended, started, and not past its end date. */
-export function responsibilityInForce(e: ScopedResponsibility, asOf: string): boolean {
-  const d = asOf.slice(0, 10)
-  return !e.ended_at && e.effective_from.slice(0, 10) <= d && (!e.effective_to || e.effective_to.slice(0, 10) >= d)
-}
+// MOVED (wave 159 round QZ, lane QA): the responsibility vocabulary and its pure readers — RESPONSIBILITY_ROLES,
+// RESPONSIBILITY_STANDINGS, RESPONSIBILITIES_KEY, ScopedResponsibility, ResponsibilityHolder, parseResponsibilities,
+// responsibilityInForce — live in lib/kernel/resolve-user-office.ts (imported above; the reader of organization_members' active
+// scope rows), so the one actor selection (lib/kernel/approval-authority.ts loadAuthorityContext) reads holders without importing
+// this module.
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/
 
@@ -1581,28 +1540,9 @@ export async function endScopedResponsibility(svc: Svc, p: { brokerageId: string
   return { ok: true, userId: row.user_id, scope: row.scope_kind, locationId: row.location_id, teamId: row.team_id }
 }
 
-/**
- * EVERY holder of a responsibility in force on `asOf` (default today), optionally narrowed by role / office / team — primary
- * holders first, then backups; never one picked for the caller. Active memberships only (a revoked membership ends its entries).
- */
-export async function listResponsibilityHolders(svc: Svc, brokerageId: string, opts?: { role?: string | null; locationId?: string | null; teamId?: string | null; asOf?: string | null }): Promise<{ ok: true; holders: ResponsibilityHolder[] } | { ok: false; error: string }> {
-  let q = svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", brokerageId).is("revoked_at", null)
-  if (opts?.locationId) q = q.eq("location_id", opts.locationId)
-  if (opts?.teamId) q = q.eq("team_id", opts.teamId)
-  const { data, error } = await q
-  if (error) return { ok: false, error: `Assignments could not be read (${error.message}).` }
-  const asOf = (opts?.asOf ?? new Date().toISOString()).slice(0, 10)
-  const holders: ResponsibilityHolder[] = []
-  for (const m of (data ?? []) as Array<{ id: string; user_id: string; scope_kind: MembershipScopeKind; location_id: string | null; team_id: string | null; permissions: unknown }>) {
-    for (const e of parseResponsibilities(m.permissions)) {
-      if (opts?.role && e.role !== opts.role) continue
-      if (!responsibilityInForce(e, asOf)) continue
-      holders.push({ membershipId: m.id, userId: m.user_id, role: e.role, standing: e.standing, scope: m.scope_kind, locationId: m.location_id, teamId: m.team_id, effectiveFrom: e.effective_from, effectiveTo: e.effective_to })
-    }
-  }
-  holders.sort((a, b) => a.role.localeCompare(b.role) || (a.standing === b.standing ? 0 : a.standing === "primary" ? -1 : 1))
-  return { ok: true, holders }
-}
+// MOVED (wave 159 round QZ, lane QA): listResponsibilityHolders — every holder in force, primary first — is
+// lib/kernel/resolve-user-office.ts:598. Its callers read it there: app/dashboard/settings/offices/actions.ts
+// getResponsibilityBoardAction and lib/kernel/approval-authority.ts loadAuthorityContext.
 
 // ── Provisioning ──────────────────────────────────────────────────────────────────────────────────────────────
 

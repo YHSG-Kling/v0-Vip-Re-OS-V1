@@ -269,6 +269,14 @@
    "rank": "e",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
+  "app/actions/command-center.ts::recordMachineGrantAction": {
+   "status": "ADJUDICATED",
+   "evidence": "callee is the seat gate, one hop into a module outside the derived set: standingPolicySignerPermitted (lib/kernel/approval-authority.ts:1072) admits only the tenant's ORG_STAFF_ROLES seats and role-assignment grants (brokerageApprovers, :105) and runs before the service write (app/actions/command-center.ts:712-713); tenant and person from the session (requireSessionSeat, :65); the AI ISA's own seat is refused (:718); driven by test:wave159-qa QZ03 NEGATIVE (an agent and the AI ISA's seat are refused, nothing written)"
+  },
+  "app/actions/command-center.ts::revokeMachineGrantAction": {
+   "status": "ADJUDICATED",
+   "evidence": "callee is the seat gate, one hop into a module outside the derived set: standingPolicySignerPermitted (lib/kernel/approval-authority.ts:1072) runs before the service write (app/actions/command-center.ts:756-757); a reason is required (:751); tenant and person from the session (requireSessionSeat, :65); driven by test:wave159-qa QZ03 NEGATIVE (a revocation by an agent, or with no reason, is refused and the grant still covers)"
+  },
   "app/actions/commission-policy/commission-policy.ts::requestAgentConcessionAction": {
    "status": "ADJUDICATED",
    "evidence": "callee decides reach: agent must be on the offer (lib/commission/agent-concession.ts:285) or on the tenant-pinned deal (:300); the concession comes off actor.agentId only (:338)"

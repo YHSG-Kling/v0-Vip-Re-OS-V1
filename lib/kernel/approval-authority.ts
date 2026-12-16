@@ -1319,6 +1319,8 @@ export interface DecisionCandidate {
   competent: boolean
   workload: number
   backups: string[]
+  /** The desk standing that made them eligible here (lane QC1's responsibilities) — primary, backup, or none recorded. */
+  standing?: "primary" | "backup" | null
 }
 
 export interface DecisionSelection {
@@ -1371,7 +1373,7 @@ function parseCoverage(rows: MembershipRow[], now: Date): { awayUntil: string | 
 /** A person's responsibilities in this tenant: their seat, plus each ACTIVE membership whose role names an assigned-work seat
  *  other than their own (an agent who is also a coordinator for one team). Each is judged in its own scope; they are never
  *  unioned into one wider reach (§13, EV-SCOPE-07). */
-function responsibilitiesOf(seat: string, rows: MembershipRow[]): { revoked: boolean; list: Array<{ seat: string; rows: MembershipRow[]; bounded: boolean; note: string }> } {
+function responsibilitiesOf(seat: string, rows: MembershipRow[], held: readonly ResponsibilityHolderRow[] = []): { revoked: boolean; list: Array<{ seat: string; rows: MembershipRow[]; bounded: boolean; note: string }> } {
   const active = rows.filter((r) => !r.revoked_at)
   if (rows.length > 0 && active.length === 0) return { revoked: true, list: [] }
   const extraRole = (r: MembershipRow) => !!r.role && ASSIGNED_WORK_SEATS.has(r.role) && r.role !== seat
@@ -1379,7 +1381,22 @@ function responsibilitiesOf(seat: string, rows: MembershipRow[]): { revoked: boo
   const primaryBounded = primaryRows.length > 0 && !primaryRows.some((r) => r.scope_kind === "tenant")
   const list = [{ seat, rows: primaryRows, bounded: primaryBounded, note: rows.length === 0 ? "no membership is on record, so the seat's own reach decides" : primaryBounded ? "their membership covers named offices or teams only" : "their membership covers the tenant" }]
   for (const r of active.filter(extraRole)) list.push({ seat: String(r.role), rows: [r], bounded: r.scope_kind !== "tenant", note: `also ${aSeat(r.role)} for ${r.scope_kind === "team" ? "one team" : r.scope_kind === "location" ? "one office" : "the tenant"}` })
+  // A DESK DUTY recorded on a membership (lane QC1; read by lib/kernel/resolve-user-office.ts listResponsibilityHolders) for a role other than the seat — an
+  // agent who is also the backup coordinator of one office — is one more responsibility, judged in ITS scope only (never
+  // unioned with the seat's). A duty already named by the membership's own role column is not counted twice.
+  for (const h of held) {
+    if (h.role === seat || active.some((r) => r.id === h.membershipId && r.role === h.role)) continue
+    const row: MembershipRow = { id: h.membershipId, user_id: h.userId, scope_kind: h.scope, location_id: h.locationId, team_id: h.teamId, role: h.role, revoked_at: null, permissions: null }
+    list.push({ seat: h.role, rows: [row], bounded: h.scope !== "tenant", note: `also ${aSeat(h.role)} (${h.standing}) for ${h.scope === "team" ? "one team" : h.scope === "location" ? "one office" : "the tenant"}` })
+  }
   return { revoked: false, list }
+}
+type ResponsibilityHolderRow = import("@/lib/kernel/resolve-user-office").ResponsibilityHolder
+/** The standing (primary / backup) a person holds for this seat's desk in a scope that covers the record, or null when no desk
+ *  duty is recorded there. Primary wins when they hold both in different scopes that each cover it. */
+function standingFor(held: readonly ResponsibilityHolderRow[], seat: string, f: DecisionFacts): "primary" | "backup" | null {
+  const covering = held.filter((h) => h.role === seat && (h.scope === "tenant" || (h.scope === "location" && !!h.locationId && h.locationId === f.officeId) || (h.scope === "team" && !!h.teamId && h.teamId === f.teamId)))
+  return covering.some((h) => h.standing === "primary") ? "primary" : covering.length ? "backup" : null
 }
 const membershipCovers = (rows: MembershipRow[], f: DecisionFacts) =>
   rows.some((r) => r.scope_kind === "tenant" || (r.scope_kind === "location" && !!r.location_id && r.location_id === f.officeId) || (r.scope_kind === "team" && !!r.team_id && r.team_id === f.teamId))
@@ -1390,6 +1407,8 @@ interface AuthorityContext {
   now: Date
   seats: Map<string, SeatRow>
   memberships: Map<string, MembershipRow[]>
+  /** Desk duties in force (lane QC1's listResponsibilityHolders), by person — primary / backup per role and scope. */
+  holders: Map<string, ResponsibilityHolderRow[]>
   workload: Map<string, number>
   scopes: Map<string, Promise<{ ok: true; scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope } | { ok: false; error: string }>>
   leads: Map<string, Promise<{ ok: true; reaches: boolean } | { ok: false; error: string }>>
@@ -1405,6 +1424,18 @@ async function loadAuthorityContext(svc: Db, brokerageId: string, rule: Decision
   const memberships = new Map<string, MembershipRow[]>()
   for (const r of (mem ?? []) as MembershipRow[]) { if (!r.user_id) continue; const l = memberships.get(r.user_id) ?? []; l.push(r); memberships.set(r.user_id, l) }
   const roleHolders = [...memberships.values()].flat().filter((r) => !r.revoked_at && !!r.role && rule.seats.has(r.role)).map((r) => r.user_id)
+  // DESK DUTIES (lane QC1): every holder in force today of a role this kind of decision admits — primary and backup, each in its
+  // office / team / tenant scope — through the ONE reader. A refused read refuses the selection (fail closed): a primary
+  // coordinator who cannot be seen must never read as "nobody holds that desk".
+  const { listResponsibilityHolders } = await import("@/lib/kernel/resolve-user-office")
+  const held = await listResponsibilityHolders(svc, brokerageId, { asOf: now.toISOString() })
+  if (!held.ok) return { ok: false, reason: `the tenant's desk assignments could not be read (${held.error})` }
+  const holders = new Map<string, ResponsibilityHolderRow[]>()
+  for (const h of held.holders) {
+    if (!rule.seats.has(h.role) || (onlyUserIds && !onlyUserIds.includes(h.userId))) continue
+    const l = holders.get(h.userId) ?? []; l.push(h); holders.set(h.userId, l)
+    roleHolders.push(h.userId)
+  }
   let uq = svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("brokerage_id", brokerageId)
   uq = onlyUserIds ? uq.in("id", onlyUserIds) : uq.in("user_type", [...rule.seats])
   const { data: us, error: uErr } = await uq.limit(200)
@@ -1430,7 +1461,7 @@ async function loadAuthorityContext(svc: Db, brokerageId: string, rule: Decision
     const a = r.detail?.assignee_user_id
     if (a) workload.set(a, (workload.get(a) ?? 0) + 1)
   }
-  return { ok: true, ctx: { svc, brokerageId, now, seats, memberships, workload, scopes: new Map(), leads: new Map(), machineUserId } }
+  return { ok: true, ctx: { svc, brokerageId, now, seats, memberships, holders, workload, scopes: new Map(), leads: new Map(), machineUserId } }
 }
 
 async function loadMessageFacts(svc: Db, brokerageId: string, messageIds: string[], now: Date): Promise<{ ok: true; facts: Map<string, DecisionFacts> } | { ok: false; reason: string }> {
@@ -1496,7 +1527,7 @@ async function loadMessageFacts(svc: Db, brokerageId: string, messageIds: string
     const listing = m.entity_type === "listing" ? listings.get(m.entity_id) ?? null : null
     const who = c ? personName(c, "a client") : m.recipient_lead_id ? "a lead" : "a client"
     out.set(m.id, {
-      kind: "client_message", id: m.id, label: `A ${m.channel === "sms" ? "text message" : m.channel === "email" ? "email" : "message"} to ${who}`,
+      kind: "client_message", id: m.id, label: `${m.channel === "sms" ? "A text message" : m.channel === "email" ? "An email" : m.channel === "portal" ? "A portal note" : "A message"} to ${who}`,
       revision: routineMessageRevision(m), status: m.status ?? null, act: null,
       ownerAgentId: agentId, ownerUserId: a?.user_id ?? null, ownerName: owner ? personName(owner, "their agent") : agentId ? "their agent" : "the brokerage",
       officeId: c?.location_id ?? listing?.location_id ?? owner?.location_id ?? a?.location_id ?? null,
@@ -1578,7 +1609,8 @@ async function judgeCandidate(ctx: AuthorityContext, domain: DecisionDomain, use
   if (user.deleted_at) return no("their account was removed")
   const status = String(user.status ?? "").toLowerCase()
   if (INACTIVE_SEAT_STATUSES.has(status)) return no(`their account is ${status}`)
-  const resp = responsibilitiesOf(seat, rows)
+  const held = ctx.holders.get(user.id) ?? []
+  const resp = responsibilitiesOf(seat, rows, held)
   if (resp.revoked) return no("every membership they held here was revoked")
   // Every responsibility is judged; the refusal a person reads is the one from the responsibility that came CLOSEST (its seat
   // decides this kind of thing and its membership covers the record — so "not assigned to them" outranks "other offices").
@@ -1600,16 +1632,20 @@ async function judgeCandidate(ctx: AuthorityContext, domain: DecisionDomain, use
       : `as ${aSeat(r.seat)}, ${r.seat === "compliance_officer" ? "they review this office's work"
         : f.kind === "client_message" ? (r.seat === "team_lead" ? "this client's agent is on their team" : "this client's office is theirs")
         : r.seat === "team_lead" ? "this team is theirs" : r.bounded ? "this office is theirs" : "the whole brokerage is theirs"}`
-    return { ...base, eligible: true, assigned, why: r.note && resp.list.length > 1 ? `${why} (${r.note})` : why }
+    const standing = standingFor(held, r.seat, f)
+    return { ...base, eligible: true, assigned, standing, why: r.note && resp.list.length > 1 ? `${why} (${r.note})` : standing ? `${why} (the ${standing} ${seatWords(r.seat)} here)` : why }
   }
   const closest = reasons.reduce<{ why: string; depth: number } | null>((best, x) => (!best || x.depth > best.depth ? x : best), null)
   return no(closest?.why ?? "nothing they hold covers this")
 }
 
-/** PURE: rank eligible people — assignment, then availability, then competency, then workload, then id (stable; never age). */
+/** PURE: rank eligible people — assignment (the primary holder of the desk before its backup, lane QC1), then availability, then
+ *  competency, then workload, then id (stable; never age). */
+const STANDING_RANK = { primary: 0, none: 1, backup: 2 } as const
 function rankCandidates(list: DecisionCandidate[]): DecisionCandidate[] {
   return [...list].sort((a, b) =>
-    Number(b.assigned) - Number(a.assigned) || Number(b.available) - Number(a.available) || Number(b.competent) - Number(a.competent) ||
+    Number(b.assigned) - Number(a.assigned) || STANDING_RANK[a.standing ?? "none"] - STANDING_RANK[b.standing ?? "none"] ||
+    Number(b.available) - Number(a.available) || Number(b.competent) - Number(a.competent) ||
     a.workload - b.workload || a.userId.localeCompare(b.userId))
 }
 
@@ -1857,6 +1893,85 @@ export async function listDecisionCardsForActor(client: Db | undefined, session:
     }
   }
   return out
+}
+
+// ─── OPEN ESCALATIONS — the decisions nobody available may take, for the people who may take them ─────────────────────────
+
+export interface OpenEscalation {
+  /** The decision, in words (the card's label). */
+  label: string
+  ownerName: string
+  /** Who it is waiting on — the people who may decide it, with when an away one is back; or that nobody holds a seat for it. */
+  waitingOn: string
+  /** Why it escalated — the selection's own recorded reason. */
+  why: string
+  /** Since when, in words ("December 14, 2026 — 31 hours"). */
+  since: string
+  sinceAt: string
+}
+
+/**
+ * THE OPEN ESCALATIONS A PERSON MAY ACT ON (wave 159 round QZ, lane QA — the coordinator: "Open escalations have no screen …
+ * scoped to the viewer, showing who it is waiting on, why, and since when"). An escalation is the row the one actor selection
+ * writes when nobody who may decide a message is available (DECISION_LEDGER_ACTIONS.escalate, recordRouting). It is OPEN while
+ * the message is still proposed at the SAME revision and no later route row handed it to someone. It is shown to the viewer only
+ * when the decision door's own rule (judgeCandidate) says they may decide that message — an agent never sees another team's or
+ * office's, a seat outside the roster sees only its own reach, another tenant sees nothing. Read-only; tenant and person from
+ * the SESSION; names and seats only. Fail closed: an unreadable fact refuses, never "none".
+ */
+export async function listOpenEscalationsForActor(client: Db | undefined, session: { userId: string; brokerageId: string }, opts?: { now?: Date; limit?: number }): Promise<{ ok: true; items: OpenEscalation[]; notYours: number } | { ok: false; reason: string }> {
+  if (!session.userId || !session.brokerageId) return { ok: false, reason: "your seat could not be confirmed" }
+  const svc = await db(client)
+  const now = opts?.now ?? new Date()
+  const { data: escRows, error: eErr } = await svc.from("agent_action_ledger").select("subject_id, detail, created_at")
+    .eq("brokerage_id", session.brokerageId).eq("action", DECISION_LEDGER_ACTIONS.escalate).eq("subject_type", "agent_client_message")
+    .order("created_at", { ascending: false }).limit(500)
+  if (eErr) return { ok: false, reason: "the escalations could not be read" }
+  const latest = new Map<string, { revision: string | null; reason: string; at: string }>()
+  for (const r of (escRows ?? []) as Array<{ subject_id: string | null; detail: Record<string, any> | null; created_at: string | null }>) {
+    if (!r.subject_id || !r.created_at || r.detail?.open === false || latest.has(r.subject_id)) continue
+    latest.set(r.subject_id, { revision: r.detail?.revision ? String(r.detail.revision) : null, reason: String(r.detail?.reason ?? "nobody who may decide it is available"), at: r.created_at })
+  }
+  if (latest.size === 0) return { ok: true, items: [], notYours: 0 }
+  const ids = [...latest.keys()]
+  // A later route row closes it — someone became available and it was handed to them.
+  const { data: routes, error: rErr } = await svc.from("agent_action_ledger").select("subject_id, created_at")
+    .eq("brokerage_id", session.brokerageId).eq("action", DECISION_LEDGER_ACTIONS.route).in("subject_id", ids).limit(2000)
+  if (rErr) return { ok: false, reason: "the routing records could not be read" }
+  for (const r of (routes ?? []) as Array<{ subject_id: string | null; created_at: string | null }>) {
+    const e = r.subject_id ? latest.get(r.subject_id) : null
+    if (e && r.created_at && r.created_at > e.at) latest.delete(r.subject_id!)
+  }
+  const loaded = await loadMessageFacts(svc, session.brokerageId, [...latest.keys()], now)
+  if (!loaded.ok) return { ok: false, reason: loaded.reason }
+  const rule = DECISION_DOMAINS.routine_message
+  const c = await loadAuthorityContext(svc, session.brokerageId, rule, now)
+  if (!c.ok) return { ok: false, reason: c.reason }
+  const me = c.ctx.seats.get(session.userId) ?? (await (async () => {
+    const { data } = await svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, brokerage_id").eq("id", session.userId).eq("brokerage_id", session.brokerageId).maybeSingle()
+    return (data as SeatRow | null) ?? null
+  })())
+  if (!me) return { ok: false, reason: "your seat is not in this brokerage" }
+  const items: OpenEscalation[] = []
+  let notYours = 0
+  for (const [id, e] of latest) {
+    const f = loaded.facts.get(id)
+    // Decided (no longer proposed), or edited since (a new revision is a new decision): not open.
+    if (!f || f.status !== "proposed" || (e.revision && f.revision && e.revision !== f.revision)) continue
+    const mine = await judgeCandidate(c.ctx, "routine_message", me, f)
+    if (!mine.eligible) { notYours++; continue }
+    const { eligible } = await judgeAll(c.ctx, "routine_message", f, [])
+    const people = eligible.slice(0, 4).map((p) => `${p.userId === me.id ? "you" : p.name} (${p.seatWords}${p.available ? "" : p.awayUntil ? `, away until ${dayWords(p.awayUntil)}` : ", away"})`)
+    const waitingOn = people.length ? `${people.join(", ")}${eligible.length > 4 ? ` and ${eligible.length - 4} more` : ""}` : "nobody — no one available holds a seat that decides it"
+    const hours = Math.max(0, Math.floor((now.getTime() - Date.parse(e.at)) / 3_600_000))
+    items.push({
+      label: f.label, ownerName: f.ownerName, waitingOn,
+      why: e.reason.charAt(0).toUpperCase() + e.reason.slice(1),
+      since: `${dayWords(e.at)} — ${hours < 1 ? "less than an hour" : hours === 1 ? "1 hour" : `${hours} hours`}`, sinceAt: e.at,
+    })
+  }
+  items.sort((a, b) => a.sinceAt.localeCompare(b.sinceAt))
+  return { ok: true, items: items.slice(0, opts?.limit ?? 50), notYours }
 }
 
 // ─── THE AUTHORITY INSPECTOR — read-only: for a chosen activity, who may decide and why (and why not) ─────────────────────
@@ -2129,30 +2244,54 @@ async function readMachineGrantFacts(svc: Db, brokerageId: string, now: Date): P
  * still seated, under its daily cap — cover the AI ISA's own conversation with a client on this channel? A read that fails says
  * no (fail closed).
  */
-export async function machineGrantCoversSend(client: Db | undefined, input: { brokerageId: string; channel: string; purpose?: string; now?: Date }): Promise<{ covered: boolean; grantId: string | null; reason: string }> {
+export async function machineGrantCoversSend(client: Db | undefined, input: { brokerageId: string; channel: string; purpose?: string; now?: Date; contactId?: string | null; audience?: string | null }): Promise<{ covered: boolean; grantId: string | null; reason: string }> {
   const svc = await db(client)
   const now = input.now ?? new Date()
   const g = await readMachineGrantFacts(svc, input.brokerageId, now)
   if (!g.ok) return { covered: false, grantId: null, reason: g.reason }
   const purpose = input.purpose ?? "ai_isa"
   const t = now.getTime()
+  // THE AUDIENCE (wave 159 round QZ, lane QA — the coordinator's "consent, quiet hours, spend, brand, audience"): a grant names the
+  // clients it covers. The send names its client (dispatch passes contactId), so the client's side is read here — the tenant's
+  // own record, and an unreadable one says no. A caller that names neither keeps the channel-and-purpose question it asked.
+  let audience: string | null = input.audience ?? null
+  if (!audience && input.contactId) {
+    const { data: ct, error: ctErr } = await svc.from("contacts").select("contact_type").eq("id", input.contactId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (ctErr || !ct) return { covered: false, grantId: null, reason: "the client's record could not be read" }
+    audience = machineAudienceFor((ct as { contact_type?: string | null }).contact_type)
+  }
   for (const x of g.grants) {
     const gr = x.grant
     if (gr.revoked_at || x.revokedOnLedger || !x.digestMatches || !x.receiptMatches || !x.signerStillPermitted) continue
     if (!g.machineUserId || gr.machine_user_id !== g.machineUserId || gr.signed_by === g.machineUserId) continue
     if (!(Date.parse(gr.effective_from) <= t && Date.parse(gr.expires_at) > t)) continue
     if (!gr.channels.includes(input.channel) || !gr.purposes.includes(purpose) || x.releasedToday >= gr.max_per_day) continue
+    if (audience && !gr.audiences.includes(audience)) continue
     return { covered: true, grantId: gr.id, reason: `standing grant signed ${dayWords(gr.signed_at)}` }
   }
   return { covered: false, grantId: null, reason: g.grants.length ? "no standing grant in force covers it" : "no standing grant for the AI ISA is on record" }
 }
+
+/** PURE. The client side an AI ISA message to a contact is for — the convention its contact engine writes a held draft with
+ *  (app/actions/ai-isa/engage-contact.ts `journeyType`: a seller is a seller; everyone else is addressed as a buyer). */
+export function machineAudienceFor(contactType: string | null | undefined): "buyer" | "seller" {
+  return contactType === "seller" ? "seller" : "buyer"
+}
+
+/** THE ONE-CLICK STANDING POLICY for routine AI ISA messages (the coordinator: "authorized roles see a one-click 'grant a standing
+ *  policy for routine AI ISA messages' action that records a real grant"). Only the CLASS is preset here — the AI ISA's own
+ *  messages to buyer and seller clients by email, text and the portal, a daily cap, a 90-day window. It is recorded through the
+ *  same door as any grant (app/actions/command-center.ts recordMachineGrantAction): a person whose seat may sign, never the
+ *  machine, digest-signed with a ledger receipt. Nothing records it automatically — and the tenant's AI ISA on/off switch is not
+ *  a grant (lib/ai-isa/resolve-isa-settings.ts readAiIsaSwitch answers a different question). */
+export const ROUTINE_AI_ISA_GRANT = { purposes: ["ai_isa"], channels: ["email", "sms", "portal"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 } as const
 
 // ─── THE CONTROLS — what a person may RECORD here: their own availability and backups, and (an approver seat) the AI ISA's grants
 
 /** The kinds of routine message a standing grant may cover, in the words a person picks from (the drafting manager's key is the
  *  form value only, never shown). `ai_isa` is the AI ISA's OWN conversation with a client (the send path, machineGrantCoversSend). */
 export const MACHINE_GRANT_PURPOSE_CHOICES: ReadonlyArray<{ key: string; label: string }> = [
-  { key: "ai_isa", label: "The AI ISA's own replies to clients" },
+  { key: "ai_isa", label: "The AI ISA's own messages to clients" },
   { key: "deal_coordinator", label: "Deal updates" },
   { key: "listing_concierge", label: "Listing updates" },
   { key: "shopping_agent", label: "Home-search updates" },
@@ -2171,6 +2310,10 @@ export interface AuthorityControlsView {
   maySignGrants: boolean
   grants: Array<{ id: string; purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; effectiveFrom: string; expiresAt: string; inForce: boolean; revoked: boolean }>
   purposeChoices: ReadonlyArray<{ key: string; label: string }>
+  /** The one-click standing policy's class (ROUTINE_AI_ISA_GRANT) — offered only where maySignGrants; the door re-checks. */
+  routineGrant: { purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; days: number }
+  /** Whether a grant in force already covers the AI ISA's own messages to clients (the one-click offer then says so instead). */
+  routineCovered: boolean
 }
 
 /** Tenant and person from the SESSION. Read-only. FAIL CLOSED: a read that fails returns the refusal, never an empty form that
@@ -2210,5 +2353,7 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
     me: { awayFrom: typeof rec?.away_from === "string" ? rec.away_from : null, awayUntil: typeof rec?.away_until === "string" ? rec.away_until : null, backupUserIds: arr(rec?.backup_user_ids), competencies: arr(rec?.competencies) },
     backupChoices, domains: (Object.keys(DECISION_DOMAINS) as DecisionDomain[]).map((k) => ({ key: k, label: DECISION_DOMAINS[k].label })),
     maySignGrants: signer.ok, grants, purposeChoices: MACHINE_GRANT_PURPOSE_CHOICES,
+    routineGrant: { purposes: [...ROUTINE_AI_ISA_GRANT.purposes], channels: [...ROUTINE_AI_ISA_GRANT.channels], audiences: [...ROUTINE_AI_ISA_GRANT.audiences], maxPerDay: ROUTINE_AI_ISA_GRANT.maxPerDay, days: ROUTINE_AI_ISA_GRANT.days },
+    routineCovered: grants.some((g) => g.inForce && g.purposes.includes("ai_isa")),
   }
 }

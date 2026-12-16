@@ -156,9 +156,14 @@ function ancestry(file: string): string[] {
 
 export interface Evidence { yes: boolean; why: string }
 
-const SIGNAL = {
+/** Exported for the positive controls that hold each recognizer to the gate it names (scripts/wave159-qa-guard.ts). */
+export const SIGNAL = {
   platformGate: /\b(requirePlatformStaff|requireSuperadmin|requirePlatform\w*|isPlatformSuperadminIdentity|isPlatformStaffRole)\b/,
   tenantGate: /\b(isAdminOrBroker|TENANT_ADMIN_USER_TYPES|isTenantCommerceAdmin\w*|BROKERAGE_FINANCE_ADMIN_USER_TYPES|requireTenantAdmin\w*|requireBrokerAdmin\w*)\b/,
+  // THE DECISION-SEAT GATE (wave 159 round QZ, lane QA — the coordinator: /mobile/approvals read "redirect"): a page that admits
+  // only the seats a kind of decision names (lib/kernel/approval-authority.ts DECISION_DOMAINS.<domain>.seats / .protectedSeats)
+  // and refuses everyone else. A bare mention of the domain table (its label, its door) is not a gate.
+  decisionSeatGate: /\bDECISION_DOMAINS\.\w+\.(?:seats|protectedSeats)\.has\(/,
   gateNotice: /\bRoleGateNotice\b/,
   redirect: /\bredirect\(\s*["'`/]/,
   notFound: /\bnotFound\(\s*\)/,
@@ -242,6 +247,7 @@ export function buildRouteManifest(root: string, inputs: ManifestInputs): Manife
     const denied: Evidence = SIGNAL.gateNotice.test(src) ? { yes: true, why: "RoleGateNotice" }
       : SIGNAL.platformGate.test(all) ? { yes: true, why: "platform gate" }
       : SIGNAL.tenantGate.test(all) ? { yes: true, why: "tenant-admin gate" }
+      : SIGNAL.decisionSeatGate.test(all) ? { yes: true, why: "decision-seat gate" }
       : SIGNAL.notFound.test(src) ? { yes: true, why: "notFound()" }
       : SIGNAL.redirect.test(all) ? { yes: true, why: "redirect" }
       : publicPath ? { yes: false, why: "public — no gate" }

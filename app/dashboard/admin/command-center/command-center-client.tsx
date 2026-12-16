@@ -1858,6 +1858,11 @@ export interface AuthorityControlsProps {
   maySignGrants: boolean
   grants: ReadonlyArray<{ id: string; purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; expiresAt: string; inForce: boolean; revoked: boolean }>
   purposeChoices: ReadonlyArray<{ key: string; label: string }>
+  /** The one-click standing policy for routine AI ISA messages (lib/kernel/approval-authority.ts ROUTINE_AI_ISA_GRANT) — the class
+   *  only; the click records it through recordMachineGrantAction like any grant. */
+  routineGrant?: { purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; days: number } | null
+  /** A grant in force already covers the AI ISA's own messages to clients. */
+  routineCovered?: boolean
 }
 
 const AC_CHANNELS: ReadonlyArray<{ key: string; label: string }> = [{ key: "email", label: "Email" }, { key: "sms", label: "Text message" }, { key: "portal", label: "Client portal" }]
@@ -1886,7 +1891,7 @@ function acWords(list: ReadonlyArray<{ key: string; label: string }>, keys: read
 const AC_GROUP = "flex flex-wrap gap-x-4 gap-y-1 text-sm"
 const AC_GROUP_LEGEND = "mb-1 text-xs font-medium text-muted-foreground"
 
-export function AuthorityControls({ me, backupChoices, maySignGrants, grants, purposeChoices }: AuthorityControlsProps) {
+export function AuthorityControls({ me, backupChoices, maySignGrants, grants, purposeChoices, routineGrant = null, routineCovered = false }: AuthorityControlsProps) {
   const [pending, start] = useTransition()
   const [from, setFrom] = useState(acDateValue(me.awayFrom))
   const [until, setUntil] = useState(acDateValue(me.awayUntil))
@@ -1924,6 +1929,17 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
       const r = await recordMachineGrantAction({ purposes, channels, audiences, maxPerDay: cap, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + days * 86_400_000).toISOString() })
       if (r.ok) { setGrantMsg("Recorded. The AI ISA still checks consent, quiet hours and the daily cap on every message."); setPurposes([]) }
       else setGrantMsg(r.error)
+    })
+  }
+  // ONE CLICK (wave 159 round QZ, lane QA): the routine class the server offers, recorded by THIS person through the same door —
+  // signed, scoped, with an end and a ledger receipt. Never recorded without the click; the AI ISA's on/off switch is not a grant.
+  function recordRoutine() {
+    if (!routineGrant) return
+    setGrantMsg(null)
+    start(async () => {
+      const now = new Date()
+      const r = await recordMachineGrantAction({ purposes: [...routineGrant.purposes], channels: [...routineGrant.channels], audiences: [...routineGrant.audiences], maxPerDay: routineGrant.maxPerDay, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + routineGrant.days * 86_400_000).toISOString() })
+      setGrantMsg(r.ok ? "Recorded. Routine AI ISA messages now go out under it; consent, quiet hours and unsubscribes are still checked on every one." : r.error)
     })
   }
   function revoke(id: string) {
@@ -1964,6 +1980,17 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
         <div className="mt-6 border-t border-border pt-5">
           <h3 className="text-base font-semibold text-foreground">What the AI ISA may send on its own</h3>
           <p className="mt-1 text-sm text-muted-foreground">A standing grant lets the AI ISA release a routine message to a client without a person, only for the kinds, channels and clients you choose, up to a daily cap, until it ends or you revoke it. Every message is still checked for consent, quiet hours and format, and it is recorded as the AI ISA&apos;s act — never as a person&apos;s approval.</p>
+          {routineGrant ? (
+            <div className="mt-3 rounded-2xl border border-border bg-vip-sand/40 px-4 py-3" data-routine-grant={routineCovered ? "covered" : "offered"}>
+              <p className="text-sm text-foreground">{routineCovered ? "A standing grant in force already covers the AI ISA's own messages to clients." : "The AI ISA's own messages to clients are held for a person until a standing grant covers them."}</p>
+              {!routineCovered ? (
+                <>
+                  <p className="mt-1 text-xs text-muted-foreground">One click records it in your name: {acWords(AC_CHANNELS, routineGrant.channels)}, to {acWords(AC_AUDIENCES, routineGrant.audiences)}, up to {routineGrant.maxPerDay} a day, for {routineGrant.days} days. You can revoke it below at any time.</p>
+                  <button type="button" disabled={pending} onClick={recordRoutine} className={`${AC_BUTTON} mt-2 bg-primary text-primary-foreground`}>Grant a standing policy for routine AI ISA messages</button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           {grants.length ? (
             <ul className="mt-3 divide-y divide-border rounded-2xl border border-border">
               {grants.map((g) => (

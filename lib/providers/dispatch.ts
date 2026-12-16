@@ -476,7 +476,7 @@ async function autonomyGate(args: {
   leadId?: string | null
   userId?: string | null
   channelPurpose?: string | null
-}, channel?: "email" | "sms" | "direct_mail" | "video"): Promise<DispatchResult | null> {
+}, channel?: "email" | "sms" | "direct_mail" | "video" | "portal"): Promise<DispatchResult | null> {
   // Explicit managerKey wins; otherwise infer the owning manager from the systemSource so
   // existing autonomous senders are governed without rewiring. No manager ⇒ not gated.
   const managerKey = managerForDispatch(args.managerKey, args.systemSource)
@@ -519,13 +519,24 @@ async function autonomyGate(args: {
     let covered = { covered: false, grantId: null as string | null, reason: "the standing grants could not be read" }
     try {
       const { machineGrantCoversSend } = await import("@/lib/kernel/approval-authority")
-      covered = await machineGrantCoversSend(undefined, { brokerageId: args.brokerageId, channel: channel ?? "email" })
+      // The client rides along so the grant's AUDIENCE is judged too (buyer / seller clients the signer named).
+      covered = await machineGrantCoversSend(undefined, { brokerageId: args.brokerageId, channel: channel ?? "email", contactId: args.contactId ?? null })
     } catch { /* fail closed below */ }
     machineSend = { toClient: true, standingGrant: covered.covered, grantNote: covered.reason }
   }
   const decision = autonomyDecision({ managerKey, effective, humanApproved, accuracyGate, authorityLevel, machineSend })
   if (decision.allow) return null
   return { success: false, providerKey: "autonomy_gate", error: `Outbound held: ${decision.reason}` }
+}
+
+/**
+ * THE SAME AUTONOMY GATE for a machine message that is not carried by a channel dispatcher here — the AI ISA's in-app note to a
+ * client's portal (app/actions/ai-isa/engage-contact.ts writes client_portal_messages itself). Wave 159 round QZ (lane QA): before
+ * this, that note was the one AI ISA message to a client no gate saw. null = it may go; otherwise the held result, exactly as a
+ * dispatcher would return it (providerKey "autonomy_gate").
+ */
+export async function autonomyHoldFor(args: Parameters<typeof autonomyGate>[0], channel: "portal"): Promise<DispatchResult | null> {
+  return autonomyGate(args, channel)
 }
 
 interface DispatchResult {

@@ -36,7 +36,7 @@ const AT_BASE = ROOT !== process.cwd()
 let passed = 0, failed = 0
 const fails: string[] = []
 function check(name: string, ok: boolean, detail?: unknown) {
-  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  if (ok) { passed++; console.log(`  ✓ ${name}${process.env.W159QA_VERBOSE && detail !== undefined ? ` — ${JSON.stringify(detail).slice(0, 900)}` : ""}`) }
   else { failed++; fails.push(name.slice(0, 90)); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 700)}`}`) }
 }
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
@@ -499,6 +499,104 @@ async function main() {
       !!okGrant?.allow && !!okPosture?.allow && !!okOther?.allow && !!okUnasked?.allow && cov?.covered === true && covSms?.covered === false, { okGrant, okPosture, okOther, okUnasked, cov, covSms })
   }
 
+  // ═══ QZ03 (coordinator follow-up) — the AI ISA's own messages to a contact: sent under a grant in scope, else held for a person ══
+  // app/actions/ai-isa/engage-contact.ts sends through lib/agents/agent-client-messages.ts sendOrHoldMachineMessage, whose `send` is
+  // the real dispatcher call. Driven here exactly so: `send` is the REAL dispatchEmail / dispatchSms (loaded past the guard's
+  // fixture, network blocked and counted) with engage-contact's own fields — systemSource 'ai_isa_contact', the client named.
+  section("QZ03 · the AI ISA's own messages to a contact — sent under a standing grant in scope, held for a person without one (engage-contact)")
+  {
+    const sendOrHold = fn(ACM, "sendOrHoldMachineMessage")
+    const routine = (AUTH as any)?.ROUTINE_AI_ISA_GRANT ?? null
+    const real = (await quiet(() => import(realUrl("lib/providers/dispatch.ts") + "?qa-real"))).r as any
+    const rEmail = real?.dispatchEmail, rSms = real?.dispatchSms, rHold = typeof real?.autonomyHoldFor === "function" ? real.autonomyHoldFor : null
+    const proposalsFor = (cid: string) => ((Q.mem.tables.agent_client_messages ?? []) as Row[]).filter((r) => r.recipient_contact_id === cid && r.agent_kind === "ai_isa")
+    // Each engagement drafts its own words (the model writes a new draft every time), so each send here carries its own text — the
+    // send ledger keys a commercial email by its content, and a byte-identical re-send is the ledger's replay, not a new message.
+    let draftNo = 0
+    const contactSend = async (cid: string, channel: "email" | "sms" = "email") => {
+      const n = ++draftNo
+      return (sendOrHold && rEmail && rSms ? (await quiet(() => sendOrHold({
+        brokerageId: BA, contactId: cid, channel, audience: "buyer", subject: channel === "email" ? `Checking in (${n})` : null,
+        body: `Checking in on your home search (${n}). Reply here any time.`, why: "The AI ISA drafted this to re-engage a quiet client (stale).",
+        send: () => channel === "email"
+          ? rEmail({ brokerageId: BA, contactId: cid, to: `${cid.slice(-4)}@example.test`, from: "", subject: `Checking in (${n})`, html: `<p>Checking in (${n}).</p>`, channelPurpose: "campaign", systemSource: "ai_isa_contact" })
+          : rSms({ brokerageId: BA, contactId: cid, to: "+12125550123", message: `Checking in (${n}). Reply here any time.`, channelPurpose: "campaign", systemSource: "ai_isa_contact" }),
+      }, Q.mem))).r : null) as any
+    }
+    const routineGrant = (seat: string, over: Record<string, unknown> = {}) => as(seat, () => recordGrant({
+      purposes: [...(routine?.purposes ?? [])], channels: [...(routine?.channels ?? [])], audiences: [...(routine?.audiences ?? [])],
+      maxPerDay: routine?.maxPerDay ?? 50, effectiveFrom: iso(-HOUR), expiresAt: iso((routine?.days ?? 90) * DAY), ...over,
+    }))
+    const mapped = fn(GATE, "managerForDispatch") ? GATE.managerForDispatch(null, "ai_isa_contact") : null
+    // NO GRANT — held, filed, routed to the client's own agent, nothing sent. The tenant's AI ISA switch reads ON throughout: it is
+    // not a grant.
+    fresh()
+    const SW = await load("lib/ai-isa/resolve-isa-settings.ts")
+    const sw = fn(SW, "readAiIsaSwitch") ? ((await quiet(() => SW.readAiIsaSwitch({ brokerageId: BA }, Q.mem))).r as any) : null
+    const held = await contactSend(C.C1)
+    const filed = proposalsFor(C.C1)
+    const pid = String(held?.proposalId ?? "")
+    const routed = ledger("authority.decision.route").find((r: Row) => r.subject_id === pid)?.detail?.assignee_user_id ?? null
+    const bell = ((Q.mem.tables.notifications ?? []) as Row[]).filter((n) => n.entity_id === pid && n.type === "approval_needed").map((n) => n.user_id)
+    const agCards = await cards(U.AG1), otherAgent = await cards(U.AG2)
+    check("QZ03 NEGATIVE the AI ISA's own email to a client with NO standing grant is HELD by the real dispatcher (its source now maps to the AI ISA manager; 0 network calls) — even with the tenant's AI ISA switch ON, which is not a grant",
+      mapped === "ai_isa" && held?.outcome === "held" && /no standing grant/.test(String(held?.heldBecause)) && Q.net === 0 && sw?.on === true,
+      { mapped, held: held ?? null, net: Q.net, switch: sw })
+    check("QZ03 POSITIVE held is not dropped: the draft is filed for a person (the AI ISA's, proposed, the client named, the hold's reason on it), routed by the one selection to the client's assigned agent — who holds the card and was rung — and not to another agent",
+      filed.length === 1 && filed[0].id === pid && filed[0].status === "proposed" && filed[0].channel === "email" && /Held for a person/.test(String(filed[0].rationale)) &&
+        routed === U.AG1 && bell.includes(U.AG1) && holds(agCards, pid) && !holds(otherAgent, pid),
+      { filed: filed.map((r) => ({ status: r.status, channel: r.channel })), routed: rowOf("users", routed)?.first_name ?? routed, bell: bell.length, card: holds(agCards, pid) })
+    const again = await contactSend(C.C1)
+    check("QZ03 NEGATIVE a second engagement while the first draft waits does not stack a second card on the agent (one per client and channel)",
+      again?.outcome === "held" && again?.proposalId === pid && proposalsFor(C.C1).length === 1, { again, proposals: proposalsFor(C.C1).length })
+    // A human ISA assigned to the client holds the card too (contacts.isa_user_id — OWNER SQL m1350, SIMULATED).
+    fresh({ isaColumn: true })
+    rowOf("contacts", C.C7).isa_user_id = U.ISA1
+    const heldIsa = await contactSend(C.C7)
+    const isaCards = await cards(U.ISA1)
+    check("QZ03 POSITIVE a client with an assigned human ISA: the held AI ISA draft is a card the human ISA may decide (the assigned agent is still routed first)",
+      heldIsa?.outcome === "held" && holds(isaCards, String(heldIsa?.proposalId)) && /^Ava\b/.test(String(heldIsa?.routedTo)), { held: heldIsa?.outcome, routedTo: heldIsa?.routedTo, isaCard: holds(isaCards, String(heldIsa?.proposalId)) })
+    // WITH THE ROUTINE GRANT — recorded through the door by the owner (the one-click class): it is not held and nothing is filed.
+    fresh()
+    const g = await routineGrant(U.OWN)
+    const sent = await contactSend(C.C1)
+    const sentSms = await contactSend(C.SMS, "sms")
+    const portalHold = rHold ? await quiet(() => rHold({ brokerageId: BA, contactId: C.C1, systemSource: "ai_isa_contact", channelPurpose: "campaign" }, "portal")) : { r: undefined, threw: "absent" }
+    check("QZ03 POSITIVE with a standing grant in scope (the routine class, recorded by the owner through the door) the AI ISA's email and text are NOT held — they continue to the grant's other gates (consent, footer, suppression; here the fixture, which carries no postal address, license or consent evidence, is refused there), so the outcome is that gate's own, never the autonomy gate's; nothing is filed; the portal note passes the same gate",
+      (g.r as any)?.ok === true && !!sent && sent.outcome !== "held" && sent.providerKey !== "autonomy_gate" && !!sentSms && sentSms.outcome !== "held" && sentSms.providerKey !== "autonomy_gate" &&
+        proposalsFor(C.C1).length === 0 && proposalsFor(C.SMS).length === 0 && !!rHold && portalHold.threw === null && portalHold.r === null,
+      { grant: (g.r as any)?.ok ?? errOf(g), email: sent, sms: sentSms, portal: portalHold.r ?? portalHold.threw })
+    // EXPIRED and OUT OF SCOPE — each held.
+    fresh()
+    const brief = await routineGrant(U.OWN, { expiresAt: new Date(Date.now() + 1500).toISOString() })
+    const inForce = await contactSend(C.C2)
+    await new Promise((r) => setTimeout(r, 1700))
+    const expired = await contactSend(C.C1)
+    fresh()
+    const smsOnly = await routineGrant(U.OWN, { channels: ["sms"] })
+    const offChannel = await contactSend(C.C1)
+    fresh()
+    await routineGrant(U.OWN, { audiences: ["seller"] })
+    const offAudience = await contactSend(C.C1)
+    rowOf("contacts", C.C2).contact_type = "seller"
+    const sellerCtl = await contactSend(C.C2)
+    fresh()
+    await routineGrant(U.OWN, { purposes: ["deal_coordinator"] })
+    const offPurpose = await contactSend(C.C1)
+    check("QZ03 NEGATIVE an EXPIRED grant, and grants out of scope — another channel (text only), another audience (seller clients, the client is a buyer), another kind of message (deal updates) — each leave the AI ISA's email HELD for a person",
+      (brief.r as any)?.ok === true && inForce?.outcome !== "held" && expired?.outcome === "held" && (smsOnly.r as any)?.ok === true && offChannel?.outcome === "held" && offAudience?.outcome === "held" && offPurpose?.outcome === "held",
+      { inForceBefore: inForce, expired, channel: offChannel?.outcome, audience: offAudience?.outcome, purpose: offPurpose?.outcome })
+    check("QZ03 POSITIVE (control) the audience is read off the client: the same seller-only grant covers a seller client's email",
+      !!sellerCtl && sellerCtl.outcome !== "held" && sellerCtl.providerKey !== "autonomy_gate", { seller: sellerCtl })
+    // THE AI ISA CANNOT GRANT ITSELF — and nothing records a grant on its own.
+    fresh()
+    const self = await routineGrant(U.MACH)
+    const afterSelf = await contactSend(C.C1)
+    check("QZ03 NEGATIVE the AI ISA cannot grant itself the routine policy: its own seat is refused at the door, nothing is written, and its message stays held",
+      !!recordGrant && refused(self) && /cannot grant itself|records a standing automation policy/.test(errOf(self)) && (Q.mem.tables.brokerage_settings ?? []).length === 0 && afterSelf?.outcome === "held",
+      { self: errOf(self), settings: (Q.mem.tables.brokerage_settings ?? []).length, send: afterSelf?.outcome })
+  }
+
   // ═══ QZ04 — a missing broker delegates; money and legal authority stay protected ═════════════════════════════════════════
   section("QZ04 · a missing broker delegates in scope; irreversible money and legal authority stay protected")
   {
@@ -534,6 +632,55 @@ async function main() {
       ready && sendsTo(C.C1) === 1 && res.filter((r) => r?.ok === true).length === 1 && ledger("authority.decision.execute").filter((r: Row) => r.subject_id === M.M1).length === 1, res.map((r) => r?.ok ?? r?.error))
   }
 
+  // ═══ QZ31 (cross-lane QC1) — the desks people hold: the primary before the backup, a desk never reaches past its scope ═══════
+  // Lane QC1 records several holders of one desk in one office (organization_members.permissions.responsibilities — a primary and
+  // a backup, with dates); the one selection reads them through lib/kernel/resolve-user-office.ts listResponsibilityHolders.
+  section("QZ31 · desk responsibilities (lane QC1) read by the one selection — the primary holder first, a desk only where it is held")
+  {
+    const desk = (role: string, standing: string) => ({ role, standing, effective_from: iso(-30 * DAY).slice(0, 10), effective_to: null, granted_by: U.OWN, granted_at: iso(-30 * DAY) })
+    const pickOf = (r: any) => (r?.ok ? r.decided?.userId ?? null : null)
+    const officeSel = async (office: string) => (select ? ((await quiet(() => select(Q.mem, { brokerageId: BA, domain: "transaction_evidence", resource: { kind: "scope", officeId: office, act: "verify" } }))).r as any) : null)
+    fresh()
+    const before = await officeSel(LA1)
+    rowOf("organization_members", id("9", 10)).permissions = { responsibilities: [desk("compliance_officer", "primary")] } // Cyrus — primary
+    rowOf("organization_members", id("9", 9)).permissions = { responsibilities: [desk("compliance_officer", "backup")] }  // Cora — backup
+    const after = await officeSel(LA1)
+    const order = ((after?.eligible ?? []) as any[]).map((c) => c.userId)
+    const cyrus = (after?.eligible ?? []).find((c: any) => c.userId === U.CO1B), cora = (after?.eligible ?? []).find((c: any) => c.userId === U.CO1)
+    check("QZ31 POSITIVE the primary holder of the office's compliance desk is ranked first and decides; the backup holder stays eligible but ranks after everyone without a desk — the reason names the standing (before the desks were recorded, the same review went to someone else)",
+      !!after?.ok && pickOf(after) === U.CO1B && cyrus?.standing === "primary" && cora?.standing === "backup" && order.indexOf(U.CO1) === order.length - 1 && /primary compliance officer here/.test(String(cyrus?.why)) && pickOf(before) !== U.CO1B,
+      { before: rowOf("users", pickOf(before))?.first_name ?? null, after: rowOf("users", pickOf(after))?.first_name ?? null, order: order.map((u) => rowOf("users", u)?.first_name), why: cyrus?.why })
+    // A backup compliance desk held in the SOUTH office (Cleo's South office membership) — eligible there, never in the North.
+    fresh()
+    rowOf("organization_members", id("9", 11)).permissions = { responsibilities: [desk("compliance_officer", "backup")] }
+    const south = await officeSel(LA2), north = await officeSel(LA1)
+    const cleoSouth = (south?.eligible ?? []).find((c: any) => c.userId === U.CO2)
+    const cleoNorth = [...(north?.eligible ?? []), ...(north?.excluded ?? [])].find((c: any) => c.userId === U.CO2)
+    check("QZ31 NEGATIVE a backup desk held in one office reaches nothing in another: the South office's backup compliance officer is not eligible for a North office review (control: eligible for the South one, as the backup)",
+      !!south?.ok && !!north?.ok && cleoSouth?.eligible === true && cleoSouth?.standing === "backup" && cleoNorth?.eligible === false && !(north?.eligible ?? []).some((c: any) => c.userId === U.CO2),
+      { south: cleoSouth ? `${cleoSouth.why} · ${cleoSouth.standing}` : null, north: cleoNorth?.why ?? null })
+    // A refused read of the desks refuses the selection — "nobody holds a desk" is never what an unreadable record says.
+    fresh()
+    const HOLDER_COLS = "id, user_id, scope_kind, location_id, team_id, permissions"
+    const deny = (): any => new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => void) => res({ data: null, error: { message: "permission denied for table organization_members", code: "42501" } }) : () => deny()) })
+    const memFrom = Q.mem.from.bind(Q.mem)
+    let deniedReads = 0
+    Q.mem.from = (t: string) => {
+      const qb = memFrom(t)
+      if (t !== "organization_members") return qb
+      const sel = qb.select.bind(qb)
+      qb.select = (cols: string, ...rest: unknown[]) => (cols === HOLDER_COLS ? (deniedReads++, deny()) : sel(cols, ...rest))
+      return qb
+    }
+    const refusedSel = await officeSel(LA1)
+    const refusedMsg = select ? ((await quiet(() => select(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M1 } }))).r as any) : null
+    Q.mem.from = memFrom
+    const control = await officeSel(LA1)
+    check("QZ31 NEGATIVE a refused read of the desk assignments refuses the selection with its reason (office review and client message alike) — never \"nobody holds it\" (control: the same selection with the read allowed answers)",
+      deniedReads >= 2 && refusedSel?.ok === false && /desk assignments could not be read/.test(String(refusedSel?.reason)) && refusedMsg?.ok === false && control?.ok === true,
+      { deniedReads, office: refusedSel?.reason ?? refusedSel, message: refusedMsg?.reason ?? refusedMsg, control: control?.ok })
+  }
+
   // ═══ QZ33 — continuity: backup, escalation, claims, revoked actors ═══════════════════════════════════════════════════════
   section("QZ33 · continuity — backup, escalation, one side effect, the revoked actor")
   {
@@ -553,6 +700,45 @@ async function main() {
     const late = await approve(U.TC1, M.MTC)
     check("QZ33 NEGATIVE a removed coordinator cannot execute the decision queued for them (the assigned agent is away, so it was routed to the coordinator) — refused at execution and handed on to someone else in scope; 0 sends",
       ready && tcRouted === U.TC1 && refused(late) && /removed/.test(errOf(late)) && /handed to/.test(errOf(late)) && Q.sends.length === 0, { routed: tcRouted, refusal: errOf(late) })
+  }
+
+  // ═══ QZ33 (coordinator follow-up) — open escalations on a screen: who it waits on, why, since when — for the people who may act ══
+  section("QZ33 · open escalations — who each waits on, why and since when, shown only to the people who may decide it")
+  {
+    const listEsc = fn(AUTH, "listOpenEscalationsForActor")
+    const escFor = async (seat: string, b = BA) => (listEsc ? ((await quiet(() => listEsc(Q.mem, { userId: seat, brokerageId: b }))).r as any) : null)
+    fresh()
+    // Office 2's message M2 (Abe's client, team 2): everyone who may decide it is handed past (the reroute shape) → an escalation.
+    const pre = select ? ((await quiet(() => select(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M2 } }))).r as any) : null
+    const everyone = ((pre?.eligible ?? []) as any[]).map((c) => c.userId)
+    await quiet(() => select!(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M2 }, record: "route", excludeUserIds: everyone }))
+    const escRow = ledger("authority.decision.escalate").find((r: Row) => r.subject_id === M.M2)
+    const lead2 = await escFor(U.LEAD2), own = await escFor(U.OWN), lead1 = await escFor(U.LEAD1), ag1 = await escFor(U.AG1), ownB = await escFor(U.OWNB, BB)
+    const it = lead2?.items?.[0]
+    check("QZ33 POSITIVE an open escalation is listed for the people who may decide it — office 2's team lead and the owner — with the decision in words, who it waits on, why it escalated and since when",
+      !!escRow && lead2?.ok === true && lead2.items.length === 1 && own?.ok === true && own.items.length === 1 && /^An email to /.test(String(it?.label)) && /Abe/.test(String(it?.waitingOn)) &&
+        String(it?.why ?? "").length > 10 && /\b20\d\d\b — (less than an hour|\d+ hours?)$/.test(String(it?.since)),
+      { escalated: !!escRow, lead2: lead2?.items ?? lead2, owner: own?.items?.length ?? own })
+    check("QZ33 NEGATIVE the escalation is not shown to anyone who may not decide it: the other team's lead and an unrelated agent see none (it is counted as not theirs), and another tenant's owner sees none",
+      lead1?.ok === true && lead1.items.length === 0 && lead1.notYours === 1 && ag1?.ok === true && ag1.items.length === 0 && ownB?.ok === true && ownB.items.length === 0,
+      { lead1: lead1?.items?.length ?? lead1, ag1: ag1?.items?.length ?? ag1, otherTenant: ownB?.items?.length ?? ownB })
+    // It closes when it is handed to someone (a later route) — and the list says so by dropping it.
+    await new Promise((r) => setTimeout(r, 5))
+    await quiet(() => select!(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M2 }, record: "route" }))
+    const closed = await escFor(U.LEAD2)
+    fresh()
+    await quiet(() => select!(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M2 }, record: "route", excludeUserIds: everyone }))
+    const decided = await approve(U.AG2, M.M2)
+    const afterDecision = await escFor(U.LEAD2)
+    check("QZ33 POSITIVE an escalation closes when someone is routed it or it is decided — it leaves the list (read back from the ledger and the message)",
+      closed?.ok === true && closed.items.length === 0 && !refused(decided) && afterDecision?.ok === true && afterDecision.items.length === 0,
+      { routed: closed?.items?.length ?? closed, decided: errOf(decided) || "ok", afterDecision: afterDecision?.items?.length ?? afterDecision })
+    // A refused read is said, never "nothing escalated".
+    fresh()
+    ;(Q.mem as any).from = ((orig) => (t: string) => (t === "agent_action_ledger" ? { select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: null, error: { message: "permission denied", code: "42501" } }) }) }) }) }) }) } : orig(t)))(Q.mem.from.bind(Q.mem))
+    const unreadable = await escFor(U.OWN)
+    check("QZ33 NEGATIVE an unreadable escalation record refuses with its reason — the screen never shows \"nothing escalated\" when it could not look",
+      unreadable?.ok === false && /could not be read/.test(String(unreadable?.reason)), unreadable)
   }
 
   // ═══ QZ34 / QZ32 — multiple responsibilities, context-appropriate; list, details, decision cards, mobile ═══════════════════
@@ -657,6 +843,41 @@ async function main() {
     check("QZ34 NEGATIVE the controls never offer the AI ISA or the person themselves as a backup, and their words carry no stored key or id (ids are form values only)",
       !!ownCtl?.ok && !!agCtl?.ok && !pick(ownCtl).includes(U.MACH) && !pick(ownCtl).includes(U.OWN) && !pick(agCtl).includes(U.AG1) && !pick(agCtl).includes(U.MACH) && ctlLeaks.length === 0,
       { mach: pick(ownCtl).includes(U.MACH), leaks: ctlLeaks.slice(0, 5) })
+
+    // ── THE ONE-CLICK STANDING POLICY (coordinator follow-up): offered to a seat that may sign, recorded by the click through the
+    // real door (a real grant: scope, purpose, expiry, signer, ledger receipt), never offered to an agent, never recorded unasked.
+    fresh()
+    const own0 = ctlFor ? ((await quiet(() => ctlFor(Q.mem, { userId: U.OWN, brokerageId: BA }))).r as any) : null
+    const ag0 = ctlFor ? ((await quiet(() => ctlFor(Q.mem, { userId: U.AG1, brokerageId: BA }))).r as any) : null
+    const offerOwn = Controls && own0?.ok ? plainText(renderToStaticMarkup(React.createElement(Controls, { ...own0, routineGrant: own0.maySignGrants ? own0.routineGrant : null }))) : ""
+    const offerAg = Controls && ag0?.ok ? plainText(renderToStaticMarkup(React.createElement(Controls, { ...ag0, routineGrant: ag0.maySignGrants ? ag0.routineGrant : null }))) : ""
+    const rg = own0?.routineGrant
+    const click = rg ? await as(U.OWN, () => recordGrant({ purposes: rg.purposes, channels: rg.channels, audiences: rg.audiences, maxPerDay: rg.maxPerDay, effectiveFrom: new Date().toISOString(), expiresAt: new Date(Date.now() + rg.days * DAY).toISOString() })) : { r: null, threw: "absent" }
+    const stored = (((Q.mem.tables.brokerage_settings ?? [])[0]?.settings ?? {}) as any)
+    const storedGrant = Object.values(stored).map((v: any) => v?.machine_grants).find(Array.isArray)?.[0] ?? null
+    const receipt = ledger("authority.machine_grant.record").find((r: Row) => r.detail?.grant_id === storedGrant?.id)
+    const own1 = ctlFor ? ((await quiet(() => ctlFor(Q.mem, { userId: U.OWN, brokerageId: BA }))).r as any) : null
+    const offerAfter = Controls && own1?.ok ? plainText(renderToStaticMarkup(React.createElement(Controls, { ...own1, routineGrant: own1.routineGrant }))) : ""
+    check("QZ03 POSITIVE the one-click \"grant a standing policy for routine AI ISA messages\" is offered to a seat that may sign it; the click records a REAL grant through the door — its purpose, channels, clients, end, signer and a ledger receipt — and the offer then says the messages are covered",
+      /Grant a standing policy for routine AI ISA messages/.test(offerOwn) && /email, text message and client portal, to buyer clients and seller clients, up to 50 a day, for 90 days/.test(offerOwn) &&
+        (click.r as any)?.ok === true && storedGrant?.purposes?.includes("ai_isa") && storedGrant?.signed_by === U.OWN && Date.parse(storedGrant?.expires_at) > Date.now() && receipt?.status === "executed" &&
+        own1?.routineCovered === true && /already covers the AI ISA's own messages/.test(offerAfter) && !/Grant a standing policy/.test(offerAfter),
+      { offered: /Grant a standing policy/.test(offerOwn), click: (click.r as any)?.ok ?? errOf(click), grant: storedGrant ? { purposes: storedGrant.purposes, channels: storedGrant.channels, signer: rowOf("users", storedGrant.signed_by)?.first_name } : null, receipt: receipt?.status, covered: own1?.routineCovered })
+    check("QZ03 NEGATIVE the one-click grant is never offered to an agent, and nothing is recorded until a person clicks it (the controls loaded for the owner and the agent wrote no grant)",
+      !!ag0?.ok && ag0.maySignGrants === false && !/Grant a standing policy/.test(offerAg) && own0?.routineCovered === false && /held for a person until a standing grant covers them/.test(offerOwn),
+      { agentOffered: /Grant a standing policy/.test(offerAg), coveredBeforeClick: own0?.routineCovered })
+    // ── THE OPEN ESCALATIONS, rendered in the inspector (plain words: who, why, since when — no key, no id).
+    fresh()
+    const preE = select ? ((await quiet(() => select(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M2 } }))).r as any) : null
+    await quiet(() => select!(Q.mem, { brokerageId: BA, domain: "routine_message", resource: { kind: "client_message", id: M.M2 }, record: "route", excludeUserIds: ((preE?.eligible ?? []) as any[]).map((c) => c.userId) }))
+    const escView = fn(AUTH, "listOpenEscalationsForActor") ? ((await quiet(() => AUTH.listOpenEscalationsForActor(Q.mem, { userId: U.LEAD2, brokerageId: BA }))).r as any) : null
+    const inspL2 = inspect ? ((await quiet(() => inspect(Q.mem, { userId: U.LEAD2, brokerageId: BA }, { domain: "routine_message" }))).r as any) : null
+    const escHtml = Panel && inspL2?.ok && escView?.ok ? renderToStaticMarkup(React.createElement(Panel, { view: { domains: [{ key: "routine_message", label: "Routine client messages" }], chosen: "routine_message", general: inspL2, protectedAct: null, refusal: null, escalations: { items: escView.items, refusal: null } } })) : ""
+    const escText = plainText(escHtml)
+    const escLeaks = [...escText.matchAll(/\b[a-z]+(?:_[a-z]+)+\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g)].map((m) => m[0])
+    check("QZ33 POSITIVE the inspector renders the viewer's open escalations — the decision, who it waits on, why, and since when — in plain words with no stored key or id",
+      /Open escalations/.test(escText) && /Waiting on/.test(escText) && /Since/.test(escText) && /An email to/.test(escText) && (escHtml.match(/data-escalation="open"/g) ?? []).length === 1 && escLeaks.length === 0,
+      { text: escText.slice(escText.indexOf("Open escalations"), escText.indexOf("Open escalations") + 400), leaks: escLeaks.slice(0, 5) })
 
     // ── THE NEXT BEST ACTION AND THE RAIL AGREE (lane QU0 cross-lane): for the same item, the dark card's verdict ("Decide now" or
     // "not yours") is the rail's — the card is in the rail exactly when the panel offers "Decide now". Both rendered together,
@@ -783,6 +1004,14 @@ async function main() {
       wired && calls === 4 && !/autonomyGate\(params\)/.test(dc) && /autonomyGate\(params\)/.test("const x = await autonomyGate(params)"), { wired, calls })
     const door = blankStrings(code(DOOR))
     const body = door.slice(door.indexOf("async function clientMessageDecision"), door.indexOf("type Reach"))
+    // The route manifest (lane QU0's scanner) names the decision-seat gate on /mobile/approvals (coordinator follow-up, item 4).
+    const RM = await load("scripts/preview/route-manifest.ts")
+    const seatGate: RegExp | null = RM?.SIGNAL?.decisionSeatGate instanceof RegExp ? RM.SIGNAL.decisionSeatGate : null
+    const mobileRow = raw("docs/operations/WAVE159-ROUTE-MANIFEST.md").split("\n").find((l) => l.startsWith("| `/mobile/approvals` |")) ?? ""
+    check("QZ32 POSITIVE the route manifest names the decision-seat gate on /mobile/approvals — positive control: the recognizer finds the gate in the page's stripped source and in a specimen, and not in a bare mention of the decision table",
+      !!seatGate && seatGate.test(code("app/mobile/approvals/page.tsx")) && seatGate.test("if (!a.DECISION_DOMAINS.campaign.protectedSeats.has(t)) return null") &&
+        !seatGate.test("const label = DECISION_DOMAINS.routine_message.label") && /\| yes — decision-seat gate \|/.test(mobileRow),
+      { recognizer: !!seatGate, row: mobileRow.slice(0, 200) })
     check("EV-AUTH-06 NEGATIVE the decision door reads the seat and tenant from the session row, never from the call's parameters (positive control: a params.role read is caught)",
       body.length > 500 && !/params\??\.(?:role|userType|user_type|brokerageId|brokerage_id)/.test(body) && /requireSessionSeat\(\)/.test(body) && /params\??\.role/.test("const r = params.role"), { len: body.length })
   }
@@ -800,8 +1029,12 @@ async function main() {
     the door with each seat's cards; the mobile client's tap is not clicked either (its revision pass-through is read, not run).
   · Quiet hours are judged by the dialling code's time zone (lib/communication/call-compliance.ts); a number whose zone cannot be judged
     is HELD. Only a New York number is driven.
-  · The dispatcher's autonomy gate is driven for the HELD case only (it returns before any provider); the allowed case is judged on the
-    pure rule and machineGrantCoversSend, because the real send path past the gate reaches provider code (network is blocked here).
+  · The AI ISA's contact sends are driven through sendOrHoldMachineMessage with the REAL dispatcher as its send; engageContact itself
+    (model drafting, next-best-action, mission context) is not run — its three calls into that seam are read, not driven. Past the
+    autonomy gate the real send continues into the grant's other gates and the provider, where the network is blocked: "not held"
+    is asserted as the dispatcher's own outcome, never a delivered message.
+  · A grant's daily cap counts the AI ISA's RELEASES of drafted messages (the release ledger); its own sends through the dispatcher
+    do not count against the cap yet.
   · Onboarding a second holder of a role (QZ31) is not driven — the fixture seats them; their decisions, cards and claims are driven.
   · The AI ISA's lead touches (lib/ai-isa/lead-action-plan.ts releaseDueLeadTouches) keep the tenant's require_broker_approval rule —
     a lead is the lead desk's, not a client message; not judged here.
@@ -809,9 +1042,10 @@ async function main() {
     and leaves the old roster row behind with its window closed. A roster row closed only by is_active=false reads the same before
     and after this lane, so it is not the negative. The approval doors and the grant check read the team through the tenant roster
     resolver (fails closed); the one-person resolveUserTeam, which logs a refused read and falls through, is not used for authority.
-  · AI ISA contact engagements (app/actions/ai-isa/engage-contact.ts, systemSource 'ai_isa_contact') map to no manager in
-    SYSTEM_SOURCE_TO_MANAGER, so the dispatcher's autonomy gate never sees them as the AI ISA's — gated only by the tenant's AI ISA
-    switch. Not driven here; an owner ruling (does the switch count as the standing policy?) is needed before they are held.`)
+  · The AI ISA's voice drop to a contact (engage-contact, systemSource 'ai_isa_contact') now carries the AI ISA manager, so a recorded
+    posture governs it; the standing-grant rule does not reach it — a grant has no voice channel. Not driven here.
+  · A recorded autonomy posture for the AI ISA (managed_agents.config — a broker's override or the eval-derived recommendation) still
+    lets a contact send through without a grant (the QZ03 "nothing legitimately allowed today is closed" control).`)
   if (failed > 0) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

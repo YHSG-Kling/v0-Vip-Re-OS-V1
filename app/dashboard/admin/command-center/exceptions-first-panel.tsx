@@ -656,6 +656,35 @@ export interface AuthorityInspectorView {
   general: import("@/lib/kernel/approval-authority").AuthorityInspection | null
   protectedAct: { words: string; inspection: import("@/lib/kernel/approval-authority").AuthorityInspection } | null
   refusal: string | null
+  /** The open escalations THIS viewer may act on (lib/kernel/approval-authority.ts listOpenEscalationsForActor — the decision
+   *  door's own rule scopes them); a refused read is said. Absent = not loaded (the section is not drawn). */
+  escalations?: { items: ReadonlyArray<import("@/lib/kernel/approval-authority").OpenEscalation>; refusal: string | null } | null
+}
+
+/** PURE presentational — the open escalations the viewer may act on: what, who it waits on, why, and since when. */
+function OpenEscalations({ escalations }: { escalations: NonNullable<AuthorityInspectorView["escalations"]> }) {
+  return (
+    <div id="open-escalations" className="mt-6 border-t border-border pt-5">
+      <h3 className="text-base font-semibold text-foreground">Open escalations</h3>
+      <p className="mt-1 text-sm text-muted-foreground">Decisions nobody available could take, which you may decide. Each stays open until someone decides it or it is handed to a person who is back.</p>
+      {escalations.refusal ? <p role="status" className="mt-3 text-sm text-destructive">{escalations.refusal}</p>
+        : escalations.items.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Nothing is escalated that you may decide.</p>
+        : (
+          <ul className="mt-3 divide-y divide-border rounded-2xl border border-border">
+            {escalations.items.map((e, i) => (
+              <li key={`${e.sinceAt}-${i}`} className="px-4 py-3" data-escalation="open">
+                <p className="font-medium text-foreground">{e.label} <span className="font-normal text-muted-foreground">· for {e.ownerName}</span></p>
+                <dl className="mt-1 grid gap-1 text-sm sm:grid-cols-[8rem_1fr]">
+                  <dt className="text-muted-foreground">Waiting on</dt><dd className="text-foreground">{e.waitingOn.charAt(0).toUpperCase() + e.waitingOn.slice(1)}</dd>
+                  <dt className="text-muted-foreground">Why</dt><dd className="text-foreground">{e.why}</dd>
+                  <dt className="text-muted-foreground">Since</dt><dd className="text-foreground">{e.since}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        )}
+    </div>
+  )
 }
 
 function InspectorPeople({ people }: { people: import("@/lib/kernel/approval-authority").AuthorityInspection["people"] }) {
@@ -728,6 +757,7 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
           ) : null}
         </div>
       ) : null}
+      {view.escalations ? <OpenEscalations escalations={view.escalations} /> : null}
     </section>
   )
 }

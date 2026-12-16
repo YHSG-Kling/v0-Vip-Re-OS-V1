@@ -514,3 +514,102 @@ export async function resolveSessionSeatWords(): Promise<import("@/lib/errors").
     return tenantPayerWords(null)
   }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SCOPED RESPONSIBILITIES — THE READ SIDE (wave 159 round QZ: written by lane QC1 in lib/kernel/tenant-creation.ts, moved
+// here by lane QA). This module already reads organization_members' active scope rows (resolveViewerHierarchy,
+// loadOfficeDirectory), and a responsibility is stored ON one of those rows, so the holders reader joins the membership reader
+// rather than becoming a new module (test:proxy-graph-budget holds the app union at 5300). tenant-creation is a heavy module
+// (provisioning, billing, invitations); the one actor selection (lib/kernel/approval-authority.ts loadAuthorityContext) and
+// the offices board (app/dashboard/settings/offices/actions.ts getResponsibilityBoardAction) read holders HERE, so neither
+// pulls that graph.
+//
+// WHO COVERS WHICH DESK, WHERE — several people may hold the same role in the same office or team at once (a primary and a
+// backup TC, two compliance officers), each with effective dates. Roles ≠ memberships ≠ assignments: the ROLE is what the
+// person is (users.user_type / user_role_assignments — never changed here); the MEMBERSHIP is where they sit (an
+// organization_members active scope row); the RESPONSIBILITY is what they cover there, stored on that membership's
+// `permissions` under the key `responsibilities` (the live active-scope key m958 holds ONE row per person per scope, so one
+// person's several responsibilities in an office ride that one row). An entry is ENDED, never deleted. No reader here picks
+// "the" holder — listResponsibilityHolders returns every holder; choosing one (primary first, then backups) is the caller's
+// rule (approval-authority rankCandidates).
+//
+// THE WRITE SIDE stays with the membership store it writes through: lib/kernel/tenant-creation.ts assignScopedResponsibility /
+// endScopedResponsibility (grantMembership), which import the vocabulary and the parser from here.
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** Structural: any client with `.from()` — the in-memory test client and the service client both fit. */
+type ResponsibilitySvc = { from: (table: string) => any }
+
+/** The desk duties a scope may assign — user_type spellings (one vocabulary, CLAUDE.md §6). A team's lead is teams.team_lead_id
+ *  and an office's broker of record is locations.managing_broker_user_id; neither is restated here. */
+export const RESPONSIBILITY_ROLES = ["tc", "isa", "compliance_officer", "broker_admin"] as const
+export type ResponsibilityRole = (typeof RESPONSIBILITY_ROLES)[number]
+export const RESPONSIBILITY_STANDINGS = ["primary", "backup"] as const
+export type ResponsibilityStanding = (typeof RESPONSIBILITY_STANDINGS)[number]
+export const RESPONSIBILITIES_KEY = "responsibilities"
+/** The membership scopes (organization_members.scope_kind) — the same three tenant-creation's MEMBERSHIP_SCOPE_KINDS names. */
+export type ResponsibilityScopeKind = "tenant" | "location" | "team"
+
+export interface ScopedResponsibility {
+  role: ResponsibilityRole
+  standing: ResponsibilityStanding
+  effective_from: string
+  effective_to: string | null
+  granted_by: string | null
+  granted_at: string
+  ended_at?: string | null
+  ended_by?: string | null
+  end_reason?: string | null
+}
+
+export interface ResponsibilityHolder {
+  membershipId: string
+  userId: string
+  role: ResponsibilityRole
+  standing: ResponsibilityStanding
+  scope: ResponsibilityScopeKind
+  locationId: string | null
+  teamId: string | null
+  effectiveFrom: string
+  effectiveTo: string | null
+}
+
+/** PURE: every responsibility entry a membership's permissions carry (ended ones included — they are the evidence). */
+export function parseResponsibilities(permissions: unknown): ScopedResponsibility[] {
+  const p = permissions && typeof permissions === "object" && !Array.isArray(permissions) ? (permissions as Record<string, unknown>)[RESPONSIBILITIES_KEY] : null
+  if (!Array.isArray(p)) return []
+  return p.filter((e): e is ScopedResponsibility => !!e && typeof e === "object"
+    && (RESPONSIBILITY_ROLES as readonly unknown[]).includes((e as ScopedResponsibility).role)
+    && (RESPONSIBILITY_STANDINGS as readonly unknown[]).includes((e as ScopedResponsibility).standing)
+    && typeof (e as ScopedResponsibility).effective_from === "string")
+}
+
+/** PURE: is this entry in force on `asOf` (YYYY-MM-DD or ISO)? Not ended, started, and not past its end date. */
+export function responsibilityInForce(e: ScopedResponsibility, asOf: string): boolean {
+  const d = asOf.slice(0, 10)
+  return !e.ended_at && e.effective_from.slice(0, 10) <= d && (!e.effective_to || e.effective_to.slice(0, 10) >= d)
+}
+
+/**
+ * EVERY holder of a responsibility in force on `asOf` (default today), optionally narrowed by role / office / team — primary
+ * holders first, then backups; never one picked for the caller. Active memberships only (a revoked membership ends its entries).
+ * A refused read is a refusal (`ok: false`), never "nobody holds it".
+ */
+export async function listResponsibilityHolders(svc: ResponsibilitySvc, brokerageId: string, opts?: { role?: string | null; locationId?: string | null; teamId?: string | null; asOf?: string | null }): Promise<{ ok: true; holders: ResponsibilityHolder[] } | { ok: false; error: string }> {
+  let q = svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", brokerageId).is("revoked_at", null)
+  if (opts?.locationId) q = q.eq("location_id", opts.locationId)
+  if (opts?.teamId) q = q.eq("team_id", opts.teamId)
+  const { data, error } = await q
+  if (error) return { ok: false, error: `Assignments could not be read (${error.message}).` }
+  const asOf = (opts?.asOf ?? new Date().toISOString()).slice(0, 10)
+  const holders: ResponsibilityHolder[] = []
+  for (const m of (data ?? []) as Array<{ id: string; user_id: string; scope_kind: ResponsibilityScopeKind; location_id: string | null; team_id: string | null; permissions: unknown }>) {
+    for (const e of parseResponsibilities(m.permissions)) {
+      if (opts?.role && e.role !== opts.role) continue
+      if (!responsibilityInForce(e, asOf)) continue
+      holders.push({ membershipId: m.id, userId: m.user_id, role: e.role, standing: e.standing, scope: m.scope_kind, locationId: m.location_id, teamId: m.team_id, effectiveFrom: e.effective_from, effectiveTo: e.effective_to })
+    }
+  }
+  holders.sort((a, b) => a.role.localeCompare(b.role) || (a.standing === b.standing ? 0 : a.standing === "primary" ? -1 : 1))
+  return { ok: true, holders }
+}

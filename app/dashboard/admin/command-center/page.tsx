@@ -463,15 +463,18 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       const general = await authority.inspectDecisionAuthority(svcA, { userId: user.id, brokerageId }, { domain: chosen })
       const act = authority.DECISION_DOMAINS[chosen].protectedActs[0] ?? null
       const guarded = act ? await authority.inspectDecisionAuthority(svcA, { userId: user.id, brokerageId }, { domain: chosen, act }) : null
+      // The open escalations this person may act on — who each waits on, why, and since when (scoped by the door's own rule).
+      const esc = await authority.listOpenEscalationsForActor(svcA, { userId: user.id, brokerageId })
       inspector = {
         domains: keys.map((k) => ({ key: k, label: authority.DECISION_DOMAINS[k].label })), chosen,
         general: general.ok ? general : null,
         protectedAct: act && guarded?.ok ? { words: guarded.actWords ?? "act on it", inspection: guarded } : null,
         refusal: general.ok ? null : `Who may decide could not be shown — ${general.reason}.`,
+        escalations: esc.ok ? { items: esc.items, refusal: null } : { items: [], refusal: `The open escalations could not be shown — ${esc.reason}.` },
       }
       // What this person may RECORD: their own availability and backups, and (a seat that may sign) the AI ISA's standing grants.
       const ctl = await authority.loadAuthorityControls(svcA, { userId: user.id, brokerageId })
-      if (ctl.ok) controls = { me: ctl.me, backupChoices: ctl.backupChoices, maySignGrants: ctl.maySignGrants, grants: ctl.grants, purposeChoices: ctl.purposeChoices }
+      if (ctl.ok) controls = { me: ctl.me, backupChoices: ctl.backupChoices, maySignGrants: ctl.maySignGrants, grants: ctl.grants, purposeChoices: ctl.purposeChoices, routineGrant: ctl.maySignGrants ? ctl.routineGrant : null, routineCovered: ctl.routineCovered }
     } catch {
       // Additive — the rail and the door stand without them; the inspector SAYS it could not answer rather than vanishing.
       inspector = { domains: [], chosen: "routine_message", general: null, protectedAct: null, refusal: "Who may decide could not be shown right now. Every decision is still checked when it is made." }
