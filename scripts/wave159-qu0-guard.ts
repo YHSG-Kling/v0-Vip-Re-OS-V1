@@ -302,6 +302,14 @@ async function main() {
     check("QZ01 NEGATIVE a stock placeholder or an empty src is not a photo — AvatarImage draws nothing and the fallback shows (POSITIVE CONTROL: a real photo URL IS drawn)",
       stock.every((src) => !drawn(src)) && drawn("https://cdn.example.test/agents/jordan.jpg") && drawn("/api/documents/open?id=1"), stock.map((src) => `${JSON.stringify(src)}:${drawn(src)}`))
   } else for (const n of ["glyph", "placeholder"]) check(`QZ01 POSITIVE avatar — ${n}`, false, absent(`${AV.__err}`))
+  // The portal account button hides the name below md (display:none removes it from the accessibility tree), so without a
+  // label it is announced by its initials alone — the unnamed mobile button QU0 handed to the integrator.
+  // (stripComments leaves a JSX comment's braces — `{}` — so empty brace pairs before the Button are allowed.)
+  const NAMED_TRIGGER = /<DropdownMenuTrigger asChild>(?:\s*\{\s*\})*\s*<Button\b[^>]*\baria-label=\{`Account menu for \$\{displayName\}`\}[^>]*>/
+  check("QZ01 NEGATIVE POSITIVE CONTROL: the finder refuses an account trigger with no label (the round-QZ shape)",
+    !NAMED_TRIGGER.test('<DropdownMenuTrigger asChild>\n<Button variant="ghost" className="flex items-center gap-2 px-2">'))
+  check("QZ01 POSITIVE the portal account menu button names what it opens at every width (the name text is hidden below md)",
+    NAMED_TRIGGER.test(code("app/components/features/portal/base/PortalUserMenu.tsx")))
 
   section("C8 · QZ01 blank areas and a squeezed title")
   const hdr = code("app/components/layout/header.tsx")
