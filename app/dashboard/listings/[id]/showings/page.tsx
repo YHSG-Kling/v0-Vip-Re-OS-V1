@@ -14,7 +14,7 @@ import { getAIShowingInsights } from "@/app/actions/ai-showing-management"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import ShowingsClient from "./showings-client"
 import { SellerSentimentPanel } from "./seller-sentiment-panel"
-import { ShowingIntelligenceCard } from "./showing-intelligence-card"
+import { ShowingIntelligenceCard } from "./showings-client" // MOVED from ./showing-intelligence-card.tsx (wave 159 QZ lane FK, import budget)
 
 interface Props {
   params: Promise<{ id: string }>
@@ -74,7 +74,7 @@ export default async function ShowingsPage({ params }: Props) {
   ])
 
   // Both AI cards render INSIDE ShowingsClient's padded layout, below the title (they sat above it, flush to the screen edges
-  // — wave 159 round QZ, lane FE). The card states a failed read as a failure (showing-intelligence-card.tsx).
+  // — wave 159 round QZ, lane FE). The card states a failed read as a failure (ShowingIntelligenceCard, showings-client.tsx).
   return (
     <ShowingsClient
       listing={{ ...listing, showing_instructions: showingInstructions }}

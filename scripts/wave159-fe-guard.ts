@@ -327,13 +327,14 @@ async function main() {
   // ═══ D. SHOWINGS (the canary-control page) ══════════════════════════════════════════════════════════════════════════
   section("D · the listing showings page")
   {
-    const SIC = await load("app/dashboard/listings/[id]/showings/showing-intelligence-card.tsx")
+    // ShowingIntelligenceCard + showingIntelligenceState MOVED into the client layout (wave 159 QZ lane FK, import budget).
+    const SIC = await load("app/dashboard/listings/[id]/showings/showings-client.tsx")
     const stateOf = fn(SIC, "showingIntelligenceState")
     const failedRead = { success: false, error: "AI_GATEWAY_API_KEY is not set" }
     const html = (r: any) => (SIC.ShowingIntelligenceCard ? visible(render(h(SIC.ShowingIntelligenceCard, { result: r, listingId: "l1" }))) : "")
     check("D1 NEGATIVE (red at base) — a FAILED insights read says \"Showing intelligence is unavailable right now\", never the empty line (fail closed)",
       html(failedRead).includes("Showing intelligence is unavailable right now") && !/builds as/.test(html(failedRead)) && stateOf?.(failedRead).kind === "unavailable" && stateOf?.(null).kind === "unavailable",
-      stateOf ? html(failedRead) : absent("showing-intelligence-card.tsx"))
+      stateOf ? html(failedRead) : absent("showingIntelligenceState in showings-client.tsx"))
     check("D1 POSITIVE CONTROL — a successful read with no showings IS the empty line; with showings the card prints the action's own keys",
       stateOf?.({ success: true, insights: { totalShowings: 0 } }).kind === "empty" && /builds as showings and feedback come in/.test(html({ success: true, insights: { totalShowings: 0 } }))
         && /2 showings · 1 completed · 1 with feedback/.test(html({ success: true, insights: { totalShowings: 2, completedShowings: 1, feedbackReceived: 1, performanceSummary: "Buyers liked the light.", strengths: ["Natural light"] } }))

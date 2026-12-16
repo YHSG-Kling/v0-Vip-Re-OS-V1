@@ -17,7 +17,7 @@ import { useMemo, useState } from "react"
 import { Card } from "@/components/ui/card"
 import type { ManagerActivityEntry } from "@/lib/kernel/manager-activity"
 import { ManagerChip, relTime } from "@/app/components/shared/ManagerChip"
-import { plural } from "./words"
+import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
 
 const STATUS_STYLE: Record<ManagerActivityEntry["status"], { chip: string; label: string }> = {
   executed:  { chip: "bg-emerald-100 text-emerald-800", label: "executed" },
@@ -51,7 +51,7 @@ const SOURCE_LABEL: Record<ManagerActivityEntry["source"], string> = {
 function feedEmptySentence(handled: { count: number; when: string } | null | undefined): string {
   if (!handled) return "No finished work to list in this view, and the count of what ran is unavailable."
   if (handled.count === 0) return `Nothing ran ${handled.when}.`
-  return `${plural(handled.count, "action")} ran ${handled.when} (counted under Handled automatically above); none of them was a finished campaign, message, ad or clean-up job, which is what this list shows.`
+  return `${pluralize(handled.count, "action")} ran ${handled.when} (counted under Handled automatically above); none of them was a finished campaign, message, ad or clean-up job, which is what this list shows.`
 }
 
 export function ManagerActivityFeed({ activity, handled = null }: { activity: ManagerActivityEntry[]; handled?: { count: number; when: string } | null }) {
@@ -76,7 +76,7 @@ export function ManagerActivityFeed({ activity, handled = null }: { activity: Ma
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-display text-title font-normal text-vip-ink">What the managers did</h2>
         <span className="text-xs text-muted-foreground">
-          {`${plural(activity.length, "finished piece", "finished pieces")} of work, most recent first`}
+          {`${pluralize(activity.length, "finished piece", "finished pieces")} of work, most recent first`}
           {managerCount > 1 ? ` · ${managerCount} managers` : ""}
         </span>
       </div>

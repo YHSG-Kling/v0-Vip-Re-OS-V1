@@ -30,7 +30,7 @@ import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-rost
 import { resolveCommandCenterEntry } from "@/lib/kernel/command-center-entry"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 import { plainScopeBasis } from "@/app/components/layout/plain-label"
-import { namedScopeLabel, basisOnce } from "./words"
+import { namedScopeLabel, basisOnce } from "@/app/components/layout/plain-label" // MOVED from ./words.ts (wave 159 QZ lane FK)
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
 import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView } from "./exceptions-first-panel"
@@ -221,7 +221,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // "an office" / "a team" — never the id.
   const scopeNames: Record<string, string> = { ...(listScope?.officeNames ?? {}) }
   // WAVE 159 round QZ (lane FA): the offices / teams this view and the base scope cover are named too — the pill, the Viewing
-  // select and the "Showing:" line say "Harbor Office", never "One office" (words.ts namedScopeLabel).
+  // select and the "Showing:" line say "Harbor Office", never "One office" (plain-label.ts namedScopeLabel).
   const idsOf = (sc: typeof baseScope) => sc ? {
     offices: [...new Set([...(sc.locationIds ?? []), ...(sc.locationId ? [sc.locationId] : [])])],
     teams: [...new Set([...(sc.teamIds ?? []), ...(sc.teamId ? [sc.teamId] : [])])],

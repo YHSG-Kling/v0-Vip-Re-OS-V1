@@ -272,7 +272,7 @@ async function main() {
   const withFig = hold ? String(hold("editorial_review:source_fidelity:figure_not_in_reading:$699,000")) : ""
   check("CONTROL — with its figure recorded the sentence still quotes it (\"states $699,000, which is not in …\")", !hold || /states \$699,000, which is not in this month's market reading/.test(withFig), withFig)
 
-  const NV = await load("app/newsletters/newsletter-view.ts")
+  const NV = await load("lib/kernel/newsletter/section-types.ts") // the newsletter screen's words MOVED here from app/newsletters/newsletter-view.ts (wave 159 QZ lane FK, import budget)
   const timing = fn(NV, "campaignTimingLine")
   const NOW = new Date("2026-12-16T12:00:00Z")
   check("N1 a SENT issue's line is \"Sent <date>\" — never \"Sends\"", /^Sent [A-Z][a-z]{2} \d{1,2}, 2026 at /.test(String(timing?.({ status: "sent", send_date: "2026-11-20T15:00:00Z" }, NOW))), timing ? timing({ status: "sent", send_date: "2026-11-20T15:00:00Z" }, NOW) : absent("campaignTimingLine"))
@@ -353,7 +353,13 @@ async function main() {
   check("O the header stacks below sm (flex-col, sm:flex-row) so the H1 is never squeezed beside the button at 390", /<div class="[^"]*\bflex-col\b[^"]*\bsm:flex-row\b[^"]*"><div class="min-w-0"><h1/.test(okHtml))
   check("O the outside-offers empty line NAMES its next step and offers the same picker", /Next step: start an offer for a buyer, then enter the address of the property listed elsewhere/.test(okText) && startBtns.length >= 2 && /Start an offer on an outside listing/.test(okText), okText.slice(-400))
   check("O the buyer-requests empty line says how a request arrives (the buyer's portal) and the way to start one", /A request lands here when one of your buyers presses .submit an offer. in their buyer portal/.test(okText))
-  const sob = code("app/dashboard/offers/start-offer-button.tsx")
+  // StartOfferButton MOVED into outside-offer-threads.tsx (wave 159 QZ lane FK, import budget): the picker is the file's
+  // tail from its own first helper, newOfferHref, on. Fail closed — no helper, nothing to judge, every check below is red.
+  const oot = code("app/dashboard/offers/outside-offer-threads.tsx")
+  const sobAt = oot.indexOf("function newOfferHref(")
+  const sob = sobAt < 0 ? "" : oot.slice(sobAt)
+  check("O POSITIVE CONTROL: the picker slice is the picker — it holds StartOfferButton and none of the outside-offer cards before it",
+    /export function StartOfferButton\(/.test(sob) && !/listOutsideOffers|AddendumSignaturePanel/.test(sob), sob.slice(0, 120) || absent("newOfferHref in outside-offer-threads.tsx"))
   check("O \"Start an offer\" is only a PICKER in front of the ONE offer flow: it lists the session's buyers (getContacts) and links to /crm/contacts/[id]/offers/new — it writes no offer",
     /getContacts\(\{\s*limit:\s*500\s*\}\)/.test(sob) && /`\/crm\/contacts\/\$\{encodeURIComponent\(contactId\)\}\/offers\/new`/.test(sob) && existsSync(join(ROOT, "app/crm/contacts/[contactId]/offers/new/page.tsx")) && !/\.from\(|\.insert\(|createOffer|submitOffer/.test(blankStrings(sob)) && /isBuyer\(c\.contact_type\)/.test(sob))
   check("O …and a refused contacts read is shown as the refusal, never as \"no buyers\" (stripped)", /if\s*\(!res\.success\)\s*\{\s*setError\(/.test(sob) && /error\s*\?\s*"No buyers can be shown until your contacts load\."/.test(sob))

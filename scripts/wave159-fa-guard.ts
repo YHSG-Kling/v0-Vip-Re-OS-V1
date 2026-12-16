@@ -228,7 +228,7 @@ async function main() {
   const CC = await load("app/dashboard/admin/command-center/command-center-client.tsx")
   const CS = await load("lib/onboarding/critical-setup.ts")
   const METER = await load("app/components/onboarding/critical-setup-meter.tsx")
-  const WORDS = await load("app/dashboard/admin/command-center/words.ts")
+  const WORDS = await load("app/components/layout/plain-label.ts") // namedScopeLabel + basisOnce MOVED here from ./words.ts (wave 159 QZ lane FK, import budget)
   check("the authority kernel, the announcement door, the panel, the board, the setup registry and its meter load",
     !AUTH.__err && !COMM.__err && !EXC.__err && !EF.__err && !CC.__err && !CS.__err && !METER.__err,
     { AUTH: AUTH.__err, COMM: COMM.__err, EXC: EXC.__err, EF: EF.__err, CC: CC.__err, CS: CS.__err, METER: METER.__err })

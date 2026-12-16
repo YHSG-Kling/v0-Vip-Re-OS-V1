@@ -4,7 +4,7 @@ import { listPendingOfferIntentsForAgent } from "@/app/actions/offer-intents"
 import { BuyerOfferRequestsList } from "@/app/components/offer/buyer-offer-requests-list"
 import { listOutsideOffers } from "@/app/actions/buyer-offer/outside-offer-loop"
 import { OutsideOfferThreads } from "./outside-offer-threads"
-import { StartOfferButton } from "./start-offer-button"
+import { StartOfferButton } from "./outside-offer-threads" // MOVED from ./start-offer-button.tsx (wave 159 QZ lane FK, import budget)
 
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Buyer Offer Requests" }
@@ -32,7 +32,7 @@ export default async function BuyerOfferRequestsPage() {
   return (
     <div className="h-full flex flex-col overflow-y-auto">
       {/* WAVE 159 QZ (lane FF): a real page heading, and the "start the offer yourself" the subtitle promised is now a
-          button — the PRIMARY action. It opens a buyer picker in front of the ONE offer flow (start-offer-button.tsx).
+          button — the PRIMARY action. It opens a buyer picker in front of the ONE offer flow (StartOfferButton, outside-offer-threads.tsx).
           The row stacks on a phone so the heading is never truncated beside the button. */}
       <div className="px-4 sm:px-6 py-4 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
