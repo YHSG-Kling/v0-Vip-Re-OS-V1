@@ -205,9 +205,15 @@ export interface ProvisionNumberParams {
   /** Exact candidate (E.164) picked from a search; omit to buy the first match for areaCode. */
   phoneNumber?: string | null
   areaCode?: string | null
-  /** 'agent' rows carry agentUserId; staff-provisioned inventory is 'brokerage'-scoped. */
-  scopeType: "agent" | "brokerage"
+  /** 'agent' rows carry agentUserId; staff-provisioned inventory is 'brokerage'-scoped. Wave 159 QZ (lane QC2): a TEAM's number
+   *  carries teamId (scope_type 'team', already in the CHECK). */
+  scopeType: "agent" | "brokerage" | "team"
   agentUserId?: string | null
+  teamId?: string | null
+  /** An OFFICE's number (wave 159 QZ, lane QC2) is a 'brokerage' line that names its office (locations.id) — scope_type is not
+   *  widened, so every reader of it keeps treating the line as the brokerage's. The column is owner packet m1495
+   *  (tenant_phone_numbers.location_id): refused BEFORE any purchase until it is applied. */
+  locationId?: string | null
   /** agents.id — for the phone_number_events FK line (null for brokerage scope). */
   agentId?: string | null
   /** phone_number_events.source — e.g. 'staff_provisioned'. */
@@ -225,7 +231,10 @@ export type ProvisionNumberResult =
   | { ok: true; phoneNumber: string; twilioSid: string | null; numberRowId: string | null; credTier: TwilioCreds["tier"]; bound: boolean; bindNote?: string; billing?: "included" | "overage"; monthlyOverageCents?: number; /** wave 81D: the automatic carrier-registration kickoff outcome (honest; may be "not kicked" with the reason). */ registration?: CarrierKickoffResult }
   /** `priceNotConfigured` (wave 140J): the overage rate for this tier is not administered —
    *  the purchase was refused BEFORE Twilio and the platform incident was raised. Not a cap. */
-  | { ok: false; error: string; notConfigured?: boolean; capReached?: boolean; priceNotConfigured?: boolean }
+  /** `spendCapRequired` / `overSpendCap` (wave 159 QZ, lane QC2): a PAID number (beyond the plan's included count) refused
+   *  BEFORE Twilio because no monthly telephone spending cap is recorded, or because it would not fit the recorded one.
+   *  `packetPending` names the owner packet a scope waits on (an office number — m1495). */
+  | { ok: false; error: string; notConfigured?: boolean; capReached?: boolean; priceNotConfigured?: boolean; spendCapRequired?: boolean; overSpendCap?: boolean; packetPending?: string }
 
 /** The full purchase pipeline — the ONE implementation both the tenant action
  *  and the staff console run. Failures are honest: a purchase that lands but
@@ -248,6 +257,33 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
     }
     billing = verdict.billing
     monthlyOverageCents = verdict.monthlyOverageCents ?? 0
+    // QZ08 (wave 159 round QZ, lane QC2) — NO UNCAPPED SPEND. A paid number (beyond the bundle) is bought only under the
+    // monthly telephone spending cap the finance seat recorded, and only when every paid number, this one included, fits it
+    // (lib/billing/phone-plan-resolve.ts judgeTelephoneSpend). Counted and read with their errors — a refused read refuses.
+    const { readTelephoneSpend } = await import("@/lib/billing/phone-plan-resolve")
+    const spend = await readTelephoneSpend(svc, params.brokerageId)
+    if (!spend.ok) return { ok: false, error: spend.error }
+    if (!spend.verdict.allowed) return { ok: false, error: spend.verdict.reason ?? "This number would be paid beyond your plan — nothing was bought.", spendCapRequired: spend.verdict.capRequired, overSpendCap: !spend.verdict.capRequired && spend.verdict.perNumberCents !== null }
+    if (spend.verdict.paid) { billing = "overage"; monthlyOverageCents = spend.verdict.perNumberCents ?? monthlyOverageCents }
+  }
+
+  // The owner a number is FOR, settled before anything is bought: a team number names a team of THIS tenant; an office number
+  // names an office of this tenant AND needs owner packet m1495 (tenant_phone_numbers.location_id) — probed live, so an office
+  // purchase is refused in words, never bought and then refused by the save (PGRST204 refuses the whole insert).
+  if (params.locationId && params.scopeType !== "brokerage") return { ok: false, error: "An office's number is the brokerage's line for that office — it cannot also be an agent's or a team's. Nothing was bought." }
+  if (params.scopeType === "team" || params.locationId) {
+    const isTeam = params.scopeType === "team"
+    const ownerId = isTeam ? params.teamId : params.locationId
+    const table = isTeam ? "teams" : "locations"
+    if (!ownerId) return { ok: false, error: "Choose the team this number is for — nothing was bought." }
+    const { data: owner, error: ownerErr } = await svc.from(table).select("id").eq("id", ownerId).eq("brokerage_id", params.brokerageId).maybeSingle()
+    if (ownerErr || !owner) return { ok: false, error: `That ${isTeam ? "team" : "office"} is not part of your brokerage${ownerErr ? ` (${ownerErr.message})` : ""} — nothing was bought.` }
+    if (!isTeam) {
+      const { error: probeErr } = await svc.from("tenant_phone_numbers").select("location_id").eq("brokerage_id", params.brokerageId).limit(1)
+      const code = (probeErr as { code?: string } | null)?.code
+      if (probeErr && (code === "42703" || code === "PGRST204")) return { ok: false, error: "Office telephone numbers are not switched on yet (owner packet m1495 is not applied) — nothing was bought.", packetPending: "m1495" }
+      if (probeErr) return { ok: false, error: `Office numbers could not be checked (${probeErr.message}) — nothing was bought.` }
+    }
   }
 
   const creds = await resolveCreds(svc, params.brokerageId)
@@ -294,6 +330,8 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
     agent_user_id: params.scopeType === "agent" ? params.agentUserId ?? null : null,
     brokerage_id: params.brokerageId,
     scope_type: params.scopeType,
+    ...(params.scopeType === "team" ? { team_id: params.teamId ?? null } : {}),
+    ...(params.locationId ? { location_id: params.locationId } : {}),
     phone_number: targetNumber,
     phone_digits: normalizePhoneE164(targetNumber) ?? targetNumber.replace(/\D/g, ""), // R2C-12 rest (159X3): the ONE stored spelling
     twilio_number_sid: purchasedSid,

@@ -628,7 +628,7 @@ const CAPS: Cap[] = [
     src: SRC_159 + " (Y7A, Y7B)", keys: ["md:sso_domain_proof_by_dns_txt", "md:websites_numbers_and_domains_granted_under_proof", "acc:G159-N17", "acc:G159-N26"], covers: ["r159_consent_domain_security", "r_public_entry"],
     chain: "tenant SSO → writeSsoDomainProof → provenSsoDomains → login; custom domain → ownershipIsLive → embed",
     status: "OWNER HELD", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "DNS records and IdP configuration per tenant (G159-N17)",
-    ev: [["lib/platform/tenant-sso.ts", 948, "writeSsoDomainProof", "d"], ["app/actions/tenant-sso.ts", 310, "writeSsoDomainProof", "c"], ["lib/platform/custom-domains.ts", 966, "ownershipIsLive", "d"], ["app/actions/custom-domains.ts", 801, "ownershipIsLive", "c"]],
+    ev: [["lib/platform/tenant-sso.ts", 948, "writeSsoDomainProof", "d"], ["app/actions/tenant-sso.ts", 310, "writeSsoDomainProof", "c"], ["lib/platform/custom-domains.ts", 966, "ownershipIsLive", "d"], ["app/actions/custom-domains.ts", 815, "ownershipIsLive", "c"]],
     note: "Identity is deterministic; code complete, live DNS owner-held." },
   { id: "lead_contact_assignment", wave: 159, band: "158–159", req: "Lead → contact assignment: leads belong to the brokerage; a qualified lead reaches the right agent by territory / office / tier; TC pools by admin rule.",
     src: SRC_159 + " (Y5, T) + CLAUDE.md §5 + acceptance OC-C18 / OC-C19 / G159-N11", keys: ["md:zip_territories_and_coordinator_pools", "md:lead_assignment_method", "md:contact_taxonomy_lead_is_not_contact_and_auto_enrich_once", "acc:OC-C18", "acc:OC-C19", "acc:G159-N11"], covers: ["j_lead_contact"],

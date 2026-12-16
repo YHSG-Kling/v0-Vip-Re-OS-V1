@@ -13,7 +13,7 @@ const menuItems: Array<{ label: string; href: string; personal: boolean }> = [
   { label: 'Integrations', href: '/settings/integrations', personal: true },
   { label: 'Connections', href: '/settings/connections', personal: true },
   { label: 'CRM Sync', href: '/settings/crm', personal: true },
-  { label: 'Phone / SMS', href: '/settings/phone', personal: true },
+  { label: 'Website and telephone', href: '/settings/phone', personal: true },
   { label: 'Brand Voice', href: '/settings/brand-voice', personal: true },
   { label: 'AI Avatar & Voice', href: '/dashboard/settings/twin-studio', personal: true },
   { label: 'Branding', href: '/settings/branding', personal: true },

@@ -154,3 +154,86 @@ export async function loadTenantPhoneMeter(
   // WHERE an unpriced voice / SMS rate should page staff from is an owner question (lane 155R27 notes), not a read's job.
   return { tier, allowance, meter, month: m }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE TELEPHONE SPENDING CAP (wave 159 round QZ, lane QC2 — gate QZ08: "no unintended spend").
+// A number beyond the plan's included count is PAID — overageNumberCents every month, on the tenant's invoice. Before this
+// the tenant purchase door (lib/voice/number-provisioning.ts provisionNumber) bought it with no ceiling at all: the plan's
+// maxNumbers is a runaway backstop, not a budget, and it is null on the larger tiers. Now a paid number is bought only under a
+// MONTHLY TELEPHONE SPENDING CAP that the brokerage's finance seat recorded (brokerages.billing_metadata.telephone_spend_cap_cents
+// — the same carry-bag as seat_spend_cap_cents; set by app/actions/phone-provisioning.ts setTelephoneSpendCapAction), and only
+// when the monthly total of every paid number, this one included, fits it. No cap recorded is a refusal in words — never "no
+// limit". A number inside the bundle needs no cap (it costs nothing extra). FAIL CLOSED: a count or a cap that cannot be read
+// refuses the purchase (the allowance read above counts a refused read as zero, which would price a paid number as included).
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** brokerages.billing_metadata key — ONE spelling, read by the purchase door, the cap setter and the presence board. */
+export const TELEPHONE_SPEND_CAP_KEY = "telephone_spend_cap_cents" as const
+
+/** The recorded monthly telephone spending cap (cents), or null when none is recorded. */
+export function parseTelephoneSpendCap(billingMetadata: unknown): number | null {
+  const v = billingMetadata && typeof billingMetadata === "object" ? (billingMetadata as Record<string, unknown>)[TELEPHONE_SPEND_CAP_KEY] : null
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
+}
+
+export interface TelephoneSpendVerdict {
+  /** True when the number(s) being added land beyond the plan's included count. */
+  paid: boolean
+  allowed: boolean
+  /** True when the refusal is "no cap recorded" (the finance seat sets one), not "over the cap". */
+  capRequired: boolean
+  capCents: number | null
+  perNumberCents: number | null
+  /** Monthly cents of EVERY paid number once these are added (0 inside the bundle; null when no rate is set). */
+  projectedMonthlyCents: number | null
+  /** Tenant-facing sentence when refused (names no provider). */
+  reason: string | null
+}
+
+const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`
+
+/** PURE. May `adding` more numbers be bought under this plan and this cap? */
+export function judgeTelephoneSpend(p: { activeNumbers: number; includedNumbers: number; overageNumberCents: number | null; capCents: number | null; adding?: number }): TelephoneSpendVerdict {
+  const adding = Math.max(1, Math.floor(p.adding ?? 1))
+  const paidCount = Math.max(0, Math.max(0, p.activeNumbers) + adding - Math.max(0, p.includedNumbers))
+  const base = { capCents: p.capCents, perNumberCents: p.overageNumberCents }
+  if (paidCount === 0) return { ...base, paid: false, allowed: true, capRequired: false, projectedMonthlyCents: 0, reason: null }
+  if (p.overageNumberCents === null) {
+    return { ...base, paid: true, allowed: false, capRequired: false, projectedMonthlyCents: null, reason: "A number beyond the ones your plan includes has no price set yet, so none can be added — nothing was bought." }
+  }
+  const projected = paidCount * p.overageNumberCents
+  if (p.capCents === null) {
+    return { ...base, paid: true, allowed: false, capRequired: true, projectedMonthlyCents: projected, reason: `This number would be paid beyond your plan (${usd(p.overageNumberCents)} a month). Your brokerage's finance admin must set a monthly telephone spending cap first — nothing was bought.` }
+  }
+  if (projected > p.capCents) {
+    return { ...base, paid: true, allowed: false, capRequired: false, projectedMonthlyCents: projected, reason: `Paid numbers would come to ${usd(projected)} a month, over your ${usd(p.capCents)} monthly telephone spending cap — nothing was bought. Raise the cap or release a number first.` }
+  }
+  return { ...base, paid: true, allowed: true, capRequired: false, projectedMonthlyCents: projected, reason: null }
+}
+
+/**
+ * The spend verdict from live rows: the plan's bundle and rate (the same resolver the allowance uses), the ACTIVE number count
+ * and the recorded cap — each read with its error checked. A refused read is `ok:false` (the purchase door refuses), never a guess.
+ */
+export async function readTelephoneSpend(
+  svc: Svc,
+  brokerageId: string,
+  adding = 1,
+): Promise<{ ok: true; verdict: TelephoneSpendVerdict; activeNumbers: number; includedNumbers: number } | { ok: false; error: string }> {
+  const { allowance } = await resolveTenantPhoneAllowance(svc, brokerageId)
+  const { count, error: countErr } = await svc
+    .from("tenant_phone_numbers")
+    .select("id", { count: "exact", head: true })
+    .eq("brokerage_id", brokerageId)
+    .eq("is_active", true)
+  if (countErr) return { ok: false, error: `Your active numbers could not be counted (${countErr.message}) — nothing was bought.` }
+  const { data: b, error: bErr } = await svc.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle()
+  if (bErr || !b) return { ok: false, error: `Your telephone spending cap could not be read${bErr ? ` (${bErr.message})` : ""} — nothing was bought.` }
+  const activeNumbers = count ?? 0
+  const verdict = judgeTelephoneSpend({
+    activeNumbers, includedNumbers: allowance.includedNumbers, overageNumberCents: allowance.overageNumberCents,
+    capCents: parseTelephoneSpendCap((b as { billing_metadata?: unknown }).billing_metadata), adding,
+  })
+  return { ok: true, verdict, activeNumbers, includedNumbers: allowance.includedNumbers }
+}

@@ -2664,3 +2664,57 @@ File: `supabase/migrations/m1471-a-video-ads-hook-and-hold-are-counted-not-guess
 One more use, which the finder counts as unresolved (the row is built in `toAdPerformanceRow` and inserted through a variable): `lib/ads/ad-performance-ingest.ts` `insertAdPerformanceReading` writes the three counts when a provider reports them. On today's schema the write is refused PGRST204 and the reading is re-written without them; the caller is told `videoCountsDropped`. The reading is never lost. The guard drives this path too, under `RA08 PACKET-ONLY WRITE (m1471 NOT applied)`.
 
 **Owner one-liner.** Once this runs, every video ad shows how many people watched the first three seconds, how many watched to the end, and how many clicked your link. Before it, those numbers are marked "not measured" and are never made up.
+
+---
+
+## Packet — m1495: an office's telephone number names its office (round QZ, lane QC2, QZ08)
+
+File: `supabase/migrations/m1495-an-office-number-names-its-office.sql` (wave 159 round QZ, lane QC2; owner request: "an area for their website that gets created when they purchase the subscription and numbers. their users (agents or team leads) get websites and number options and each branch location too"). Independent of every other packet. It can run before or after m1403, because m1403's "a scoped line names its owner" CHECK is a different constraint and this packet does not touch the `scope_type` CHECK.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 11–17). `tenant_phone_numbers` has a column for an agent's line (`agent_user_id`) and a team's line (`team_id`), but none for an office (`locations.id`). A branch office's number can only be saved as a plain brokerage line. The Website and telephone page (`/settings/phone`, `lib/kernel/tenant-creation.ts` `buildPresenceBoard`) would then list it as the brokerage's main number, and the office would read "no number". The packet adds the missing half: ONE column that names the office.
+
+An office's number stays a `brokerage` line, and `scope_type` is not widened. So every reader of `scope_type` (inbound routing, carrier registration, the voice lane) keeps treating it as the brokerage's line, which is what an office line is. `location_id` only says which office it answers for.
+
+**Until it is applied** (file lines 18–24), the code holds visibly and never passes silently:
+- every office's Telephone line is ON HOLD with the sentence "Office telephone numbers are not switched on yet (owner packet m1495 is not applied).";
+- an office's number request is recorded HELD, never pending;
+- the purchase core refuses an office number BEFORE anything is bought.
+
+**The change** (STEP 0–2, SQL lines 36–69):
+- **Step 0** refuses the whole packet if either table is missing.
+- **Step 1** adds `location_id uuid references public.locations(id) on delete set null`, a partial index (IF NOT EXISTS) and a column comment. A deleted office leaves its number as the brokerage's line, never a dangling id.
+- **Step 2** adds `tenant_phone_numbers_office_line_is_brokerage`, `check (location_id is null or scope_type = 'brokerage')`: only a brokerage line names an office, never an agent's or a team's. It is added NOT VALID and then validated (every existing row has no office, so validation is instant). It declares no `IN` / `ANY` vocabulary, so `scripts/check-vocabularies.ts` does not change.
+
+There is no new table and no policy change. The existing tenant policies on `tenant_phone_numbers` already pin every read and write to the caller's brokerage.
+
+**BEFORE readback** (file lines 26–34), all three must hold before running it:
+- B1: the column is absent.
+- B2: the office CHECK is absent.
+- B3: row security is on and `public.locations` exists.
+
+**AFTER readback** (file lines 71–91):
+- **Positive:**
+  - A1: `location_id` is a nullable uuid.
+  - A2: the foreign key is SET NULL.
+  - A3: the office CHECK is validated.
+  - A4: row security is still on.
+  - A5: a brokerage line naming an office inserts, inside BEGIN … ROLLBACK.
+- **Negative:**
+  - A6: an agent's line naming an office is refused (23514).
+  - A7: an office that does not exist is refused (23503).
+  - Both run inside BEGIN … ROLLBACK.
+- Then the integrator regenerates `scripts/schema-snapshot.ts` (the column) and `scripts/schema-fk-map.ts` (the foreign key), and removes the rows below.
+
+**Rollback** (file lines 92–99). It is safe at any time: an office line simply becomes the brokerage's line again. It drops the office CHECK, the index and the column. The code then holds again, and numbers already bought for an office keep answering as brokerage lines.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/kernel/tenant-creation.ts` | `readPresenceFacts` | read | `tenant_phone_numbers.location_id` | `test:wave159-qc2` | `QZ08 PACKET-ONLY READ (m1495 NOT applied)` | It drives the Website and telephone board on today's live schema, built with `missingColumns: { tenant_phone_numbers: ["location_id"] }`, so the first read is refused 42703. The reader re-reads without the column, and every number the tenant has still shows. The board says office numbers are held. Each office's Telephone line is ON HOLD with the sentence naming owner packet m1495, and never pending or live. The positive control, on the post-packet schema, shows an office's number on that office's line. |
+| `lib/voice/number-provisioning.ts` | `provisionNumber` | read | `tenant_phone_numbers.location_id` | `test:wave159-qc2` | `QZ08 PACKET-ONLY PROBE (m1495 NOT applied)` | The same schema, through the real purchase door `purchaseBrokerageNumberAction` with an office named. The probe is refused 42703, and the door returns `ok: false` with "not switched on yet (owner packet m1495 is not applied) — nothing was bought". It also returns `packetPending: "m1495"`. The counted provider seam records 0 calls, and no `tenant_phone_numbers` row is written. |
+| `lib/voice/number-provisioning.ts` | `provisionNumber` | write | `tenant_phone_numbers.location_id` | `test:wave159-qc2` | `QZ08 PACKET-ONLY WRITE (m1495 NOT applied)` | The office insert is reached only after the probe passes, so on today's schema it is never sent and PGRST204 cannot strand a bought number. The guard proves that order: it shows 0 writes and 0 provider calls before the packet. On the post-packet schema, the same door saves one row with `scope_type` `brokerage` and that office's `location_id`, and it is read back on the office's line, never as the brokerage's main number. A brokerage or team purchase never names the column, so it works the same on both schemas. |
+
+**Owner one-liner.** Once this runs, each branch office can have its own local number, shown under that office. Before it, office numbers say "on hold", and nothing is ever bought for an office.
