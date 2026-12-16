@@ -2925,3 +2925,68 @@ No new table is added, so there is no new RLS. The table's existing row-level se
 Until the packet is applied, a newsletter that the compliance officer wrote is held, and the takeover action says why. Nothing is sent under the brokerage's name without a named seat.
 
 **Owner one-liner.** When your compliance officer drafts a brokerage newsletter, you — or a seat you have given marketing authority for the brokerage — can take it over in one step. It keeps who wrote it, records who took it over and why, and goes back for approval before it is sent.
+
+---
+
+## Packet — m1565: a signed-in read of users asks one definer helper and never loops (round QZ, live-SQL lane, the N28 AFTER P0)
+
+File: `supabase/migrations/m1565-a-signed-in-read-of-users-asks-one-definer-helper-and-never-loops.sql` (wave 159 round QZ, the live-SQL lane; the P0 the N28 AFTER run of 2026-12-16 found, round QZ evidence 02-applies.md §55). It depends only on packets already applied live (m964's policy and the five definer helpers it calls), and no other packet depends on it. The number was claimed by derivation: m1535 was the highest file on every branch and worktree, the lane reservations ran to m1564 (round QZ lane QX held m1560–m1564; Batch C holds m1590–m1594), and m1565 was the first number neither a file nor a reservation held. `scripts/schema-drift-guard.ts` layer 4 holds it unique.
+
+**Who runs it:** nobody yet. It runs only after the independent review the integrator ordered has passed. Then the integrator runs it through the Supabase MCP as `postgres` under the owner's §10 authorization of 2026-12-15, or the owner runs it in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. Step 0 (file lines 80–97) refuses the whole packet, changing nothing, if the live policy is not the m964 text it was proven against (md5 of its qual `72ce6331db3522c67685c60223a832f3`), if the helper already exists, or if any of the five helpers it calls is missing or is not SECURITY DEFINER.
+
+**Why** (file lines 10–20). `users.users_same_brokerage_select` (m964) reads `vendor_bookings`, `user_role_assignments` and `vendor_assignments` JOIN `agents` AS THE CALLER. Their own read policies therefore run inside it, and two of them read `users` again:
+- `agents.agents_read_brokerage` reads the caller's `users` row for its type;
+- `user_role_assignments.user_role_assignments_select_brokerage` reads the caller's `users` row for its brokerage.
+
+PostgreSQL sees the loop when it plans the query and refuses with 42P17, "infinite recursion detected in policy for relation users", before any row is judged. Every read policy that asks `users` for the caller's type inherits the loop. The N28 AFTER run measured 21 of 21 signed-in reads failing for three product seats (agent …0005, admin …0001, broker …0002) on `users` (the seat's own row), `agents`, `contacts`, `listings`, `listing_agreements`, `transactions` and `showing_requests`. It fails closed, so no row leaks, but every browser-session read of those tables is broken.
+
+**The change** (file lines 22–41, SQL lines 101–155).
+- One function, `public.vendor_seat_counterpart_user_ids()`: STABLE, SECURITY DEFINER, `search_path` pinned to `''`, no parameter (it answers for `auth.uid()` and nobody else). EXECUTE is revoked from PUBLIC and `anon` and granted to `authenticated`. It returns the two sets the policy computed inline: the people who booked one of the caller's vendors, and the agents who assigned one of the caller's vendors.
+- `ALTER POLICY users_same_brokerage_select`: the same name, command (SELECT) and role (`authenticated`), and every other arm unchanged. Only the two inline subqueries become `id IN (SELECT public.vendor_seat_counterpart_user_ids())`.
+- The rows admitted are exactly the same. Read as the caller, each inner read was filtered by that table's own read policies (no RESTRICTIVE policy exists on any of the five tables). The helper keeps every filter that could drop a row: `vendor_assignments_tenant_select` and `agents_read_own` / `agents_read_brokerage` are carried into its WHERE clause verbatim. The `user_role_assignments` and `vendor_bookings` reads ask only for rows their own policies already admit.
+
+No table, column or CHECK changes, so there is no cache to regenerate.
+
+**BEFORE readback** (file lines 72–78):
+- query 1: `users` has two policies, `"Users can update own row"` (UPDATE) and `users_same_brokerage_select` (SELECT, `authenticated`, md5(qual) `72ce6331db3522c67685c60223a832f3`);
+- query 2: `to_regprocedure('public.vendor_seat_counterpart_user_ids()')` is NULL;
+- query 3: as a signed-in product seat, inside BEGIN … ROLLBACK, reading the seat's own `users` row fails with 42P17 (this packet's reason).
+
+**AFTER readback** (file lines 159–177). Every probe runs inside BEGIN … ROLLBACK, so nothing persists.
+- **Positive:**
+  - the policy is still SELECT for `authenticated`, and its qual names the helper and none of `vendor_bookings`, `vendor_assignments`, `agents` or `user_role_assignments`;
+  - the function is SECURITY DEFINER, STABLE, `search_path=""`, with no argument, and `authenticated` may execute it;
+  - each product seat's reads of the seven tables return counts, not 42P17;
+  - for EVERY `users` row taken as the seat, the ids it now reads equal the ids the m964 predicate, evaluated verbatim as that seat, admits;
+  - a vendor seat reads exactly its own row plus the booker and the assigning agent of its own tenant.
+- **Negative:**
+  - `anon` may not execute the helper (42501);
+  - each seat of tenant A reads 0 of tenant B's rows in the seven tables, and updates or deletes 0 of them; tenant B's seat gets the same against tenant A;
+  - an office-pinned broker with no tenant leadership grant reads, updates and deletes 0 contacts of a sibling office;
+  - the vendor seat does not read a tenant-B person who booked the same vendor, or a tenant-B agent who assigned it.
+
+**Proof, 2026-12-16 (one rolled-back transaction on the live database; NOT applied).** The integrator ordered it, and it is recorded in round QZ evidence 04-recursion-fix.md. One DO block checked the three literals it executes against this file, then:
+1. measured R0 (21 of 21 reads fail 42P17);
+2. ran Step 0 and the body;
+3. read the DDL back;
+4. ran the reads on live rows and with demo fixtures: two offices in tenant A, a broker pinned to one of them, and tenant-A and tenant-B rows in each of the seven tables plus a vendor, a booking and an assignment, including a tenant-B booking and assignment of the same vendor;
+5. ran the exactness test, the vendor probe, and the cross-tenant and cross-office negatives;
+6. ran this file's rollback text;
+7. ended in RAISE, so every effect was undone.
+
+The results:
+- 0 of 21 reads failed, both on live rows and with fixtures.
+- The new policy and the m964 predicate admit the same set for all 23 `users` rows.
+- The vendor seat read exactly {…0004, …0005, …0010}.
+- `anon` was refused 42501.
+- All 51 cross-tenant read/update/delete negatives (3 seats × 7 reads, 5 updates and 5 deletes) were PASS, each against a target row that existed, so none was INCONCLUSIVE.
+- The office negatives and the agent's own-contact positive were PASS.
+- The rollback text restored md5(qual) `72ce6331db3522c67685c60223a832f3`, and with it the 42P17.
+
+A separate read afterwards found the live policy, the ledger (1062, head `20261216043543`) and every fixture table unchanged.
+
+**Rollback** (file lines 179–192, exact). Run it for a wrong row set only, because it brings back the 42P17 loop. It restores the policy to the m964 expression with each name schema-qualified (PostgreSQL stores the same expression: md5(qual) `72ce6331db3522c67685c60223a832f3` again, as the proof measured) and then drops the function.
+
+**Code waiting on this packet:** none. No code change goes with it, and the code is the same before and after. Until it runs, browser-session reads of the seven tables keep failing closed with 42P17.
+
+**Owner one-liner.** Once this runs, signed-in people can read their own profile, their contacts, listings, deals and showings again. Today every one of those reads is refused by a loop in the database's own rules. Nobody sees anything they could not see before.

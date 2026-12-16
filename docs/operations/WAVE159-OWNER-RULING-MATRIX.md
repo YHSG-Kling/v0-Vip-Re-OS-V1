@@ -219,7 +219,8 @@ missing target row or a refusal that came before the policy is not a pass). REFU
 for relation users" (21 of 21 reads, three product seats). It fails closed — nothing leaks — but browser-session reads of those
 tables are broken. The cycle starts at m964's `users_same_brokerage_select` and runs through `user_role_assignments` and
 `agents`; m1374, m1375, m1386–m1388, m1398, m1400 and m1465 added policies that now reach it. The fix is a NEW reviewed packet
-(SECURITY DEFINER helpers on `auth.uid()` only), proven in a rolled-back transaction and NOT applied.
+(SECURITY DEFINER helpers on `auth.uid()` only): m1565, proven 2026-12-16 in one rolled-back transaction on the live database
+(round QZ evidence 04-recursion-fix.md) and NOT applied until the independent review passes.
 
 **Privileged steps NOT performed** (postgres is not a member of either role, and none was attempted):
 - Storage Steps 1 and 2 (the storage policies) need `supabase_storage_admin`.

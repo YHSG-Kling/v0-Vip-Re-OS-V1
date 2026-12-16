@@ -406,7 +406,12 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // m1369 its readers are not moved; m1472 = m1388 Part B, after every reader migration; m1500 the owner's call;
 // m1510 team_members holds 0 rows) and the five owner storage / retired-index packets from earlier waves
 // (m739, m771, m795, m855, m875). 62 − 52 = 10, every file named.
-const NOT_APPLIED_BASELINE = 10 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 10 → 11 (wave 159 round QZ, the live-SQL lane, 2026-12-16 — the P0 its N28 AFTER run found; owner SQL packet, NOT APPLIED,
+// proven only inside one rolled-back transaction and held for independent review before any apply):
+// m1565-a-signed-in-read-of-users-asks-one-definer-helper-and-never-loops.sql (users_same_brokerage_select reads a vendor
+// seat's counterparts through one SECURITY DEFINER helper, so a signed-in read of users no longer recurses, 42P17).
+// 10 + 1 = 11, every file named.
+const NOT_APPLIED_BASELINE = 11 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate
