@@ -64,6 +64,7 @@ import { join, relative, basename } from "node:path"
 import { createHash } from "node:crypto"
 import { memSupabase } from "./in-memory-supabase"
 import { stripComments, blankStrings, blankComments } from "./strip-comments"
+import { bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 
 const ROOT = process.env.W159L_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -671,9 +672,17 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   const typed = docs.filter((d) => d.approvalContractType !== null)
   check(`J5 every approval type the roles name is a live CHECK value (${typed.map((d) => d.approvalContractType).join(", ")} ⊆ ${liveTypes.join(", ")})`, liveTypes.length > 0 && typed.length > 0 && typed.every((d) => liveTypes.includes(d.approvalContractType)))
   const packet = blankComments(raw("supabase/migrations/m1353-platform-legal-document-set-approval-types.sql").replace(/^--.*$/gm, ""))
-  const packetHeader = raw("supabase/migrations/m1353-platform-legal-document-set-approval-types.sql").split("\n")[0] ?? ""
-  check("J6 the owner SQL packet m1353 is NOT APPLIED and its CHECK names every document that has no approval type yet, plus the three live values",
-    /^-- OWNER SQL PACKET — NOT APPLIED — Wave 159$/.test(packetHeader) && typeless.every((d) => packet.includes(`'${d.key}'`)) && ["subscription_agreement", "privacy_notice", "consent_wording"].every((v) => packet.includes(`'${v}'`)) && !/APPLIED LIVE/.test(raw("supabase/migrations/m1353-platform-legal-document-set-approval-types.sql")))
+  // By STATE (scripts/packet-register.ts), never pinned to the NOT APPLIED header — the integrator's stamp would turn that pin red
+  // because the work finished (CLAUDE.md §2). UNAPPLIED: scripts/check-vocabularies.ts does not yet hold the packet's CHECK, and J4
+  // shows a typeless document cannot bind; STAMPED: every value of the packet's CHECK is in the regenerated vocabulary cache.
+  const m1353 = raw("supabase/migrations/m1353-platform-legal-document-set-approval-types.sql")
+  const CACHES = schemaCaches(ROOT)
+  const stateJudge = (c: string, k: typeof CACHES) => [...stagedCacheProblems(c, k).problems, ...bodyClaimsApplied(c)]
+  const st1353 = stagedCacheProblems(m1353, CACHES)
+  check(`J6 the owner SQL packet m1353 is in an admitted state (${st1353.state ?? "neither"}) — UNAPPLIED: the vocabulary cache does not hold its CHECK · STAMPED: every value is in the regenerated cache — and its CHECK names every document that has no approval type yet, plus the three live values`,
+    !!m1353 && st1353.state !== null && st1353.cacheable === 1 && stateJudge(m1353, CACHES).length === 0 && typeless.every((d) => packet.includes(`'${d.key}'`)) && ["subscription_agreement", "privacy_notice", "consent_wording"].every((v) => packet.includes(`'${v}'`)), { state: st1353.state, problems: st1353.problems })
+  const c1353 = m1353 ? twoStateControl(m1353, CACHES, stateJudge) : ["m1353 absent"]
+  check("J6 POSITIVE CONTROL (both states) the rule admits m1353 headed NOT APPLIED before the apply and stamped after the regeneration, refuses either head against the crossed vocabulary caches, and refuses every near-miss head", c1353.length === 0, c1353)
   const lbr = agreement.legalBindingRequired
   check("J7 production is read from the hosting environment: production → required; preview, development, a bare script → not",
     typeof lbr === "function" && lbr({ VERCEL_ENV: "production" }) && !lbr({ VERCEL_ENV: "preview", NODE_ENV: "production" }) && lbr({ NODE_ENV: "production" }) && !lbr({ NODE_ENV: "development" }) && !lbr({}))

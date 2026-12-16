@@ -69,6 +69,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { randomUUID } from "node:crypto"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase } from "./in-memory-supabase"
+import { bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 // PROOF REACH (lane 159U): this guard loads lib/marketing/content-catalog.ts at runtime (load() below), so the static import graph cannot see it; this
 // erased type-only import states the dependency (no runtime effect) so scripts/opposite-missing-census.ts counts CATALOG_CHANNEL_LABEL as read by a proof.
 import type {} from "../lib/marketing/content-catalog"
@@ -927,9 +928,18 @@ async function section9(cat: any) {
         !writesDelivered(senderCode) && writesDelivered(fanCode) && ["app/actions/email-campaigns.ts", "lib/marketing/engagement-rollup.ts", "lib/marketing/content-catalog.ts"].every((p) => !writesDelivered(code(p))))
       check("POSITIVE CONTROL: the same finder sees the base sender's write of the accepted count", writesDelivered(`await svc.from("email_campaigns").update({ status: "sent", recipient_count: recipients, delivered_count: sent }).eq("id", campaignId)`))
       const packet = raw("supabase/migrations/m1360-an-email-handed-to-the-provider-is-not-a-delivery.sql")
-      check("§9g the accepted number gets its own column by an OWNER SQL PACKET (m1360, NOT APPLIED, with a rollback) — and no code names the column before it exists",
-        /^-- OWNER SQL PACKET — NOT APPLIED — Wave 159\n/.test(packet) && /ADD COLUMN IF NOT EXISTS accepted_count integer/.test(packet) && /-- ═══ ROLLBACK[\s\S]*DROP COLUMN IF EXISTS accepted_count/.test(packet)
-          && ["lib/marketing/email-campaign-sender.ts", "lib/outcomes/provider-event-fanout.ts", "lib/marketing/content-catalog.ts", "app/api/webhooks/sendgrid-events/route.ts"].every((p) => !/\baccepted_count\b/.test(blankStrings(code(p))) && !/["']accepted_count["']/.test(code(p))))
+      // By STATE (scripts/packet-register.ts), never pinned to the NOT APPLIED header — the integrator's stamp would turn that pin red
+      // because the work finished (CLAUDE.md §2). UNAPPLIED: the column is in no cache and no code names it before it exists.
+      // STAMPED: it is in the regenerated scripts/schema-snapshot.ts, and code may name it.
+      const CACHES = schemaCaches(ROOT)
+      const stateJudge = (c: string, k: typeof CACHES) => [...stagedCacheProblems(c, k).problems, ...bodyClaimsApplied(c)]
+      const st = stagedCacheProblems(packet, CACHES)
+      const namers = ["lib/marketing/email-campaign-sender.ts", "lib/outcomes/provider-event-fanout.ts", "lib/marketing/content-catalog.ts", "app/api/webhooks/sendgrid-events/route.ts"].filter((p) => /\baccepted_count\b/.test(blankStrings(code(p))) || /["']accepted_count["']/.test(code(p)))
+      check(`§9g the accepted number gets its own column by an OWNER SQL PACKET (m1360, ${st.state ?? "neither"}, with a rollback) — UNAPPLIED: the column is in no cache and no code names it before it exists · STAMPED: it is in the regenerated schema snapshot`,
+        !!packet && st.state !== null && st.cacheable === 1 && stateJudge(packet, CACHES).length === 0 && /ADD COLUMN IF NOT EXISTS accepted_count integer/.test(packet) && /-- ═══ ROLLBACK[\s\S]*DROP COLUMN IF EXISTS accepted_count/.test(packet)
+          && (st.state === "stamped" || namers.length === 0), { state: st.state, problems: st.problems, namers })
+      const c1360 = packet ? twoStateControl(packet, CACHES, stateJudge) : ["m1360 absent"]
+      check("§9g POSITIVE CONTROL (both states) the rule admits m1360 headed NOT APPLIED before the apply and stamped after the regeneration, refuses either head against the crossed caches, and refuses every near-miss head", c1360.length === 0, c1360)
     }
     G.__W159K2.db = null
   }

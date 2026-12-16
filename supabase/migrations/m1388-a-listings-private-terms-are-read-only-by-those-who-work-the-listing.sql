@@ -3,12 +3,12 @@
 -- m1388 — A LISTING'S PRIVATE TERMS ARE READ ONLY BY THE PEOPLE WHO WORK THE LISTING (lane 159W, finding R2E-04, P1).
 --
 -- WHO RUNS IT: the OWNER, in the Supabase SQL editor of project hrvaqgvukzxfskkcrwbt, as postgres, after reading
--- docs/operations/WAVE159-OWNER-SQL-PACKETS.md, "Packet — m1388". No lane and no integrator applies it. TWO PARTS, EACH ITS OWN
--- TRANSACTION. PART A (the reach rule, the read door and the two row policies) can run on its own and changes no column grant, so
--- it breaks no reader. PART B (the column revoke that actually hides the private terms) must NOT run until the CODE PRECONDITION
--- table in the packets document has no BREAKS row left: 55 client sites would be refused whole today (see CODE
--- PRECONDITION below). APPLY ORDER: m1349, then m1375 (Part A's step 0 refuses without it), then m1386 (Part A's step 0 refuses
--- without it: this packet replaces ONE of m1386's policies), then this packet.
+-- docs/operations/WAVE159-OWNER-SQL-PACKETS.md, "Packet — m1388". No lane and no integrator applies it. ONE TRANSACTION: the reach
+-- rule, the read door and the two row policies. It changes no column grant, so it breaks no reader. The column revoke that actually
+-- hides the private terms was this file's Part B; on 2026-12-15 (integrator decision on lane QS's phase-1 findings) it moved to its
+-- own packet, m1472, which refuses to run without the read door created here and waits for its own CODE PRECONDITION census to
+-- read 0. APPLY ORDER: m1349, then m1375 (step 0 refuses without it), then m1386 (step 0 refuses without it: this packet replaces
+-- ONE of m1386's policies), and m1415 (step 0 refuses without transaction_assignments.ended_at), then this packet; m1472 later.
 --
 -- THE OWNER RULINGS THAT DECIDE THE RULE (quoted):
 --   OC-5 (owner, verbatim): "transaction coordinators and human isas have access to the contacts, listings and deals they are
@@ -70,21 +70,24 @@
 --   (4) a compliance officer, tenant-wide (OC-4 review);
 --   (5) a coordinator (tc / transaction_coordinator / coordinator) ONLY on a listing it is assigned to (OC-5): an active
 --       transaction_coordinators row of the caller, on a transaction of the listing, by transactions.coordinator_id or a
---       transaction_assignments row. A human ISA has NO listing assignment anywhere in the repo (resolveAssignedWork returns
+--       transaction_assignments row that has not ENDED (ended_at IS NULL — m1415; lane QS correction 2026-12-15, owner R6 ruling:
+--       a reassigned coordinator keeps no reach through its ended row). A human ISA has NO listing assignment anywhere in the repo (resolveAssignedWork returns
 --       listingIds [] for the ISA seat) and so reads no listing's terms here — fail closed;
 --   (6) platform staff (is_platform_admin(), platform_role = 'superadmin' — the existing predicate of platform_admin_read_listings).
 -- A contact seat and a vendor seat match none of these. The seat and the tenant come from the SESSION (auth.uid()), never from an
 -- argument. A missing fact is no reach.
 --
--- THE MECHANISM (why two parts). Row security chooses ROWS, never COLUMNS, and a column privilege is per ROLE, never per row. The
--- rule above is per row. So the private columns are taken away from the end-user roles (Part B, the same shape as m1369: a REVOKE
+-- THE MECHANISM (why two packets). Row security chooses ROWS, never COLUMNS, and a column privilege is per ROLE, never per row. The
+-- rule above is per row. So the private columns are taken away from the end-user roles (m1472, the same shape as m1369: a REVOKE
 -- of the table-level SELECT cannot be narrowed by a column REVOKE, so the table grant goes and every other column is granted back)
--- and a reach-gated read door gives them back where the rule allows: public.listing_private_terms(uuid[]), SECURITY DEFINER, which
--- returns a row only for a listing the caller may read the terms of. service_role keeps its grant: every service-client reader is
--- unaffected. There is no end-user test to write (no trigger): the gate is a role grant plus a reach function reading auth.uid().
+-- and a reach-gated read door, created HERE, gives them back where the rule allows: public.listing_private_terms(uuid[]), SECURITY
+-- DEFINER, which returns a row only for a listing the caller may read the terms of. service_role keeps its grant: every
+-- service-client reader is unaffected. There is no end-user test to write (no trigger): the gate is a role grant plus a reach
+-- function reading auth.uid().
 --
--- THE ONE LIST. `restricted` in Part B is the only copy; scripts/wave159-b-guard.ts section H parses it, checks each name against
--- scripts/schema-snapshot.ts, checks the read door returns exactly those columns, and runs the census below against the code.
+-- THE ONE LIST. `restricted` in m1472 is the only copy; scripts/wave159-b-guard.ts section H parses it, checks each name against
+-- scripts/schema-snapshot.ts, checks that the read door this packet creates (the function m1472's step 0 refuses without) returns
+-- exactly those columns, and runs m1472's census against the code.
 --
 -- BEFORE (run first; quote; STOP if any differs):
 --   SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_check,'')) FROM pg_policies
@@ -100,8 +103,10 @@
 --          has_column_privilege('anon','public.listings','seller_walkaway_price','SELECT'),
 --          has_column_privilege('authenticated','public.listings','showing_instructions','SELECT');                      -- t, t, t
 --   SELECT count(*) FROM public.listing_agreements;                                                                      -- 0
+--   SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transaction_assignments'
+--      AND column_name = 'ended_at';                                                                                    -- 1 (m1415 applied)
 --
--- AFTER Part A (the owner runs these):
+-- AFTER (the owner runs these):
 --   SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_check,'')) FROM pg_policies
 --    WHERE schemaname = 'public' AND tablename = 'listings' ORDER BY 1;     -- 14 fingerprints equal LR-W10; tc_read_brokerage_listings differs
 --   SELECT p.proname, p.prosecdef FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'
@@ -113,31 +118,11 @@
 --   NEGATIVE, as the same agent: SELECT count(*) FROM public.listing_private_terms(ARRAY['<a colleague's listing, same tenant>']::uuid[]);   -- 0
 --   NEGATIVE, as a test tc seat with no assignment: SELECT count(*) FROM public.listings;                                -- 0 (OC-5)
 --   POSITIVE, as that tc after a service write assigns it a transaction on one test listing: SELECT count(*) FROM public.listings;   -- 1
+--   NEGATIVE, as that tc after a service write ENDS that assignment (ended_at = now()): SELECT count(*) FROM public.listings;     -- 0
 --   NEGATIVE, as a contact seat and as a vendor seat: SELECT count(*) FROM public.listing_private_terms(ARRAY['<any listing>']::uuid[]);   -- 0
 --   NEGATIVE, as a second test agent: SELECT count(*) FROM public.listing_agreements WHERE listing_id = '<the first agent's listing>';   -- 0
--- AFTER Part B:
---   SELECT has_column_privilege('authenticated','public.listings','commission_rate','SELECT'),
---          has_column_privilege('anon','public.listings','seller_walkaway_price','SELECT'),
---          has_column_privilege('authenticated','public.listings','showing_instructions','SELECT'),
---          has_column_privilege('authenticated','public.listings','list_price','SELECT'),
---          has_column_privilege('service_role','public.listings','commission_rate','SELECT');                            -- f, f, f, t, t
---   SELECT count(*) FROM information_schema.column_privileges WHERE table_schema = 'public' AND table_name = 'listings'
---      AND grantee = 'authenticated' AND privilege_type = 'SELECT';                                                      -- 70
---   NEGATIVE, as a test agent: SELECT commission_rate FROM public.listings;                                             -- ERROR 42501 permission denied for table listings
---   NEGATIVE, as the same agent: SELECT * FROM public.listings;                                                         -- ERROR 42501 (the code precondition exists for this)
---   POSITIVE, as the same agent: SELECT id, list_price, address FROM public.listings;                                   -- every listing of the tenant (public facts)
---   POSITIVE, as the same agent: SELECT commission_rate FROM public.listing_private_terms(ARRAY['<own listing>']::uuid[]);   -- 1 row
---   POSITIVE, as service_role: SELECT commission_rate FROM public.listings LIMIT 1;                                     -- 1 row
--- ROLLBACK (exact; restores the LR-W1 / LR-W3 / LR-W10 state):
---   -- Part B:
---   BEGIN;
---   DO $$ DECLARE c text; BEGIN
---     SELECT string_agg(quote_ident(a.attname), ', ') INTO c FROM pg_attribute a WHERE a.attrelid = 'public.listings'::regclass AND a.attnum > 0 AND NOT a.attisdropped;
---     EXECUTE format('REVOKE SELECT (%s) ON public.listings FROM anon, authenticated', c);
---   END $$;
---   GRANT SELECT ON public.listings TO anon, authenticated;
---   COMMIT;
---   -- Part A:
+-- ROLLBACK (exact; restores the LR-W1 / LR-W10 state). If m1472 ran, roll it back FIRST (its own ROLLBACK): its column grant
+-- leaves the private terms readable only through the door this rollback drops.
 --   BEGIN;
 --   ALTER POLICY tc_read_brokerage_listings ON public.listings USING ((is_tc_role() AND has_brokerage_access(brokerage_id)));
 --   -- listing_agreements_tenant_select back to m1386's text:
@@ -148,35 +133,17 @@
 --   DROP FUNCTION IF EXISTS public.tc_assigned_to_listing(uuid, uuid);
 --   COMMIT;
 --
--- CODE PRECONDITION (Part B only; Part A breaks nothing). Census of every session-client (createClient / cookie / browser client)
--- reader of the restricted columns, in app/ lib/ components/ hooks/ supabase/functions/, comment-stripped through
--- scripts/strip-comments.ts (scripts/packet-register.ts restrictedReadsIn; the same chain scanner and client classes as the
--- write-side census of m1373/m1374). A table SELECT with `*` is expanded by the database to every column, so it is refused whole
--- once ONE column is revoked; an embed `listings(*)` inside another table's select is refused the same way. 5,460 files, 78 chains
--- asking for a restricted column or `*` of listings: 15 on the SERVICE client (unaffected); 50 on a SESSION client; 13 whose
--- client the scanner cannot read (resolved by hand below). 37 files are named in the table in the packets document, each with its
--- site count and verdict; the guard re-derives the census every run and fails when a file or a count differs from that table.
--- 30 of the 37 files, 55 sites after hand resolution (the 50 session-client sites plus 5 unresolved ones reached on a session client), BREAK
--- and must move first: read the three terms through public.listing_private_terms() (an RPC, one call per set of listing ids) or
--- on the service client behind the existing reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork / assertAssignedWork,
--- tenant from the SESSION), and name public columns instead of `*`. NOT fixed in this lane: moving them blind, with no type-check
--- allowed, would be the larger risk. Sites that keep working: the 15 service-client chains, and the unresolved ones whose every
--- caller passes the service client (listed with their proof in the document).
+-- CODE PRECONDITION: none. This packet changes no column grant and breaks no reader (a coordinator and a listing agreement see
+-- fewer ROWS, never an error). The census of session-client readers of the private terms belongs to the column revoke, m1472, and
+-- lives in that packet's own section of the packets document.
 --
--- RISK (both parts):
---   - Part A: the one tc seat reads no listing until a transaction_coordinators row is assigned a transaction (OC-5, intended).
+-- RISK:
+--   - the one tc seat reads no listing until a transaction_coordinators row is assigned a transaction (OC-5, intended).
 --     The code already gates coordinators by assignment (lane 159A3), so no page opens a tenant-wide TC listing list. Every agent
 --     still reads every listing's PUBLIC facts (showings, co-op, the agent-side lists need that; a rule on rows is a product
 --     ruling, not made here). listing_agreements: 0 rows.
---   - Part B: a column granted by name does not follow a column added later. A NEW public.listings column is unreadable by the
---     session roles until `GRANT SELECT (<column>) ON public.listings TO anon, authenticated;` runs (the same trap m1369 has on its
---     nine tables) — the packet's guard section lists the live column count so a new column shows. anon keeps today's reach on the
---     70 public columns (no policy admits anon to a row today); dropping anon from the grant is a stronger choice the owner may make.
---   - Part B: showing_instructions is on the list because the owner question named it. If the owner rules that a colleague's agent
---     must read it to book a showing, remove it from `restricted` below and from the door's return list before running Part B.
 
--- ═════════════════════════════════════════════════════ PART A ═════════════════════════════════════════════════════
--- STEP 0 — preconditions (refuses the whole of Part A, changing nothing).
+-- STEP 0 — preconditions (refuses the whole packet, changing nothing).
 DO $$
 BEGIN
   IF to_regprocedure('public.broker_office_reaches_contact(uuid, uuid, uuid, uuid)') IS NULL THEN
@@ -191,13 +158,19 @@ BEGIN
      IS DISTINCT FROM '658e31ae2a93d58207314f1f203fc6a1' THEN
     RAISE EXCEPTION 'm1388 refused: tc_read_brokerage_listings differs from the 2026-12-08 live read (LR-W10). Read it back and re-draft.';
   END IF;
+  -- lane QS correction 2026-12-15: an ENDED assignment admits nobody, so tc_assigned_to_listing reads ended_at (m1415).
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transaction_assignments'
+                  AND column_name = 'ended_at') THEN
+    RAISE EXCEPTION 'm1388 refused: transaction_assignments.ended_at is missing. Apply m1415 first.';
+  END IF;
 END $$;
 
 BEGIN;
 
 -- OC-5: is the caller a coordinator ASSIGNED to this listing? Exactly resolveAssignedWork's rule: an ACTIVE coordinator row of the
 -- caller (is_active false assigns nothing), on a transaction of the listing, named by transactions.coordinator_id or by a
--- transaction_assignments row; every row pinned to the listing's tenant. A human ISA is not a listing assignee.
+-- transaction_assignments row that has not ENDED (ended_at IS NULL, m1415 — readLiveAssignmentRows ignores an ended row the same
+-- way; lane QS correction 2026-12-15); every row pinned to the listing's tenant. A human ISA is not a listing assignee.
 CREATE OR REPLACE FUNCTION public.tc_assigned_to_listing(p_listing_id uuid, p_brokerage_id uuid)
 RETURNS boolean
 LANGUAGE sql
@@ -214,7 +187,8 @@ AS $$
         WHERE tc.user_id = auth.uid() AND tc.brokerage_id = p_brokerage_id AND tc.is_active IS NOT FALSE
           AND (t.coordinator_id = tc.id
                OR EXISTS (SELECT 1 FROM public.transaction_assignments ta
-                           WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id))
+                           WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id
+                             AND ta.ended_at IS NULL))
      )
 $$;
 
@@ -245,7 +219,7 @@ AS $$
   )
 $$;
 
--- THE READ DOOR. The only way an end-user session reads the private terms once Part B runs. One row per listing the caller may read
+-- THE READ DOOR. The only way an end-user session reads the private terms once m1472 runs. One row per listing the caller may read
 -- the terms of; a listing it may not read, or that does not exist, returns NO row (the caller counts what came back).
 CREATE OR REPLACE FUNCTION public.listing_private_terms(p_listing_ids uuid[])
 RETURNS TABLE (listing_id uuid, commission_rate numeric, seller_walkaway_price numeric, showing_instructions text)
@@ -283,31 +257,3 @@ NOTIFY pgrst, 'reload schema';
 
 COMMIT;
 
--- ═════════════════════════════════════════════════════ PART B ═════════════════════════════════════════════════════
--- DO NOT RUN until every BREAKS row of the CODE PRECONDITION table in the packets document is cleared (the guard prints the live
--- count). Run as a separate paste, after Part A.
-BEGIN;
-
-DO $$
-DECLARE
-  restricted constant text[] := ARRAY['commission_rate', 'seller_walkaway_price', 'showing_instructions'];
-  keep text;
-BEGIN
-  IF to_regprocedure('public.listing_private_terms(uuid[])') IS NULL THEN
-    RAISE EXCEPTION 'm1388 Part B refused: the read door public.listing_private_terms does not exist. Run Part A first.';
-  END IF;
-  IF (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = 'public.listings'::regclass AND a.attnum > 0 AND NOT a.attisdropped
-         AND a.attname = ANY (restricted)) <> cardinality(restricted) THEN
-    RAISE EXCEPTION 'm1388 Part B refused: a restricted name is not a column of public.listings.';
-  END IF;
-  SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum) INTO keep
-    FROM pg_attribute a
-   WHERE a.attrelid = 'public.listings'::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attname <> ALL (restricted);
-  -- A column REVOKE does nothing while the table-level grant stands, so the table grant goes and every OTHER column comes back by name.
-  REVOKE SELECT ON public.listings FROM anon, authenticated;
-  EXECUTE format('GRANT SELECT (%s) ON public.listings TO anon, authenticated', keep);
-END $$;
-
-NOTIFY pgrst, 'reload schema';
-
-COMMIT;

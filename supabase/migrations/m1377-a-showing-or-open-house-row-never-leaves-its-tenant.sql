@@ -24,7 +24,7 @@
 --   a staff seat of the row's tenant (is_tenant_staff_seat(): agent, team_lead, broker, broker_admin, broker_owner, admin,
 --   compliance_officer, support, …) — EXCEPT that, per owner ruling OC-5, a coordinator (tc) reaches a row only when the row's
 --   contact is assigned to it (contacts.tc_user_id = auth.uid(), the column lib/auth/agent-work-oversight.ts reads), and a
---   human ISA reaches none through REST (its assignment column, contacts.isa_user_id, is m1350 and NOT APPLIED: fail closed).
+--   human ISA reaches none through REST (its assignment column, contacts.isa_user_id, is m1350, a staged packet: fail closed).
 --   Vendor and contact seats are not staff. A client-portal seat keeps reading the showings of ITS OWN contact or of the
 --   listing it sells (the portal pages read showings on the session client — app/portal/[contactId]/showings/page.tsx,
 --   properties/page.tsx, buyer-home.tsx, lib/portal/resolve-seller-context.ts), through the same party test

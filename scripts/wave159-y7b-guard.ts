@@ -29,7 +29,7 @@ import { join } from "node:path"
 import { createHash } from "node:crypto"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { stripComments, blankStrings } from "./strip-comments"
-import { pendingUsesIn, firstLine, HEADER } from "./packet-register"
+import { pendingUsesIn, bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 
 const ROOT = process.env.W159Y7B_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -739,12 +739,15 @@ async function main() {
   check("N19 POSITIVE the same user now signs in through the adopted provider (identity kept)", pathOf(lcb2.location) === "/dashboard" && W.invites.length === 1 && W.signOuts.length === 0, lcb2)
 
   // ════ PACKETS AND THE REGISTER ═══════════════════════════════════════════════════════════════════════════════════════════
-  section("PACKETS — m1404 and m1405 are owner packets, NOT APPLIED; the proof column is read and written by exactly two exported functions")
+  section("PACKETS — m1404 and m1405 are owner packets, judged by STATE (NOT APPLIED, or the owner's stamp once applied); the proof column is read and written by exactly two exported functions")
   const migs = existsSync(join(ROOT, "supabase/migrations")) ? readdirSync(join(ROOT, "supabase/migrations")) : []
   const p1404 = migs.find((f) => /^m1404-.*\.sql$/.test(f)), p1405 = migs.find((f) => /^m1405-.*\.sql$/.test(f))
   const s1404 = p1404 ? read(`supabase/migrations/${p1404}`) : "", s1405 = p1405 ? read(`supabase/migrations/${p1405}`) : ""
-  check("m1404 and m1405 exist and their first line is exactly the owner-packet header (line 2 names round Y, lane Y7B)",
-    !!p1404 && !!p1405 && firstLine(s1404) === HEADER && firstLine(s1405) === HEADER && /lane Y7B/.test(s1404.split("\n")[1] ?? "") && /lane Y7B/.test(s1405.split("\n")[1] ?? ""), { p1404, p1405 })
+  // By STATE, never pinned to the NOT APPLIED header (that pin goes red when the integrator stamps the packet — CLAUDE.md §2).
+  const CACHES = schemaCaches(ROOT)
+  const st1404 = stagedCacheProblems(s1404, CACHES), st1405 = stagedCacheProblems(s1405, CACHES)
+  check(`m1404 and m1405 exist, their first lines are admitted (m1404 ${st1404.state ?? "neither"}, m1405 ${st1405.state ?? "neither"}: the NOT APPLIED header or the owner's stamp, packet-register stagedState) and line 2 names round Y, lane Y7B`,
+    !!p1404 && !!p1405 && stagedState(s1404) !== null && stagedState(s1405) !== null && /lane Y7B/.test(s1404.split("\n")[1] ?? "") && /lane Y7B/.test(s1405.split("\n")[1] ?? ""), { p1404, p1405 })
   const exec = (s: string) => s.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n")
   check("m1404 adds tenant_sso_connections.domain_proof, makes the domain unique among PROVEN domains only, and refuses browser writes",
     /ALTER\s+TABLE\s+public\.tenant_sso_connections\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+domain_proof\s+jsonb/i.test(exec(s1404)) &&
@@ -754,7 +757,14 @@ async function main() {
     !!s1405 && !/DELETE\s+FROM\s+(?:public\.)?tenant_sso_connections/i.test(exec(s1405)) && !/supabase_sso_provider_id\s*=/i.test(exec(s1405).replace(/WHERE[\s\S]*$/m, "")) &&
       /BEFORE readback/.test(s1405) && /POSITIVE/.test(s1405) && /NEGATIVE/.test(s1405) && /ROLLBACK/.test(s1405) && /'legacy_unproven'/.test(exec(s1405)))
   check("POSITIVE CONTROL the no-delete rule catches a specimen that deletes a connection", /DELETE\s+FROM\s+(?:public\.)?tenant_sso_connections/i.test("DELETE FROM public.tenant_sso_connections WHERE status = 'active';"))
-  check("neither packet claims to be applied", !/APPLIED LIVE/.test(s1404 + s1405) && !/^-- OWNER APPROVED AND APPLIED/m.test(s1404 + s1405))
+  check("no line but the first claims either packet ran (only the owner's stamp, on line 1, may)", !!s1404 && !!s1405 && !bodyClaimsApplied(s1404).length && !bodyClaimsApplied(s1405).length)
+  check(`m1404 by state — UNAPPLIED: domain_proof is in no cache (Y7B-P1 / Y7B-P2 above prove the reader and writer relay its absence) · STAMPED: it is in the regenerated scripts/schema-snapshot.ts (and m1405, which creates nothing a cache records, is admitted)`,
+    st1404.state !== null && st1404.cacheable === 1 && st1404.problems.length === 0 && st1405.state !== null && st1405.problems.length === 0, { m1404: st1404, m1405: st1405 })
+  const stateJudge = (c: string, k: typeof CACHES) => [...stagedCacheProblems(c, k).problems, ...bodyClaimsApplied(c)]
+  const c1404 = twoStateControl(s1404, CACHES, stateJudge), c1405 = twoStateControl(s1405, CACHES, stateJudge)
+  check("POSITIVE CONTROL (both states) the rule admits m1404 and m1405 headed NOT APPLIED before the apply and stamped after the regeneration, refuses m1404 against the crossed caches, and refuses every near-miss head",
+    c1404.length === 0 && c1405.length === 0, [...c1404, ...c1405])
+  check("POSITIVE CONTROL a body line claiming APPLIED LIVE is caught even under the stamp", bodyClaimsApplied(`-- OWNER APPROVED AND APPLIED 2026-12-15 via x\n-- APPLIED LIVE 2026-12-15`).length === 1)
   const COL = [{ table: "tenant_sso_connections", column: "domain_proof" }]
   const created = new Map([["tenant_sso_connections.domain_proof", p1404 ?? "m1404"]])
   const libUses = pendingUsesIn("lib/platform/tenant-sso.ts", read("lib/platform/tenant-sso.ts"), COL, new Set(), created).uses
@@ -767,9 +777,12 @@ async function main() {
   const spec = pendingUsesIn("lib/spec.ts", `async function sneak(svc: any) { await svc.from("tenant_sso_connections").update({ domain_proof: {} }).eq("id", "x") }`, COL, new Set(), created).uses
   check("REGISTER POSITIVE CONTROL the finder sees a direct, unexported write of the column", spec.length === 1 && spec[0].access === "write" && spec[0].exported === false, spec)
   const doc = read("docs/operations/WAVE159-OWNER-SQL-PACKETS.md")
-  check("REGISTER the packets document has both sections and the two register rows under m1404",
+  // The two register rows exist only while m1404 is unapplied: packet-register rule 4 refuses a row under a stamped packet, and rule 2
+  // calls it stale once the column is cached. So the rows are present UNAPPLIED and gone STAMPED — the rule, never the waypoint.
+  const rowP1 = doc.includes("Y7B-P1 readSsoConnections relays the absent domain_proof column"), rowP2 = doc.includes("Y7B-P2 writeSsoDomainProof relays the absent domain_proof column")
+  check(`REGISTER the packets document has both sections; m1404 ${st1404.state ?? "neither"} — UNAPPLIED: the two register rows sit under it · STAMPED: neither row remains`,
     !!p1404 && !!p1405 && doc.includes(`supabase/migrations/${p1404}`) && doc.includes(`supabase/migrations/${p1405}`) &&
-      doc.includes("Y7B-P1 readSsoConnections relays the absent domain_proof column") && doc.includes("Y7B-P2 writeSsoDomainProof relays the absent domain_proof column"))
+      (st1404.state === "unapplied" ? rowP1 && rowP2 : st1404.state === "stamped" && !rowP1 && !rowP2), { state: st1404.state, rowP1, rowP2 })
 
   W.seat = null
   console.log(`\n${passed} passed, ${failed} failed`)

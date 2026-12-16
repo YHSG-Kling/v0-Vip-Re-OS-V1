@@ -34,8 +34,10 @@
  *       self-service are disjoint and together are the table's columns; a stop/consent list is re-derived from the snapshot.
  *       The census finds every write of a listed column in product code and classes its client (service, session, unresolved);
  *       a session-client write of a privileged column must be named in the packet's census table.
- *   §H  (wave 159, lane 159W, R2E-04 / m1388) A packet that REVOKES SELECT on a table's private columns carries its list once
- *       (`restricted constant text[]`), the list names real columns, its read door returns exactly that list, and the READ-SIDE
+ *   §H  (wave 159, lane 159W, R2E-04 / m1472, formerly m1388 Part B) A packet that REVOKES SELECT on a table's private columns
+ *       carries its list once (`restricted constant text[]`), the list names real columns, its read door — the function its step 0
+ *       refuses to run without, found in whichever migration creates it (m1388 since the 2026-12-15 split, stamped or not) —
+ *       returns exactly that list, and the READ-SIDE
  *       census (scripts/packet-register.ts restrictedReadsIn: every session-client chain asking for `*` or a restricted column,
  *       directly or embedded) equals the table in the packet's own section, file by file and count by count. The guard prints
  *       whether the packet's Part B is READY or BLOCKED, and fails if the section's own number does not sum from its table.
@@ -65,8 +67,10 @@ import {
   APPROVAL, CODE_DIRS, HEADER, MIG_DIR, PACKETS_DOC, READBACK, REGISTER_HEADING, cacheAlreadyHolds, createdBy, executable, firstLine,
   isNewName, legacyMigrations, judgeAccepted, judgeRegister, migrations, packetColumnUses, packetOnlySchema, packetRegister, pendingUsesIn, privilegedListsOf,
   privilegedWritesIn, registerIO, registerOf, restrictedListOf, restrictedReadsIn, sameUse, stagedSqlAdmitted, useKey, walk,
+  STAMP_SPECIMEN, withFirstLine,
   type PacketColumn, type PendingUse, type PrivilegedList, type RegisterIO, type RegisterRow,
 } from "./packet-register"
+import { claimOf } from "./migration-status"
 
 function main() {
   console.log(`wave159-b-guard — root ${ROOT}`)
@@ -92,6 +96,18 @@ function main() {
   check("no packet claims APPLIED LIVE anywhere in its text", packets.length > 0 && claiming.length === 0, claiming)
   const misplaced = packets.filter((m) => Number.isFinite(boundary) && m.n <= boundary).map((m) => m.file)
   check("no packet sits at or below the applied boundary (a packet numbered into applied history would read as applied)", packets.length > 0 && misplaced.length === 0, misplaced)
+  // STAMP-READINESS (lane QS, 2026-12-15). The integrator stamps a packet by replacing its FIRST LINE only. A header that also says
+  // NOT APPLIED further down (within the 3000 bytes scripts/migration-status.ts claimOf reads) then claims BOTH, and
+  // test:migration-claim fails "no migration header claims BOTH" because the work finished. Every unapplied packet must read
+  // not_applied as it stands and applied once re-headed with the stamp. (m1349, m1350, m1376 and m1377 failed this until lane QS
+  // reworded one comment line in each.)
+  const unstampable = packets.map((m) => ({ f: m.file, now: claimOf(m.sql), stamped: claimOf(withFirstLine(m.sql, STAMP_SPECIMEN)) }))
+    .filter((x) => x.now !== "not_applied" || x.stamped !== "applied").map((x) => `${x.f}: ${x.now} → stamped ${x.stamped}`)
+  check(`every unapplied packet reads NOT APPLIED to the migration-claim classifier and APPLIED once its first line is the owner's stamp (${packets.length} packets; none would claim BOTH)`,
+    packets.length > 0 && unstampable.length === 0, unstampable)
+  check("POSITIVE CONTROL: a packet whose header body also says NOT APPLIED reads BOTH once stamped (the finder sees the blocker)",
+    claimOf(withFirstLine(`${HEADER}\n-- OWNER SQL PACKET · NOT APPLIED · owner-held\nselect 1;`, STAMP_SPECIMEN)) === "both" &&
+      claimOf(withFirstLine(`${HEADER}\n-- owner-held\nselect 1;`, STAMP_SPECIMEN)) === "applied")
   check("POSITIVE CONTROL: the admission predicate refuses a staged file with no header, and one stamped the integrator's way (APPLIED LIVE)",
     stagedSqlAdmitted(`${HEADER}\nselect 1;`) && !stagedSqlAdmitted("-- m9999 — something\nalter table x add column y int;") &&
     !stagedSqlAdmitted("-- APPLIED LIVE 2026-12-04 via Supabase MCP\nalter table x add column y int;") &&
@@ -289,9 +305,17 @@ function main() {
   // assigned-deal arm (transactions.coordinator_id, or a transaction_assignments row, resolving to
   // transaction_coordinators.user_id = auth.uid()) in USING and again in WITH CHECK. That is the rule
   // lib/auth/deal-work-ownership.ts applies in code.
+  // Lane QS (2026-12-15, owner R6 ruling "a TC reaches only ASSIGNED deals"): the arm counts only when it is the LIVE assignment
+  // rule of lib/auth/agent-work-oversight.ts readLiveAssignmentRows — the coordinator row ACTIVE (is_active is not false) and of
+  // the caller's tenant, and the assignment row of the caller's tenant and not ENDED (ended_at is null, m1415). The first text
+  // admitted an inactive coordinator, another tenant's coordinator row and an ended assignment; the finder no longer counts it.
   const brokerStmts = [...p2x.matchAll(/ALTER\s+POLICY\s+trx_broker_\w+\s+ON\s+public\.\w+[\s\S]*?;/gi)].map((m) => m[0])
   const TENANT_WIDE_TC = /array\[[^\]]*'tc'[^\]]*\]/i
-  const TC_ARM = /current_user_type\(\) = 'tc' and transaction_id in \(select t\.id from public\.transactions t where[^;]*?t\.coordinator_id in \(select c\.id from public\.transaction_coordinators c where c\.user_id = auth\.uid\(\)\)[^;]*?public\.transaction_assignments ta join public\.transaction_coordinators c on c\.id = ta\.coordinator_id where c\.user_id = auth\.uid\(\)/g
+  const LIVE_COORDINATOR = "c\\.user_id = auth\\.uid\\(\\) and c\\.brokerage_id = current_user_brokerage_id\\(\\) and c\\.is_active is not false"
+  const TC_ARM = new RegExp("current_user_type\\(\\) = 'tc' and transaction_id in \\(select t\\.id from public\\.transactions t where[^;]*?" +
+    `t\\.coordinator_id in \\(select c\\.id from public\\.transaction_coordinators c where ${LIVE_COORDINATOR}\\)[^;]*?` +
+    `public\\.transaction_assignments ta join public\\.transaction_coordinators c on c\\.id = ta\\.coordinator_id where ${LIVE_COORDINATOR}` +
+    " and ta\\.brokerage_id = current_user_brokerage_id\\(\\) and ta\\.ended_at is null\\)", "g")
   const tcArms = (s: string) => (s.match(TC_ARM) ?? []).length
   check("OC-5: Packet 2 gives a tc seat no tenant-wide reach — only its assigned deals, in USING and in WITH CHECK",
     brokerStmts.length === 2 && brokerStmts.every((s) => !TENANT_WIDE_TC.test(s) && tcArms(s) === 2), brokerStmts.map((s) => ({ tenantWideTc: TENANT_WIDE_TC.test(s), arms: tcArms(s) })))
@@ -299,6 +323,30 @@ function main() {
     TENANT_WIDE_TC.test("current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])") &&
     !TENANT_WIDE_TC.test("array['broker','broker_owner','broker_admin','admin','compliance_officer']") &&
     tcArms("current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()))") === 0)
+  // Positive controls for the live-assignment rule: the corrected arm counts once; the first (2026-12-07) text, and the corrected
+  // text missing only `ta.ended_at is null` or only `c.is_active is not false`, count none.
+  const LIVE_ARM = "current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid() and c.brokerage_id = current_user_brokerage_id() and c.is_active is not false) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid() and c.brokerage_id = current_user_brokerage_id() and c.is_active is not false and ta.brokerage_id = current_user_brokerage_id() and ta.ended_at is null)))"
+  const FIRST_ARM = "current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid())))"
+  check("POSITIVE CONTROL: the arm finder counts the live-assignment arm once, and none for the first text, an arm that keeps an ENDED assignment, or one that keeps an inactive coordinator",
+    tcArms(LIVE_ARM) === 1 && tcArms(FIRST_ARM) === 0 && tcArms(LIVE_ARM.replace(" and ta.ended_at is null", "")) === 0 &&
+    tcArms(LIVE_ARM.replace(" and c.is_active is not false)", ")")) === 0,
+    { live: tcArms(LIVE_ARM), first: tcArms(FIRST_ARM) })
+  // The same rule wherever a staged packet reads transaction_assignments as an ACCESS test (the alias `ta`): m1348's and m1383's
+  // inline arms, m1388's tc_assigned_to_listing and m1398's tc_assigned_to_transaction. Derived from the staged files, never a
+  // list; a packet that only alters the table (m1415) or writes its policies (m1399) names it without the alias and is not read.
+  // One finder: from the alias to the end of its statement (`;`) or of its function body (`$$`), whichever comes first.
+  const liveOnly = (rest: string) => {
+    const end = Math.min(...[rest.indexOf(";"), rest.indexOf("$$")].filter((i) => i >= 0), rest.length)
+    return /\bta\.ended_at\s+is\s+null\b/i.test(rest.slice(0, end))
+  }
+  const assignmentReads = staged.flatMap((m) => { const x = executable(m.sql); return [...x.matchAll(/public\.transaction_assignments\s+ta\b/gi)]
+    .map((hit) => ({ file: m.file.slice(0, 5), ended: liveOnly(x.slice(hit.index ?? 0)) })) })
+  console.log(`  · staged packets reading transaction_assignments as an access test: ${assignmentReads.length} site(s) in ${[...new Set(assignmentReads.map((r) => r.file))].join(", ") || "(none)"}`)
+  check("owner R6 ruling: every staged access test on transaction_assignments ignores an ENDED assignment (ta.ended_at is null)",
+    assignmentReads.length > 0 && assignmentReads.every((r) => r.ended), assignmentReads.filter((r) => !r.ended))
+  check("POSITIVE CONTROL: the ended-assignment finder rejects m1398's first text and accepts the corrected one",
+    !liveOnly("FROM public.transaction_assignments ta WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id))\n$$;") &&
+    liveOnly("FROM public.transaction_assignments ta WHERE ta.transaction_id = t.id AND ta.coordinator_id = tc.id AND ta.brokerage_id = p_brokerage_id\n AND ta.ended_at IS NULL))\n$$;"))
 
   // ══ §E ═══════════════════════════════════════════════════════════════════
   section("§E THE OWNER'S DOCUMENTS")
@@ -460,7 +508,7 @@ function main() {
   }
 
   // ══ §H ═══════════════════════════════════════════════════════════════════
-  section("§H A PACKET THAT REVOKES SELECT ON A TABLE'S PRIVATE COLUMNS: ITS LIST IS REAL, ITS DOOR RETURNS THE LIST, AND EVERY SESSION-CLIENT READER IS IN ITS CENSUS (R2E-04, m1388)")
+  section("§H A PACKET THAT REVOKES SELECT ON A TABLE'S PRIVATE COLUMNS: ITS LIST IS REAL, ITS DOOR RETURNS THE LIST, AND EVERY SESSION-CLIENT READER IS IN ITS CENSUS (R2E-04, m1472 with m1388's door)")
   // The list is read ONLY from the packet's own `restricted constant text[] := ARRAY[...]` and the `REVOKE SELECT ON public.<t>` beside
   // it (scripts/packet-register.ts restrictedListOf) — no column name is restated here. A table SELECT with `*` is expanded to every
   // column, so one revoked column refuses the whole request: every session-client chain that asks for `*` or a restricted column of
@@ -481,15 +529,29 @@ function main() {
     return out
   }
   const BREAKS = (verdict: string) => /BREAKS/.test(verdict) && !/keeps working/.test(verdict)
+  // THE DOOR is the function the revoker's step 0 refuses to run without (`to_regprocedure('public.<door>(…)')`), read from whichever
+  // migration CREATEs it — any of them, stamped or not. Until 2026-12-15 the door and the revoke shared one file (m1388 Parts A and B)
+  // and the door was read from the revoker itself; since the split the revoke is m1472 and the door is m1388's, which the integrator
+  // may stamp first. A revoker that names no door, or names one no migration creates, has no door (and fails below).
+  const doorOf = (revoker: string, pool: Array<{ file: string; sql: string }>) => {
+    const name = /to_regprocedure\(\s*'public\.(\w+)\(/i.exec(executable(revoker))?.[1] ?? null
+    if (!name) return { name: null, file: null, cols: [] as string[] }
+    const create = new RegExp(`CREATE\\s+(?:OR\\s+REPLACE\\s+)?FUNCTION\\s+public\\.${name}\\s*\\(`, "i")
+    const home = pool.find((x) => create.test(executable(x.sql)))
+    const code = home ? executable(home.sql) : ""
+    const at = home ? code.search(create) : -1
+    const ret = at >= 0 ? /RETURNS\s+TABLE\s*\(([^)]*)\)/i.exec(code.slice(at)) : null
+    return { name, file: home?.file ?? null, cols: ret ? ret[1].split(",").map((x) => x.trim().split(/\s+/)[0]).filter((c) => c !== "listing_id") : [] }
+  }
   for (const { m, r } of REVOKERS) {
     const cols = snap.get(r.table) ?? new Set<string>()
     const unknown = r.restricted.filter((c) => !cols.has(c))
     check(`${m.file}: every restricted name is a real column of ${r.table} (scripts/schema-snapshot.ts)`, r.restricted.length > 0 && unknown.length === 0, unknown)
     // The read door returns exactly the restricted columns (and the listing id), so nothing hidden is unreachable and nothing else leaks.
-    const door = /RETURNS\s+TABLE\s*\(([^)]*)\)/i.exec(executable(m.sql))
-    const doorCols = door ? door[1].split(",").map((x) => x.trim().split(/\s+/)[0]).filter((c) => c !== "listing_id") : []
-    check(`${m.file}: the read door returns exactly the restricted columns (a hidden column with no door, or a door that returns more, fails)`,
-      doorCols.length > 0 && [...doorCols].sort().join() === [...r.restricted].sort().join(), { doorCols, restricted: r.restricted })
+    const door = doorOf(m.sql, all)
+    const doorCols = door.cols
+    check(`${m.file}: the read door its step 0 refuses without (${door.name ?? "none named"}, created in ${door.file ?? "no migration"}) returns exactly the restricted columns (a hidden column with no door, or a door that returns more, fails)`,
+      !!door.file && doorCols.length > 0 && [...doorCols].sort().join() === [...r.restricted].sort().join(), { door: door.name, in: door.file, doorCols, restricted: r.restricted })
     const block = packetBlocks.find((b) => b.includes(m.file))
     const doc = block ? rowsOfCensus(block) : null
     check(`${m.file}: its own section carries the census heading "${CENSUS_H}" with a table`, !!doc && doc.size > 0, doc?.size)
@@ -536,6 +598,14 @@ function main() {
     const parsed = restrictedListOf(specSql)
     check("POSITIVE CONTROL (list): the packet's restricted list and its table are read from executable SQL (a commented list is not read); a packet with no list yields none",
       parsed?.table === "widgets" && parsed.restricted.join() === "a_secret,b_secret" && restrictedListOf(`${HEADER}\nselect 1;`) === null, parsed)
+    {
+      const revoker = `${HEADER}\nDO $$ BEGIN IF to_regprocedure('public.widget_secrets(uuid[])') IS NULL THEN RAISE EXCEPTION 'x'; END IF; END $$;`
+      const doorFile = { file: "m9998-door.sql", sql: `-- OWNER APPROVED AND APPLIED 2026-12-15 via x\nCREATE OR REPLACE FUNCTION public.widget_secrets(p uuid[])\nRETURNS TABLE (listing_id uuid, a_secret text, b_secret text)\nLANGUAGE sql AS $$ select 1 $$;` }
+      const commented = { file: "m9997-tomb.sql", sql: `${HEADER}\n-- CREATE OR REPLACE FUNCTION public.widget_secrets(p uuid[]) RETURNS TABLE (listing_id uuid, z text)` }
+      const found = doorOf(revoker, [commented, doorFile]), none = doorOf(revoker, [commented]), unnamed = doorOf(`${HEADER}\nselect 1;`, [doorFile])
+      check("POSITIVE CONTROL (door): the door is the function the revoker's step 0 names, read from the migration that creates it even when that one is stamped; a commented CREATE is not a door, and a revoker naming no door has none",
+        found.file === "m9998-door.sql" && found.cols.join() === "a_secret,b_secret" && none.file === null && none.cols.length === 0 && unnamed.name === null, { found, none, unnamed })
+    }
     const rows = rowsOfCensus(`## Packet — m9999\n**${CENSUS_H}**\n\n| file | sites | client | what | verdict |\n|---|---|---|---|---|\n| \`lib/a.ts\` | 2 | session | star | BREAKS |\n| \`lib/b.ts\` | 1 | unresolved | named | keeps working |\n\n## next\n| \`lib/c.ts\` | 9 | x | y | BREAKS |`)
     check("POSITIVE CONTROL (table): the census table reader takes file, site count and verdict, and stops at the next section",
       rows?.size === 2 && rows.get("lib/a.ts")?.sites === 2 && BREAKS(rows.get("lib/a.ts")!.verdict) && !BREAKS(rows.get("lib/b.ts")!.verdict) && !rows.has("lib/c.ts"), rows ? [...rows] : null)

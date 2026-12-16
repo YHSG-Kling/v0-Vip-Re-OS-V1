@@ -46,6 +46,7 @@ import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
+import { bodyClaimsApplied, schemaCaches, stagedCacheProblems, stagedState, twoStateControl } from "./packet-register"
 
 const ROOT = process.env.W159ZA2_ROOT || process.cwd()
 const AT_BASE = ROOT !== process.cwd()
@@ -773,11 +774,17 @@ async function main() {
     const migCode = mig.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n")
     const m963File = existsSync(migDir) ? readdirSync(migDir).find((f) => /^m963-/.test(f)) : undefined
     const m963Code = m963File ? readFileSync(join(migDir, m963File), "utf8").split("\n").filter((l) => !/^\s*--/.test(l)).join("\n") : ""
-    check("TEAM m1465 (OWNER SQL, marked NOT APPLIED) rewrites the SAME policy onto public.agent_team_id(), keeps the tenant pin and the tenant principal, and no longer reads team_members in its live text",
-      /^-- OWNER SQL PACKET — NOT APPLIED/.test(mig) && /ALTER POLICY team_lead_read_team_contacts ON public\.contacts/.test(migCode) && /public\.agent_team_id\(a\.id\)/.test(migCode)
+    // By STATE (scripts/packet-register.ts), never pinned to the NOT APPLIED header — the integrator's stamp would turn that pin red
+    // because the work finished (CLAUDE.md §2). m1465 only rewrites a policy, which no generated cache records.
+    const CACHES = schemaCaches(ROOT)
+    const stateJudge = (c: string, k: typeof CACHES) => [...stagedCacheProblems(c, k).problems, ...bodyClaimsApplied(c)]
+    check(`TEAM m1465 (OWNER SQL; head admitted — ${stagedState(mig) ?? "neither"}: NOT APPLIED, or the owner's stamp once applied) rewrites the SAME policy onto public.agent_team_id(), keeps the tenant pin and the tenant principal, and no longer reads team_members in its live text`,
+      !!mig && stagedState(mig) !== null && stateJudge(mig, CACHES).length === 0 && /ALTER POLICY team_lead_read_team_contacts ON public\.contacts/.test(migCode) && /public\.agent_team_id\(a\.id\)/.test(migCode)
       && /brokerage_id = public\.current_user_brokerage_id\(\)/.test(migCode) && /public\.is_tenant_principal_team_lead\(\)/.test(migCode) && !/team_members/.test(migCode) && /agent_id IS NULL/.test(migCode), migFile ?? "missing")
     check("TEAM m1465 carries its preconditions (refuses without agent_team_id / the principal function / the policy) and an exact ROLLBACK to the m963 text",
       /to_regprocedure\('public\.agent_team_id\(uuid\)'\) IS NULL/.test(migCode) && /RAISE EXCEPTION/.test(migCode) && /-- ROLLBACK/.test(mig) && /--\s+OR agent_id IN \(SELECT tm\.agent_id FROM public\.team_members tm/.test(mig))
+    const c1465 = mig ? twoStateControl(mig, CACHES, stateJudge) : ["m1465 absent"]
+    check("TEAM POSITIVE CONTROL (both states) the head rule admits m1465 headed NOT APPLIED and stamped, and refuses every near-miss head", c1465.length === 0, c1465)
     check("TEAM POSITIVE CONTROL the predicate finder tells the two texts apart: m963 (live) reads team_members and not agent_team_id", m963Code.length > 0 && /team_members/.test(m963Code) && !/agent_team_id/.test(m963Code))
   }
 
