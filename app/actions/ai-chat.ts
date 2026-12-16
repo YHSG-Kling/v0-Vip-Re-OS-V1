@@ -146,7 +146,7 @@ async function callerAgentIdentity(): Promise<
 export async function createChatSession(data: {
   /**
    * OPTIONAL and ADVISORY. The session is always opened for the agents.id the
-   * SESSION resolves to; a mismatching value is refused rather than honoured,
+   * SESSION resolves to; a mismatching value is refused rather than honored,
    * so a browser cannot open a conversation under someone else's agent row.
    */
   agentId?: string
@@ -256,7 +256,7 @@ export async function sendChatMessage(data: {
    * This used to be inferred as `senderId !== "agent"`. messages.sender_id is a
    * uuid column, so every real caller passes a uuid, so the comparison was true
    * every time: EVERY message the agent typed was stored as sender_type
-   * "client", ran the lead-temperature analyser over the agent's own words, and
+   * "client", ran the lead-temperature analyzer over the agent's own words, and
    * wrote that verdict onto the conversation's lead_temperature. The channel
    * restrictions for a "cold lead" then keyed off a temperature derived from the
    * agent's typing. There is no way to recover the answer from an id, so the
@@ -522,12 +522,12 @@ async function checkMessageCompliance(message: string, sessionId: string): Promi
   //      `compliance_flagged: false` on a message carrying a Fair Housing
   //      violation. scanForProhibitedPhrases normalises that at the boundary.
   //   2. `prohibited_phrases` held ZERO rows until m450, and this read swallowed
-  //      its error, so "catalogue unreadable" and "nothing prohibited found" were
+  //      its error, so "catalog unreadable" and "nothing prohibited found" were
   //      the same outcome. They are not.
   //
   // Unlike scanContentComplianceService this lane does not BLOCK a send — it
   // flags for review — so failing closed here means FLAGGING, not throwing. An
-  // unreadable or empty catalogue produces an issue of its own, which makes
+  // unreadable or empty catalog produces an issue of its own, which makes
   // `passed` false and puts the message in front of a human. Silence would put
   // it through unread.
   const { data: prohibitedPhrases, error: phrasesError } = await supabase
@@ -536,7 +536,7 @@ async function checkMessageCompliance(message: string, sessionId: string): Promi
     // Same ordering the content lane restored, for the same reason: the deleted
     // seeder's getProhibitedPhrases ordered by category and nothing replacing it
     // did. No brokerage_id filter — m454's RLS unions federal + this tenant's own
-    // words, and filtering here would hide the whole Fair Housing catalogue.
+    // words, and filtering here would hide the whole Fair Housing catalog.
     .eq("is_active", true)
     .order("category", { ascending: true })
     .order("phrase", { ascending: true })
@@ -544,7 +544,7 @@ async function checkMessageCompliance(message: string, sessionId: string): Promi
   if (phrasesError || !prohibitedPhrases || prohibitedPhrases.length === 0) {
     issues.push({
       type: "compliance_scan_unavailable",
-      phrase: phrasesError ? "phrase catalogue unreadable" : "phrase catalogue is empty",
+      phrase: phrasesError ? "phrase catalog unreadable" : "phrase catalog is empty",
       category: "fair_housing",
       severity: "blocking",
       alternative: "Flagged for human review: the prohibited-phrase scan could not run on this message.",
@@ -1252,8 +1252,8 @@ export async function updateAgentChatPreferences(
   if (agentError) throw agentError
   if (!agent) throw new Error("No agent record found for that id")
 
-  // Only values the drafting path can honour are stored. A tone or model the
-  // generator does not recognise would silently degrade every reply.
+  // Only values the drafting path can honor are stored. A tone or model the
+  // generator does not recognize would silently degrade every reply.
   const row: Record<string, unknown> = {
     agent_id: agentId,
     brokerage_id: agent.brokerage_id,

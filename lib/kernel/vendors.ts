@@ -425,7 +425,7 @@ export async function createVendorRecord(
   if (category?.trim() && !resolvedCategory) {
     return {
       success: false,
-      error: `"${category.trim()}" is not a service type we recognise. Choose one of: ${VENDOR_CATEGORIES.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}.`,
+      error: `"${category.trim()}" is not a service type we recognize. Choose one of: ${VENDOR_CATEGORIES.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}.`,
     }
   }
 
@@ -494,7 +494,7 @@ export async function updateVendorRecord(
     if (!resolved) {
       return {
         success: false,
-        error: `"${nextPatch.category}" is not a service type we recognise. Choose one of: ${VENDOR_CATEGORIES.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}.`,
+        error: `"${nextPatch.category}" is not a service type we recognize. Choose one of: ${VENDOR_CATEGORIES.map((c) => VENDOR_CATEGORY_LABELS[c]).join(", ")}.`,
       }
     }
     nextPatch.category = resolved

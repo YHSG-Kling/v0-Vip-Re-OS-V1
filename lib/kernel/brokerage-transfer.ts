@@ -334,7 +334,7 @@ const CHILD_CLASS_GROUPS: ReadonlyArray<{ cls: ChildTransferClass; rule: string;
     "showing_feedback_requests", "open_house_invitations", "open_house_rsvp_tracking", "seller_share_feed", "seller_updates", "seller_weekly_reports",
     "client_friendly_updates", "timeline_transparency", "transparency_updates", "closing_notifications", "thank_you_notes", "client_gifts", "closing_gifts", "notifications"] },
     // lead_magnet_promises (m883) is NOT classified here: it is a moved FAMILY (TRANSFER_DATA_FAMILIES — it follows its landing page).
-  { cls: "historical_immutable", rule: "OBSERVED EVENTS AND ANALYTICS — behaviour, views, clicks, scans and signals observed by the source", tables: [
+  { cls: "historical_immutable", rule: "OBSERVED EVENTS AND ANALYTICS — behavior, views, clicks, scans and signals observed by the source", tables: [
     "blog_post_share_clicks", "blog_post_views", "behavioral_signals", "buyer_behavior_log", "client_portal_activity", "external_behavior", "lead_behavioral_data",
     "lead_external_behavior", "lead_idx_property_interactions", "lead_property_searches", "lead_score_history", "podcast_analytics_events", "portal_access_logs",
     "portal_event_stream", "property_alert_delivery_log", "property_search_log", "property_views", "qr_scan_events", "site_activity", "video_engagement_events",
@@ -1961,7 +1961,7 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
   // failure repeated unchanged is re-claimed and lane 158L's cap stops it at the third; a hold advances the epoch, so the next
   // attempt (the facts changed, which is why it is tried) is a fresh claim. Why not ONE key for the case's whole life: the
   // ledger counts attempts cumulatively per key (a re-claimed skip counts too), so a case that waited on the destination's review
-  // twice would be stopped for good by its FIRST real failure. Why not updated_at (the earlier key): it made the behaviour
+  // twice would be stopped for good by its FIRST real failure. Why not updated_at (the earlier key): it made the behavior
   // depend on the clock (a new row per attempt under a real clock, one re-claimed row under a frozen one).
   const holdEpoch = Number((cur.facts as Record<string, unknown> | null)?.gate_holds ?? 0) || 0
   const r = await mobilityLedgered<Exec>(svc, {

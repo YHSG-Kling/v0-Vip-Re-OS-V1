@@ -12,7 +12,7 @@
 //
 // SURVIVOR VERDICT (CLAUDE.md §1): PARTIAL → completed here, not beside it. lib/lead-pipeline/source-discovery-planner.ts already
 // carried the method in two inline literals (`{ equityPercentMin: 30 }` on investor lines, FARMING_DISTRESS_FLOOR = 25); there was
-// no play catalogue, no overlay, no exit play and no confirmed criterion vocabulary anywhere. The planner now reads THIS module
+// no play catalog, no overlay, no exit play and no confirmed criterion vocabulary anywhere. The planner now reads THIS module
 // (one place for the method — LAW 2), keeping its own plan contract.
 //
 // RULES THE OWNER SET (each enforced by investorPlayCriteria, proven by scripts/market-twin-guard.ts §M):
@@ -82,7 +82,7 @@ type ExitKey = keyof typeof EXITS
 /** The playbook's channel benchmarks — HISTORICAL PLANNING HEURISTICS (never fixed automation, never a guaranteed rate). */
 const CHANNEL_BENCHMARKS = Object.freeze({
   label: "PropertyRadar REI Playbook v5.5 channel benchmarks — historical planning heuristics, not a forecast; the Channel Arbiter decides timing and channel",
-  direct_mail: "response 0.5%–2%", phone: "about 70% right-party contact; response 5%–15% live-connect; honour DNC",
+  direct_mail: "response 0.5%–2%", phone: "about 70% right-party contact; response 5%–15% live-connect; honor DNC",
   email: "open 20%–40%, click 2%–8%, reply 1%–5%", online_ads: "5–10 impressions per property; minimum audience 500 properties", door_knocking: "conversation 5%–25%",
 })
 

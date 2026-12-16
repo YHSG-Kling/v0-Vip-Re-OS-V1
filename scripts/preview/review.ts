@@ -44,7 +44,7 @@ export const RUBRIC: RubricRow[] = [
   },
   {
     screen: "Coaching (/dashboard/coaching)", scores: [4, 4, 5, 4, 4], images: ["coaching@390.png", "coaching@1440.png", "coaching--empty@1440.png"],
-    notes: "Weekly report with one thing to fix, stage playbooks, interventions, call behaviour and suggestions — and after the fix the badges read \"Objection Handling\" and \"High\". Identity loses one to the truncated top-bar title (\"Training & C…\").",
+    notes: "Weekly report with one thing to fix, stage playbooks, interventions, call behavior and suggestions — and after the fix the badges read \"Objection Handling\" and \"High\". Identity loses one to the truncated top-bar title (\"Training & C…\").",
   },
   {
     screen: "Marketing Studio (command center tab)", scores: [4, 3, 4, 4, 3], images: ["studio@390.png", "studio@1440.png", "studio--empty@1440.png"],
@@ -52,7 +52,7 @@ export const RUBRIC: RubricRow[] = [
   },
   {
     screen: "Design Studio — template gallery", exemplar: true, scores: [5, 5, 5, 4, 4], images: ["studio-gallery@390.png", "studio-gallery@1440.png"],
-    notes: "Original templates (ten in the first screen) drawn in the tenant's brand colours, each with its format, size and maker; a clear Close. Responsive/a11y 4: the floating AI launcher paints over the dialog's bottom-right corner (CROSS-LANE ZS); the 24 px band the dialog used to leave at the bottom is fixed here (4.1). Exemplar bar met: 23/25, no category below 4.",
+    notes: "Thirty original templates, each a FINISHED thumbnail drawn in the tenant's own brand colors with its sample tag under the piece, in a fixed 4:5 frame per card; purpose chips (aria-pressed) put the chosen purpose's templates first and then \"Everything else\"; opened for a listing, a banner names it and only listing-type pieces preview that listing; reachable from five places in the app; a clear Close; no sideways scroll at 390 (round QZ, lane QT — rescored on QT's component render, 23/25). Responsive/a11y 4: the floating AI launcher paints over the dialog's bottom-right corner (CROSS-LANE ZS); the 24 px band the dialog used to leave at the bottom is fixed here (4.1). The two images are the round-Z captures of the OLD gallery and wait for the integrator's running-app re-capture. Exemplar bar met: 23/25, no category below 4.",
   },
   {
     screen: "Design Studio — editor, trifold open", exemplar: true, scores: [5, 4, 5, 4, 3], images: ["studio-editor@390.png", "studio-editor@1440.png"],

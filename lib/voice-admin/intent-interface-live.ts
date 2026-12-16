@@ -2,7 +2,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // C17, the LIVE half (wave 148, lane 148D): interpretIntentLive (operability + the ONE expert-prompted
 // model assist) and executeIntent (the six domain routes onto EXISTING capabilities, the kernel lane onto
-// planVoiceCommand, every legacy surface handed back to its own door). The pure contract — the catalogue,
+// planVoiceCommand, every legacy surface handed back to its own door). The pure contract — the catalog,
 // the rules, authority, the plan and the prompt — is lib/voice-admin/intent-interface.ts.
 //
 // RAILS, IN ORDER (Law 4 — AI manager → tool → authority → policy → capability → domain service):
@@ -33,7 +33,7 @@ type Svc = ReturnType<typeof createServiceClient>
 // ─── Live interpretation ─────────────────────────────────────────────────────
 
 const MODEL_PICK = z.object({
-  route: z.string().describe("One route key from the catalogue, or \"none\""),
+  route: z.string().describe("One route key from the catalog, or \"none\""),
   params: z.array(z.object({ name: z.string(), value: z.string() })).describe("Params the person SAID, copied from their words"),
   confidence: z.enum(["high", "medium", "low"]),
   needs_human: z.boolean().describe("true when the request moves money, writes the books, signs or submits a contract, or changes a deal's legal stage"),
@@ -816,7 +816,7 @@ export async function recordIntentCommand(svc: Svc, row: { actor: IntentActor; t
     brokerage_id: row.tenant.brokerageId,
     raw_transcript: i.utterance.slice(0, 2000),
     parsed_intent: i.capability ?? "none",
-    // `catalogue_routes`: how many routes the interpreting catalogue held — a record read later shows which
+    // `catalogue_routes`: how many routes the interpreting catalog held — a record read later shows which
     // vocabulary understood it (a route added or retired since is visible, never silently re-read).
     entities: { params: i.params, missing: i.missing.map((m) => m.param), modality: i.modality, screen: i.screen, authority: i.authority_check.outcome, via: i.via, notes: i.notes, interface: "c17", catalogue_routes: intentCatalogue().length },
     action_taken: row.execution ? `${i.capability ?? "none"}:${row.execution.status}` : `${i.capability ?? "none"}:interpreted`,

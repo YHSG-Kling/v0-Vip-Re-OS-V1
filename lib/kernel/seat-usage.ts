@@ -97,7 +97,7 @@ export interface SeatUsage {
    *  `nonProducingIds` no longer: the meter bills them. */
   managingBrokerIds: string[]
   /** true when the locations read was refused (or the m661 column is not yet
-   *  applied): no managing broker could be recognised, so the exemption list
+   *  applied): no managing broker could be recognized, so the exemption list
    *  was applied as written. Published rather than folded into `ok` because
    *  the seat GATE still ran on every fact it needs to refuse an add; the
    *  exemption WRITER (below) fails closed on the same refusal. */
@@ -155,9 +155,9 @@ export async function resolveSeatUsage(svc: Svc, brokerageId: string): Promise<S
   const agentRows = (agentsRes.data ?? []) as Array<{ user_id: string | null; is_active: boolean | null }>
   const exempt = parseNonProducingUserIds((tenantRes.data as { billing_metadata?: unknown } | null)?.billing_metadata)
   // A refused locations read (RLS, or m661 not yet applied — 42703 undefined
-  // column) recognises nobody as managing broker. It does NOT flip `ok`: the
+  // column) recognizes nobody as managing broker. It does NOT flip `ok`: the
   // gate's refusal facts (users, grants, agents, exemption) were all read, and
-  // an unrecognised managing broker under-bills at worst — the direction the
+  // an unrecognized managing broker under-bills at worst — the direction the
   // exemption WRITER closes by refusing on the same read.
   const managingBrokerReadRefused = !!locationsRes.error
   const managingBrokers = new Set<string>()
@@ -304,10 +304,10 @@ export async function setLicensedProducerExemption(
   return { ok: true, nonProducing, nonProducingIds }
 }
 
-// ─── THE PLAN CATALOGUE IS WHERE THE SEAT NUMBER LIVES ───────────────────────
+// ─── THE PLAN CATALOG IS WHERE THE SEAT NUMBER LIVES ───────────────────────
 //
 // Seat caps are ADMINISTERED DATA, not a literal in a branch. The home is
-// `subscription_tiers.max_agents` — the column the superadmin plan catalogue
+// `subscription_tiers.max_agents` — the column the superadmin plan catalog
 // already edits (app/dashboard/superadmin/plans, through
 // app/actions/superadmin/plan-catalog.ts, validated by lib/billing/plan-catalog.ts
 // as `maxAgents`), and the same column the tenant's own billing page and the
@@ -321,19 +321,19 @@ export async function setLicensedProducerExemption(
 // withdrawn (m655 states this in a COMMENT ON COLUMN). What m655 DOES move is
 // the number: brokerage 50 → unlimited (NULL), matching TIER_SEAT_BANDS.
 //
-// UNLIMITED has two spellings in the catalogue — NULL and -1 (the upgrade modal
+// UNLIMITED has two spellings in the catalog — NULL and -1 (the upgrade modal
 // renders -1 as "Unlimited") — and both normalise to null here, because a raw -1
 // compared against a seat count would refuse every add on the biggest plan.
 
-/** Result of reading the per-tier seat caps out of the plan catalogue. */
+/** Result of reading the per-tier seat caps out of the plan catalog. */
 export interface CatalogSeatLimitRead {
-  /** False when the catalogue read was REFUSED — gates must fail closed on it. */
+  /** False when the catalog read was REFUSED — gates must fail closed on it. */
   ok: boolean
   /** Tier → cap (null = unlimited). Tiers with no active row are simply absent. */
   limits: CatalogSeatLimits
   /** Tier → seat-package facts (wave 79A; null = the tier sells none). Read
    *  from the SAME row so the cap and the package the door quotes cannot come
-   *  from two different catalogue reads. */
+   *  from two different catalog reads. */
   packages: SeatPackageCatalog
   error: string | null
 }
@@ -431,7 +431,7 @@ export async function resolveTenantSeatTerms(svc: Svc, brokerageId: string): Pro
 // IT FAILS CLOSED, in all four of the ways it can fail to know:
 //   · the tenant row cannot be read      ⇒ refuse
 //   · the seat count cannot be read      ⇒ refuse   (SeatUsage.ok)
-//   · the plan catalogue cannot be read  ⇒ refuse   (CatalogSeatLimitRead.ok)
+//   · the plan catalog cannot be read  ⇒ refuse   (CatalogSeatLimitRead.ok)
 //   · the tenant's seat terms (purchased packages / custom count) cannot be
 //     read                               ⇒ refuse   (TenantSeatTermsRead.ok)
 // and each refusal says WHICH, so an operator is never left reading "denied".
@@ -553,7 +553,7 @@ export async function seatGate(
       decision: null,
       seatCount: usage.seatCount,
       tier,
-      message: `Seat check could not run: the plan catalogue could not be read${catalog.error ? ` (${catalog.error})` : ""}. The seat was not added.`,
+      message: `Seat check could not run: the plan catalog could not be read${catalog.error ? ` (${catalog.error})` : ""}. The seat was not added.`,
     }
   }
 

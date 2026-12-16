@@ -162,7 +162,7 @@ const SCRIPT_BROADCAST_PERSONA = "first_time" as const
 //               high-severity steering/preference language. Still does not
 //               block the render, but a human is put on it.
 //   unknown   — the evaluator THREW, or the brokerage's prohibited-phrase
-//               catalogue could not be read / held nothing / would not compile.
+//               catalog could not be read / held nothing / would not compile.
 //               That is "we do not know", and it is NOT the same as clean. Made
 //               explicit rather than collapsed to "allowed", which is what every
 //               catch block here used to do.
@@ -250,7 +250,7 @@ export function detectFairHousingRedFlags(
  * this file's callers already require, so the cron path was already safe
  * under it. `client` is kept on this function's signature only because
  * `buildComplianceSystemBlocks` below still threads it to the (unrelated)
- * prohibited-phrase catalogue read.
+ * prohibited-phrase catalog read.
  *
  * `toneOverride` still short-circuits the cascade entirely — the wizard lets
  * the agent pick a tone per script, and that choice wins over everything the
@@ -318,7 +318,7 @@ async function brandVoiceCascadeBlock(
 // same table with 25 federal Fair Housing / RESPA / UDAAP phrases on rows with
 // brokerage_id IS NULL, and RLS unions the two for a reader.
 //
-// THAT CATALOGUE HAD NEVER REACHED A VIDEO SCRIPT. Neither the writing prompt
+// THAT CATALOG HAD NEVER REACHED A VIDEO SCRIPT. Neither the writing prompt
 // nor the post-check consulted it: buildComplianceSystemBlocks read
 // brand_voice_profile.prohibited_words — a DIFFERENT column on a DIFFERENT
 // table, which the settings screen does not write — and evaluateOutbound's
@@ -334,7 +334,7 @@ async function brandVoiceCascadeBlock(
 // dynamic import so this module (loaded by six generators) does not pull that
 // file's `ai` / next-cache graph into every one of them.
 
-/** How the phrase catalogue read went. `empty` and `unreadable` are NOT passes. */
+/** How the phrase catalog read went. `empty` and `unreadable` are NOT passes. */
 export type PhraseCatalogueState = "loaded" | "empty" | "unreadable"
 
 export interface ProhibitedPhraseCatalogue {
@@ -352,9 +352,9 @@ export interface ProhibitedPhraseCatalogue {
 }
 
 /**
- * WHO the catalogue is read FOR, and THROUGH WHAT.
+ * WHO the catalog is read FOR, and THROUGH WHAT.
  *
- * The catalogue is federal ∪ ONE tenant's own words, and until this existed the
+ * The catalog is federal ∪ ONE tenant's own words, and until this existed the
  * "one tenant" was decided by RLS alone: `brokerage_id IS NULL OR brokerage_id =
  * current_user_brokerage_id()`. Correct under a session. Under NO session —
  * the live cron path app/api/cron/listing-presentation-prep → listing-appt-prep
@@ -465,7 +465,7 @@ const PROMPT_PHRASE_LIMIT = 80
 
 /**
  * The brokerage's own prohibited words, as a system-prompt block (Gate 6,
- * proactive). "" when the catalogue could not be read or holds nothing — a
+ * proactive). "" when the catalog could not be read or holds nothing — a
  * prompt cannot usefully say "we failed to load your rules", and the HONEST
  * reporting of that state belongs to assessScriptCompliance below, which turns
  * it into `unknown` rather than `clean`.
@@ -486,7 +486,7 @@ function buildProhibitedPhraseBlock(catalogue: ProhibitedPhraseCatalogue): strin
     .map((r) => `"${r.phrase}" → ${r.suggested_alternative}`)
 
   return [
-    `\nProhibited words and phrases (Gate 6 — this brokerage's own list plus the federal catalogue, mandatory):`,
+    `\nProhibited words and phrases (Gate 6 — this brokerage's own list plus the federal catalog, mandatory):`,
     chosenBlocking.length
       ? `- NEVER write any of these, in any form: ${chosenBlocking.map(quote).join(", ")}`
       : "",
@@ -513,7 +513,7 @@ export interface ProhibitedPhraseFindings {
   /** info / warning rows. Surfaced, never blocking — see PHRASE_SEVERITY_HELP. */
   warnings: string[]
   /**
-   * Set when the catalogue could not be read, held nothing, or would not
+   * Set when the catalog could not be read, held nothing, or would not
    * COMPILE. Any of the three means the tenant's own rules were not applied, and
    * none of them is "the script is clean".
    */
@@ -521,7 +521,7 @@ export interface ProhibitedPhraseFindings {
 }
 
 /**
- * Scan a script against the phrase catalogue and grade what comes back.
+ * Scan a script against the phrase catalog and grade what comes back.
  *
  * SEVERITY IS THE BROKERAGE'S OWN JUDGEMENT, NOT OURS. The settings screen tells
  * a broker in so many words that `critical` is "the only severity that makes
@@ -533,11 +533,11 @@ export interface ProhibitedPhraseFindings {
  * A MALFORMED STORED PATTERN THROWS. scanForProhibitedPhrases builds
  * `new RegExp(phrase_pattern || phrase, "gi")` and deliberately does not catch,
  * so one bad row takes the whole scan down. That is right — a scan that cannot
- * compile its catalogue must not report content clean — and it is caught HERE
+ * compile its catalog must not report content clean — and it is caught HERE
  * into `unknownReason` rather than into an empty finding list.
  *
  * `scope` says whose words to load when no `catalogue` was handed in — see
- * PhraseCatalogueScope. A caller with a catalogue already in hand needs no
+ * PhraseCatalogueScope. A caller with a catalog already in hand needs no
  * scope; a caller with neither, and no session, gets federal ∪ nothing.
  */
 export async function assessProhibitedPhrases(
@@ -553,7 +553,7 @@ export async function assessProhibitedPhrases(
       redFlags: [],
       warnings: [],
       unknownReason:
-        `${COMPLIANCE_UNKNOWN_PREFIX} — the prohibited-phrase catalogue could not be read ` +
+        `${COMPLIANCE_UNKNOWN_PREFIX} — the prohibited-phrase catalog could not be read ` +
         `(${cat.error ?? "unknown error"}). This brokerage's own prohibited words were NOT applied to this script.`,
     }
   }
@@ -563,7 +563,7 @@ export async function assessProhibitedPhrases(
       redFlags: [],
       warnings: [],
       unknownReason:
-        `${COMPLIANCE_UNKNOWN_PREFIX} — the prohibited-phrase catalogue holds no active phrases, so the ` +
+        `${COMPLIANCE_UNKNOWN_PREFIX} — the prohibited-phrase catalog holds no active phrases, so the ` +
         `phrase scan would pass every script ever written. "No rules configured" is not "compliant". ` +
         `Apply supabase/migrations/m450-* and add this brokerage's words in Settings → Prohibited phrases.`,
     }
@@ -610,7 +610,7 @@ export async function assessProhibitedPhrases(
  *
  * The five generators that consume postcheckScript get one array of sentences.
  * A caller has to be able to tell which of them summon a human, and it cannot
- * do that by re-running the scan: the catalogue read costs a round trip and,
+ * do that by re-running the scan: the catalog read costs a round trip and,
  * worse, a second read can disagree with the first. The prefix is the contract.
  */
 export function detectProhibitedPhraseRedFlags(findings: string[]): string[] {
@@ -650,10 +650,10 @@ Fair Housing compliance (Gate 4 — mandatory):
  * Return type is unchanged (string[]) on purpose: six callers spread this into
  * their prompt arrays and none of them has to change to get the new block.
  *
- * `client` now feeds ONLY the prohibited-phrase catalogue read (Gate 6):
+ * `client` now feeds ONLY the prohibited-phrase catalog read (Gate 6):
  * omitted, the session client (every server-action caller, unchanged);
  * supplied, the caller's own — and the tenant is then the `brokerageId`
- * parameter, written into the catalogue read explicitly rather than left to an
+ * parameter, written into the catalog read explicitly rather than left to an
  * RLS policy that has no session to evaluate. The phrase read carries the
  * brokerage either way, so Gate 6 names the same tenant under both clients.
  * Brand voice (Gate 1) no longer reads `client` at all — see
@@ -760,7 +760,7 @@ export interface ScriptComplianceAssessment {
    * means the brokerage's own words were not applied, which forces `unknown`.
    */
   phraseCatalogueState: PhraseCatalogueState
-  /** The UNKNOWN sentences: a thrown evaluator, an unusable phrase catalogue, or both. */
+  /** The UNKNOWN sentences: a thrown evaluator, an unusable phrase catalog, or both. */
   unknownReasons: string[]
 }
 
@@ -775,7 +775,7 @@ export interface ScriptComplianceAssessment {
  *
  * `opts.client` — the caller's own client, for the one producer reached with
  * no session (lib/listing-presentation/section-narration.ts, under the cron's
- * service client). The phrase catalogue is then read through it, scoped to
+ * service client). The phrase catalog is then read through it, scoped to
  * `actor.brokerageId` explicitly. Omitted, the session client is used and the
  * tenant is the same `actor.brokerageId`, so the verdict names one tenant
  * under both. The kernel gate (evaluateOutbound) builds its own client and is
@@ -795,7 +795,7 @@ export async function assessScriptCompliance(
 
   // The brokerage's OWN words, second, and also outside the try — same reason.
   // assessProhibitedPhrases never throws: it converts a refused read, an empty
-  // catalogue and an uncompilable pattern into an explicit unknownReason, so a
+  // catalog and an uncompilable pattern into an explicit unknownReason, so a
   // failure here can never arrive as an empty finding list. The tenant is the
   // actor's, written into the read — not whatever the client's session implies.
   const phrases = await assessProhibitedPhrases(script, undefined, {
@@ -899,8 +899,8 @@ export async function assessScriptCompliance(
  *     `undefined`. `undefined` read as "clean" at every one of those call
  *     sites, which is the fail-open this fixes.
  * Still returns undefined ONLY when the gate ran, in full, and found nothing —
- * which now includes the brokerage's own prohibited-phrase catalogue having been
- * READ. An unreadable or empty catalogue produces a `Compliance: UNKNOWN` line
+ * which now includes the brokerage's own prohibited-phrase catalog having been
+ * READ. An unreadable or empty catalog produces a `Compliance: UNKNOWN` line
  * here rather than an absence, because "no rules configured" is not "compliant".
  */
 export async function postcheckScript(
@@ -975,7 +975,7 @@ export async function escalateScriptToHumanReview(params: {
    *
    * `unevaluated` is the FAIL-CLOSED case and it is the reason this parameter
    * exists. A script whose compliance could not be evaluated — the kernel gate
-   * threw, or the brokerage's phrase catalogue could not be read — used to
+   * threw, or the brokerage's phrase catalog could not be read — used to
    * produce a warning line and nothing else: state `unknown`, no queue row, no
    * reviewer. That is fail-OPEN on fair housing dressed as honesty. The two
    * cases share ONE lane and ONE row shape; only the note differs, so the

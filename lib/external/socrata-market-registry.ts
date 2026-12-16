@@ -519,7 +519,7 @@ export const MARKETS: Readonly<Record<string, MarketSpec>> = Object.freeze({
         // C19 (148F, 2026-11-01): ArcGIS item licenseInfo: "Miami-Dade County provides this data for use \"as is\" ... not suitable
         // for site-specific decision making ... should not be used for making financial or any other commitments" — a fitness
         // disclaimer, no reuse restriction; item modified 2026-10-28T12:37:32Z.
-        licence: { class: "as_is_disclaimer", text: "ArcGIS item licenseInfo: provided \"as is\"; approximate; not for site-specific decisions or financial commitments (prioritisation only, never a commitment)", readOn: "2026-11-01" }, lastDataAt: "2026-10-28T12:37:32.000Z" },
+        licence: { class: "as_is_disclaimer", text: "ArcGIS item licenseInfo: provided \"as is\"; approximate; not for site-specific decisions or financial commitments (prioritization only, never a commitment)", readOn: "2026-11-01" }, lastDataAt: "2026-10-28T12:37:32.000Z" },
       // The City of Miami Socrata id this file was written with. Kept and marked: the host is an
       // ArcGIS Hub site and `resource/{id}.json` can never work there, and it is a CITY feed where
       // the entry above is the COUNTY's, which is the broader population a territory named "Miami"

@@ -58,7 +58,7 @@ export type DidStatusClass = "in_flight" | "succeeded" | "failed" | "unknown"
 /**
  * Classify a job status.
  *
- * ALLOW-LIST, not deny-list. Anything unrecognised is "unknown" and must be
+ * ALLOW-LIST, not deny-list. Anything unrecognized is "unknown" and must be
  * treated as TERMINAL by the caller — the previous poller continued on any
  * status it did not know, so a `rejected` job polled to timeout and then
  * reported "still processing" for something that would never finish.
@@ -132,7 +132,7 @@ export function classifyDidError(
         "That file is outside the size D-ID accepts. Try a shorter clip — around 30–90 seconds is ideal.")
     case "CelebrityRecognizedError":
       return mk("CelebrityRecognizedError", false, true,
-        "Automated checks flagged this footage as a recognised public figure, so it can't be used to build an avatar. Upload footage of yourself.")
+        "Automated checks flagged this footage as a recognized public figure, so it can't be used to build an avatar. Upload footage of yourself.")
     case "ImageModerationError":
     case "AudioModerationError":
     case "TextModerationError":
@@ -606,7 +606,7 @@ export const DG02_PURPOSES: Record<"personal_clip" | "presentation_narration" | 
 
 /**
  * The grant's wording VERSION. Counsel's text, not ours — the same rule as VOICE_CONSENT_WORDING: pending until approved, and a
- * grant recorded under any other version is not honoured (the person grants again). `deviceNotice` is shown beside the button,
+ * grant recorded under any other version is not honored (the person grants again). `deviceNotice` is shown beside the button,
  * because the grant records the network address and device it was given from (the evidence the ledger keeps).
  */
 export const TWIN_GRANT_WORDING = {
@@ -616,7 +616,7 @@ export const TWIN_GRANT_WORDING = {
   deviceNotice: "When you confirm, we keep a record of this grant: the time, your account, the network address and the device you confirmed from, and a fingerprint of exactly what you agreed to.",
 }
 export type TwinGrantWording = typeof TWIN_GRANT_WORDING
-/** Every grant version the gate honours. A row under any other version is refused (a re-grant). */
+/** Every grant version the gate honors. A row under any other version is refused (a re-grant). */
 export const TWIN_GRANT_VERSIONS: readonly string[] = [TWIN_GRANT_WORDING.version]
 
 /**

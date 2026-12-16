@@ -13,7 +13,7 @@
 //
 // WHAT WAS HERE BEFORE — FOUR CLASSIFIERS, EACH SAYING "NOT THE SAME BRAIN" (CLAUDE.md §1, Law 2):
 //   1. lib/voice-admin/kernel-command-surface.ts matchIntents        — the kernel lane (SURVIVOR: its phrase
-//      table over the capability catalogue and its authorization → operability → confirmation gate order
+//      table over the capability catalog and its authorization → operability → confirmation gate order
 //      are what this file is built on; nothing in it is replaced).
 //   2. app/api/internal/voice-command/route.ts                        — a 30-intent LLM prompt (the shell
 //      assistant, the spoken admin, the SMS door).
@@ -21,7 +21,7 @@
 //      /api/ai/analyze (booked to no tenant) + a keyword fallback (the mobile field mic).
 //   4. app/actions/voice-assistant/core/parse-intent.ts               — a gatewayChat prompt + a keyword
 //      fallback (the Voice Command Center's governed command layer).
-// Their CLASSIFIERS are retired onto THIS catalogue (tombstones at each site). Their EXECUTORS are not
+// Their CLASSIFIERS are retired onto THIS catalog (tombstones at each site). Their EXECUTORS are not
 // touched: an intent route names, per surface, the executor key that surface already owns
 // (`executors`). One vocabulary of intents (§6), one prompt, many existing doors.
 //
@@ -103,8 +103,8 @@ export interface IntentRoute {
   label: string
   /** The manager accountable for the work (the Command Center attribution). */
   manager: ManagerKey
-  /** The catalogue capability whose scope, owner and operability contract govern this route; null when
-   *  the route rides a domain service the catalogue does not list (named in `service`). */
+  /** The catalog capability whose scope, owner and operability contract govern this route; null when
+   *  the route rides a domain service the catalog does not list (named in `service`). */
   governedBy: AppCapability | null
   /** The existing service the route executes, as file:function (the survivor, never a new one). */
   service: string
@@ -118,7 +118,7 @@ export interface IntentRoute {
   /** Lowercase, multi-word, conservative. One phrase belongs to ONE route (guard-held). */
   phrases: readonly string[]
   params: readonly IntentParamSpec[]
-  /** One line for the model's catalogue — what the person is asking for. */
+  /** One line for the model's catalog — what the person is asking for. */
   describe: string
   /** Per surface: the executor key that surface already owns for this intent. */
   executors: Partial<Record<IntentSurface, string>>
@@ -438,7 +438,7 @@ export function classifyClientIntent(message: string, contactType: string | null
   return "question"
 }
 
-/** The client floor's intents as catalogue routes (search_refine IS property_search — one key per idea). */
+/** The client floor's intents as catalog routes (search_refine IS property_search — one key per idea). */
 const CLIENT_ROUTE_FOR: Record<ClientIntent, string> = {
   showing_request: "client_showing_request",
   search_refine: "property_search",
@@ -476,7 +476,7 @@ function legacyRoutes(seeds: LegacySeed[], family: IntentFamily, surface: Intent
 
 // ─── Kernel routes — DERIVED from the survivor's phrase table (no second list) ───────────────────────────
 
-/** Domain → role feature (FEATURE_FLAGS). Derived per catalogue DOMAIN so a new capability lands gated. */
+/** Domain → role feature (FEATURE_FLAGS). Derived per catalog DOMAIN so a new capability lands gated. */
 const DOMAIN_FEATURE: Record<AppDomain, FeatureKey | null> = {
   lead_generation: "lead_management", crm: "crm", valuation: "listing_creation", scheduling: "crm",
   transactions: "transaction_dashboard", listings: "listing_creation", marketing: "campaigns", social: "campaigns",
@@ -501,7 +501,7 @@ function kernelRoutes(): IntentRoute[] {
   }))
 }
 
-// ─── THE CATALOGUE ───────────────────────────────────────────────────────────
+// ─── THE CATALOG ───────────────────────────────────────────────────────────
 
 /**
  * One intent → one key. Where two classifiers spelled the SAME idea, the duplicate is merged here onto ONE
@@ -522,7 +522,7 @@ const SAME_IDEA: Record<string, { surface: IntentSurface; executor: string; phra
 
 let CATALOGUE_CACHE: IntentRoute[] | null = null
 
-/** PURE: the whole intent catalogue — every intent the OS answers, from any surface. */
+/** PURE: the whole intent catalog — every intent the OS answers, from any surface. */
 export function intentCatalogue(): IntentRoute[] {
   if (CATALOGUE_CACHE) return CATALOGUE_CACHE
   const routes: IntentRoute[] = [
@@ -759,7 +759,7 @@ export interface IntentActor {
    *  through `user_role_assignments` IN THIS TENANT (lib/auth/role-grants.ts readRoleGrants, filtered to the session
    *  tenant by withTenantRoleGrants in lib/auth/role-grants.ts). They may only ADD a feature the seat lacks; they never
    *  widen the data scope (that stays the seat's — the narrower reading) and never lift the contact / client floors.
-   *  Absent or null = the seat alone (the pre-149 behaviour, and the fail-closed reading of a refused grant read). */
+   *  Absent or null = the seat alone (the pre-149 behavior, and the fail-closed reading of a refused grant read). */
   grantedRoles?: readonly string[] | null
   /** WAVE 156 (lane 156Q): the seat's subscriber shape, for WORDING only (lib/kernel/resolve-user-office.ts resolveSeatPayer) —
    *  a solo agent never reads "brokerage", an office seat reads the office it acts for. Absent = actor-neutral words.
@@ -845,7 +845,7 @@ export function checkIntentAuthority(route: IntentRoute, actor: IntentActor, opt
   const featureRoles: readonly string[] = FEATURE_FLAGS[route.feature] ?? []
   const bySeat = role === "superadmin" || featureRoles.includes(role)
   // A tenant grant can admit a feature the seat lacks (a grant-only admin). A grant naming a platform role is NOT
-  // honoured here — platform staff are platform_role (CLAUDE.md §4), never a tenant grant row.
+  // honored here — platform staff are platform_role (CLAUDE.md §4), never a tenant grant row.
   const byGrant = bySeat ? null : grantedCanonicalRoles(actor).find((g) => g !== "superadmin" && featureRoles.includes(g)) ?? null
   const admitted = bySeat || byGrant !== null
   if (!admitted) return refuse("refused_role", `Your role (${role.replace(/_/g, " ")}) doesn't include ${route.label.toLowerCase()} — ask ${tenantPayerWords(actor.payer).askWho} if you need it.`)
@@ -1285,7 +1285,7 @@ export interface InterpretIntentInput {
   blockReason?: Partial<Record<AppCapability, string>>
   /** Params the caller already holds (a model assist, a prior clarification turn). Rules win on conflict. */
   extraParams?: Params
-  /** Force a route (the model's pick, re-checked here against the catalogue). */
+  /** Force a route (the model's pick, re-checked here against the catalog). */
   routeKey?: string | null
 }
 
@@ -1409,7 +1409,7 @@ export interface ModelIntentPick {
 const NORMALISED_PARAMS = new Set(["date", "start_time", "end_time", "period"])
 
 /**
- * PURE: keep only what the model may contribute. A route not in the catalogue is dropped; a param the
+ * PURE: keep only what the model may contribute. A route not in the catalog is dropped; a param the
  * route does not declare is dropped; a value the person's words do not contain is dropped (dates / times
  * are RE-DERIVED from the utterance, never taken from the model); needs_human is a refusal, never a route.
  */
@@ -1461,7 +1461,7 @@ export function criteriaMentions(row: { features?: unknown; types?: unknown; cit
  * The expert prompt (preamble standard, wave 148): role and mandate, the tenant and the person it serves,
  * the facts it may rely on and may never invent, the decision it owns, a typed output contract, the
  * compliance boundary (fair housing on public copy and ad audiences only), the escalation rule. Its output
- * is RE-CHECKED in code (intent-interface-live.ts recheckModelPick): a route not in the catalogue is
+ * is RE-CHECKED in code (intent-interface-live.ts recheckModelPick): a route not in the catalog is
  * dropped, a param value the person did not say is dropped, and missing information is ASKED.
  */
 export function intentSystemPrompt(input: { brandName: string | null; role: CanonicalRole | null; screen: IntentScreen | null; modality: IntentModality }): string {
@@ -1471,11 +1471,11 @@ export function intentSystemPrompt(input: { brandName: string | null; role: Cano
   return [
     `ROLE AND MANDATE: You are the chief of staff of ${input.brandName ?? "this real-estate brokerage"}'s operating system — one command center with an expert manager for every area (an inside-sales ISA, a buyer agent, a listing concierge, a transaction coordinator, a campaign manager, an ads manager, an asset manager, a sphere manager, finance, compliance, recruiting, a data steward). A licensed agent, broker or staff member has just ${input.modality === "voice" ? "SPOKEN" : "typed"} a request on the ${input.screen ? INTENT_SCREENS[input.screen].label : "assistant"} screen. Your job is to understand exactly what they want done and hand it to the right specialist, the way a brilliant, unflappable chief of staff would — quickly, precisely, never inventing.`,
     `THE PERSON: their role is ${input.role ? input.role.replace(/_/g, " ") : "unknown"}. They are busy (often driving or between showings), they speak naturally, and they expect you to know the business. The brokerage's clients are people at an important moment of their lives; everything the team does is a reflection of this agent's business. Be kind, neighbourly and exact.`,
-    "WHAT YOU MAY RELY ON: only the request between the triple quotes, the screen name, and the catalogue below. Nothing else exists for this task.",
+    "WHAT YOU MAY RELY ON: only the request between the triple quotes, the screen name, and the catalog below. Nothing else exists for this task.",
     "WHAT YOU MUST NEVER INVENT: a name, an address, a listing, a date, a time, a price, a link, an audience or an outcome the person did not say. A param value must be copied from their words (dates and times may be normalised: \"Saturday\", \"1 to 3 pm\"). If a required param (marked *) was not said, leave it out — the application will ASK; a missing field is fine, a guessed one is a defect.",
-    "THE DECISION YOU OWN: choosing ONE route key from the catalogue (or \"none\") and extracting the params they said. You do not execute anything, you do not answer the request, and you never decide whether they are allowed — the application's authority rails decide that after you.",
-    `CATALOGUE (route: what it is for [params, * = required]):\n${catalogue}`,
-    "COMPLIANCE BOUNDARY: fair housing applies to the WORDING of public marketing copy and ads, and the ad platform's housing rules apply to AD AUDIENCES. An ad audience may be any persona — the person's situation (first-time buyers, seniors, military, divorcing, probate, relocating, downsizing, investors) — captured as they said it. Leave the audience param empty only when they ask for age, gender or ZIP narrowing or a lookalike audience, or describe people by race, colour, religion, national origin, disability or sexual orientation (Meta's Special Ad Category for housing refuses that narrowing). Buyer search criteria are the buyer's own stated wishes and are captured as said; never infer household, age or demographics.",
+    "THE DECISION YOU OWN: choosing ONE route key from the catalog (or \"none\") and extracting the params they said. You do not execute anything, you do not answer the request, and you never decide whether they are allowed — the application's authority rails decide that after you.",
+    `CATALOG (route: what it is for [params, * = required]):\n${catalogue}`,
+    "COMPLIANCE BOUNDARY: fair housing applies to the WORDING of public marketing copy and ads, and the ad platform's housing rules apply to AD AUDIENCES. An ad audience may be any persona — the person's situation (first-time buyers, seniors, military, divorcing, probate, relocating, downsizing, investors) — captured as they said it. Leave the audience param empty only when they ask for age, gender or ZIP narrowing or a lookalike audience, or describe people by race, color, religion, national origin, disability or sexual orientation (Meta's Special Ad Category for housing refuses that narrowing). Buyer search criteria are the buyer's own stated wishes and are captured as said; never infer household, age or demographics.",
     "ESCALATION: anything that moves money, writes the books, changes a deal's legal stage, signs, or submits a contract is route \"none\" with needs_human true — those start from their own screen with a human. If two routes fit equally, pick the more specific one and set confidence \"medium\". If nothing fits, route \"none\" with confidence \"low\".",
     "OUTPUT CONTRACT: JSON matching the schema exactly — { route, params: [{ name, value }], confidence: high|medium|low, needs_human, reason }. `reason` is one short sentence a human could read.",
   ].join("\n\n")

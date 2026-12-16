@@ -38,7 +38,7 @@ async function emitWebhookTransition(
  *
  *  TOMBSTONE: the private `normalizeSub` that lived here moved to
  *  lib/billing/seat-packages.ts::normalizeStripeSubscription (the survivor the
- *  daily reconcile shares). A refused catalogue read falls back to
+ *  daily reconcile shares). A refused catalog read falls back to
  *  metadata.tier_id for the tier and leaves the seat columns UNTOUCHED (the
  *  patch omits them), never zeroing what a tenant bought. */
 async function normalizeSub(svc: ReturnType<typeof createServiceClient>, s: Stripe.Subscription): Promise<NormalizedStripeSub> {
@@ -46,11 +46,11 @@ async function normalizeSub(svc: ReturnType<typeof createServiceClient>, s: Stri
     .from("subscription_tiers")
     .select("id, tier_name, stripe_price_id, stripe_seat_price_id, seat_package_size")
   if (error) {
-    console.error("[Billing Webhook] catalogue read refused — tier from metadata only, seat columns left alone:", error.message)
+    console.error("[Billing Webhook] catalog read refused — tier from metadata only, seat columns left alone:", error.message)
     return normalizeStripeSubscription(s, null)
   }
   const seat = deriveSubscriptionSeatState(itemFactsOf(s as any), (tiers ?? []) as TierSeatLink[])
-  if (seat.unmatchedPriceIds.length > 0) console.warn("[Billing Webhook] subscription items not in the catalogue:", s.id, seat.unmatchedPriceIds)
+  if (seat.unmatchedPriceIds.length > 0) console.warn("[Billing Webhook] subscription items not in the catalog:", s.id, seat.unmatchedPriceIds)
   return normalizeStripeSubscription(s, seat)
 }
 
@@ -448,7 +448,7 @@ export async function POST(request: NextRequest) {
         // Merged from app/actions/vendor-payments.ts:completeStripeConnectOnboarding,
         // which computed the same boolean and passed it through — the only
         // implementation in the tree that could DEMOTE. (Orphan burn-down w2s2:
-        // the orphan held the correct behaviour and the wired survivor held the
+        // the orphan held the correct behavior and the wired survivor held the
         // hole — the same shape as the voice-clone ownership guard in wave 1.)
         await setStripeOnboardingByAccount(
           supabase,

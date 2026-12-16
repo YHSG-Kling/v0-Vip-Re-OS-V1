@@ -57,7 +57,7 @@
  * ── FAIR HOUSING IS STRUCTURAL HERE, NOT ADVISORY ────────────────────────────
  * The provider sells a `demographics` dataset — age, gender, hasChildren,
  * singleParent, maritalStatus, recentlyDivorced, religiousAffiliation, income,
- * netWorth (32 fields, read live from its own catalogue on 2026-08-20) — in the
+ * netWorth (32 fields, read live from its own catalog on 2026-08-20) — in the
  * same request body and the same response row as the motivation data we want.
  * `min_owner_age: 70` is the same shape of edit as `min_sale_propensity: 70`.
  *
@@ -164,7 +164,7 @@ export const MARKET_TIMING_SIGNAL_TYPE = "market_timing"
 
 // ── ADDED 2026-08-21, on the owner's second request for more motivated-seller
 //    signs. Every one is a PROPERTY-AND-TRANSACTION-STATE fact from the same
-//    quicklist catalogue the ten above are read from; each is declared through
+//    quicklist catalog the ten above are read from; each is declared through
 //    the same gate and each is added to BATCHDATA_SIGNAL_TYPES, which is what
 //    the m517 dedupe index is widened from. Declaring a kind without widening
 //    the index is how a repeating probe starts duplicating (m499, m514, m517
@@ -178,12 +178,12 @@ export const FIX_AND_FLIP_SIGNAL_TYPE = "fix_and_flip"
 export const VACANT_LOT_SIGNAL_TYPE = "vacant_lot"
 /**
  * TRUST-OWNED. Added after auditing this lane's coverage against the provider's
- * LIVE dataset catalogue rather than against memory: of the 38 `quickLists`
+ * LIVE dataset catalog rather than against memory: of the 38 `quickLists`
  * flags the provider publishes, this lane sourced 27, and `trustOwned` was the
  * one genuine motivated-seller signal among the eleven it did not.
  *
  * WHY IT IS NOT PROTECTED-CLASS, stated explicitly because the flag next to it
- * in the provider's catalogue IS. `tokenizeFieldPath("quickLists.trustOwned")`
+ * in the provider's catalog IS. `tokenizeFieldPath("quickLists.trustOwned")`
  * yields ["quick","lists","trust","owned"] — no token in PROTECTED_CLASS_TOKENS.
  * It is a TITLE FACT read off a recorded deed: the grantee is a trust. Compare
  * `quickLists.inherited`, which IS banned ("inherited" is in the list under the
@@ -214,7 +214,7 @@ export const ACTIVE_LISTING_SIGNAL_TYPE = "active_listing"
 
 /**
  * CASH BUYER / INVESTOR — the BUYER-side counterpart to every seller-motivation
- * type above. Wave 65 gap: the provider's live quicklist catalogue (39 fields,
+ * type above. Wave 65 gap: the provider's live quicklist catalog (39 fields,
  * confirmed via `list_property_dataset_fields quicklist` on 2026-09-15) has
  * `quickLists.cashBuyer` and this lane sourced 38 of the 39 before this entry —
  * the one genuine field this lane had not declared. Owner ruling verbatim:
@@ -295,10 +295,10 @@ export const PRICE_REDUCED_SIGNAL_TYPE = "price_reduced"
  *
  * ONE TYPE FOR BOTH WORDS, DELIBERATELY (CLAUDE.md §6). The owner said
  * "inherited and probate"; the provider publishes ONE surface for them. Read
- * live from BatchData's own catalogue on 2026-08-22:
+ * live from BatchData's own catalog on 2026-08-22:
  *   · `list_property_dataset_fields quicklist` → 39 entries, one of which is
  *     `quickLists.inherited`. There is NO field, filter or quickList slug named
- *     "probate" anywhere in the provider's catalogue — not in quicklist, not in
+ *     "probate" anywhere in the provider's catalog — not in quicklist, not in
  *     deed, not in foreclosure, not in core.
  *   · the search API's `quicklist` enum lists `inherited` and has no probate
  *     member either.
@@ -349,7 +349,7 @@ export const HOUSEHOLD_OUTGROWN_SIGNAL_TYPE = "household_outgrown"
 /**
  * EVERY signal type this lane may write, with the EXACT provider field paths it
  * is derived from. Field paths were read live from the provider's own dataset
- * catalogue on 2026-08-20 (`list_property_dataset_fields` for core, quicklist,
+ * catalog on 2026-08-20 (`list_property_dataset_fields` for core, quicklist,
  * batchrank, foreclosure, mortgage-liens, valuation, listing).
  *
  * `defineSellerSignalSources` gates every one of these strings at module load.
@@ -523,7 +523,7 @@ export const BATCHDATA_SELLER_SIGNAL_SOURCES: readonly SellerSignalSourceSpec[] 
     },
 
     // ── THE FOUR PROTECTED-CLASS-DERIVED TYPES (findings #297 / #304) ───────
-    // Every source string below was read live from BatchData's own catalogue on
+    // Every source string below was read live from BatchData's own catalog on
     // 2026-08-22 — `list_property_datasets` plus `list_property_dataset_fields`
     // for quicklist (39 entries), demographic (32), deed (27) and core (258),
     // and the property-search criteria enum for the filter names. None of them
@@ -541,7 +541,7 @@ export const BATCHDATA_SELLER_SIGNAL_SOURCES: readonly SellerSignalSourceSpec[] 
         "deedHistory.documentType", "deedHistory.documentTypeCode",
         "sale.lastSale.documentType",
       ],
-      why: "OWNER RULING #304, verbatim: '304 needs inherited and probate'. `quickLists.inherited` is the provider's probate list — its catalogue publishes no field, filter or slug named 'probate' at all — and the deed document type carries the recorded probate INSTRUMENT (personal representative's, executor's, administrator's deed, affidavit of death). Heirs are the archetypal motivated seller: they hold an asset they did not choose, usually at a distance, usually alongside co-heirs, and usually with carrying cost running. CLASSIFIED PROTECTED and sourced anyway: 'inherited' is a familial-status proxy — the fact it encodes is a death in a family — so the row carries its protected_class_basis and the ad-audience gate still refuses to segment on it.",
+      why: "OWNER RULING #304, verbatim: '304 needs inherited and probate'. `quickLists.inherited` is the provider's probate list — its catalog publishes no field, filter or slug named 'probate' at all — and the deed document type carries the recorded probate INSTRUMENT (personal representative's, executor's, administrator's deed, affidavit of death). Heirs are the archetypal motivated seller: they hold an asset they did not choose, usually at a distance, usually alongside co-heirs, and usually with carrying cost running. CLASSIFIED PROTECTED and sourced anyway: 'inherited' is a familial-status proxy — the fact it encodes is a death in a family — so the row carries its protected_class_basis and the ad-audience gate still refuses to segment on it.",
     },
     {
       signalType: SENIOR_OWNER_SIGNAL_TYPE,
@@ -633,7 +633,7 @@ function num(v: unknown): number | null {
  *
  * TWO WIRE SHAPES, BOTH REAL, and this is a live defect in the neighbouring
  * file. The provider's Property Search returns `quickLists` as an OBJECT of
- * camelCase booleans — confirmed from its own field catalogue on 2026-08-20:
+ * camelCase booleans — confirmed from its own field catalog on 2026-08-20:
  * `quickLists.preforeclosure`, `quickLists.tiredLandlord`, 39 fields — and
  * lib/external/batchdata-client.ts:394 reads it that way. But
  * `normalizeBatchDataProperty` at lib/external/batchdata-client.ts:181 reads the
@@ -797,7 +797,7 @@ export const PROBATE_DEED_DOCUMENT_TERMS: readonly string[] = [
  * Reads the deed dataset first and the core `sale.lastSale` block second, and
  * returns the MATCHED PHRASE rather than a boolean so the stored row can say
  * which instrument it saw. Both paths were read live from the provider's own
- * catalogue on 2026-08-22 (`deed` → 27 fields, `core` → 258).
+ * catalog on 2026-08-22 (`deed` → 27 fields, `core` → 258).
  *
  * ── WHY THIS AND ITS TWO SIBLINGS ARE EXPORTED WITH NO PRODUCT CALLER ────────
  * `readProbateDeedInstrument`, `readOwnerAge` and `readHouseholdPressure` are
@@ -2064,7 +2064,7 @@ export async function realBatchDataPropertyLookup(lead: ProbeableEntity): Promis
     const { criteria, labelled } = screenProtectedClassCriteria({ query }, "data_sourcing")
     // Wave 157 (157K round 3, D04): the platform key is released by the ONE rule (lib/external/batchdata-tokens.ts platformBatchDataKey).
     // A seller-signal probe (pre-foreclosure / absentee / vacancy flags on the lead's own address) is motivated-seller intelligence —
-    // UNIQUE to BatchData, so it works as before while the owner's licence confirmation is pending.
+    // UNIQUE to BatchData, so it works as before while the owner's license confirmation is pending.
     const { platformBatchDataKey } = await import("@/lib/external/batchdata-tokens")
     const released = await platformBatchDataKey("search", "motivated_seller_list")
     if (released.refusal) return { ok: false, status: null, data: null, error: released.refusal }

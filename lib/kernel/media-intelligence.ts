@@ -233,7 +233,7 @@ export function sufficiencyVerdict(asset: MediaAssetRecord, need: MediaNeed, now
   if (sim < SUFFICIENCY_SUBJECT_FLOOR) reasons.push(`subject overlap ${sim.toFixed(2)} < ${SUFFICIENCY_SUBJECT_FLOOR}`)
   const b = need.brand
   if (b?.brokerage_name && asset.brand?.brokerage_name && asset.brand.brokerage_name !== b.brokerage_name) reasons.push("produced under another brand")
-  if (b?.primary_color && asset.brand?.primary_color && asset.brand.primary_color.toLowerCase() !== b.primary_color.toLowerCase()) reasons.push("brand colour changed since it was produced")
+  if (b?.primary_color && asset.brand?.primary_color && asset.brand.primary_color.toLowerCase() !== b.primary_color.toLowerCase()) reasons.push("brand color changed since it was produced")
   const rv = rightsVerdict(asset.rights, asset.generation_model)
   if (!rv.ok) reasons.push(`rights: ${rv.reason}`)
   if (asset.expires_at && new Date(asset.expires_at).getTime() <= now.getTime()) reasons.push(`expired ${asset.expires_at}`)
@@ -798,7 +798,7 @@ export interface CreativeRequestResult { route: "delegation" | "signal"; ok: boo
 
 /**
  * The Campaign Manager asks the Asset Manager for creative: a mission in play → a structured delegation
- * (lib/kernel/manager-delegation.ts, capability content_repurpose — the asset manager's catalogue key;
+ * (lib/kernel/manager-delegation.ts, capability content_repurpose — the asset manager's catalog key;
  * budget = the variants' estimated cost); otherwise the bus (asset_manager:creative_need_handoff), whose handler
  * runs findSufficientAsset → produceVariants. Nothing is generated here.
  */

@@ -19,7 +19,7 @@
 //   consent + capture captureFormSubmission — the ONE capture path (C15 consent component, contact match/create under the
 //                     tenant, assignment to the magnet's agent). Called EXACTLY ONCE per opt-in; a view or a computation
 //                     never reaches it.
-//   follow-on         publishManagerSignal "lead_magnet_handoff" (feed_only, the existing catalogued handoff) carrying the
+//   follow-on         publishManagerSignal "lead_magnet_handoff" (feed_only, the existing cataloged handoff) carrying the
 //                     next LEGITIMATE step (explain the estimate / offer the calculator again / an agent task only on an
 //                     explicit request to talk) — the addressed manager and the human on the Command Center feed decide.
 //   evidence          withActionLedger "marketing.calculator.opt_in" (LAW 5).
@@ -72,7 +72,7 @@ export function normalizeCalculatorArtifactConfig(raw: unknown): { ok: true; con
     else if (f && f.required !== false) errors.push(`"${f.label}" is required for this calculator and cannot be hidden`)
   }
   const color = r.brand?.primaryColor == null || r.brand.primaryColor === "" ? null : String(r.brand.primaryColor)
-  if (color !== null && !HEX.test(color)) errors.push("brand colour must be a #RRGGBB hex value")
+  if (color !== null && !HEX.test(color)) errors.push("brand color must be a #RRGGBB hex value")
   if (r.brand?.logoUrl && !httpsOrNull(r.brand.logoUrl)) errors.push("logo must be an https URL")
   if (r.explainer?.videoUrl && !httpsOrNull(r.explainer.videoUrl)) errors.push("explanatory video must be an https URL")
   if (r.explainer?.guideUrl && !httpsOrNull(r.explainer.guideUrl)) errors.push("guide link must be an https URL")
@@ -391,7 +391,7 @@ export async function getCalculatorFunnel(client: Db, input: { brokerageId: stri
 
 // ── brand at FIRST render (tenant voice, never a generic shell) ───────────────
 export interface CalculatorBrand { displayName: string; primaryColor: string; logoUrl: string | null; tagline: string | null }
-/** The neutral bar the tenant website already uses when a brokerage has set no colour (app/site/[slug]/lm/[formSlug]). */
+/** The neutral bar the tenant website already uses when a brokerage has set no color (app/site/[slug]/lm/[formSlug]). */
 export const CALCULATOR_NEUTRAL_BAR = "#0F172A"
 
 /** PURE. The author's choices first, then the tenant's own brand record — the visitor never sees a platform default name. */

@@ -159,9 +159,9 @@ function normalizeAssignmentMethod(decorated: string): {
 
   if (isAssignmentLogMethod(s)) return { method: s, detail }
 
-  // An unrecognised method is recorded as a rule match with the raw string kept —
+  // An unrecognized method is recorded as a rule match with the raw string kept —
   // losing it in the ledger is exactly the failure m489 exists to end.
-  detail.push(`unrecognised router method: ${decorated}`)
+  detail.push(`unrecognized router method: ${decorated}`)
   return { method: "rule_match", detail }
 }
 

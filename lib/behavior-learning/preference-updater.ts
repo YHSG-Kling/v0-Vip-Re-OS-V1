@@ -187,9 +187,9 @@ export async function updatePreferencesFromSignal(
   // Step 4 — UPSERT property_preferences ON CONFLICT (contact_id)
   //
   // WAVE 147 (lane 147Z — lane 147C Outside-lane 2, contract C10): THE LEARNER NEVER OVERWRITES WHAT THE BUYER SAID. A field
-  // whose criteria_provenance says `said` keeps its column (an upsert leaves an omitted column untouched); the behaviour behind
+  // whose criteria_provenance says `said` keeps its column (an upsert leaves an omitted column untouched); the behavior behind
   // it becomes a PROPOSAL with a reason the buyer can accept or reject (learnFromBehaviour → recordCriteriaChanges, the ONE C10
-  // change history). preferred_price_min/max are the EXPLICIT columns the reader prefers — behaviour never writes them (it
+  // change history). preferred_price_min/max are the EXPLICIT columns the reader prefers — behavior never writes them (it
   // writes the inferred_* band). A row whose provenance cannot be read (m895 not applied, or a legacy row) has no said field.
   const provenance = (current?.criteria_provenance && typeof current.criteria_provenance === "object" && !Array.isArray(current.criteria_provenance))
     ? (current.criteria_provenance as Record<string, { source?: string } | undefined>) : {}
@@ -229,7 +229,7 @@ export async function updatePreferencesFromSignal(
 
   if (upsertErr) return { success: false, error: upsertErr.message }
 
-  // The SAID fields the behaviour disagrees with → proposals the buyer reads (never applied here). Best-effort: the learned
+  // The SAID fields the behavior disagrees with → proposals the buyer reads (never applied here). Best-effort: the learned
   // columns above already landed; a refused proposal write is said, never silent.
   if (keptSaid.length > 0) {
     try {
@@ -248,11 +248,11 @@ export async function updatePreferencesFromSignal(
           .filter((d) => d.status === "proposed" && keptSaid.includes(d.field))
         if (proposals.length > 0) {
           const rec = await recordCriteriaChanges(supabase, { brokerageId, contactId, changes: proposals })
-          if (!rec.persisted) console.warn(`[preference-updater] behaviour proposals for ${contactId} not recorded: ${rec.note ?? "unknown"}`)
+          if (!rec.persisted) console.warn(`[preference-updater] behavior proposals for ${contactId} not recorded: ${rec.note ?? "unknown"}`)
         }
       }
     } catch (e) {
-      console.warn(`[preference-updater] behaviour proposals threw for ${contactId}: ${e instanceof Error ? e.message : String(e)}`)
+      console.warn(`[preference-updater] behavior proposals threw for ${contactId}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
   return { success: true }

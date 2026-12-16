@@ -342,7 +342,7 @@ async function main() {
   check("E5 a feed outside the tenant's active territories is not pulled at all (no robots, no fetch)", r1.feeds.outsideTerritory === 1 && !fetchCalls.some((u) => u.includes("faraway.example.org")))
   check("E6 a source without local_intel config is not a local feed (generic + platform feeds untouched)", !fetchCalls.some((u) => u.includes("industry.example") || u.includes("housingwire")))
   check("E7 robots 404 = no robots file → allowed; fetched feeds counted (ICS + RSS = 2)", r1.feeds.fetched === 2 && fetchCalls.includes("https://www.cedarhollow.example.com/news/rss"))
-  check("E8 the honest user agent names itself and its purpose", /^VipReOS-LocalIntel\/1\.0 \(.*honours robots\.txt\)$/.test(LOCAL_INTEL_USER_AGENT))
+  check("E8 the honest user agent names itself and its purpose", /^VipReOS-LocalIntel\/1\.0 \(.*honors robots\.txt\)$/.test(LOCAL_INTEL_USER_AGENT))
 
   console.log("\n[F · spend: platform-covered, booked through the real webSearch, gated]")
   const meterCalls: any[] = []

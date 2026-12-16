@@ -325,7 +325,7 @@ console.log("\n[4 · RECONCILE — the daily pass, against an injected client]")
   const skipped = await reconcileSubscriptionsFromStripe(svc(rows), { retrieve: async () => ({ ok: false, skipped: true }), syncPlanTier: async () => {} })
   check("Stripe unconfigured ⇒ skipped:true and NO writes (reported, not passed)", skipped.skipped && skipped.patched === 0)
   const refused = await reconcileSubscriptionsFromStripe(svc(rows, { message: "permission denied" }), { retrieve: async () => ({ ok: true, sub: stripeSubs.sub_1 }), syncPlanTier: async () => {} })
-  check("a refused catalogue read stops the pass with the error named (never a walk with no tiers to match)", refused.errors.length === 1 && /catalogue read refused/.test(refused.errors[0]!.error) && refused.retrieved === 0)
+  check("a refused catalog read stops the pass with the error named (never a walk with no tiers to match)", refused.errors.length === 1 && /catalog read refused/.test(refused.errors[0]!.error) && refused.retrieved === 0)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

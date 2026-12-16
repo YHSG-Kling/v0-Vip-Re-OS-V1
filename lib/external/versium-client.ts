@@ -1021,7 +1021,7 @@ export async function appendVersiumB2B2C(
 //     Full Demographic Insights (via REACH API only) = 3 match credits" (VERSIUM_CREDIT_WEIGHTS.full_demographic),
 //     so one matched record bills `match_counts.full_demographic × 3` credits. Booked at that weight (it
 //     was booked as ONE credit — a 3× under-booking on the vendor ledger).
-//   · THE FIELDS THIS REPO KEEPS — each name verbatim from the field list, each a property / behaviour
+//   · THE FIELDS THIS REPO KEEPS — each name verbatim from the field list, each a property / behavior
 //     fact: "Online Presence Indicator - Real Estate" (the owner's named indicator — the person's
 //     observed online real-estate activity), "Investing Real Estate", "Investing Estimated Residential
 //     Properties Owned", "Home Own or Rent", "Length of Residence", "Home Sales Transaction",
@@ -1241,7 +1241,7 @@ export async function appendVersiumRealEstateIndicators(
 // WHAT THIS ADAPTER KEEPS — the hash identifiers ONLY, by (service, field) and by SHAPE: a 64-hex SHA-256 (32-hex MD5 for
 // AdRoll) or, for LinkedIn's two mobile-advertising-ID slots, a UUID. Every plaintext value (Google Zip / Country, LinkedIn
 // names / title / employer / country), every value of an undocumented field and every malformed value is DROPPED and COUNTED
-// (`dropped`) — the record gains match identifiers, never an invented plaintext profile or behaviour. No result field is an
+// (`dropped`) — the record gains match identifiers, never an invented plaintext profile or behavior. No result field is an
 // e-mail address or a phone number, so nothing returned here can be mailed or dialled (lib/enrichment/online-audience-store.ts
 // keeps the stored block away from every channel resolver; scripts/versium-capability-matrix-guard.ts section J proves both).
 
@@ -1357,7 +1357,7 @@ export const VERSIUM_ONLINE_AUDIENCE_WORST_CASE_CREDITS = VERSIUM_CREDIT_WEIGHTS
 
 /**
  * One Online Audience MATCH + APPEND for ONE person. Never throws; no raw row and no plaintext value leaves this function.
- * `services` narrows the sections asked for (data minimisation — the tenant's governed audiences name the platforms in use).
+ * `services` narrows the sections asked for (data minimization — the tenant's governed audiences name the platforms in use).
  */
 export async function appendVersiumOnlineAudience(
   id: VersiumIdentity,
@@ -1491,13 +1491,13 @@ export const VERSIUM_PRODUCT_MATRIX: readonly VersiumProduct[] = Object.freeze([
     note: "Gap-only, behind RentCast and BatchData. Never a valuation (property_valuation stays RentCast then BatchData). Wave 158 (158C): the SAME address-keyed `financial` output also answers the mortgage / LTV fields of property_lien_status (Mortgage Purchase Amount / Date, Loan to Value) — bought per field by the arbiter through appendVersiumMortgageFacts in lib/ai-isa/property-lookup-rail.ts runPropertyLienStatusLeg.",
   },
   {
-    id: "full_demographic", name: "Full Demographic Insights — Online Presence Indicator (Real Estate) and online behaviour", interface: "rest", endpoint: "GET /v2/demographic?output[]=full_demographic",
+    id: "full_demographic", name: "Full Demographic Insights — Online Presence Indicator (Real Estate) and online behavior", interface: "rest", endpoint: "GET /v2/demographic?output[]=full_demographic",
     docs: `${VERSIUM_DOCS}/full-demographic-insights`,
     outputs: ["Online Presence Indicator - Real Estate", "Investing Real Estate", "Home Own or Rent", "Length of Residence", "Home Improvement", "Online Purchasing Indicator", "Mortgage Purchase Date", "Refinance Date"],
     creditKeys: ["full_demographic"],
     capability: "online_presence", status: "WIRED_143D", contract: "VERIFIED",
     caller: { file: "lib/kernel/lookalike-audience.ts", symbol: "runVersiumOnlinePresenceLeg" },
-    note: "3 match credits per matched record (published; it was booked as 1). Allow-listed property / behaviour facts only — every protected characteristic in the same row is dropped inside the adapter. 143D adds the missing half: the indicators are PERSISTED on the contact (enrichment_profile.real_estate_indicators + field provenance) by the bounded research pass, and READ by the look-alike research.",
+    note: "3 match credits per matched record (published; it was booked as 1). Allow-listed property / behavior facts only — every protected characteristic in the same row is dropped inside the adapter. 143D adds the missing half: the indicators are PERSISTED on the contact (enrichment_profile.real_estate_indicators + field provenance) by the bounded research pass, and READ by the look-alike research.",
   },
   {
     id: "b2b2c_append", name: "B2B2C Crosswalk Append", interface: "rest", endpoint: "GET|POST /v2/b2b2cAppend",

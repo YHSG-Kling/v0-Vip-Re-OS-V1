@@ -92,7 +92,7 @@ export default function CalculatorStudio() {
           </select>
         </label>
         <label className="space-y-1 text-sm">Display name<input className={input} value={brand.displayName} placeholder="Defaults to your brokerage name" onChange={(e) => setBrand({ ...brand, displayName: e.target.value })} /></label>
-        <label className="space-y-1 text-sm">Brand colour (#RRGGBB)<input className={input} value={brand.primaryColor} placeholder="Defaults to your website colour" onChange={(e) => setBrand({ ...brand, primaryColor: e.target.value })} /></label>
+        <label className="space-y-1 text-sm">Brand color (#RRGGBB)<input className={input} value={brand.primaryColor} placeholder="Defaults to your website color" onChange={(e) => setBrand({ ...brand, primaryColor: e.target.value })} /></label>
         <label className="space-y-1 text-sm">Logo URL (https)<input className={input} value={brand.logoUrl} onChange={(e) => setBrand({ ...brand, logoUrl: e.target.value })} /></label>
         <label className="space-y-1 text-sm">Tagline<input className={input} value={brand.tagline} onChange={(e) => setBrand({ ...brand, tagline: e.target.value })} /></label>
         <label className="space-y-1 text-sm">Explanatory video URL (https)<input className={input} value={explainer.videoUrl} onChange={(e) => setExplainer({ ...explainer, videoUrl: e.target.value })} /></label>

@@ -8,7 +8,7 @@
 // and the paid pull itself asks this file (paidPullApproval) before it spends.
 //
 // SURVIVORS IT PLANS OVER (LAW 1 — it is a planner over the existing acquisition engine, not a second one):
-//   · the source catalogue + vendor contract — source-intent-map.ts SOURCE_MAP / SOURCE_VENDOR / sourceRightsFor;
+//   · the source catalog + vendor contract — source-intent-map.ts SOURCE_MAP / SOURCE_VENDOR / sourceRightsFor;
 //   · the intents each source serves — acquisition-coverage.ts SOURCE_ACQUISITION;
 //   · observed yield + cost per source per territory — raw_scraped_leads (cost_per_record, lead_id, processing_status)
 //     read by app/actions/acquisition-plan.ts;
@@ -85,7 +85,7 @@ export interface SourceHistory { rawRows: number; promoted: number; duplicates: 
 /** A FREE preview count (a provider's count / purchase=0 endpoint, or a first-party table count). */
 export interface SourcePreview { count: number; at: string; via: string }
 
-/** A price per record from a quote or the catalogue — never a guess. */
+/** A price per record from a quote or the catalog — never a guess. */
 export interface SourceQuote { unitUsd: number; minimumUsd?: number | null; basis: "provider_quote" | "catalogue" | "history" }
 
 /**
@@ -230,7 +230,7 @@ const SOURCE_DISCOVERY_PLANNER_VERSION = "source-discovery@2"
  * PURE — the acquisition plan for one territory. Free first-party lines are always included (they spend nothing);
  * paid lines are proposed only with a preview count (or observed history) AND a quote, ranked by cost per expected
  * new lead, filled within the budget — with at least one buyer-side and one seller-side line kept when one exists, and
- * the side the market gap favours preferred.
+ * the side the market gap favors preferred.
  */
 export function planSourceDiscovery(input: {
   territory: PlannerTerritory
@@ -278,7 +278,7 @@ export function planSourceDiscovery(input: {
     // Wave 151 (lane 151C) — THE PRE-PULL FORMULA, before any approval: expected freshness from the source's signal-type
     // policy, reliability / identity-match / overlap from this territory's OWN observed outcomes (shrunk toward unknown on a
     // thin sample), the fields a record adds (a vendor that sells the person's contact points adds more than a page scrape —
-    // configured, not measured), the market-favoured side as the opportunity factor, the quote and downstream costs against
+    // configured, not measured), the market-favored side as the opportunity factor, the quote and downstream costs against
     // the budget. The verdict rides the line with its disclaimer; a `hold` keeps the line out of the approvable set.
     const freshness = expectedSourceFreshness(source, now)
     const observed = factorsFromObservedOutcomes(h ? { rawRows: h.rawRows, promoted: h.promoted, duplicates: h.duplicates, heldStale: h.heldStale ?? null } : null)
@@ -326,13 +326,13 @@ export function planSourceDiscovery(input: {
     else if (preferred) { line.status = "provider_preferred"; line.why = `${preferred.provider} supplies ${preferred.fact} (${preferred.endpoint}) — a data provider is the safer source than a scrape (owner ruling B3)` }
     else if (!paid) { line.status = "free_ready"; line.why = "first-party — the tenant's own data, no vendor call, no spend" }
     else if (reach === null) { line.status = "needs_preview"; line.why = "no free preview count and no history — nothing to show before buying" }
-    else if (quote === null) { line.status = "needs_quote"; line.why = "no quote / catalogue price for this source" }
+    else if (quote === null) { line.status = "needs_quote"; line.why = "no quote / catalog price for this source" }
     else if (value && value.decision === "hold") { line.status = "held"; line.why = `held by the pre-pull value formula (${value.version}) — ${value.reasons.join("; ")}` }
     else if (value && value.decision === "preview_first" && !p) { line.status = "needs_preview"; line.why = `preview first — ${value.reasons.join("; ")}` }
     return line
   })
 
-  // Paid candidates, ranked: known cost per expected lead first (cheapest), the market-favoured side weighted 20 %.
+  // Paid candidates, ranked: known cost per expected lead first (cheapest), the market-favored side weighted 20 %.
   const weight = (l: PlanLine) => {
     const base = l.costPerExpectedLead ?? Number.POSITIVE_INFINITY
     const favoured = tilt !== "balanced" && (l.side === tilt || l.side === "both")

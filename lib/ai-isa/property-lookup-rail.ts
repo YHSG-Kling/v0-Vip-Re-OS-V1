@@ -75,8 +75,8 @@
  *                    Allowed under the same policy.
  * The PLATFORM POLICY is two existing facts, never a new setting:
  *   - lib/ai-isa/persona-tool-policy.ts::resolveEffectiveBatchDataToolTier —
- *     an explicit "off" (or an over-cap month) is honoured here exactly as
- *     the tool registries honour it.
+ *     an explicit "off" (or an over-cap month) is honored here exactly as
+ *     the tool registries honor it.
  *   - lib/buyer-search/listing-source-order.ts::resolveActiveListingSources —
  *     the platform-staff opt-in "batchdata_on_market" (m642/m643, written
  *     ONLY by app/actions/superadmin/active-listing-sources.ts) is the
@@ -320,7 +320,7 @@ export type ProviderCapability =
   | "map_render"             // a map of coordinates — static image or browser tiles (wave 140, lane 140I)
   | "travel_time"            // drive / walk / cycle minutes + distance between a home and a place the buyer named (wave 148, lane 148E)
   | "business_identity"      // a BUSINESS identity (LinkedIn URL / name + city + state) ↔ its consumer contact points — the B2B2C crosswalk (wave 142, lane 142D)
-  | "online_presence"        // observed online real-estate activity + property/behaviour indicators for a known person (wave 142, lane 142D)
+  | "online_presence"        // observed online real-estate activity + property/behavior indicators for a known person (wave 142, lane 142D)
   | "audience_estimate"      // HOW MANY people match a geography + housing-fact lead-gen filter — a FREE COUNT with provenance, never a contact, never a purchase (wave 143, lane 143D; 144E: a count for any lawful lead-gen criteria, not look-alike research only)
   | "online_audience_match"  // WHICH online (ad-platform) identifiers belong to a person we already hold — hashed IDs APPENDED to the record; NOT targeting, never an e-mail/SMS address (wave 144, lane 144E)
   | "virtual_event_hosting"  // host an online EVENT (virtual open house / webinar / online education session) with per-registrant join links + participant join/leave evidence (wave 148, lane 148H — C22)
@@ -1030,7 +1030,7 @@ export interface VersiumOnlinePresenceLegResult {
 }
 
 /**
- * THE ONLINE-PRESENCE LEG — "Online Presence Indicator - Real Estate" and the other property / behaviour
+ * THE ONLINE-PRESENCE LEG — "Online Presence Indicator - Real Estate" and the other property / behavior
  * indicators of the full demographic output, for ONE known person; protected characteristics leave the adapter only
  * in the segregated `protectedResearch` field, bound for the research store (owner ruling 12). Books vendor "versium", usage "online_presence_append", capability person.enrich_online_presence.
  * A research / intent signal — never a targeting segment (lib/kernel/lookalike-audience.ts carries the
@@ -1130,7 +1130,7 @@ export async function runVersiumOnlineAudienceLeg(
   req: {
     brokerageId: string | null
     identity: VersiumIdentity
-    /** The ad-platform sections to ask for — the platforms the tenant's governed audiences use (data minimisation). */
+    /** The ad-platform sections to ask for — the platforms the tenant's governed audiences use (data minimization). */
     services?: readonly VersiumOnlineAudienceService[]
     systemSource: string
     metadata?: Record<string, unknown>
@@ -2318,7 +2318,7 @@ export const MIN_MEASURED_ATTEMPTS = 30
 const r6 = (n: number) => Math.round(n * 1e6) / 1e6
 
 /** PURE — the effective cost per USABLE record of one catalog row (directive §4.1: fixed allocation + API + credits + retries ÷
- *  verified usable distinct entities). Unit semantics are honoured: a per-MATCH charge is paid only on a hit; a per-RECORD charge on
+ *  verified usable distinct entities). Unit semantics are honored: a per-MATCH charge is paid only on a hit; a per-RECORD charge on
  *  every record asked. Measured yield when the ledger has ≥ MIN_MEASURED_ATTEMPTS, else yield 1 and labelled `documented`. */
 export function effectiveCostPerUsableRecord(row: ProviderFieldCatalogRecord, opts: { measured?: { attempts: number; matched: number; usable: number } | null; plannedMonthlyVolume?: number | null } = {}): { usd: number | null; basis: "measured" | "documented"; note: string } {
   const p = row.price
@@ -3589,7 +3589,7 @@ export function preflightGovernedProviderCall(req: Omit<GovernedProviderToolCall
     return { ok: false, result: { status: "proposed", ...base, proposal: proposeDiscoveredTool(op.provider, req.tool) } }
   }
   if (!req.sessionBrokerageId) return refuse("no_session_tenant", "no tenant on the session — a provider call is never made unattributed")
-  if (!req.grant || req.grant.brokerageId !== req.sessionBrokerageId) return refuse("grant_tenant_mismatch", "the grant does not name the session's tenant — the session tenant wins, a supplied tenant is never honoured")
+  if (!req.grant || req.grant.brokerageId !== req.sessionBrokerageId) return refuse("grant_tenant_mismatch", "the grant does not name the session's tenant — the session tenant wins, a supplied tenant is never honored")
   const grant = req.grant
   const missing = op.dataScopes.filter((s) => !grant.scopes.includes(s))
   if (missing.length) return refuse("scope_not_granted", `${op.id} reads ${missing.join(", ")} — not in the grant`)
