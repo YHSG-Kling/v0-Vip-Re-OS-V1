@@ -114,7 +114,7 @@ const quiet = async (fn: () => Promise<any>): Promise<any> => {
   console.warn = () => {}; console.error = () => {}; console.log = () => {}; console.info = () => {}
   try { return await fn() } finally { console.warn = REAL.warn; console.error = REAL.error; console.log = REAL.log; console.info = REAL.info }
 }
-async function drive<T>(fn: () => Promise<T>): Promise<{ r: T | undefined; threw: string | null }> {
+async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | null }> {
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 const rows = (m: MemClient, t: string) => (m.tables[t] ?? []) as Row[]
