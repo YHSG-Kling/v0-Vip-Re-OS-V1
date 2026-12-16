@@ -226,21 +226,126 @@ export interface ProduceArtifactArgs {
 export interface ProduceArtifactDeps {
   client?: Db
   now?: Date
-  /** Upload the bytes to (bucket, path); returns the stored reference. Default: hostRenderedMedia into ARTIFACT_STORAGE_BUCKET. */
-  host?: (svc: Db, bucket: string, path: string, bytes: Uint8Array) => Promise<string>
+  /** Upload the bytes to (bucket, path); returns the stored reference. Default: hostRenderedMedia into ARTIFACT_STORAGE_BUCKET.
+   *  `contentType` is the preview image's ("image/png"); omitted = the PDF. */
+  host?: (svc: Db, bucket: string, path: string, bytes: Uint8Array, contentType?: string) => Promise<string>
+  /** The preview image's rasterizer (SVG → PNG). Default: sharp, imported at the call. A throw = no preview, said on the record. */
+  rasterize?: (svg: string) => Promise<{ png: Uint8Array; width: number; height: number }>
 }
 
 export type ProduceArtifactResult =
   | { ok: true; documentId: string; record: ArtifactRecord; state: ArtifactState; reused: boolean }
   | { ok: false; state: "render_failed" | "refused"; error: string }
 
-const defaultHost: NonNullable<ProduceArtifactDeps["host"]> = async (svc, bucket, path, bytes) => {
+const defaultHost: NonNullable<ProduceArtifactDeps["host"]> = async (svc, bucket, path, bytes, contentType) => {
   // The default host stores to the ONE document-class bucket and NAMES it at the call — not a pass-through of its argument —
   // so where these bytes go can be read from the source (scripts/public-bucket-egress-guard.ts fails closed on a bucket it
   // cannot resolve, and was right to: a variable here could carry a public-media bucket). Any other bucket is refused.
   if (bucket !== GENERATED_DOCUMENT_BUCKET) throw new Error("the artifact host serves only the generated-documents bucket")
+  // Two kinds of bytes only: the PDF, and its preview image (wave 159 round QZ, lane QV — Z17).
+  const type = contentType === "image/png" ? "image/png" : "application/pdf"
   const { hostRenderedMedia } = await import("@/lib/remotion/media-host")
-  return hostRenderedMedia(svc, path, Buffer.from(bytes), "application/pdf", GENERATED_DOCUMENT_BUCKET)
+  return hostRenderedMedia(svc, path, Buffer.from(bytes), type, GENERATED_DOCUMENT_BUCKET)
+}
+
+// ─── THE PREVIEW IMAGE (wave 159 round QZ, lane QV — Z17 "actual thumbnails and links work") ────────────────────────────────
+// ZD2 gave every channel variant a `detail.thumbnail_ref` to read, and NOTHING wrote one (only two guard fixtures did), so every
+// email and portal variant went out with no picture. The producer now writes it, beside the PDF, at the moment the version is
+// made: a PNG preview CARD drawn from the version's own record — its title, what it is, its page count and paper size — in the
+// TENANT's name and brand color (brokerages.name / primary_color). It is a card, not a raster of page one: this runtime has no
+// PDF rasterizer (sharp reads SVG, never PDF), so the preview is labeled `source: "preview_card"` and the email says "a
+// preview", never "the first page". The card carries no figure from the file — a seller's private numbers cannot ride it.
+// The preview is pinned to the bytes it describes (`of_sha256`), so a stale preview is never shown beside a newer file
+// (artifactChannelVariantsFor), and it opens through the SAME door as the file, under the file's own rule
+// (lib/storage/signed-doc-url.ts DOCUMENT_DOOR_KINDS locates the row by `metadata->artifact->detail->>thumbnail_ref`). A
+// preview that cannot be drawn or stored never fails the file: the record says why (`thumbnail_unavailable`).
+
+/** The preview card's pixel size — a 1.91:1 share card, the size email clients and link previews show whole. */
+const ARTIFACT_PREVIEW_SIZE = { width: 1200, height: 630 } as const
+
+const PREVIEW_KIND_LABEL: Record<ArtifactKind, string> = {
+  book_edition: "Book", presentation_deck: "Presentation", seller_cma_report: "Market analysis", seller_net_sheet: "Net sheet",
+  listing_marketing_plan: "Marketing plan", listing_intake_packet: "Intake packet", leave_behind_booklet: "Leave-behind booklet",
+  meeting_print_pack: "Meeting print pack", seller_box_kit_piece: "Seller kit piece", buyer_consultation_pack: "Buyer consultation pack",
+}
+
+const xmlEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+
+/** PURE. Greedy word wrap by an average glyph width — at most `maxLines`, the last line ellipsized when the title runs on. */
+function wrapPreviewTitle(title: string, maxChars: number, maxLines: number): string[] {
+  const words = title.replace(/\s+/g, " ").trim().split(" ").filter(Boolean)
+  const lines: string[] = []
+  let cur = ""
+  for (const w of words) {
+    const next = cur ? `${cur} ${w}` : w
+    if (next.length <= maxChars || !cur) { cur = next; continue }
+    lines.push(cur); cur = w
+    if (lines.length === maxLines) break
+  }
+  if (lines.length < maxLines && cur) lines.push(cur)
+  const used = lines.join(" ").split(" ").length
+  if (used < words.length && lines.length) lines[lines.length - 1] = `${lines[lines.length - 1].replace(/[.,;:!?]?$/, "")}…`
+  return lines.map((l) => (l.length > maxChars + 6 ? `${l.slice(0, maxChars + 5)}…` : l))
+}
+
+/** PURE. The preview card as SVG — the version's own record, the tenant's name and color, nothing else. */
+function artifactPreviewSvg(p: { title: string; kind: ArtifactKind; pageCount: number; pageSize: string; version: number; brandName: string | null; brandColor: string | null }): string {
+  const { width: W, height: H } = ARTIFACT_PREVIEW_SIZE
+  const accent = /^#[0-9a-f]{6}$/i.test(String(p.brandColor ?? "")) ? String(p.brandColor) : "#1f2937"
+  const lines = wrapPreviewTitle(p.title || "Document", 30, 3)
+  const meta = `${PREVIEW_KIND_LABEL[p.kind] ?? "Document"} · ${p.pageCount} ${p.pageCount === 1 ? "page" : "pages"}${p.pageSize ? ` · ${p.pageSize}` : ""} · version ${p.version}`
+  const text = (x: number, y: number, size: number, fill: string, s: string, weight = 400, anchor: "start" | "middle" = "start") => `<text x="${x}" y="${y}" font-family="Inter, DejaVu Sans, sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}"${anchor === "middle" ? ` text-anchor="middle"` : ""}>${xmlEsc(s)}</text>`
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
+    `<rect width="${W}" height="${H}" fill="#f8fafc"/>`,
+    `<rect width="24" height="${H}" fill="${accent}"/>`,
+    // the document itself, as a page on the card
+    `<rect x="${W - 330}" y="70" width="250" height="324" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>`,
+    `<rect x="${W - 330}" y="70" width="250" height="56" rx="6" fill="${accent}"/>`,
+    ...[160, 190, 220, 250, 280, 310, 340].map((y, i) => `<rect x="${W - 306}" y="${y}" width="${i % 3 === 2 ? 130 : 200}" height="10" rx="5" fill="#e2e8f0"/>`),
+    ...lines.map((l, i) => text(80, 150 + i * 72, 60, "#0f172a", l, 700)),
+    text(80, 150 + lines.length * 72 + 24, 28, "#475569", meta),
+    p.brandName ? text(80, H - 70, 30, accent, p.brandName, 600) : "",
+    // Under the page, centered on it — it fits the page's 250 px at any title length (one line ran past the card's edge).
+    text(W - 205, 432, 20, "#64748b", "A preview of the file", 400, "middle"),
+    text(W - 205, 460, 20, "#64748b", "Open the link for all of it", 400, "middle"),
+    `</svg>`,
+  ].join("")
+}
+
+const defaultRasterize: NonNullable<ProduceArtifactDeps["rasterize"]> = async (svg) => {
+  const sharp = (await import("sharp")).default
+  const out = await sharp(Buffer.from(svg)).png().toBuffer({ resolveWithObject: true })
+  return { png: new Uint8Array(out.data), width: out.info.width, height: out.info.height }
+}
+
+/** What the record says about its preview: the stored image and the bytes it describes, or why there is none. */
+interface ArtifactPreviewFacts { ref: string; sha256: string; width: number; height: number; bytes: number; source: "preview_card" | "first_page"; of_sha256: string }
+
+/**
+ * Draw, verify and store ONE version's preview card (document-class bucket, beside its PDF). Never throws; never fails the file —
+ * a preview that cannot be made answers { ok: false, reason } and the producer records the reason.
+ */
+async function writeArtifactPreview(svc: Db, a: { brokerageId: string; pdfPath: string; record: ArtifactRecord }, deps: ProduceArtifactDeps): Promise<{ ok: true; preview: ArtifactPreviewFacts; path: string } | { ok: false; reason: string }> {
+  try {
+    // The tenant's name and color — tenant documents use the tenant's brand. A refused read is SAID (no brand on the card), never a guess.
+    const { data: b, error: bErr } = await svc.from("brokerages").select("name, primary_color").eq("id", a.brokerageId).maybeSingle()
+    if (bErr) console.error(`[artifact-producer] the brand for the preview could not be read: ${bErr.message} — the card is drawn without it`)
+    const brand = (bErr ? null : b) as { name?: string | null; primary_color?: string | null } | null
+    const svg = artifactPreviewSvg({ title: a.record.title, kind: a.record.kind, pageCount: a.record.page_count, pageSize: a.record.page_size?.name ?? "", version: a.record.version, brandName: brand?.name ?? null, brandColor: brand?.primary_color ?? null })
+    const img = await (deps.rasterize ?? defaultRasterize)(svg)
+    const png = img.png
+    const isPng = png.length > 8 && png[0] === 0x89 && png[1] === 0x50 && png[2] === 0x4e && png[3] === 0x47
+    if (!isPng) return { ok: false, reason: "the preview did not rasterize to a PNG" }
+    const { createHash } = await import("node:crypto")
+    const sha = createHash("sha256").update(png).digest("hex")
+    const path = a.pdfPath.replace(/\.pdf$/i, ".preview.png")
+    let ref = await (deps.host ?? defaultHost)(svc, ARTIFACT_STORAGE_BUCKET, path, png, "image/png")
+    if (!ref) ref = toDocumentRef(ARTIFACT_STORAGE_BUCKET, path)
+    return { ok: true, path, preview: { ref, sha256: sha, width: img.width, height: img.height, bytes: png.length, source: "preview_card", of_sha256: a.record.sha256 } }
+  } catch (e) {
+    return { ok: false, reason: `the preview could not be made: ${(e as Error)?.message ?? String(e)}` }
+  }
 }
 
 async function db(client?: Db): Promise<Db> {
@@ -310,6 +415,14 @@ export async function produceArtifact(args: ProduceArtifactArgs, deps: ProduceAr
       delegation: args.delegation ? { grant_id: args.delegation.grantId, membership_id: args.delegation.membershipId, principal_user_id: args.principalUserId, preparer_user_id: args.preparedBy, version } : null,
       ...(args.versionKey ? { version_key: args.versionKey } : {}),
     }
+    // 4b · THE PREVIEW (Z17) — written beside the file before the row, so the row is born with it (no second write to race).
+    //      The agent's private meeting copy is never sent by any channel, so it gets none.
+    let previewPath: string | null = null
+    if (!isPrivateMeetingCopy(record)) {
+      const pv = await writeArtifactPreview(svc, { brokerageId: args.brokerageId, pdfPath: path, record }, deps)
+      if (pv.ok) { previewPath = pv.path; record.detail = { ...record.detail, thumbnail_ref: pv.preview.ref, thumbnail: pv.preview } }
+      else record.detail = { ...record.detail, thumbnail_unavailable: pv.reason }
+    }
     const fileName = `${args.kind}-v${version}.pdf`
     const { data: ins, error: insErr } = await svc.from("generated_documents").insert({
       brokerage_id: args.brokerageId, agent_id: args.principalAgentId, contact_id: args.contactId ?? null, listing_id: args.listingId ?? null,
@@ -318,7 +431,7 @@ export async function produceArtifact(args: ProduceArtifactArgs, deps: ProduceAr
     }).select("id").single()
     if (insErr || !ins) {
       // The bytes are stored but nothing records them: undo the object rather than leave an orphan nobody can find.
-      try { await svc.storage?.from(ARTIFACT_STORAGE_BUCKET)?.remove?.([path]) } catch { /* the error below says why */ }
+      try { await svc.storage?.from(ARTIFACT_STORAGE_BUCKET)?.remove?.(previewPath ? [path, previewPath] : [path]) } catch { /* the error below says why */ }
       return { ok: false, state: "refused", error: `The file was rendered but not recorded in the document library: ${insErr?.message ?? "no row"}` }
     }
     const documentId = String((ins as { id: string }).id)
@@ -674,6 +787,8 @@ export interface ArtifactVariantContext {
   link: string | null
   /** A first-page preview served through the door, or null (no preview on file — nothing is embedded rather than a broken image). */
   thumbnail: string | null
+  /** What the preview IS (wave 159 round QZ, lane QV): a raster of page one, or the producer's preview card — the email says which. */
+  thumbnailSource?: "first_page" | "preview_card" | null
   /** What the recipient's own record permits, per channel, with the reason (consent ledger + opt-outs + a mailing address). */
   permission: Record<ArtifactVariantChannel, { allowed: boolean; reason: string }>
   legal: { brokerageName: string; licenseLine: string | null; postalAddress: string | null }
@@ -735,7 +850,7 @@ function planArtifactChannelVariants(rec: ArtifactRecord, ctx: ArtifactVariantCo
     if (!license && channel !== "sms") return refuse("the brokerage's license line is not on file — a required legal line cannot be printed")
     if ((channel === "email" || channel === "direct_mail") && !ctx.legal.postalAddress) return refuse("the brokerage's postal address is not on file — required on marketing email and on mail")
     const body = channel === "email"
-      ? [`${hi}here is ${title} — the same version we reviewed together.`, thumb ? "A preview of the first page is below; the link opens the full document." : "The link opens the full document.", ctx.link!, "", ...legal]
+      ? [`${hi}here is ${title} — the same version we reviewed together.`, thumb ? (ctx.thumbnailSource === "preview_card" ? "A preview is below; the link opens the full document." : "A preview of the first page is below; the link opens the full document.") : "The link opens the full document.", ctx.link!, "", ...legal]
       : channel === "sms"
         ? [`${hi}${title}: ${ctx.link}`, ...legal]
         : channel === "portal"
@@ -815,7 +930,13 @@ export async function artifactChannelVariantsFor(
     const g = mintDocumentShareGrant(a.sealer, { ref: rec.storage.ref, purpose: a.purpose ?? "client_presentation", brokerageId: a.brokerageId, rowId: a.documentId, contactId: a.contactId, now: a.now })
     link = g.ok ? documentShareUrl(rec.storage.ref, g.grant, a.origin) : null
   }
-  const thumbRef = typeof rec.detail?.thumbnail_ref === "string" ? (rec.detail.thumbnail_ref as string) : null
+  // THE PREVIEW READ BACK (wave 159 round QZ, lane QV — Z17): the producer's preview is shown only when it describes THESE bytes
+  // (`thumbnail.of_sha256`) — a preview of another version is never put beside this file. A record from before the writer (no
+  // `thumbnail` facts) keeps its reference as written.
+  const facts = (rec.detail?.thumbnail ?? null) as { of_sha256?: unknown; source?: unknown } | null
+  const current = !facts || facts.of_sha256 === rec.sha256
+  const thumbRef = current && typeof rec.detail?.thumbnail_ref === "string" ? (rec.detail.thumbnail_ref as string) : null
+  const thumbnailSource: ArtifactVariantContext["thumbnailSource"] = facts?.source === "preview_card" ? "preview_card" : thumbRef ? "first_page" : null
   let thumbnail: string | null = null
   if (thumbRef && a.sealer) {
     const { mintDocumentShareGrant, documentShareUrl } = await import("@/lib/storage/signed-doc-url")
@@ -826,7 +947,7 @@ export async function artifactChannelVariantsFor(
   return {
     ok: true,
     variants: planArtifactChannelVariants(rec, {
-      link, thumbnail, permission, recipientFirstName: contact.first_name ?? null,
+      link, thumbnail, thumbnailSource, permission, recipientFirstName: contact.first_name ?? null,
       legal: { brokerageName: brk.name ?? "Your brokerage", licenseLine: brk.license_number ? `License #${brk.license_number}${brk.license_state ? ` (${brk.license_state})` : ""}` : null, postalAddress: brk.address && brk.zip ? postal : null },
     }),
   }

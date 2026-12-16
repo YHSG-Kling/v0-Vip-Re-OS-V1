@@ -322,6 +322,9 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   // placement is a composition render addressed to no contact (the package carries no contact), so it is public media by the
   // host rule; validateAdReadiness (same file) only checks that both are present before an ad can run.
   { file: "lib/ads/connectors/ad-payload.ts", frag: "thumbnailUrl: string | null", cls: "PUBLIC", at: "lib/remotion/media-host.ts:63" },
+  // Wave 159 round QZ (lane QV): the Video Studio shows each rendered frame's thumbnail as the ONE rendition reader returned it —
+  // a door share link for a stored reference, or a hosted file only after it answered as an image (readVideoRendition).
+  { file: "app/dashboard/marketing/video-staging/staging-client.tsx", frag: "r.thumbnailUrl", cls: "UPSTREAM", at: "lib/video/playable-video.ts:426" },
 ]
 const sharedCamel = new RegExp(`\\b(${SHARED_COLUMNS.map(camel).join("|")})\\b`)
 type MediaSite = { file: string; kind: string; expr: string }

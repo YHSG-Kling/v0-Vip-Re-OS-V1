@@ -325,3 +325,79 @@ export async function packageVideoAdAction(videoId: string, form: VideoAdPackage
     return { success: false as const, error: err?.message ?? "The ad could not be packaged" }
   }
 }
+
+// ── THE VIDEO STUDIO (wave 159 round QZ, lane QV — gate QZ26) ─────────────────────────────────────────────────────────────────
+// One staged video, edited like the Design Studio edits a page: its storyboard, timeline, captions, the four frames with their
+// safe zones and thumbnails, who presents it (AI-first: the agent's twin under their recorded grant, else a disclosed AI stock
+// presenter; a street interview is optional) and the visual score — lib/video/video-staging.ts openVideoStudio /
+// saveVideoStudioCut / requestStudioFormatRenders, the PURE plan lib/video/media-variant-contract.ts planVideoStudio. Same reach
+// as the release and ad doors (an agent their own video; a leader a video in its list scope, with write reach). The tenant, the
+// editor and the requester are the SESSION's. A cut and a render request leave a receipt (risk class LOW_RISK_WRITE — a cut is
+// a draft, a frame is a file the person reviews: nothing posts, no ad runs, no provider is paid here).
+
+/** Open one video in the studio. */
+export async function openVideoStudioAction(videoId: string) {
+  try {
+    const ctx = await getStaffAgentContext()
+    if (!ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
+    const svc = createServiceClient()
+    const refused = await onCameraVideoReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null, role: ctx.role }, String(videoId ?? ""), "open it in the studio")
+    if (refused) return { success: false as const, error: refused }
+    const { openVideoStudio } = await import("@/lib/video/video-staging")
+    const r = await openVideoStudio(svc, { brokerageId: ctx.brokerageId, videoId: String(videoId) })
+    if (!r.ok) return { success: false as const, error: r.error }
+    return { success: true as const, studio: r }
+  } catch (err: any) {
+    return { success: false as const, error: err?.message ?? "The studio could not open this video" }
+  }
+}
+
+/** Save the person's cut (presenter, hook, caption corrections, thumbnails) on the video, under a revision. */
+export async function saveVideoStudioCutAction(videoId: string, expectedRevision: number, cut: unknown) {
+  try {
+    const ctx = await getStaffAgentContext()
+    if (!ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
+    if (ctx.isImpersonating) return { success: false as const, error: "A video's cut is edited by the agent or their leader — not while viewing as someone else." }
+    const svc = createServiceClient()
+    const brokerageId = ctx.brokerageId
+    const userId = ctx.userId
+    const refused = await onCameraVideoReach(svc, { userId, brokerageId, agentId: ctx.agentId ?? null, role: ctx.role }, String(videoId ?? ""), "edit it")
+    if (refused) return { success: false as const, error: refused }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const out = await ledgerSessionAction({ brokerageId, action: "marketing.video_studio.save_cut", actor: { type: "user", userId, agentId: ctx.agentId ?? null }, subject: { type: "ai_video_project", id: String(videoId) }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
+      const { saveVideoStudioCut } = await import("@/lib/video/video-staging")
+      const r = await saveVideoStudioCut(svc, { brokerageId, videoId: String(videoId), userId, expectedRevision: Number(expectedRevision), cut })
+      if (!r.ok) return { success: false as const, error: r.error, conflict: r.conflict === true }
+      revalidatePath("/dashboard/marketing/video-staging")
+      return { success: true as const, revision: r.revision }
+    })
+    return "revision" in out ? out : { success: false as const, error: out.error ?? "The cut could not be saved", conflict: (out as { conflict?: boolean }).conflict === true }
+  } catch (err: any) {
+    return { success: false as const, error: err?.message ?? "The cut could not be saved" }
+  }
+}
+
+/** Queue the four frames (9:16, 4:5, 1:1, 16:9) of the saved cut for rendering — files to review, never a post. */
+export async function requestStudioFormatRendersAction(videoId: string) {
+  try {
+    const ctx = await getStaffAgentContext()
+    if (!ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
+    if (ctx.isImpersonating) return { success: false as const, error: "Frames are rendered by the agent or their leader — not while viewing as someone else." }
+    const svc = createServiceClient()
+    const brokerageId = ctx.brokerageId
+    const userId = ctx.userId
+    const refused = await onCameraVideoReach(svc, { userId, brokerageId, agentId: ctx.agentId ?? null, role: ctx.role }, String(videoId ?? ""), "render its frames")
+    if (refused) return { success: false as const, error: refused }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const out = await ledgerSessionAction({ brokerageId, action: "marketing.video_studio.render_frames", actor: { type: "user", userId, agentId: ctx.agentId ?? null }, subject: { type: "ai_video_project", id: String(videoId) }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
+      const { requestStudioFormatRenders } = await import("@/lib/video/video-staging")
+      const r = await requestStudioFormatRenders(svc, { brokerageId, videoId: String(videoId), userId })
+      if (!r.ok) return { success: false as const, error: `${r.error}: ${r.reasons.join("; ")}` }
+      revalidatePath("/dashboard/marketing/video-staging")
+      return { success: true as const, queued: r.queued.length, already: r.already.length, revision: r.revision }
+    })
+    return "queued" in out ? out : { success: false as const, error: out.error ?? "The frames could not be queued" }
+  } catch (err: any) {
+    return { success: false as const, error: err?.message ?? "The frames could not be queued" }
+  }
+}

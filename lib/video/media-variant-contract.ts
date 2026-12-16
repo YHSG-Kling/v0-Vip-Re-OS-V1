@@ -29,9 +29,11 @@
 import { OUTPUT_FORMAT_CONFIG, type OutputFormat } from "@/lib/repurpose/types"
 import type { SocialOAuthProvider } from "@/lib/social/oauth-config"
 import { AD_PLACEMENTS, AD_PLACEMENT_IDS, geometryFor, type AdPlacementId } from "@/lib/remotion/composition-geometry"
-import { compositionBookends } from "./duration-model"
+import { compositionBookends, durationMetadata } from "./duration-model"
 import { safeInsets, type SafeInsets } from "./body-visual-model"
-import { VIDEO_AD_HOOK_WINDOW_SECONDS } from "./script-structure"
+import { VIDEO_AD_HOOK_WINDOW_SECONDS, onScreenCopyFromScript, spokenSentences, assessScriptStructure } from "./script-structure"
+import { computeAssemblyTimeline } from "./assembly-timeline"
+import { buildCaptionPlan, type CaptionCue } from "./caption-plan"
 
 export type MediaKind = "video" | "image" | "unknown"
 
@@ -251,4 +253,279 @@ export function planPlacementSet(master: VideoAdMaster): PlacementSetPlan {
     }
   })
   return { ok: refused.length === 0, jobs, refused, notes, brandIntroSeconds, brandOutroSeconds, captions }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § THE VIDEO STUDIO — one master, planned like a designer plans a page (wave 159 round QZ, lane QV — QZ26)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// OWNER (verbatim): "the level of advancement that you did with the design studio needs to be done for the whole app including
+// the video and marketing studio." · "most videos will be done using ai with stock faces and voices or twin avatar." ·
+// the street-interview format "is not necessary and is just something that we can offer as another option." (The reference
+// brand's name stays out of product files — lane ZV RA06, scripts/wave159-zv-guard.ts.)
+//
+// planVideoStudio is the PURE half of the Video Studio (lib/video/video-staging.ts openVideoStudio is the I/O half, the screen is
+// app/dashboard/marketing/video-staging). From ONE master — the composition and props the Video Director staged — it lays out
+// what a person edits and approves before anything renders:
+//   · the TIMELINE — brand intro, story, end card — from the composition's own bookends (assembly-timeline.ts, the ONE split);
+//   · the STORYBOARD — the hook, the points and the ask, each with its seconds, the words on screen (cut verbatim from the
+//     approved script, script-structure.ts onScreenCopyFromScript — no model writes words on screen nobody approved), the
+//     voiceover sentences it carries and the shot;
+//   · the CAPTIONS — the burned-in cues (caption-plan.ts buildCaptionPlan, word-accurate when the voice's timing is stored,
+//     else an honest estimate from the script, labeled so), with a person's corrections applied;
+//   · the FOUR FRAMES — 9:16, 4:5, 1:1, 16:9 — each the same composition re-framed (planPlacementSet above: its refusals, its
+//     safe insets), each with its caption box inside the safe zone and its thumbnail inside the hook beat;
+//   · the VISUAL SCORE — the production checklist the ads-video / video-script / ads-creative standards set (hook inside 3 s and
+//     no brand-only open, burned-in captions that sit inside every frame's safe zone and stay readable, a thumbnail on the hook,
+//     brokerage identification and the Equal Housing Opportunity line, a short end card with an ask, all four frames, a
+//     disclosed presenter, a length every vertical feed takes). Each check says why in words; the score is the count passed.
+
+export const STUDIO_PRESENTER_MODES = ["ai_stock", "twin", "street_talk"] as const
+export type StudioPresenterMode = (typeof STUDIO_PRESENTER_MODES)[number]
+export const STUDIO_PRESENTER_LABEL: Record<StudioPresenterMode, string> = {
+  ai_stock: "AI presenter — a stock face and voice",
+  twin: "Your digital twin — your face and voice, with your recorded permission",
+  street_talk: "Street interview — real people on camera, optional",
+}
+
+/** Shown beside every video an AI stock presenter fronts (and carried in its render props) — it is never passed off as a person. */
+export const STUDIO_AI_PRESENTER_DISCLOSURE = "AI presenter: a computer-generated face and voice, not a real person and not the agent."
+/** Shown beside a street-interview video — each person on camera signed a release (lib/video/video-staging.ts verifyOnCameraReleases). */
+export const STUDIO_STREET_TALK_DISCLOSURE = "Real people interviewed on camera, each with a signed on-camera release."
+
+/** Who fronts the video, as the I/O half resolved it (checkTwinGrant for a twin or a stock voice; releases for street interviews). */
+export interface StudioPresenter {
+  mode: StudioPresenterMode
+  /** May this presenter be rendered now? */
+  ready: boolean
+  /** Plain words: who appears and whose voice is heard. */
+  label: string
+  /** The line shown beside the video — an AI presenter or a twin always says what it is. */
+  disclosure: string
+  /** Why this presenter, or why it is not ready. */
+  reason: string
+  faceId: string | null
+  voiceId: string | null
+}
+
+/** The person's edits, saved on the master (ai_video_projects.provider_metadata.studio) under a revision. */
+export interface VideoStudioCut {
+  revision: number
+  presenter: { mode: StudioPresenterMode; faceId?: string | null; voiceId?: string | null }
+  hook?: string | null
+  /** Caption cue index → the corrected words. */
+  captionEdits?: Record<string, string>
+  /** The thumbnail second chosen per frame — kept inside that frame's hook beat. */
+  thumbnailSeconds?: Partial<Record<AdPlacementId, number>>
+  savedAt?: string | null
+  savedBy?: string | null
+}
+
+export interface StudioBeat { index: number; role: "hook" | "point" | "ask"; fromSeconds: number; toSeconds: number; onScreen: string; voiceover: string; shot: string }
+export interface StudioCaptionCue { index: number; startMs: number; endMs: number; text: string; edited: boolean }
+export interface StudioFormatPlan {
+  placement: AdPlacementId
+  ratio: string
+  width: number
+  height: number
+  surfaces: string
+  safe: SafeInsets
+  /** Where the burned-in captions sit — inside the safe zone. */
+  captionBox: { x: number; y: number; w: number; h: number }
+  thumbnailSeconds: number
+  /** The master's props + the cut + this frame — what the render is handed. */
+  inputProps: Record<string, unknown>
+}
+export interface StudioCheck { key: string; label: string; ok: boolean; detail: string }
+export interface VideoStudioPlan {
+  ok: boolean
+  refused: string[]
+  notes: string[]
+  compositionId: string | null
+  fps: number
+  durationSeconds: number
+  hook: string
+  /** The brokerage the end card names (the tenant's brand), or "" when none is on file. */
+  brandName: string
+  timeline: Array<{ kind: "brand_intro" | "story" | "end_card"; label: string; fromSeconds: number; toSeconds: number }>
+  storyboard: StudioBeat[]
+  captions: { source: "word_cues" | "script_estimate" | "none"; cues: StudioCaptionCue[] }
+  formats: StudioFormatPlan[]
+  score: { passed: number; total: number; checks: StudioCheck[] }
+}
+
+/** A caption line longer than this is hard to read on a phone. */
+const STUDIO_CAPTION_MAX_CHARS = 42
+/** Vertical feeds (Reels) take up to 90 seconds. */
+const STUDIO_VERTICAL_MAX_SECONDS = 90
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/** PURE. Plan the Video Studio for one master, or say in words why it cannot be planned. */
+export function planVideoStudio(input: {
+  compositionId: string | null
+  inputProps: Record<string, unknown> | null
+  script: string | null
+  title: string | null
+  brand: VideoAdMaster["brand"]
+  cut: VideoStudioCut | null
+  presenter: StudioPresenter | null
+}): VideoStudioPlan {
+  const refused: string[] = []
+  const notes: string[] = []
+  const compositionId = input.compositionId && geometryFor(input.compositionId) ? input.compositionId : null
+  const brandName = String(input.brand?.brokerageName ?? "").trim()
+  const empty = (why: string): VideoStudioPlan => ({ ok: false, refused: [why], notes, compositionId: null, fps: 30, durationSeconds: 0, hook: "", brandName, timeline: [], storyboard: [], captions: { source: "none", cues: [] }, formats: [], score: { passed: 0, total: 0, checks: [] } })
+  if (!compositionId) return empty(input.compositionId ? `"${input.compositionId}" is not a registered layout — nothing renders it` : "this video was not made from a studio layout, so it cannot be planned here — make it with the Video Director first")
+  const geo = geometryFor(compositionId)!
+  const fps = geo.fps || 30
+  const script = String(input.script ?? (typeof input.inputProps?.captionScript === "string" ? input.inputProps.captionScript : "") ?? "").trim()
+  const copy = onScreenCopyFromScript(script, input.title)
+  const base: Record<string, unknown> = { ...(input.inputProps ?? {}) }
+  const hook = String(input.cut?.hook ?? "").trim() || (typeof base.hook === "string" && base.hook.trim() ? base.hook.trim() : copy.hook)
+  const props: Record<string, unknown> = { ...base, ...(hook ? { hook } : {}) }
+
+  // ── THE TIMELINE (the composition's own bookends, the ONE split) ──
+  const durationInFrames = durationMetadata(compositionId)({ props }).durationInFrames
+  const bookends = compositionBookends(compositionId)
+  const hookCover = HOOK_COVER_COMPOSITIONS.includes(compositionId) && !!hook
+  const t = computeAssemblyTimeline({ durationInFrames, introFrames: hookCover ? 0 : bookends.introFrames, outroFrames: bookends.outroFrames })
+  const sec = (f: number) => r2(f / fps)
+  const storyFrom = hookCover ? 0 : t.body.from
+  const storyTo = t.body.from + t.body.durationInFrames
+  const timeline: VideoStudioPlan["timeline"] = [
+    ...(hookCover || bookends.introFrames === 0 ? [] : [{ kind: "brand_intro" as const, label: "Brand open", fromSeconds: 0, toSeconds: sec(t.body.from) }]),
+    { kind: "story" as const, label: "Story", fromSeconds: sec(storyFrom), toSeconds: sec(storyTo) },
+    ...(bookends.outroFrames > 0 ? [{ kind: "end_card" as const, label: "End card", fromSeconds: sec(storyTo), toSeconds: sec(t.totalFrames) }] : []),
+  ]
+
+  // ── THE STORYBOARD (hook → points → ask; words cut verbatim from the approved script) ──
+  const sentences = spokenSentences(script)
+  const shape = assessScriptStructure(script)
+  const points = (Array.isArray(base.bullets) ? (base.bullets as unknown[]).map((b) => String(b ?? "").trim()).filter(Boolean) : copy.bullets).slice(0, 3)
+  const askText = shape.ctaPresent && sentences.length > 1 ? sentences[sentences.length - 1] : (typeof base.cta === "string" ? base.cta : typeof base.ctaText === "string" ? base.ctaText : "")
+  const storySecs = Math.max(0.1, (storyTo - storyFrom) / fps)
+  const hookSecs = Math.min(VIDEO_AD_HOOK_WINDOW_SECONDS, storySecs * 0.25)
+  const askSecs = askText ? Math.min(3, storySecs * 0.2) : 0
+  const middle = Math.max(0, storySecs - hookSecs - askSecs)
+  const middleSentences = sentences.slice(1, shape.ctaPresent ? -1 : undefined)
+  const per = points.length ? middle / points.length : 0
+  const s0 = storyFrom / fps
+  const storyboard: StudioBeat[] = [
+    { index: 0, role: "hook", fromSeconds: r2(s0), toSeconds: r2(s0 + hookSecs), onScreen: hook, voiceover: sentences[0] ?? "", shot: hookCover ? "The opening card carries the hook as its headline — no logo first" : "The hook over the opening shot, right after a short brand open" },
+    ...points.map((pt, i): StudioBeat => {
+      const chunk = middleSentences.filter((_, k) => points.length ? Math.floor((k * points.length) / Math.max(1, middleSentences.length)) === i : false)
+      return { index: i + 1, role: "point", fromSeconds: r2(s0 + hookSecs + per * i), toSeconds: r2(s0 + hookSecs + per * (i + 1)), onScreen: pt, voiceover: chunk.join(" "), shot: `Point ${i + 1} on screen over the layout's visual for it` }
+    }),
+    ...(askText ? [{ index: points.length + 1, role: "ask" as const, fromSeconds: r2(s0 + hookSecs + middle), toSeconds: r2(s0 + storySecs), onScreen: askText, voiceover: shape.ctaPresent ? askText : "", shot: "The ask, said and shown, before the end card" }] : []),
+  ]
+
+  // ── THE CAPTIONS (burned in; word-accurate when stored, else an honest estimate) ──
+  const stored = Array.isArray(base.captionsCues) ? (base.captionsCues as CaptionCue[]).filter((c) => c && typeof c.text === "string") : []
+  const narrFrom = storyFrom
+  const estimated = stored.length ? [] : script ? buildCaptionPlan(script, Math.max(1, storyTo - narrFrom), fps).cues.map((c) => ({ ...c, fromFrame: c.fromFrame + narrFrom })) : []
+  const rawCues: CaptionCue[] = stored.length ? stored : estimated
+  const edits = input.cut?.captionEdits ?? {}
+  const cuesFrames: CaptionCue[] = rawCues.map((c, i) => {
+    const e = typeof edits[String(i)] === "string" ? edits[String(i)].replace(/\s+/g, " ").trim() : ""
+    return e ? { text: e, fromFrame: c.fromFrame, durationFrames: c.durationFrames } : c
+  })
+  const captions: VideoStudioPlan["captions"] = {
+    source: stored.length ? "word_cues" : estimated.length ? "script_estimate" : "none",
+    cues: cuesFrames.map((c, i) => ({ index: i, startMs: Math.round((c.fromFrame / fps) * 1000), endMs: Math.round(((c.fromFrame + c.durationFrames) / fps) * 1000), text: c.text, edited: c !== rawCues[i] })),
+  }
+  if (captions.source === "script_estimate") notes.push("caption timing is estimated from the script — it becomes word-accurate once the voice is recorded with timestamps")
+
+  // ── THE FOUR FRAMES (planPlacementSet: one composition re-framed; its refusals stand) ──
+  const renderProps: Record<string, unknown> = { ...props, ...(cuesFrames.length ? { captionsCues: cuesFrames } : {}) }
+  const set = planPlacementSet({ compositionId, inputProps: renderProps, brand: input.brand })
+  refused.push(...set.refused)
+  notes.push(...set.notes)
+  const hookBeat = storyboard[0]
+  const formats: StudioFormatPlan[] = set.jobs.map((j) => {
+    const h = Math.round(j.height * 0.12)
+    const asked = input.cut?.thumbnailSeconds?.[j.placement]
+    const inHook = typeof asked === "number" && asked >= hookBeat.fromSeconds && asked <= hookBeat.toSeconds
+    const thumb = inHook ? asked : Math.min(Math.max(j.thumbnail.seconds, hookBeat.fromSeconds), hookBeat.toSeconds)
+    return {
+      placement: j.placement, ratio: j.ratio, width: j.width, height: j.height, surfaces: j.surfaces, safe: j.safe,
+      captionBox: { x: j.safe.left, y: j.height - j.safe.bottom - h, w: j.width - j.safe.left - j.safe.right, h },
+      thumbnailSeconds: r2(thumb),
+      inputProps: { ...j.inputProps, thumbnailFrame: Math.round(thumb * fps) },
+    }
+  })
+
+  // ── THE VISUAL SCORE (each check in words) ──
+  const durationSeconds = sec(t.totalFrames)
+  const longCue = captions.cues.find((c) => c.text.length > STUDIO_CAPTION_MAX_CHARS)
+  const shortCue = captions.cues.find((c) => c.endMs - c.startMs < 600)
+  const boxesInside = formats.length === 4 && formats.every((f) => f.captionBox.y >= f.safe.top && f.captionBox.y + f.captionBox.h <= f.height - f.safe.bottom && f.captionBox.x >= f.safe.left && f.captionBox.x + f.captionBox.w <= f.width - f.safe.right)
+  const thumbsInHook = formats.length === 4 && formats.every((f) => f.thumbnailSeconds >= hookBeat.fromSeconds && f.thumbnailSeconds <= hookBeat.toSeconds)
+  const checks: StudioCheck[] = [
+    { key: "hook_first", label: "The hook lands in the first 3 seconds, with no logo-only open", ok: !!hook && hookBeat.fromSeconds <= VIDEO_AD_HOOK_WINDOW_SECONDS - 1 && set.brandIntroSeconds <= VIDEO_AD_BRAND_BOOKEND_MAX_SECONDS, detail: !hook ? "no hook — write one line that stops the scroll" : `hook at ${hookBeat.fromSeconds}s; brand open ${set.brandIntroSeconds}s` },
+    { key: "captions", label: "Captions are burned in (most feed video plays muted)", ok: captions.cues.length > 0, detail: captions.cues.length ? `${captions.cues.length} caption cues (${captions.source === "word_cues" ? "word-accurate" : "estimated from the script"})` : "no captions — the video has no script to caption" },
+    { key: "captions_readable", label: "Every caption is short enough to read and stays on screen long enough", ok: captions.cues.length > 0 && !longCue && !shortCue, detail: longCue ? `"${longCue.text.slice(0, 50)}" runs past ${STUDIO_CAPTION_MAX_CHARS} characters` : shortCue ? `cue ${shortCue.index + 1} is on screen under 0.6 seconds` : captions.cues.length ? "every cue fits one phone line and holds at least 0.6 s" : "no captions to judge" },
+    { key: "safe_zones", label: "Captions sit inside every frame's safe zone", ok: boxesInside, detail: boxesInside ? "inside the platform UI margins on 9:16, 4:5, 1:1 and 16:9" : "the frames could not be planned" },
+    { key: "thumbnails", label: "Each frame's thumbnail is taken from the hook", ok: thumbsInHook, detail: thumbsInHook ? formats.map((f) => `${f.ratio} at ${f.thumbnailSeconds}s`).join(", ") : "no frame planned" },
+    { key: "brand_legal", label: "The brokerage is named and the Equal Housing Opportunity line shows", ok: !!String(input.brand?.brokerageName ?? "").trim() && input.brand?.showEhoMark !== false, detail: String(input.brand?.brokerageName ?? "").trim() ? `${input.brand.brokerageName}${input.brand?.licenseLine ? ` · ${input.brand.licenseLine}` : " (no license line on file)"}` : "the brokerage name is not on file" },
+    { key: "end_card", label: "A short end card follows a clear ask", ok: !!askText && set.brandOutroSeconds <= VIDEO_AD_BRAND_BOOKEND_MAX_SECONDS, detail: askText ? `ask: "${askText.slice(0, 60)}"; end card ${set.brandOutroSeconds}s` : "no ask — end the script with what the viewer should do next" },
+    { key: "four_frames", label: "All four frames are planned: 9:16, 4:5, 1:1 and 16:9", ok: formats.length === 4, detail: formats.length === 4 ? formats.map((f) => f.ratio).join(", ") : set.refused.join("; ") || "no frame planned" },
+    { key: "presenter", label: "The presenter is ready and says what it is", ok: !!input.presenter?.ready && !!input.presenter?.disclosure, detail: input.presenter ? `${input.presenter.label} — ${input.presenter.ready ? input.presenter.disclosure : input.presenter.reason}` : "no presenter chosen" },
+    { key: "length", label: `Short enough for every vertical feed (${STUDIO_VERTICAL_MAX_SECONDS} seconds or less)`, ok: durationSeconds > 0 && durationSeconds <= STUDIO_VERTICAL_MAX_SECONDS, detail: `${durationSeconds}s` },
+  ]
+  const passed = checks.filter((c) => c.ok).length
+  if (!input.presenter?.ready) refused.push(input.presenter ? `the presenter is not ready: ${input.presenter.reason}` : "choose who presents the video")
+  return { ok: refused.length === 0, refused, notes, compositionId, fps, durationSeconds, hook, brandName, timeline, storyboard, captions, formats, score: { passed, total: checks.length, checks } }
+}
+
+/** A hook a person types is one line that stops the scroll — longer is refused, not trimmed. */
+const STUDIO_HOOK_MAX_WORDS = 12
+const STUDIO_HOOK_MAX_CHARS = 90
+/** A corrected caption is a phone line or two; a list of corrections is bounded. */
+const STUDIO_CAPTION_EDIT_MAX_CHARS = 120
+const STUDIO_CAPTION_EDITS_MAX = 200
+
+export type StudioCutInput = Pick<VideoStudioCut, "presenter" | "hook" | "captionEdits" | "thumbnailSeconds">
+
+/** PURE. Validate a cut a person sends, or say in words what is wrong with it. Nothing is trimmed silently. */
+export function validateStudioCut(raw: unknown): { ok: true; cut: StudioCutInput } | { ok: false; error: string } {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
+  const p = (r.presenter && typeof r.presenter === "object" ? r.presenter : {}) as Record<string, unknown>
+  const mode = String(p.mode ?? "")
+  if (!(STUDIO_PRESENTER_MODES as readonly string[]).includes(mode)) return { ok: false, error: "Choose who presents the video: an AI presenter, your digital twin, or a street interview." }
+  const id = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim().slice(0, 120) : null)
+  const hook = typeof r.hook === "string" ? r.hook.replace(/\s+/g, " ").trim() : ""
+  if (hook && (hook.length > STUDIO_HOOK_MAX_CHARS || hook.split(" ").length > STUDIO_HOOK_MAX_WORDS)) return { ok: false, error: `The hook is one line of ${STUDIO_HOOK_MAX_WORDS} words or fewer (${STUDIO_HOOK_MAX_CHARS} characters) — shorten it.` }
+  const edits: Record<string, string> = {}
+  if (r.captionEdits && typeof r.captionEdits === "object") {
+    const entries = Object.entries(r.captionEdits as Record<string, unknown>)
+    if (entries.length > STUDIO_CAPTION_EDITS_MAX) return { ok: false, error: `At most ${STUDIO_CAPTION_EDITS_MAX} caption corrections are saved at once.` }
+    for (const [k, v] of entries) {
+      if (!/^\d{1,3}$/.test(k)) return { ok: false, error: "A caption correction names a caption that does not exist." }
+      const text = String(v ?? "").replace(/\s+/g, " ").trim()
+      if (!text) continue
+      if (text.length > STUDIO_CAPTION_EDIT_MAX_CHARS) return { ok: false, error: `Caption ${Number(k) + 1} is longer than ${STUDIO_CAPTION_EDIT_MAX_CHARS} characters — split it.` }
+      edits[String(Number(k))] = text
+    }
+  }
+  const thumbs: Partial<Record<AdPlacementId, number>> = {}
+  if (r.thumbnailSeconds && typeof r.thumbnailSeconds === "object") {
+    for (const [k, v] of Object.entries(r.thumbnailSeconds as Record<string, unknown>)) {
+      if (!(AD_PLACEMENT_IDS as readonly string[]).includes(k)) return { ok: false, error: "A thumbnail names a frame that does not exist." }
+      const n = Number(v)
+      if (!Number.isFinite(n) || n < 0 || n > 600) return { ok: false, error: "A thumbnail time is not a time in the video." }
+      thumbs[k as AdPlacementId] = r2(n)
+    }
+  }
+  return { ok: true, cut: { presenter: { mode: mode as StudioPresenterMode, faceId: id(p.faceId), voiceId: id(p.voiceId) }, hook: hook || null, captionEdits: edits, thumbnailSeconds: thumbs } }
+}
+
+/** PURE. The cut saved on a master (ai_video_projects.provider_metadata.studio), or null when none is saved or it is unreadable. */
+export function studioCutOf(providerMetadata: unknown): VideoStudioCut | null {
+  const s = providerMetadata && typeof providerMetadata === "object" ? (providerMetadata as Record<string, unknown>).studio : null
+  if (!s || typeof s !== "object") return null
+  const v = validateStudioCut(s)
+  const revision = Number((s as Record<string, unknown>).revision)
+  if (!v.ok || !Number.isInteger(revision) || revision < 1) return null
+  const st = s as Record<string, unknown>
+  return { ...v.cut, revision, savedAt: typeof st.savedAt === "string" ? st.savedAt : null, savedBy: typeof st.savedBy === "string" ? st.savedBy : null }
 }

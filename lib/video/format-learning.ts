@@ -1057,6 +1057,19 @@ export async function loadVideoAdOutcomes(svc: { from: (t: string) => any }, bro
   // lib/ads/ad-manager.ts reads the same table), the first row seen per campaign is kept, paged until every campaign has its
   // reading or the table is exhausted; a campaign whose newest reading is not reached within the read ceiling is said, not
   // guessed from an older one.
+  // WAVE 159 round QZ (lane QV, RA07) — ABSENT EVIDENCE, NO WINNER CLAIM. A campaign whose newest reading is a report a
+  // person imported (not one the ad platform reported) is not scored: this ranking picks the NEXT creative the Ads Manager
+  // rotates in. The source is the campaign's own record (lib/ads/ad-engagement-decay.ts readingProvenanceOf); a refused read
+  // of it fails the whole read — never "no imported reports".
+  const { data: camps, error: campsErr } = await svc.from("ad_campaigns").select("id, targeting_config").eq("brokerage_id", brokerageId).in("id", [...campaignToAd.keys()])
+  if (campsErr) return { ok: false, rows: [], notes, error: `where the readings came from is unreadable: ${campsErr.message}` }
+  const { readingProvenanceOf } = await import("@/lib/ads/ad-engagement-decay")
+  let imported = 0
+  for (const c of (camps ?? []) as Array<{ id: string; targeting_config: unknown }>) {
+    if (!readingProvenanceOf(c.targeting_config).newestVerified) { campaignToAd.delete(String(c.id)); imported++ }
+  }
+  if (imported > 0) notes.push(`${imported} campaign${imported === 1 ? " is" : "s are"} not scored — the newest reading is a report a person imported, not one the ad platform reported`)
+  if (campaignToAd.size === 0) return { ok: true, rows: [], notes }
   const campaignIds = [...campaignToAd.keys()]
   const PERF_PAGE = 500, PERF_PAGES = 20
   // The two column lists are written IN the chain, so the owner-packet register (scripts/packet-register.ts) sees this read of

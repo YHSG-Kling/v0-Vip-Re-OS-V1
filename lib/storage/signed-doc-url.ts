@@ -449,6 +449,10 @@ export const DOCUMENT_DOOR_KINDS = [
   { kind: "agent_eo_certificate", table: "agent_licenses", column: "eo_certificate_url", select: "id, brokerage_id, agent_id" },
   { kind: "document", table: "documents", column: "storage_url", select: "id, brokerage_id, transaction_id, contact_id" },
   { kind: "generated_document", table: "generated_documents", column: "blob_url", select: "id, brokerage_id, transaction_id, contact_id, agent_id, document_type, metadata, created_at" },
+  /** WAVE 159 round QZ (lane QV — Z17): an artifact's PREVIEW image (lib/documents/artifact-producer.ts writeArtifactPreview) is
+   *  located through the SAME row as its file — the same kind, so it opens exactly when, and for exactly whom, the file opens
+   *  (session rule or share grant, re-read per click). Its reference lives on the version's record, never in a column of its own. */
+  { kind: "generated_document", table: "generated_documents", column: "metadata->artifact->detail->>thumbnail_ref", select: "id, brokerage_id, transaction_id, contact_id, agent_id, document_type, metadata, created_at" },
   { kind: "personal_video", table: "ai_video_projects", column: "video_url", select: "id, brokerage_id, contact_id, agent_id" },
   { kind: "personal_video_thumbnail", table: "ai_video_projects", column: "thumbnail_url", select: "id, brokerage_id, contact_id, agent_id" },
   /** The weekly seller update reel (lib/agents/seller-update-reel-producer.ts) copies its render's output here — personal when addressed to the seller. */

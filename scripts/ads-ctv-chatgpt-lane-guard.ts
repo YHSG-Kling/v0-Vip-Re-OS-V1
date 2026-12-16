@@ -191,8 +191,12 @@ check("the landing page records utm_source on the visit/lead", /utm_source/.test
 console.log("\n── GPT 10 · the human half end-to-end ──")
 check("the creative rides the one approval queue as a draft", /ad_creative_variations"\)\.insert\([\s\S]{0,400}generated_from: "chatgpt_lane", approval_status: "draft"/.test(GPT))
 check("mark-launched counts the UPDATE and records external_campaign_id", /external_campaign_id: input\.externalCampaignId/.test(GPT) && /if \(!flipped\?\.length\) return \{ success: false/.test(GPT))
-check("the CSV import lands in ad_performance via the one mapper + the history series",
-  /toAdPerformanceRow\(input\.brokerageId, input\.campaignId, row\)/.test(GPT) && /recordAdPerformanceSnapshot\(\{ brokerageId: input\.brokerageId, adCampaignId: input\.campaignId/.test(GPT))
+// WAVE 159 round QZ (lane QV, gate RA07): the imported report no longer appends the history series the Ads Manager ROTATES
+// creative on — a CSV a person uploaded is not a reading the platform reported. It lands in ad_performance (the person's view)
+// and records itself as imported (performance_provenance, stamped before the reading). The driven proof is
+// scripts/wave159-qv-guard.ts §RA07.
+check("the CSV import lands in ad_performance via the one mapper, is recorded as IMPORTED, and does not feed the rotation series",
+  /toAdPerformanceRow\(input\.brokerageId, input\.campaignId, row\)/.test(GPT) && /stampReadingProvenance\([\s\S]{0,200}source: "report_import"/.test(GPT) && !/recordAdPerformanceSnapshot\(/.test(GPT))
 check("…skipping an export's Total row and refusing an unrecognisable file", /\^total\/i/.test(GPT) && /if \(iImp < 0 && iClk < 0 && iSpend < 0\) return null/.test(GPT))
 // 2026-09-09: the session gate MOVED out of the action file — the SAME-BODY census merged the
 // local requireActor onto lib/auth/require-caller.ts::requireAdsActor (§1/§6), so pinning
