@@ -190,7 +190,8 @@ async function sectionB() {
     const k = (b: string, s: Record<string, unknown>) => rail.paidLookupKey?.({ brokerageId: b, provider: "versium", purpose: "contact_append:email", subject: s, windowDays: 180, now: NOW })
     return typeof rail.paidLookupKey === "function" && k(B1, { firstName: "Ana", lastName: "Owner" }) === k(B1, { lastName: " owner ", firstName: "ANA", city: "" }) && k(B1, { firstName: "Ana" }) !== k(B2, { firstName: "Ana" })
   })())
-  G.__K.mem = memSupabase({ agent_action_ledger: [] }, { unique: { agent_action_ledger: [["idempotency_key"]] } })
+  // Wave 159 (lane QD): a paid data purchase now needs an APPROVED CAP (no cap ⇒ no paid call), so the tenants carry a priced plan tier.
+  G.__K.mem = memSupabase({ agent_action_ledger: [], brokerages: [{ id: B1, plan_tier: "brokerage" }, { id: B2, plan_tier: "brokerage" }] }, { unique: { agent_action_ledger: [["idempotency_key"]] } })
   const inst = (n: number) => import(`${pathToFileURL(join(ROOT, "lib/ai-isa/property-lookup-rail.ts")).href}?inst=${n}`)
   const i1 = await inst(1)
   const i2 = await inst(2)
@@ -563,7 +564,8 @@ async function sectionH() {
   const subj = { firstName: "Eve", lastName: "Owner", address: "1 Main St", city: "Austin", state: "TX", zip: "78701" }
   const cur = rail.paidLookupKey({ brokerageId: B1, provider: "versium", purpose: "contact_append:email", subject: subj, windowDays: 180 })
   const prev = String(cur).replace(/:w(\d+)$/, (_m: string, n: string) => `:w${Number(n) - 1}`)
-  const seedPrev = (ageDays: number) => { fresh(); (G.__K.mem.tables.agent_action_ledger as any[]).push({ id: u("9", 1), brokerage_id: B1, action: "enrichment.versium.contact_append", idempotency_key: prev, status: "executed", settled_at: daysAgo(ageDays), created_at: daysAgo(ageDays) }) }
+  // Wave 159 (lane QD): the tenant carries a priced plan tier — a paid purchase needs an approved cap.
+  const seedPrev = (ageDays: number) => { fresh(); (G.__K.mem.tables as any).brokerages = [{ id: B1, plan_tier: "brokerage" }]; (G.__K.mem.tables.agent_action_ledger as any[]).push({ id: u("9", 1), brokerage_id: B1, action: "enrichment.versium.contact_append", idempotency_key: prev, status: "executed", settled_at: daysAgo(ageDays), created_at: daysAgo(ageDays) }) }
   let vcalls = 0
   const vcall = async (output: string) => { vcalls++; return { ok: true, status: 200, data: { versium: { match_counts: { [output]: 1 }, results: [{ "Email Address": "eve@example.com" }] } } } }
   const vdeps = { call: vcall as any, meter: async () => undefined, checkBudget: async () => ({ allowed: true }), allocationPolicy: async () => ({ enrichment_max_usd_per_decision: 10 }), providerHealth: async () => ({ state: "healthy", routeAround: false, reason: "fixture" }), highValueEnvelope: async () => ({ allowed: false, reason: "fixture" }) }

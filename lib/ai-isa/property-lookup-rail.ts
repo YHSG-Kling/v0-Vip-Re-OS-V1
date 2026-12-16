@@ -301,7 +301,10 @@ export const BATCHDATA_FALLBACK_MISS_REASONS: ReadonlySet<RentcastMissReason> = 
 // Wave 148 (lane 148H, C22; owner ruling 20 "we use Zoom … or YouTube Live?"): the EVENT hosts ride the SAME router — Zoom for
 // virtual_event_hosting (participant webhooks verify attendance), YouTube for the optional live_broadcast. Both are reached on the
 // TENANT's own connected account (ADAPTER_FACTS ledger tenant_account) — no platform spend, hence the documented-free rows below.
-export type ContactDataProvider = "versium" | "batchdata" | "peopledata" | "rentcast" | "mapbox" | "google_maps" | "zoom" | "youtube"
+// Wave 159 (round QZ, lane QD — owner 2026-12-15: "datafiniti is the second since i believe the cost is less than batchdata and
+// peopeldata"): "datafiniti" joins the two contact capabilities SECOND, behind Versium, at an UNPUBLISHED price (null below). Its
+// activation is PROVIDER_ACTIVATION.datafiniti (dormant_pending_rights): routeCapability skips it with its reason and nothing is called.
+export type ContactDataProvider = "versium" | "datafiniti" | "batchdata" | "peopledata" | "rentcast" | "mapbox" | "google_maps" | "zoom" | "youtube"
 
 /** The capabilities the two providers sell, named by the QUESTION a caller asks. */
 export type ProviderCapability =
@@ -325,8 +328,12 @@ export type ProviderCapability =
 
 export interface ProviderRouteEntry {
   provider: ContactDataProvider
-  /** Documented per-unit USD (the constant the ledger books) — a cost ORDER, never an invoice. */
-  unitCostUsd: number
+  /**
+   * Documented per-unit USD (the constant the ledger books) — a cost ORDER, never an invoice. `null` (wave 159, lane QD) = the vendor
+   * publishes NO per-unit dollar price on the pages this table may cite: the row makes no price claim, a cost ranking never reads it as
+   * $0, and decidePrePull never plans a purchase from it (an unpriced provider is never bought on an estimate).
+   */
+  unitCostUsd: number | null
   /** What the provider needs to be asked with. */
   keyedBy: "property_address" | "person_identifier" | "phone" | "email" | "geography" | "coordinates" | "event_schedule"
 }
@@ -335,6 +342,18 @@ export interface ProviderRouteEntry {
  *  in this file, read by the property_valuation route AND the rentcast rung cost below (the rail does
  *  not import the RentCast client statically; scripts/provider-cost-routing-guard.ts asserts equality). */
 const RENTCAST_REQUEST_USD = 0.074
+
+/**
+ * Wave 159 (round QZ, lane QD): Datafiniti's route unit — NULL, because the only pages this table may cite publish none. Read
+ * 2026-12-15: docs.datafiniti.co/docs/how-credits-work-api ("If 0 records are found, no credits will be charged"; "If only 10 records
+ * are displayed, we charge 10 credits"), docs/accessing-owners-brokers-and-other-people ("To use the People Data search endpoint
+ * requires a people data plan"; Autotrace "will charge 1 property data credit and 1 people data credit per num_found or set by
+ * num_records"; "Owner data in property records will not include any contact information"), docs.datafiniti.co/mcp-server
+ * (df_count / df_download_status / df_get_schema "free"). No dollar per credit is stated there. The owner's "cost is less than
+ * batchdata and peopeldata" is therefore a HYPOTHESIS the measured ranking (rankContactRouteByMeasuredYield) can confirm or overturn
+ * once Datafiniti is licensed and has booked rows — never a number written here.
+ */
+export const DATAFINITI_ROUTE_UNIT_USD: number | null = null
 
 /**
  * THE ONE PRICE TABLE, cheapest first per capability. scripts/provider-cost-
@@ -348,6 +367,10 @@ export const CONTACT_PROVIDER_ROUTES: Readonly<Record<ProviderCapability, readon
     // Wave 93 (lane 93B2): VERSIUM FIRST — 1 match credit per matched output (credit-package ceiling
     // $0.05; a no-match is free), asked by name + geography / address / email / phone.
     { provider: "versium", unitCostUsd: VERSIUM_MATCH_CREDIT_USD, keyedBy: "person_identifier" },
+    // Wave 159 (lane QD): DATAFINITI SECOND — owner order (OWNER_ORDERED_CAPABILITIES), not a price fact. docs.datafiniti.co states the
+    // CREDIT rule ("If 0 records are found, no credits will be charged"; Autotrace "will charge 1 property data credit and 1 people data
+    // credit per num_found", docs/accessing-owners-brokers-and-other-people) and no dollar per credit, so the unit is null — unpublished.
+    { provider: "datafiniti", unitCostUsd: DATAFINITI_ROUTE_UNIT_USD, keyedBy: "person_identifier" },
     { provider: "batchdata", unitCostUsd: BATCHDATA_SKIP_TRACE_COST_USD, keyedBy: "property_address" },
     { provider: "peopledata", unitCostUsd: PEOPLEDATA_MATCH_COST_USD, keyedBy: "person_identifier" },
   ],
@@ -357,6 +380,7 @@ export const CONTACT_PROVIDER_ROUTES: Readonly<Record<ProviderCapability, readon
   // stays the fallback on a miss. Wrapper: lib/enrichment/reverse-skip-trace.ts.
   reverse_contact: [
     { provider: "versium", unitCostUsd: VERSIUM_MATCH_CREDIT_USD, keyedBy: "person_identifier" },
+    { provider: "datafiniti", unitCostUsd: DATAFINITI_ROUTE_UNIT_USD, keyedBy: "person_identifier" },
     { provider: "batchdata", unitCostUsd: BATCHDATA_SKIP_TRACE_COST_USD, keyedBy: "phone" },
     { provider: "peopledata", unitCostUsd: PEOPLEDATA_MATCH_COST_USD, keyedBy: "person_identifier" },
   ],
@@ -508,6 +532,11 @@ export const FREE_CAPABILITIES: ReadonlyMap<ProviderCapability, string> = new Ma
 export const OWNER_ORDERED_CAPABILITIES: ReadonlyMap<ProviderCapability, string> = new Map<ProviderCapability, string>([
   ["property_valuation", "owner 2026-10-01: \"use rentcast as much as possible regarding … home values\" + \"use batchdata as a backup\""],
   ["property_facts", "owner wave 92 (lane 92B): RentCast \"also can use it for a simple property lookup … this is supposed to run for the full platform\"; owner 2026-10-01 \"use rentcast as much as possible\" — RentCast's property record first (wave 157, 157K)"],
+  // Wave 159 (round QZ, lane QD): the two contact capabilities. The order is cache / first-party (the caller's dedup, before any
+  // route) → Versium → Datafiniti → BatchData / PeopleData. Datafiniti's price is unpublished (DATAFINITI_ROUTE_UNIT_USD), so this
+  // position is the owner's, never a price claim; the measured ranking may override it per tenant with its reason recorded.
+  ["owner_contact", "owner 2026-12-15: \"P20, datafiniti is the second since i believe the cost is less than batchdata and peopeldata\" — Versium first (owner 2026-10-01 \"VERSIUM FIRST\"), Datafiniti second, then BatchData and PeopleData"],
+  ["reverse_contact", "owner 2026-12-15: \"P20, datafiniti is the second since i believe the cost is less than batchdata and peopeldata\" — the person-keyed overlap follows the same order as owner_contact"],
 ])
 
 /** The health a capability route reads per provider (connector-gateway.ts::loadProviderHealth shape). */
@@ -537,12 +566,30 @@ export function routeCapability(
   const skipped: Array<{ provider: ContactDataProvider; reason: string }> = []
   for (const e of CONTACT_PROVIDER_ROUTES[capability] ?? []) {
     const h = health[e.provider]
+    // Wave 159 (round QZ, lane QD): a provider whose PLATFORM activation is still pending rights is skipped EVEN WHEN the caller
+    // passes no activation map — a route row is never a way around the license (Datafiniti sits second in the two contact routes
+    // while its terms are unread). The skip carries its reason; nothing is called. A caller-supplied map decides only for the
+    // providers it NAMES; one it leaves out keeps the platform's own activation (a partial map is never a way around it either).
+    const pending = !activation?.[e.provider] && isPendingRightsProvider(e.provider)
     if (exclude.has(e.provider)) skipped.push({ provider: e.provider, reason: "excluded by the caller" })
     else if (activation?.[e.provider] && activation[e.provider]!.state !== "active") skipped.push({ provider: e.provider, reason: `license: ${activation[e.provider]!.state} — not licensed for activation, never a failover target` })
+    else if (pending) skipped.push({ provider: e.provider, reason: PENDING_RIGHTS_SKIP_REASON })
     else if (h?.routeAround) skipped.push({ provider: e.provider, reason: `provider_failing (${h.state}): ${h.reason}` })
     else providers.push(e.provider)
   }
   return { capability, providers, skipped }
+}
+
+/** The reason a pending-rights provider carries when a route skips it (wave 159, lane QD) — one spelling, read by the guards. */
+export const PENDING_RIGHTS_SKIP_REASON = "licensing pending — the platform has not activated this provider (its data terms are unread), so it is skipped and nothing is called; the route falls through to the next provider"
+
+/** PURE — is this provider's PLATFORM activation still pending rights? Read from PROVIDER_ACTIVATION (declared below; read at call time). */
+function isPendingRightsProvider(provider: string): boolean {
+  return (PROVIDER_ACTIVATION as unknown as Partial<Record<string, { state: string }>>)[provider]?.state === "dormant_pending_rights"
+}
+/** The entry a caller-supplied activation map is read as when it leaves a PENDING-RIGHTS provider out: the platform's own (never "absent = active"). */
+function pendingRightsFallback(provider: string): { state: string } | undefined {
+  return isPendingRightsProvider(provider) ? { state: "dormant_pending_rights" } : undefined
 }
 
 /** What ONE record carries — the resolver picks the provider order from this, never
@@ -563,6 +610,11 @@ export interface ContactProviderRoute {
   /** Providers to try IN ORDER; the next runs only when the previous returned nothing. */
   providers: readonly ContactDataProvider[]
   reason: string
+  /**
+   * Wave 159 (lane QD): who the route table named for this record but is NOT asked, each with its reason — a pending-rights
+   * provider (routeCapability), an unlicensed one (licensedContactRoute). Recorded on the drain's queue row with the order.
+   */
+  skipped?: ReadonlyArray<{ provider: ContactDataProvider; reason: string }>
 }
 
 /**
@@ -573,32 +625,50 @@ export interface ContactProviderRoute {
  *   no address, phone/email   → reverse_contact: BatchData REVERSE skip trace → PeopleData (wave 82 A)
  *   name / profile URL only   → owner_contact:   PeopleData (BatchData has nothing to be asked with)
  */
-export function resolveContactProviderRoute(input: ContactRouteInput): ContactProviderRoute {
+export function resolveContactProviderRoute(
+  input: ContactRouteInput,
+  /** Wave 159 (lane QD): an activation map to route under (a simulation of a provider once licensed). Omitted = the platform's own (PROVIDER_ACTIVATION). */
+  activation?: Partial<Record<string, { state: string }>>,
+): ContactProviderRoute {
   const pdlUsable = input.hasName || input.hasEmailOrPhone || input.hasProfileUrl
+  // Wave 159 (lane QD): Datafiniti is asked by a property address (an Autotrace-enabled property search returns the owner's people
+  // data — docs.datafiniti.co/docs/accessing-owners-brokers-and-other-people) or by a person (name + location, or an email / phone on
+  // the People Data search). A bare name or a profile URL alone is not a Datafiniti input.
+  const dfUsable = input.hasPropertyAddress || input.hasEmailOrPhone || (input.hasName && input.hasLocation === true)
+  // THE ONE ROUTER: the order and every skip come from routeCapability over CONTACT_PROVIDER_ROUTES (owner order), never a second list.
+  const walk = (capability: "owner_contact" | "reverse_contact") => routeCapability(capability, {}, new Set(), activation)
+  const dfNote = (skipped: ReadonlyArray<{ provider: ContactDataProvider; reason: string }>) => {
+    const df = skipped.find((x) => x.provider === "datafiniti")
+    return df ? ` · Datafiniti (second by owner order) skipped: ${df.reason}` : ""
+  }
   if (!input.hasPropertyAddress && input.hasEmailOrPhone) {
-    const providers = CONTACT_PROVIDER_ROUTES.reverse_contact.map((e) => e.provider)
+    const r = walk("reverse_contact")
+    const providers = r.providers.filter((p) => p !== "datafiniti" || dfUsable)
     return {
       capability: "reverse_contact",
       providers,
-      reason: `no property address but a phone/email → Versium first ($${VERSIUM_MATCH_CREDIT_USD}/matched output), then BatchData REVERSE skip trace ($${BATCHDATA_SKIP_TRACE_COST_USD}/match); PeopleData ($${PEOPLEDATA_MATCH_COST_USD}/match) only when both return nothing`,
+      skipped: r.skipped,
+      reason: `no property address but a phone/email → Versium first ($${VERSIUM_MATCH_CREDIT_USD}/matched output), ${providers.includes("datafiniti") ? "then Datafiniti (credits per record found; no published dollar price), " : ""}then BatchData REVERSE skip trace ($${BATCHDATA_SKIP_TRACE_COST_USD}/match); PeopleData ($${PEOPLEDATA_MATCH_COST_USD}/match) only when all return nothing${dfNote(r.skipped)}`,
     }
   }
   const bdUsable = input.hasPropertyAddress // V3 skip trace is property-keyed; owner name optional
   // Versium is asked by an address, a name + geography, or an email/phone (versiumQueryFor); a bare
   // name or a profile URL alone is not a Versium input.
   const versiumUsable = input.hasPropertyAddress || input.hasEmailOrPhone || (input.hasName && input.hasLocation === true)
-  const ordered = CONTACT_PROVIDER_ROUTES.owner_contact
-    .filter((e) => (e.provider === "batchdata" ? bdUsable : e.provider === "versium" ? versiumUsable : pdlUsable))
-    .map((e) => e.provider)
+  const r = walk("owner_contact")
+  const ordered = r.providers
+    .filter((p) => (p === "batchdata" ? bdUsable : p === "versium" ? versiumUsable : p === "datafiniti" ? dfUsable : pdlUsable))
   if (ordered.length === 0) {
-    return { capability: "owner_contact", providers: [], reason: "no identifier — neither a property address (BatchData) nor a name/email/phone/profile (PeopleData) to trace from" }
+    return { capability: "owner_contact", providers: [], skipped: r.skipped, reason: `no identifier — neither a property address (BatchData) nor a name/email/phone/profile (PeopleData) to trace from${dfNote(r.skipped)}` }
   }
   const viaVersium = ordered[0] === "versium" ? `Versium first ($${VERSIUM_MATCH_CREDIT_USD}/matched output); ` : ""
-  const rest = ordered[0] === "versium" ? ordered.slice(1) : ordered
-  const reason = viaVersium + (rest[0] === "batchdata"
+  const afterVersium = ordered[0] === "versium" ? ordered.slice(1) : ordered
+  const viaDf = afterVersium[0] === "datafiniti" ? "then Datafiniti (owner order; credits per record found, no published dollar price); " : ""
+  const rest = afterVersium[0] === "datafiniti" ? afterVersium.slice(1) : afterVersium
+  const reason = viaVersium + viaDf + (rest[0] === "batchdata"
     ? `property address present → BatchData first ($${BATCHDATA_SKIP_TRACE_COST_USD}/match)${rest.length > 1 ? `; PeopleData ($${PEOPLEDATA_MATCH_COST_USD}/match) only when BatchData returns nothing` : "; no PeopleData identifier"}`
-    : `no property address and no phone/email → BatchData cannot be asked (V3 is property-keyed, reverse is phone/email-keyed); PeopleData ($${PEOPLEDATA_MATCH_COST_USD}/match) is the ${viaVersium ? "fallback" : "only adequate provider"}`)
-  return { capability: "owner_contact", providers: ordered, reason }
+    : `no property address and no phone/email → BatchData cannot be asked (V3 is property-keyed, reverse is phone/email-keyed); PeopleData ($${PEOPLEDATA_MATCH_COST_USD}/match) is the ${viaVersium ? "fallback" : "only adequate provider"}`) + dfNote(r.skipped)
+  return { capability: "owner_contact", providers: ordered, skipped: r.skipped, reason }
 }
 
 /**
@@ -704,10 +774,11 @@ export async function runVersiumContactLeg(
   }
   let budgetVerdict: { allowed: boolean } | null = null
   try {
+    // Wave 159 (round QZ, lane QD — EV-SPEND-01): asked FAIL CLOSED — an unreadable spend or a tenant with no approved cap buys nothing.
     const checkBudget = deps.checkBudget
-      ?? (async (p: { brokerageId: string; addCost: number }) => (await import("@/lib/vendor-governance/budget-gate")).checkVendorBudget(p))
+      ?? (async (p: { brokerageId: string; addCost: number }) => (await import("@/lib/vendor-governance/budget-gate")).checkVendorBudget({ ...p, failClosed: true }))
     const budget = await checkBudget({ brokerageId: req.brokerageId, addCost: Math.round(VERSIUM_MATCH_CREDIT_USD * outputs.length * 100) / 100 })
-    if (!budget.allowed) return { answered: false, emails: [], phones: [], cost: 0, skipped: "budget", ...none }
+    if (!budget.allowed) return { answered: false, emails: [], phones: [], cost: 0, skipped: (budget as { refusal?: string }).refusal ? `budget: ${(budget as { refusal?: string }).refusal}` : "budget", ...none }
     budgetVerdict = budget
   } catch (e) {
     // A gate that cannot run refuses (CLAUDE.md §4) — never "nobody checked" read as "checked and fine".
@@ -739,7 +810,9 @@ export async function runVersiumContactLeg(
       : req.attribution?.leadId ? { type: "lead", id: req.attribution.leadId } : null
     const queueEntryId = typeof req.metadata?.queueEntryId === "string" ? (req.metadata.queueEntryId as string) : null
     const flight = await chargedSingleFlight(egressKey, async () => {
-      const e = await egress({ brokerageId: req.brokerageId, vendor: "versium", usageType: "contact_append", action: "enrichment.versium.contact_append", estimatedCostUsd: Math.round(VERSIUM_MATCH_CREDIT_USD * outputs.length * 100) / 100, idempotencyKey: egressKey, book: "caller", preflight: budgetVerdict as never, subject: subjectRecord ? { ...subjectRecord, ref: lookupRef } : { type: "person_lookup", ref: lookupRef }, systemSource: req.systemSource,
+      // Wave 159 (round QZ, lane QD): `reserve` — the claim carries this estimate and the budget is re-read FAIL CLOSED inside it with
+      // every other in-flight purchase of the tenant held against the cap (paid-egress.ts reservePaidEgressBudget); a refusal releases it.
+      const e = await egress({ brokerageId: req.brokerageId, vendor: "versium", usageType: "contact_append", action: "enrichment.versium.contact_append", estimatedCostUsd: Math.round(VERSIUM_MATCH_CREDIT_USD * outputs.length * 100) / 100, idempotencyKey: egressKey, book: "caller", preflight: budgetVerdict as never, reserve: true, subject: subjectRecord ? { ...subjectRecord, ref: lookupRef } : { type: "person_lookup", ref: lookupRef }, systemSource: req.systemSource,
         metadata: { lookup_ref: lookupRef, queue_entry_id: queueEntryId, contact_id: req.attribution?.contactId ?? null, lead_id: req.attribution?.leadId ?? null, outputs } },
         async () => await appendVersiumContact(req.identity, outputs, { call: deps.call }),
         (x) => ({ ok: !x.skipped && !x.error, costUsd: x.cost }))
@@ -748,7 +821,7 @@ export async function runVersiumContactLeg(
     if (!flight.value.ran) {
       const why = flight.value.reason === "replay" ? "already_bought: another instance bought this person's append inside its window — nothing charged twice (read the record it wrote)"
         : flight.value.reason === "in_flight" ? "in_flight_elsewhere: another instance is buying this person's append right now — nothing charged twice"
-        : flight.value.reason === "budget_refused" ? "budget" : `ledger_refused: ${flight.value.detail} — a paid call that cannot leave its receipt is not made`
+        : flight.value.reason === "budget_refused" ? (flight.value.budget?.refusal ? `budget: ${flight.value.budget.refusal}` : "budget") : `ledger_refused: ${flight.value.detail} — a paid call that cannot leave its receipt is not made`
       return { answered: false, emails: [], phones: [], cost: 0, skipped: why, ...none }
     }
     const r = flight.value.result
@@ -1663,7 +1736,8 @@ export interface PlatformProviderUse {
  */
 export function decidePlatformProviderUse(provider: string, capability: ProviderCapability, activation?: Partial<Record<string, { state: string; survivorDoors?: string }>>, /** Wave 158 (158C): the exact fields asked (a field-level capability); omitted = every catalog field of the capability. */ fields?: readonly CatalogField[]): PlatformProviderUse {
   const act = (activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string; survivorDoors?: string }>)) as Partial<Record<string, { state: string; survivorDoors?: string }>>
-  const a = act[provider]
+  // Wave 159 (lane QD): a partial map never activates a pending-rights provider by leaving it out (Datafiniti sits in the routes).
+  const a = act[provider] ?? pendingRightsFallback(provider)
   // WAVE 158 (158C): for a capability judged PER FIELD, another active provider makes this one redundant only when it verifiably
   // covers EVERY field this provider verifiably covers among those asked — Versium's mortgage fields never make BatchData's
   // pre-foreclosure leg redundant (and vice versa). A provider with no verified field among them falls back to the route rule.
@@ -2577,9 +2651,9 @@ function documentedFieldsOf(provider: string, fields: readonly CatalogField[], c
 }
 
 // TOMBSTONE (wave 158 158D second follow-up): `verifiedFieldsOf` (referenced nowhere) is retired. Survivor: decideFieldProvider step 4,
-// lib/ai-isa/property-lookup-rail.ts:2475-2480. It tests each field individually — deed, lien, foreclosure — against its own
+// lib/ai-isa/property-lookup-rail.ts:2549-2554. It tests each field individually — deed, lien, foreclosure — against its own
 // catalog row, and admits a dataset-level ("partial") row only after a sample test proves that exact field. The duplicate ignored
-// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2966.
+// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:3040.
 
 // ═════════════════════════════════════════════════════════════════════════════
 // THE FIELD WATERFALL — PER-FIELD COST ORDERING (wave 159, lane 159H — directive 159H "rank evidence-backed FIELDS and PURPOSES,
@@ -3226,19 +3300,24 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
     mark("contracted_right", "pass")
   }
   if (n.identitySufficient === false) return out("keep_raw_evidence", ["identity / freshness is insufficient to assert a person — keep the raw evidence; no purchase, no asserted person"])
-  const cost = (p: ContactDataProvider) => (CONTACT_PROVIDER_ROUTES[n.capability] ?? []).find((e) => e.provider === p)?.unitCostUsd ?? 0
+  // Wave 159 (lane QD): a route row with an UNPUBLISHED price (unitCostUsd null — DATAFINITI_ROUTE_UNIT_USD) is never planned as a
+  // purchase: a plan needs a price to be judged against the budget and the marginal value, and null is never read as $0.
+  const unpriced = (p: ContactDataProvider) => (CONTACT_PROVIDER_ROUTES[n.capability] ?? []).find((e) => e.provider === p)?.unitCostUsd === null
+  const cost = (p: ContactDataProvider): number => (CONTACT_PROVIDER_ROUTES[n.capability] ?? []).find((e) => e.provider === p)?.unitCostUsd ?? 0
   const suppliedBy = (p: ContactDataProvider, fields: readonly string[]) => fields.filter((f) => (n.supplies?.[p] ?? fields).includes(f))
   const buy: PrePullDecision["buy"] = []
   let gap = [...missing]
-  const first = route.providers.find((p) => suppliedBy(p, gap).length > 0)
-  if (!first) return out("held", [`no licensed provider on the ${n.capability} route supplies ${missing.join(", ")} — held`], [], missing, "account_owner")
+  const priced = route.providers.filter((p) => !unpriced(p))
+  const unpricedSkips = route.providers.filter((p) => unpriced(p)).map((p) => `${p} skipped — no published per-unit price, so it is never bought on an estimate`)
+  const first = priced.find((p) => suppliedBy(p, gap).length > 0)
+  if (!first) return out("held", [`no licensed, priced provider on the ${n.capability} route supplies ${missing.join(", ")} — held`, ...unpricedSkips], [], missing, "account_owner")
   buy.push({ provider: first, fields: suppliedBy(first, gap), unitCostUsd: cost(first) })
   gap = gap.filter((f) => !buy[0].fields.includes(f))
-  const reasons = [`cheapest licensed provider for the missing material fields: ${first} (${buy[0].fields.join(", ")})`, ...notExcluded.map((s) => `${s.provider} skipped — ${s.reason}`)]
+  const reasons = [`cheapest licensed provider for the missing material fields: ${first} (${buy[0].fields.join(", ")})`, ...notExcluded.map((s) => `${s.provider} skipped — ${s.reason}`), ...unpricedSkips]
   // The decision line says when the purchase rides a unique capability whose license the owner has not yet confirmed (D04).
   for (const b of [first]) { const u = uses.get(b); if (u?.classification === "unique_pending_owner") { reasons.push(`${b}: ${u.reason}`); if (checks[PRE_PULL_CHECK_ORDER.indexOf("contracted_right")].verdict === "not_asked") mark("contracted_right", "pass") } }
   if (gap.length > 0) {
-    const supp = route.providers.find((p) => p !== first && suppliedBy(p, gap).length > 0)
+    const supp = priced.find((p) => p !== first && suppliedBy(p, gap).length > 0)
     if (supp) { const f = suppliedBy(supp, gap); buy.push({ provider: supp, fields: f, unitCostUsd: cost(supp) }); gap = gap.filter((x) => !f.includes(x)); reasons.push(`narrow supplement from ${supp} for the verified gap only (${f.join(", ")})`) }
     else reasons.push(`no licensed provider supplies the remaining gap (${gap.join(", ")}) — left missing, never bought from an unlicensed source`)
   }
@@ -3302,7 +3381,8 @@ async function chargedSingleFlight<T>(key: string, charged: () => Promise<T>): P
 /** PURE — is a PLATFORM route to this provider licensed for paid activation? A provider outside PROVIDER_ACTIVATION
  *  (maps, events) is not a data provider this gate judges and stays routable. Wave 156 (156G, round 2). */
 export function isPlatformProviderLicensed(provider: string, activation: Partial<Record<string, { state: string }>> = PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>): boolean {
-  const a = activation[provider]
+  // Wave 159 (lane QD): a map that leaves out a provider whose platform activation is pending rights never licenses it by omission.
+  const a = activation[provider] ?? pendingRightsFallback(provider)
   return !a || a.state === "active"
 }
 
@@ -3321,6 +3401,8 @@ export function licensedContactRoute(route: ContactProviderRoute, activation: Pa
     capability: route.capability,
     providers: route.providers.filter((p) => isPlatformProviderLicensed(p, activation)),
     reason: `${route.reason} — platform route held for ${held.map((p) => `${p} (${activation[p]?.state})`).join(", ")}: not licensed for paid activation, never a failover target`,
+    // Wave 159 (lane QD): each held provider joins the route's skip list WITH its reason (the drain records it on the queue row).
+    skipped: [...(route.skipped ?? []), ...held.map((p) => ({ provider: p, reason: `license: ${activation[p]?.state} — not licensed for paid activation, never a failover target` }))],
   }
 }
 
@@ -3674,8 +3756,12 @@ export function modelMayReceiveProviderData(provider: string, contractedRights?:
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 /** The ledger usage types the contact-point legs book, per provider (the drain's legs + lib/enrichment/reverse-skip-trace.ts). */
-const CONTACT_POINT_USAGE_TYPES: Readonly<Record<"versium" | "batchdata" | "peopledata", readonly string[]>> = Object.freeze({
+// Wave 159 (lane QD): + datafiniti — the contact-append usage its leg books once licensed (the same spelling Versium's leg books for
+// the same capability). Until then it books nothing, so it is never measured and never reorders the route.
+type ContactPointProvider = "versium" | "datafiniti" | "batchdata" | "peopledata"
+const CONTACT_POINT_USAGE_TYPES: Readonly<Record<ContactPointProvider, readonly string[]>> = Object.freeze({
   versium: Object.freeze(["contact_append"]),
+  datafiniti: Object.freeze(["contact_append"]),
   batchdata: Object.freeze(["skip_trace", "reverse_skip_trace"]),
   peopledata: Object.freeze(["skip_trace", "reverse_skip_trace_fallback"]),
 })
@@ -3685,7 +3771,7 @@ export interface ContactYieldPolicy { windowDays: number; minAnsweredLeads: numb
 export const CONTACT_YIELD_POLICY: Readonly<ContactYieldPolicy> = Object.freeze({ windowDays: 90, minAnsweredLeads: 5, ledgerRowLimit: 5000 })
 
 export interface ContactProviderYield {
-  provider: "versium" | "batchdata" | "peopledata"
+  provider: ContactPointProvider
   /** Spend this tenant booked on the provider's contact-point legs in the window (vendor_usage_tracking.total_cost). */
   spendUsd: number
   /** Ledger rows booked (the overlapping providers bill per match, so a miss books nothing). */
@@ -3705,16 +3791,17 @@ export interface ContactProviderYield {
 export interface ContactYieldReading {
   brokerageId: string | null
   windowDays: number
-  yields: Partial<Record<"versium" | "batchdata" | "peopledata", ContactProviderYield>>
+  yields: Partial<Record<ContactPointProvider, ContactProviderYield>>
   /** null when every read succeeded; otherwise why the reading is blind — the route then keeps its documented order. */
   blind: string | null
 }
 
 /** Which provider supplied the contact point, from leads.enrichment_provider (contactLaneOf's spelling; a `x+plan` value names x). */
-function contactPointSupplierOf(enrichmentProvider: unknown): "versium" | "batchdata" | "peopledata" | null {
+function contactPointSupplierOf(enrichmentProvider: unknown): ContactPointProvider | null {
   const lane = String(enrichmentProvider ?? "").split("+")[0].trim().toLowerCase()
   if (!lane) return null
   if (lane.startsWith("versium")) return "versium"
+  if (lane.startsWith("datafiniti")) return "datafiniti"
   if (lane.startsWith("batchdata")) return "batchdata"
   return lane.includes("peopledata") || lane.includes("pdl") ? "peopledata" : null
 }
@@ -3783,36 +3870,48 @@ export async function measureContactProviderYield(
 }
 
 /**
- * PURE — the route a drain walks for THIS tenant: the licensed route, with the Versium / BatchData overlap reordered by
- * measured cost per verified field when (and only when) both providers clear the sample floor. Everything else is the route
- * as given. `measured` says whether the measurement decided the order; `why` is the plain reason either way.
+ * PURE — the route a drain walks for THIS tenant: the licensed route, with the OVERLAPPING paid contact providers (Versium,
+ * Datafiniti, BatchData — wave 159 lane QD widened the ZD1 Versium / BatchData pair) reordered among THEIR OWN positions by measured
+ * marginal usable yield per dollar — ascending cost per verified field, then per converted Contact, ties kept in owner order — when
+ * (and only when) every one of them on the route clears the sample floor. PeopleData keeps its last slot (the profile fallback). The
+ * owner order (OWNER_ORDERED_CAPABILITIES) is the default under the floor, when blind, or on a tie. `measured` says whether the
+ * measurement decided the order; `why` is the plain reason either way (the drain persists both on the queue row).
  */
 export function rankContactRouteByMeasuredYield(
   route: ContactProviderRoute,
   reading: ContactYieldReading | null,
   policy: Readonly<ContactYieldPolicy> = CONTACT_YIELD_POLICY,
 ): { route: ContactProviderRoute; measured: boolean; why: string } {
-  const iV = route.providers.indexOf("versium"), iB = route.providers.indexOf("batchdata")
-  if (iV < 0 || iB < 0) return { route, measured: false, why: "only one of the overlapping contact providers is on this route — nothing to rank" }
+  const RANKED: readonly ContactPointProvider[] = ["versium", "datafiniti", "batchdata"]
+  const on = route.providers.filter((p): p is ContactPointProvider => (RANKED as readonly string[]).includes(p))
+  if (on.length < 2) return { route, measured: false, why: "only one of the overlapping contact providers is on this route — nothing to rank" }
   if (!reading) return { route, measured: false, why: "no yield reading — the documented price order stands" }
   if (reading.blind) return { route, measured: false, why: `measured yield unavailable (${reading.blind}) — the documented price order stands` }
-  const v = reading.yields.versium, b = reading.yields.batchdata
-  const answered = (y: ContactProviderYield | undefined) => y?.answeredLeads ?? 0
-  if (answered(v) < policy.minAnsweredLeads || answered(b) < policy.minAnsweredLeads) {
-    return { route, measured: false, why: `under the sample floor (versium ${answered(v)} answered, batchdata ${answered(b)}; each needs ${policy.minAnsweredLeads} in ${reading.windowDays} days) — the documented price order stands` }
+  const answered = (p: ContactPointProvider) => reading.yields[p]?.answeredLeads ?? 0
+  if (on.some((p) => answered(p) < policy.minAnsweredLeads)) {
+    const counts = on.map((p, i) => (i === 0 ? `${p} ${answered(p)} answered` : `${p} ${answered(p)}`)).join(", ")
+    return { route, measured: false, why: `under the sample floor (${counts}; each needs ${policy.minAnsweredLeads} in ${reading.windowDays} days) — the documented price order stands` }
   }
+  const y = (p: ContactPointProvider) => reading.yields[p]!
   const key = (x: number | null) => (x === null ? Number.POSITIVE_INFINITY : x)
-  const byField = key(v!.costPerVerifiedFieldUsd) - key(b!.costPerVerifiedFieldUsd)
-  const byContact = key(v!.costPerConvertedContactUsd) - key(b!.costPerConvertedContactUsd)
-  const cmp = Number.isNaN(byField) || byField === 0 ? (Number.isNaN(byContact) ? 0 : byContact) : byField
-  const lo = Math.min(iV, iB), hi = Math.max(iV, iB)
+  const cmp = (a: ContactPointProvider, b: ContactPointProvider): number => {
+    const byField = key(y(a).costPerVerifiedFieldUsd) - key(y(b).costPerVerifiedFieldUsd)
+    const byContact = key(y(a).costPerConvertedContactUsd) - key(y(b).costPerConvertedContactUsd)
+    return Number.isNaN(byField) || byField === 0 ? (Number.isNaN(byContact) ? 0 : byContact) : byField
+  }
   const usd = (x: number | null) => (x === null ? "none verified" : `$${x.toFixed(2)}`)
-  const figures = `versium ${usd(v!.costPerVerifiedFieldUsd)} per verified email (${v!.verifiedFields} of ${v!.answeredLeads} answered, ${v!.convertedContacts} became Contacts) vs batchdata ${usd(b!.costPerVerifiedFieldUsd)} (${b!.verifiedFields} of ${b!.answeredLeads}, ${b!.convertedContacts} became Contacts) over ${reading.windowDays} days`
-  if (cmp === 0) return { route, measured: false, why: `a tie on both measures (${figures}) — the documented price order breaks it` }
-  const winner: "versium" | "batchdata" = cmp > 0 ? "batchdata" : "versium"
+  const figures = on.map((p, i) => i === 0
+    ? `${p} ${usd(y(p).costPerVerifiedFieldUsd)} per verified email (${y(p).verifiedFields} of ${y(p).answeredLeads} answered, ${y(p).convertedContacts} became Contacts)`
+    : `${p} ${usd(y(p).costPerVerifiedFieldUsd)} (${y(p).verifiedFields} of ${y(p).answeredLeads}, ${y(p).convertedContacts} became Contacts)`).join(" vs ") + ` over ${reading.windowDays} days`
+  // A stable sort over the owner order: equal providers keep their owner positions (the documented order breaks a tie).
+  const sorted = on.map((p, i) => ({ p, i })).sort((a, b) => cmp(a.p, b.p) || a.i - b.i).map((x) => x.p)
+  const allTied = on.every((p) => cmp(p, on[0]) === 0)
+  if (allTied) return { route, measured: false, why: `a tie on both measures (${figures}) — the documented price order breaks it` }
+  const slots = on.map((p) => route.providers.indexOf(p))
   const providers = [...route.providers]
-  providers[lo] = winner
-  providers[hi] = winner === "versium" ? "batchdata" : "versium"
-  const why = `this brokerage's measured yield asks ${winner} first: ${figures}; the other is asked only when it returns nothing, each within its own cap`
-  return { route: { capability: route.capability, providers, reason: `${route.reason} — ${why}` }, measured: true, why }
+  slots.forEach((slot, k) => { providers[slot] = sorted[k] })
+  const why = on.length === 2
+    ? `this brokerage's measured yield asks ${sorted[0]} first: ${figures}; the other is asked only when it returns nothing, each within its own cap`
+    : `this brokerage's measured yield asks ${sorted.join(", then ")}: ${figures}; each later provider is asked only when the earlier ones return nothing, each within its own cap${sorted.join() === on.join() ? " (the owner order already matches)" : " (an override of the owner order, for the reason above)"}`
+  return { route: { capability: route.capability, providers, reason: `${route.reason} — ${why}`, ...(route.skipped ? { skipped: route.skipped } : {}) }, measured: true, why }
 }

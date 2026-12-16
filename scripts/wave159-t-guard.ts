@@ -159,7 +159,8 @@ function world(extra: Record<string, Row[]> = {}, refuse?: Record<string, string
   const contact = (cid: string, b: string, agent_id: string, email: string): Row => ({ id: cid, contact_id: id("9", Number(cid.slice(-2))), brokerage_id: b, agent_id, first_name: "Pat", last_name: "Quill", email, phone: null, contact_type: "buyer", tags: [], deleted_at: null, enriched_at: null, last_enriched_at: null, created_at: T0 })
   const lead = (lid: string, b: string): Row => ({ id: lid, brokerage_id: b, first_name: "Robin", last_name: "Vale", email: `${lid.slice(-4)}@example.test`, phone: null, contact_id: null, agent_id: null, is_active: true, lifecycle_state: "unconsented", created_at: "2026-12-01T11:57:00.000Z", distributed_at: null, first_touched_at: null, email_verified: true, email_opt_out: false, mailing_address: null, mailing_address_verified: false, direct_mail_opt_out: false, preferred_channel: null, lead_score: 70, lead_temperature: "warm", timeline: "1-3_months", source: "website", ai_isa_owner: true, last_enriched_at: null, enrichment_profile: {} })
   return memSupabase({
-    brokerages: [{ id: BA, name: "Alpha" }, { id: BB, name: "Beta" }],
+    // Wave 159 (lane QD): a paid data purchase needs an APPROVED CAP (no cap ⇒ no paid call) — each tenant carries a priced plan tier.
+    brokerages: [{ id: BA, name: "Alpha", plan_tier: "brokerage" }, { id: BB, name: "Beta", plan_tier: "brokerage" }],
     users: [usr(U_AG1, BA, "agent"), usr(U_AG2, BA, "agent"), usr(U_VEN, BA, "vendor"), usr(U_CON, BA, "contact"), usr(U_OWN, BA, "broker_owner"), usr(U_AGB, BB, "agent")],
     agents: [ag(AG1, U_AG1, BA), ag(AG2, U_AG2, BA), ag(AGB, U_AGB, BB)],
     contacts: [contact(C_A1, BA, AG1, "pat.a1@example.test"), contact(C_A2, BA, AG2, "pat.a2@example.test"), contact(C_B1, BB, AGB, "pat.b1@example.test")],
