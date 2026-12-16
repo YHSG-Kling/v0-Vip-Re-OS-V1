@@ -375,7 +375,7 @@ Census: 449 FKs from 314 child tables into the 41 moved families (287 tables car
 - `closing_gifts` — contact_id → contacts, listing_id → listings · no tenant column · deal_coordinator
 - `notifications` — activity_id → activities, contact_id → contacts · campaign_orchestrator
 
-**OBSERVED EVENTS AND ANALYTICS — behaviour, views, clicks, scans and signals observed by the source**
+**OBSERVED EVENTS AND ANALYTICS — behavior, views, clicks, scans and signals observed by the source**
 
 - `blog_post_share_clicks` — blog_post_id → blog_posts, viewer_contact_id → contacts · campaign_orchestrator
 - `blog_post_views` — blog_post_id → blog_posts, viewer_contact_id → contacts · campaign_orchestrator

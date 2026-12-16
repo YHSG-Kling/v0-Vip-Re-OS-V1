@@ -416,7 +416,7 @@ async function main() {
   // ── 8 · THE PROMPT STANDARD ───────────────────────────────────────────────
   console.log("\n── 8 · the one prompt ──")
   const prompt = intentSystemPrompt({ brandName: "Oak & Main Realty", role: "agent", screen: "ads", modality: "voice" })
-  const SECTIONS = ["ROLE AND MANDATE", "THE PERSON", "WHAT YOU MAY RELY ON", "WHAT YOU MUST NEVER INVENT", "THE DECISION YOU OWN", "CATALOGUE", "COMPLIANCE BOUNDARY", "ESCALATION", "OUTPUT CONTRACT"]
+  const SECTIONS = ["ROLE AND MANDATE", "THE PERSON", "WHAT YOU MAY RELY ON", "WHAT YOU MUST NEVER INVENT", "THE DECISION YOU OWN", "CATALOG", "COMPLIANCE BOUNDARY", "ESCALATION", "OUTPUT CONTRACT"]
   check("8a the prompt carries every section of the owner's standard", SECTIONS.every((s) => prompt.includes(s)), SECTIONS.filter((s) => !prompt.includes(s)).join(","))
   check("8b it names the tenant's brand, the screen, the modality and lists EVERY route", prompt.includes("Oak & Main Realty") && prompt.includes("Ads") && /SPOKEN/.test(prompt) && intentCatalogue().every((r) => prompt.includes(`- ${r.key}:`)))
   check("8c fair housing is scoped to WORDING + the platform's housing rules on AD AUDIENCES (any persona) — buyer criteria are captured as said",

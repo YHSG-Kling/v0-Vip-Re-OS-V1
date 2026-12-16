@@ -405,16 +405,19 @@ async function sectionRubric() {
 // ═══ §F ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 function sectionPins() {
   section("F · the guards that read a product sentence read the American sentence the product prints (assertion unchanged, spelling followed)")
-  const PINS: Array<[guard: string, re: RegExp, product: string, sentence: string]> = [
-    ["scripts/immediate-operations-guard.ts", /\/unrecognized operation\//, "lib/kernel/immediate-operations.ts", "unrecognized operation"],
-    ["scripts/lead-score-consolidation-simulator.ts", /\/scoring after behavioral event failed\//, "app/actions/ai-auto-response.ts", "scoring after behavioral event failed"],
-    ["scripts/seat-packages-guard.ts", /\/catalog read refused\//, "lib/billing/seat-sync.ts", "catalog read refused"],
-    ["scripts/wave157-d-guard.ts", /\/unrecognized rights basis\//, "lib/documents/artifact-pdf.ts", "unrecognized rights basis"],
-    ["scripts/wave157-h-guard.ts", /\/unrecognized\/\.test\(weird\.error\)/, "lib/idxbroker-client.ts", "unrecognized shape"],
+  const PINS: Array<[guard: string, re: RegExp, product: string, sentence: string, british: string]> = [
+    ["scripts/immediate-operations-guard.ts", /\/unrecognized operation\//, "lib/kernel/immediate-operations.ts", "unrecognized operation", "unrecognised operation"],
+    ["scripts/lead-score-consolidation-simulator.ts", /\/scoring after behavioral event failed\//, "app/actions/ai-auto-response.ts", "scoring after behavioral event failed", "scoring after behavioural event failed"],
+    ["scripts/seat-packages-guard.ts", /\/catalog read refused\//, "lib/billing/seat-sync.ts", "catalog read refused", "catalogue read refused"],
+    ["scripts/wave157-d-guard.ts", /\/unrecognized rights basis\//, "lib/documents/artifact-pdf.ts", "unrecognized rights basis", "unrecognised rights basis"],
+    ["scripts/wave157-h-guard.ts", /\/unrecognized\/\.test\(weird\.error\)/, "lib/idxbroker-client.ts", "unrecognized shape", "unrecognised shape"],
+    ["scripts/intent-interface-guard.ts", /"THE DECISION YOU OWN", "CATALOG", "COMPLIANCE BOUNDARY"/, "lib/voice-admin/intent-interface.ts", "`CATALOG (route:", "`CATALOGUE (route:"],
+    ["scripts/local-intel-guard.ts", /honors robots\\\.txt\\\)\$\//, "lib/content-intel/local-intel.ts", "honors robots.txt)", "honours robots.txt)"],
+    ["scripts/opportunity-discovery-guard.ts", /\/behavioral researcher with a conscience\//, "lib/intent/opportunity-discovery.ts", "behavioral researcher with a conscience", "behavioural researcher with a conscience"],
   ]
   const bad = PINS.filter(([g, re, p, s]) => !re.test(raw(g)) || !raw(p).includes(s)).map(([g]) => g)
   check(`each of the ${PINS.length} pins reads the American sentence, and the product prints it`, bad.length === 0, bad)
-  const brit = PINS.filter(([, , p, s]) => raw(p).includes(s.replace(/recogniz/, "recognis").replace(/behavioral/, "behavioural").replace(/catalog /, "catalogue ")))
+  const brit = PINS.filter(([, , p, , b]) => raw(p).includes(b))
   check("NEGATIVE · no product still prints the British sentence a pin used to read", brit.length === 0, brit.map(([, , p]) => p))
 }
 
