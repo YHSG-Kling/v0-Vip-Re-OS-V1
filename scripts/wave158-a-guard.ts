@@ -621,25 +621,35 @@ async function main() {
   const nStamp = await neg({ ...txBase, id: id("e", 22), brokerage_id: BB, offer_id: copy6?.id })
   check("ADOPTION NEGATIVE — a destination deal from THIS copy but with NO passed compliance review (no stamp, no compliance-passed event): the gate's read still runs and objects (compliance_good) — refused and escalated, never adopted, the original still active",
     escalated(nStamp) && /compliance_good/.test(nStamp.r.error ?? "") && /without a passed compliance review|does not stand behind it/.test(nStamp.r.error ?? ""), { err: nStamp.r.error, status: nStamp.status })
-  // POSITIVE — the destination's compliance officer runs the destination's OWN door on its copy; that door makes the deal (gated)
+  // POSITIVE — the destination's agent on the deal sends the copy to the destination's OWN door; the destination's compliance
+  // officer REVIEWS it (accepts the packet); the door then makes the deal (gated). Owner ruling OI-F2-3 (RESOLVED 2026-12-11,
+  // finding R2A-06): sending to compliance is the agent's act (and the deal's overseers'); the compliance officer reviews.
   const SC = await load("app/actions/buyer-offer/submit-to-compliance.ts")
   let doorDriven = false, doorNote = ""
+  let officerSend: any = null, officerWrote = -1
   if (SC.__err) doorNote = `the door did not load in memory (${String(SC.__err).slice(0, 160)})`
   else {
+    // NEGATIVE first: the destination's compliance officer SENDING it is a party act — refused in words naming who sends, nothing made.
     as(U_COB, "compliance_officer", BB)
-    let sres = await quiet(() => SC.submitOfferToCompliance({ offerId: String(copy6?.id), userId: U_COB }))
+    const tx0 = T("transactions").length
+    officerSend = await quiet(() => SC.submitOfferToCompliance({ offerId: String(copy6?.id), userId: U_COB }))
+    officerWrote = T("transactions").length - tx0
+    as(U_AG1, "agent", BB)
+    let sres = await quiet(() => SC.submitOfferToCompliance({ offerId: String(copy6?.id), userId: U_AG1 }))
     // The door asks a person to accept the packet first (needs_review). The reviewer's acceptance is written exactly as
     // app/actions/compliance/representation-review.ts recordRepresentationReview writes it (bound to the evidence hash the door
     // returned); the door is then run again, for real, and makes the deal through the offer bridge.
     const hash = sres?.review?.evidence_hash
     if (sres?.success !== true && sres?.review?.verdict === "needs_review" && typeof hash === "string") {
       T("compliance_events").push({ id: id("5", 210), brokerage_id: BB, gate_name: "representation_review", entity_type: "purchase_offer", entity_id: String(copy6?.id), allowed: true, blocked_reason: null, severity: "info", actor_user_id: U_COB, actor_role: "compliance_reviewer", violations: [], details: { kind: "human_review", decision: "approve", evidence_hash: hash, version: null, note: null, reviewed_reasons: [] }, created_at: "2026-12-03T13:30:00Z" })
-      sres = await quiet(() => SC.submitOfferToCompliance({ offerId: String(copy6?.id), userId: U_COB }))
+      sres = await quiet(() => SC.submitOfferToCompliance({ offerId: String(copy6?.id), userId: U_AG1 }))
     }
     doorDriven = sres?.success === true && !!copy6?.transaction_id && T("transactions").some((t) => t.id === copy6?.transaction_id && t.brokerage_id === BB && t.offer_id === copy6?.id)
     if (!doorDriven) doorNote = `the door ran in memory but did not create the deal (${String(sres?.error ?? sres?.__threw ?? "no transaction").slice(0, 200)})`
   }
-  check("§J THE DOOR ITSELF — the destination's compliance officer ran app/actions/buyer-offer/submit-to-compliance.ts submitOfferToCompliance on the copy, in memory (session = the officer, tenant = the destination); after the reviewer accepted the packet it made ONE deal from the copy through the offer bridge (the creation gate inside it)",
+  check("§J NEGATIVE (R2A-06, owner ruling OI-F2-3; RED AT BASE: the officer's send opened the deal) — the destination's compliance officer SENDING the copy to compliance is refused in words naming who sends (a party act), and no deal is made",
+    !SC.__err && officerSend?.success === false && /does not act on it as a party/.test(String(officerSend?.error ?? "")) && officerWrote === 0, { err: officerSend?.error, wrote: officerWrote })
+  check("§J THE DOOR ITSELF — the destination's agent on the deal sent the copy through app/actions/buyer-offer/submit-to-compliance.ts submitOfferToCompliance, in memory (session = the agent, tenant = the destination); after the destination's compliance officer accepted the packet (the review act) it made ONE deal from the copy through the offer bridge (the creation gate inside it)",
     doorDriven && T("transactions").filter((t) => t.offer_id === copy6?.id && t.brokerage_id === BB).length === 1, doorNote)
   if (!doorDriven && copy6) {
     // the door's ROW EFFECT, exactly as submit-to-compliance.ts writes it: the stamps, the compliance-passed event, the ACCEPTED

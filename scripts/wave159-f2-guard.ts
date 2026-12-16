@@ -330,8 +330,10 @@ async function main(): Promise<void> {
     const callers: Array<[string, string]> = [
       ["app/actions/seller-listing/listing-agreement-amendment.ts", amend],
       ["app/actions/buyer-offer/outside-offer-loop.ts", stripComments(raw("app/actions/buyer-offer/outside-offer-loop.ts"))],
-      // submit-to-compliance is NOT converted: it is the compliance checkpoint itself (test:wave158-a §J drives the destination's
-      // compliance officer running it) — OWNER-HELD in the 159F2 report.
+      // submit-to-compliance: converted 2026-12-16 on owner ruling OI-F2-3 (RESOLVED 2026-12-11 — sending to compliance is the
+      // agent's act and the deal's overseers'; the compliance officer reviews). test:wave158-a §J drives the officer refused and the
+      // destination's agent sending after the officer's review.
+      ["app/actions/buyer-offer/submit-to-compliance.ts", stripComments(raw("app/actions/buyer-offer/submit-to-compliance.ts"))],
       ["app/actions/buyer-offer/record-contract-addendum.ts", stripComments(raw("app/actions/buyer-offer/record-contract-addendum.ts"))],
       ["app/actions/listing-lifecycle.ts", stripComments(raw("app/actions/listing-lifecycle.ts"))],
       ["app/actions/ai-showing-management.ts", stripComments(raw("app/actions/ai-showing-management.ts"))],
