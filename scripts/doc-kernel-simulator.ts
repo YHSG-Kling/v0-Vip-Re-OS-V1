@@ -3159,16 +3159,25 @@ async function main() {
         "contacts.contact_type": CHECK_VOCABULARIES.contacts?.contact_type ?? [],
       }
       const nsOffenders: string[] = []
-      const scanNs = (rel: string) => {
-        const text = readFileSync(join(ROOT, rel), "utf-8")
+      // WAVE 159 QZ (integration): the sweep reads COMMENT-STRIPPED source (CLAUDE.md §2 — a tombstone is not a call site). When the
+      // live contacts.contact_type CHECK narrowed to four values, the raw read accused lib/inbound-mail/offer-intake.ts of writing
+      // 'other' — the words of its own 159T tombstone ("was `contact_type: "other"`"); the write beside it is null. The positive
+      // control below proves the stripped sweep still catches a LIVE literal, and ignores the same literal inside a comment.
+      const nsScanText = (rel: string, raw: string, into: string[]) => {
+        const text = stripComments(raw)
         for (const m of text.matchAll(/from\(['"](\w+)['"]\)\s*(?:\.\w+\([^)]*\)\s*)*\.(?:update|insert)\(\{([\s\S]{0,900}?)\}\)/g)) {
           const tbl = m[1]
           for (const cm of m[2].matchAll(/(direction|priority|call_type|sender_type|contact_type)\s*:\s*['"]([\w./-]+)['"]/g)) {
             const allowed = NS_VOCAB[`${tbl}.${cm[1]}`]
-            if (allowed && !allowed.includes(cm[2])) nsOffenders.push(`${rel}:${tbl}.${cm[1]}='${cm[2]}'`)
+            if (allowed && !allowed.includes(cm[2])) into.push(`${rel}:${tbl}.${cm[1]}='${cm[2]}'`)
           }
         }
       }
+      const scanNs = (rel: string) => nsScanText(rel, readFileSync(join(ROOT, rel), "utf-8"), nsOffenders)
+      const nsControl: string[] = []
+      nsScanText("control-live.ts", 'await svc.from("contacts").insert({ brokerage_id: b, contact_type: "other", status: "inactive" })', nsControl)
+      nsScanText("control-comment.ts", 'await svc.from("contacts").insert({ brokerage_id: b,\n  // was `contact_type: "other"`\n  contact_type: null })', nsControl)
+      check("PASS 9 POSITIVE CONTROL — the stripped sweep catches a live refused contact_type literal and ignores the same words in a comment", nsControl.length === 1 && nsControl[0] === "control-live.ts:contacts.contact_type='other'", nsControl)
       for (const rel of REPO_TS_FILES) scanNs(rel)
       check(`PASS 9 — NON-STATUS ENUM CHECK SWEEP (the columns passes 3/6 didn't cover: direction / priority / call_type / sender_type / contact_type; live pg_constraint map × every write literal): the headline catch — client_portal_messages.direction admits ONLY 'agent_to_client'/'client_to_agent', but TEN portal-message writes across the seller-update, listing-lifecycle, tour, title, lender, vendor, ISA and video-distribution rails wrote 'outbound'/'inbound' — every client-facing portal message was SILENTLY REJECTED and never reached the client's portal thread; all ten mapped to the real vocabulary (outbound→agent_to_client, inbound→client_to_agent) WITH the one reader that filtered the old value; notifications.priority rejected 'normal' (widget intake) → 'medium'. Re-runs the sweep in-code — offenders now: [${nsOffenders.join(", ") || "none"}]`,
         nsOffenders.length === 0

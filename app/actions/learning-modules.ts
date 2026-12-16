@@ -284,21 +284,10 @@ export async function createKnowledgeDraftAction(
 ): Promise<{ ok: true; id: string; teamScoped: boolean } | { ok: false; error: string }> {
   const who = await knowledgeAuthor()
   if (!who.ok) return who
-  const title = String(input?.title ?? "").trim()
-  const body = String(input?.body ?? "").trim()
-  if (title.length < 4) return { ok: false, error: "Give the article a title of at least four characters." }
-  if (body.length < 40) return { ok: false, error: "Write at least a short paragraph before saving a draft." }
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  const r = await ledgerSessionAction({ brokerageId: who.brokerageId, action: "knowledge.article.draft", actor: { type: "user", userId: who.userId }, subject: { type: "learning_module" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true; id: string; teamScoped: boolean } | { ok: false; error: string }> => {
-    const { data, error } = await createServiceClient().from("learning_modules").insert({
-      brokerage_id: who.brokerageId, team_id: who.teamId, authored_by: who.userId,
-      title, summary: input.summary ? String(input.summary).trim() : null, body,
-      audience_roles: ["agent"], status: "draft", is_ai_generated: false, required: false,
-    }).select("id").single()
-    if (error || !data) return { ok: false, error: error?.message ?? "The draft was not saved" }
-    return { ok: true, id: data.id as string, teamScoped: !!who.teamId }
-  })
-  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
+  // WAVE 159 QZ: the insert and its receipt live in lib/education/curriculum-author.ts persistKnowledgeDraft (shared with the
+  // assistant's intent door); this door is the SESSION authority — the staff floor above — and passes who it admitted.
+  const { persistKnowledgeDraft } = await import("@/lib/education/curriculum-author")
+  return persistKnowledgeDraft(createServiceClient(), { userId: who.userId, brokerageId: who.brokerageId, agentId: who.agentId, teamId: who.teamId }, input)
 }
 
 export async function updateOwnKnowledgeDraftAction(

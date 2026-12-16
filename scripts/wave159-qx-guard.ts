@@ -429,6 +429,19 @@ async function main() {
     const { exec } = await run("Draft a follow up about the open house", "contacts", { contactId: C3 }, { db, actor: AGENT })
     return [exec.status === "needs_info" && (db.tables.ai_message_drafts ?? []).length === n, { status: exec.status, say: exec.say }]
   })
+  // WAVE 159 QZ (integration, test:wave159-f6): the course door no longer calls the staff-floored session action (the voice route
+  // is fetched from portals); it writes through lib/education/curriculum-author.ts persistKnowledgeDraft with the route's actor.
+  // MEASURED: every non-staff seat is refused BEFORE the door by the intent role gate — contact → handoff to their agent, vendor →
+  // "your role doesn't include", support/system/null → "couldn't verify your role (fail closed)". The door's own staff-seat check
+  // (isCrmContactStaff || isPlatformStaffIdentity) is a SECOND layer this entry cannot reach, so nothing here claims it refused
+  // anyone; what is held is the outcome — no non-staff seat gets a learning_modules row, and the agent seat still does (section 4).
+  await t("EV-SCOPE NEGATIVE contact, vendor, support, system and an unknown seat asking for a course are all refused — no row written", async () => {
+    const n = (db.tables.learning_modules ?? []).length
+    const seats = ["contact", "vendor", "support", "system", null].map((userType) => ({ ...AGENT, userType, agentId: null }))
+    const out: Array<{ status: string; say: string }> = []
+    for (const actor of seats) { const { exec } = await run("Create a course for this objection: the rate is too high", "academy", {}, { db, actor }); out.push({ status: exec.status, say: exec.say }) }
+    return [out.every((o) => o.status === "refused" || o.status === "handoff") && (db.tables.learning_modules ?? []).length === n, out]
+  })
   await t("EV-SCOPE NEGATIVE a broker in tenant A naming tenant B's contact or listing gets a question, not a draft", async () => {
     const n = (db.tables.ai_message_drafts ?? []).length, m = db.tables.marketing_assets.length
     const { exec: e1 } = await run("Draft a follow up about the open house", "contacts", { contactId: CB }, { db })

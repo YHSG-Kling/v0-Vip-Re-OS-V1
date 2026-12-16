@@ -277,6 +277,44 @@ export async function persistCourseDraft(svc: Svc, brokerageId: string, d: {
   return { id }
 }
 
+/**
+ * A PERSON'S KNOWLEDGE DRAFT — the one insert for an article a staff seat writes by hand (wave 159 round Y lane Y4, addendum §2E),
+ * moved here in round QZ so two doors share it instead of one door calling the other: the session door
+ * (app/actions/learning-modules.ts createKnowledgeDraftAction — Coaching "Your articles") and the assistant's intent door
+ * (lib/voice-admin/intent-interface-live.ts course_draft). Each door resolves WHO from its own authority — the session floor, or
+ * the voice route's session actor checked against the staff roster — and passes it EXPLICITLY; nothing here reads a cookie or a
+ * request body, so the tenant and team are never the caller's to name (CLAUDE.md §4). `teamId` undefined means "resolve it from
+ * the author" (resolveUserTeam); null means "no team". Always status 'draft' and human-authored (`is_ai_generated: false` — the
+ * words are the person's, the assistant only filled the form): the existing approval door publishes it. The receipt is the same
+ * `knowledge.article.draft` session receipt the door always left.
+ */
+export async function persistKnowledgeDraft(
+  svc: Svc,
+  who: { userId: string; brokerageId: string; agentId: string | null; teamId?: string | null },
+  input: { title: string; summary?: string | null; body: string },
+): Promise<{ ok: true; id: string; teamScoped: boolean } | { ok: false; error: string }> {
+  const title = String(input?.title ?? "").trim()
+  const body = String(input?.body ?? "").trim()
+  if (title.length < 4) return { ok: false, error: "Give the article a title of at least four characters." }
+  if (body.length < 40) return { ok: false, error: "Write at least a short paragraph before saving a draft." }
+  let teamId = who.teamId
+  if (teamId === undefined) {
+    const { resolveUserTeam } = await import("@/lib/kernel/resolve-user-team")
+    teamId = (await resolveUserTeam(svc as never, who.userId, who.agentId)).teamId ?? null
+  }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: who.brokerageId, action: "knowledge.article.draft", actor: { type: "user", userId: who.userId }, subject: { type: "learning_module" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true; id: string; teamScoped: boolean } | { ok: false; error: string }> => {
+    const { data, error } = await svc.from("learning_modules").insert({
+      brokerage_id: who.brokerageId, team_id: teamId ?? null, authored_by: who.userId,
+      title, summary: input.summary ? String(input.summary).trim() : null, body,
+      audience_roles: ["agent"], status: "draft", is_ai_generated: false, required: false,
+    }).select("id").single()
+    if (error || !data) return { ok: false, error: error?.message ?? "The draft was not saved" }
+    return { ok: true, id: (data as { id: string }).id, teamScoped: !!teamId }
+  }, { client: svc as never })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
+}
+
 /** Autonomous: author across every brokerage (rides the weekly education-delivery cron — the education owner's host;
  *  wave 142G moved it off recruit-outreach, the talent-pipeline cron). */
 export async function runCurriculumAuthorAll(svc: Svc, now?: Date): Promise<{ brokerages: number; authored: number }> {

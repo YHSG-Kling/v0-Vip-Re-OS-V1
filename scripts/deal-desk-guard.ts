@@ -1301,6 +1301,9 @@ const H_FILES: Record<string, { why: string; proof: RegExp }> = {
 const H_ROUTES: Record<string, { why: string; proof: RegExp }> = {
   [CHAT]: { why: "the staff copilot (book-level); its tools that LINK a deal take the id from model output and pass the desk (source rule below)", proof: /\bdeskDealForTool\s*\(/ },
   "app/api/portal/ai-chat/route.ts": { why: "a CONTACT's own portal chat: its tools are locked to the session's contact", proof: /\bbuildCustomerFreeTools\s*\(/ },
+  // WAVE 159 QZ (integration): lane QX let the page hand the voice/text door a deal id (the deal screen's "Describe what you
+  // want"); the door asks the desk with the SESSION seat before the model, any deal read or the coordinator write, and refuses.
+  "app/api/agentic-os/voice/route.ts": { why: "the voice/text intent door (book-level): a deal id the page names is asked of the desk (requireDealDesk, session seat) before the model or any deal read, and a refusal is a 403", proof: /\brequireDealDesk\s*\(\s*context\.transactionId\b/ },
 }
 /** PURE — problems with one §H desk door's stripped source (empty = the rule holds). */
 function hDoorProblems(whole: string, resolvesDeal = false): string[] {

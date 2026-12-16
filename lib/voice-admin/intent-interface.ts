@@ -298,7 +298,7 @@ const CREATION_ROUTES: IntentRoute[] = [
   },
   {
     key: "course_draft", family: "domain", label: "Draft a course", manager: "data_steward",
-    governedBy: null, service: "app/actions/learning-modules.ts:createKnowledgeDraftAction (a draft; the approval door publishes it)",
+    governedBy: null, service: "lib/education/curriculum-author.ts:persistKnowledgeDraft (a draft, staff seats only; the approval door publishes it)",
     feature: "content_studio", risk: "LOW_RISK_WRITE", mutates: true, publishes: true,
     phrases: ["create a course", "make a course", "build a course", "draft a course", "course for this", "create a lesson", "draft a lesson", "write a lesson", "training module"],
     params: [{ name: "topic", required: true, ask: "What should the course teach — an objection, a skill, a process?" }],

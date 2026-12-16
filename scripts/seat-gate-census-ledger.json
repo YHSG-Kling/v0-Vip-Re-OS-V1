@@ -9,6 +9,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
   },
+  "app/actions/admin/update-user.ts::revokeMemberAccess": {
+   "status": "ADJUDICATED",
+   "evidence": "gated before the users update by resolveBrokerageFinanceAdmin (app/actions/admin/update-user.ts:285 -> lib/auth/resolve-user-role.ts:799: users.user_type in BROKERAGE_FINANCE_ADMIN_USER_TYPES, else a grant pinned to the caller's brokerage, else a team-scale tenant's principal; a refused read refuses) - the census's RESOLVER_NAME does not match a resolve*Admin name, so it reads as ungated; the update is pinned .eq(\"brokerage_id\", brokerageId), the caller cannot revoke themselves, and its row count is read"
+  },
   "app/actions/admin/update-user.ts::updateUser": {
    "status": "OPEN",
    "rank": "c",
@@ -708,6 +712,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
+  "app/actions/settings/public-site-links.ts::createPresenceWebsiteAction": {
+   "status": "ADJUDICATED",
+   "evidence": "seat gate two hops away (the census's published blind spot): sessionPresenceActor -> lib/kernel/tenant-creation.ts:2369 resolvePresenceActor refuses every seat but agents and the tenant admin roster (isAgentOrTenantAdmin, session user, fail closed); mintPresenceWebsite :2524 refuses unless presenceOwnerFor(...).manage (presenceReach :2169 - the team's lead, its office, tenant leadership; an agent never mints their own); the update is pinned .eq(\"brokerage_id\", actor.brokerageId).is(\"public_slug\", null) and its row count is read"
+  },
   "app/actions/social-dm.ts::sendSocialDmReply": {
    "status": "OPEN",
    "rank": "c",
@@ -913,11 +921,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
-  },
-  "app/api/agentic-os/voice/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/api/did/create-avatar/route.ts::POST": {
    "status": "OPEN",

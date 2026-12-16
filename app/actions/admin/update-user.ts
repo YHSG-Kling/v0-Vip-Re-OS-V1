@@ -276,8 +276,15 @@ export async function revokeMemberAccess(params: { userId: string; reason?: stri
   if (callerErr) return { success: false, error: `Your account could not be read (${callerErr.message}) — nothing was changed.` }
   const callerRole = (caller as { user_type?: string | null } | null)?.user_type ?? ""
   const brokerageId = (caller as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
-  if (!["admin", "broker", "broker_owner"].includes(callerRole)) return { success: false, error: "Forbidden: admin or broker only" }
   if (!brokerageId) return { success: false, error: "Forbidden: no brokerage scope" }
+  // WAVE 159 QZ (integration, test:seat-gate-census): removing a member releases a billed seat, so the door asks the ONE brokerage
+  // money roster (lib/auth/resolve-user-role.ts resolveBrokerageFinanceAdmin — broker, broker_admin, broker_owner, admin, a pinned
+  // grant of one, or a team-scale tenant's principal; never a team lead of a brokerage, never the compliance officer) instead of
+  // the inline ["admin","broker","broker_owner"] it shipped with, which also refused broker_admin. Fails closed on a refused read.
+  const { resolveBrokerageFinanceAdmin } = await import("@/lib/auth/resolve-user-role")
+  const seat = await resolveBrokerageFinanceAdmin(service, user.id, { user_type: callerRole, brokerage_id: brokerageId })
+  if (!seat.ok) return { success: false, error: `Your access could not be checked (${seat.error}) — nothing was changed.` }
+  if (!seat.isFinanceAdmin) return { success: false, error: "Forbidden: removing a member's access is for the broker or an administrator" }
   const userId = String(params?.userId ?? "").trim()
   if (!userId) return { success: false, error: "Choose a member." }
   if (userId === user.id) return { success: false, error: "You cannot remove your own access." }

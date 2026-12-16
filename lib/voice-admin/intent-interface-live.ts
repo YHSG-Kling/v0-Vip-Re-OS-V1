@@ -684,8 +684,13 @@ async function executeCreation(route: IntentRoute, i: IntentInterpretation, ctx:
           reversal: { kind: "coordinator_assignment", id: r.assignment.id }, followOn: "The coordinator sees it on their board now." }
       }
       case "course_draft": {
-        const { createKnowledgeDraftAction } = await import("@/app/actions/learning-modules")
-        const r = await createKnowledgeDraftAction({ title: draftValue(draft, "title") ?? "", summary: draftValue(draft, "summary"), body: draftValue(draft, "body") ?? "" })
+        // WAVE 159 QZ (test:wave159-f6): this door is reached from the voice route, which portal seats also fetch, so it does not
+        // call the staff-floored session action. It asks the SAME roster that floor asks (a tenant staff seat, or platform staff)
+        // of the route's session actor — fail closed on an unknown seat — and writes through the shared insert with that actor.
+        const [{ isCrmContactStaff }, { isPlatformStaffIdentity }] = await Promise.all([import("@/lib/auth/crm-contact-staff"), import("@/lib/auth/resolve-user-role")])
+        if (!isCrmContactStaff(ctx.actor.userType) && !isPlatformStaffIdentity(ctx.actor.userType, ctx.actor.platformRole)) return notMade("refused", "Courses are drafted by brokerage staff, so I didn't make one.", "forbidden_seat")
+        const { persistKnowledgeDraft } = await import("@/lib/education/curriculum-author")
+        const r = await persistKnowledgeDraft(svc, { userId: ctx.actor.userId, brokerageId: tenant, agentId: ctx.actor.agentId }, { title: draftValue(draft, "title") ?? "", summary: draftValue(draft, "summary"), body: draftValue(draft, "body") ?? "" })
         if (!r.ok) return notMade("refused", r.error, r.error)
         return { ok: true, say: `"${draftValue(draft, "title")}" is a draft in the Academy — edit it, then submit it for review. Nobody is assigned it yet.`,
           record: { kind: "Course draft", id: r.id, label: draftValue(draft, "title") ?? "Course", status: "Draft — not published", href: "/academy" },

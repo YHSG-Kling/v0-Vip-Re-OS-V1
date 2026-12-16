@@ -37,6 +37,7 @@ import { resolveAgenticCaller } from "@/lib/agentic-os/agent-credentials"
 import { isIntentScreen, INTENT_MODALITIES, type IntentActor, type IntentModality } from "@/lib/voice-admin/intent-interface"
 import { interpretIntentLive, executeIntent, recordIntentCommand, undoIntentAction } from "@/lib/voice-admin/intent-interface-live"
 import { withTenantRoleGrants } from "@/lib/auth/role-grants"
+import { requireDealDesk } from "@/lib/transactions/role-guard"
 
 export const dynamic = "force-dynamic"
 
@@ -91,6 +92,13 @@ export async function POST(req: Request) {
     contactId: typeof rawCtx.contactId === "string" && UUID.test(rawCtx.contactId) ? rawCtx.contactId : null,
     listingId: typeof rawCtx.listingId === "string" && UUID.test(rawCtx.listingId) ? rawCtx.listingId : null,
     transactionId: typeof rawCtx.transactionId === "string" && UUID.test(rawCtx.transactionId) ? rawCtx.transactionId : null,
+  }
+  // WAVE 159 QZ (integration, test:deal-desk §H): a deal the page names is ASKED OF THE DEAL DESK with the session seat
+  // before any model, deal read or write — the id is the browser's hint, never authority. A refusal is said, not dropped:
+  // the person learns the deal is not theirs to act on instead of the assistant quietly forgetting which deal they meant.
+  if (context.transactionId) {
+    const desk = await requireDealDesk(context.transactionId, { userId: auth.userId, userType: auth.userType, brokerageId: auth.brokerageId, agentId: auth.agentId })
+    if (!desk.ok) return NextResponse.json({ error: "That deal isn't one you can act on, so the assistant didn't open it." }, { status: 403 })
   }
   // WAVE 159 QZ (lane QX): the person's edits to a proposed draft — plain strings, capped, DATA only (applyDraftEdits drops
   // any name the draft does not have and any choice it does not offer). They can never name a tenant, a recipient or a role.
