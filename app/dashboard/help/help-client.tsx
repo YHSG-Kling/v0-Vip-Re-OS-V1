@@ -42,7 +42,8 @@ const EXTERNAL_RESOURCES = [
 
 /** PURE — the My Tickets tab's label. The count is always shown once the tickets were READ ("My Tickets (0)" — the tab said
  *  nothing at zero, so an agent could not tell whether anything was open); over a refused read there is no number, because
- *  none was counted (wave 159 round QZ, lane FQ6; CLAUDE.md §4 fail closed). */
+ *  none was counted (wave 159 round QZ, lane FQ6; CLAUDE.md §4 fail closed).
+ *  @proofSeam scripts/wave159-fq6-guard.ts drives this pure label; the My Tickets tab below renders it. */
 export function myTicketsTabLabel(count: number, readRefused: boolean): string {
   return readRefused ? "My Tickets" : `My Tickets (${count})`
 }

@@ -197,3 +197,17 @@ export function topicToAngle(topic: string, brand: ProductBrand): { hook: string
     proof: `Features come and go — what compounds is an accountable AI TEAM: every handoff owned, every send compliance-gated at the wire, one command center from lead to lifetime client. That's what ${brand.name} is.`,
   }
 }
+
+/**
+ * The brand tile's letters: the tenant's own initials (first letters of its first two words, "Larkhaven Realty Group" →
+ * "LR"), or the product's initial when no tenant name was read — the reviewer saw the product's "R" on every tenant's rail.
+ * ONE rule for every surface that draws a tenant's mark without a logo: the navigation rail
+ * (app/components/layout/sidebar.tsx) and the Academy command strip (app/academy/components/os/academy-command-strip.tsx).
+ * Moved here from the sidebar (wave 159 round QZ, lane FQ6 integration) because the strip needed the same letters and a
+ * component module is not a library; this file was already imported by both.
+ */
+export function brandTileInitials(tenantName: string | null | undefined, productName: string): string {
+  const words = String(tenantName ?? "").trim().split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w))
+  if (!words.length) return productName.trim().charAt(0).toUpperCase()
+  return words.slice(0, 2).map((w) => w.replace(/[^A-Za-z0-9]/g, "").charAt(0).toUpperCase()).join("")
+}

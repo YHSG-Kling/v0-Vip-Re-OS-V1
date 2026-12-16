@@ -49,6 +49,7 @@ function activityConfig(lead: LeadStatusBadgeProps["lead"]): StatusConfig | null
  * "Unassigned", so a desk whose tile counted 24 unassigned leads showed "Unassigned" on 4 of its 10 rows. The tile counts
  * `agent_id IS NULL` (app/leads/lead-desk-view.tsx readLeadDeskStats); every such row now carries that word, plus a second
  * chip for what the AI-ISA or the pipeline is doing with it. An assigned lead keeps its one chip.
+ * @proofSeam scripts/wave159-fq4-guard.ts drives this pure chip rule; LeadStatusBadge below renders what it returns.
  */
 export function leadStatusChips(lead: LeadStatusBadgeProps["lead"]): StatusConfig[] {
   if (!lead.is_active) {

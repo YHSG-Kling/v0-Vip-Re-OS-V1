@@ -612,6 +612,22 @@ export async function listVendorAssignedContactsAction(): Promise<
 
   const svc = createServiceClient()
 
+  // THE SEAT'S TENANT (wave 159 round QZ, lane SQ-R2 integration) — read by the id the session gave. Both doors below stop
+  // at it: one vendor row can carry seats in two tenants (a bench row with no brokerage_id is readable by every tenant), and
+  // door 1 used to list every assignment recorded for the vendor row, so a seat in tenant B listed tenant A's clients. Same
+  // rule as the per-contact gate (lib/vendor/assignment-access.ts vendorContactAccessVerdict) and m1588's policy.
+  const { data: seatRow, error: seatErr } = await svc
+    .from("users")
+    .select("brokerage_id")
+    .eq("id", user.id)
+    .maybeSingle()
+  if (seatErr) {
+    console.error("[vendor-contact-access] seat read failed:", seatErr)
+    return { ok: false, error: "Your seat could not be read right now." }
+  }
+  const seatBrokerageId = ((seatRow as { brokerage_id?: string | null } | null)?.brokerage_id as string | null) ?? null
+  if (!seatBrokerageId) return { ok: false, error: "Your seat is not attached to a brokerage, so no client can be listed." }
+
   // VENDOR-LEVEL EXPIRY (l49-s01, concierge §1.7) — assignment-level
   // expires_at is enforced below; this is the whole-vendor time box (engagement
   // ended = EVERY door goes dark at once, the paid one included). The read is
@@ -646,6 +662,7 @@ export async function listVendorAssignedContactsAction(): Promise<
       transaction:transactions ( id, property_address )
     `)
     .eq("vendor_id", vendorId)
+    .eq("brokerage_id", seatBrokerageId)
     .eq("status", "active")
     .or("expires_at.is.null,expires_at.gt." + new Date().toISOString())
     .order("granted_at", { ascending: false })
@@ -681,7 +698,8 @@ export async function listVendorAssignedContactsAction(): Promise<
   // No record: the vendor sees its explicit assignments only, and is told why.
   // An unreadable record: refuse — never a short list served as the whole answer.
   let notice: string | null = null
-  const paidClaimed = vendorRow.access_level === PAID_CONTACT_ACCESS_LEVEL && !!vendorRow.brokerage_id
+  // …and only in the SEAT's tenant: a vendor row anchored to another tenant opens no bench-wide door for this seat.
+  const paidClaimed = vendorRow.access_level === PAID_CONTACT_ACCESS_LEVEL && !!vendorRow.brokerage_id && vendorRow.brokerage_id === seatBrokerageId
   const evidence = paidClaimed
     ? await readPaidContactAccessEvidence(svc, { vendorId, brokerageId: vendorRow.brokerage_id as string })
     : null

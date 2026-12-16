@@ -10,7 +10,7 @@ import { ChevronDown } from 'lucide-react'
 import * as Icons from 'lucide-react'
 import { groupNavigationByJourney } from '@/app/config/navigation-config'
 // WAVE 159 (159I, OC-27): the rail names the product by its ONE configurable name (the neutral default), never "VIP Agents".
-import { DEFAULT_PRODUCT_BRAND } from '@/lib/platform/product-brand'
+import { DEFAULT_PRODUCT_BRAND, brandTileInitials } from '@/lib/platform/product-brand'
 
 interface SidebarProps {
   navigation: NavigationConfig
@@ -21,13 +21,8 @@ interface SidebarProps {
   tenantLogoUrl?: string | null // the same row's logo_url, https or same-origin only (badge route) — round QZ screen loop
 }
 
-/** The brand tile's letters: the tenant's own initials (first letters of its first two words, "Larkhaven Realty Group" → "LR"),
- *  or the product's initial when no tenant name was read — the reviewer saw the product's "R" on every tenant's rail. */
-function brandTileInitials(tenantName: string | null | undefined, productName: string): string {
-  const words = String(tenantName ?? '').trim().split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w))
-  if (!words.length) return productName.trim().charAt(0).toUpperCase()
-  return words.slice(0, 2).map((w) => w.replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase()).join('')
-}
+// TOMBSTONE (wave 159 round QZ, FQ6 integration): brandTileInitials lived here, module-private. It moved to its survivor
+// lib/platform/product-brand.ts (export brandTileInitials) so the Academy command strip draws the same letters from one rule.
 
 const pathOf = (href: string) => href.split('?')[0].replace(/\/+$/, '') || '/'
 

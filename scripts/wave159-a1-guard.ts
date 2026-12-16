@@ -1568,7 +1568,7 @@ async function main() {
         { id: C3, brokerage_id: BA, first_name: "Casey", last_name: "Lane", email: "casey@example.test", phone: "555-0103", created_at: "2026-02-03T00:00:00.000Z" },
         { id: CB1, brokerage_id: BB, first_name: "Drew", last_name: "Park", email: "drew@example.test", phone: "555-0104", created_at: "2026-02-04T00:00:00.000Z" },
       ])
-      seed("vendor_contact_assignments", [{ id: ASG1, vendor_id: VP1, contact_id: C1, scope: "pii_full", status: "active", expires_at: null, granted_at: "2026-03-02T00:00:00.000Z", transaction_id: null }])
+      seed("vendor_contact_assignments", [{ id: ASG1, brokerage_id: BA, vendor_id: VP1, contact_id: C1, scope: "pii_full", status: "active", expires_at: null, granted_at: "2026-03-02T00:00:00.000Z", transaction_id: null }])
     }
     const selfPatch = (level: string) => { Object.assign(T("vendors").find((v) => v.id === VP1)!, { access_level: level }) }
     const record = (over: Row) => seed("agent_action_ledger", [{
@@ -1594,6 +1594,27 @@ async function main() {
       onlyAssigned(f1) && /no recorded grant/.test(String(f1?.notice)) && g2?.ok === false && g2.reason === "no_door" && /no recorded grant/.test(String(g2.error))
         && gB?.ok === false && g1?.ok === true && g1.door === "assignment" && !blob(f1).includes("blake@example.test") && !blob(f1).includes("drew@example.test"),
       { f1: [f1?.ok, seen(f1), f1?.notice, f1?.error], g2, g1, gB })
+
+    // (1b) THE OTHER TENANT'S SEAT (wave 159 round QZ, lane SQ-R2 integration) — a seat in tenant B linked to the SAME vendor
+    // row. Tenant A's assignment is tenant A's grant to its own seat: B's seat reads nothing through it, and nothing through
+    // the paid level either. POSITIVE CONTROL: A's seat on the same rows opens Avery by assignment.
+    fresh(); bench()
+    const U_VENB = id("b", 13)
+    seed("users", [{ id: U_VENB, brokerage_id: BB, user_type: "vendor", platform_role: null, location_id: null, team_id: null, email: "vendor@bayview.test", deleted_at: null }])
+    seed("user_role_assignments", [{ user_id: U_VENB, vendor_id: VP1, brokerage_id: BB, role: "vendor", agent_id: null }])
+    const gateAs = (uid: string, contactId: string) => quiet(() => AA.assertVendorAssignedToContact(G.__A1.db(), { vendorUserId: uid, contactId }))
+    const xB1 = await gateAs(U_VENB, C1), xA1 = await gateAs(U_VENA, C1)
+    selfPatch(PAID); record({})
+    const xB2 = await gateAs(U_VENB, C2), xA2 = await gateAs(U_VENA, C2)
+    const listSrc = stripComments(raw("app/actions/vendor-contact-access.ts"))
+    const door1 = listSrc.slice(listSrc.indexOf("export async function listVendorAssignedContactsAction"), listSrc.indexOf("DOOR 2: PAID"))
+    check("T66 NEGATIVE (RED AT BASE) — a vendor seat in ANOTHER tenant, linked to the same vendor row, is refused tenant A's assigned contact (no_door) and, once A grants the paid level, A's other contact too; the contact list's door-1 read pins the seat's tenant (users.brokerage_id by the session's id) and door 2 opens only in it; POSITIVE CONTROL: A's own seat opens the assigned contact by assignment and the other contact through the paid door",
+      xB1?.ok === false && xB1.reason === "no_door" && xB2?.ok === false && xB2.reason === "no_door"
+        && xA1?.ok === true && xA1.door === "assignment" && xA2?.ok === true && xA2.door === "paid_brokerage_access"
+        && /\.from\(\s*"users"\s*\)[\s\S]{0,120}\.eq\(\s*"id"\s*,\s*user\.id\s*\)/.test(door1)
+        && /\.from\(\s*"vendor_contact_assignments"\s*\)[\s\S]{0,600}\.eq\(\s*"brokerage_id"\s*,\s*seatBrokerageId\s*\)/.test(door1)
+        && /vendorRow\.brokerage_id\s*===\s*seatBrokerageId/.test(listSrc),
+      { xB1, xA1, xB2, xA2 })
 
     // (2) THE GRANT — the tenant owner opens door 2 through the ONE gated writer, which records it.
     fresh(); bench()

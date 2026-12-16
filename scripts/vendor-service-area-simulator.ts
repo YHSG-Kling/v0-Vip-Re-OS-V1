@@ -139,6 +139,7 @@ const CLEAN_ACCESS: VendorContactAccessFacts = {
   vendorAccessLevel: "transaction_only",
   vendorBrokerageId: "b-1",
   contactBrokerageId: "b-1",
+  seatBrokerageId: "b-1",
   assignments: [{ scope: "pii_basic", status: "active", expires_at: null }],
 }
 
@@ -183,6 +184,18 @@ function layerRulingA() {
   const a7 = vendorContactAccessVerdict({ ...paidNoAssignment, vendorBrokerageId: null }, NOW)
   check("A7 a vendor anchored to NO tenant cannot open a brokerage-wide door",
     !a7.ok && a7.reason === "no_door")
+
+  // A7b / A7c — THE SEAT'S TENANT (wave 159 round QZ, lane SQ-R2 integration). One vendor row can carry seats in two
+  // tenants; an assignment or a paid level never lets a seat read a contact outside its OWN tenant. A1 and A5 above are the
+  // positive controls (same fact bag, seat in the contact's tenant).
+  const a7b = vendorContactAccessVerdict({ ...CLEAN_ACCESS, seatBrokerageId: "b-OTHER" }, NOW)
+  check("A7b an ACTIVE assignment does NOT let a seat in ANOTHER tenant read the contact",
+    !a7b.ok && a7b.reason === "no_door")
+  const a7c = vendorContactAccessVerdict({ ...paidNoAssignment, seatBrokerageId: "b-OTHER" }, NOW)
+  check("A7c a GRANTED paid level does NOT let a seat in ANOTHER tenant read the bench",
+    !a7c.ok && a7c.reason === "no_door")
+  const a7d = vendorContactAccessVerdict({ ...CLEAN_ACCESS, seatBrokerageId: null }, NOW)
+  check("A7d a seat with NO tenant opens nothing (fail closed)", !a7d.ok && a7d.reason === "no_door")
 
   // A8 — neither door.
   const a8 = vendorContactAccessVerdict({ ...CLEAN_ACCESS, assignments: [] }, NOW)

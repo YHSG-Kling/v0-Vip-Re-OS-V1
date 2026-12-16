@@ -195,6 +195,12 @@ export interface VendorContactAccessFacts {
    *  WITHIN one tenant and must never reach across tenants. */
   vendorBrokerageId: string | null
   contactBrokerageId: string | null
+  /** users.brokerage_id of the vendor's own SEAT (the signed-in user, read by the id the session gave). BOTH doors stop at it:
+   *  a vendor seat reads contacts in its own tenant only. One vendor row can carry seats in two tenants (a bench row with no
+   *  brokerage_id is readable by every tenant — lib/vendors/vendor-platform-identity.ts), so the vendor's id alone does not
+   *  say whose contacts a seat may read. Null (a seat with no tenant) opens nothing. Same rule as m1588's policy
+   *  vca_vendor_read_own (brokerage_id = current_user_brokerage_id()) — wave 159 round QZ, lane SQ-R2 integration. */
+  seatBrokerageId: string | null
   /** Every assignment row found for (vendor, contact) — including revoked and
    *  expired ones ON PURPOSE, so the rule does the filtering and the filtering
    *  is what gets tested. */
@@ -254,6 +260,11 @@ export function vendorContactAccessVerdict(
     // license to keep reading a client's PII.
     if (Number.isNaN(t) || t < now) return denyAccess("vendor_access_expired")
   }
+
+  // THE SEAT'S TENANT gates BOTH doors (CLAUDE.md §4). A contact in another tenant than the signed-in seat's is never
+  // this seat's to read — not by an assignment another tenant recorded for the same vendor row, not by a paid level.
+  // Said as the ordinary "not assigned": naming the other tenant would confirm the contact exists.
+  if (!facts.seatBrokerageId || facts.seatBrokerageId !== facts.contactBrokerageId) return denyAccess("no_door")
 
   // DOOR 1 — ASSIGNMENT. Revoked and expired rows are filtered out HERE, which
   // is the whole point of the door: a row's existence is not access.
@@ -380,6 +391,7 @@ async function readVendorContactAccessFacts(
     vendorAccessLevel: null,
     vendorBrokerageId: null,
     contactBrokerageId: null,
+    seatBrokerageId: null,
     assignments: [],
     requiredScopes,
   }
@@ -401,6 +413,19 @@ async function readVendorContactAccessFacts(
   const { vendorId, ambiguous } = selectVendorId(grantsResult.grants)
   if (ambiguous) return { ...unresolved, resolved: true, ambiguousVendor: true }
   if (!vendorId) return { ...unresolved, resolved: true }
+
+  // 1b. The SEAT's tenant — the users row of the id the caller passed (the session's user). A refused read is an outage,
+  //     not "no tenant": unresolved. A seat with no tenant is a settled answer the verdict refuses.
+  const { data: seat, error: seatErr } = await svc
+    .from("users")
+    .select("brokerage_id")
+    .eq("id", vendorUserId)
+    .maybeSingle()
+  if (seatErr) {
+    console.error("[vendor/assignment-access] seat read failed:", seatErr)
+    return unresolved
+  }
+  const seatBrokerageId = ((seat as { brokerage_id?: string | null } | null)?.brokerage_id as string | null) ?? null
 
   // 2. The vendor row: the whole-vendor time box (l49-s01), its status, and the
   //    PAID door (access_level + the tenant it is scoped to).
@@ -446,11 +471,16 @@ async function readVendorContactAccessFacts(
   //    INCLUDED on purpose. The rule does the filtering, so the filtering is what
   //    the guard can mutation-test. Filtering here instead would put the part
   //    that matters most out of reach of a unit test.
-  const { data: rows, error: rowsErr } = await svc
-    .from("vendor_contact_assignments")
-    .select("scope, status, expires_at")
-    .eq("vendor_id", vendorId)
-    .eq("contact_id", contactId)
+  //    Pinned to the SEAT's tenant: an assignment another tenant recorded for the same vendor row is that tenant's grant to
+  //    its own seat, never to this one. No seat tenant → no row is read (the verdict refuses before any door).
+  const { data: rows, error: rowsErr } = seatBrokerageId
+    ? await svc
+        .from("vendor_contact_assignments")
+        .select("scope, status, expires_at")
+        .eq("vendor_id", vendorId)
+        .eq("contact_id", contactId)
+        .eq("brokerage_id", seatBrokerageId)
+    : { data: [], error: null }
   if (rowsErr) {
     console.error("[vendor/assignment-access] assignment read failed:", rowsErr)
     return unresolved
@@ -465,6 +495,7 @@ async function readVendorContactAccessFacts(
     paidAccessEvidenced,
     vendorBrokerageId: (vendor.brokerage_id as string) ?? null,
     contactBrokerageId: (contact?.brokerage_id as string) ?? null,
+    seatBrokerageId,
     assignments: (rows ?? []).map((r: any) => ({
       scope: r.scope,
       status: r.status,

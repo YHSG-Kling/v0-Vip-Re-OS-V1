@@ -17,6 +17,7 @@
     "app/components/dashboard/listings/showings/feedback-summary-panel.tsx": 1,
     "app/components/features/portal/base/PortalNav.tsx": 1,
     "app/components/features/video/VideosDashboard.tsx": 1,
+    "app/components/leads/LeadStatusBadge.tsx": 1,
     "app/components/portal/FitBadge.tsx": 1,
     "app/components/shared/ManagerChip.tsx": 2,
     "app/components/shell/todays-focus-card.tsx": 1,
@@ -24,11 +25,12 @@
     "app/constants/auth.ts": 1,
     "app/dashboard/admin/command-center/command-center-client.tsx": 1,
     "app/dashboard/agent/components/license-compliance-widget.tsx": 1,
-    "app/dashboard/help/help-client.tsx": 1,
+    "app/dashboard/help/help-client.tsx": 2,
     "app/dashboard/isa/components/speed-to-lead-panel.tsx": 1,
     "app/dashboard/listings/[id]/showings/showings-client.tsx": 1,
     "app/leads/lead-desk-view.tsx": 1,
     "app/newsletters/newsletters-client.tsx": 1,
+    "app/newsletters/subscribers-panel.tsx": 1,
     "lib/acquisition-plays/moving-corridor.ts": 1,
     "lib/acquisition-plays/public-request.ts": 2,
     "lib/acquisition-plays/public-statement.ts": 1,
@@ -666,7 +668,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14696,
+  "census": 14713,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -675,7 +677,7 @@
     "app/(external-portal)/components/os/external-doc-status-panel.tsx": 1,
     "app/(external-portal)/components/os/external-next-actions-panel.tsx": 1,
     "app/(external-portal)/components/os/external-partner-command-strip.tsx": 1,
-    "app/academy/components/os/academy-command-strip.tsx": 4,
+    "app/academy/components/os/academy-command-strip.tsx": 5,
     "app/academy/components/os/ai-tutor-panel.tsx": 1,
     "app/academy/components/os/embedded-leaderboard-widget.tsx": 1,
     "app/academy/components/os/learning-path-panel.tsx": 1,
@@ -1922,7 +1924,7 @@
     "app/components/lead-magnet-forms/GenericCaptureForm.tsx": 1,
     "app/components/lead-magnet-forms/HomeValueForm.tsx": 1,
     "app/components/leads/AdminAssignmentPanel.tsx": 1,
-    "app/components/leads/LeadStatusBadge.tsx": 1,
+    "app/components/leads/LeadStatusBadge.tsx": 2,
     "app/components/learning/learn-this-week-card.tsx": 1,
     "app/components/lender/loan-list.tsx": 1,
     "app/components/listing-landing/ListingHero.tsx": 1,
@@ -2052,8 +2054,8 @@
     "app/components/voice/CallRecordingPlayer.tsx": 1,
     "app/components/voice/CoachingInsightCard.tsx": 1,
     "app/components/voice/TranscriptViewer.tsx": 1,
-    "app/config/navigation-config.ts": 12,
-    "app/constants/auth.ts": 2,
+    "app/config/navigation-config.ts": 13,
+    "app/constants/auth.ts": 3,
     "app/crm/actions/ask-relationship-ai.ts": 1,
     "app/crm/components/ai-pilot-control.tsx": 1,
     "app/crm/components/closing-workflow-tab.tsx": 1,
@@ -2439,7 +2441,7 @@
     "app/dashboard/fraud-network/fraud-network-client.tsx": 1,
     "app/dashboard/gifts/gift-studio-client.tsx": 1,
     "app/dashboard/goals/goals-client.tsx": 1,
-    "app/dashboard/help/help-client.tsx": 2,
+    "app/dashboard/help/help-client.tsx": 3,
     "app/dashboard/help/ticket-thread.tsx": 1,
     "app/dashboard/income-truth/action-disposition.tsx": 1,
     "app/dashboard/intelligence/components/ai-citation-visibility-card.tsx": 1,
@@ -2888,7 +2890,7 @@
     "app/mobile/voice/voice-settings-card.tsx": 1,
     "app/newsletters/newsletters-client.tsx": 3,
     "app/newsletters/personalize-preview-panel.tsx": 1,
-    "app/newsletters/subscribers-panel.tsx": 1,
+    "app/newsletters/subscribers-panel.tsx": 2,
     "app/open-house/[eventId]/join/route.ts": 1,
     "app/open-house/[eventId]/register/registration-form.tsx": 1,
     "app/open-house/[eventId]/register/registration-view.tsx": 1,
@@ -3299,7 +3301,7 @@
     "lib/billing/past-due-clock.ts": 2,
     "lib/billing/phone-plan-resolve.ts": 6,
     "lib/billing/phone-plan.ts": 3,
-    "lib/billing/plan-catalog.ts": 13,
+    "lib/billing/plan-catalog.ts": 18,
     "lib/billing/plan-tier.ts": 3,
     "lib/billing/price-not-configured.ts": 1,
     "lib/billing/resolve-stripe-account.ts": 3,
@@ -3681,7 +3683,7 @@
     "lib/education/content-freshness.ts": 5,
     "lib/education/curriculum-author.ts": 8,
     "lib/education/dedup-guard.ts": 4,
-    "lib/education/delivery-format.ts": 7,
+    "lib/education/delivery-format.ts": 10,
     "lib/education/depth-reauthor.ts": 3,
     "lib/education/knowledge-gap-detector.ts": 1,
     "lib/education/onboarding-authoring.ts": 2,
@@ -4274,7 +4276,7 @@
     "lib/kernel/tenant-provisioning-spec.ts": 3,
     "lib/kernel/tenant-readiness.ts": 4,
     "lib/kernel/tenant-scope.ts": 10,
-    "lib/kernel/tier-role-matrix.ts": 23,
+    "lib/kernel/tier-role-matrix.ts": 24,
     "lib/kernel/title-closing-watchtower.ts": 8,
     "lib/kernel/tour-optimizer.ts": 14,
     "lib/kernel/transactions.ts": 20,
@@ -4689,7 +4691,7 @@
     "lib/platform/platform-sentinel.ts": 6,
     "lib/platform/platform-social.ts": 14,
     "lib/platform/platform-staff-roster.ts": 14,
-    "lib/platform/product-brand.ts": 6,
+    "lib/platform/product-brand.ts": 7,
     "lib/platform/product-content-autopilot.ts": 3,
     "lib/platform/product-content.ts": 6,
     "lib/platform/product-demo.ts": 5,
@@ -4733,6 +4735,7 @@
     "lib/portal/client-action-router.ts": 1,
     "lib/portal/climate.ts": 2,
     "lib/portal/collaborative-share.ts": 12,
+    "lib/portal/deal-agent-card.ts": 1,
     "lib/portal/home-assistant.ts": 7,
     "lib/portal/home-maintenance.ts": 3,
     "lib/portal/home-wealth.ts": 1,
@@ -5146,7 +5149,7 @@
     "lib/video/render-from-approval.ts": 1,
     "lib/video/repurpose-planner.ts": 3,
     "lib/video/script-compliance.ts": 9,
-    "lib/video/script-structure.ts": 21,
+    "lib/video/script-structure.ts": 22,
     "lib/video/situation-artifact-choice.ts": 1,
     "lib/video/stitch-graph.ts": 4,
     "lib/video/topic-video-runner.ts": 1,
@@ -5336,6 +5339,7 @@
     ],
     "app/academy/components/os/academy-command-strip.tsx": [
       "AcademyCommandStrip",
+      "FeaturedModuleCover",
       "categoryCountLabel",
       "academyCategoryState",
       "CategoryCard"
@@ -11622,6 +11626,7 @@
       "AdminAssignmentPanel"
     ],
     "app/components/leads/LeadStatusBadge.tsx": [
+      "leadStatusChips",
       "LeadStatusBadge"
     ],
     "app/components/learning/learn-this-week-card.tsx": [
@@ -12037,10 +12042,12 @@
       "navScopeChip",
       "withoutRefusedCommandCenter",
       "shellPageContext",
-      "commandCenterWorkspaces"
+      "commandCenterWorkspaces",
+      "platformNavScope"
     ],
     "app/constants/auth.ts": [
       "publicRouteMatches",
+      "isVisitorPagePath",
       "classifyProxyPath"
     ],
     "app/crm/actions/ask-relationship-ai.ts": [
@@ -13231,6 +13238,7 @@
       "GoalsClient"
     ],
     "app/dashboard/help/help-client.tsx": [
+      "myTicketsTabLabel",
       "helpArticlesEmptyCopy",
       "HelpCenterClient"
     ],
@@ -14679,6 +14687,7 @@
       "PersonalizePreviewPanel"
     ],
     "app/newsletters/subscribers-panel.tsx": [
+      "subscriberBatchCounts",
       "SubscribersPanel"
     ],
     "app/open-house/[eventId]/join/route.ts": [
@@ -16756,7 +16765,12 @@
       "seatPackagesNeeded",
       "comparePlanPriceToStripe",
       "validateAIOverageTermsInput",
-      "validatePlanTierInput"
+      "validatePlanTierInput",
+      "subscriptionStatusWords",
+      "formatPlanCents",
+      "monthlyPriceOnRecord",
+      "planPriceWords",
+      "noInvoicesYetWords"
     ],
     "lib/billing/plan-tier.ts": [
       "toPlanTier",
@@ -19138,6 +19152,9 @@
       "channelsForFormat",
       "academyResourceType",
       "isAuthoredAcademyType",
+      "academyResourceTypeWord",
+      "academyAuthorLine",
+      "academyImageSrc",
       "isVideoFormat",
       "voiceForAudience",
       "resolveContactDeliveryFormat"
@@ -23085,6 +23102,7 @@
       "normalizeCatalogSeatLimit",
       "formatSeatLimit",
       "formatTenantSeatLimit",
+      "revenueSeatWords",
       "userTypeLabel",
       "isCanonicalTier",
       "tierCarriesOffices",
@@ -25757,7 +25775,8 @@
       "brandCta",
       "loadProductBrand",
       "validateTopic",
-      "topicToAngle"
+      "topicToAngle",
+      "brandTileInitials"
     ],
     "lib/platform/product-content-autopilot.ts": [
       "writeWeeklyProductCalendar",
@@ -26047,6 +26066,9 @@
       "setFamilyFeedbackForShoppingAgent",
       "revokeCollaborator",
       "familyFeedbackForShoppingAgent"
+    ],
+    "lib/portal/deal-agent-card.ts": [
+      "readDealAgentCard"
     ],
     "lib/portal/home-assistant.ts": [
       "validateHomeQuestion",
@@ -28476,6 +28498,7 @@
       "hookWordBudget",
       "assessScriptStructure",
       "shortFormStructureDirective",
+      "scriptCardExcerpt",
       "onScreenCopyFromScript",
       "hookStingFrames",
       "isVideoAdFormat",

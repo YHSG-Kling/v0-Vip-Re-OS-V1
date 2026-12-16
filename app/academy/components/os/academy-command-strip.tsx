@@ -7,8 +7,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { GraduationCap, Sparkles, Loader2, Trophy } from "lucide-react"
 import { isAuthoredAcademyType } from "@/lib/education/delivery-format"
 import { POINT_EARNING_ACTIONS, POINT_VALUES } from "@/lib/gamification/award-points"
-import { brandTileInitials } from "@/app/components/layout/sidebar"
-import { DEFAULT_PRODUCT_BRAND } from "@/lib/platform/product-brand"
+import { DEFAULT_PRODUCT_BRAND, brandTileInitials } from "@/lib/platform/product-brand"
 
 interface AcademyCommandStripProps {
   agentName: string

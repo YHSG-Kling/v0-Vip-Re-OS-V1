@@ -74,6 +74,7 @@ export interface SubscribableContact {
  * NOT already subscribed, "Unsubscribe" the selected people who ARE. Both buttons used to show the whole selection's size,
  * so "Subscribe 3" could be pressed over three people already on the list. A row whose status is unknown counts for both
  * (the action itself decides and reports what it skipped).
+ * @proofSeam scripts/wave159-fq4-guard.ts drives this pure count; SubscribersPanel below calls it for both buttons.
  */
 export function subscriberBatchCounts(contacts: SubscribableContact[], selected: ReadonlySet<string>): { subscribe: number; unsubscribe: number } {
   let subscribe = 0, unsubscribe = 0
