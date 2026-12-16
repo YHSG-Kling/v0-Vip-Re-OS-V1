@@ -54,6 +54,9 @@ function norm(r: { scanned?: number; escalated?: number; reaped?: number; expire
   }
 }
 
+/** The per-tenant cap the proactive plays ran under in the proactive-intelligence cron (its PER_BROKERAGE_CAP). */
+const PROACTIVE_PLAY_CAP = 60
+
 // ── THE REGISTRY — every domain under reaper coverage ────────────────────────
 export const REAPER_NET: ReaperEntry[] = [
   {
@@ -213,6 +216,45 @@ export const REAPER_NET: ReaperEntry[] = [
       return norm(await reapStaleRecruits(b, svc))
     },
   },
+  // ── Wave 159 QZ (lane QH, QZ17): the three managers that had NO dedicated reaper (they were predictor-backed only — see
+  // PREDICTOR_BACKED_COVERAGE). The round's inventory named ads_manager, data_steward, recruiting_manager and compliance_officer
+  // as missing; each already had its entry above (ad_action_unlaunched, manager_handoffs + unknown_action_outcomes,
+  // recruit_gone_cold, compliance_flags_stuck). The two plays the proactive cron hand-wired (its steps 4 and 8 — tombstones
+  // there) ride the net now: the plays are unchanged; what they gain is the net's receipt (reaper_runs) and its failure path.
+  {
+    domain: "cancelled_tour_unfollowed",
+    manager: "shopping_agent",
+    lane: "proactive",
+    protects: "buyers whose showing was canceled and who were never offered another time (one gated note per showing, never auto-sent)",
+    run: async (b, svc) => {
+      const { runShowingCancellationFollowups } = await import("@/lib/ai-isa/showing-cancellation-followup")
+      const r = await runShowingCancellationFollowups(b, svc, { limit: PROACTIVE_PLAY_CAP })
+      return { scanned: r.scanned, escalated: 0, reaped: r.proposed }
+    },
+  },
+  {
+    domain: "live_listing_no_mls_number",
+    manager: "listing_concierge",
+    lane: "proactive",
+    protects: "live listings with no MLS number, so the seller's portal cannot show syndication as live (one nudge to the agent)",
+    run: async (b, svc) => {
+      const { runMlsNumberReminders } = await import("@/lib/listings/mls-number-reminder")
+      const r = await runMlsNumberReminders(b, svc, { limit: PROACTIVE_PLAY_CAP })
+      return { scanned: r.scanned, escalated: r.reminded, reaped: 0 }
+    },
+  },
+  {
+    // The event-time escalation (lib/ai-isa/qualification-evaluator.ts → escalateUnassignedQualifiedLead) is best-effort and
+    // had no retry: a refused read or a tenant with nobody to notify left a qualified lead ownerless with nothing re-checking.
+    domain: "qualified_lead_ownerless",
+    manager: "ai_isa",
+    lane: "proactive",
+    protects: "AI-ISA-qualified, consented leads that no agent received (re-raised to the broker, at most once a day per lead)",
+    run: async (b, svc) => {
+      const { reapOwnerlessQualifiedLeads } = await import("@/lib/lead-assignment/unassigned-escalation")
+      return norm(await reapOwnerlessQualifiedLeads(b, svc as never))
+    },
+  },
   {
     domain: "manager_handoffs",
     manager: "data_steward",
@@ -266,7 +308,8 @@ export const REAPER_NET: ReaperEntry[] = [
       const o = await replayFailedOrchestratorReactions(b, svc)
       const errors = [...r.errors, ...o.errors]
       if (errors.length > 0) console.error(`[reaper-net] kernel_reaction_replay ${b}:`, errors.slice(0, 5).join("; "))
-      return { scanned: r.scanned + o.scanned, reaped: r.reaped + o.reaped, escalated: r.escalated + o.escalated }
+      // RA13 (wave 159 QZ, lane QH): dead claims promoted this tick count as scanned (they are re-driven, and reaped, next tick).
+      return { scanned: r.scanned + o.scanned + r.promoted + o.promoted, reaped: r.reaped + o.reaped, escalated: r.escalated + o.escalated }
     },
   },
   {
@@ -324,6 +367,11 @@ export async function runReaperNet(
   const lane = opts?.lane ?? "proactive"
   const record = opts?.record ?? true
   const entries = REAPER_NET.filter((e) => e.lane === lane)
+  // Wave 159 QZ (lane QH, QZ17 — the FAILED CRON fault). The catch below said "record a zero row so the ledger shows it ran"
+  // and recorded nothing: a reaper that threw left an in-memory result, the cron answered 200 and no person heard. It now
+  // lands in reaper_runs (detail `reaper_error: <why>`) AND in the Exception Center (self_heal_events, flow
+  // reaper_run_failed, escalated — opened once); that reaper's next clean run appends `resolved`, which closes it (append-only).
+  const openFailures = record ? await openReaperFailures(brokerageId, svc) : new Set<string>()
 
   const results: ReaperResult[] = []
   for (const entry of entries) {
@@ -336,11 +384,17 @@ export async function runReaperNet(
           { brokerageId, domain: entry.domain, manager: entry.manager, scanned: r.scanned, escalated: r.escalated, reaped: r.reaped },
           svc,
         )
+        if (openFailures.has(reaperSubject(entry.domain))) await recordReaperFailure(svc, brokerageId, entry, lane, null)
       }
-    } catch {
-      // A reaper that throws is itself a failure mode — record a zero row so the
-      // ledger shows it ran, and keep going.
-      results.push({ domain: entry.domain, manager: entry.manager, scanned: 0, escalated: 0, reaped: 0, detail: "reaper_error" })
+    } catch (e) {
+      // A reaper that throws is itself a failure mode — the ledger row says it ran and why it failed; a person is told.
+      const why = (e instanceof Error ? e.message : String(e)).slice(0, 500)
+      results.push({ domain: entry.domain, manager: entry.manager, scanned: 0, escalated: 0, reaped: 0, detail: `reaper_error: ${why}` })
+      if (record) {
+        await recordReaperRun({ brokerageId, domain: entry.domain, manager: entry.manager, scanned: 0, escalated: 0, reaped: 0, detail: `reaper_error: ${why}` }, svc)
+        // Opened ONCE: a reaper still failing on its next tick adds its reaper_runs row, not a second open item.
+        if (!openFailures.has(reaperSubject(entry.domain))) await recordReaperFailure(svc, brokerageId, entry, lane, why)
+      }
     }
   }
 
@@ -358,6 +412,41 @@ export async function runReaperNet(
   return { results, totals }
 }
 
+/** The Exception Center subject of one net domain (self_heal_events.subject). */
+function reaperSubject(domain: string): string { return `reaper:${domain}` }
+
+/**
+ * The net domains whose LATEST Exception Center row for this tenant is an open escalation (inside the center's own 30-day
+ * window). A refused read is said and reads as "none open" — the failure path below still records and escalates; only the
+ * automatic close waits for a later run.
+ */
+async function openReaperFailures(brokerageId: string, svc: Svc): Promise<Set<string>> {
+  const since = new Date(Date.now() - 30 * 86_400_000).toISOString()
+  const { data, error } = await svc.from("self_heal_events").select("subject, outcome, created_at")
+    .eq("brokerage_id", brokerageId).eq("domain", "data_flow").like("subject", "reaper:%").gte("created_at", since)
+    .order("created_at", { ascending: true }).limit(1000)
+  if (error) { console.error(`[reaper-net] open reaper failures could not be read for ${brokerageId}: ${error.message}`); return new Set() }
+  const latest = new Map<string, string>()
+  for (const r of (data ?? []) as Array<{ subject: string; outcome: string }>) latest.set(r.subject, r.outcome)
+  return new Set([...latest].filter(([, outcome]) => outcome === "escalated").map(([subject]) => subject))
+}
+
+/**
+ * One Exception Center row for a reaper: `why` set → escalated (it threw); null → resolved (a clean run closed it). Written
+ * directly, the os-health close-row shape (lib/kernel/os-health.ts — recordSelfHeal's outcome type has no `resolved`), and
+ * the refusal is READ and said (CLAUDE.md §3); the flow's contract is FLOW_CONTRACTS.reaper_run_failed (self-heal-ledger.ts).
+ */
+async function recordReaperFailure(svc: Svc, brokerageId: string, entry: ReaperEntry, lane: ReaperLane, why: string | null): Promise<void> {
+  const { error } = await svc.from("self_heal_events").insert({
+    brokerage_id: brokerageId, domain: "data_flow", subject: reaperSubject(entry.domain), action: "reaper_run",
+    outcome: why === null ? "resolved" : "escalated",
+    detail: why === null
+      ? { flow: "reaper_run_failed", manager: entry.manager, lane, reason: "the same sweep ran clean on a later pass", by: "reaper_net" }
+      : { flow: "reaper_run_failed", manager: entry.manager, lane, error: why, by: "reaper_net", reason: `The ${entry.domain.replace(/_/g, " ")} sweep (${entry.protects}) failed on this run, so nothing it protects was checked. It runs again on its next tick; this closes when a run succeeds.` },
+  })
+  if (error) console.error(`[reaper-net] exception row for ${entry.domain} refused (${why === null ? "close" : "open"}): ${error.message}`)
+}
+
 // ── COVERAGE MAP — honest "how much of the team is reaped" ────────────────────
 // Product reader: app/dashboard/admin/manager-trust/page.tsx (reaperCoverage → the
 // "Nothing falls through — reaper coverage" card). Proof: scripts/reaper-net-simulator.ts.
@@ -371,6 +460,9 @@ export function managersUnderReaperCoverage(): ManagerKey[] {
 // as the safety net for anything the handler leaves unhandled. Documented here so the
 // coverage map tells the truth: these domains ARE covered, just by a different
 // mechanism — and we don't bolt on a duplicate reaper (that would be drift).
+// Wave 159 QZ (lane QH, QZ17): all three now ALSO have a dedicated entry (cancelled_tour_unfollowed, live_listing_no_mls_number,
+// qualified_lead_ownerless) — different stuck work than the predictor chains catch, not a copy of them. A manager with both is
+// counted once, as dedicated (reaperCoverage filters); the chains stay listed here as the second mechanism they are.
 export const PREDICTOR_BACKED_COVERAGE: { manager: ManagerKey; via: string }[] = [
   { manager: "shopping_agent", via: "buyer_stall_predicted → gated reset handler (safety net: manager_handoffs reaper)" },
   { manager: "listing_concierge", via: "listing_stall_predicted → marketing-refresh + re-prospect handlers (safety net: manager_handoffs reaper)" },

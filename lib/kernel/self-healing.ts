@@ -131,6 +131,30 @@ export const DOMAIN_PLAYBOOKS: Readonly<Record<PlaybookDomain, readonly Playbook
   completions:     ["redrive_completion", "close_on_evidence", "notify_owner_manager", "read_only_diagnosis"],
 }
 
+/**
+ * Wave 159 QZ (lane QH, QZ17) — THE DIAGNOSE-ONLY DOMAINS, each with its RECORDED reason. A domain whose every declared playbook
+ * is a hand-off (acts: false) never repairs anything itself. Why was a code comment on two of the four (direct_mail, accounting_sync)
+ * and nowhere on the other two, so a person reading the Exception Center saw "the OS declined" with no why. The reason now lives
+ * here; the set it applies to is DERIVED from the library (isDiagnoseOnly — a domain that gains an acting playbook stops being one
+ * and its reason goes inert, a domain that loses its last one gets none until it is written: test:wave159-qh fails both ways). It
+ * rides every escalation troubleshootIncident returns for the domain (os-health appends it to the self_heal_events reason) and the
+ * Exception Center row of a hand-off playbook run in it (detail.reason — the center's "why the OS declined" line).
+ */
+const DIAGNOSE_ONLY_REASONS: Readonly<Partial<Record<PlaybookDomain, string>>> = {
+  portal: "a portal invite reaches a consumer — re-sending one is an outbound message to a person, governed by their consent and their agent; the OS never re-invites on its own, it diagnoses and hands the agent the next step",
+  direct_mail: "a mail piece costs postage and cannot be recalled, and a returned piece means the address on file is wrong (a data conflict a person resolves); the OS never re-mails, it diagnoses and hands the campaign's owner the corrected-address step",
+  transactions: "a contract deadline or a compliance flag carries legal exposure only the deal's people may decide on; the OS never moves a deadline, clears a flag or marks a contingency met, it diagnoses and hands the decision to the deal's humans",
+  accounting_sync: "these are the brokerage's books — a re-push could post the same money twice, and usage or billing drift is corrected only through the ledger by Finance; the OS diagnoses and hands Finance the evidence, it never writes to the books",
+}
+/** PURE — is every playbook this domain declares a hand-off? (derived from the library, never listed by hand) */
+function isDiagnoseOnly(domain: PlaybookDomain): boolean {
+  return DOMAIN_PLAYBOOKS[domain].every((k) => !SELF_HEAL_PLAYBOOKS[k].acts)
+}
+/** PURE — the recorded reason a diagnose-only domain never acts, or null (an acting domain, or one with no reason written). */
+function diagnoseOnlyReason(domain: PlaybookDomain): string | null {
+  return isDiagnoseOnly(domain) ? DIAGNOSE_ONLY_REASONS[domain] ?? null : null
+}
+
 /** Every os-health detector's domain (typed over HEALTH_DETECTORS — a new detector must declare one). */
 /** @proofSeam the proof derives detector → domain completeness from HEALTH_DETECTORS */
 export const DETECTOR_DOMAIN: Readonly<Record<HealthDetector, PlaybookDomain>> = {
@@ -1049,11 +1073,15 @@ async function runSelectedPlaybook(
     notify: ok && spec.acts ? "recovered" : ok ? "handed_off" : "escalated",
   })
   // incident ↔ evidence ↔ action (ledger key) ↔ attempt ↔ outcome (+ verification) on ONE Exception-Center row.
+  // QZ17 (wave 159, lane QH): a diagnose-only domain's row carries WHY the OS declined (detail.reason — the line the Exception
+  // Center shows a person), not only that it did.
+  const declined = diagnoseOnlyReason(DETECTOR_DOMAIN[i.detector])
   const { error: rowErr } = await svc.from("self_heal_events").insert({
     brokerage_id: i.brokerageId, domain: "data_flow", subject, action: `os_health_playbook:${sel.playbook}`,
     outcome: !ok ? "failed" : !spec.acts ? "escalated" : "healed",
     detail: { flow: `os_health_${i.detector}`, class: i.class, playbook: sel.playbook, params: sel.params, rail: spec.rail, outcome, diagnosis: diagnosis.diagnosis.slice(0, 500), root_cause: diagnosis.rootCause, confidence: diagnosis.confidence, cost_usd: costUsd, attempt: attemptNo,
-      attempt_ceiling: attemptCap, evidence: i.evidence, verification, hard_stop: hardStop, ledger_key: keyFor(`playbook_${sel.playbook}`), owner: lifecycle.owner, lifecycle },
+      attempt_ceiling: attemptCap, evidence: i.evidence, verification, hard_stop: hardStop, ledger_key: keyFor(`playbook_${sel.playbook}`), owner: lifecycle.owner, lifecycle,
+      ...(declined ? { reason: `diagnose-only domain: ${declined}` } : {}) },
   })
   if (rowErr) console.error(`[self-healing] incident row refused for ${subject}: ${rowErr.message}`)
   const ev = await emit({
@@ -1086,7 +1114,19 @@ async function runSelectedPlaybook(
  */
 export async function troubleshootIncident(svc: Svc, i: HealthIncident, ctx: EngineCtx, deps: TroubleshootDeps = {}): Promise<TroubleshootResult> {
   const r = await troubleshootUnowned(svc, i, ctx, deps)
-  return r.lifecycle ? r : withLifecycle(i, r)
+  return withDiagnoseOnlyReason(i, r.lifecycle ? r : withLifecycle(i, r))
+}
+
+/**
+ * QZ17 (wave 159, lane QH): an escalation in a diagnose-only domain carries the domain's RECORDED reason — once, and
+ * within 1,100 characters so os-health's 1,500-character self_heal_events reason (its own prefix + this) never cuts it off.
+ */
+function withDiagnoseOnlyReason(i: HealthIncident, r: TroubleshootResult): TroubleshootResult {
+  if (r.kind !== "escalate") return r
+  const why = diagnoseOnlyReason(DETECTOR_DOMAIN[i.detector])
+  if (!why || r.reason.includes(why)) return r
+  const tail = ` · diagnose-only domain: ${why}`
+  return { ...r, reason: `${r.reason.slice(0, Math.max(0, 1100 - tail.length))}${tail}` }
 }
 
 async function troubleshootUnowned(svc: Svc, i: HealthIncident, ctx: EngineCtx, deps: TroubleshootDeps): Promise<TroubleshootResult> {
@@ -1158,7 +1198,7 @@ async function troubleshootUnowned(svc: Svc, i: HealthIncident, ctx: EngineCtx, 
  */
 export async function runDeclaredPlaybook(svc: Svc, i: HealthIncident, sel: { playbook: string; params?: Record<string, unknown> | null }, ctx: EngineCtx, deps: TroubleshootDeps = {}): Promise<TroubleshootResult> {
   const r = await runDeclaredUnowned(svc, i, sel, ctx, deps)
-  return r.lifecycle ? r : withLifecycle(i, r)
+  return withDiagnoseOnlyReason(i, r.lifecycle ? r : withLifecycle(i, r))
 }
 
 async function runDeclaredUnowned(svc: Svc, i: HealthIncident, sel: { playbook: string; params?: Record<string, unknown> | null }, ctx: EngineCtx, deps: TroubleshootDeps): Promise<TroubleshootResult> {

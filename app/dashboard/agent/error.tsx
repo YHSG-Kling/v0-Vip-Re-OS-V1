@@ -2,6 +2,7 @@
 
 import { useEffect } from "react"
 import { Button } from "@/components/ui/button"
+import { reportBoundaryError } from "@/lib/errors/error-classifier"
 import { AlertTriangle } from "lucide-react"
 
 export default function AgentDashboardError({
@@ -13,6 +14,7 @@ export default function AgentDashboardError({
 }) {
   useEffect(() => {
     console.error("[AgentDashboard] Error boundary:", error)
+    reportBoundaryError("agent_dashboard", error) // a client-only error (no digest) reaches POST /api/errors/collect under the session
   }, [error])
 
   return (

@@ -205,6 +205,13 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
         if (operator === "in") { const set = new Set(parseList(v as string)); filters.push((r) => !set.has(String(val(r, col)))) }
         else if (operator === "is") filters.push((r) => (v === null ? !(val(r, col) === null || val(r, col) === undefined) : val(r, col) !== v))
         else if (operator === "eq") filters.push((r) => val(r, col) !== v)
+        // Wave 159 QZ (lane QH): + `not(col, "like", pattern)` — send recovery leaves reaction receipts to the reaction replay
+        // (lib/outcomes/reconciliation-ledger.ts). Same grammar as `.like()`; SQL's NOT LIKE on a NULL is not true, so a
+        // null / absent column never matches.
+        else if (operator === "like") {
+          const re = new RegExp(`^${String(v).replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
+          filters.push((r) => typeof val(r, col) === "string" && !re.test(val(r, col)))
+        }
         else throw new Error(`memSupabase: unsupported not(${operator})`)
         return b
       },

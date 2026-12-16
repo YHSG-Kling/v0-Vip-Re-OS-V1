@@ -18,7 +18,7 @@
 import { useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { AlertTriangle } from "lucide-react"
-
+import { reportBoundaryError } from "@/lib/errors/error-classifier"
 export default function RootError({
   error,
   reset,
@@ -28,6 +28,7 @@ export default function RootError({
 }) {
   useEffect(() => {
     console.error("[Root] Error boundary:", error)
+    reportBoundaryError("root", error) // a client-only error (no digest) reaches POST /api/errors/collect under the session
   }, [error])
 
   return (

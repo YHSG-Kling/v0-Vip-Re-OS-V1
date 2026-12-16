@@ -24,12 +24,12 @@
 // never replayed (a direct processKernelEvent caller that passes none); a missing service credential leaves nowhere to record
 // anything; the reactor's downstream halves are trusted to be repeat-safe by their own gates (sequence cooldown, portal
 // dedupe, transparency window — lib/kernel/emit.ts names them); a receipt older than KERNEL_REPLAY_LOOKBACK_HOURS is left to
-// the human surfaces (a two-day-old welcome is no longer a welcome); a reaction whose process DIED mid-run leaves its receipt
-// `proposed` (in flight), which no retry may re-claim — it is not a failed receipt and this sweep does not touch it.
+// the human surfaces (a two-day-old welcome is no longer a welcome). A reaction whose process DIED mid-run (RA13) is promoted,
+// past REACTION_CLAIM_LEASE_MINUTES, to failed / died_mid_run (promoteDiedReactionClaims, foot of this file) — never shown done.
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { KernelEvent } from "@/lib/kernel/events"
-import { LEDGER_LOOP_STOPPED } from "@/lib/kernel/action-ledger"
+import { LEDGER_LOOP_STOPPED, promoteDeadLedgerClaims } from "@/lib/kernel/action-ledger"
 
 type Svc = SupabaseClient<any, any, any>
 
@@ -153,6 +153,8 @@ function replayPlan(
 }
 
 export interface KernelReplayResult {
+  /** RA13: claims that outlived any run, promoted proposed → failed / died_mid_run THIS tick (re-driven on the next one). */
+  promoted: number
   scanned: number
   /** Replays whose receipt now reads executed or skipped (a held autonomy decision is a settled reaction too). */
   reaped: number
@@ -176,7 +178,10 @@ export async function replayFailedKernelReactions(
   opts: { now?: Date; process?: Processor } = {},
 ): Promise<KernelReplayResult> {
   const now = opts.now ?? new Date()
-  const out: KernelReplayResult = { scanned: 0, reaped: 0, escalated: 0, skipped: [], errors: [] }
+  const out: KernelReplayResult = { promoted: 0, scanned: 0, reaped: 0, escalated: 0, skipped: [], errors: [] }
+  const promoted = await promoteDiedReactionClaims(brokerageId, svc, KERNEL_REACTION_ACTION_PREFIX, now, out.errors)
+  if (promoted === null) return out // the ledger refused the read: nothing is promoted or replayed this tick, and it is said once
+  out.promoted = promoted
   const since = new Date(now.getTime() - KERNEL_REPLAY_LOOKBACK_HOURS * 3_600_000).toISOString()
   const settledBefore = new Date(now.getTime() - KERNEL_REPLAY_GRACE_MINUTES * 60_000).toISOString()
   const { data, error } = await svc.from("agent_action_ledger")
@@ -251,9 +256,9 @@ export async function replayFailedKernelReactions(
 // re-claimed, attempts + 1; at LEDGER_FAILURE_LOOP_CAP it stamps loop_stopped and refuses, which os-health's ledger_loop_stops
 // hands to a person). Every outcome is a self_heal_events row (replay_orchestrator_reaction). No new cron, table or dispatcher.
 //
-// BLIND SPOTS: a reaction that died mid-run leaves its receipt `proposed` (in flight) — never re-claimed, never touched here; a
-// lifecycle row that was deleted, moved tenant or changed type is refused (never repaired); a receipt older than the lookback is
-// left to the human surfaces (os-health event_backlog).
+// BLIND SPOTS: a lifecycle row that was deleted, moved tenant or changed type is refused (never repaired); a receipt older than
+// the lookback is left to the human surfaces (os-health event_backlog). A reaction that died mid-run is no longer one (RA13): its
+// `proposed` receipt is promoted past the lease by promoteDiedReactionClaims below, then re-driven like any failed receipt.
 
 /** The ONE spelling of the orchestrator receipt's action prefix (lib/orchestrator/internal.ts writes it; this sweep reads it). */
 const ORCHESTRATOR_REACTION_ACTION_PREFIX = "orchestrator.reaction."
@@ -326,7 +331,10 @@ export async function replayFailedOrchestratorReactions(
   opts: { now?: Date; redrive?: Redriver } = {},
 ): Promise<KernelReplayResult> {
   const now = opts.now ?? new Date()
-  const out: KernelReplayResult = { scanned: 0, reaped: 0, escalated: 0, skipped: [], errors: [] }
+  const out: KernelReplayResult = { promoted: 0, scanned: 0, reaped: 0, escalated: 0, skipped: [], errors: [] }
+  const promoted = await promoteDiedReactionClaims(brokerageId, svc, ORCHESTRATOR_REACTION_ACTION_PREFIX, now, out.errors)
+  if (promoted === null) return out // the ledger refused the read: nothing is promoted or replayed this tick, and it is said once
+  out.promoted = promoted
   const since = new Date(now.getTime() - KERNEL_REPLAY_LOOKBACK_HOURS * 3_600_000).toISOString()
   const settledBefore = new Date(now.getTime() - KERNEL_REPLAY_GRACE_MINUTES * 60_000).toISOString()
   const { data, error } = await svc.from("agent_action_ledger")
@@ -384,4 +392,45 @@ export async function replayFailedOrchestratorReactions(
     })
   }
   return out
+}
+
+// ─── WAVE 159 round QZ (lane QH — RA13): A REACTION THAT DIED MID-RUN IS NOT LEFT "PROPOSED" ─────────────────────────────────
+// withActionLedger claims a receipt `proposed` BEFORE the reaction runs and settles it after. A process that dies in between
+// (a function killed at its time limit, a deploy, an out-of-memory) leaves the claim `proposed` for good: no retry may re-claim
+// it (the ledger reads it as in flight), the two sweeps above read only `failed`, and a duplicate delivery of the same event was
+// answered "in flight" and logged as a success. The receipt is the verdict, so the receipt is what is repaired:
+//   · past REACTION_CLAIM_LEASE_MINUTES no run can still hold the claim — the lease is longer than the longest function this
+//     app may run (vercel.json / route maxDuration, 600 s at most), and equal to the send lease (SEND_LEASE_TTL_MINUTES);
+//   · each such claim is moved proposed → failed / died_mid_run by a COUNTED compare-and-set on (id, tenant, status, updated_at),
+//     so a settle that lands first always wins and two workers never both move it — the write is the ledger's own
+//     (lib/kernel/action-ledger.ts promoteDeadLedgerClaims), so agent_action_ledger keeps its one writer;
+//   · the move stamps updated_at, so the re-drive waits out KERNEL_REPLAY_GRACE_MINUTES and happens on the NEXT tick — state is
+//     re-read and reconciled before any retry. The re-drive goes through the ledger's own re-claim (attempts + 1), so a reaction
+//     that dies every time is bounded by LEDGER_FAILURE_LOOP_CAP and then handed to a person (ledger_loop_stops).
+// Repeat-safety is the replay's, unchanged: the staff bell skips a person who already holds the notification (replaySince), and
+// every send the reaction made carries its OWN ledger row — a re-drive meets that row's executed / unknown state and never
+// re-sends blindly (lib/outcomes/reconciliation-ledger.ts recoverOutcomeUnknownSends owns those, and leaves reaction receipts to
+// this sweep).
+// BLIND SPOT: a run that is still alive past the lease (a function with no time limit) would race the re-drive; no route here
+// has one.
+
+/** A reaction claim older than this has outlived any run that could still settle it. */
+const REACTION_CLAIM_LEASE_MINUTES = 15
+/** The outcome a promoted claim carries — one spelling, the one a person reading the receipt sees. */
+const REACTION_DIED_MID_RUN = "died_mid_run"
+/** The action prefixes whose dead claims THIS sweep owns (send recovery excludes them — one owner per receipt). */
+export const REACTION_RECEIPT_PREFIXES = [KERNEL_REACTION_ACTION_PREFIX, ORCHESTRATOR_REACTION_ACTION_PREFIX] as const
+
+/**
+ * One tenant, one prefix: promote every claim past the lease. Returns how many moved, or null when the ledger refused the read
+ * (the caller then stops — the same table would refuse its replay read too); every refusal is said in `errors`. The write is the
+ * ledger's own (lib/kernel/action-ledger.ts promoteDeadLedgerClaims — the table keeps its one writer); the policy is this file's.
+ */
+async function promoteDiedReactionClaims(brokerageId: string, svc: Svc, prefix: string, now: Date, errors: string[]): Promise<number | null> {
+  const r = await promoteDeadLedgerClaims(svc, {
+    brokerageId, actionPrefix: prefix, leaseMinutes: REACTION_CLAIM_LEASE_MINUTES, now, outcome: REACTION_DIED_MID_RUN, limit: KERNEL_REPLAY_READ,
+    error: `the reacting process stopped between its claim and its settle (no settle within ${REACTION_CLAIM_LEASE_MINUTES} min, longer than any function here may run) — recorded failed so the replay re-drives it under the same key; it was never done`,
+  })
+  errors.push(...r.errors)
+  return r.promoted
 }

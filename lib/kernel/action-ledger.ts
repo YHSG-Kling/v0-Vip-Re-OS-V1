@@ -1632,3 +1632,42 @@ function withGovernancePatch(s: Settlement, claimed: Record<string, unknown> | n
   const prior = (claimed.governance && typeof claimed.governance === "object" ? claimed.governance : {}) as Record<string, unknown>
   return { ...s, detail: { ...claimed, governance: { ...prior, ...s.governancePatch } } }
 }
+
+// ─── RA13 (wave 159 round QZ, lane QH): A CLAIM THAT OUTLIVED EVERY RUN ──────────────────────────────────────────────────────
+// withActionLedger claims `proposed` before the work runs and settles it after. A process that dies in between (a function
+// killed at its time limit, a deploy, an out-of-memory) leaves the claim `proposed` for good, and rereadWinner answers every
+// later attempt `in_flight` — the work is shown in flight forever and never retried. This is the ledger's OWN transition for
+// such a claim, kept in this file so agent_action_ledger keeps its one writer (scripts/manager-ownership-matrix-guard.ts); the
+// caller owns the policy — which actions, which lease (lib/kernel/kernel-reaction-replay.ts, for the reaction receipts). Each
+// claim past the lease moves to `failed` with the caller's outcome by a COUNTED compare-and-set on (id, tenant, status,
+// updated_at), so a settle that lands first always wins and two workers never both move it; the failed key is then re-claimable
+// through rereadWinner (attempts + 1), bounded by LEDGER_FAILURE_LOOP_CAP.
+
+/** Promote one tenant's dead claims under one action prefix. `promoted` is null when the read was refused (said in `errors`). */
+export async function promoteDeadLedgerClaims(
+  svc: LedgerClient,
+  p: { brokerageId: string; actionPrefix: string; leaseMinutes: number; now: Date; outcome: string; error: string; limit: number },
+): Promise<{ promoted: number | null; errors: string[] }> {
+  const errors: string[] = []
+  const nowIso = p.now.toISOString()
+  const leaseCutoff = new Date(p.now.getTime() - p.leaseMinutes * 60_000).toISOString()
+  const { data, error } = await svc.from("agent_action_ledger")
+    .select("id, updated_at")
+    .eq("brokerage_id", p.brokerageId)
+    .like("action", `${p.actionPrefix}%`)
+    .eq("status", "proposed")
+    .lt("updated_at", leaseCutoff)
+    .order("updated_at", { ascending: true })
+    .limit(p.limit)
+  if (error) return { promoted: null, errors: [`the ledger could not be read (dead ${p.actionPrefix}* claims): ${error.message}`] }
+  let promoted = 0
+  for (const r of (data ?? []) as Array<{ id: string; updated_at: string }>) {
+    const { data: moved, error: mErr } = await svc.from("agent_action_ledger")
+      .update({ status: "failed", outcome: p.outcome, error: p.error, settled_at: nowIso, updated_at: nowIso })
+      .eq("id", r.id).eq("brokerage_id", p.brokerageId).eq("status", "proposed").eq("updated_at", r.updated_at)
+      .select("id")
+    if (mErr) { errors.push(`dead claim ${r.id} could not be promoted: ${mErr.message}`); continue }
+    if (Array.isArray(moved) && moved.length === 1) promoted++
+  }
+  return { promoted, errors }
+}
