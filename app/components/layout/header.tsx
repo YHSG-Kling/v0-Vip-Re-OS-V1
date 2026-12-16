@@ -32,6 +32,10 @@ interface HeaderProps {
   badgeCounts?: Partial<BadgeCounts>
   /** The RECORDED office scope the badge route resolved; undefined while unknown (the chip then says so). */
   scope?: NavScope | null
+  /** The one office or team that scope covers, by name, when the badge route read it from the SESSION's own hierarchy. */
+  scopeName?: string | null
+  /** The session tenant's name (brokerages.name, read by the badge route from the caller's own users.brokerage_id). */
+  tenantName?: string | null
 }
 
 /** A transactions surface, by href — the three spellings the navigation config carries (the title partner's deals surface is
@@ -51,18 +55,18 @@ function findTransactionsNavItem(items: readonly NavItem[] | undefined): NavItem
 
 const ICON_BUTTON = 'h-10 w-10 text-foreground hover:bg-muted'
 
-export function Header({ navigation, userContext, badgeCounts, scope }: HeaderProps) {
+export function Header({ navigation, userContext, badgeCounts, scope, scopeName, tenantName }: HeaderProps) {
   const { toggleInbox, toggleAiAssistant, toggleMobileSidebar, openCommandPalette } = useShell()
   const pathname = usePathname() ?? '/'
   const roles = userContext?.roles as readonly string[] | undefined
   const transactions = findTransactionsNavItem(navigation?.sidebarItems)
   const page = shellPageContext(pathname, navigation?.sidebarItems ?? [], roles, badgeCounts?.pending_approvals ?? null)
-  const chip = navScopeChip(badgeCounts ? scope ?? null : { kind: 'unknown', narrowed: true }, roles)
+  const chip = navScopeChip(badgeCounts ? scope ?? null : { kind: 'unknown', narrowed: true }, roles, { scope: scopeName })
   const current = page.crumbs[page.crumbs.length - 1]?.label
 
   return (
     <header className="border-b border-border bg-card">
-      <div className="flex min-h-16 items-center gap-2 px-4 py-2 lg:min-h-19 lg:gap-3 lg:px-6">
+      <div className="flex min-h-16 flex-wrap items-center gap-2 px-4 py-2 md:flex-nowrap lg:min-h-19 lg:gap-3 lg:px-6">
         <Button variant="ghost" size="icon" className={`${ICON_BUTTON} lg:hidden`} onClick={toggleMobileSidebar} aria-label="Open navigation">
           <Menu className="h-5 w-5" aria-hidden="true" />
         </Button>
@@ -73,40 +77,55 @@ export function Header({ navigation, userContext, badgeCounts, scope }: HeaderPr
             Below 1280px the row has no floor — a floor there pushed the account menu past the screen's edge at 390 and 1024
             (measured, lane QU0 renders) — and the title takes what the narrower search leaves it; below 1280px the decisions
             link shows its icon and count (its name stays for screen readers) and the primary action waits for 1280px (the
-            Command Center is in the menu at every width). The row clips, so the scope chip never paints over the search. */}
-        <div className="min-w-0 flex-1 xl:min-w-[8rem]">
+            Command Center is in the menu at every width). The row clips, so the scope chip never paints over the search.
+            BELOW 768px the title takes a ROW of its own, under the menu, search and account buttons (wave 159 round QZ, lane FC
+            — the reviewer read "AI Com…", "Trainin…", "Dashb…" at 360 and 390: six 40px buttons left the title ~50px), and it
+            carries the brokerage's name above it, since the rail that names the brokerage is a drawer below 1024px. */}
+        <div className="order-last min-w-0 basis-full md:order-none md:flex-1 xl:min-w-[8rem]">
+          {tenantName && (
+            <p data-tenant-name="" className="truncate text-xs text-muted-foreground lg:hidden">{tenantName}</p>
+          )}
+          {/* The trail names the ANCESTORS; the current page is the title right below it, so the trail no longer draws it a
+              second time (it stays in the list for screen readers, aria-current). Wave 159 round QZ (lane FC — reviewer B, at
+              1440: "Marketing content & channe… › Marketing & Conte… › Marketing Stud…", every segment cut while the current
+              page was said twice). When the trail still does not fit, the section label gives way first (shrink-[4]) and the
+              link one level up — the one a person clicks — keeps its words longest. */}
           {page.crumbs.length > 1 && (
             <nav aria-label="Breadcrumb" className="hidden sm:block">
               <ol className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                {page.crumbs.slice(0, -1).map((c, i) => (
-                  <li key={`${c.label}-${i}`} className="flex min-w-0 items-center gap-1">
+                {page.crumbs.slice(0, -1).map((c, i, ancestors) => (
+                  <li key={`${c.label}-${i}`} className={`flex min-w-0 items-center gap-1 ${i < ancestors.length - 1 ? 'shrink-[4]' : ''}`}>
                     {c.href ? (
-                      <Link href={c.href} className="truncate rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <Link href={c.href} title={c.label} className="truncate rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {c.label}
                       </Link>
                     ) : (
-                      <span className="truncate">{c.label}</span>
+                      <span title={c.label} className="truncate">{c.label}</span>
                     )}
-                    <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    {i < ancestors.length - 1 && <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />}
                   </li>
                 ))}
-                <li aria-current="page" className="truncate font-medium text-foreground">{current}</li>
+                <li aria-current="page" className="sr-only">{current}</li>
               </ol>
             </nav>
           )}
           <div className="flex min-w-0 items-center gap-2 overflow-hidden">
             <p className="truncate text-sm font-semibold text-foreground sm:text-base">{current ?? 'Workspace'}</p>
+            {/* The chip shows at every width now that the title has a row of its own below 768px; a long office or team
+                name shortens with an ellipsis (its full name and the sentence behind it are the tooltip and the
+                screen-reader text) rather than pushing the title out. Hidden on a denial (globals.css, [data-role-gate]). */}
             {chip && (
               <p
                 data-scope-chip={chip.state}
+                title={`${chip.label} — ${chip.detail}`}
                 className={
                   chip.state === 'known'
-                    ? 'hidden shrink-0 items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground sm:inline-flex'
-                    : 'hidden shrink-0 items-center rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning sm:inline-flex'
+                    ? 'inline-flex min-w-0 max-w-[55%] shrink items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground'
+                    : 'inline-flex min-w-0 max-w-[55%] shrink items-center rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning'
                 }
               >
                 <span className="sr-only">Viewing: </span>
-                {chip.label}
+                <span className="truncate">{chip.label}</span>
                 <span className="sr-only">. {chip.detail}</span>
               </p>
             )}
@@ -117,7 +136,7 @@ export function Header({ navigation, userContext, badgeCounts, scope }: HeaderPr
         <div className="hidden w-44 shrink md:block xl:w-56 2xl:w-72">
           <GlobalSearch />
         </div>
-        <Button variant="ghost" size="icon" className={`${ICON_BUTTON} md:hidden`} onClick={openCommandPalette} aria-label="Search and jump to a page">
+        <Button variant="ghost" size="icon" className={`${ICON_BUTTON} ml-auto md:hidden`} onClick={openCommandPalette} aria-label="Search and jump to a page">
           <Search className="h-5 w-5" aria-hidden="true" />
         </Button>
 

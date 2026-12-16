@@ -116,6 +116,10 @@ export function FloatingVoiceFAB() {
     }
   }
 
+  // THE LAUNCHER DOCK (app/globals.css, wave 159 round QZ lane FC): slot 2 — beside the assistant's launcher on one baseline,
+  // above the phone's bottom navigation (it sat at bottom-20 over page content, and the assistant over "More"). While the
+  // assistant's panel is open the mic steps beside the panel on a wide screen, and out of the way on a phone, where the panel
+  // spans the width.
   return (
     <button
       onPointerDown={startPress}
@@ -126,14 +130,14 @@ export function FloatingVoiceFAB() {
       data-floating-launcher=""
       title="Tap to talk · Long-press for typed chat"
       className={`
-        fixed z-40 right-4 bottom-20 lg:bottom-6
-        h-14 w-14 rounded-full shadow-lg flex items-center justify-center
+        launcher-slot-2 z-40
+        h-14 w-14 rounded-full shadow-lg items-center justify-center
         transition-all duration-200 select-none touch-none
         ${voiceOverlayOpen
           ? "bg-red-500 hover:bg-red-600 animate-pulse"
           : "bg-purple-600 hover:bg-purple-700"}
         ${inputFocused ? "opacity-30 hover:opacity-100" : "opacity-100"}
-        ${aiAssistantOpen ? "right-[26rem]" : "right-4"}
+        ${aiAssistantOpen ? "hidden lg:flex lg:right-[calc(var(--launcher-right)_+_25rem_+_1rem)]" : "flex"}
       `}
     >
       {voiceOverlayOpen ? (

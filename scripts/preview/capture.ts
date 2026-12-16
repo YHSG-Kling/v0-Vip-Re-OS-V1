@@ -10,6 +10,11 @@
  *   text clipping (overflow hidden/clip AND scrollWidth > clientWidth on an element that holds text; ellipsis listed apart)
  *   horizontal page scroll · keyboard reachability of the primary actions with a visible focus ring
  *   dead controls (a button / role=button / a with no href whose React props carry no handler and that submits no form)
+ *   — the keyboard walk's starting point, the dead-control walk, the editor-dialog selector and the console text are
+ *   ./harness-probes.ts (wave 159 round QZ lane FC, reviewer B), each driven against a specimen by preview-harness-guard P12
+ *   the LAYOUT AUDIT (./layout-audit.ts, wave 159 round QZ lane FC): boxes cut by a clipping ancestor, controls and text
+ *   past the screen's right edge, overlapping text runs, controls covered by a floating layer, the truncated texts by name,
+ *   sideways scroll inside the shell's <main>, and the content height beside the captured height ("truncated at N px")
  * then writes `<out>/<page>@<width>.png` and `<out>/manifest.json`. Each page also renders once as the EMPTY tenant.
  * The label on every image is "running app · fixture backend (not the live database)".
  * NEVER imported by app/ or lib/.
@@ -18,13 +23,15 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright"
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { PAGES, SCREEN_LABEL, type PagePlan } from "./pages"
+import { PAGES, SCREEN_LABEL, widthsFor, type PagePlan } from "./pages"
 import { PERSONAS } from "./fixtures"
 import { sessionCookies } from "./session"
 import { scanCanaries } from "./canary"
 import { serializeSiteChoices, siteAcknowledgmentVersion, SITE_CHOICES_COOKIE } from "../../lib/kernel/compliance/consent-component"
 import { execSync } from "node:child_process"
 import { stampLabel, captionFor } from "./stamp"
+import { layoutAuditExpression, analyzeLayout, captureHeightVerdict, type LayoutSnapshot, type LayoutFindings } from "./layout-audit"
+import { focusStartExpression, controlChainsExpression, deadControlsFrom, EDITOR_DIALOG_SELECTOR, keepFirstLine, type ControlChain } from "./harness-probes"
 
 
 const argv = process.argv.slice(2)
@@ -60,7 +67,9 @@ export interface ShotRecord {
   horizontalScroll: { scrollWidth: number; innerWidth: number; offenders: string[] } | null
   /** walk 2 stops at the end of the page's Tab order (the dev overlay, or a wrap to the first stop); a record without `walk`
    *  was taken by the first walk, which counted presses past the end (see generate-doc.ts). */
-  keyboard: { stops: number; reached: string[]; missing: string[]; focusVisibleRatio: number; trapped: boolean; skipUsed?: boolean; orderEnded?: boolean; walk?: 2 }
+  keyboard: { stops: number; reached: string[]; missing: string[]; focusVisibleRatio: number; trapped: boolean; skipUsed?: boolean; orderEnded?: boolean; walk?: 2
+    /** the walk began at the top of the document (./harness-probes.ts focusStartAtDocumentTop); absent on an older capture */
+    startedAtTop?: boolean }
   deadControls: string[]
   headings: string[]
   bodyTextSample: string
@@ -70,6 +79,18 @@ export interface ShotRecord {
   canariesChecked?: number
   /** device pixels of caption strip added above the screenshot (stamp.ts); absent on a capture stamped before the strip wrapped */
   labelPx?: number
+  // ── wave 159 round QZ (lane FC): the layout audit (./layout-audit.ts). `clipped` and `horizontalScroll` above stay as they
+  // were; they were blind to a box cut by an ANCESTOR and to the shell's own sideways scroll inside <main> (the round-QZ
+  // manifest said `clipped: []`, `horizontalScroll: null` on screens that visibly clipped). Absent on an older capture.
+  clippedByAncestor?: LayoutFindings["clippedByAncestor"]
+  pastViewportRight?: LayoutFindings["pastViewportRight"]
+  textOverlaps?: LayoutFindings["textOverlaps"]
+  occluded?: LayoutFindings["occluded"]
+  ellipsisTexts?: LayoutFindings["ellipsisTexts"]
+  innerHorizontalScroll?: LayoutFindings["innerHorizontalScroll"]
+  layoutCounts?: LayoutFindings["counts"]
+  /** the page's content height beside what the screenshot holds: `truncatedAtPx` is set when the image stops short */
+  captureHeight?: { contentPx: number; capturedPx: number; truncatedAtPx: number | null }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -96,8 +117,8 @@ async function newContext(browser: Browser, persona: string | null, width: numbe
 }
 
 /** In-page measurements (runs in the browser). */
-async function measure(page: Page, primary: string[]) {
-  return page.evaluate(({ primary }) => {
+async function measure(page: Page, primary: string[], errors: string[]) {
+  const m = await page.evaluate(({ primary }) => {
     const describe = (el: Element) => {
       const id = (el as HTMLElement).id ? `#${(el as HTMLElement).id}` : ""
       const cls = typeof (el as HTMLElement).className === "string" ? "." + (el as HTMLElement).className.trim().split(/\s+/).slice(0, 2).join(".") : ""
@@ -144,39 +165,25 @@ async function measure(page: Page, primary: string[]) {
       }
       horizontalScroll = { scrollWidth: sw, innerWidth: iw, offenders }
     }
-    // dead controls: no React handler, no href, not a form submit, not disabled
-    const dead: string[] = []
-    const HANDLERS = ["onClick", "onPointerDown", "onPointerUp", "onMouseDown", "onMouseUp", "onKeyDown", "onKeyUp", "onSelect", "onChange", "onTouchStart"]
-    const reactProps = (el: Element): Record<string, unknown> | null => {
-      const k = Object.keys(el).find((x) => x.startsWith("__reactProps$"))
-      return k ? ((el as unknown as Record<string, Record<string, unknown>>)[k] ?? null) : null
-    }
-    for (const el of Array.from(document.querySelectorAll("button, [role=button], a"))) {
-      if (!visible(el)) continue
-      const he = el as HTMLButtonElement
-      if (he.disabled || el.getAttribute("aria-disabled") === "true") continue
-      if (el.tagName === "A" && (el as HTMLAnchorElement).getAttribute("href")) continue
-      if (el.tagName === "BUTTON" && (he.type === "submit" || he.type === "reset") && he.form) continue
-      let handled = false
-      let node: Element | null = el
-      for (let depth = 0; node && depth < 3; depth++, node = node.parentElement) {
-        const p = reactProps(node)
-        if (p && HANDLERS.some((h) => typeof p[h] === "function")) { handled = true; break }
-        if (depth === 0 && p && (p["asChild"] || p["data-state"] !== undefined)) { handled = true; break }
-      }
-      if (el.closest("label, summary, details")) handled = true
-      if (!handled) dead.push(`${describe(el)} "${(el.textContent ?? el.getAttribute("aria-label") ?? "").trim().replace(/\s+/g, " ").slice(0, 50)}"`)
-    }
     const headings = Array.from(document.querySelectorAll("h1, h2")).filter(visible).map((h) => (h.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 90)).slice(0, 12)
     const bodyTextSample = (document.querySelector("main")?.textContent ?? document.body.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 600)
     void primary
-    return { clipped: clipped.slice(0, 25), ellipsis, horizontalScroll, dead: dead.slice(0, 25), headings, bodyTextSample }
+    return { clipped: clipped.slice(0, 25), ellipsis, horizontalScroll, headings, bodyTextSample }
   }, { primary })
+  // dead controls: no React handler on the control or (as a delegated onClick) on an ancestor up to DEAD_CONTROL_WALK levels,
+  // no href, not a form submit, not disabled (./harness-probes.ts; the round-QZ finder read three levels and called the
+  // Print-check rows, clicked through an onClick four levels up, dead). A scan that cannot run says so — never "none dead".
+  const chains = await page.evaluate(controlChainsExpression()).then((c) => c as ControlChain[]).catch((e: Error) => { errors.push(`dead-control scan: ${e.message.slice(0, 200)}`); return null })
+  return { ...m, dead: chains ? deadControlsFrom(chains).slice(0, 25) : ["(dead-control scan did not run — see pageErrors)"] }
 }
 
 async function keyboardWalk(page: Page, primary: string[]) {
   await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); window.scrollTo(0, 0) })
   await page.mouse.click(1, 1).catch(() => {})
+  // The click at (1, 1) lands on the sidebar's brand block at desktop widths, and Chromium starts the next Tab from the box a
+  // click landed on — past the shell's "Skip to main content" link (reviewer B, round QZ: the studio's primary action "not
+  // reached in 60 stops" because the walk began inside the sidebar). Start from the top of the document, as a fresh page does.
+  const startedAtTop = await page.evaluate(focusStartExpression()).then(Boolean).catch(() => false)
   const seen: string[] = []
   let visibleFocus = 0
   let stops = 0
@@ -224,7 +231,7 @@ async function keyboardWalk(page: Page, primary: string[]) {
   const labels = seen.map((s) => s.split("|")[0])
   const reached = primary.filter((p) => labels.some((l) => l.toLowerCase().includes(p.toLowerCase())))
   const missing = primary.filter((p) => !reached.includes(p))
-  return { stops, reached, missing, focusVisibleRatio: stops ? Math.round((visibleFocus / stops) * 100) / 100 : 0, trapped, skipUsed, orderEnded, walk: 2 as const }
+  return { stops, reached, missing, focusVisibleRatio: stops ? Math.round((visibleFocus / stops) * 100) / 100 : 0, trapped, skipUsed, orderEnded, startedAtTop, walk: 2 as const }
 }
 
 /** A second save of the open design, landed on the fixture backend directly (the driver's race injector). Returns the new revision. */
@@ -247,10 +254,11 @@ async function raceDesign(edit: (doc: { pages: Array<Record<string, unknown>> })
   return revision
 }
 
-/** Does the full-screen editor (`fixed inset-0`) cover the whole viewport? If not, name the ancestor that became its containing block. */
+/** Does the full-screen editor (`fixed inset-0`) cover the whole viewport? If not, name the ancestor that became its containing block.
+ *  Below 1024 px the editor is its read / review view (`ds-read-title`); EDITOR_DIALOG_SELECTOR finds either. */
 async function editorCoverage(page: Page): Promise<string> {
-  const r = await page.evaluate(() => {
-    const ed = document.querySelector('[aria-labelledby="ds-dialog-title"]') as HTMLElement | null
+  const r = await page.evaluate((selector) => {
+    const ed = document.querySelector(selector) as HTMLElement | null
     if (!ed) return null
     const b = ed.getBoundingClientRect()
     let a = ed.parentElement, why = ""
@@ -262,8 +270,8 @@ async function editorCoverage(page: Page): Promise<string> {
     }
     const es = getComputedStyle(ed)
     return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), w: innerWidth, h: innerHeight, why, clientH: document.documentElement.clientHeight, css: `height:${es.height} bottom:${es.bottom} max-height:${es.maxHeight} position:${es.position}` }
-  }).catch(() => null)
-  if (!r) return ""
+  }, EDITOR_DIALOG_SELECTOR).catch(() => null)
+  if (!r) return "; no editor dialog found on screen"
   const full = r.top <= 0 && r.left <= 0 && r.bottom >= r.h - 1 && r.right >= r.w - 1
   return full ? "; the editor covers the viewport" : `; the editor does NOT cover the viewport (${r.left},${r.top})–(${r.right},${r.bottom}) of ${r.w}×${r.h} [documentElement.clientHeight ${r.clientH}; ${r.css}]${r.why ? `, containing block: ${r.why}` : ", no transformed/contained ancestor"}`
 }
@@ -367,8 +375,9 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
   const consoleErrors: string[] = []
   const pageErrors: string[] = []
   const failedRequests: string[] = []
-  page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text().replace(/\s+/g, " ").slice(0, 300)) })
-  page.on("pageerror", (e) => pageErrors.push(String(e.message).slice(0, 300)))
+  // the FIRST LINE of a message whole, the rest cut (./harness-probes.ts keepFirstLine): a 300-character cut read "AI_GAT…"
+  page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(keepFirstLine(m.text())) })
+  page.on("pageerror", (e) => pageErrors.push(keepFirstLine(e.message)))
   page.on("requestfailed", (r) => { if (!/_next\/webpack-hmr|__nextjs_original-stack-frame|turbopack-hmr/.test(r.url())) failedRequests.push(`${r.method()} ${r.url().replace(APP, "").slice(0, 140)} — ${r.failure()?.errorText ?? "failed"}`) })
   page.on("response", (r) => { if (r.status() >= 400 && !/favicon|__nextjs/.test(r.url())) failedRequests.push(`${r.status()} ${r.request().method()} ${r.url().replace(APP, "").replace(BACKEND, "[backend]").slice(0, 140)}`) })
   const t0 = Date.now()
@@ -391,7 +400,11 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
     await page.waitForLoadState("networkidle", { timeout: 30_000 }).catch(() => {})
   }
   const ms = Date.now() - t0
-  const m = await measure(page, plan.primary ?? [])
+  const m = await measure(page, plan.primary ?? [], pageErrors)
+  // the layout audit, at the plan's own viewport (before the capture grows it): what a person sees on the first screen
+  const layout = await page.evaluate(layoutAuditExpression({ maxNodes: 6000 }))
+    .then((snap) => analyzeLayout(snap as LayoutSnapshot))
+    .catch((e) => { pageErrors.push(`layout audit: ${(e as Error).message.slice(0, 200)}`); return null })
   let canaryHits: ShotRecord["canaryHits"]
   if (plan.canaries?.length) {
     const text = await page.evaluate(() => document.body.innerText)
@@ -420,6 +433,9 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
   // a full-viewport app (the Design Studio editor) is shot at the viewport it lays itself out in, never stretched
   // Chromium captures at most ~16k device pixels in one dimension, so the cap scales with the device pixel ratio
   const height = plan.fitViewport ? vp.height : Math.min(Math.max(vp.height, tall), Math.floor(16000 / Math.max(1, SCALE)))
+  // A page taller than the cap is CUT (the round-QZ owner captures at 360/390 stopped near 16,070 px with nothing saying so):
+  // the manifest records the content height beside the captured one, and the run log says "TRUNCATED".
+  const captureHeight = captureHeightVerdict(plan.fitViewport ? vp.height : Math.max(vp.height, tall), height)
   if (height > vp.height) { await page.setViewportSize({ width: vp.width, height }); await sleep(1200) }
   // the Next dev-mode indicator ("N issues" badge) is the dev server's, not the app's — keep it out of the picture
   await page.addStyleTag({ content: "nextjs-portal{display:none!important}" }).catch(() => {})
@@ -433,6 +449,11 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
     clipped: m.clipped, ellipsis: m.ellipsis, horizontalScroll: m.horizontalScroll, keyboard, deadControls: m.dead, headings: m.headings, bodyTextSample: m.bodyTextSample, stepNote,
     ...(plan.canaries?.length ? { canaryHits, canariesChecked: plan.canaries.length } : {}),
     ...(labelPx ? { labelPx } : {}),
+    ...(layout ? {
+      clippedByAncestor: layout.clippedByAncestor, pastViewportRight: layout.pastViewportRight, textOverlaps: layout.textOverlaps,
+      occluded: layout.occluded, ellipsisTexts: layout.ellipsisTexts, innerHorizontalScroll: layout.innerHorizontalScroll, layoutCounts: layout.counts,
+    } : {}),
+    captureHeight,
   }
 }
 
@@ -477,7 +498,8 @@ async function main() {
     let lastRoute = ""
     for (const plan of PAGES) {
       if (ONLY.length && !ONLY.includes(plan.id)) continue
-      const widths = [...BASE_WIDTHS, ...(plan.extraWidths && !NO_EXTRA ? EXTRA_WIDTHS : [])]
+      // a plan that names its own widths (the editor-conflict plans: 1024 and 1440) is taken at those only (pages.ts widthsFor)
+      const widths = widthsFor(plan, BASE_WIDTHS, NO_EXTRA ? [] : EXTRA_WIDTHS)
       const route = plan.path.split("?")[0]
       for (const w of widths) {
         if (have(plan.id, w, "data")) continue
@@ -487,7 +509,7 @@ async function main() {
         lastRoute = route
         const rec = await capture(await live(), plan, plan.persona, "data", w)
         shots.push(rec)
-        console.log(`${plan.id}@${w}: ${rec.status} ${rec.finalUrl} ${rec.ms}ms console=${rec.consoleErrors.length} pageErr=${rec.pageErrors.length} failed=${rec.failedRequests.length} clipped=${rec.clipped.length} hscroll=${rec.horizontalScroll ? rec.horizontalScroll.scrollWidth : 0} dead=${rec.deadControls.length} kb=${rec.keyboard.reached.length}/${(plan.primary ?? []).length}${rec.canaryHits ? ` canaries=${rec.canaryHits.length}/${rec.canariesChecked}` : ""}${rec.stepNote ? " step: " + rec.stepNote : ""}`)
+        console.log(`${plan.id}@${w}: ${rec.status} ${rec.finalUrl} ${rec.ms}ms console=${rec.consoleErrors.length} pageErr=${rec.pageErrors.length} failed=${rec.failedRequests.length} clipped=${rec.clipped.length} hscroll=${rec.horizontalScroll ? rec.horizontalScroll.scrollWidth : 0} dead=${rec.deadControls.length} kb=${rec.keyboard.reached.length}/${(plan.primary ?? []).length}${rec.layoutCounts ? ` cut=${rec.layoutCounts.clippedByAncestor} pastRight=${rec.layoutCounts.pastViewportRight} overlaps=${rec.layoutCounts.textOverlaps} occluded=${rec.layoutCounts.occluded} ellipsis=${rec.layoutCounts.ellipsisTexts} innerHscroll=${rec.layoutCounts.innerHorizontalScroll}` : " layout=unmeasured"}${rec.captureHeight?.truncatedAtPx ? ` TRUNCATED at ${rec.captureHeight.truncatedAtPx}px of ${rec.captureHeight.contentPx}px` : ""}${rec.canaryHits ? ` canaries=${rec.canaryHits.length}/${rec.canariesChecked}` : ""}${rec.stepNote ? " step: " + rec.stepNote : ""}`)
         writeFileSync(manifestPath, JSON.stringify({ tree: TREE, app: APP, label: SCREEN_LABEL, scale: SCALE, generated: new Date().toISOString(), personas: Object.fromEntries(Object.values(PERSONAS).map((p) => [p.key, p.label])), shots }, null, 2))
       }
       if (!NO_EMPTY && plan.emptyPersona && !have(plan.id, 1440, "empty")) {

@@ -537,9 +537,11 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext, conte
   const [open, setOpen] = useState(false)
   const [minimized, setMinimized] = useState(false)
 
-  // Allow FloatingChatFAB / ⌘K verbs / any descendant to open the panel
-  // by dispatching `vip:toggle-ai-assistant` on the window. Avoids forcing
-  // a controlled `open` prop through every layout caller.
+  // Allow the shell (the header's AI button, the voice launcher's long press —
+  // app/components/layout/shell-context.tsx) / ⌘K verbs / any descendant to open
+  // the panel by dispatching `vip:toggle-ai-assistant` / `vip:open-ai-assistant` /
+  // `vip:close-ai-assistant` on the window. Avoids forcing a controlled `open`
+  // prop through every layout caller.
   useEffect(() => {
     const onToggle = () => {
       setOpen(prev => !prev)
@@ -549,13 +551,21 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext, conte
       setOpen(true)
       setMinimized(false)
     }
+    const onClose = () => setOpen(false)
     window.addEventListener("vip:toggle-ai-assistant", onToggle)
     window.addEventListener("vip:open-ai-assistant", onOpen)
+    window.addEventListener("vip:close-ai-assistant", onClose)
     return () => {
       window.removeEventListener("vip:toggle-ai-assistant", onToggle)
       window.removeEventListener("vip:open-ai-assistant", onOpen)
+      window.removeEventListener("vip:close-ai-assistant", onClose)
     }
   }, [])
+  // THE PANEL IS THE ONE TRUTH of "is the assistant open" (wave 159 round QZ, lane FC): the shell mirrors it from this
+  // event, so the voice launcher steps beside the open panel instead of under it.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("vip:ai-assistant-state", { detail: { open } }))
+  }, [open])
   const [input, setInput] = useState("")
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<NoteDraft[]>([])
@@ -998,9 +1008,10 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext, conte
           title={contextualCreate ? `Open AI Assistant — describe what you want on ${contextualCreate.label}` : "Open AI Assistant"}
           data-floating-launcher=""
           style={{
+            // The launcher dock (app/globals.css, wave 159 round QZ lane FC): slot 1, above the phone's bottom navigation.
             position: "fixed",
-            bottom: "24px",
-            right: "24px",
+            bottom: "var(--launcher-base, 24px)",
+            right: "var(--launcher-right, 24px)",
             zIndex: 9999,
             width: "52px",
             height: "52px",
@@ -1022,9 +1033,10 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext, conte
       {open && (
         <div
           style={{
+            // The open panel takes the launcher's place in the dock — above the phone's bottom navigation, never over it.
             position: "fixed",
-            bottom: "24px",
-            right: "24px",
+            bottom: "var(--launcher-base, 24px)",
+            right: "var(--launcher-right, 24px)",
             zIndex: 9999,
             width: "400px",
             maxWidth: "calc(100vw - 32px)",
@@ -1035,7 +1047,7 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext, conte
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
-            maxHeight: minimized ? "56px" : "560px",
+            maxHeight: minimized ? "56px" : "min(560px, calc(100dvh - var(--launcher-base, 24px) - 16px))",
             transition: "max-height 0.25s ease",
           }}
         >

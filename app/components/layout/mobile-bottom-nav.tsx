@@ -26,7 +26,9 @@ export function MobileBottomNav({ items }: MobileBottomNavProps) {
   return (
     // pb-[env(safe-area-inset-bottom)] — keep tap targets above the iOS home
     // indicator when installed as a PWA (root viewport uses viewport-fit=cover).
-    <nav aria-label="Mobile" className="flex items-center justify-around gap-1 min-h-20 bg-card px-2 pb-[env(safe-area-inset-bottom)]">
+    // data-mobile-bottom-nav — read by app/globals.css (the launcher dock): below lg the floating launchers sit ABOVE this
+    // bar (its height + a gap) instead of on its "More" tab (wave 159 round QZ, lane FC).
+    <nav aria-label="Mobile" data-mobile-bottom-nav="" className="flex items-center justify-around gap-1 min-h-20 bg-card px-2 pb-[env(safe-area-inset-bottom)]">
       {items.map((item) => {
         if (!item.href) return null
         const isActive = pathname === item.href

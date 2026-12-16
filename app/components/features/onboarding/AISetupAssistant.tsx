@@ -63,7 +63,9 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
 
   return (
     <>
-      {/* Collapsed State - Floating Button */}
+      {/* Collapsed State - Floating Button. THE LAUNCHER DOCK (app/globals.css, wave 159 round QZ lane FC): slot 3, on the
+          assistant's baseline to the left of the assistant and the voice mic — it sat at the assistant's own corner, on top
+          of it, and over the phone's bottom navigation. */}
       <AnimatePresence>
         {!isOpen && (
           <motion.button
@@ -73,7 +75,7 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
             transition={{ type: 'spring', stiffness: 300, damping: 25 }}
             onClick={() => setIsOpen(true)}
             data-floating-launcher=""
-            className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-full bg-primary text-white px-4 py-3 shadow-lg hover:bg-primary/90 transition-colors"
+            className="launcher-slot-3 z-50 flex items-center gap-2 rounded-full bg-primary text-white px-4 py-3 shadow-lg hover:bg-primary/90 transition-colors"
           >
             <Bot className="w-5 h-5" />
             <span className="text-sm font-medium">Setup Help</span>
@@ -89,7 +91,7 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 600, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className="fixed bottom-6 right-6 z-50 w-[380px] h-[520px] flex flex-col bg-background border border-border rounded-2xl shadow-2xl overflow-hidden"
+            className="launcher-slot-1 z-[10000] w-[380px] h-[520px] max-w-[calc(100vw_-_2rem)] max-h-[calc(100dvh_-_var(--launcher-base)_-_1rem)] flex flex-col bg-background border border-border rounded-2xl shadow-2xl overflow-hidden"
           >
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-primary text-white">

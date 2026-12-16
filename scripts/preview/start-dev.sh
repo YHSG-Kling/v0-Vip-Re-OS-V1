@@ -13,6 +13,11 @@ AVAIL=$(free -g | awk '/^Mem:/ {print $7}')
 if [ "${AVAIL:-0}" -lt 11 ]; then echo "only ${AVAIL} GB available (< 11)" >&2; exit 4; fi
 for f in "$TREE/.env.local" "$TREE/.env"; do if [ -e "$f" ]; then echo "refusing: $f exists in the app tree" >&2; exit 5; fi; done
 mkdir -p "$LOGDIR"
+# Clear Turbopack's persistent dev cache before every start (wave 159 round QZ, integrator, measured twice): when capture.ts's
+# memory guard killed and restarted next dev, the kill left .next/dev/cache (3.5 GB) half-written, and the restarted server
+# answered EVERY GET /login with 404 ("Compiling /_not-found/page") until the cache was removed. A cold compile is slower;
+# a poisoned cache is wrong. Held by test:wave159-fc.
+rm -rf "$TREE/.next/dev"
 # the log is APPENDED across restarts (a restart must not erase the stack of the error that preceded it)
 echo "──── next dev start $(date -u +%FT%TZ) in $TREE ────" >> "$LOGDIR/next-dev.log"
 PROXY_PORT="$(printf '%s' "${HTTPS_PROXY:-}" | sed -nE 's#.*:([0-9]+)/?$#\1#p')"

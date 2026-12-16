@@ -60,7 +60,7 @@ export async function GET() {
     // compares against exactly this, and `NULL = <uuid>` is NULL, never true.
     const { data: userData, error: userLookupError } = await supabase
       .from("users")
-      .select("id, brokerage_id, user_type")
+      .select("id, brokerage_id, user_type, platform_role")
       .eq("id", user.id)
       .maybeSingle()
     if (userLookupError) {
@@ -69,6 +69,29 @@ export async function GET() {
 
     const brokerageId = userData?.brokerage_id ?? null
     const userType: string = userData?.user_type ?? "agent"
+
+    // WHETHER THE COMMAND CENTER ADMITS THIS SEAT (wave 159 round QZ, lane FC — the reviewer saw an agent's menu offer "AI
+    // Command Center" as an active link to a page that refuses them). The verdict is the page's own entry rule, asked through
+    // lib/kernel/command-center-entry.ts (never a second list), from the SESSION's ids. null = it could not be answered, and
+    // the shell then hides the link (fail closed) rather than offering a door that may not open.
+    const commandCenterPromise = (async (): Promise<boolean | null> => {
+      if (userLookupError || !userData) return null
+      try {
+        const [{ resolveCommandCenterEntry }, { createServiceClient }] = await Promise.all([
+          import("@/lib/kernel/command-center-entry"),
+          import("@/lib/supabase/service"),
+        ])
+        const entry = await resolveCommandCenterEntry(
+          createServiceClient(),
+          { userId: user.id, userType, platformRole: (userData as { platform_role?: string | null }).platform_role ?? null, brokerageId },
+          { quick: true },
+        )
+        return entry.mayEnter
+      } catch (e) {
+        console.error("[badge-counts] command center entry unreadable:", e instanceof Error ? e.message : e)
+        return null
+      }
+    })()
 
     if (!brokerageId) {
       // New user with no brokerage — all counts are zero
@@ -82,6 +105,9 @@ export async function GET() {
         lender_pipeline_count: 0,
         title_open_orders: 0,
         nav_scope: null,
+        tenant_name: null,
+        scope_name: null,
+        command_center: await commandCenterPromise,
       })
     }
 
@@ -89,7 +115,7 @@ export async function GET() {
     // and brokers should be per location"). Only a tenant roster admin has anything to narrow; their scope is the C34
     // hierarchy (lib/kernel/resolve-user-office.ts resolveViewerHierarchy) from the SESSION's ids — never a parameter.
     // A refused read is `unknown` (the all-office items stay hidden, and the shell says why), never "tenant".
-    const navScopePromise = (async () => {
+    const navScopePromise = (async (): Promise<{ nav: unknown; kind: string | null; locationIds: string[]; teamIds: string[] }> => {
       const [{ TENANT_ADMIN_USER_TYPES }, { navScopeFromHierarchy }] = await Promise.all([
         import("@/lib/auth/resolve-user-role"),
         import("@/app/config/navigation-config"),
@@ -97,7 +123,7 @@ export async function GET() {
       // The roster the record gates narrow (lane 158A): TENANT_ADMIN_USER_TYPES minus team_lead (a team lead's scope IS their
       // team) minus compliance_officer (tenant-wide reviewer, the documented exception) — named subtraction, never a copy.
       const narrowable = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
-      if (!narrowable.has(userType)) return null
+      if (!narrowable.has(userType)) return { nav: null, kind: null, locationIds: [], teamIds: [] }
       try {
         const [{ resolveViewerHierarchy }, { createServiceClient }] = await Promise.all([
           import("@/lib/kernel/resolve-user-office"),
@@ -105,11 +131,45 @@ export async function GET() {
         ])
         const h = await resolveViewerHierarchy(createServiceClient() as never, { userId: user.id, brokerageId })
         if (!h.ok) console.error("[badge-counts] office scope refused:", h.error)
-        return navScopeFromHierarchy(h.ok ? { ok: true, scope: h.scope } : { ok: false })
+        return {
+          nav: navScopeFromHierarchy(h.ok ? { ok: true, scope: h.scope } : { ok: false }),
+          kind: h.ok ? h.scope.kind : null,
+          locationIds: h.ok ? h.scope.locationIds : [],
+          teamIds: h.ok ? h.scope.teamIds : [],
+        }
       } catch (e) {
         console.error("[badge-counts] office scope unreadable:", e instanceof Error ? e.message : e)
-        return navScopeFromHierarchy({ ok: false })
+        return { nav: navScopeFromHierarchy({ ok: false }), kind: null, locationIds: [], teamIds: [] }
       }
+    })()
+
+    // WHOSE WORKSPACE THIS IS (wave 159 round QZ, lane FC — the reviewer found the brokerage's name nowhere on screen, and the
+    // office or team a narrowed seat sees only as a count). Every id is the SESSION's: the tenant is the caller's own
+    // users.brokerage_id, the office/team ids are the hierarchy resolved above from the caller's own id. Each read goes
+    // through the caller's own RLS client and its `{ error }` is read; a refused or empty read is null and the shell falls
+    // back to the words it showed before (a name is a label, never a grant — nothing is gated on it).
+    const tenantNamePromise = (async (): Promise<string | null> => {
+      const { data, error } = await supabase.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+      if (error) { console.error("[badge-counts] tenant name read refused:", error.message); return null }
+      const name = String((data as { name?: string | null } | null)?.name ?? "").trim()
+      return name || null
+    })()
+    const scopeNamePromise = (async (): Promise<string | null> => {
+      const { kind, locationIds, teamIds } = await navScopePromise
+      // One office or one team only: a list of names is the notice's job, the header has room for one.
+      if (kind === "offices" && locationIds.length === 1) {
+        const { data, error } = await supabase.from("locations").select("name").eq("brokerage_id", brokerageId).eq("id", locationIds[0]).maybeSingle()
+        if (error) { console.error("[badge-counts] office name read refused:", error.message); return null }
+        return String((data as { name?: string | null } | null)?.name ?? "").trim() || null
+      }
+      let q = supabase.from("teams").select("name").eq("brokerage_id", brokerageId).is("deleted_at", null)
+      if (kind === "teams" && teamIds.length === 1) q = q.eq("id", teamIds[0])
+      else if (userType === "team_lead") q = q.eq("team_lead_id", user.id) // teams.team_lead_id is users.id (the session's)
+      else return null
+      const { data, error } = await q.limit(2)
+      if (error) { console.error("[badge-counts] team name read refused:", error.message); return null }
+      const rows = (data ?? []) as Array<{ name?: string | null }>
+      return rows.length === 1 ? String(rows[0].name ?? "").trim() || null : null
     })()
 
     // Run all count queries in parallel
@@ -220,7 +280,10 @@ export async function GET() {
       lender_pipeline_count: lenderPipelineResult.count ?? 0,
       title_open_orders: titleOrdersResult.count ?? 0,
       isa_queue_count: isaQueueResult.count ?? 0,
-      nav_scope: await navScopePromise,
+      nav_scope: (await navScopePromise).nav,
+      tenant_name: await tenantNamePromise,
+      scope_name: await scopeNamePromise,
+      command_center: await commandCenterPromise,
     })
   } catch (error) {
     console.error("[badge-counts] Error:", error)
@@ -236,6 +299,10 @@ export async function GET() {
         title_open_orders: 0,
         // Fail closed for the all-office nav items without a sentence the reader cannot act on.
         nav_scope: { kind: "unknown", narrowed: true, silent: true },
+        tenant_name: null,
+        scope_name: null,
+        // Unknown — the shell hides the Command Center link (fail closed).
+        command_center: null,
       },
       { status: 200 } // Return zeros on error — never fail navigation
     )

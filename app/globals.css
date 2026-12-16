@@ -303,6 +303,55 @@ body:has([data-slot="drawer-overlay"]) [data-floating-launcher] {
   display: none !important;
 }
 
+/* WAVE 159 round QZ · LANE FC — THE LAUNCHER DOCK. The round-QZ review, at 360 / 390 / 768: "the floating AI launcher covers the
+   'More' tab of the bottom navigation, and a second floating purple mic button overlaps page content". Every launcher the shell
+   mounts now reads its place from these two numbers, so they cannot drift apart:
+     --launcher-base   how far above the screen's bottom edge the dock sits: 24 px on a desktop; below lg, whenever the shell
+                       drew its bottom navigation (the nav marks itself data-mobile-bottom-nav), the nav's height (5rem, its
+                       1 px top border and the iPhone home-indicator inset) plus a 1rem gap — so the dock sits ABOVE the nav.
+     --launcher-right  the dock's right margin.
+   The launchers sit SIDE BY SIDE on one baseline, never on top of each other: the assistant in slot 1 at the right, the voice
+   mic (and the onboarding "Setup Help" pill) one --launcher-step to its left. One baseline keeps the end-of-page clearance one
+   launcher tall (app-shell.tsx data-launcher-clearance). In the components layer, so a utility on the element (the mic moving
+   beside the open assistant panel) still wins. */
+:root {
+  --launcher-base: 1.5rem;
+  --launcher-right: 1.5rem;
+  --launcher-step: 4rem;
+}
+@media (width < 64rem) {
+  :root {
+    --launcher-right: 1rem;
+  }
+  body:has([data-mobile-bottom-nav]) {
+    --launcher-base: calc(5rem + 1px + env(safe-area-inset-bottom, 0px) + 1rem);
+  }
+}
+@layer components {
+  .launcher-slot-1 {
+    position: fixed;
+    right: var(--launcher-right);
+    bottom: var(--launcher-base);
+  }
+  .launcher-slot-2 {
+    position: fixed;
+    right: calc(var(--launcher-right) + var(--launcher-step));
+    bottom: var(--launcher-base);
+  }
+  .launcher-slot-3 {
+    position: fixed;
+    right: calc(var(--launcher-right) + 2 * var(--launcher-step));
+    bottom: var(--launcher-base);
+  }
+}
+
+/* WAVE 159 round QZ · LANE FC — a page that REFUSES this seat (app/components/shared/role-gate-notice.tsx RoleGateNotice, marked
+   data-role-gate) shows no scope chip in the header: "Your own work" above a page that shows none of it read as a claim about
+   the page. The chip returns on the next page. */
+body:has([data-role-gate]) [data-scope-chip] {
+  display: none !important;
+}
+
 /* Add AI assistant design system utilities */
 @layer utilities {
   .gradient-ai {

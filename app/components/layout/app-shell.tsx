@@ -8,7 +8,7 @@ import { logUserActivity } from '@/app/actions/workflows'
 import { Sidebar } from './sidebar'
 import { Header } from './header'
 import { MobileBottomNav } from './mobile-bottom-nav'
-import { getNavigationForRole, resolvePrimaryRole, scopeNavigation, OFFICE_ACCESS_HREF, type NavScope } from '@/app/config/navigation-config'
+import { getNavigationForRole, resolvePrimaryRole, scopeNavigation, withoutRefusedCommandCenter, OFFICE_ACCESS_HREF, type NavScope } from '@/app/config/navigation-config'
 import { Loader2, X } from 'lucide-react'
 import { PageContextAssistant } from '@/app/components/shared/page-context-assistant'
 import { CommandPalette } from '@/app/components/command-palette'
@@ -60,7 +60,10 @@ export function AppShell({ children }: AppShellProps) {
 
   // Fetch live badge counts — only after auth resolves and user has a session.
   // Refreshes on each navigation (revalidateOnFocus) and every 60 seconds.
-  const { data: badgeCounts } = useSWR<Partial<BadgeCounts> & { nav_scope?: NavScope | null }>(
+  // The same feed also carries WHOSE workspace this is (tenant_name, scope_name) and whether the Command Center admits this
+  // seat (command_center) — all resolved on the server from the SESSION (app/api/dashboard/badge-counts/route.ts), never a
+  // parameter (wave 159 round QZ, lane FC).
+  const { data: badgeCounts } = useSWR<Partial<BadgeCounts> & { nav_scope?: NavScope | null; tenant_name?: string | null; scope_name?: string | null; command_center?: boolean | null }>(
     user ? '/api/dashboard/badge-counts' : null,
     badgeFetcher,
     { refreshInterval: 60_000, revalidateOnFocus: true }
@@ -187,10 +190,15 @@ export function AppShell({ children }: AppShellProps) {
   // ONE navigation definition, narrowed to the RECORDED office scope (wave 158, lane 158K — owner: "owners should be tenant
   // wide and brokers should be per location"). Until the server has answered, the all-office items stay hidden (fail
   // closed); a narrowed roster admin reads WHY (scopeNotice) and where the tenant owner grants all-office access.
-  const { navigation, notice: scopeNotice } = scopeNavigation(
+  const { navigation: scopedNavigation, notice: scopeNotice } = scopeNavigation(
     getNavigationForRole(heldRoles),
     badgeCounts ? (badgeCounts.nav_scope ?? null) : { kind: 'unknown', narrowed: true, silent: true },
   )
+  // The menu never offers the Command Center to a seat the page refuses (the reviewer saw an agent's rail hold it as an
+  // active link to a denial): the verdict is the page's own entry rule, asked on the server; until it answers — or when it
+  // cannot — the link is hidden (fail closed). Wave 159 round QZ, lane FC.
+  const navigation = withoutRefusedCommandCenter(scopedNavigation, badgeCounts?.command_center)
+  const tenantName = badgeCounts?.tenant_name ?? null
   // Where a surface genuinely needs ONE role name, it comes from the shared
   // precedence — never from heldRoles[0], which is unordered.
   const primaryRole = resolvePrimaryRole(heldRoles)
@@ -224,11 +232,11 @@ export function AppShell({ children }: AppShellProps) {
       <div className="flex h-screen bg-canvas">
         {/* Desktop sidebar — hidden below lg breakpoint */}
         <div className="hidden lg:flex w-64 border-r border-sidebar-border bg-sidebar">
-          <Sidebar navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} />
+          <Sidebar navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} tenantName={tenantName} />
         </div>
 
         <div className="flex-1 flex flex-col overflow-hidden">
-          <Header navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} scope={badgeCounts?.nav_scope ?? null} />
+          <Header navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} scope={badgeCounts?.nav_scope ?? null} scopeName={badgeCounts?.scope_name ?? null} tenantName={tenantName} />
 
           {/* Staff "act as tenant" banner — visible only during an active impersonation. */}
           <ImpersonationBanner />
@@ -257,9 +265,11 @@ export function AppShell({ children }: AppShellProps) {
                 <a href="/legal" className="underline underline-offset-2 hover:text-foreground">Copyright and licensing notice</a>
               </footer>
               {/* Launcher clearance: the end of every page scrolls clear of the floating launchers (the assistant at 24px +
-                  52px on a desktop; the voice launcher above the bottom nav on a phone — the nav's own clearance is main's
-                  pb-20), so no card, button or footer link finishes its scroll underneath one. */}
-              <div aria-hidden="true" data-launcher-clearance="" className="h-16 lg:h-20" />
+                  52px on a desktop; below lg the launchers dock ABOVE the bottom nav — nav + 1rem gap + a 3.5rem launcher, see
+                  the launcher dock in app/globals.css — and the nav's own clearance is main's pb-20, so the 6rem here covers
+                  the gap, the launcher and a margin; wave 159 round QZ, lane FC), so no card, button or footer link finishes
+                  its scroll underneath one. */}
+              <div aria-hidden="true" data-launcher-clearance="" className="h-24 lg:h-20" />
             </div>
           </main>
 
@@ -275,6 +285,7 @@ export function AppShell({ children }: AppShellProps) {
           navigation={navigation}
           userContext={safeUserContext}
           badgeCounts={badgeCounts}
+          tenantName={tenantName}
         />
 
         {/* Internal AI Assistant — staff roles only.
@@ -323,9 +334,10 @@ interface MobileSidebarDrawerProps {
   navigation: NavigationConfig
   userContext: UserContext
   badgeCounts?: Partial<BadgeCounts>
+  tenantName?: string | null
 }
 
-function MobileSidebarDrawer({ navigation, userContext, badgeCounts }: MobileSidebarDrawerProps) {
+function MobileSidebarDrawer({ navigation, userContext, badgeCounts, tenantName }: MobileSidebarDrawerProps) {
   const { mobileSidebarOpen, setMobileSidebarOpen } = useShell()
   const pathname = usePathname()
 
@@ -376,7 +388,7 @@ function MobileSidebarDrawer({ navigation, userContext, badgeCounts }: MobileSid
           </button>
         </div>
         <div className="flex-1 overflow-y-auto">
-          <Sidebar navigation={navigation} userContext={userContext} badgeCounts={badgeCounts} />
+          <Sidebar navigation={navigation} userContext={userContext} badgeCounts={badgeCounts} tenantName={tenantName} />
         </div>
       </div>
     </div>

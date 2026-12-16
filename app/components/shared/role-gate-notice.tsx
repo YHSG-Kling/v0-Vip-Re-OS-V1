@@ -11,6 +11,12 @@
  *
  * Server-safe (no hooks) — a server page returns it in place of the redirect.
  * It never widens access: the page's gate decides, this only says so.
+ *
+ * WAVE 159 round QZ (lane FC — the review: "two small <p> lines in the top-left of an otherwise blank page; no heading; the next
+ * step is a small inline underlined word"). It is now the centred card SurfaceState below already draws: the page's <h1>, one
+ * sentence saying who the surface is for, and ONE primary button at least 44 px tall to the person's own work. It marks itself
+ * `data-role-gate`, and app/globals.css hides the header's scope chip while one is on the page — a chip reading "Your own work"
+ * above a page that shows none of it was the second half of the finding.
  */
 import Link from "next/link"
 
@@ -25,18 +31,28 @@ export function RoleGateNotice({
   /** Who the surface is for ("your broker, brokerage admins and compliance officer"). */
   audience: string
   fallbackHref?: string
+  /** The destination's name, as the button says it: "Go to your {fallbackLabel}". */
   fallbackLabel?: string
 }) {
   return (
-    <div className="p-6 max-w-lg space-y-2">
-      <p className="text-sm font-medium">{surface} is a brokerage-level surface</p>
-      <p className="text-sm text-muted-foreground">
-        It is visible to {audience}. Your own work is on your{" "}
-        <Link href={fallbackHref} className="text-primary underline underline-offset-2">
-          {fallbackLabel}
-        </Link>
-        .
-      </p>
+    <div data-role-gate="" className="flex min-h-[60vh] items-center justify-center px-4 py-10">
+      <section
+        aria-labelledby="role-gate-title"
+        className="mx-auto w-full max-w-lg space-y-3 rounded-panel border border-border bg-card p-6 text-center shadow-panel sm:p-8"
+      >
+        <h1 id="role-gate-title" className="text-title font-semibold text-foreground">
+          {surface} is not open to your role
+        </h1>
+        <p className="text-sm text-muted-foreground">It is open to {audience}. Your own work is on your {fallbackLabel}.</p>
+        <div className="pt-2">
+          <Link
+            href={fallbackHref}
+            className="inline-flex min-h-touch items-center justify-center rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            Go to your {fallbackLabel}
+          </Link>
+        </div>
+      </section>
     </div>
   )
 }
