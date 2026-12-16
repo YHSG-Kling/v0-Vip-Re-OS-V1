@@ -69,6 +69,9 @@ import {
   createNewsletterCampaign,
   getNewsletterAnalytics,
   aiAnalyzeNewsletterPerformance,
+  // WAVE 159 round QZ (lane FF): the held issue's stored sections are read through the session-scoped list door
+  // (brokerage from the session) when the agent opens it to fix — never from a browser-supplied tenant.
+  getNewsletters,
   // SENDING A NEWSLETTER USES THE NEWSLETTER SENDER. This screen creates rows
   // in newsletter_campaigns (createNewsletterCampaign above) and used to send
   // them with sendEmailCampaign, which looks the id up in email_campaigns — a
@@ -96,6 +99,16 @@ import { format } from "date-fns"
 import { toast } from "sonner"
 // WAVE 159 (ZN follow-up): why an issue was held, in plain words — the same mapping the writer and send-now use.
 import { newsletterHoldInWords } from "@/lib/kernel/newsletter/section-types"
+// WAVE 159 round QZ (lane FF): the screen's one name, the send clause's tense, the held issue's stored sections, and the
+// writer's typed "AI writing unavailable" result — pure, in one place.
+import {
+  NEWSLETTERS_NAME,
+  aiWritingUnavailableWords,
+  campaignTimingLine,
+  contentStepComplete,
+  handWrittenSectionSeeds,
+  storedIssueSections,
+} from "./newsletter-view"
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -175,6 +188,12 @@ interface WizardData {
   authoredContentId: string | null
   /** WAVE 159 (ZN follow-up): the issue's idea, the question back to the agent, a hold or a refusal, the held modules. */
   editorial: EditorialNotice | null
+  /** WAVE 159 round QZ (lane FF): who wrote the sections on screen — the AI writer, the agent by hand, or the stored issue
+   *  being fixed. The screen never calls hand-written or stored sections "generated". */
+  contentOrigin: "ai" | "hand" | "stored" | null
+  /** WAVE 159 round QZ (lane FF): the held issue being fixed — saved back onto the SAME issue (createNewsletterCampaign's
+   *  upsert-by-id; the id is verified to be the session brokerage's inside the creator). Null for a new issue. */
+  fixingCampaignId: string | null
   // Step 5 – Timing
   sendOptimization: {
     recommendedDay: string
@@ -199,6 +218,8 @@ const INITIAL_WIZARD: WizardData = {
   seedTopicIds: [],
   authoredContentId: null,
   editorial: null,
+  contentOrigin: null,
+  fixingCampaignId: null,
   subjectLine: "",
   subjectVariants: [],
   wordCount: null,
@@ -580,7 +601,7 @@ function StepIndicator({ current, total, labels }: { current: number; total: num
                 {done ? <Check className="h-4 w-4" /> : stepNum}
               </div>
               <span
-                className={`text-[10px] font-medium hidden sm:block ${
+                className={`text-[10px] font-medium ${active ? "block" : "hidden sm:block"} ${
                   active ? "text-primary" : done ? "text-muted-foreground" : "text-muted-foreground/50"
                 }`}
               >
@@ -595,6 +616,78 @@ function StepIndicator({ current, total, labels }: { current: number; total: num
           </div>
         )
       })}
+    </div>
+  )
+}
+
+/**
+ * WAVE 159 round QZ (lane FF): the content step before any section exists. When the writer has answered that AI writing
+ * is unavailable, the card SAYS so — persistently, in the server's plain words — and offers the way forward: write the
+ * sections by hand (one empty, editable section per picked section; nothing is presented as generated), or try AI again
+ * later. No raw error, no spinner left running, no silent nothing.
+ */
+export function ContentStepIntro({
+  sectionCount,
+  generating,
+  unavailable,
+  onGenerate,
+  onWriteByHand,
+}: {
+  sectionCount: number
+  generating: boolean
+  /** The writer's "unavailable" words (aiWritingUnavailableWords), or null. */
+  unavailable: string | null
+  onGenerate: () => void
+  onWriteByHand: () => void
+}) {
+  if (unavailable) {
+    return (
+      <div className="space-y-3 py-2" data-ai-writing-unavailable>
+        <div role="status" className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="space-y-1">
+            <p className="font-medium">AI writing didn&apos;t run, so no content was written.</p>
+            <p>{unavailable}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={onWriteByHand} className="gap-2">
+            <Edit2 className="h-4 w-4" />
+            Write the sections myself
+          </Button>
+          <Button variant="outline" onClick={onGenerate} disabled={generating} className="gap-2">
+            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            Try AI writing again
+          </Button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="text-center py-8">
+      <Sparkles className="h-10 w-10 text-amber-400 mx-auto mb-3" />
+      <p className="text-sm text-muted-foreground mb-4">
+        AI will write content for each of your {sectionCount} selected {sectionCount === 1 ? "section" : "sections"}.
+        Brand voice and compliance checks are applied automatically.
+      </p>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button onClick={onGenerate} disabled={generating} className="gap-2">
+          {generating ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Generating…
+            </>
+          ) : (
+            <>
+              <Sparkles className="h-4 w-4" />
+              Generate Content
+            </>
+          )}
+        </Button>
+        <Button variant="outline" onClick={onWriteByHand} disabled={generating}>
+          Write them myself
+        </Button>
+      </div>
     </div>
   )
 }
@@ -620,6 +713,11 @@ export function NewslettersClient({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [subjectVariantsLoading, setSubjectVariantsLoading] = useState(false)
   const [editingSection, setEditingSection] = useState<number | null>(null)
+  // WAVE 159 round QZ (lane FF): the writer said AI writing is unavailable — kept on the Step 3 card (not a passing toast)
+  // with what the agent can do. Null = no such answer this session.
+  const [aiUnavailable, setAiUnavailable] = useState<string | null>(null)
+  // The held issue being opened to fix (its id while its stored sections are read).
+  const [openingIssueId, setOpeningIssueId] = useState<string | null>(null)
   // Umbrella campaign options for Step 1 — loaded on wizard open (see
   // openWizard). Session-scoped server-side via getCampaigns.
   const [umbrellaCampaigns, setUmbrellaCampaigns] = useState<Array<{ id: string; campaign_name: string }>>([])
@@ -692,6 +790,7 @@ export function NewslettersClient({
 
   function openWizard() {
     setWizard(INITIAL_WIZARD)
+    setAiUnavailable(null)
     setStep(1)
     setLocalNewsZips("")
     setLocalNewsMarket("")
@@ -813,6 +912,63 @@ export function NewslettersClient({
     setWizardOpen(false)
   }
 
+  /**
+   * OPEN A HELD ISSUE TO FIX IT. The issue's stored sections are read through the session-scoped door (getNewsletters —
+   * brokerage from the session), opened in the wizard's content step for editing, and saved back onto the SAME issue
+   * (fixingCampaignId → createNewsletterCampaign's upsert-by-id, which goes back to review). FAIL CLOSED: an unreadable
+   * issue or content that is not a section list is refused in words — the editor never opens empty over a real issue.
+   */
+  async function handleOpenIssueToFix(campaign: Campaign) {
+    setOpeningIssueId(campaign.id)
+    try {
+      const res = await getNewsletters()
+      if (!res.success) {
+        toast.error((res as { error?: string }).error ?? "This issue could not be opened.")
+        return
+      }
+      const row = ((res as { newsletters?: Array<Record<string, unknown>> }).newsletters ?? []).find((n) => n.id === campaign.id)
+      if (!row) {
+        toast.error("This issue could not be found in your brokerage's newsletters.")
+        return
+      }
+      const parsed = storedIssueSections(row.content)
+      if (!parsed.ok) {
+        toast.error(parsed.reason)
+        return
+      }
+      openWizard()
+      setWizard({
+        ...INITIAL_WIZARD,
+        campaignName: String(row.campaign_name ?? campaign.campaign_name ?? ""),
+        topic: String(row.campaign_name ?? campaign.campaign_name ?? ""),
+        subjectLine: String(row.subject_line ?? campaign.subject_line ?? ""),
+        sections: parsed.sections.map((x) => x.type),
+        generatedSections: parsed.sections,
+        contentOrigin: "stored",
+        fixingCampaignId: campaign.id,
+      })
+      setStep(3)
+    } catch {
+      toast.error("This issue could not be opened.")
+    } finally {
+      setOpeningIssueId(null)
+    }
+  }
+
+  /** AI writing is unavailable (or the agent prefers it): one empty, editable section per section picked in Step 2. */
+  function handleWriteByHand() {
+    updateWizard({
+      generatedSections: handWrittenSectionSeeds(wizard.sections),
+      contentOrigin: "hand",
+      editorial: null,
+      authoredContentId: null,
+      seedTopicIds: [],
+      wordCount: null,
+      estimatedReadTime: null,
+    })
+    setEditingSection(0)
+  }
+
   // ── Step 2: Drag handlers ────────────────────────────────────────────────
 
   function handleDragEnd(event: DragEndEvent) {
@@ -848,9 +1004,15 @@ export function NewslettersClient({
         targetAudience: wizard.audienceSegment,
         tone: "professional",
       })
-      if (result.success && result.sections) {
+      const unavailableWords = aiWritingUnavailableWords(result)
+      if (unavailableWords) {
+        // AI writing is not available here. Said on the card, with the way forward — nothing claims content was written.
+        setAiUnavailable(unavailableWords)
+      } else if (result.success && result.sections) {
+        setAiUnavailable(null)
         const ed = (result as { editorial?: Omit<EditorialNotice, "refusal"> | null }).editorial ?? null
         updateWizard({
+          contentOrigin: "ai",
           editorial: ed ? { ...ed, refusal: null } : null,
           generatedSections: result.sections as GeneratedSection[],
           // Wave 20.1 — capture seed topic IDs so handleSubmit can thread them
@@ -942,6 +1104,8 @@ export function NewslettersClient({
         // back for cohesion with the section content.
         seedTopicIds: wizard.seedTopicIds,
         authoredContentId: wizard.authoredContentId ?? undefined,
+        // A held issue opened to fix is saved back onto ITSELF (the creator verifies the id is this tenant's).
+        campaignId: wizard.fixingCampaignId ?? undefined,
       })
       if (result.success && result.newsletter) {
         // Record which LOCAL headlines this campaign used — newsletter_local_content
@@ -963,7 +1127,12 @@ export function NewslettersClient({
           created_at: new Date().toISOString(),
           send_date: wizard.scheduleDate || null,
         }
-        setCampaigns((prev) => [newCampaign, ...prev])
+        // A fixed issue replaces its own row; a new one goes on top.
+        setCampaigns((prev) =>
+          wizard.fixingCampaignId
+            ? prev.map((c) => (c.id === wizard.fixingCampaignId ? { ...c, ...newCampaign, created_at: c.created_at, approval_status: c.approval_status, defer_reason: null, hold_words: null } : c))
+            : [newCampaign, ...prev],
+        )
 
         if (wizard.sendMode === "now") {
           // Immediately send
@@ -1168,7 +1337,8 @@ export function NewslettersClient({
   function canAdvance(): boolean {
     if (step === 1) return !!wizard.campaignName.trim() && !!wizard.topic.trim()
     if (step === 2) return wizard.sections.length > 0
-    if (step === 3) return wizard.generatedSections.length > 0 && !!wizard.subjectLine.trim()
+    // Every section has words in it (a blank hand-written section is never sent) and a subject line is set.
+    if (step === 3) return contentStepComplete(wizard.generatedSections, wizard.subjectLine)
     if (step === 4) return true
     if (step === 5) return true
     return false
@@ -1193,7 +1363,7 @@ export function NewslettersClient({
           {/* Wizard header */}
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h1 className="text-xl font-bold tracking-tight">Create Newsletter</h1>
+              <h1 className="text-xl font-bold tracking-tight">{wizard.fixingCampaignId ? "Fix newsletter issue" : "Create Newsletter"}</h1>
               <p className="text-sm text-muted-foreground">Step {step} of 6 — {STEP_LABELS[step - 1]}</p>
             </div>
             <Button variant="ghost" size="sm" onClick={closeWizard} className="gap-1 text-muted-foreground">
@@ -1376,33 +1546,25 @@ export function NewslettersClient({
                     />
                   )}
                   {wizard.generatedSections.length === 0 ? (
-                    <div className="text-center py-8">
-                      <Sparkles className="h-10 w-10 text-amber-400 mx-auto mb-3" />
-                      <p className="text-sm text-muted-foreground mb-4">
-                        AI will write content for each of your {wizard.sections.length} selected sections.
-                        Brand voice and compliance checks are applied automatically.
-                      </p>
-                      <Button onClick={handleGenerateContent} disabled={isGenerating} className="gap-2">
-                        {isGenerating ? (
-                          <>
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            Generating…
-                          </>
-                        ) : (
-                          <>
-                            <Sparkles className="h-4 w-4" />
-                            Generate Content
-                          </>
-                        )}
-                      </Button>
-                    </div>
+                    <ContentStepIntro
+                      sectionCount={wizard.sections.length}
+                      generating={isGenerating}
+                      unavailable={aiUnavailable}
+                      onGenerate={handleGenerateContent}
+                      onWriteByHand={handleWriteByHand}
+                    />
                   ) : (
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {/* Who wrote what is on screen — hand-written or stored sections are never called "generated". */}
                           <Badge variant="outline" className="text-xs gap-1">
                             <Check className="h-3 w-3 text-green-600" />
-                            {wizard.generatedSections.length} sections generated
+                            {wizard.contentOrigin === "hand"
+                              ? `${wizard.generatedSections.length} ${wizard.generatedSections.length === 1 ? "section" : "sections"} written by you`
+                              : wizard.contentOrigin === "stored"
+                                ? `${wizard.generatedSections.length} ${wizard.generatedSections.length === 1 ? "section" : "sections"} from the held issue`
+                                : `${wizard.generatedSections.length} ${wizard.generatedSections.length === 1 ? "section" : "sections"} generated`}
                           </Badge>
                           {wizard.wordCount && (
                             <Badge variant="outline" className="text-xs">
@@ -1410,21 +1572,28 @@ export function NewslettersClient({
                             </Badge>
                           )}
                         </div>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={handleGenerateContent}
-                          disabled={isGenerating}
-                          className="gap-1 text-xs"
-                        >
-                          {isGenerating ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <RefreshCw className="h-3 w-3" />
-                          )}
-                          Regenerate
-                        </Button>
+                        {wizard.contentOrigin === "ai" && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={handleGenerateContent}
+                            disabled={isGenerating}
+                            className="gap-1 text-xs"
+                          >
+                            {isGenerating ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <RefreshCw className="h-3 w-3" />
+                            )}
+                            Regenerate
+                          </Button>
+                        )}
                       </div>
+                      {wizard.contentOrigin === "stored" && (
+                        <p className="text-xs text-muted-foreground">
+                          Fix what the hold named, then save. This saves over the same issue; it goes out only when you send or schedule it again.
+                        </p>
+                      )}
                       {wizard.generatedSections.map((section, idx) => (
                         <div key={idx} className="border rounded-md p-3 space-y-2">
                           <div className="flex items-center justify-between">
@@ -1442,7 +1611,11 @@ export function NewslettersClient({
                             </Button>
                           </div>
                           <p className="text-sm font-medium">{section.title}</p>
-                          <p className="text-xs text-muted-foreground line-clamp-2">{section.content}</p>
+                          {section.content.trim() ? (
+                            <p className="text-xs text-muted-foreground line-clamp-2">{section.content}</p>
+                          ) : (
+                            <p className="text-xs text-amber-700 dark:text-amber-400">Not written yet — press Edit to write it.</p>
+                          )}
                           {section.ctaText && (
                             <Badge variant="secondary" className="text-xs">{section.ctaText}</Badge>
                           )}
@@ -1470,7 +1643,7 @@ export function NewslettersClient({
                     <div className="space-y-1.5">
                       <Label className="text-xs">Market ZIP Codes</Label>
                       <Input
-                        placeholder="e.g. 90210, 90211"
+                        placeholder="5-digit ZIP codes, separated by commas"
                         value={localNewsZips}
                         onChange={(e) => setLocalNewsZips(e.target.value)}
                       />
@@ -1478,7 +1651,7 @@ export function NewslettersClient({
                     <div className="space-y-1.5">
                       <Label className="text-xs">Market Name (optional)</Label>
                       <Input
-                        placeholder="e.g. Beverly Hills"
+                        placeholder="The name your readers use for the area"
                         value={localNewsMarket}
                         onChange={(e) => setLocalNewsMarket(e.target.value)}
                       />
@@ -1988,10 +2161,22 @@ export function NewslettersClient({
               Back
             </Button>
             {step < 6 && (
-              <Button onClick={handleNext} disabled={!canAdvance()} className="gap-1">
-                Next
-                <ChevronRight className="h-4 w-4" />
-              </Button>
+              <div className="flex flex-col items-end gap-1">
+                <Button onClick={handleNext} disabled={!canAdvance()} className="gap-1" aria-describedby={step === 3 && !canAdvance() ? "wizard-next-hint" : undefined}>
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+                {/* A disabled Next says why. */}
+                {step === 3 && !canAdvance() && (
+                  <p id="wizard-next-hint" className="text-xs text-muted-foreground text-right">
+                    {wizard.generatedSections.length === 0
+                      ? "Generate or write the sections to continue."
+                      : wizard.generatedSections.some((x) => !x.content.trim())
+                        ? "Write every section to continue — a blank section is never sent."
+                        : "Add a subject line to continue."}
+                  </p>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -2026,7 +2211,7 @@ export function NewslettersClient({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Newsletter Manager</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{NEWSLETTERS_NAME}</h1>
           <p className="text-muted-foreground">
             Design, schedule, and send professional newsletters to your database
           </p>
@@ -2037,8 +2222,8 @@ export function NewslettersClient({
         </Button>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+      {/* Stats — three across at every width (compact on a phone), so they do not fill the first screen. */}
+      <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-8">
         {[
           { icon: Clock, label: "Scheduled", value: stats.activeCampaigns },
           { icon: Users, label: "Active Subscribers", value: stats.totalSubscribers.toLocaleString() },
@@ -2049,14 +2234,14 @@ export function NewslettersClient({
           },
         ].map(({ icon: Icon, label, value }) => (
           <Card key={label}>
-            <CardContent className="pt-6 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="rounded-full bg-primary/10 p-2">
+            <CardContent className="px-3 py-3 sm:pt-6 sm:pb-4 sm:px-6">
+              <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <div className="hidden sm:block rounded-full bg-primary/10 p-2">
                   <Icon className="h-4 w-4 text-primary" />
                 </div>
-                <div>
-                  <div className="text-2xl font-bold">{value}</div>
-                  <p className="text-xs text-muted-foreground">{label}</p>
+                <div className="min-w-0">
+                  <div className="text-lg font-bold sm:text-2xl">{value}</div>
+                  <p className="text-xs text-muted-foreground leading-tight">{label}</p>
                 </div>
               </div>
             </CardContent>
@@ -2064,7 +2249,8 @@ export function NewslettersClient({
         ))}
       </div>
 
-      {/* Campaigns + Analytics tabs */}
+      {/* Campaigns + Analytics tabs — the analytics control appears once there is a sent issue to analyze. */}
+      {campaigns.some((c) => c.status === "sent") && (
       <div className="space-y-1 mb-4 flex gap-2">
         <Button
           variant="outline"
@@ -2077,6 +2263,7 @@ export function NewslettersClient({
           Performance Analytics
         </Button>
       </div>
+      )}
 
       {/* Analytics panel (lazy loaded) */}
       {analyticsLoaded && (
@@ -2197,6 +2384,16 @@ export function NewslettersClient({
                         {campaign.hold_words ?? newsletterHoldInWords(campaign.defer_reason) ?? "This issue was held before sending. Open it to review what needs to change."}
                       </p>
                     )}
+                    {/* A held issue is fixed by opening it — not only deleted. (The brokerage edition held for a takeover has
+                        its own way out just below.) */}
+                    {campaign.status === "deferred" && !/^brokerage_edition:(?:compliance_creator_unowned|takeover_)/.test(campaign.defer_reason ?? "") && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-open-issue-to-fix>
+                        <Button size="sm" className="h-8 gap-1" disabled={openingIssueId === campaign.id} onClick={() => handleOpenIssueToFix(campaign)}>
+                          {openingIssueId === campaign.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Edit2 className="h-3.5 w-3.5" />}
+                          Open issue to fix
+                        </Button>
+                      </div>
+                    )}
                     {campaign.status === "deferred" && /^brokerage_edition:(?:compliance_creator_unowned|takeover_)/.test(campaign.defer_reason ?? "") && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-edition-takeover>
                         <Button size="sm" variant="outline" className="h-8" disabled={takingOverId === campaign.id} onClick={() => handleTakeOver(campaign.id, "brokerage")}>
@@ -2210,17 +2407,20 @@ export function NewslettersClient({
                     )}
                     <p className="text-xs text-muted-foreground mt-1">
                       Created {format(new Date(campaign.created_at), "MMM d, yyyy")}
-                      {campaign.send_date &&
-                        ` · Sends ${format(new Date(campaign.send_date), "MMM d, yyyy 'at' h:mm a")}`}
+                      {/* The send clause in the right tense: "Sent …" for a sent issue, never "Sends …". */}
+                      {campaignTimingLine(campaign) && ` · ${campaignTimingLine(campaign)}`}
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
                     {campaign.status === "draft" && (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                        <Label htmlFor={`schedule-${campaign.id}`} className="sr-only">Send date and time</Label>
                         <Input
+                          id={`schedule-${campaign.id}`}
                           type="datetime-local"
-                          className="h-8 text-xs w-44"
+                          aria-label="Send date and time"
+                          className="h-8 text-xs w-full sm:w-44"
                           value={scheduleDate}
                           onChange={(e) => setScheduleDate(e.target.value)}
                         />
@@ -2286,6 +2486,7 @@ export function NewslettersClient({
                             variant="ghost"
                             className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
                             disabled={deletingId === campaign.id}
+                            aria-label={`Delete ${campaign.campaign_name}`}
                           >
                             {deletingId === campaign.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -75,7 +75,7 @@ const MARKETING_GROUP: NavItem = {
     { id: 'content-os', label: 'Content OS', href: '/dashboard/content' },
     { id: 'marketing-review', label: 'Review Queue', href: '/dashboard/marketing/review' },
     { id: 'social-dashboard', label: 'Social Dashboard', href: '/dashboard/social' },
-    { id: 'newsletter-templates', label: 'Newsletter Templates', href: '/newsletters' },
+    { id: 'newsletter-templates', label: 'Newsletters', href: '/newsletters' },
     { id: 'lead-magnets', label: 'Lead Magnets', href: '/dashboard/marketing/lead-magnets' },
     { id: 'blog', label: 'Blog Posts', href: '/dashboard/marketing/studio?tab=blog' },
     { id: 'podcast', label: 'Podcast Studio', href: '/dashboard/marketing/podcast' },
@@ -170,7 +170,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
           { id: 'content-os', label: 'Content OS', href: '/dashboard/content' },
           { id: 'marketing-review', label: 'Review Queue', href: '/dashboard/marketing/review' },
           { id: 'brand-voice', label: 'BrandVoice Profile', href: '/dashboard/marketing/studio/brand-voice' },
-          { id: 'newsletter-templates', label: 'Newsletter Templates', href: '/newsletters' },
+          { id: 'newsletter-templates', label: 'Newsletters', href: '/newsletters' },
           { id: 'social-dashboard', label: 'Social Dashboard', href: '/dashboard/social' },
           { id: 'lead-magnets', label: 'Lead Magnets', href: '/dashboard/marketing/lead-magnets' },
           { id: 'blog', label: 'Blog Posts', href: '/dashboard/marketing/studio?tab=blog' },
@@ -378,7 +378,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
       { id: 'team', label: 'My Team', href: '/dashboard/team', icon: 'Users' },
       { id: 'portal-clients', label: 'Portal Clients', href: '/crm/portal-clients', icon: 'DoorOpen' },
       { id: 'help-support', label: 'Help & Support', href: '/dashboard/help', icon: 'LifeBuoy' },
-      { id: 'lead-intel', label: 'Lead Intelligence', href: '/leads', icon: 'Brain' },
+      { id: 'lead-intel', label: 'Lead Desk', href: '/leads', icon: 'Brain' },
       // Wave 147 (lane 147Z): the lead desk's C9 movement records + source freshness (owner ruling 3) — lead-desk seats only.
       { id: 'movement-signals', label: 'Movement Signals', href: '/dashboard/intelligence/movement-signals', icon: 'Activity' },
       // The funnel cockpit (raw→gate→promoted aggregates + hot seller-intent). The
@@ -453,7 +453,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
           // brokerage's board rather than an empty personal one.
           { id: 'qr-codes', label: 'QR Codes', href: '/dashboard/agent/qr-codes' },
           // Nav-parity: agents and team leads could reach Newsletters; the broker could not.
-          { id: 'newsletter-templates', label: 'Newsletter Templates', href: '/newsletters' },
+          { id: 'newsletter-templates', label: 'Newsletters', href: '/newsletters' },
           { id: 'lead-magnets', label: 'Lead Magnets', href: '/dashboard/marketing/lead-magnets' },
           { id: 'blog', label: 'Blog Posts', href: '/dashboard/marketing/studio?tab=blog' },
           { id: 'podcast', label: 'Podcast Studio', href: '/dashboard/marketing/podcast' },
@@ -621,7 +621,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
     sidebarItems: [
       { id: 'briefing', label: 'AI Briefing', href: '/dashboard/briefing', icon: 'Sparkles' },
       { id: 'dashboard', label: 'Admin Dashboard', href: '/dashboard/admin', icon: 'LayoutGrid' },
-      { id: 'leads', label: 'Lead Intelligence', href: '/leads', icon: 'Brain' },
+      { id: 'leads', label: 'Lead Desk', href: '/leads', icon: 'Brain' },
       { id: 'movement-signals', label: 'Movement Signals', href: '/dashboard/intelligence/movement-signals', icon: 'Activity' },
       { id: 'portal-clients', label: 'Portal Clients', href: '/crm/portal-clients', icon: 'DoorOpen' },
       // WAVE 151 (lane 151B — directive §151B: the header / global navigation must expose Transactions to authorized roles).
@@ -716,7 +716,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
           { id: 'content-os', label: 'Content OS', href: '/dashboard/content' },
           { id: 'marketing-review', label: 'Review Queue', href: '/dashboard/marketing/review' },
           { id: 'social-dashboard', label: 'Social Dashboard', href: '/dashboard/social' },
-          { id: 'newsletter-templates', label: 'Newsletter Templates', href: '/newsletters' },
+          { id: 'newsletter-templates', label: 'Newsletters', href: '/newsletters' },
           // Nav-parity: the QR manager was agent-only. Same page, scoped by the
           // caller's role — the admin seat sees the whole brokerage's codes.
           { id: 'qr-codes', label: 'QR Codes', href: '/dashboard/agent/qr-codes' },

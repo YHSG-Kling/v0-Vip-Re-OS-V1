@@ -184,8 +184,12 @@ export function SubscribersPanel({
         <div className="rounded-md border p-3">
           <p className="text-sm font-medium">From your contacts</p>
           {contacts.length === 0 ? (
-            <p className="mt-1 text-xs text-muted-foreground">
-              No contacts with an email address are available to add.
+            <p className="mt-1 text-xs text-muted-foreground" data-no-subscribable-contacts>
+              No contacts with an email address are available to add.{" "}
+              {/* The next step, not a dead end: a contact with an email can then be added here. */}
+              <a href="/crm/contacts/new" className="font-medium text-primary underline underline-offset-2 hover:no-underline">
+                Add a contact
+              </a>
             </p>
           ) : (
             <>

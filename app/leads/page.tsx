@@ -63,7 +63,11 @@ import {
   enrichLead,
   rejectLead,
 } from "@/app/actions/lead-management"
-import { convertLeadToContact, listUnassignedLeads } from "@/app/actions/lead-lifecycle"
+// TOMBSTONE (wave 159 round QZ, lane FF): `listUnassignedLeads` was imported here only to feed the Assign button's badge
+// with a `limit: 1` probe that fell back to the probe's own row count, so the badge read 1 beside a card reading 24. The
+// SURVIVOR is the tenant-wide pipeline stat, readLeadPipelineStats (app/leads/lead-desk-view.tsx). The action itself
+// still serves the assignment panel (app/components/leads/AdminAssignmentPanel.tsx).
+import { convertLeadToContact } from "@/app/actions/lead-lifecycle"
 import { batchEvaluateLeadReadiness } from "@/app/actions/lead-readiness/evaluate-readiness"
 import { importLeads } from "@/app/actions/lead-management"
 import {
@@ -122,6 +126,17 @@ import {
   resolveLeadVisibility,
   type LeadRowScope,
 } from "@/lib/auth/lead-visibility"
+// WAVE 159 round QZ (lane FF): the desk's header, scope line, empty state and score words, and the ONE unassigned count.
+import {
+  LEAD_DESK_NAME,
+  LeadDeskHeader,
+  LeadDeskEmptyState,
+  awaitingAssignmentLine,
+  formatAiScore,
+  leadDeskEmptyKind,
+  readLeadPipelineStats,
+  type LeadPipelineStats,
+} from "@/app/leads/lead-desk-view"
 
 export default function LeadsPage() {
   const router = useRouter()
@@ -256,17 +271,10 @@ export default function LeadsPage() {
   // brokerage until the tier's policy assigns it (automatically on positive
   // feedback) or a tenant admin assigns it by hand in AdminAssignmentPanel below.
 
-  // Unassigned lead count for admin badge
-  const [unassignedCount, setUnassignedCount] = useState<number | null>(null)
-
-  // Admin pipeline stats bar
-  const [pipelineStats, setPipelineStats] = useState<{
-    unassigned: number
-    assigned: number
-    isa_working: number
-    stale: number
-    ghost_recovery: number
-  } | null>(null)
+  // Admin pipeline stats bar — and THE ONE unassigned number. The Assign button's count, the scope strip's "awaiting
+  // assignment" line and the Unassigned card all read `pipelineStats.unassigned` (tenant-wide, from the session's
+  // brokerage); none of them counts the rows on this page. Null = not read or refused: no number is shown.
+  const [pipelineStats, setPipelineStats] = useState<LeadPipelineStats | null>(null)
 
   // Admin assignment panel
   const [adminPanelOpen, setAdminPanelOpen] = useState(false)
@@ -439,6 +447,21 @@ export default function LeadsPage() {
     }
   }
 
+  /** Re-reads the tenant-wide pipeline stat. A refused count clears the numbers (fail closed) rather than keeping stale ones. */
+  const refreshPipelineStats = async (tenantId: string, scope: LeadRowScope | null) => {
+    try {
+      const res = await readLeadPipelineStats(createClient(), { brokerageId: tenantId, scope })
+      if (res.ok) setPipelineStats(res.stats)
+      else {
+        console.warn("[leads] pipeline counts refused:", res.error)
+        setPipelineStats(null)
+      }
+    } catch (err) {
+      console.warn("[leads] pipeline counts failed:", (err as any)?.message)
+      setPipelineStats(null)
+    }
+  }
+
   // Fetch leads — respects resolved role; waits until role is known.
   // Non-admin agents never fetch leads — they see the gate screen instead.
   const fetchLeads = useCallback(async () => {
@@ -603,44 +626,15 @@ export default function LeadsPage() {
       // Mark role resolved — triggers fetchLeads
       setRoleResolved(true)
 
-      // Load unassigned lead count for admin badge.
+      // THE PIPELINE STAT — the one source of every unassigned number on this desk (badge, scope strip, card).
       //
-      // TEAM ROW SCOPE: the unassigned pool belongs to the BROKERAGE (an unworked
-      // lead has no agent and therefore no team), so under a true team scope the
-      // server action returns an empty list and this badge is 0 — correct, not
-      // broken. Where the actor's team IS the tenant the resolver has already
-      // collapsed the scope to 'brokerage' and the badge counts normally.
+      // TEAM ROW SCOPE: the unassigned pool belongs to the BROKERAGE (an unworked lead has no agent and therefore no
+      // team), so under a true team scope the unassigned count is 0 — correct, not broken. Where the actor's team IS the
+      // tenant the resolver has already collapsed the scope to 'brokerage' and the count is the tenant's. The scope is
+      // applied to every bucket: a stats bar counting brokerage-wide over a table showing one team's rows tells the
+      // reader they are looking at their own board when they are not.
       if (adminBroker && userRow?.brokerage_id) {
-        listUnassignedLeads({ brokerageId: userRow.brokerage_id, limit: 1 })
-          .then((r) => setUnassignedCount(r.total ?? (r.leads?.length ?? 0)))
-          .catch(() => setUnassignedCount(null))
-
-        // Load pipeline stats for admin stats bar — single query, client-side aggregate.
-        // The scope is applied HERE too: a stats bar counting brokerage-wide over a
-        // table showing one team's rows tells the reader they are looking at their
-        // own board when they are not.
-        let statsQuery = supabase
-          .from("leads")
-          .select("lead_stage, agent_id, reengagement_status, lifecycle_state")
-          .eq("brokerage_id", userRow.brokerage_id)
-          .eq("is_active", true)
-        if (vis.allowed && vis.scope.kind === "team") {
-          const ids = vis.scope.agentIds
-          statsQuery = statsQuery.in("agent_id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"])
-        }
-        statsQuery
-          .then(({ data }: { data: { lead_stage: any; agent_id: any; reengagement_status: any; lifecycle_state: any }[] | null }) => {
-            if (data) {
-              setPipelineStats({
-                unassigned:    data.filter((l: any) => !l.agent_id).length,
-                assigned:      data.filter((l: any) => !!l.agent_id).length,
-                isa_working:   data.filter((l: any) => l.lifecycle_state === "isa_qualifying").length,
-                stale:         data.filter((l: any) => l.lead_stage === "stale").length,
-                ghost_recovery: data.filter((l: any) => l.reengagement_status === "active").length,
-              })
-            }
-          })
-          .catch(() => {/* non-blocking */})
+        void refreshPipelineStats(userRow.brokerage_id, vis.allowed ? vis.scope : null)
       }
 
       // Load hot leads
@@ -870,6 +864,167 @@ export default function LeadsPage() {
     return { label: lead.lead_stage || "New", color: "bg-slate-100 text-slate-700" }
   }
 
+  /** One lead's row actions — the same controls in the table (md and up) and on the stacked phone card. */
+  const renderLeadActions = (lead: Lead) => (
+    <>
+      {/* AI Property Match Genius USED to sit here. It is a
+          CONTACT capability (owner ruling), so it is gone
+          from this screen rather than left disabled.
+          A disabled control with no handler is INERT, and
+          this repo holds a zero-inert-controls invariant
+          (scripts/wired-surface-simulator.ts): a control
+          that cannot reach a capability teaches an agent to
+          ignore controls. The withdrawal is not silent —
+          the banner above this table says what moved and
+          where to, once, instead of a dead icon on every
+          row. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => handleEnrich(lead.id)}
+        disabled={actionLoading === lead.id || lead.status === "enriched"}
+        aria-label="Enrich this lead"
+        title="Enrich this lead"
+      >
+        {actionLoading === lead.id ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <Sparkles className="h-4 w-4" />
+        )}
+      </Button>
+      {/* Converted badge */}
+      {convertedIds.has(lead.id) && convertSuccessMap[lead.id] ? (
+        <a
+          href={`/crm?contact=${convertSuccessMap[lead.id]}`}
+          className="flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1 hover:bg-emerald-100"
+        >
+          <UserPlus className="h-3 w-3" />
+          Open in CRM
+        </a>
+      ) : lead.agent_id === agentId &&
+        lead.is_active &&
+        (lead.lead_stage === "qualified" || lead.lead_stage === "claimed") ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+          onClick={() => setConvertConfirmLead(lead)}
+          disabled={convertingId === lead.id}
+        >
+          {convertingId === lead.id ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <UserPlus className="h-3 w-3 mr-1" />
+          )}
+          Convert
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => handleConvertToContact(lead)}
+          disabled={actionLoading === lead.id || lead.status === "converted"}
+          aria-label="Convert to a contact"
+          title="Convert to a contact"
+        >
+          <UserPlus className="h-4 w-4" />
+        </Button>
+      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => handleReject(lead.id)}
+        disabled={actionLoading === lead.id || lead.status === "rejected"}
+        aria-label="Reject this lead"
+        title="Reject this lead"
+      >
+        <X className="h-4 w-4" />
+      </Button>
+    </>
+  )
+
+  /** The CSV import dialog — the header's control, and the first action of an empty desk. `primary` picks the filled button. */
+  const renderImportDialog = (primary: boolean) => (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button variant={primary ? "default" : "outline"}>
+          <Upload className="h-4 w-4 mr-2" />
+          Import Leads
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Import Leads</DialogTitle>
+          <DialogDescription>Upload a CSV file to import</DialogDescription>
+        </DialogHeader>
+        {/* THIS DIALOG WAS A PICTURE OF A DROPZONE. A dashed border, an
+            upload icon and the words "Drop CSV file here or click to
+            browse" — with no <input type="file">, no onClick, no onDrop
+            and no submit button. Nothing could be dropped, nothing
+            opened when clicked, and there was no way to commit. Behind
+            it, importLeads was complete (dedupe, assignment, tenant
+            gate) with ZERO callers anywhere in the repo. */}
+        <div className="space-y-4 py-4">
+          <label
+            htmlFor="lead-csv-input"
+            className="border-2 border-dashed border-border rounded-lg p-8 text-center block cursor-pointer hover:border-primary/50 transition-colors"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault()
+              const f = e.dataTransfer.files?.[0]
+              if (f) handleCsvFile(f)
+            }}
+          >
+            <Upload className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
+            <p className="text-sm text-foreground font-medium">
+              {importFileName ?? "Drop CSV file here or click to browse"}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">CSV format: name, email, phone, source</p>
+            <input
+              id="lead-csv-input"
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) handleCsvFile(f)
+              }}
+            />
+          </label>
+
+          {importRows.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {importRows.length} row{importRows.length === 1 ? "" : "s"} parsed and ready to import.
+            </p>
+          )}
+          {importMsg && (
+            <p className={`text-xs ${importMsg.ok ? "text-emerald-700" : "text-destructive"}`}>
+              {importMsg.text}
+            </p>
+          )}
+
+          <Button
+            className="w-full"
+            disabled={importing || importRows.length === 0}
+            onClick={handleImport}
+          >
+            {importing
+              ? "Importing…"
+              : `Import ${importRows.length || ""} lead${importRows.length === 1 ? "" : "s"}`.trim()}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+
+  /** True when any list filter is set — the difference between "no leads yet" and "no leads match". */
+  const filtersActive =
+    !!search.trim() || scoreFilter !== "all" || intentFilter !== "all" || statusFilter !== "all" || sourceFilter !== "all" || isaFilter !== "all"
+  const clearAllFilters = () => {
+    setScoreFilter("all"); setIntentFilter("all"); setStatusFilter("all"); setSourceFilter("all"); setIsaFilter("all"); setSearch("")
+  }
+  const emptyKind = leadDeskEmptyKind({ total, filtersActive, error: leadsError })
+
   // Non-admin agents: show gate screen instead of leads table
   if (roleResolved && !isAdminOrBroker) {
     return (
@@ -891,125 +1046,39 @@ export default function LeadsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background p-6">
+    <div className="min-h-screen bg-background px-4 py-6 sm:p-6">
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">Lead Management</h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              {total} total leads · Page {page} of {totalPages}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {/* Assign Leads — visible to admin/broker only */}
-            {roleResolved && isAdminOrBroker && (
-              <div className="relative">
-                <Button
-                  variant="outline"
-                  onClick={() => setAdminPanelOpen(true)}
-                >
-                  <Users className="h-4 w-4 mr-2" />
-                  Assign Leads
-                  {unassignedCount !== null && unassignedCount > 0 && (
-                    <span className="ml-2 inline-flex items-center justify-center h-4.5 min-w-[1.125rem] px-1 rounded-full text-[10px] font-bold bg-amber-400 text-amber-900 leading-none">
-                      {unassignedCount}
-                    </span>
-                  )}
-                </Button>
-              </div>
-            )}
-            {/* RETIRED: the agents-only "Available Leads" button. Agents see
-                contacts, not a lead pool — the whole page already returns the
-                "Leads are managed by your brokerage" gate above for non-admins,
-                so this button was unreachable AND wrong in principle. */}
-            {/* Import Leads — admin/broker only */}
-            {roleResolved && isAdminOrBroker && (
-              <Dialog>
-                <DialogTrigger asChild>
-                  <Button>
-                    <Upload className="h-4 w-4 mr-2" />
-                    Import Leads
-                  </Button>
-                </DialogTrigger>
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Import Leads</DialogTitle>
-                    <DialogDescription>Upload a CSV file to import</DialogDescription>
-                  </DialogHeader>
-                  {/* THIS DIALOG WAS A PICTURE OF A DROPZONE. A dashed border, an
-                      upload icon and the words "Drop CSV file here or click to
-                      browse" — with no <input type="file">, no onClick, no onDrop
-                      and no submit button. Nothing could be dropped, nothing
-                      opened when clicked, and there was no way to commit. Behind
-                      it, importLeads was complete (dedupe, assignment, tenant
-                      gate) with ZERO callers anywhere in the repo. */}
-                  <div className="space-y-4 py-4">
-                    <label
-                      htmlFor="lead-csv-input"
-                      className="border-2 border-dashed border-border rounded-lg p-8 text-center block cursor-pointer hover:border-primary/50 transition-colors"
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => {
-                        e.preventDefault()
-                        const f = e.dataTransfer.files?.[0]
-                        if (f) handleCsvFile(f)
-                      }}
-                    >
-                      <Upload className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
-                      <p className="text-sm text-foreground font-medium">
-                        {importFileName ?? "Drop CSV file here or click to browse"}
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-1">CSV format: name, email, phone, source</p>
-                      <input
-                        id="lead-csv-input"
-                        type="file"
-                        accept=".csv,text/csv"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0]
-                          if (f) handleCsvFile(f)
-                        }}
-                      />
-                    </label>
-
-                    {importRows.length > 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        {importRows.length} row{importRows.length === 1 ? "" : "s"} parsed and ready to import.
-                      </p>
-                    )}
-                    {importMsg && (
-                      <p className={`text-xs ${importMsg.ok ? "text-emerald-700" : "text-destructive"}`}>
-                        {importMsg.text}
-                      </p>
-                    )}
-
-                    <Button
-                      className="w-full"
-                      disabled={importing || importRows.length === 0}
-                      onClick={handleImport}
-                    >
-                      {importing
-                        ? "Importing…"
-                        : `Import ${importRows.length || ""} lead${importRows.length === 1 ? "" : "s"}`.trim()}
-                    </Button>
-                  </div>
-                </DialogContent>
-              </Dialog>
-            )}
-          </div>
-        </div>
+        {/* Header — THE LEAD DESK (one name: this H1 and the nav entry). The Assign count is the tenant-wide pipeline
+            stat; the page clause is hidden while the desk is empty; one primary action. See app/leads/lead-desk-view.tsx. */}
+        {roleResolved && isAdminOrBroker ? (
+          <LeadDeskHeader
+            total={total}
+            page={page}
+            totalPages={totalPages}
+            unassigned={pipelineStats ? pipelineStats.unassigned : null}
+            onAssign={() => setAdminPanelOpen(true)}
+            renderImport={renderImportDialog}
+          />
+        ) : (
+          <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{LEAD_DESK_NAME}</h1>
+        )}
+        {/* RETIRED: the agents-only "Available Leads" button. Agents see contacts, not a lead pool — the whole page
+            already returns the "Leads are managed by your brokerage" gate above for non-admins, so this button was
+            unreachable AND wrong in principle. */}
 
         {/* Role-aware context strip */}
         {roleResolved && (
-          <div className="flex items-center gap-3 rounded-lg border bg-card px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border bg-card px-4 py-2.5">
             {isAdminOrBroker ? (
               <>
                 <Badge className="bg-blue-100 text-blue-800 border-blue-200 hover:bg-blue-100">
                   Brokerage View — All Leads
                 </Badge>
-                {leads.filter((l: any) => !(l.agent_id || l.assigned_agent_id)).length > 0 && (
-                  <span className="text-sm text-muted-foreground">
-                    {leads.filter((l: any) => !(l.agent_id || l.assigned_agent_id)).length} awaiting assignment
+                {/* The tenant-wide stat — the same number as the Assign button and the Unassigned card, never this
+                    page's ten rows. */}
+                {awaitingAssignmentLine(pipelineStats ? pipelineStats.unassigned : null) && (
+                  <span className="text-sm text-muted-foreground" data-awaiting-assignment>
+                    {awaitingAssignmentLine(pipelineStats ? pipelineStats.unassigned : null)}
                   </span>
                 )}
               </>
@@ -1026,7 +1095,7 @@ export default function LeadsPage() {
 
         <Tabs defaultValue="leads" className="space-y-6">
           <TabsList>
-            <TabsTrigger value="leads">Lead List</TabsTrigger>
+            <TabsTrigger value="leads">Leads</TabsTrigger>
             <TabsTrigger value="intelligence" className="flex items-center gap-1.5">
               <Brain className="h-3.5 w-3.5" />
               Intelligence
@@ -1114,11 +1183,13 @@ export default function LeadsPage() {
           )
         })()}
 
-        {/* Admin Stale Lead Queue & Ghost Recovery Queue */}
-        {isAdminOrBroker && brokerageId && (
+        {/* Admin Stale Lead Queue & Ghost Recovery Queue — each mounts only when the pipeline stat counts something
+            for it (the same rule: lead_stage 'stale' / reengagement_status 'active'), so an empty desk is not two
+            collapsed panels with nothing in them. Unread stats (null) keep them mounted: unknown is not empty. */}
+        {isAdminOrBroker && brokerageId && (pipelineStats === null || pipelineStats.stale > 0 || pipelineStats.ghost_recovery > 0) && (
           <div className="space-y-3">
-            <StaleLeadQueue brokerageId={brokerageId} />
-            <GhostRecoveryQueue brokerageId={brokerageId} />
+            {(pipelineStats === null || pipelineStats.stale > 0) && <StaleLeadQueue brokerageId={brokerageId} />}
+            {(pipelineStats === null || pipelineStats.ghost_recovery > 0) && <GhostRecoveryQueue brokerageId={brokerageId} />}
           </div>
         )}
 
@@ -1343,35 +1414,12 @@ export default function LeadsPage() {
           </div>
         )}
 
-        {/* Lead Intelligence Dashboard */}
-        {intelligenceStats && (
-          <div className="mb-6 grid grid-cols-2 md:grid-cols-4 gap-3">
-            <Card className="p-4">
-              <p className="text-xs text-muted-foreground">Total Profiles</p>
-              <p className="text-2xl font-bold">{intelligenceStats.totalLeads}</p>
-              <p className="text-xs text-emerald-700">{intelligenceStats.hotLeads} hot</p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-muted-foreground">Ready for Outreach</p>
-              <p className="text-2xl font-bold">{intelligenceStats.readyForOutreach}</p>
-              <p className="text-xs text-muted-foreground">AI-qualified</p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-muted-foreground">Motivated Sellers</p>
-              <p className="text-2xl font-bold">{intelligenceStats.motivatedSellers}</p>
-              <p className="text-xs text-amber-700">Active signals</p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-muted-foreground">Conversion Rate</p>
-              <p className="text-2xl font-bold">
-                {intelligenceStats.totalLeads > 0
-                  ? Math.round((intelligenceStats.readyForOutreach / intelligenceStats.totalLeads) * 100)
-                  : 0}%
-              </p>
-              <p className="text-xs text-muted-foreground">Pipeline to outreach</p>
-            </Card>
-          </div>
-        )}
+        {/* TOMBSTONE (wave 159 round QZ, lane FF — orphan doctrine §1.1): the intelligence stat cards (Total Profiles,
+            Ready for Outreach, Motivated Sellers, Conversion Rate) were rendered HERE on the Leads tab as a copy of the
+            Intelligence tab's stats row, so "Total Profiles 0" sat beside "24 total leads" and read as a second lead
+            count. SURVIVOR: the Intelligence tab's stats row (the block headed "Stats row" under
+            `<TabsContent value="intelligence">` in this file), which already carried all four figures; nothing was
+            missing from it, and the "Conversion Rate" card there is named "Pipeline Rate". */}
 
           {/* Motivated Sellers — collapsible, starts collapsed — in Lead List tab */}
           {motivatedSellers.length > 0 && (
@@ -1934,7 +1982,7 @@ export default function LeadsPage() {
             >
               <span className="text-xs text-amber-700 font-medium">Unassigned</span>
               <span className="text-2xl font-bold text-amber-900">{pipelineStats.unassigned}</span>
-              <span className="text-xs text-amber-700">Assign now</span>
+              <span className="text-xs text-amber-700">{pipelineStats.unassigned > 0 ? "Assign now" : "Nothing waiting"}</span>
             </button>
             {/* Assigned */}
             <div className="flex flex-col items-start gap-1 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
@@ -2017,7 +2065,52 @@ export default function LeadsPage() {
                 because it is unavailable.
               </p>
             </div>
-            <div className="overflow-x-auto">
+            {/* PHONE LAYOUT — below md the twelve-column table becomes one stacked card per lead (name, source, stage,
+                status, score, and the same actions), so nothing is cut off at the screen's edge. */}
+            <div className="md:hidden divide-y" data-lead-cards>
+              {loading ? (
+                <div className="py-12 text-center">
+                  <Loader2 className="h-8 w-8 animate-spin text-muted-foreground mx-auto" />
+                  <p className="text-sm text-muted-foreground mt-2">Loading leads...</p>
+                </div>
+              ) : leads.length === 0 ? (
+                <div className="px-4 py-12">
+                  {emptyKind ? (
+                    <LeadDeskEmptyState kind={emptyKind} onClearFilters={clearAllFilters} importControl={renderImportDialog(true)} />
+                  ) : (
+                    <p className="text-center text-sm text-muted-foreground">No leads on this page.</p>
+                  )}
+                </div>
+              ) : (
+                leads.map((lead) => (
+                  <div key={lead.id} className="px-4 py-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-medium text-sm truncate">{lead.first_name} {lead.last_name}</p>
+                        <p className="text-xs text-muted-foreground truncate">{lead.email || lead.phone || "No email or phone"}</p>
+                      </div>
+                      <Badge className={cn("capitalize shrink-0 max-w-[45%] truncate", getSourceColor(lead.source))}>{lead.source}</Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <LeadStatusBadge lead={lead} />
+                      <Badge variant={getStatusColor(lead.status)} className="capitalize">{lead.status}</Badge>
+                      {formatAiScore(lead.ai_score).scored ? (
+                        <Badge variant={getScoreBadgeVariant(lead.ai_score)} className={getScoreColor(lead.ai_score)}>
+                          AI {formatAiScore(lead.ai_score).text}
+                        </Badge>
+                      ) : (
+                        <span className="text-muted-foreground">{formatAiScore(lead.ai_score).text}</span>
+                      )}
+                      {readiness[lead.id] && (
+                        <Badge variant="outline" className="capitalize">{readiness[lead.id].replace(/_/g, " ")}</Badge>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">{renderLeadActions(lead)}</div>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -2086,15 +2179,13 @@ export default function LeadsPage() {
                   ) : leads.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={isAdminOrBroker ? 12 : 11} className="text-center py-16">
-                        <Search className="h-10 w-10 text-muted-foreground/40 mx-auto mb-3" />
-                        <p className="text-sm font-medium text-foreground mb-1">No leads match your filters</p>
-                        <p className="text-xs text-muted-foreground mb-4">Try clearing filters or importing new leads</p>
-                        <button
-                          onClick={() => { setScoreFilter("all"); setIntentFilter("all"); setStatusFilter("all"); setSourceFilter("all"); setSearch("") }}
-                          className="text-xs text-primary underline underline-offset-2 hover:no-underline"
-                        >
-                          Clear all filters
-                        </button>
+                        {/* Two different empties: a desk with NO leads (no filter set) gets its first action; a filtered
+                            view that matches nothing gets "clear the filters". A refused list shows its refusal above. */}
+                        {emptyKind ? (
+                          <LeadDeskEmptyState kind={emptyKind} onClearFilters={clearAllFilters} importControl={renderImportDialog(true)} />
+                        ) : (
+                          <p className="text-sm text-muted-foreground">No leads on this page.</p>
+                        )}
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -2110,9 +2201,14 @@ export default function LeadsPage() {
                         <TableCell className="text-muted-foreground">{lead.email || "—"}</TableCell>
                         <TableCell className="text-muted-foreground">{lead.phone || "—"}</TableCell>
                         <TableCell>
-                          <Badge variant={getScoreBadgeVariant(lead.ai_score)} className={getScoreColor(lead.ai_score)}>
-                            {lead.ai_score}/5
-                          </Badge>
+                          {/* A lead with no AI score says so — never a bare "/5". */}
+                          {formatAiScore(lead.ai_score).scored ? (
+                            <Badge variant={getScoreBadgeVariant(lead.ai_score)} className={getScoreColor(lead.ai_score)}>
+                              {formatAiScore(lead.ai_score).text}
+                            </Badge>
+                          ) : (
+                            <span className="text-xs text-muted-foreground" data-ai-score-unscored>{formatAiScore(lead.ai_score).text}</span>
+                          )}
                         </TableCell>
                         <TableCell>
                           {lead.intent ? (
@@ -2172,73 +2268,7 @@ export default function LeadsPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1">
-                            {/* AI Property Match Genius USED to sit here. It is a
-                                CONTACT capability (owner ruling), so it is gone
-                                from this screen rather than left disabled.
-                                A disabled control with no handler is INERT, and
-                                this repo holds a zero-inert-controls invariant
-                                (scripts/wired-surface-simulator.ts): a control
-                                that cannot reach a capability teaches an agent to
-                                ignore controls. The withdrawal is not silent —
-                                the banner above this table says what moved and
-                                where to, once, instead of a dead icon on every
-                                row. */}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleEnrich(lead.id)}
-                              disabled={actionLoading === lead.id || lead.status === "enriched"}
-                            >
-                              {actionLoading === lead.id ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <Sparkles className="h-4 w-4" />
-                              )}
-                            </Button>
-                            {/* Converted badge */}
-                            {convertedIds.has(lead.id) && convertSuccessMap[lead.id] ? (
-                              <a
-                                href={`/crm?contact=${convertSuccessMap[lead.id]}`}
-                                className="flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1 hover:bg-emerald-100"
-                              >
-                                <UserPlus className="h-3 w-3" />
-                                Open in CRM
-                              </a>
-                            ) : lead.agent_id === agentId &&
-                              lead.is_active &&
-                              (lead.lead_stage === "qualified" || lead.lead_stage === "claimed") ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 text-xs border-emerald-300 text-emerald-800 hover:bg-emerald-50"
-                                onClick={() => setConvertConfirmLead(lead)}
-                                disabled={convertingId === lead.id}
-                              >
-                                {convertingId === lead.id ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <UserPlus className="h-3 w-3 mr-1" />
-                                )}
-                                Convert
-                              </Button>
-                            ) : (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleConvertToContact(lead)}
-                                disabled={actionLoading === lead.id || lead.status === "converted"}
-                              >
-                                <UserPlus className="h-4 w-4" />
-                              </Button>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleReject(lead.id)}
-                              disabled={actionLoading === lead.id || lead.status === "rejected"}
-                            >
-                              <X className="h-4 w-4" />
-                            </Button>
+                            {renderLeadActions(lead)}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -2253,11 +2283,11 @@ export default function LeadsPage() {
 
         {/* Pagination */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-muted-foreground">
               Showing {(page - 1) * 10 + 1} to {Math.min(page * 10, total)} of {total} leads
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" onClick={() => setPage(page - 1)} disabled={page === 1}>
                 <ChevronLeft className="h-4 w-4" />
                 Previous
@@ -2297,11 +2327,8 @@ export default function LeadsPage() {
           userId={userId}
           onAssigned={() => {
             fetchLeads()
-            if (brokerageId) {
-              listUnassignedLeads({ brokerageId, limit: 1 })
-                .then((r) => setUnassignedCount(r.total ?? (r.leads?.length ?? 0)))
-                .catch(() => {})
-            }
+            // The one unassigned number moves with the assignment: re-read the tenant-wide stat.
+            if (brokerageId) void refreshPipelineStats(brokerageId, leadRowScope)
           }}
         />
       )}

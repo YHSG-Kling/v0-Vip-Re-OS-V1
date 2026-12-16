@@ -147,21 +147,25 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
       {/* Header bar (hidden in present mode unless hovered) */}
       {!presentMode && (
         <div className="border-b bg-white dark:bg-slate-950 sticky top-0 z-10">
-          <div className="mx-auto max-w-5xl px-4 py-3 flex items-center justify-between gap-4">
+          {/* WAVE 159 QZ (lane FF): on a phone the header STACKS — the property line keeps the full width (it used to be
+              squeezed to nothing by the actions beside it, so the deck no longer said which home it was for, the agent line
+              wrapped one word per line and Present ran off the right edge), and the actions wrap onto their own row under
+              it. From sm up it is the one row it always was. */}
+          <div className="mx-auto max-w-5xl px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-presentation-header>
             <div className="flex items-center gap-2 min-w-0">
-              <Button asChild variant="ghost" size="sm">
-                <Link href="/dashboard/listings"><ChevronLeft className="h-4 w-4" /></Link>
+              <Button asChild variant="ghost" size="sm" className="shrink-0">
+                <Link href="/dashboard/listings" aria-label="Back to listings"><ChevronLeft className="h-4 w-4" /></Link>
               </Button>
               <div className="min-w-0">
                 <p className="text-sm font-semibold truncate">
                   {presentation.propertyAddress ?? "Listing presentation"}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground truncate">
                   {presentation.agentName ?? "Agent"}{presentation.brokerageName ? ` · ${presentation.brokerageName}` : ""}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap" data-presentation-actions>
               <PresentationActions presentation={presentation} />
               <Badge variant="outline">{slideIdx + 1} / {total}</Badge>
               <Button size="sm" variant="outline" onClick={() => setPresentMode(true)} className="gap-1">
@@ -173,9 +177,12 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
       )}
 
       {/* Slide */}
-      <div className={presentMode ? "px-8 py-12 max-w-5xl mx-auto" : "max-w-5xl mx-auto px-4 py-8"}>
+      {/* WAVE 159 QZ (lane FF): on a phone the slide is shorter and less padded (min-h 40vh, p-5) so the Back / Next row
+          lands on the first screen instead of under the bottom nav and the launchers; sm and up keep 60vh and p-12. The
+          end of the page clears the bottom nav and launchers through the shell's own clearance (app-shell.tsx). */}
+      <div className={presentMode ? "px-8 py-12 max-w-5xl mx-auto" : "max-w-5xl mx-auto px-4 py-4 sm:py-8"}>
         <Card className={presentMode ? "border-slate-700 bg-slate-800 text-white" : ""}>
-          <CardContent className="p-8 sm:p-12 min-h-[60vh]">
+          <CardContent className={presentMode ? "p-8 sm:p-12 min-h-[60vh]" : "p-5 sm:p-12 min-h-[40vh] sm:min-h-[60vh]"} data-slide-card>
             <div className="flex items-center gap-2 mb-6">
               <Icon className={presentMode ? "h-5 w-5 text-emerald-400" : "h-5 w-5 text-emerald-600"} />
               <h2 className={`text-xl sm:text-2xl font-semibold ${presentMode ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>
@@ -187,7 +194,7 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
         </Card>
 
         {/* Per-slide nav */}
-        <div className="flex items-center justify-between mt-4">
+        <div className="flex items-center justify-between gap-2 mt-4" data-slide-nav>
           <Button variant="outline" disabled={slideIdx === 0} onClick={() => setSlideIdx(i => i - 1)}>
             <ChevronLeft className="h-4 w-4 mr-1" /> Back
           </Button>
@@ -233,7 +240,7 @@ function SlideContent({
     case "title": {
       const c = slide.content as { propertyAddress?: string; subtitle?: string }
       return (
-        <div className="text-center py-12">
+        <div className="text-center py-6 sm:py-12">
           <p className={`text-xs uppercase tracking-wider ${muted}`}>{c.subtitle ?? ""}</p>
           <p className={`text-3xl sm:text-4xl font-semibold mt-3 ${presentMode ? "text-white" : ""}`}>
             {c.propertyAddress ?? presentation.propertyAddress ?? ""}
