@@ -36,6 +36,7 @@ import { ReadinessRadar } from "@/app/academy/components/os/readiness-radar"
 import { TrainingProgressPanel } from "@/app/academy/components/os/training-progress-panel"
 import { AiTutorPanel } from "@/app/academy/components/os/ai-tutor-panel"
 import { EmbeddedLeaderboardWidget } from "@/app/academy/components/os/embedded-leaderboard-widget"
+import { CategoryCard } from "@/app/academy/components/os/academy-command-strip"
 import { designGalleryHref } from "@/lib/design-studio/gallery-link"
 
 
@@ -258,7 +259,7 @@ export default function AcademyPage() {
   }
 
   return (
-    <div className="container mx-auto py-8">
+    <div className="container mx-auto px-4 py-6 md:px-6 md:py-8">
       {/* OS Command Strip */}
       <AcademyCommandStrip
         agentName={agentName}
@@ -284,7 +285,8 @@ export default function AcademyPage() {
         {/* Main Content */}
         <div className="lg:col-span-3">
           <Tabs defaultValue="learning" className="space-y-4">
-            <TabsList>
+            {/* Wraps onto a second row below sm rather than cutting "My Path" and "AI Tutor" off a phone screen. */}
+            <TabsList className="h-auto w-full flex-wrap justify-start gap-1 sm:w-fit">
               <TabsTrigger value="learning">Learning Center</TabsTrigger>
               <TabsTrigger value="marketplace">Template Marketplace</TabsTrigger>
               <TabsTrigger value="community">Community</TabsTrigger>
@@ -366,21 +368,22 @@ export default function AcademyPage() {
             />
           </div>
 
-          {/* Education Videos CTA */}
+          {/* Client education videos CTA — retitled (wave 159 QZ, lane FG): these are videos an agent SHARES with clients,
+              not training, so the screen no longer says "Video Training — no videos" directly above "here are videos". */}
           <div
-            className="flex items-center justify-between p-4 border rounded-xl bg-muted/50 hover:bg-muted transition-colors cursor-pointer"
+            className="flex flex-col gap-3 p-4 border rounded-xl bg-muted/50 hover:bg-muted transition-colors cursor-pointer sm:flex-row sm:items-center sm:justify-between"
             onClick={() => window.location.href = "/dashboard/videos/education"}
           >
             <div className="flex items-center gap-3">
-              <div className="p-2 bg-primary/10 rounded-lg">
+              <div className="p-2 bg-primary/10 rounded-lg shrink-0">
                 <Play className="h-5 w-5 text-primary" />
               </div>
               <div>
-                <p className="font-semibold">Education Videos</p>
+                <p className="font-semibold">Client education videos (to share)</p>
                 <p className="text-sm text-muted-foreground">Ready-made buyer &amp; seller education videos with AI narration</p>
               </div>
             </div>
-            <Button variant="outline" size="sm" onClick={(e: React.MouseEvent) => { e.stopPropagation(); window.location.href = "/dashboard/videos/education" }}>
+            <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={(e: React.MouseEvent) => { e.stopPropagation(); window.location.href = "/dashboard/videos/education" }}>
               Browse Videos
             </Button>
           </div>
@@ -401,7 +404,28 @@ export default function AcademyPage() {
             {loading ? (
               <p className="text-muted-foreground">Loading...</p>
             ) : visibleResources.length === 0 ? (
-              <p className="text-muted-foreground">{resourceType ? "No resources in this category yet." : "No resources found"}</p>
+              resourceType ? (
+                <p className="text-muted-foreground">This course is being prepared — it appears here once a manager publishes it.</p>
+              ) : searchQuery.trim() ? (
+                <p className="text-muted-foreground">No resources match &ldquo;{searchQuery.trim()}&rdquo;. Try another word, or clear the search.</p>
+              ) : (
+                // THE EMPTY LIBRARY (wave 159 QZ, lane FG; owner ruling: a missing course is being prepared, never a dead
+                // end). The courses come from the curriculum author (see CategoryCard in app/academy/components/os/academy-command-strip.tsx).
+                <Card>
+                  <CardContent className="flex flex-col gap-3 p-6 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm text-muted-foreground">
+                      Your brokerage&apos;s courses are being prepared — the Academy builds a course for each activity you do.
+                      Start with a learning path, or{" "}
+                      <a href={designGalleryHref("learning")} className="font-medium underline underline-offset-4">print a client guide</a>{" "}
+                      meanwhile.
+                    </p>
+                    <Button className="w-full shrink-0 sm:w-auto" onClick={handleGenerateLearningPath} disabled={generatingPath}>
+                      <Route className="mr-2 h-4 w-4" />
+                      {generatingPath ? "Generating…" : "Generate My Learning Path"}
+                    </Button>
+                  </CardContent>
+                </Card>
+              )
             ) : (
               visibleResources
                 .slice(0, 10)
@@ -632,33 +656,8 @@ export default function AcademyPage() {
   )
 }
 
-// Component: Category Card — a real control: click filters "Popular Resources" to this type
-// (wave 141, lane 141I; it was a cursor-pointer card with no handler).
-function CategoryCard({ icon: Icon, title, count, description, active, onSelect }: any) {
-  return (
-    <Card
-      role="button"
-      tabIndex={0}
-      aria-pressed={!!active}
-      onClick={onSelect}
-      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect?.() } }}
-      className={`cursor-pointer hover:shadow-md transition-shadow outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-primary ring-1 ring-primary" : ""}`}
-    >
-      <CardContent className="pt-6">
-        <div className="flex items-center gap-3 mb-3">
-          <div className="p-2 bg-primary/10 rounded-lg">
-            <Icon className="h-6 w-6" />
-          </div>
-          <div>
-            <h3 className="font-semibold">{title}</h3>
-            <p className="text-sm text-muted-foreground">{count} resources</p>
-          </div>
-        </div>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </CardContent>
-    </Card>
-  )
-}
+// TOMBSTONE (wave 159 · round QZ · lane FG): the local CategoryCard moved, unchanged in behavior except its count line, to
+// app/academy/components/os/academy-command-strip.tsx (CategoryCard + categoryCountLabel) — imported above.
 
 // Component: Resource Card — opens the in-app module reader (records the view server-side)
 function ResourceCard({ type, title, author, views, estimatedMinutes, onOpen }: any) {

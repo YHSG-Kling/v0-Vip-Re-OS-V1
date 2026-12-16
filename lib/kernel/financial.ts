@@ -592,7 +592,12 @@ export async function loadFinancialWorkspace(
     // (unresolved) is not `true`, so a caller that never resolved the fact gets
     // exactly today's answer (§4, fail closed).
     if (ctx.isTenantPrincipal === true) accessLevel = "brokerage"
-    if (ctx.userType === "broker" || ctx.userType === "admin") accessLevel = "brokerage"
+    // WAVE 159 · ROUND QZ · LANE FG — BROKERAGE SCOPE IS THE BOOKS ROSTER, NOT TWO OF ITS SPELLINGS. This line was the
+    // literal `userType === "broker" || userType === "admin"`, so a broker OWNER and a broker admin — the seats that keep
+    // the books, admitted by every money gate below (isBrokerageFinanceAdmin) and by /dashboard/financials/brokerage
+    // itself — got accessLevel "personal" here. /dashboard/financials routes on this answer, so the owner of an
+    // established brokerage was sent to a personal page with no agent row behind it. Same predicate as the gates now.
+    if (isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) accessLevel = "brokerage"
     if (isSuperadmin) accessLevel = "system"
 
     if (ctx.agentId) {

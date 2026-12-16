@@ -13,8 +13,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
-  ArrowLeft, Search, MessageCircle, Phone, Mail, FileText, HelpCircle,
-  ExternalLink, ShieldCheck, BookOpen, Users, ThumbsUp, Clock, Plus,
+  Search, MessageCircle, Phone, Mail, FileText, HelpCircle,
+  ExternalLink, ShieldCheck, BookOpen, Users, ThumbsUp, Clock, Plus, ShieldAlert, ArrowRight,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import {
@@ -39,6 +39,14 @@ const EXTERNAL_RESOURCES = [
   { href: "https://www.realtor.com/advice/", title: "Market Insights", desc: "Real estate news and advice", icon: BookOpen },
 ]
 
+/** PURE — what the empty articles card says. Before any search the knowledge base is simply empty (not a failed search);
+ *  after one, the search found nothing. Both point at the ticket button in "Still need help?" (wave 159 QZ, lane FG). */
+export function helpArticlesEmptyCopy(searchedFor: string | null): string {
+  return searchedFor
+    ? `No help articles match "${searchedFor}". Try a different search, or raise a ticket.`
+    : "Your brokerage hasn't published help articles yet — raise a ticket and support will answer."
+}
+
 export function HelpCenterClient({
   brokerageName, supportEmail, supportPhone, initialArticles, initialTickets,
   ticketsError, canRaiseWithPlatform,
@@ -57,6 +65,9 @@ export function HelpCenterClient({
 }) {
   const { toast } = useToast()
   const [query, setQuery] = useState("")
+  // The query the CURRENT article list answers — null until a search has run. The empty-list copy keys on this, not on
+  // what is typed in the box: "No help articles found. Try a different search" used to show before any search ran.
+  const [searchedFor, setSearchedFor] = useState<string | null>(null)
   const [articles, setArticles] = useState<HelpArticle[]>(initialArticles)
   const [searching, setSearching] = useState(false)
   const [tickets, setTickets] = useState<SupportTicket[]>(initialTickets)
@@ -68,7 +79,7 @@ export function HelpCenterClient({
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault()
     setSearching(true)
-    try { setArticles(await searchHelp(query)) } finally { setSearching(false) }
+    try { setArticles(await searchHelp(query)); setSearchedFor(query.trim() || null) } finally { setSearching(false) }
   }
 
   async function openHelp(a: HelpArticle) {
@@ -86,20 +97,17 @@ export function HelpCenterClient({
 
   return (
     <div className="min-h-screen bg-background">
+      {/* Header (wave 159 QZ, lane FG): the "Back to Dashboard" button took half a phone's width beside a heading squeezed
+          into a 130px column — the breadcrumb and the bottom nav already go back. The Fraud & Trust Network is its own
+          card under Industry Resources now, not a clause in this subtitle. */}
       <div className="border-b bg-card">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-4">
-          <Link href="/dashboard">
-            <Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4 mr-2" />Back to Dashboard</Button>
-          </Link>
-          <div className="h-8 w-px bg-border" />
-          <div>
-            <h1 className="text-2xl font-bold">Help & Support</h1>
-            <p className="text-sm text-muted-foreground">Search help articles or raise a support ticket · <Link href="/dashboard/fraud-network" className="underline">Fraud &amp; Trust Network</Link> (report a scam privately, read shared warnings)</p>
-          </div>
+        <div className="max-w-5xl mx-auto px-4 py-4 sm:px-6">
+          <h1 className="text-2xl font-bold">Help &amp; Support</h1>
+          <p className="text-sm text-muted-foreground">Search help articles or raise a support ticket with {brokerageName || "your brokerage"}.</p>
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-6 py-8">
+      <div className="max-w-5xl mx-auto px-4 py-6 sm:px-6 sm:py-8">
         <Tabs defaultValue="help" className="space-y-6">
           <TabsList>
             <TabsTrigger value="help" className="gap-1"><HelpCircle className="h-4 w-4" />Help Center</TabsTrigger>
@@ -113,7 +121,7 @@ export function HelpCenterClient({
                 <form onSubmit={handleSearch} className="relative flex gap-2">
                   <div className="relative flex-1">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input placeholder="Search for help topics..." className="pl-10" value={query} onChange={(e) => setQuery(e.target.value)} />
+                    <Input placeholder="Search help…" aria-label="Search help articles" className="pl-10" value={query} onChange={(e) => setQuery(e.target.value)} />
                   </div>
                   <Button type="submit" disabled={searching}>{searching ? "Searching…" : "Search"}</Button>
                 </form>
@@ -128,7 +136,7 @@ export function HelpCenterClient({
               <CardContent className="space-y-2">
                 {articles.length === 0 ? (
                   <p className="text-sm text-muted-foreground py-4 text-center">
-                    No help articles found{query ? ` for "${query}"` : ""}. Try a different search or raise a ticket below.
+                    {helpArticlesEmptyCopy(searchedFor)}
                   </p>
                 ) : (
                   articles.map((a) => (
@@ -157,9 +165,12 @@ export function HelpCenterClient({
             <Card className="bg-primary/5 border-primary/20">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2"><MessageCircle className="h-5 w-5 text-primary" />Still need help?</CardTitle>
-                <CardDescription>Reach {brokerageName || "your brokerage"} support directly, or raise a ticket from the My Tickets tab.</CardDescription>
+                <CardDescription>Raise a ticket and {brokerageName || "your brokerage"} support will answer, or reach them directly.</CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-wrap gap-4">
+              <CardContent className="flex flex-wrap gap-3">
+                {/* The primary way to get help, reachable from the tab that opens by default — it used to live only
+                    inside My Tickets, while this card and the articles card both pointed at it. */}
+                <NewTicketDialog canRaiseWithPlatform={canRaiseWithPlatform} onCreated={(t) => setTickets((cur) => [t, ...cur])} />
                 {supportPhone && (
                   <Button variant="outline" asChild><a href={`tel:${supportPhone}`}><Phone className="h-4 w-4 mr-2" aria-hidden />{supportPhone}</a></Button>
                 )}
@@ -175,6 +186,12 @@ export function HelpCenterClient({
                 <CardDescription>Helpful external references</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Link href="/dashboard/fraud-network"
+                      className="flex items-center gap-3 p-4 rounded-lg border hover:bg-accent/50 transition-colors">
+                  <div className="p-2 rounded-lg bg-muted"><ShieldAlert className="h-4 w-4" /></div>
+                  <div className="flex-1"><p className="font-medium">Fraud &amp; Trust Network</p><p className="text-sm text-muted-foreground">Report a scam privately and read shared warnings</p></div>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                </Link>
                 {EXTERNAL_RESOURCES.map((r) => {
                   const Icon = r.icon
                   return (
@@ -192,7 +209,7 @@ export function HelpCenterClient({
 
           {/* ── MY TICKETS ── */}
           <TabsContent value="tickets" className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-lg font-semibold">My Support Tickets</h2>
                 <p className="text-sm text-muted-foreground">Track requests you've raised with support.</p>
@@ -301,7 +318,7 @@ function NewTicketDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Ticket</Button></DialogTrigger>
+      <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New ticket</Button></DialogTrigger>
       <DialogContent>
         <DialogHeader><DialogTitle>Raise a support ticket</DialogTitle></DialogHeader>
         <div className="space-y-4">

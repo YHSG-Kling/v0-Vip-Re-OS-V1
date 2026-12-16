@@ -1,7 +1,9 @@
 "use client"
 
+import type { ComponentType } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Card, CardContent } from "@/components/ui/card"
 import { GraduationCap, Sparkles, Loader2, Trophy } from "lucide-react"
 
 interface AcademyCommandStripProps {
@@ -24,27 +26,30 @@ export function AcademyCommandStrip({
   generating,
 }: AcademyCommandStripProps) {
   const progressPercent = totalContent > 0 ? Math.round((completedCount / totalContent) * 100) : 0
+  // Nothing assigned is not "0% — behind" (wave 159 QZ, lane FG): with no course in the library the bar is replaced by a
+  // plain statement, never a 0% bar over "0/0".
+  const nothingAssigned = !(totalContent > 0)
 
   return (
     <div className="rounded-lg bg-gradient-to-r from-emerald-700 to-teal-800 text-white p-6 mb-6">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/20">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white/20">
             <GraduationCap className="h-6 w-6" />
           </div>
           <div>
             <h1 className="text-xl font-bold">Academy & Training Center</h1>
             <p className="text-emerald-100 text-sm">
-              Welcome back, {agentName}. {completedCount}/{totalContent} resources completed.
+              Welcome back, {agentName}.{nothingAssigned ? "" : ` ${completedCount}/${totalContent} resources completed.`}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3">
           {currentPoints !== undefined && (
             <div className="flex items-center gap-2">
-              <Trophy className="h-5 w-5 text-amber-300" />
-              <span className="font-semibold">{currentPoints.toLocaleString()} pts</span>
+              <Trophy className="h-5 w-5 shrink-0 text-amber-300" />
+              <span className="font-semibold whitespace-nowrap">{currentPoints.toLocaleString()} pts</span>
               {currentTier && (
                 <Badge variant="secondary" className="bg-white/20 text-white border-0">
                   {currentTier}
@@ -56,7 +61,7 @@ export function AcademyCommandStrip({
           <Button
             onClick={onGenerateLearningPath}
             disabled={generating}
-            className="bg-white text-emerald-800 hover:bg-emerald-50"
+            className="w-full bg-white text-emerald-800 hover:bg-emerald-50 sm:w-auto"
           >
             {generating ? (
               <>
@@ -73,19 +78,84 @@ export function AcademyCommandStrip({
         </div>
       </div>
 
-      {/* Progress bar */}
-      <div className="mt-4">
-        <div className="flex items-center justify-between text-sm mb-1">
-          <span className="text-emerald-100">Learning Progress</span>
-          <span className="font-medium">{progressPercent}%</span>
+      {/* Progress bar — only when there is something to make progress on. */}
+      {nothingAssigned ? (
+        <p className="mt-4 text-sm text-emerald-100">No courses assigned yet — your brokerage&apos;s courses are being prepared.</p>
+      ) : (
+        <div className="mt-4">
+          <div className="flex items-center justify-between text-sm mb-1">
+            <span className="text-emerald-100">Learning Progress</span>
+            <span className="font-medium">{progressPercent}%</span>
+          </div>
+          <div className="h-2 bg-white/20 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-white rounded-full transition-all duration-500"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
         </div>
-        <div className="h-2 bg-white/20 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-white rounded-full transition-all duration-500"
-            style={{ width: `${progressPercent}%` }}
-          />
-        </div>
-      </div>
+      )}
     </div>
+  )
+}
+
+/**
+ * A RESOURCE CATEGORY ON THE ACADEMY'S LEARNING CENTER — the row of cards right under this strip, moved here from
+ * app/academy/page.tsx (wave 159 · round QZ · lane FG) so the count line can be driven and judged on its own
+ * (scripts/wave159-fg-guard.ts). It lives beside the strip rather than in a module of its own: the app's first-party
+ * module union sits at its cap (scripts/wave159-qb-guard.ts QB-CAP).
+ *
+ * OWNER RULING: when there is no course for an activity, the arbiter creates it with the managers' help. That path exists:
+ * the education-delivery cron's curriculum author (lib/education/curriculum-author.ts, the recruiting manager) mines the
+ * brokerage's own work for proven gaps and authors each course as a gated draft on learning_modules for a manager to
+ * publish. So a category with nothing published yet is "Course being prepared" — never "0 resources", which read as a
+ * dead end on the data tenant.
+ */
+export function categoryCountLabel(count: number | null | undefined): string {
+  const n = typeof count === "number" && Number.isFinite(count) ? count : 0
+  if (n <= 0) return "Course being prepared"
+  return `${n} ${n === 1 ? "resource" : "resources"}`
+}
+
+export function CategoryCard({
+  icon: Icon,
+  title,
+  count,
+  description,
+  active,
+  onSelect,
+}: {
+  icon: ComponentType<{ className?: string }>
+  title: string
+  count: number
+  description: string
+  active?: boolean
+  onSelect?: () => void
+}) {
+  const preparing = !(count > 0)
+  return (
+    <Card
+      role="button"
+      tabIndex={0}
+      aria-pressed={!!active}
+      onClick={onSelect}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect?.() } }}
+      className={`cursor-pointer hover:shadow-md transition-shadow outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-primary ring-1 ring-primary" : ""}`}
+    >
+      <CardContent className="pt-6">
+        <div className="flex items-center gap-3 mb-3">
+          <div className="p-2 bg-primary/10 rounded-lg">
+            <Icon className="h-6 w-6" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="font-semibold">{title}</h3>
+            <p className={`text-sm ${preparing ? "text-amber-700" : "text-muted-foreground"}`}>{categoryCountLabel(count)}</p>
+          </div>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {preparing ? "The Academy builds this course from your brokerage's own work; it appears here once a manager publishes it." : description}
+        </p>
+      </CardContent>
+    </Card>
   )
 }

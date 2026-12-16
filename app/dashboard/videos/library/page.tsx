@@ -16,7 +16,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import {
   FileText,
-  Plus,
   Search,
   Grid,
   List,
@@ -54,7 +53,7 @@ import {
   recordVideoEngagementEvent,
 } from "@/app/actions/video-generation"
 import { VideoGenerationButtons } from "@/app/components/video/VideoGenerationButtons"
-import { VideosDashboard } from "@/app/components/features/video/VideosDashboard"
+import { VideosDashboard, VideoLibraryHeader, VideoLibraryEmptyState } from "@/app/components/features/video/VideosDashboard"
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 //
@@ -507,28 +506,16 @@ function VideoLibraryContent() {
   return (
     <div className="min-h-screen bg-background">
       <div className="container mx-auto py-8 px-4">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">My Videos</h1>
-            <p className="text-muted-foreground mt-1">
-              Manage your scripts, pipeline, and video analytics
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => { void handleQueueYouTube() }}>
-              <Share2 className="h-4 w-4 mr-2" />
-              Send approved videos to YouTube
-            </Button>
-            <Button onClick={() => router.push("/dashboard/videos/create")}>
-              <Plus className="h-4 w-4 mr-2" />
-              Create Video
-            </Button>
-          </div>
-        </div>
+        {/* Header — wraps below sm, "Create video" first; the YouTube queue is disabled until a video is approved
+            (VideoLibraryHeader in app/components/features/video/VideosDashboard.tsx, wave 159 QZ lane FG). */}
+        <VideoLibraryHeader
+          approvedCount={stats.approved}
+          onCreate={() => router.push("/dashboard/videos/create")}
+          onQueueYouTube={() => { void handleQueueYouTube() }}
+        />
 
         {/* Tab Navigation */}
-        <div className="flex gap-1 border-b mb-8">
+        <div className="flex gap-1 border-b mb-8 overflow-x-auto">
           <Link
             href="/dashboard/videos/library"
             className="flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 border-primary text-primary"
@@ -552,8 +539,10 @@ function VideoLibraryContent() {
           </Link>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+        {/* Stats beside the AI Videos snapshot — one row at lg, so the snapshot no longer sits alone in a max-w-md column
+            with a ~640px blank block beside it (wave 159 QZ, lane FG). */}
+        <div className="mb-8 grid gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-4 lg:col-span-2">
           <Card>
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
@@ -616,11 +605,12 @@ function VideoLibraryContent() {
             This is the page the /dashboard/video redirect chain actually
             lands on, and the natural place for an at-a-glance summary above
             the full script grid below. */}
-        <div className="mb-6 max-w-md">
-          <VideosDashboard />
+        <VideosDashboard />
         </div>
 
-        {/* Filters */}
+        {/* Filters — only when there is something to filter: at 0 scripts the card offered a search and three
+            filters over nothing (wave 159 QZ, lane FG). */}
+        {scripts.length > 0 && (
         <Card className="mb-6">
           <CardContent className="p-4">
             <div className="flex flex-col md:flex-row gap-4">
@@ -687,21 +677,24 @@ function VideoLibraryContent() {
             </div>
           </CardContent>
         </Card>
+        )}
 
         {/* Script Grid/List */}
         {loading ? (
           <Loading />
+        ) : scripts.length === 0 ? (
+          // THE empty state — one message, one button (VideoLibraryEmptyState, beside VideoLibraryHeader).
+          <VideoLibraryEmptyState onCreate={() => router.push("/dashboard/videos/create")} />
         ) : filteredScripts.length === 0 ? (
+          // Scripts exist; the search or a filter matched none of them. Not "no scripts" — a search did run.
           <Card>
-            <CardContent className="p-16 text-center">
-              <FileText className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-              <h3 className="text-lg font-medium text-foreground mb-2">No scripts found</h3>
-              <p className="text-muted-foreground mb-4">
-                Create your first AI-generated script
-              </p>
-              <Button onClick={() => router.push("/dashboard/videos/create")}>
-                <Plus className="h-4 w-4 mr-2" />
-                Create Script
+            <CardContent className="p-10 text-center">
+              <p className="text-muted-foreground mb-3">No scripts match your search or filters.</p>
+              <Button
+                variant="outline"
+                onClick={() => { setSearchQuery(""); setTypeFilter("all"); setStatusFilter("all"); setTemplateFilter("all") }}
+              >
+                Clear search and filters
               </Button>
             </CardContent>
           </Card>

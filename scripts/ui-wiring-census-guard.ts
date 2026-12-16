@@ -644,7 +644,11 @@ async function main() {
   const contactPages = walkTs(join(ROOT, "app/crm/contacts/[contactId]")).filter((f) => /\/page\.tsx$|client\.tsx$/.test(f)).map((f) => stripComments(readFileSync(f, "utf8"))).join("\n")
   check("C4 embedded intelligence is MOUNTED, not merely exported: NextBestActionPanel on the CRM board, AgentNextBestActions on the agent dashboard, follow-up + buyer-insights cards on the contact detail", /<NextBestActionPanel\b/.test(crm) && /<AgentNextBestActions\b/.test(agent) && /followup-card/.test(contactPages) && /buyer-insights-panel/.test(contactPages))
   const academy = read("app/academy/page.tsx")
-  check("C5 the academy category cards are controls (onSelect wired, aria-pressed, list filtered by resourceType)", /onSelect=\{\(\) => setResourceType/.test(academy) && /aria-pressed=/.test(academy) && /visibleResources/.test(academy))
+  // PIN MOVED (wave 159 · round QZ · lane FG): the card component left page.tsx for app/academy/components/os/academy-command-strip.tsx
+  // (its count line is judged by test:wave159-fg). Same assertion: the page mounts the card with onSelect wired to the filter,
+  // and the CARD carries aria-pressed.
+  const academyCategoryCard = read("app/academy/components/os/academy-command-strip.tsx")
+  check("C5 the academy category cards are controls (onSelect wired, aria-pressed, list filtered by resourceType)", /onSelect=\{\(\) => setResourceType/.test(academy) && /<CategoryCard\b/.test(academy) && /aria-pressed=/.test(academyCategoryCard) && /visibleResources/.test(academy))
   // ── wave 142 (lane 142H): the surfaces this lane wired — rules, not waypoints ──
   const comingSoon = read("app/components/dashboard/listings/lifecycle/coming-soon-command-card.tsx")
   const socialAction = read("app/actions/social-media-automation.ts"), emailAction = read("app/actions/email-campaigns.ts")
