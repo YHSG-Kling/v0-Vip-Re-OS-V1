@@ -15,6 +15,9 @@
 //   3. ABSENCE of data ⇒ ALLOW. We only HOLD on an explicit approval_required signal
 //      (broker override or a persisted eval-derived posture), never by missing config — so
 //      an unconfigured manager keeps working.
+//      ONE EXCEPTION (wave 159 round QZ, owner directive 2026-12-15 §2): a MACHINE actor (MACHINE_ACTOR_MANAGERS — the AI ISA)
+//      sending on its own to a CLIENT (a contact) with no recorded posture is HELD unless a recorded standing grant a person
+//      signed covers it (input.machineSend, set only by dispatch). "No policy" is not consent for a machine on someone's client.
 //
 // NOT server-only (simulator-driven, like the rest of the managers layer).
 
@@ -40,6 +43,10 @@ export const SYSTEM_SOURCE_TO_MANAGER: Readonly<Record<string, ManagerKey>> = {
   newsletter: "campaign_orchestrator",
   ai_isa: "ai_isa",
   ghost_recovery: "ai_isa",
+  // WAVE 159 round QZ (lane QA — owner DIRECTIVE §2, "AI ISA is a machine actor under explicit scoped policy grants … never
+  // self-grants"): the AI ISA's contact engagements (app/actions/ai-isa/engage-contact.ts, email and text) are the AI ISA too.
+  // Unmapped, they were never gated, so a machine messaged a client on its own with no policy on record.
+  ai_isa_contact: "ai_isa",
 }
 
 /** Resolve the acting manager for a send: explicit key wins, else infer from systemSource. */
@@ -75,7 +82,17 @@ export interface AutonomyDecisionInput {
    *  ≥ MIN_AUTHORITY_FOR_RISK.COMMUNICATION (3). Sits BELOW both halts, can only hold, never grants.
    *  Absent = not consulted (today's behaviour). */
   authorityLevel?: AuthorityLevel | null
+  /** WAVE 159 round QZ (lane QA — owner directive 2026-12-15 §2: "AI ISA acts under explicit, scoped policy grants as a machine
+   *  actor"). Set ONLY by the send path (lib/providers/dispatch.ts autonomyGate) for a MACHINE actor's own send to a CLIENT (a
+   *  contact — an agent's work, not the brokerage's lead desk). With no recorded posture (effective null) and no recorded
+   *  standing grant covering it, the send is HELD: "no policy" never reads as "allowed" for a machine acting on someone's client.
+   *  A lead touch keeps the tenant's AI ISA rule (on unless the tenant turns it off). Absent = not consulted — every other
+   *  caller, and every non-send reaction, decides exactly as before. */
+  machineSend?: { toClient: boolean; standingGrant: boolean; grantNote?: string | null } | null
 }
+
+/** Managers that act as MACHINE actors on a client on their own initiative (they compose and release without a person). */
+export const MACHINE_ACTOR_MANAGERS: ReadonlySet<string> = new Set(["ai_isa"])
 
 export interface AutonomyDecision {
   allow: boolean
@@ -126,6 +143,17 @@ export function autonomyDecision(input: AutonomyDecisionInput): AutonomyDecision
       held: true,
       posture: "approval_required",
       reason: `${input.managerKey} is at authority level ${input.authorityLevel} (${AUTHORITY_LEVEL_LABELS[input.authorityLevel]}) — an autonomous outbound message needs level ${commMin}; route to the approval queue`,
+    }
+  }
+
+  // MACHINE ACTOR, NO POLICY — fail closed (wave 159 round QZ): below the halts and the ladder, above the posture. Only an
+  // EXPLICIT posture the tenant recorded, or a standing grant a person signed, lets the machine message a client unattended.
+  if (input.machineSend?.toClient && input.effective == null && !input.machineSend.standingGrant && MACHINE_ACTOR_MANAGERS.has(input.managerKey)) {
+    return {
+      allow: false,
+      held: true,
+      posture: "approval_required",
+      reason: `The AI ISA has no recorded autonomy setting and no standing grant covers this message to a client (${input.machineSend.grantNote ?? "none on record"}) — held for a person to approve`,
     }
   }
 

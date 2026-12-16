@@ -183,11 +183,13 @@ export interface DecisionRailAuthority {
  *  Drawn for platform staff only — a tenant seat's markup never carries it. */
 const ACT_AS_HREF = "/dashboard/superadmin/brokerages"
 
+// WAVE 159 round QZ (lane QA): a review seat MAY decide the client messages the delegated-authority rule gives it — those reach
+// it as cards (decisionRailFor `delegated`). These lines are for the moment when none waiting is theirs.
 const REVIEW_LINE: Readonly<Record<string, string>> = {
-  compliance_officer: "You see what is waiting and how late it is, and you correct the work behind it on its own page. Approval and payment stay with a broker or the brokerage owner.",
-  team_lead: "You see what your teams have waiting. A broker or the brokerage owner approves what is released.",
-  broker_admin: "You see everything waiting. A broker or the brokerage owner approves what is released.",
-  agent: "You see what is waiting on your work. Releasing it is a broker's or the brokerage owner's decision.",
+  compliance_officer: "Nothing waiting is yours to decide right now — a client message in the offices you cover appears here as a card. You correct other work on its own page; payment stays with a broker or the brokerage owner.",
+  team_lead: "Nothing your teams have waiting is yours to decide right now — a client message of one of your agents appears here as a card.",
+  broker_admin: "Nothing in your offices is yours to decide right now — a client message there appears here as a card.",
+  agent: "Nothing waiting on your work is yours to decide right now — a message to one of your own clients appears here as a card.",
 }
 
 /** Counts, never content: how many wait, how many are past the response target, and which managers drafted them. */
@@ -201,7 +203,17 @@ function railTotals(actions: readonly CommandCenterAction[]): NonNullable<Decisi
  *  loadCommandCenter). Only a seat that may DECIDE is handed actions. FAIL CLOSED: an unknown seat reviews, never decides;
  *  review seats and platform staff get counts and an empty list, so no draft, recipient or body they may not act on reaches
  *  their browser. A rationale that carries a stored key is replaced with plain words before it leaves the server. */
-export function decisionRailFor(input: { actions: readonly CommandCenterAction[]; userType: string | null; isPlatform: boolean }): { authority: DecisionRailAuthority; actions: CommandCenterAction[] } {
+/** WAVE 159 round QZ (lane QA, directive §2 "Show decision cards to eligible team lead, broker admin, compliance officer,
+ *  assigned agent, TC and human ISA, and solo owner"): the client messages THIS person may decide, as the delegated-authority
+ *  loader judged them (lib/kernel/approval-authority.ts listDecisionCardsForActor — the same judge the door applies at
+ *  execution). Given, a seat outside the approver roster is handed exactly those cards (and counts for everything else); an
+ *  approver seat's client messages are cut to them too, so a card is never offered where the door refuses. */
+export interface DelegatedDecisions {
+  actionIds: readonly string[]
+  cards: Readonly<Record<string, { ownerName: string; whyYou: string; alternates: readonly string[]; routedTo: string | null; revision?: string | null }>>
+}
+
+export function decisionRailFor(input: { actions: readonly CommandCenterAction[]; userType: string | null; isPlatform: boolean; delegated?: DelegatedDecisions | null }): { authority: DecisionRailAuthority; actions: CommandCenterAction[] } {
   if (input.isPlatform) {
     return {
       authority: {
@@ -213,17 +225,65 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
     }
   }
   const seat = (input.userType ?? "").trim()
+  const delegated = input.delegated ?? null
+  const mine = delegated ? new Set(delegated.actionIds) : null
+  const withCard = (a: CommandCenterAction): CommandCenterAction => {
+    const c = delegated?.cards[a.id]
+    return c ? { ...a, authority: { ownerName: c.ownerName, whyYou: c.whyYou, alternates: [...c.alternates], routedTo: c.routedTo, revision: c.revision ?? null } } : a
+  }
+  const plain = (a: CommandCenterAction): CommandCenterAction => ({ ...a, rationale: a.rationale === null ? null : plainOr(a.rationale, `${a.managerLabel} proposed this. Its stated reason is not in plain words; open the item to read the draft.`) })
+  if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat) && mine && mine.size > 0) {
+    const handed = input.actions.filter((a) => a.queue === "client_message" && mine.has(a.id))
+    if (handed.length > 0) {
+      const rest = input.actions.filter((a) => !handed.includes(a))
+      return {
+        authority: {
+          mode: "decide", canDecide: true,
+          line: `You decide the client messages that are yours to decide — each card says why.${rest.length ? ` ${plural(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
+          totals: null, actAsHref: null,
+        },
+        actions: handed.map((a) => withCard(plain(a))),
+      }
+    }
+  }
   if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat)) {
     return {
       authority: { mode: "review", canDecide: false, line: REVIEW_LINE[seat] ?? "You see what is waiting. A broker or the brokerage owner decides it.", totals: railTotals(input.actions), actAsHref: null },
       actions: [],
     }
   }
-  const actions = input.actions.map((a) => ({ ...a, rationale: a.rationale === null ? null : plainOr(a.rationale, `${a.managerLabel} proposed this. Its stated reason is not in plain words; open the item to read the draft.`) }))
+  const actions = input.actions.filter((a) => !mine || a.queue !== "client_message" || mine.has(a.id)).map((a) => withCard(plain(a)))
   return {
     authority: { mode: "decide", canDecide: true, line: "You decide these. Approve sends or releases the item, Reject stops it, and every decision is recorded.", totals: null, actAsHref: null },
     actions,
   }
+}
+
+/** What the next best action may say about deciding it (wave 159 round QZ, lane QA — lane QU0's cross-lane finding: on a team
+ *  lead's Command Center the dark card said "Decide now" while the rail said a broker decides the same item). */
+export interface NextActionVerdict {
+  /** The rail holds at least one of the item's drafts as a card this viewer may decide. */
+  mayDecide: boolean
+  /** How many of the item's drafts (the ids it names) are this viewer's to decide, and how many it names. */
+  mine: number
+  of: number
+  /** When none is theirs: who the one selection routes it to, in plain words — null when it could not be named. */
+  decidedBy: string | null
+}
+
+/** PURE — the next best action's verdict, read off the SAME rail the cards come from (decisionRailFor over the delegated cards of
+ *  lib/kernel/approval-authority.ts listDecisionCardsForActor), so the panel and the card for the same item can never disagree:
+ *  the panel offers "Decide now" exactly when the rail holds one of the item's drafts as a card this viewer may decide. Null for
+ *  an item that does not stand for drafted actions (a deal, a figure, an incident — decided on its own page, not on the rail).
+ *  FAIL CLOSED: a rail that may not decide holds nothing, so the verdict is "not yours". */
+export function nextActionVerdictFor(input: { item: Pick<ExceptionItem, "managers" | "evidence"> | null; rail: { authority: DecisionRailAuthority; actions: readonly CommandCenterAction[] }; decidedBy?: string | null }): NextActionVerdict | null {
+  const item = input.item
+  if (!item || !item.managers?.length) return null
+  const ids = item.evidence.ids ?? []
+  if (ids.length === 0) return null
+  const handed = new Set(input.rail.authority.canDecide ? input.rail.actions.map((a) => a.id) : [])
+  const mine = ids.filter((id) => handed.has(id)).length
+  return { mayDecide: mine > 0, mine, of: ids.length, decidedBy: mine > 0 ? null : (input.decidedBy ?? null) }
 }
 
 /** PURE — what ran without a person, and over which window, in the words the panel and the rail both print (one sentence, so
@@ -277,6 +337,8 @@ export interface ExceptionsFirstPanelProps {
   workspaces?: WorkspaceStrip | null
   /** The decision rail (command-center-client.tsx DecisionRail), placed beside the work. */
   rail?: ReactNode
+  /** The next best action's verdict from the same rail (nextActionVerdictFor). Absent: the item's own door and ask, unjudged. */
+  verdict?: NextActionVerdict | null
 }
 
 /** The focus panel's rings — decoration only (aria-hidden), drawn in champagne at low opacity on midnight. */
@@ -291,7 +353,7 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   const top = exceptions[0] ?? null
@@ -378,11 +440,18 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                   <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Money at risk</dt><dd className="mt-1 font-display text-title tabular-nums">{top.exposureCents !== null ? usd(top.exposureCents) : "Not measured"}</dd></div>
                 </dl>
                 <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
-                  <a href={top.door.href} className={`inline-flex min-h-touch items-center gap-2 rounded-full bg-vip-champagne px-6 text-sm font-semibold text-vip-ink transition-transform duration-200 ease-premium hover:-translate-y-px ${FOCUS_RING_DARK}`}>
-                    {plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
+                  {/* The verdict is the rail's (nextActionVerdictFor): "Decide now" only when the rail holds this viewer's card for it. */}
+                  <a href={verdict && !verdict.mayDecide ? "#authority-inspector" : top.door.href} data-verdict={verdict ? (verdict.mayDecide ? "decide" : "not-yours") : "unjudged"} className={`inline-flex min-h-touch items-center gap-2 rounded-full bg-vip-champagne px-6 text-sm font-semibold text-vip-ink transition-transform duration-200 ease-premium hover:-translate-y-px ${FOCUS_RING_DARK}`}>
+                    {verdict && !verdict.mayDecide ? "See who decides" : plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
                     <span aria-hidden="true">→</span>
                   </a>
-                  <span className="text-sm text-vip-porcelain/85">Your part: {CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on {top.evidence.count.toLocaleString("en-US")} record{top.evidence.count === 1 ? "" : "s"}</span>
+                  <span className="text-sm text-vip-porcelain/85">
+                    {verdict && !verdict.mayDecide
+                      ? `Not yours to decide — ${verdict.decidedBy ? `it goes to ${verdict.decidedBy}` : "a person whose seat covers it decides"}. You can follow it here.`
+                      : verdict && verdict.mine < verdict.of
+                        ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`} — the rest go to someone else`
+                        : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${top.evidence.count.toLocaleString("en-US")} record${top.evidence.count === 1 ? "" : "s"}`}
+                  </span>
                 </div>
               </div>
             </article>
@@ -572,6 +641,123 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             down and left the right column blank beside the workspaces). */}
         {rail ? <div className="order-3 min-w-0 xl:sticky xl:top-4 xl:order-none">{rail}</div> : null}
       </div>
+    </section>
+  )
+}
+
+// ─── The authority inspector (wave 159 round QZ, lane QA — directive §2 "an authority inspector showing why this seat may act,
+// scope, owner, deadline, evidence and alternate delegate") ─────────────────────────────────────────────────────────────────
+
+/** One domain's inspection as the server computed it (lib/kernel/approval-authority.ts inspectDecisionAuthority) — names and
+ *  seats only, read-only. `protectedAct` is the same question asked for the domain's protected act. */
+export interface AuthorityInspectorView {
+  domains: ReadonlyArray<{ key: string; label: string }>
+  chosen: string
+  general: import("@/lib/kernel/approval-authority").AuthorityInspection | null
+  protectedAct: { words: string; inspection: import("@/lib/kernel/approval-authority").AuthorityInspection } | null
+  refusal: string | null
+  /** The open escalations THIS viewer may act on (lib/kernel/approval-authority.ts listOpenEscalationsForActor — the decision
+   *  door's own rule scopes them); a refused read is said. Absent = not loaded (the section is not drawn). */
+  escalations?: { items: ReadonlyArray<import("@/lib/kernel/approval-authority").OpenEscalation>; refusal: string | null } | null
+}
+
+/** PURE presentational — the open escalations the viewer may act on: what, who it waits on, why, and since when. */
+function OpenEscalations({ escalations }: { escalations: NonNullable<AuthorityInspectorView["escalations"]> }) {
+  return (
+    <div id="open-escalations" className="mt-6 border-t border-border pt-5">
+      <h3 className="text-base font-semibold text-foreground">Open escalations</h3>
+      <p className="mt-1 text-sm text-muted-foreground">Decisions nobody available could take, which you may decide. Each stays open until someone decides it or it is handed to a person who is back.</p>
+      {escalations.refusal ? <p role="status" className="mt-3 text-sm text-destructive">{escalations.refusal}</p>
+        : escalations.items.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Nothing is escalated that you may decide.</p>
+        : (
+          <ul className="mt-3 divide-y divide-border rounded-2xl border border-border">
+            {escalations.items.map((e, i) => (
+              <li key={`${e.sinceAt}-${i}`} className="px-4 py-3" data-escalation="open">
+                <p className="font-medium text-foreground">{e.label} <span className="font-normal text-muted-foreground">· for {e.ownerName}</span></p>
+                <dl className="mt-1 grid gap-1 text-sm sm:grid-cols-[8rem_1fr]">
+                  <dt className="text-muted-foreground">Waiting on</dt><dd className="text-foreground">{e.waitingOn.charAt(0).toUpperCase() + e.waitingOn.slice(1)}</dd>
+                  <dt className="text-muted-foreground">Why</dt><dd className="text-foreground">{e.why}</dd>
+                  <dt className="text-muted-foreground">Since</dt><dd className="text-foreground">{e.since}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        )}
+    </div>
+  )
+}
+
+function InspectorPeople({ people }: { people: import("@/lib/kernel/approval-authority").AuthorityInspection["people"] }) {
+  if (people.length === 0) return <p className="mt-2 text-sm text-muted-foreground">Nobody in this brokerage holds a seat that decides this.</p>
+  return (
+    <ul className="mt-2 divide-y divide-border rounded-2xl border border-border">
+      {people.map((p, i) => (
+        <li key={`${p.name}-${i}`} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div className="min-w-0">
+            <p className="font-medium text-foreground">{p.name} <span className="font-normal text-muted-foreground">· {p.seatWords}</span></p>
+            <p className="text-sm text-muted-foreground">{p.why.charAt(0).toUpperCase() + p.why.slice(1)}.</p>
+          </div>
+          <p className="shrink-0 text-sm">
+            <span className={p.may ? "rounded-full bg-vip-sand px-2.5 py-0.5 font-medium text-vip-ink" : "rounded-full border border-border px-2.5 py-0.5 text-muted-foreground"}>{p.may ? (p.away ? "May decide · away" : "May decide") : "May not"}</span>
+          </p>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+const GRANT_CHANNEL_WORDS: Readonly<Record<string, string>> = { email: "email", sms: "text message", portal: "the client portal" }
+const GRANT_AUDIENCE_WORDS: Readonly<Record<string, string>> = { buyer: "buyer", seller: "seller" }
+/** "a", "a and b", "a, b and c". */
+const grantList = (w: string[]) => (w.length <= 1 ? (w[0] ?? "") : `${w.slice(0, -1).join(", ")} and ${w[w.length - 1]}`)
+/** A grant's end as a calendar day in plain words (UTC — the grant's window is stored in UTC). */
+function grantDay(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? "a date not on record" : d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+}
+
+/** PURE presentational — the inspector the Command Center renders below the rail. Every word comes from the server's answer. */
+export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView }) {
+  const g = view.general
+  return (
+    <section id="authority-inspector" aria-labelledby="authority-inspector-heading" className="rounded-3xl border border-border bg-card p-5 shadow-panel">
+      <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-brand-cyan"><span aria-hidden="true" className="h-px w-6 bg-vip-champagne" />Read only</p>
+      <h2 id="authority-inspector-heading" className="mt-1 font-display text-feature font-normal text-vip-ink">Who may decide</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Choose a kind of decision to see who in your brokerage may make it, who it would go to, and why anyone may not.</p>
+      <nav aria-label="Kinds of decision" className="mt-3 flex flex-wrap gap-2">
+        {view.domains.map((d) => (
+          <a key={d.key} href={`?authority=${d.key}#authority-inspector`} aria-current={d.key === view.chosen ? "page" : undefined}
+            className={d.key === view.chosen ? "rounded-full bg-vip-ink px-3 py-1.5 text-sm font-medium text-white" : "rounded-full border border-border px-3 py-1.5 text-sm text-foreground hover:bg-vip-sand"}>{d.label}</a>
+        ))}
+      </nav>
+      {view.refusal ? <p role="status" className="mt-4 text-sm text-destructive">{view.refusal}</p> : null}
+      {g ? (
+        <div className="mt-4 space-y-4">
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            <div><dt className="text-xs text-muted-foreground">Who decides</dt><dd className="text-foreground">{g.who}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">You</dt><dd className="text-foreground">{g.you.may ? "You may decide this" : "You may not decide this"} — {g.you.why}.</dd></div>
+            <div><dt className="text-xs text-muted-foreground">It would go to</dt><dd className="text-foreground">{g.decidedBy ?? "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{g.reason.charAt(0).toUpperCase() + g.reason.slice(1)}.</dd></div>
+            <div><dt className="text-xs text-muted-foreground">The AI ISA and other machines</dt><dd className="text-foreground">{g.machine}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Where it is decided</dt><dd className="text-foreground">{g.door}</dd></div>
+          </dl>
+          {g.machineGrants.length ? (
+            <p className="text-sm text-foreground"><span className="font-semibold">Standing grants for the AI ISA: </span>{g.machineGrants.map((m) => `${m.inForce ? "in force" : "not in force"} until ${grantDay(m.expiresAt)} for ${grantList(m.channels.map((c) => GRANT_CHANNEL_WORDS[c] ?? "another channel"))}, to ${grantList(m.audiences.map((a) => GRANT_AUDIENCE_WORDS[a] ?? "other"))} clients`).join("; ")}.</p>
+          ) : g.domain === "routine_message" ? <p className="text-sm text-muted-foreground">No standing grant for the AI ISA is on record, so it releases nothing on its own.</p> : null}
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">The people, and why</h3>
+            <InspectorPeople people={g.people} />
+          </div>
+          {view.protectedAct ? (
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">To {view.protectedAct.words}</h3>
+              <p className="mt-1 text-sm text-muted-foreground">{g.protectedRule}</p>
+              <InspectorPeople people={view.protectedAct.inspection.people} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {view.escalations ? <OpenEscalations escalations={view.escalations} /> : null}
     </section>
   )
 }

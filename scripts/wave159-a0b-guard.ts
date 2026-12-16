@@ -318,8 +318,15 @@ async function main() {
     check("A0B-02e NEG — the office-1 broker's REJECT of the office-2 message is refused before the ledger row and the reject", refused(x) && B.rcm.length === 0 && B.compliance === 0, { x, rcm: B.rcm.length })
     fresh(); x = await as(U_NOBRK, () => approve("client_message", M_A1))
     check("A0B-02f NEG — a broker with NO brokerage approves nothing (fail closed — it skipped every tenant check before)", refused(x) && B.acm.length === 0, x)
-    fresh(); x = await as(U_AGA1, () => approve("client_message", M_A1))
-    check("A0B-02g NEG — an agent seat is not an approver here (unchanged rule)", refused(x) && B.acm.length === 0, x)
+    // WAVE 159 round QZ (lane QA): the owner-ratified delegated-authority rule (directive §2 / QZ02 — "show decision cards to
+    // eligible team lead, broker admin, compliance officer, assigned agent, TC and human ISA") replaced "an agent seat never
+    // approves": an agent decides a routine message to a client ASSIGNED to them, and nothing else. The negative stays — an
+    // unrelated agent of the SAME office is refused before the send — and the assigned agent is its control.
+    fresh(); x = await as(U_AGA3, () => approve("client_message", M_A1))
+    const agentOwn = await (async () => { fresh(); const y = await as(U_AGA1, () => approve("client_message", M_A1)); return { y, acm: B.acm.length } })()
+    check("A0B-02g NEG — an agent decides only a client assigned to them: an unrelated agent of the same office is refused for scope (0 sends); the assigned agent decides it once (control)",
+      refused(x) && /not assigned to you/.test(String((x.r as any)?.error)) && !refused(agentOwn.y) && agentOwn.acm === 1, { unrelated: x, own: agentOwn })
+    fresh()
     // A message to a LEAD (never a contact) is lead work: THE lead rule decides it (lib/auth/lead-visibility.ts leadIdInScope —
     // the seat's lead-desk scope, then the one lead read inside the session tenant), not command-center's approver list.
     const leadMsg = (mid: string, leadId: string) => (T("agent_client_messages") as Row[]).push({ id: mid, brokerage_id: BA, status: "proposed", channel: "email", audience: "lead", recipient_lead_id: leadId, recipient_contact_id: null, entity_type: "lead", entity_id: leadId, agent_kind: "ai_isa", subject: "Hello", body: "A note from the team.", created_at: T0 })
@@ -353,10 +360,15 @@ async function main() {
           typedRosters(`if (!["admin", "broker", "broker_owner"].includes(role))`).length === 1,
         typedRosters(ccSrc))
     }
-    // The derived seats admit exactly the three seats the hand-typed list admitted: broker (02c) and owner (02d) above; refused here.
-    for (const [seat, label] of [[U_BRKA2, "broker_admin"], [U_LEADA1, "team_lead"], [U_COA, "compliance_officer"]] as const) {
+    // WAVE 159 round QZ (lane QA): these seats now decide a routine client message WITHIN their scope (the delegated-authority
+    // rule, lib/kernel/approval-authority.ts authorizeDecisionActor — owner-ratified directive §2 / QZ02). Each is held to its
+    // scope: the office-2 broker admin and the OTHER team's lead are refused for scope (0 sends); the lead of the agent's own team
+    // and the compliance officer (no membership on record, so the seat's own reach decides) each decide it once.
+    for (const [seat, label, admitted, why] of [[U_BRKA2, "an office-2 broker_admin", false, /outside your office|covers other offices/], [U_LEADA2, "the other team's team_lead", false, /outside your team|covers other offices or teams/],
+      [U_LEADA1, "the agent's own team_lead", true, null], [U_COA, "a compliance_officer", true, null]] as const) {
       fresh(); x = await as(seat, () => approve("client_message", M_A1))
-      check(`A0B-02l NEG — a ${label} seat is not an agent-action approver (unchanged by the derivation): refused, 0 sends`, refused(x) && B.acm.length === 0 && /Not authorized to approve/.test(String((x.r as any)?.error)), x)
+      check(admitted ? `A0B-02l POS — ${label} decides a routine message in their scope once (delegated authority, wave 159 QZ02)` : `A0B-02l NEG — ${label} is refused for scope: the decision is outside what they cover, 0 sends`,
+        admitted ? !refused(x) && B.acm.length === 1 : refused(x) && B.acm.length === 0 && !!why && why.test(String((x.r as any)?.error)), x)
     }
     fresh(); x = await as(U_STAFF, () => approve("client_message", M_A1))
     check("A0B-02l POS — an admin seat (here platform staff whose user_type is admin) still passes the approver-seat gate (whatever the office rule then decides, it is not 'Not authorized to approve')",

@@ -205,6 +205,8 @@ async function main() {
   const IU = await load("app/actions/admin/invite-user.ts")
   const SM = await load("lib/onboarding/state-machine.ts")
   const TC = await load("lib/kernel/tenant-creation.ts")
+  // The holders reader moved out of tenant-creation (lane QA): lib/kernel/resolve-user-office.ts.
+  const RESP = await load("lib/kernel/resolve-user-office.ts")
   const IV = await load("app/actions/admin/invitations.ts")
   const KB = await load("lib/kernel/billing.ts")
   const PD = await load("lib/usage/period.ts")
@@ -411,7 +413,7 @@ async function main() {
   // ════ §3 QZ31 — SEVERAL PEOPLE PER ROLE; THE ASSIGNMENT EDITOR WRITES ON THE SERVER ═══════════════════════════════════
   section("§3 QZ31 (users / seat half) — two holders of one role at once, primary and backup, scoped and dated; server writes")
   fresh(); process.env.STRIPE_SECRET_KEY = SANDBOX_KEY
-  const assign = fn(OF, "assignResponsibilityAction"), endR = fn(OF, "endResponsibilityAction"), boardFn = fn(OF, "getResponsibilityBoardAction"), holdersFn = fn(TC, "listResponsibilityHolders")
+  const assign = fn(OF, "assignResponsibilityAction"), endR = fn(OF, "endResponsibilityAction"), boardFn = fn(OF, "getResponsibilityBoardAction"), holdersFn = fn(RESP, "listResponsibilityHolders")
   as(U_OWN)
   const a1 = assign ? await quiet(() => assign({ userId: U_TC1, role: "tc", standing: "primary", scope: "location", locationId: L1 })) : absent("assignResponsibilityAction")
   const a2 = assign ? await quiet(() => assign({ userId: U_TC2, role: "tc", standing: "backup", scope: "location", locationId: L1 })) : absent("assignResponsibilityAction")

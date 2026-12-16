@@ -143,6 +143,10 @@ export interface CommandCenterAction {
    *  queues only) — lets the approver open the session transcript that led to
    *  this proposal instead of approving a rationale blind. */
   managedAgentSessionId?: string | null
+  /** WAVE 159 round QZ (lane QA): the delegated-authority card facts for THIS viewer (lib/kernel/approval-authority.ts
+   *  listDecisionCardsForActor) — whose work it is, why this person may act, who else may, and who it is routed to. Plain
+   *  words only: names and seats, never contact details or ids. Absent when the card loader did not run. */
+  authority?: { ownerName: string; whyYou: string; alternates: string[]; routedTo: string | null; revision: string | null } | null
 }
 
 export interface ManagerBreakdownEntry {

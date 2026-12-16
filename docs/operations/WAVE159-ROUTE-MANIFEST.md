@@ -113,7 +113,7 @@
 | `/approvals` | agent, broker, brokerage admin, compliance officer, team lead | yes — empty-state copy | yes — in-page (boundary /error.tsx) | **no** — no gate found in the page or its layouts | capturable |
 | `/dashboard/admin/command-center` | agent, broker, brokerage admin, platform staff, team lead | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — RoleGateNotice | planned: `command-center-owner` `command-center-office` `command-center-teamlead` `command-center-agent` |
 | `/dashboard/briefing` | agent, broker, brokerage admin, team lead | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | **no** — no gate found in the page or its layouts | capturable |
-| `/mobile/approvals` | none in a menu (linked from inside a page) | **no** — no empty branch found | yes — in-page (boundary /error.tsx) | yes — tenant-admin gate | capturable |
+| `/mobile/approvals` | none in a menu (linked from inside a page) | **no** — no empty branch found | yes — in-page (boundary /error.tsx) | yes — decision-seat gate | capturable |
 
 ## Billing, plan and seats (5)
 
@@ -341,7 +341,7 @@
 | `/dashboard/settings/license-ce` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/settings/listing-task-templates` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | **no** — no gate found in the page or its layouts | capturable |
 | `/dashboard/settings/notification-rules` | agent | **no** — no empty branch found | **no** — boundary only (/dashboard/error.tsx) | yes — redirect | redirect |
-| `/dashboard/settings/offices` | none in a menu (linked from inside a page) | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
+| `/dashboard/settings/offices` | none in a menu (linked from inside a page) | yes — shared empty state | yes — in-page (boundary /dashboard/error.tsx) | yes — tenant-admin gate | capturable |
 | `/dashboard/settings/podcast-channels` | agent | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/settings/required-documents` | brokerage admin | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | yes — redirect | capturable |
 | `/dashboard/settings/stock-library` | none in a menu (linked from inside a page) | yes — empty-state copy | yes — in-page (boundary /dashboard/error.tsx) | **no** — no gate found in the page or its layouts | capturable |

@@ -758,18 +758,21 @@ async function dispatchToChannel(
     // so dispatchSms skipped its whole compliance block and the TCPA gate checked quiet hours
     // only — the contact's own consent was never read. contactId (the contact's consent rules)
     // + leadId (the lead-stage predicate) now travel with it.
-    await dispatchSms({
+    const smsSent = await dispatchSms({
       brokerageId: lead.brokerage_id,
       contactId: contactRow.id,
       leadId,
       to: phone,
       message: smsBody.slice(0, 320),
-      // Wave 100A: name the AI ISA as the sender (the ledger's system actor + NURTURE_TOUCH); the
-      // recipient is the contact, and ai_isa_contact does not arm the autonomy gate (unchanged policy).
+      // Wave 100A: name the AI ISA as the sender (the ledger's system actor + NURTURE_TOUCH). Since wave 159 round QZ (lane QA)
+      // ai_isa_contact maps to the ai_isa manager, so the tenant's recorded AI ISA posture governs this text; it carries the
+      // leadId, so it stays lead-desk work under the tenant's AI ISA rule (the standing-grant rule is for a contact-only send).
       systemSource: 'ai_isa_contact',
       channelPurpose: 'campaign', // D11 (157R.1): AI ISA outreach the person did not start (PENDING COUNSEL)
       metadata: { leadId, source: 'ai_isa', channel: 'sms' },
     })
+    // A held or refused text is not a touch: nothing below records it as sent.
+    if (!smsSent.success) return { success: false, smsSent: false, channel: 'sms', reason: `stop:dispatch:${smsSent.providerKey}`, error: smsSent.error }
 
     await logISAOutreach({
       brokerageId: lead.brokerage_id,

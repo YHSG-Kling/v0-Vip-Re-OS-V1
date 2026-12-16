@@ -146,8 +146,8 @@ export async function revokeOfficeMembershipAction(formData: FormData): Promise<
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // THE ASSIGNMENT EDITOR (wave 159 round QZ, lane QC1 — gate QZ31: "two+ of each role concurrently, actual assignment editing,
 // server writes"). Who covers which desk in which office or team — several holders per role, primary and backup, effective
-// dates — through the kernel's ONE store (lib/kernel/tenant-creation.ts assignScopedResponsibility / endScopedResponsibility /
-// listResponsibilityHolders, on the person's active scope membership). The SAME granter rule as placing a person above: the
+// dates — through the kernel's ONE store (lib/kernel/tenant-creation.ts assignScopedResponsibility / endScopedResponsibility; the
+// reader, listResponsibilityHolders, is lib/kernel/resolve-user-office.ts — on the person's active scope membership). The SAME granter rule as placing a person above: the
 // tenant is the SESSION's; whole-brokerage assignments need tenant leadership (the aggregated view); an office head assigns in
 // the offices they lead, a team lead in the teams they lead. The tenant admin roster only (TENANT_ADMIN_USER_TYPES). Results
 // are returned (the hub renders them), never redirected; every write is ledgered (LAW 5).
@@ -257,7 +257,7 @@ export async function getResponsibilityBoardAction(): Promise<ResponsibilityBoar
   const none: ResponsibilityBoard = { ok: false, aggregate: false, offices: [], teams: [], roles: [] }
   const g = await requireAssignmentEditor()
   if (!g.ok) return { ...none, error: g.error }
-  const { RESPONSIBILITY_ROLES, listResponsibilityHolders } = await import("@/lib/kernel/tenant-creation")
+  const { RESPONSIBILITY_ROLES, listResponsibilityHolders } = await import("@/lib/kernel/resolve-user-office")
   const [people, grants, locs, teams, held] = await Promise.all([
     g.svc.from("users").select("id, first_name, last_name, email, user_type, status, deleted_at").eq("brokerage_id", g.brokerageId),
     g.svc.from("user_role_assignments").select("user_id, role").eq("brokerage_id", g.brokerageId),

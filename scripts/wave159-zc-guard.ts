@@ -261,8 +261,8 @@ async function main() {
     const dirFiles = readdirSync(join(ROOT, "app/dashboard/admin/command-center")).filter((f) => /\.tsx?$/.test(f))
     const useServer = dirFiles.filter((f) => /^\s*["']use server["']/.test(code(`app/dashboard/admin/command-center/${f}`)))
     check("Z01 POSITIVE the card's buttons call the existing door — approveAgentAction / rejectAgentAction from app/actions/command-center.ts, with the edited body only for the two queues that take one — and no new door exists beside the page",
-      /approveAgentAction\(\{ queue: action\.queue, actionId: action\.id, \.\.\.\(isClientMsg \|\| isExpiredHold \? \{ editedBody \} : \{\}\) \}\)/.test(clientCode) &&
-        /rejectAgentAction\(\{ queue: action\.queue, actionId: action\.id \}\)/.test(clientCode) &&
+      /approveAgentAction\(\{ queue: action\.queue, actionId: action\.id, \.\.\.\(isClientMsg \|\| isExpiredHold \? \{ editedBody \} : \{\}\)(?:, \.\.\.\(action\.authority\?\.revision \? \{ revision: action\.authority\.revision \} : \{\}\))? \}\)/.test(clientCode) &&
+        /rejectAgentAction\(\{ queue: action\.queue, actionId: action\.id(?:, \.\.\.\(action\.authority\?\.revision \? \{ revision: action\.authority\.revision \} : \{\}\))? \}\)/.test(clientCode) &&
         /import \{[^}]*approveAgentAction[^}]*rejectAgentAction[^}]*\} from "@\/app\/actions\/command-center"/.test(clientCode) && useServer.length === 0, { useServer })
     // Driven: the door the card calls, with the card's own argument shape, and the state it leaves read back.
     fresh()
@@ -297,19 +297,33 @@ async function main() {
     check("Z02 NEGATIVE platform staff never receive a tenant's draft", false, absent("decisionRailFor"))
     check("Z02 NEGATIVE the workspaces never open a page the seat's menu withholds", false, absent("commandCenterWorkspaces"))
   } else {
-    // The rail's authority vs the door, CALLED for every seat (approve M_A1 — an office-1 client's message in tenant A).
+    // The rail's authority vs the door, CALLED for every seat (approve M_A1 — an office-1 client's message in tenant A). WAVE 159
+    // round QZ (lane QA, owner directive 2026-12-15 §2): WHO decides a routine client message is no longer the approver roster
+    // alone — the team lead, the assigned agent and the other in-scope deciders decide too. So the rule held here is the RULE,
+    // never a seat list: the rail, handed the seat's own delegated cards by the SAME loader the page calls
+    // (listDecisionCardsForActor), offers M_A1 exactly when the door admits the seat. Who is admitted is derived, not pinned.
+    const AUTH = await load("lib/kernel/approval-authority.ts")
+    const cardsFor = fn(AUTH, "listDecisionCardsForActor")
+    const M_A1_ACTION = A({ id: M_A1, queue: "client_message", actionType: "client_message", managerKey: "deal_coordinator", managerLabel: "Deal Coordinator", proposedAt: T0, ageHours: 1, slaLevel: "ok",
+      rationale: "RATIONALE-ONE the seller has not heard from us in four days.", actionInput: { audience: "seller", channel: "email", subject: "Subject one", body: BODY_A1, recipient_contact_id: C_A1, agent_kind: "deal_coordinator" } })
     const seats: Array<[string, string]> = [[U_OWNA, "broker_owner"], [U_BRKA1, "broker"], [U_BRKA2, "broker_admin"], [U_LEADA1, "team_lead"], [U_AGA1, "agent"], [U_COA, "compliance_officer"], [U_ISAA, "isa"], [U_TCA, "tc"]]
     const rows: string[] = []
-    let agree = true
+    let agree = true, admitted = 0, refusedSeats = 0
     for (const [seat, type] of seats) {
+      fresh()
+      const handed = cardsFor ? await as(null, () => cardsFor(Z.mem, { userId: seat, brokerageId: BA }, { now: new Date(T0) })) : { r: null, threw: null }
+      const d = (handed.r as any)?.ok ? { actionIds: (handed.r as any).actionIds, cards: (handed.r as any).cards } : null
       fresh()
       const x = await as(seat, () => DOORM.approveAgentAction({ queue: "client_message", actionId: M_A1 }))
       const doorAdmits = !refused(x)
-      const railDecides = railFor({ actions: [], userType: type, isPlatform: false }).authority.canDecide
+      const rail = railFor({ actions: [M_A1_ACTION], userType: type, isPlatform: false, delegated: d })
+      const railDecides = rail.authority.canDecide && rail.actions.some((a: any) => a.id === M_A1)
       rows.push(`${type}: rail=${railDecides ? "decide" : "review"} door=${doorAdmits ? "admitted" : `refused(${errOf(x).slice(0, 40)})`}`)
       if (railDecides !== doorAdmits) agree = false
+      if (doorAdmits) admitted++; else refusedSeats++
     }
-    check("Z02 POSITIVE the rail offers Approve / Reject to exactly the seats the decision door admits — the door CALLED for 8 seats (owner and office broker admitted; broker admin, team lead, agent, compliance, ISA and coordinator refused)", agree, rows)
+    check("Z02 POSITIVE the rail offers Approve / Reject on a message to exactly the seats the decision door admits — the door CALLED for 8 seats, the rail handed each seat's own cards by the loader the page calls (control: the door admits some seats and refuses others, so agreement is not vacuous)",
+      agree && admitted >= 2 && refusedSeats >= 2, rows)
     for (const t of ["", "superadmin", "vendor", "contact", "lender"]) {
       if (railFor({ actions: [], userType: t || null, isPlatform: false }).authority.canDecide) { agree = false; rows.push(`${t || "null"} decides`) }
     }
@@ -409,8 +423,8 @@ async function main() {
   section("Source · what the page hands the browser, and what sizes the numbers beside the rail (read from stripped source)")
   {
     const page = code("app/dashboard/admin/command-center/page.tsx")
-    check("Z02 NEGATIVE the page hands the board the RAIL's actions, not the loader's (so platform staff's browser never receives the cross-tenant queue) — and the rail's authority comes from the SESSION's seat (positive control: the bare data={data} hand-off is caught)",
-      /data=\{\{ \.\.\.data, pendingActions: rail\.actions \}\}/.test(page) && /decisionRailFor\(\{ actions: data\.pendingActions, userType, isPlatform: isSuperadmin \}\)/.test(page) && !/<CommandCenterClient\s+data=\{data\}/.test(page) && /<CommandCenterClient\s+data=\{data\}/.test("<CommandCenterClient data={data} />"))
+    check("Z02 NEGATIVE the page hands the board the RAIL's actions, not the loader's (so platform staff's browser never receives the cross-tenant queue) — and the rail's authority, and any delegated cards, come from the SESSION's seat and person (positive control: the bare data={data} hand-off is caught)",
+      /data=\{\{ \.\.\.data, pendingActions: rail\.actions \}\}/.test(page) && /decisionRailFor\(\{ actions: data\.pendingActions, userType, isPlatform: isSuperadmin(?:, delegated)? \}\)/.test(page) && (!/delegated \}\)/.test(page) || /listDecisionCardsForActor\(svcA, \{ userId: user\.id, brokerageId \}/.test(page)) && !/<CommandCenterClient\s+data=\{data\}/.test(page) && /<CommandCenterClient\s+data=\{data\}/.test("<CommandCenterClient data={data} />"))
     const panel = code("app/dashboard/admin/command-center/exceptions-first-panel.tsx")
     const statsUl = panel.match(/<ul className="([^"]*)" aria-label="At a glance">/)?.[1] ?? ""
     const WINDOW_GRID = /(?:^|\s)(?:lg|md|xl):grid-cols-4(?=\s|$)/

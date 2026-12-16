@@ -6,7 +6,7 @@ import type { DecisionRailAuthority } from "./exceptions-first-panel"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { approveAgentAction, rejectAgentAction, listHeldSendPageAction } from "@/app/actions/command-center"
+import { approveAgentAction, rejectAgentAction, listHeldSendPageAction, recordMachineGrantAction, revokeMachineGrantAction, setDecisionCoverageAction } from "@/app/actions/command-center"
 import { generateStandupAudio } from "@/app/actions/standup-audio"
 import { getManagerSessionDetail } from "@/app/actions/admin/manager-evals"
 import type { CommandCenterData, CommandCenterAction, CommandCenterSession, ManagerSessionDetail } from "@/lib/kernel/command-center"
@@ -1599,8 +1599,8 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
     setRunning(kind)
     startTransition(async () => {
       const res = kind === "approve"
-        ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg || isExpiredHold ? { editedBody } : {}) })
-        : await rejectAgentAction({ queue: action.queue, actionId: action.id })
+        ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg || isExpiredHold ? { editedBody } : {}), ...(action.authority?.revision ? { revision: action.authority.revision } : {}) })
+        : await rejectAgentAction({ queue: action.queue, actionId: action.id, ...(action.authority?.revision ? { revision: action.authority.revision } : {}) })
       setRunning(null)
       const out = decisionOutcomeOf(kind, res, edited)
       if (out.kind === "done") onResolved(action, out.verdict, out.note)
@@ -1636,8 +1636,15 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
         <div><dt className="text-xs text-muted-foreground">Deadline</dt><dd className={deadline.late ? "font-medium text-destructive" : "text-foreground"}>{deadline.text}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Source freshness</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidenceOf(action.actionInput)}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.managerLabel} drafted it; {canDecide ? "you decide" : "a broker decides"}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${canDecide ? "you decide" : "a broker decides"}`}</dd></div>
       </dl>
+      {action.authority ? (
+        <div className="mt-3 rounded-xl border border-border px-3.5 py-3 text-sm">
+          <p className="text-foreground"><span className="font-semibold">Why you: </span>{action.authority.whyYou.replace(/^You may decide this: (.)/, (_m, c: string) => c.toUpperCase())}</p>
+          <p className="mt-1 text-muted-foreground"><span className="font-semibold text-foreground">Routed to: </span>{action.authority.routedTo ?? "Nobody in scope is available — it is escalated."}</p>
+          <p className="mt-1 text-muted-foreground"><span className="font-semibold text-foreground">Also may decide: </span>{action.authority.alternates.length ? action.authority.alternates.join(", ") : "Nobody else in scope."}</p>
+        </div>
+      ) : null}
 
       {action.compliance ? (
         <div className="mt-3 text-sm">
@@ -1830,5 +1837,195 @@ function HeldSendTotalsLine({ totals, shown, onMore }: { totals: CommandCenterDa
       )}
       {err && <span className="text-red-600">{err}</span>}
     </div>
+  )
+}
+
+// ═══ WAVE 159 round QZ (lane QA) — THE CONTROLS THAT RECORD WHAT THE DECISION RULE READS ═══════════════════════════════════════
+// (directive §2 / §13: "backup, durable escalation"; "AI ISA acts under explicit, scoped policy grants as a machine actor"). Two
+// forms, each a call to its one server door in app/actions/command-center.ts — person and tenant come from the session there,
+// never from this form:
+//   · Your availability — an away window and up to two backups (setDecisionCoverageAction). While you are away, a decision you
+//     would take goes to your backup when the backup's own seat covers it, else to the next available person in scope.
+//   · What the AI ISA may send on its own — a standing grant's kinds of routine message, channels, clients, daily cap and end;
+//     and revoking one with a reason (recordMachineGrantAction / revokeMachineGrantAction). Shown only to a seat the server says
+//     may sign one (lib/kernel/approval-authority.ts loadAuthorityControls); the door re-checks.
+// Every choice is a plain-English label; a person's id is a form value only, never shown. Each door revalidates the page, so a
+// saved change re-renders from the server. Lives in this module (not its own file) so the page's import graph does not grow.
+
+export interface AuthorityControlsProps {
+  me: { awayFrom: string | null; awayUntil: string | null; backupUserIds: string[]; competencies: string[] }
+  backupChoices: ReadonlyArray<{ userId: string; name: string; seatWords: string }>
+  maySignGrants: boolean
+  grants: ReadonlyArray<{ id: string; purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; expiresAt: string; inForce: boolean; revoked: boolean }>
+  purposeChoices: ReadonlyArray<{ key: string; label: string }>
+  /** The one-click standing policy for routine AI ISA messages (lib/kernel/approval-authority.ts ROUTINE_AI_ISA_GRANT) — the class
+   *  only; the click records it through recordMachineGrantAction like any grant. */
+  routineGrant?: { purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; days: number } | null
+  /** A grant in force already covers the AI ISA's own messages to clients. */
+  routineCovered?: boolean
+}
+
+const AC_CHANNELS: ReadonlyArray<{ key: string; label: string }> = [{ key: "email", label: "Email" }, { key: "sms", label: "Text message" }, { key: "portal", label: "Client portal" }]
+const AC_AUDIENCES: ReadonlyArray<{ key: string; label: string }> = [{ key: "buyer", label: "Buyer clients" }, { key: "seller", label: "Seller clients" }]
+const AC_FIELD = "min-h-touch w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+const AC_BUTTON = "inline-flex min-h-touch items-center justify-center rounded-full px-5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+
+function acDay(iso: string | null): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })
+}
+/** The date input's value for a stored instant, in the viewer's own calendar. */
+function acDateValue(iso: string | null): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ""
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+}
+const acLabelOf = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => list.find((x) => x.key === k)?.label ?? "another kind"
+/** Choice labels inside a sentence: lower-cased first letter ("Deal updates" → "deal updates"), joined "a, b and c". */
+function acWords(list: ReadonlyArray<{ key: string; label: string }>, keys: readonly string[]): string {
+  const w = keys.map((k) => { const l = acLabelOf(list, k); return l.charAt(0).toLowerCase() + l.slice(1) })
+  return w.length <= 1 ? (w[0] ?? "") : `${w.slice(0, -1).join(", ")} and ${w[w.length - 1]}`
+}
+const AC_GROUP = "flex flex-wrap gap-x-4 gap-y-1 text-sm"
+const AC_GROUP_LEGEND = "mb-1 text-xs font-medium text-muted-foreground"
+
+export function AuthorityControls({ me, backupChoices, maySignGrants, grants, purposeChoices, routineGrant = null, routineCovered = false }: AuthorityControlsProps) {
+  const [pending, start] = useTransition()
+  const [from, setFrom] = useState(acDateValue(me.awayFrom))
+  const [until, setUntil] = useState(acDateValue(me.awayUntil))
+  const [backup1, setBackup1] = useState(me.backupUserIds[0] ?? "")
+  const [backup2, setBackup2] = useState(me.backupUserIds[1] ?? "")
+  const [coverageMsg, setCoverageMsg] = useState<string | null>(null)
+  const [purposes, setPurposes] = useState<string[]>([])
+  const [channels, setChannels] = useState<string[]>(["email"])
+  const [audiences, setAudiences] = useState<string[]>(["buyer", "seller"])
+  const [cap, setCap] = useState(20)
+  const [days, setDays] = useState(30)
+  const [grantMsg, setGrantMsg] = useState<string | null>(null)
+  const [revokeWhy, setRevokeWhy] = useState<Record<string, string>>({})
+  const nameOf = (uid: string) => backupChoices.find((b) => b.userId === uid)?.name ?? "someone no longer listed"
+  const toggle = (list: string[], set: (v: string[]) => void, k: string) => set(list.includes(k) ? list.filter((x) => x !== k) : [...list, k])
+
+  function saveCoverage(clear: boolean) {
+    setCoverageMsg(null)
+    start(async () => {
+      const r = await setDecisionCoverageAction({
+        awayFrom: clear || !from ? null : new Date(`${from}T00:00:00`).toISOString(),
+        awayUntil: clear || !until ? null : new Date(`${until}T23:59:59`).toISOString(),
+        backupUserIds: [backup1, backup2].filter(Boolean),
+        // Kept as recorded — this form does not edit them, and the door replaces the whole record.
+        competencies: me.competencies,
+      })
+      if (r.ok) { if (clear) { setFrom(""); setUntil("") } setCoverageMsg(clear ? "Saved — you are available again." : "Saved.") }
+      else setCoverageMsg(r.error)
+    })
+  }
+  function recordGrant() {
+    setGrantMsg(null)
+    start(async () => {
+      const now = new Date()
+      const r = await recordMachineGrantAction({ purposes, channels, audiences, maxPerDay: cap, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + days * 86_400_000).toISOString() })
+      if (r.ok) { setGrantMsg("Recorded. The AI ISA still checks consent, quiet hours and the daily cap on every message."); setPurposes([]) }
+      else setGrantMsg(r.error)
+    })
+  }
+  // ONE CLICK (wave 159 round QZ, lane QA): the routine class the server offers, recorded by THIS person through the same door —
+  // signed, scoped, with an end and a ledger receipt. Never recorded without the click; the AI ISA's on/off switch is not a grant.
+  function recordRoutine() {
+    if (!routineGrant) return
+    setGrantMsg(null)
+    start(async () => {
+      const now = new Date()
+      const r = await recordMachineGrantAction({ purposes: [...routineGrant.purposes], channels: [...routineGrant.channels], audiences: [...routineGrant.audiences], maxPerDay: routineGrant.maxPerDay, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + routineGrant.days * 86_400_000).toISOString() })
+      setGrantMsg(r.ok ? "Recorded. Routine AI ISA messages now go out under it; consent, quiet hours and unsubscribes are still checked on every one." : r.error)
+    })
+  }
+  function revoke(id: string) {
+    setGrantMsg(null)
+    start(async () => {
+      const r = await revokeMachineGrantAction(id, revokeWhy[id] ?? "")
+      if (r.ok) { setGrantMsg("Revoked. The AI ISA releases nothing more under it.") }
+      else setGrantMsg(r.error)
+    })
+  }
+
+  const onRecord = me.awayUntil ? `On record: away${me.awayFrom ? ` from ${acDay(me.awayFrom)}` : ""} until ${acDay(me.awayUntil)}` : "On record: available"
+  const backupsOnRecord = me.backupUserIds.length ? `; backups ${me.backupUserIds.map(nameOf).join(" and ")}` : "; no backup named"
+  return (
+    <section aria-labelledby="authority-controls-heading" className="rounded-3xl border border-border bg-card p-5 shadow-panel">
+      <h2 id="authority-controls-heading" className="font-display text-feature font-normal text-vip-ink">Your availability and <span className="whitespace-nowrap">stand-ins</span></h2>
+      <p className="mt-1 text-sm text-muted-foreground">While you are away, a decision that would come to you goes to your backup if their own seat covers it — otherwise to the next available person who may decide it. A backup never gains access they do not already have.</p>
+      <p className="mt-2 text-sm text-foreground">{onRecord}{backupsOnRecord}.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="text-sm text-foreground">Away from<input type="date" className={`${AC_FIELD} mt-1`} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="text-sm text-foreground">Away until (through the end of that day)<input type="date" className={`${AC_FIELD} mt-1`} value={until} onChange={(e) => setUntil(e.target.value)} /></label>
+        {[[backup1, setBackup1, "First backup"], [backup2, setBackup2, "Second backup"]].map(([v, set, label]) => (
+          <label key={label as string} className="text-sm text-foreground">{label as string}
+            <select className={`${AC_FIELD} mt-1`} value={v as string} onChange={(e) => (set as (x: string) => void)(e.target.value)}>
+              <option value="">No one</option>
+              {backupChoices.map((b) => <option key={b.userId} value={b.userId}>{b.name} · {b.seatWords}</option>)}
+            </select>
+          </label>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" disabled={pending} onClick={() => saveCoverage(false)} className={`${AC_BUTTON} bg-primary text-primary-foreground`}>Save availability</button>
+        {me.awayUntil ? <button type="button" disabled={pending} onClick={() => saveCoverage(true)} className={`${AC_BUTTON} border border-border text-foreground`}>I am back</button> : null}
+      </div>
+      {coverageMsg ? <p role="status" className="mt-2 text-sm text-foreground">{coverageMsg}</p> : null}
+
+      {maySignGrants ? (
+        <div className="mt-6 border-t border-border pt-5">
+          <h3 className="text-base font-semibold text-foreground">What the AI ISA may send on its own</h3>
+          <p className="mt-1 text-sm text-muted-foreground">A standing grant lets the AI ISA release a routine message to a client without a person, only for the kinds, channels and clients you choose, up to a daily cap, until it ends or you revoke it. Every message is still checked for consent, quiet hours and format, and it is recorded as the AI ISA&apos;s act — never as a person&apos;s approval.</p>
+          {routineGrant ? (
+            <div className="mt-3 rounded-2xl border border-border bg-vip-sand/40 px-4 py-3" data-routine-grant={routineCovered ? "covered" : "offered"}>
+              <p className="text-sm text-foreground">{routineCovered ? "A standing grant in force already covers the AI ISA's own messages to clients." : "The AI ISA's own messages to clients are held for a person until a standing grant covers them."}</p>
+              {!routineCovered ? (
+                <>
+                  <p className="mt-1 text-xs text-muted-foreground">One click records it in your name: {acWords(AC_CHANNELS, routineGrant.channels)}, to {acWords(AC_AUDIENCES, routineGrant.audiences)}, up to {routineGrant.maxPerDay} a day, for {routineGrant.days} days. You can revoke it below at any time.</p>
+                  <button type="button" disabled={pending} onClick={recordRoutine} className={`${AC_BUTTON} mt-2 bg-primary text-primary-foreground`}>Grant a standing policy for routine AI ISA messages</button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          {grants.length ? (
+            <ul className="mt-3 divide-y divide-border rounded-2xl border border-border">
+              {grants.map((g) => (
+                <li key={g.id} className="flex flex-col gap-2 px-4 py-3">
+                  <p className="text-sm text-foreground">
+                    <span className="font-medium">{g.revoked ? "Revoked" : g.inForce ? "In force" : "Not in force"}</span> — {acWords(purposeChoices, g.purposes)}, by {acWords(AC_CHANNELS, g.channels)}, to {acWords(AC_AUDIENCES, g.audiences)}, up to {g.maxPerDay} a day, until {acDay(g.expiresAt)}.
+                  </p>
+                  {!g.revoked ? (
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <label className="sr-only" htmlFor={`revoke-${g.id}`}>Why revoke it</label>
+                      <input id={`revoke-${g.id}`} className={AC_FIELD} placeholder="Why revoke it (required)" value={revokeWhy[g.id] ?? ""} onChange={(e) => setRevokeWhy((m) => ({ ...m, [g.id]: e.target.value }))} />
+                      <button type="button" disabled={pending || !(revokeWhy[g.id] ?? "").trim()} onClick={() => revoke(g.id)} className={`${AC_BUTTON} shrink-0 border border-border text-foreground`}>Revoke</button>
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-3 text-sm text-muted-foreground">No standing grant is on record, so the AI ISA releases nothing on its own.</p>}
+          <fieldset className="mt-4 space-y-3">
+            <legend className="text-sm font-semibold text-foreground">Record a new grant</legend>
+            {([["What it may send", purposeChoices, purposes, setPurposes], ["How", AC_CHANNELS, channels, setChannels], ["To which clients", AC_AUDIENCES, audiences, setAudiences]] as const).map(([legend, choices, picked, set]) => (
+              <fieldset key={legend}>
+                <legend className={AC_GROUP_LEGEND}>{legend}</legend>
+                <div className={AC_GROUP}>{choices.map((c) => <label key={c.key} className="inline-flex min-h-touch items-center gap-2"><input type="checkbox" checked={picked.includes(c.key)} onChange={() => toggle([...picked], set, c.key)} />{c.label}</label>)}</div>
+              </fieldset>
+            ))}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm text-foreground">Most messages a day (1 to 200)<input type="number" min={1} max={200} className={`${AC_FIELD} mt-1`} value={cap} onChange={(e) => setCap(Number(e.target.value))} /></label>
+              <label className="text-sm text-foreground">Lasts this many days (1 to 180)<input type="number" min={1} max={180} className={`${AC_FIELD} mt-1`} value={days} onChange={(e) => setDays(Number(e.target.value))} /></label>
+            </div>
+            <button type="button" disabled={pending || !purposes.length || !channels.length || !audiences.length} onClick={recordGrant} className={`${AC_BUTTON} bg-primary text-primary-foreground`}>Record grant</button>
+          </fieldset>
+          {grantMsg ? <p role="status" className="mt-2 text-sm text-foreground">{grantMsg}</p> : null}
+        </div>
+      ) : null}
+    </section>
   )
 }

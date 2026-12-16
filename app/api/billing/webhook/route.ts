@@ -176,14 +176,16 @@ export async function POST(request: NextRequest) {
           // Safety: ensure the paid account is fully provisioned (idempotent no-op
           // when signup already provisioned it).
           try {
-            // THE OWNER = the tenant's first seat on the admin roster, OR the agent / team_lead a solo
-            // tenant adopted with their REAL user_type (createTenantCore adoptExistingOwner — never
-            // re-typed admin). `agent` is the one deliberate addition to the roster; the roster itself
+            // THE OWNER = the seat the tenant-creation record names (the ONE owner-of-record reader,
+            // lib/kernel/resolve-user-office.ts resolveOwnerOfRecordSeat), on the admin roster OR the
+            // agent / team_lead a solo tenant adopted with their REAL user_type (createTenantCore
+            // adoptExistingOwner — never re-typed admin); the oldest such seat stands in only when the
+            // record names nobody. `agent` is the one deliberate addition to the roster; the roster itself
             // is spread, not retyped. READ the error (§3): a refused read is not "no owner".
-            const { data: owners, error: ownerErr } = await supabase.from("users").select("id").eq("brokerage_id", brokerageId)
-              .in("user_type", ["agent", ...TENANT_ADMIN_USER_TYPES]).order("created_at", { ascending: true }).limit(1)
-            if (ownerErr) console.error("[Billing Webhook] owner lookup for the safety repair refused:", ownerErr.message)
-            const owner = ((owners ?? []) as Array<{ id: string }>)[0] ?? null
+            const { resolveOwnerOfRecordSeat } = await import("@/lib/kernel/resolve-user-office")
+            const ownerRes = await resolveOwnerOfRecordSeat(supabase, brokerageId, { roster: ["agent", ...TENANT_ADMIN_USER_TYPES] })
+            if (!ownerRes.ok) console.error("[Billing Webhook] owner lookup for the safety repair refused:", ownerRes.error)
+            const owner = ownerRes.ok ? ownerRes.seat : null
             if (owner?.id) {
               const { repairIncompleteAccountSetup } = await import("@/lib/kernel/users")
               await repairIncompleteAccountSetup(owner.id)

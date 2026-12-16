@@ -33,7 +33,7 @@ import {
 } from '@/lib/ai-isa/isa-outreach-logger'
 // PURE CUT (wave 145, lane 145Z — test:proxy-graph-budget): the direct module, not the lib/kernel barrel (same export).
 import { evaluateOutbound } from '@/lib/kernel/compliance'
-import { dispatchEmail, dispatchSms } from '@/lib/providers/dispatch'
+import { dispatchEmail, dispatchSms, autonomyHoldFor } from '@/lib/providers/dispatch'
 import { loadBrandVoicePrompt, type BrandVoicePromptResult } from '@/lib/ai-isa/brand-voice-prompt'
 import { emitLifecycleEvent } from '@/lib/kernel/helpers'
 import { buildPersonalizationFacts, personalizeOutreach } from '@/lib/ai-isa/personalize-outreach'
@@ -385,12 +385,25 @@ export async function engageContact(
             )
             if (drafted.body?.trim()) portalBody = drafted.body.trim()
           } catch { /* gateway down → the deterministic them-first fallback stands */ }
-          const { error: portalMsgErr } = await supabase.from('client_portal_messages').insert({
-            brokerage_id: brokerageId, contact_id: contact.id, agent_id: contact.agent_id,
-            direction: "agent_to_client", channel: 'portal', body: portalBody,
-            metadata: { source: 'ai_isa_situational', persona: portalPersona, reason },
-          })
-          if (portalMsgErr) console.error(`[engage-contact] AI ISA portal message NOT delivered to the client portal: ${portalMsgErr.message}`)
+          // The portal note is the AI ISA's own message to a client too (wave 159 round QZ, lane QA): the SAME autonomy gate the
+          // dispatchers run (lib/providers/dispatch.ts autonomyHoldFor) — a standing grant covering the portal lets it through;
+          // held, it becomes a decision card for the person it is routed to instead of being written unseen.
+          const { sendOrHoldMachineMessage } = await import('@/lib/agents/agent-client-messages')
+          const portalOutcome = await sendOrHoldMachineMessage({
+            brokerageId, contactId: contact.id, channel: 'portal', audience: contact.contact_type === 'seller' ? 'seller' : 'buyer', subject: null, body: portalBody,
+            why: `The AI ISA drafted this portal note to re-engage ${contact.first_name || 'this client'} (${reason.replace(/_/g, ' ')}).`,
+            send: async () => {
+              const held = await autonomyHoldFor({ brokerageId, contactId: contact.id, systemSource: 'ai_isa_contact', channelPurpose: 'campaign' }, 'portal')
+              if (held) return held
+              const { error: portalMsgErr } = await supabase.from('client_portal_messages').insert({
+                brokerage_id: brokerageId, contact_id: contact.id, agent_id: contact.agent_id,
+                direction: "agent_to_client", channel: 'portal', body: portalBody,
+                metadata: { source: 'ai_isa_situational', persona: portalPersona, reason },
+              })
+              return portalMsgErr ? { success: false, providerKey: 'portal', error: portalMsgErr.message } : { success: true, providerKey: 'portal' }
+            },
+          }, supabase)
+          if (portalOutcome.outcome === 'refused') console.error(`[engage-contact] AI ISA portal message NOT delivered to the client portal: ${portalOutcome.error}`)
         }
       } catch (e) { console.error('[engageContact] portal touch failed:', e) }
     }
@@ -651,17 +664,32 @@ async function dispatchContactChannel(
     const shareOpts = { brokerageId: brokerageId, recipientContactId: contact.id, sealer: { seal: encryptSecret, open: decryptSecret, isSealed: isEncrypted }, origin: siteUrl() }
     const sharedBody = await grantDoorLinksInText(supabase as never, finalBody, shareOpts)
     if (!sharedBody.ok) return { success: false, reason: `stop:share_link:${sharedBody.reason}`, channel }
-    await dispatchEmail({
-      brokerageId,
-      agentId: contact.agent_id ?? undefined,
-      from: fromName,
-      to: contact.email,
-      subject,
-      html: sharedBody.text,
-      channelPurpose: 'campaign',
-      systemSource: 'ai_isa_contact',
-      metadata: { source: 'ai_isa_contact', channel: 'email', reason },
-    })
+    // SENT UNDER A GRANT, OR HELD FOR A PERSON (wave 159 round QZ, lane QA — owner DIRECTIVE §2: the AI ISA is a machine actor under
+    // explicit scoped policy grants). The send now names its client (contactId): the dispatcher's autonomy gate asks whether a
+    // standing grant a person recorded covers this channel and client, and its suppression, consent and de-conflict gates — which
+    // skipped this send while it named nobody — run too. Held, the draft becomes a decision card for the person it is routed to
+    // (lib/agents/agent-client-messages.ts sendOrHoldMachineMessage). Before this the result was ignored and a held or refused
+    // email was logged as sent.
+    const { sendOrHoldMachineMessage } = await import('@/lib/agents/agent-client-messages')
+    const outcome = await sendOrHoldMachineMessage({
+      brokerageId, contactId: contact.id, channel: 'email', audience: journeyType, subject,
+      body: body.replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n\s*\n\s*/g, '\n\n').trim(),
+      why: `The AI ISA drafted this email to re-engage ${contact.first_name || 'this client'} (${reason.replace(/_/g, ' ')}).`,
+      send: () => dispatchEmail({
+        brokerageId,
+        contactId: contact.id,
+        agentId: contact.agent_id ?? undefined,
+        from: fromName,
+        to: contact.email,
+        subject,
+        html: sharedBody.text,
+        channelPurpose: 'campaign',
+        systemSource: 'ai_isa_contact',
+        metadata: { source: 'ai_isa_contact', channel: 'email', reason },
+      }),
+    }, supabase)
+    if (outcome.outcome === 'held') return { success: false, channel, reason: 'held:for_person', error: `Held for ${outcome.routedTo ?? 'a person to decide'}: ${outcome.heldBecause}` }
+    if (outcome.outcome === 'refused') return { success: false, channel, reason: `stop:dispatch:${outcome.providerKey ?? 'refused'}`, error: outcome.error }
 
     await logISAOutreach({
       brokerageId,
@@ -844,17 +872,27 @@ async function dispatchContactChannel(
       return { success: false, reason: `stop:compliance:${smsCompliance.blockedReason ?? 'blocked'}`, channel }
     }
 
-    await dispatchSms({
-      brokerageId,
-      to: contact.phone,
-      message: smsBody,
-      agentId: contact.agent_id ?? undefined,
-      // Wave 100A: the ISA's SMS named no source, so the ledger credited the ASSIGNED AGENT (actor
-      // 'agent') with an AI ISA send. Same source as this function's email lane; not gate-arming.
-      systemSource: 'ai_isa_contact',
-      channelPurpose: 'campaign', // D11 (157R.1): AI ISA outreach the person did not start (PENDING COUNSEL)
-      metadata: { source: 'ai_isa_contact', reason },
-    })
+    // Sent under a grant, or held for a person — the email lane's rule above (wave 159 round QZ, lane QA). The text now names its
+    // client, so the dispatcher's own suppression and TCPA consent gates run on it as well.
+    const { sendOrHoldMachineMessage } = await import('@/lib/agents/agent-client-messages')
+    const outcome = await sendOrHoldMachineMessage({
+      brokerageId, contactId: contact.id, channel: 'sms', audience: journeyType, subject: null, body: smsBody,
+      why: `The AI ISA drafted this text to re-engage ${contact.first_name || 'this client'} (${reason.replace(/_/g, ' ')}).`,
+      send: () => dispatchSms({
+        brokerageId,
+        contactId: contact.id,
+        to: contact.phone,
+        message: smsBody,
+        agentId: contact.agent_id ?? undefined,
+        // Wave 100A: the ISA's SMS named no source, so the ledger credited the ASSIGNED AGENT (actor
+        // 'agent') with an AI ISA send. Same source as this function's email lane — gate-arming since wave 159 round QZ.
+        systemSource: 'ai_isa_contact',
+        channelPurpose: 'campaign', // D11 (157R.1): AI ISA outreach the person did not start (PENDING COUNSEL)
+        metadata: { source: 'ai_isa_contact', reason },
+      }),
+    }, supabase)
+    if (outcome.outcome === 'held') return { success: false, channel, reason: 'held:for_person', error: `Held for ${outcome.routedTo ?? 'a person to decide'}: ${outcome.heldBecause}` }
+    if (outcome.outcome === 'refused') return { success: false, channel, reason: `stop:dispatch:${outcome.providerKey ?? 'refused'}`, error: outcome.error }
 
     await logISAOutreach({
       brokerageId,
