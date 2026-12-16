@@ -1083,6 +1083,9 @@ export interface BillingAdminView {
   mode: "sandbox" | "live" | "unknown"
   payerName: string | null
   tierLabel: string | null
+  /** The plan's key (brokerages.plan_tier, canonical only) — what a catalogue row is matched on. Null when no plan is set.
+   *  WAVE 159 round QZ (lane FJ): the tenant's billing page now reads its plan from this view, as Business administration does. */
+  tier?: string | null
   status: string | null
   renewsOn: string | null
   cancelAt: string | null
@@ -1126,7 +1129,7 @@ export async function getBillingAdminAction(): Promise<BillingAdminView> {
   const sub = subQ.data as { status?: string | null; current_period_end?: string | null; cancel_at?: string | null } | null
   return {
     ok: true, mode: stripeKeyMode(), payerName: (b as { name?: string | null }).name ?? null,
-    tierLabel: isCanonicalTier(tier) ? TIER_LABELS[tier] : null, status: sub?.status ?? null, renewsOn: sub?.current_period_end ?? null, cancelAt: sub?.cancel_at ?? null,
+    tierLabel: isCanonicalTier(tier) ? TIER_LABELS[tier] : null, tier: isCanonicalTier(tier) ? tier : null, status: sub?.status ?? null, renewsOn: sub?.current_period_end ?? null, cancelAt: sub?.cancel_at ?? null,
     seatPackages: terms.terms.seatPackages ?? 0, extraSeats: terms.terms.extraSeats ?? 0,
     packageSize: facts?.size ?? null, packagePriceCents: facts?.priceCents ?? null, packagesOnSale: seatPackageSellable(facts ?? null),
     seatLimit: isCanonicalTier(tier) ? effectiveSeatLimit(tier, parseSeatOverride(meta), catalog.limits, terms.terms).limit : null,

@@ -33,6 +33,7 @@ import {
 } from "@/app/actions/billing"
 import { listManagingBrokerSlotsAction, setManagingBrokerAction } from "@/app/actions/managing-broker"
 import type { ManagingBrokerRoster } from "@/lib/kernel/managing-broker"
+import { TIER_LABELS, isCanonicalTier } from "@/lib/kernel/tier-role-matrix"
 
 export function SeatDoorCard() {
   const [door, setDoor] = useState<SeatDoor | null>(null)
@@ -65,8 +66,11 @@ export function SeatDoorCard() {
       <div>
         <h2 className="text-sm font-semibold">Producer seats</h2>
         <p className="text-xs text-muted-foreground">
-          {door.seatCount ?? 0} producer{door.seatCount === 1 ? "" : "s"} seated on the {door.tier ?? "current"} plan
-          {d ? ` · band ${d.bandLimit ?? "custom"}${d.extraSeats ? ` + ${d.extraSeats} purchased` : ""}${d.remaining !== null ? ` · ${d.remaining} remaining` : ""}` : ""}.
+          {/* WAVE 159 round QZ (lane FJ): the plan is named in words (it printed "multi_location" and "band custom"). */}
+          {door.seatCount ?? 0} producer{door.seatCount === 1 ? "" : "s"} seated on the {isCanonicalTier(door.tier) ? TIER_LABELS[door.tier] : "current"} plan
+          {d ? (d.limit === null
+            ? " · no seat cap on this plan"
+            : ` · ${d.bandLimit === null || d.overridden ? `${d.limit - d.extraSeats} on your agreed terms` : `${d.bandLimit} included`}${d.extraSeats ? ` + ${d.extraSeats} purchased` : ""}${d.remaining !== null ? ` · ${d.remaining} remaining` : ""}`) : ""}.
           Agents, team leads, brokers and broker owners are producer seats; staff never take one.
           A broker who runs the shop and does not sell can be marked non-producing below — except an office&apos;s managing broker, who manages that office&apos;s agents and always holds a producing seat.
         </p>

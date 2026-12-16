@@ -15,6 +15,8 @@ import { createOrResetDemoTenantAction } from "@/app/actions/superadmin/demo-ten
 import { enterTenantAction } from "@/app/actions/superadmin/impersonation"
 import type { DemoTenantSnapshot } from "@/lib/platform/demo-tenant"
 
+const ACCOUNT_WORDS: Record<string, string> = { active: "Active", suspended: "Suspended", cancelled: "Cancelled", archived: "Archived" }
+
 const COUNT_LABELS: Array<[string, string]> = [
   ["contacts", "Contacts"],
   ["leads", "Leads"],
@@ -25,6 +27,9 @@ const COUNT_LABELS: Array<[string, string]> = [
   ["activities", "Activities"],
 ]
 
+// WAVE 159 round QZ (lane FJ): a status that could not be READ is not "no demo tenant". The card used to print "No demo tenant
+// yet" and offer Create whenever the snapshot was missing — including when the directory itself was unreadable — so it claimed
+// an absence it could not know and offered to provision a second demo tenant. Unknown now says so and offers nothing.
 export function DemoShowcaseCard({ status }: { status: DemoTenantSnapshot | null }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -33,6 +38,7 @@ export function DemoShowcaseCard({ status }: { status: DemoTenantSnapshot | null
   const [okMsg, setOkMsg] = useState<string | null>(null)
 
   const exists = !!status?.exists && !!status.brokerage
+  const unknown = !status || status.unreadable === true
   const brokerage = status?.brokerage
   const counts = status?.counts
 
@@ -78,7 +84,7 @@ export function DemoShowcaseCard({ status }: { status: DemoTenantSnapshot | null
               <Link href={`/dashboard/superadmin/brokerages/${brokerage.id}`} className="font-medium hover:underline">
                 {brokerage.name ?? "Demo brokerage"}
               </Link>
-              <span className="text-muted-foreground"> · /site/{brokerage.slug ?? "?"} · {brokerage.status ?? "active"} · never bills</span>
+              <span className="text-muted-foreground">{brokerage.slug ? ` · /site/${brokerage.slug}` : ""} · {ACCOUNT_WORDS[brokerage.status ?? "active"] ?? "Account state not recorded"} · never bills</span>
             </div>
             {counts && (
               <div className="flex flex-wrap gap-1.5">
@@ -96,6 +102,11 @@ export function DemoShowcaseCard({ status }: { status: DemoTenantSnapshot | null
               All data is fictional and scoped to this flagged demo tenant — reset wipes and re-seeds it.
             </p>
           </>
+        ) : unknown ? (
+          <p className="text-sm text-muted-foreground" role="status">
+            Demo tenant status unavailable. It could not be read just now, so nothing is offered here until it can be. Reload the
+            page to try again.
+          </p>
         ) : (
           <p className="text-sm text-muted-foreground">
             No demo tenant yet. Provisioning creates a flagged, non-billing showcase brokerage through the same path a
@@ -103,7 +114,7 @@ export function DemoShowcaseCard({ status }: { status: DemoTenantSnapshot | null
           </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
+        {!unknown && <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={createOrReset} disabled={pending} className="gap-1.5">
             {exists ? <RefreshCw className={`h-4 w-4 ${pending ? "animate-spin" : ""}`} /> : <Sparkles className="h-4 w-4" />}
             {pending ? (exists ? "Resetting…" : "Provisioning…") : exists ? "Reset demo data" : "Create demo tenant"}
@@ -120,7 +131,7 @@ export function DemoShowcaseCard({ status }: { status: DemoTenantSnapshot | null
               <LogIn className="h-4 w-4" /> {touring ? "Entering…" : "Enter for live tour"}
             </Button>
           )}
-        </div>
+        </div>}
 
         {err && <p className="text-xs text-red-600">{err}</p>}
         {okMsg && <p className="text-xs text-emerald-700">{okMsg}</p>}

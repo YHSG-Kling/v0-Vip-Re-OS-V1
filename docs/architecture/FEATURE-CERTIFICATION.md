@@ -90,7 +90,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | ai_isa | R07 | CERTIFIED | 130 |
 | ai_lead_prediction | R07 | CERTIFIED | 0 |
 | ai_video_generation | R15 | NOT CONFIGURED | 1 |
-| agent_dashboard | R20 | CERTIFIED | 3 |
+| agent_dashboard | R20 | CERTIFIED | 4 |
 | brokerage_dashboard | R20 | CERTIFIED | 0 |
 | campaign_roi_dashboard | R19 | CERTIFIED | 1 |
 | commission_reports | R05 | CERTIFIED | 0 |
@@ -125,7 +125,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | direct_mail | R12 | NOT CONFIGURED | 137 |
 | email_campaigns | R11 | NOT CONFIGURED | 14 |
 | listing_marketing_tiers | R01 | CERTIFIED | 2 |
-| marketing_studio | R19 | CERTIFIED | 3 |
+| marketing_studio | R19 | CERTIFIED | 4 |
 | newsletter_engine | R11 | NOT CONFIGURED | 2 |
 | omnipresence_repurposer | R13 | NOT CONFIGURED | 2 |
 | podcast_generation | R17 | NOT CONFIGURED | 4 |

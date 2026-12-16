@@ -276,6 +276,11 @@ async function main(): Promise<void> {
     // WAVE 157 (lane 157E): a sponsored agent downloads their OWN items after the payer cancels. The span reads the conversion offer
     // (and the person's own rows) and writes only the evidence of the export — a log-only row whose subject is the offer → its steward.
     "server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction": { via: "read:sponsor_conversion_offers" },
+    // WAVE 159 round QZ (fix lane FI): a coordinator with no coordinator profile asks the tenant's admins to create one. The span
+    // reads notifications (dedup) and the caller's own users row, and notifies through notifyBrokerageAdmins — a log-only row. Its
+    // subject is the missing coordinator profile, which the span reaches only through resolveCoordinatorRecordIdsForUser (an
+    // import, not a read on its own path), so the owner is the domain's: transaction_coordinators' steward (TABLE_MANAGER).
+    "server_action:app/actions/multi-persona.ts#requestCoordinatorProfileSetup": { via: "domain", owner: "deal_coordinator" },
   }
   // A RETIRED door stays retired: it is no longer a census row, and its file no longer exports it as a public endpoint.
   const retired = Object.entries(G09).filter(([, d]) => d.via.startsWith("retired:"))

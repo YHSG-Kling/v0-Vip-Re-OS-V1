@@ -12,6 +12,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { notifyPlatformStaff } from "@/lib/notifications/platform-staff"
+import { TIER_LABELS, isCanonicalTier } from "@/lib/kernel/tier-role-matrix"
 
 export type SubscriptionState =
   | "trialing" | "trial_expiring" | "active" | "renewal_due" | "past_due" | "cancelled" | "no_subscription"
@@ -116,6 +117,12 @@ export interface SubscriptionOversightRow {
    * Null when the brokerage row has no email on file.
    */
   email: string | null
+  /** WAVE 159 round QZ (lane FJ): false when no monthly price is on record for the plan — mrrCents is then 0 because nobody set a
+   *  price, not because nothing is charged, and the console says so instead of reading "$0 MRR is collecting cleanly". */
+  priceOnRecord?: boolean
+  /** When the current period renews (subscriptions.current_period_end), and when a trial ends — the console's "Renews" column. */
+  renewsOn?: string | null
+  trialEndsOn?: string | null
 }
 
 export interface SubscriptionOversight {
@@ -155,14 +162,23 @@ export async function loadSubscriptionOversight(client?: Svc, now: Date = new Da
   const [brokeragesR, subsR, tiersR, invoicesR] = await Promise.all([
     svc.from("brokerages").select("id, name, email, plan_tier, trial_ends_at, status").is("archived_at", null).limit(2000),
     svc.from("subscriptions").select("brokerage_id, tier_id, status, trial_end, current_period_end, cancel_at, cancelled_at").limit(2000),
-    svc.from("subscription_tiers").select("id, display_name, monthly_price_cents").limit(200),
+    svc.from("subscription_tiers").select("id, tier_name, display_name, monthly_price_cents").limit(200),
     svc.from("billing_invoices").select("brokerage_id, status, due_date, invoice_date").order("invoice_date", { ascending: false }).limit(5000),
   ])
+  // A refused read is a refusal (CLAUDE.md §3), not an empty platform: the console says it could not read, and the daily watch
+  // reports an error instead of "nothing needs attention".
+  const refused = [brokeragesR, subsR, tiersR, invoicesR].find((r) => r.error)
+  if (refused) throw new Error(`The subscription records could not be read (${refused.error?.message ?? "refused"}).`)
 
   const subByBrokerage = new Map<string, any>()
   for (const s of (subsR.data ?? []) as any[]) if (!subByBrokerage.has(s.brokerage_id)) subByBrokerage.set(s.brokerage_id, s)
   const tierById = new Map<string, { display: string; priceCents: number }>()
-  for (const t of (tiersR.data ?? []) as any[]) tierById.set(t.id, { display: t.display_name ?? t.tier_name, priceCents: Number(t.monthly_price_cents) || 0 })
+  const tierByName = new Map<string, { display: string; priceCents: number }>()
+  for (const t of (tiersR.data ?? []) as any[]) {
+    const facts = { display: t.display_name ?? t.tier_name, priceCents: Number(t.monthly_price_cents) || 0 }
+    tierById.set(t.id, facts)
+    if (t.tier_name) tierByName.set(String(t.tier_name), facts)
+  }
   const latestInvoiceByBrokerage = new Map<string, any>()
   for (const inv of (invoicesR.data ?? []) as any[]) if (!latestInvoiceByBrokerage.has(inv.brokerage_id)) latestInvoiceByBrokerage.set(inv.brokerage_id, inv)
 
@@ -171,7 +187,10 @@ export async function loadSubscriptionOversight(client?: Svc, now: Date = new Da
     if (b.status === "cancelled" || b.status === "archived") { /* still classify cancelled below via sub */ }
     const sub = subByBrokerage.get(b.id) ?? null
     const inv = latestInvoiceByBrokerage.get(b.id) ?? null
-    const tier = sub?.tier_id ? tierById.get(sub.tier_id) : null
+    // The plan is NAMED by brokerages.plan_tier through the shared label table — the vocabulary the all-tenants directory uses
+    // (the console printed the raw key "multi_location" beside the directory's "Multi-Location"). The PRICE comes from the
+    // subscription's catalogue row, or the catalogue row for that plan when the subscription names none it can find.
+    const tier = (sub?.tier_id ? tierById.get(sub.tier_id) : null) ?? (b.plan_tier ? tierByName.get(String(b.plan_tier)) : null) ?? null
     const c = classifySubscription({
       status: sub?.status ?? (b.status === "cancelled" ? "cancelled" : null),
       hasSubscription: !!sub,
@@ -183,9 +202,10 @@ export async function loadSubscriptionOversight(client?: Svc, now: Date = new Da
       latestInvoiceDue: inv?.due_date ?? null,
     }, now)
     rows.push({
-      brokerageId: b.id, name: (b.name ?? "").trim() || `Brokerage ${String(b.id).slice(0, 8)}`,
-      tier: tier?.display ?? (b.plan_tier ?? "—"),
-      state: c.state, mrrCents: tier?.priceCents ?? 0,
+      brokerageId: b.id, name: (b.name ?? "").trim() || "Unnamed brokerage",
+      tier: isCanonicalTier(b.plan_tier) ? TIER_LABELS[b.plan_tier] : (tier?.display ?? "Plan not set"),
+      state: c.state, mrrCents: tier?.priceCents ?? 0, priceOnRecord: (tier?.priceCents ?? 0) > 0,
+      renewsOn: sub?.current_period_end ?? null, trialEndsOn: sub?.trial_end ?? b.trial_ends_at ?? null,
       daysToTrialEnd: c.daysToTrialEnd, daysToRenewal: c.daysToRenewal, attention: c.attention, reason: c.reason,
       // The dunning contact, merged from the deleted getDelinquentAccounts. A
       // past-due row that cannot say who to email is only half an alert.

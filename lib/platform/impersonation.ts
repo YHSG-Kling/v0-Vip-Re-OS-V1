@@ -700,11 +700,17 @@ export type TenantHealth = "healthy" | "attention" | "at_risk"
 export const TENANT_HEALTH_LABELS: Record<TenantHealth, string> = { healthy: "Healthy", attention: "Needs attention", at_risk: "At risk" }
 // The parameter is `tenant` (a brokerages row's status), never `t`: this file also binds `t` to a support_tickets row
 // (:568), and a one-letter name shared across functions reads as that table to a name-based vocabulary scanner.
+/** The health reason a billed customer with no monthly price on record carries (wave 159 round QZ, lane FJ). */
+export const PRICE_MISSING_REASON = "Paying, but no price on record"
 export function tenantHealthOf(tenant: {
   status: string | null; subscriptionStatus: string | null; quotaStatus: string | null
   openIncidents: number; setupComplete: boolean; peopleCount: number
+  /** WAVE 159 round QZ (lane FJ): the customer is billed (an active or past-due subscription) but no monthly price is on record
+   *  for its plan. The directory used to print $0.00 beside "Paying" and call the tenant healthy — an anomaly an operator must see. */
+  priceMissing?: boolean
 }): { level: TenantHealth; reasons: string[] } {
   const risk: string[] = [], watch: string[] = []
+  if (tenant.priceMissing) watch.push(PRICE_MISSING_REASON)
   if (tenant.status === "suspended") risk.push("Suspended")
   if (tenant.status === "cancelled" || tenant.status === "archived") risk.push("No longer a paying customer")
   if (tenant.subscriptionStatus === "past_due") risk.push("Payment past due")

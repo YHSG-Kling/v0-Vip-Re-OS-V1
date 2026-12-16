@@ -215,8 +215,8 @@ export default async function BillingAdminPage({
   // Both now come from the row. `subscriptions` is read for the real status and
   // `brokerages.plan_tier` names the plan; with no subscription row (the live
   // state for both tenants) the card says so instead of asserting "ACTIVE".
-  const [{ data: planRow }, { data: subRow }] = await Promise.all([
-    supabase.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle(),
+  const [{ data: planRow, error: planErr }, { data: subRow, error: subErr }] = await Promise.all([
+    supabase.from("brokerages").select("plan_tier, name").eq("id", brokerageId).maybeSingle(),
     supabase
       .from("subscriptions")
       .select("status")
@@ -225,6 +225,12 @@ export default async function BillingAdminPage({
       .limit(1)
       .maybeSingle(),
   ])
+  // A refused read is not "no subscription" (CLAUDE.md §3): the page says it could not read the plan instead of guessing one.
+  if (planErr || subErr) {
+    console.error("[admin-billing] plan or subscription read refused:", planErr?.message ?? subErr?.message)
+    return <div className="max-w-3xl mx-auto px-4 py-8 text-sm text-muted-foreground">Your plan could not be read right now, so billing is not shown. Nothing was changed. Please try again shortly.</div>
+  }
+  const brokerageName = (planRow as { name?: string | null } | null)?.name ?? null
   const planTierName = toPlanTier((planRow as { plan_tier?: string | null } | null)?.plan_tier)
   const planDisplayName = TIER_LABELS[planTierName]
   const storedStatus = (subRow as { status?: string | null } | null)?.status ?? null
@@ -238,11 +244,14 @@ export default async function BillingAdminPage({
     <div className="min-h-screen bg-background">
       <div className="max-w-7xl mx-auto px-4 py-8">
         {/* Header */}
-        <div className="mb-8 flex items-start justify-between gap-4">
+        <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-4xl font-bold mb-2">Billing & Tiering</h1>
+            {/* WAVE 159 round QZ (lane FJ): a tenant admin read platform wording ("…for brokerages") and never their own name. */}
             <p className="text-gray-600">
-              Manage subscriptions, feature entitlements, and usage for brokerages
+              {isSuper
+                ? "Manage subscriptions, feature entitlements, and usage for brokerages"
+                : `Your plan, seats and what's included for ${brokerageName ?? "your brokerage"}`}
             </p>
           </div>
           {/* THE PAYWALL DEAD-ENDED HERE. lib/kernel/onboarding.ts routes a
@@ -291,13 +300,31 @@ export default async function BillingAdminPage({
             <SeatDoorCard />
             {agreementView && <SubscriptionAgreementCard initialView={agreementView} />}
             {referralEarnings.length > 0 && <ReferralEarningsCard initialRows={referralEarnings} />}
-            <BillingDashboard brokerageId={brokerageId} />
+            {/* PLATFORM-ONLY PANELS (wave 159 round QZ, lane FJ). BillingDashboard and FeatureEntitlementList call
+                /api/admin/billing/dashboard (and the list writes …/entitlements/[id]) — superadmin-only (requireSuperadminAuth) — so a tenant
+                admin got two red "Superadmin access required" panels on their own billing page, a refusal dressed as a fault,
+                and the URL carried the tenant id. They render for platform staff only; the tenant's plan, seats and what the
+                plan includes are on the cards beside them and on the usage page linked below. */}
+            {isSuper && <BillingDashboard brokerageId={brokerageId} />}
             <SubscriptionTierCard
               brokerageId={brokerageId}
               tierName={planDisplayName}
               status={cardStatus}
+              platformControls={isSuper}
             />
-            <FeatureEntitlementList brokerageId={brokerageId} />
+            {isSuper ? (
+              <FeatureEntitlementList brokerageId={brokerageId} />
+            ) : (
+              <div className="rounded-lg border p-4 text-sm">
+                <h2 className="font-semibold">What your plan includes</h2>
+                <p className="mt-1 text-muted-foreground">
+                  The {planDisplayName} plan&apos;s allowances — AI, video, contacts and deals — and how much of each this period has used.
+                </p>
+                <Link href="/dashboard/settings/usage" className="mt-2 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
+                  See your plan&apos;s allowances and usage
+                </Link>
+              </div>
+            )}
           </div>
 
           {/* Right Column - Usage & Overage */}

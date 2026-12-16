@@ -9,6 +9,8 @@ import { DemoShowcaseCard } from "./demo-showcase-card"
 import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { TENANT_HEALTH_LABELS, type TenantHealth } from "@/lib/platform/impersonation"
 import { TIER_LABELS } from "@/lib/kernel/tier-role-matrix"
+import { RoleGateNotice, SurfaceState } from "@/app/components/shared/role-gate-notice"
+import { pluralize } from "@/lib/utils"
 import { redirect } from "next/navigation"
 
 export const dynamic = "force-dynamic"
@@ -38,6 +40,12 @@ const OPTIONS: Record<FilterKey, { label: string; values: Record<string, string>
 
 function fmtCents(c: number) {
   return `$${(c / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+/** A customer's monthly revenue as the page says it. WAVE 159 round QZ (lane FJ): with no price on record the row said "$0.00"
+ *  beside "Paying" — a number nobody charged. It now says there is no price, and the health column carries why that matters. */
+function revenueOf(r: BrokerageListRow) {
+  // The demo showroom is a flagged, non-billing tenant (lib/platform/demo-tenant.ts): its missing price is by design, not an anomaly.
+  return r.price_on_record ? fmtCents(r.mrr_cents) : r.is_demo ? "Demo, not billed" : "No price on record"
 }
 function label(key: FilterKey, value: string | null | undefined, fallback = "Not recorded") {
   return value ? OPTIONS[key].values[value] ?? fallback : fallback
@@ -72,7 +80,7 @@ export default async function SuperadminBrokeragesPage(
   const gate = await requirePlatformCapability("tenants")
   if (!gate.userId) redirect("/login")
   if (!gate.ok) {
-    return <div className="p-6 text-red-700">This directory is for platform staff whose role includes customer accounts.</div>
+    return <RoleGateNotice surface="The all-tenants directory" audience="platform staff whose role includes customer accounts" fallbackHref="/dashboard/superadmin/home" fallbackLabel="platform home" />
   }
 
   const params = await searchParams
@@ -84,30 +92,42 @@ export default async function SuperadminBrokeragesPage(
   ])
   const demoBrokerageId = demoStatus.ok ? demoStatus.status?.brokerage?.id ?? null : null
   const activeFilters = FILTER_KEYS.filter((k) => k !== "sort" && params[k])
+  const filtersSet = activeFilters.length > 0 || !!params.search
+  // A refused read (or an unrecorded view) is not a filter problem: "clear the filters" is offered only when one is set or the
+  // refusal is about a filter, and nothing that writes is offered while the directory cannot be read.
+  const readable = result.ok || result.refusal === "filter"
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
       <div className="flex items-end justify-between flex-wrap gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold flex items-center gap-2">
+          <h1 className="text-2xl font-bold flex items-center gap-2 flex-wrap">
             <Building2 className="h-5 w-5 text-primary" aria-hidden />
             All brokerages
+            <Badge variant="outline" className="text-[11px] font-medium">Platform staff · all tenants</Badge>
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
             {result.ok
-              ? `${result.totals.count} ${result.totals.count === 1 ? "brokerage matches" : "brokerages match"} · ${fmtCents(result.totals.total_mrr_cents)} monthly revenue · ${fmtCents(result.totals.total_ai_cents)} AI cost this month`
+              ? `${result.totals.count} ${result.totals.count === 1 ? "brokerage matches" : "brokerages match"} · ${result.totals.total_mrr_cents > 0 ? `${fmtCents(result.totals.total_mrr_cents)} monthly revenue on record` : "no monthly revenue on record"} · ${result.totals.total_ai_cents > 0 ? `${fmtCents(result.totals.total_ai_cents)} AI cost this month` : "no AI cost recorded this month"}`
               : "The directory could not be shown."}
           </p>
+          {result.ok && result.totals.paying_without_price > 0 && (
+            <p className="text-xs text-amber-900 mt-1" role="status">
+              {pluralize(result.totals.paying_without_price, "paying customer")} {result.totals.paying_without_price === 1 ? "has" : "have"} no monthly price on record, so the revenue above leaves {result.totals.paying_without_price === 1 ? "it" : "them"} out. Check plan pricing.
+            </p>
+          )}
           <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> Every view of this directory is recorded. A customer&apos;s records open only under a support case.
           </p>
         </div>
-        <Button asChild>
-          <Link href={`${BASE}/new`}>
-            <Plus className="h-4 w-4 mr-2" aria-hidden />
-            Add subscriber manually
-          </Link>
-        </Button>
+        {readable && (
+          <Button asChild>
+            <Link href={`${BASE}/new`}>
+              <Plus className="h-4 w-4 mr-2" aria-hidden />
+              Add subscriber manually
+            </Link>
+          </Button>
+        )}
       </div>
 
       {/* Is it healthy? — the three answers first, each one a filter. */}
@@ -120,7 +140,7 @@ export default async function SuperadminBrokeragesPage(
               <div className="text-xs text-muted-foreground">{TENANT_HEALTH_LABELS[h]}</div>
               <div className={`text-2xl font-semibold ${h === "at_risk" ? "text-red-700" : h === "attention" ? "text-amber-800" : "text-emerald-700"}`}>{result.healthCounts[h]}</div>
               <div className="text-[11px] text-muted-foreground">
-                {h === "at_risk" ? "Suspended, past due, AI allowance used up, or three or more open incidents" : h === "attention" ? "Setup unfinished, an open incident, nobody joined, or AI allowance nearly used" : "Nothing open and nothing overdue"}
+                {h === "at_risk" ? "Suspended, past due, AI allowance used up, or three or more open incidents" : h === "attention" ? "Setup unfinished, an open incident, nobody joined, AI allowance nearly used, or paying with no price on record" : "Nothing open and nothing overdue"}
               </div>
             </Link>
           ))}
@@ -160,12 +180,18 @@ export default async function SuperadminBrokeragesPage(
       </form>
 
       {!result.ok ? (
-        <Card>
-          <CardContent className="p-6 text-sm">
-            <p className="text-red-700">{result.error}</p>
-            <Link href={BASE} className="text-primary underline text-sm mt-2 inline-block">Clear the filters and try again</Link>
-          </CardContent>
-        </Card>
+        <div className="space-y-2">
+          {result.refusal === "filter" ? (
+            <SurfaceState kind="error" title={result.error} next={{ label: "Clear the filters", href: BASE }} />
+          ) : result.refusal === "forbidden" ? (
+            <SurfaceState kind="error" title={result.error} detail="Nothing was shown and nothing was changed." next={{ label: "Go to platform home", href: "/dashboard/superadmin/home" }} />
+          ) : (
+            <SurfaceState kind="error" title={result.error} detail="Your filters are kept. If this keeps happening, the platform's database access needs a look." next={{ label: "Try again", href: hrefWith(params, {}) }} />
+          )}
+          {result.refusal !== "filter" && filtersSet && (
+            <p className="text-center text-sm"><Link href={BASE} className="text-primary underline underline-offset-2">Clear filters</Link></p>
+          )}
+        </div>
       ) : (
         <Card>
           <CardHeader className="pb-3 flex-row items-center justify-between gap-2 flex-wrap">
@@ -183,10 +209,12 @@ export default async function SuperadminBrokeragesPage(
               <p className="p-6 text-center text-sm text-muted-foreground">No brokerages match these filters.</p>
             ) : (
               <>
-                {/* Phone and tablet: one card per customer. */}
-                <ul className="md:hidden divide-y" aria-label="Brokerages">
+                {/* Phone and tablet: one card per customer. WAVE 159 round QZ (lane FJ): the eleven-column table cut its Open
+                    action off at 768 (no scroll cue) and at 1280, so the cards now run to 1024px, the table shows its four
+                    lower-value columns only from 1400px, and the Open action is pinned to the table's right edge. */}
+                <ul className="lg:hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-3 md:p-3" aria-label="Brokerages">
                   {result.rows.map((r) => (
-                    <li key={r.id} className="p-4 space-y-2">
+                    <li key={r.id} className="p-4 space-y-2 md:rounded-lg md:border flex flex-col">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <Link href={`${BASE}/${r.id}`} className="font-medium hover:underline break-words">{r.name ?? "Unnamed brokerage"}</Link>
@@ -201,31 +229,33 @@ export default async function SuperadminBrokeragesPage(
                         <dt className="text-muted-foreground">Billing</dt><dd>{label("subscription", r.subscription_status ?? "none")}</dd>
                         <dt className="text-muted-foreground">People</dt><dd>{r.team_member_count}{r.pending_invites > 0 ? ` (+${r.pending_invites} invited)` : ""}</dd>
                         <dt className="text-muted-foreground">Open incidents</dt><dd>{r.open_incidents}</dd>
-                        <dt className="text-muted-foreground">Monthly revenue</dt><dd>{fmtCents(r.mrr_cents)}</dd>
+                        <dt className="text-muted-foreground">Offices</dt><dd>{r.offices}</dd>
+                        <dt className="text-muted-foreground">Monthly revenue</dt><dd>{revenueOf(r)}</dd>
                         <dt className="text-muted-foreground">Setup</dt><dd>{label("setup", r.onboarding_status)}</dd>
+                        <dt className="text-muted-foreground">AI usage</dt><dd>{label("usage", r.quota_status, "No allowance on record")}</dd>
                       </dl>
-                      <Button asChild size="sm" variant="outline" className="w-full"><Link href={`${BASE}/${r.id}`}>Open {r.name ?? "brokerage"}</Link></Button>
+                      <Button asChild size="sm" variant="outline" className="w-full mt-auto min-h-touch whitespace-normal h-auto py-2"><Link href={`${BASE}/${r.id}`}>Open {r.name ?? "brokerage"}</Link></Button>
                     </li>
                   ))}
                 </ul>
 
                 {/* Desktop: the full table. */}
-                <div className="hidden md:block relative overflow-x-auto">
+                <div className="hidden lg:block relative overflow-x-auto">
                   <table className="w-full text-sm">
                     <caption className="sr-only">Brokerages on the platform, page {result.page} of {result.pageCount}</caption>
                     <thead>
                       <tr className="border-b bg-muted/10">
                         <th scope="col" className="text-left px-3 py-2 font-medium text-muted-foreground">Brokerage</th>
                         <th scope="col" className="text-left px-3 py-2 font-medium text-muted-foreground">Health</th>
-                        <th scope="col" className="text-left px-3 py-2 font-medium text-muted-foreground">Account</th>
+                        <th scope="col" className="hidden min-[1400px]:table-cell text-left px-3 py-2 font-medium text-muted-foreground">Account</th>
                         <th scope="col" className="text-left px-3 py-2 font-medium text-muted-foreground">Billing</th>
                         <th scope="col" className="text-right px-3 py-2 font-medium text-muted-foreground">Open incidents</th>
                         <th scope="col" className="text-right px-3 py-2 font-medium text-muted-foreground">People</th>
-                        <th scope="col" className="text-right px-3 py-2 font-medium text-muted-foreground">Offices</th>
-                        <th scope="col" className="text-left px-3 py-2 font-medium text-muted-foreground">Setup</th>
+                        <th scope="col" className="hidden min-[1400px]:table-cell text-right px-3 py-2 font-medium text-muted-foreground">Offices</th>
+                        <th scope="col" className="hidden min-[1400px]:table-cell text-left px-3 py-2 font-medium text-muted-foreground">Setup</th>
                         <th scope="col" className="text-right px-3 py-2 font-medium text-muted-foreground">Monthly revenue</th>
-                        <th scope="col" className="text-left px-3 py-2 font-medium text-muted-foreground">AI usage</th>
-                        <th scope="col" className="px-3 py-2"><span className="sr-only">Open</span></th>
+                        <th scope="col" className="hidden min-[1400px]:table-cell text-left px-3 py-2 font-medium text-muted-foreground">AI usage</th>
+                        <th scope="col" className="sticky right-0 bg-card px-3 py-2 shadow-[-6px_0_6px_-6px_rgb(0_0_0/0.25)]"><span className="sr-only">Open</span></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -243,18 +273,18 @@ export default async function SuperadminBrokeragesPage(
                             {healthBadge(r.health)}
                             {r.health_reasons.length > 0 && <div className="text-[11px] text-muted-foreground mt-1">{r.health_reasons.join(" · ")}</div>}
                           </td>
-                          <td className="px-3 py-2.5">{statusBadge(r.status)}</td>
+                          <td className="hidden min-[1400px]:table-cell px-3 py-2.5">{statusBadge(r.status)}</td>
                           <td className="px-3 py-2.5 text-xs">{label("subscription", r.subscription_status ?? "none")}</td>
                           <td className={`px-3 py-2.5 text-right ${r.open_incidents > 0 ? "font-medium text-amber-800" : "text-muted-foreground"}`}>{r.open_incidents}</td>
                           <td className="px-3 py-2.5 text-right text-xs">
                             {r.team_member_count}
                             {r.pending_invites > 0 && <div className="text-amber-800">+{r.pending_invites} invited</div>}
                           </td>
-                          <td className="px-3 py-2.5 text-right text-xs">{r.offices}</td>
-                          <td className="px-3 py-2.5 text-xs">{label("setup", r.onboarding_status)}</td>
-                          <td className="px-3 py-2.5 text-right">{fmtCents(r.mrr_cents)}</td>
-                          <td className="px-3 py-2.5 text-xs">{label("usage", r.quota_status, "No allowance on record")}</td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="hidden min-[1400px]:table-cell px-3 py-2.5 text-right text-xs">{r.offices}</td>
+                          <td className="hidden min-[1400px]:table-cell px-3 py-2.5 text-xs">{label("setup", r.onboarding_status)}</td>
+                          <td className={`px-3 py-2.5 text-right ${r.price_on_record ? "" : r.is_demo ? "text-xs text-muted-foreground" : "text-xs text-amber-900"}`}>{revenueOf(r)}</td>
+                          <td className="hidden min-[1400px]:table-cell px-3 py-2.5 text-xs">{label("usage", r.quota_status, "No allowance on record")}</td>
+                          <td className="sticky right-0 bg-card px-3 py-2.5 text-right shadow-[-6px_0_6px_-6px_rgb(0_0_0/0.25)]">
                             <Button asChild size="sm" variant="ghost">
                               <Link href={`${BASE}/${r.id}`} aria-label={`Open ${r.name ?? "brokerage"}`}>Open</Link>
                             </Button>

@@ -3,9 +3,11 @@ import { redirect } from "next/navigation"
 import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getSubscriptionOversightAction } from "@/app/actions/superadmin/subscription-oversight"
-import type { SubscriptionState } from "@/lib/platform/subscription-oversight"
+import type { SubscriptionState, SubscriptionOversightRow } from "@/lib/platform/subscription-oversight"
 import { loadRevenueAnalytics } from "@/lib/platform/revenue-analytics"
 import { DUNNING_LADDER } from "@/lib/billing/dunning"
+import { RoleGateNotice, SurfaceState } from "@/app/components/shared/role-gate-notice"
+import { pluralize } from "@/lib/utils"
 
 export const dynamic = "force-dynamic"
 
@@ -22,11 +24,26 @@ const STATE_LABEL: Record<SubscriptionState, string> = {
   no_subscription: "No subscription", trialing: "In trial", active: "Active", cancelled: "Cancelled",
 }
 const ORDER: SubscriptionState[] = ["past_due", "trial_expiring", "renewal_due", "trialing", "active", "no_subscription", "cancelled"]
+/** States in which the customer is being charged — where a missing price is an anomaly, not a fact. */
+const CHARGED: ReadonlySet<SubscriptionState> = new Set<SubscriptionState>(["active", "renewal_due", "past_due"])
+const CHANNEL_WORDS: Record<string, string> = { in_app: "In app", email: "Email", sms: "Text message" }
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+/** The roster's "Renews" column — what is NEXT for the subscription (the old Detail column only repeated the state). */
+function nextDate(r: SubscriptionOversightRow): string {
+  if ((r.state === "trialing" || r.state === "trial_expiring") && r.trialEndsOn) return `Trial ends ${shortDate(r.trialEndsOn)}`
+  if (r.state === "cancelled") return "Not renewing"
+  if (r.state === "no_subscription") return "No subscription to renew"
+  return r.renewsOn ? `Renews ${shortDate(r.renewsOn)}` : "Renewal date not on record"
+}
+/** A monthly price the page says out loud: no price on record is said, never printed as $0. */
+function priceOf(r: SubscriptionOversightRow): string {
+  return r.priceOnRecord === false ? "No price on record" : `${fmtCents(r.mrrCents)}/mo`
+}
 
 export default async function SuperadminSubscriptionsPage() {
   const gate = await requirePlatformCapability("billing")
   if (!gate.userId) redirect("/login")
-  if (!gate.ok) return <div className="p-6 text-red-600">Forbidden: superadmin access only</div>
+  if (!gate.ok) return <RoleGateNotice surface="Subscriptions for every tenant" audience="platform staff whose role includes billing" fallbackHref="/dashboard/superadmin/home" fallbackLabel="platform home" />
 
   const svc = createServiceClient()
   const [res, revenue, dunningRes] = await Promise.all([
@@ -39,8 +56,17 @@ export default async function SuperadminSubscriptionsPage() {
       .order("created_at", { ascending: false })
       .limit(50),
   ])
-  if (!res.ok) return <div className="p-6 text-red-600">Failed: {res.error}</div>
+  if (!res.ok) {
+    return (
+      <div className="p-4 sm:p-6 max-w-3xl mx-auto">
+        <SurfaceState kind="error" title={res.error} next={{ label: "Try again", href: "/dashboard/superadmin/subscriptions" }} />
+      </div>
+    )
+  }
   const { rows, queue, counts, totalMrrCents, attentionCount } = res.data
+  // WAVE 159 round QZ (lane FJ): a customer being charged with no price on record is the anomaly the read must raise — the page
+  // said "$0 MRR is collecting cleanly" while two subscriptions were active at $0.
+  const chargedWithoutPrice = rows.filter((r) => CHARGED.has(r.state) && r.priceOnRecord === false)
   const maxMonth = Math.max(1, ...(revenue?.months ?? []).map((m) => m.paidCents))
 
   // Dunning rollup: recent events (newest first) + each tenant's CURRENT ladder
@@ -68,20 +94,33 @@ export default async function SuperadminSubscriptionsPage() {
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       <div className="flex items-end justify-between flex-wrap gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold">Subscriptions — every tenant</h1>
           <p className="text-muted-foreground text-sm mt-1">
             Oversee and manage every subscription: trials expiring, payments past due, renewals due, churn.
           </p>
+          {/* The revenue figure is a fact about the book, not a link: it sits with the title, not in the row of links. */}
+          <p className="mt-2 text-sm">
+            {totalMrrCents > 0 ? (
+              <>
+                <span className="text-lg font-semibold tabular-nums">{fmtCents(totalMrrCents)}</span>{" "}
+                <span className="text-muted-foreground">monthly recurring revenue on record</span>
+              </>
+            ) : (
+              <span className="font-semibold">No monthly recurring revenue on record</span>
+            )}
+            {chargedWithoutPrice.length > 0 && (
+              <span className="block text-xs text-amber-900">Leaves out {pluralize(chargedWithoutPrice.length, "active subscription")} with no price on record.</span>
+            )}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="rounded-md border px-3 py-1 text-sm font-semibold text-emerald-700">{fmtCents(totalMrrCents)} MRR</span>
+        <nav aria-label="Related platform pages" className="flex flex-wrap items-center gap-2">
           <Link href="/dashboard/superadmin/affiliates" className="rounded-md border px-3 py-1 text-sm">Affiliates</Link>
           <Link href="/dashboard/superadmin/coupons" className="rounded-md border px-3 py-1 text-sm">Coupons</Link>
           <Link href="/dashboard/superadmin/platform" className="rounded-md border px-3 py-1 text-sm">Platform</Link>
-        </div>
+        </nav>
       </div>
 
       {/* ── Your AI team's read ──────────────────────────────────────────────
@@ -113,6 +152,12 @@ export default async function SuperadminSubscriptionsPage() {
             text: `${expiring.length} trial${expiring.length === 1 ? "" : "s"} expiring${expiringMrr > 0 ? ` (${fmtCents(expiringMrr)} at stake)` : ""} — soonest is ${soonest.name} in ${soonest.daysToTrialEnd ?? 0} day${soonest.daysToTrialEnd === 1 ? "" : "s"}. A trial that ends without a conversation converts by accident, not by design.`,
           })
         }
+        if (chargedWithoutPrice.length > 0) {
+          reads.push({
+            severity: "warn",
+            text: `${pluralize(chargedWithoutPrice.length, "active subscription")} ${chargedWithoutPrice.length === 1 ? "has" : "have"} no price on record — check plan pricing (${chargedWithoutPrice.map((r) => r.name).slice(0, 3).join(", ")}${chargedWithoutPrice.length > 3 ? ", …" : ""}). The revenue figure above leaves ${chargedWithoutPrice.length === 1 ? "it" : "them"} out, so it is lower than what is being charged.`,
+          })
+        }
         if (noSub.length > 0) {
           reads.push({
             severity: "warn",
@@ -133,7 +178,7 @@ export default async function SuperadminSubscriptionsPage() {
         if (reads.length === 0) {
           reads.push({
             severity: "good",
-            text: `Nothing needs intervention — no past-due balances, no trials about to lapse, every tenant on a subscription. ${fmtCents(totalMrrCents)} MRR is collecting cleanly.`,
+            text: `Nothing needs intervention — no past-due balances, no trials about to lapse, every tenant on a subscription with a price on record.${totalMrrCents > 0 ? ` ${fmtCents(totalMrrCents)} MRR is collecting cleanly.` : ""}`,
           })
         }
 
@@ -160,11 +205,16 @@ export default async function SuperadminSubscriptionsPage() {
         <section className="rounded-lg border p-4 space-y-3">
           <div className="flex items-end justify-between flex-wrap gap-2">
             <h2 className="text-lg font-semibold">Revenue trend</h2>
-            <div className="flex items-center gap-4 text-sm">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
               <span><span className="font-bold tabular-nums">{fmtCents(revenue.currentMrrCents)}</span> <span className="text-muted-foreground">collected this month</span></span>
-              <span className={revenue.momGrowth >= 0 ? "text-emerald-700" : "text-red-700"}>
-                {revenue.momGrowth >= 0 ? "▲" : "▼"} {(Math.abs(revenue.momGrowth) * 100).toFixed(0)}% MoM
-              </span>
+              {/* An up-arrow for no change was misleading: flat reads flat. */}
+              {Math.round(revenue.momGrowth * 100) === 0 ? (
+                <span className="text-muted-foreground">No change month over month</span>
+              ) : (
+                <span className={revenue.momGrowth > 0 ? "text-emerald-700" : "text-red-700"}>
+                  <span aria-hidden>{revenue.momGrowth > 0 ? "▲" : "▼"} </span>{revenue.momGrowth > 0 ? "Up" : "Down"} {(Math.abs(revenue.momGrowth) * 100).toFixed(0)}% month over month
+                </span>
+              )}
               <span><span className="font-bold tabular-nums">{(revenue.churnRate * 100).toFixed(1)}%</span> <span className="text-muted-foreground">churn</span></span>
               <span className="text-muted-foreground">{revenue.activeCount} active · {revenue.trialingCount} trialing · {revenue.cancelledInWindow} cancelled</span>
             </div>
@@ -194,11 +244,14 @@ export default async function SuperadminSubscriptionsPage() {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Needs attention ({attentionCount})</h2>
         {queue.length === 0 ? (
-          <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">Nothing needs attention — every subscription is healthy. 🎉</div>
+          <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
+            Nothing needs attention — no payment is past due and no trial is about to lapse.
+            {chargedWithoutPrice.length > 0 ? " Plan pricing still needs a look (see the read above)." : ""}
+          </div>
         ) : (
           <div className="space-y-2">
             {queue.map((r) => (
-              <Link key={r.brokerageId} href={`/dashboard/superadmin/brokerages/${r.brokerageId}`} className="flex items-center gap-3 rounded-lg border p-3 hover:bg-muted/50">
+              <Link key={r.brokerageId} href={`/dashboard/superadmin/brokerages/${r.brokerageId}`} className="flex flex-wrap items-center gap-3 rounded-lg border p-3 hover:bg-muted/50">
                 <span className={"shrink-0 rounded px-2 py-0.5 text-xs font-semibold " + STATE_BADGE[r.state]}>{STATE_LABEL[r.state]}</span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium truncate">{r.name}</p>
@@ -214,7 +267,7 @@ export default async function SuperadminSubscriptionsPage() {
                     <p className="text-xs italic text-muted-foreground/60 truncate">No billing email on file</p>
                   )}
                 </div>
-                <span className="shrink-0 text-sm font-semibold">{fmtCents(r.mrrCents)}<span className="text-xs text-muted-foreground">/mo</span></span>
+                <span className="shrink-0 text-sm font-semibold">{priceOf(r)}</span>
                 <span className="shrink-0 text-xs font-medium text-indigo-600">Manage →</span>
               </Link>
             ))}
@@ -226,10 +279,10 @@ export default async function SuperadminSubscriptionsPage() {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Dunning — recovery ladder</h2>
         {dunningRes.error ? (
-          <div className="rounded-lg border p-4 text-sm text-red-600">Failed to load dunning ledger: {dunningRes.error.message}</div>
+          <div role="alert" className="rounded-lg border p-4 text-sm text-red-700">The payment reminders could not be read just now. Nothing was changed.</div>
         ) : dunningEvents.length === 0 ? (
           <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
-            No dunning events — no past-due subscription has needed a recovery nudge. The daily billing-dunning cron records every ladder step here.
+            No payment reminders yet — no past-due subscription has needed one. Each reminder step will appear here.
           </div>
         ) : (
           <div className="grid gap-3 lg:grid-cols-2">
@@ -244,9 +297,9 @@ export default async function SuperadminSubscriptionsPage() {
                       {ladderStepLabel(s.step)}
                     </span>
                     <Link href={`/dashboard/superadmin/brokerages/${brokerageId}`} className="min-w-0 flex-1 truncate text-sm font-medium text-indigo-600">
-                      {tenantNameById.get(brokerageId) ?? `Brokerage ${brokerageId.slice(0, 8)}`}
+                      {tenantNameById.get(brokerageId) ?? "A customer not on this list"}
                     </Link>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">{s.channel ?? "in_app"} · {fmtAgo(s.at)}</span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">{CHANNEL_WORDS[s.channel ?? "in_app"] ?? "Other channel"} · {fmtAgo(s.at)}</span>
                   </li>
                 ))}
               </ul>
@@ -258,9 +311,9 @@ export default async function SuperadminSubscriptionsPage() {
                 {dunningEvents.slice(0, 12).map((e) => (
                   <li key={e.id} className="flex items-center gap-2 text-xs">
                     <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">step {e.step}</span>
-                    <span className="shrink-0 font-medium">{tenantNameById.get(e.brokerage_id) ?? `Brokerage ${e.brokerage_id.slice(0, 8)}`}</span>
+                    <span className="shrink-0 font-medium">{tenantNameById.get(e.brokerage_id) ?? "A customer not on this list"}</span>
                     <span className="min-w-0 flex-1 truncate text-muted-foreground" title={e.detail ?? undefined}>{e.detail ?? ""}</span>
-                    <span className="shrink-0 text-muted-foreground">{e.channel ?? "in_app"} · {fmtAgo(e.created_at)}</span>
+                    <span className="shrink-0 text-muted-foreground">{CHANNEL_WORDS[e.channel ?? "in_app"] ?? "Other channel"} · {fmtAgo(e.created_at)}</span>
                   </li>
                 ))}
               </ul>
@@ -272,10 +325,24 @@ export default async function SuperadminSubscriptionsPage() {
       {/* Full roster */}
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">All subscriptions ({rows.length})</h2>
-        <div className="overflow-x-auto rounded-lg border">
+        {/* Phone: one card per tenant, its Manage link always in view (the table cut it off at 390 with no scroll cue). */}
+        <ul className="md:hidden space-y-2" aria-label="All subscriptions">
+          {rows.map((r) => (
+            <li key={r.brokerageId} className="rounded-lg border p-3 space-y-1">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <p className="min-w-0 font-medium break-words">{r.name}</p>
+                <span className={"rounded px-1.5 py-0.5 text-[11px] font-medium " + STATE_BADGE[r.state]}>{STATE_LABEL[r.state]}</span>
+              </div>
+              <p className="text-xs text-muted-foreground">{r.tier} · {priceOf(r)} · {nextDate(r)}</p>
+              <Link href={`/dashboard/superadmin/brokerages/${r.brokerageId}`} className="inline-flex min-h-touch items-center text-sm font-medium text-indigo-700">Manage {r.name} →</Link>
+            </li>
+          ))}
+        </ul>
+        <div className="hidden md:block overflow-x-auto rounded-lg border">
           <table className="w-full text-sm">
+            <caption className="sr-only">Every tenant&apos;s subscription: plan, state, monthly price and what is next</caption>
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-              <tr><th className="p-2">Tenant</th><th className="p-2">Tier</th><th className="p-2">State</th><th className="p-2">MRR</th><th className="p-2">Detail</th><th className="p-2"></th></tr>
+              <tr><th scope="col" className="p-2">Tenant</th><th scope="col" className="p-2">Plan</th><th scope="col" className="p-2">State</th><th scope="col" className="p-2">Monthly price</th><th scope="col" className="p-2">Next</th><th scope="col" className="p-2"><span className="sr-only">Manage</span></th></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
@@ -283,9 +350,9 @@ export default async function SuperadminSubscriptionsPage() {
                   <td className="p-2 font-medium">{r.name}</td>
                   <td className="p-2">{r.tier}</td>
                   <td className="p-2"><span className={"rounded px-1.5 py-0.5 text-[11px] font-medium " + STATE_BADGE[r.state]}>{STATE_LABEL[r.state]}</span></td>
-                  <td className="p-2 tabular-nums">{fmtCents(r.mrrCents)}</td>
-                  <td className="p-2 text-xs text-muted-foreground">{r.reason}</td>
-                  <td className="p-2 text-right"><Link href={`/dashboard/superadmin/brokerages/${r.brokerageId}`} className="text-xs font-medium text-indigo-600">Manage →</Link></td>
+                  <td className={`p-2 tabular-nums ${r.priceOnRecord === false ? "text-xs text-amber-900" : ""}`}>{priceOf(r)}</td>
+                  <td className="p-2 text-xs text-muted-foreground">{nextDate(r)}</td>
+                  <td className="p-2 text-right"><Link href={`/dashboard/superadmin/brokerages/${r.brokerageId}`} className="text-xs font-medium text-indigo-700" aria-label={`Manage ${r.name}`}>Manage →</Link></td>
                 </tr>
               ))}
             </tbody>
