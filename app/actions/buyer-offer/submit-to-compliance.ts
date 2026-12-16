@@ -120,7 +120,15 @@ export async function submitOfferToCompliance(
   if (!caller.ok && !presentedInternal) {
     return { success: false, error: "Unauthorized — submitting to compliance needs a signed-in member of the offer's brokerage" }
   }
-  if (caller.ok && userId !== caller.userId && !TENANT_ADMIN_USER_TYPES.has(caller.userType ?? "")) {
+  // WHO SUBMITS (wave 159, round QZ — the R2A-06 follow-up). A presented internal secret is the SYSTEM's transition, attributed
+  // to the offer's own agent (lib/transactions/auto-execute-offer.ts resolves `userId` from offers.agent_id). The compliance loop
+  // takes it once the gate has passed, from whichever door turned the loop — a provider webhook, the cron, an upload, the agent's
+  // acceptance, or the compliance officer's APPROVAL of the evidence (app/actions/compliance/representation-review.ts, whose own
+  // gate asked mayDecide). The person signed in on that request did not send the offer, so the sender checks below (the
+  // signed-in-user match, the coordinator's assignment, the party act) judge only a DIRECT send. The session's TENANT still pins
+  // the offer. Before this, the party act refused the officer's approval half-way: the review was recorded, no deal was made.
+  const sender = caller.ok && !presentedInternal ? caller : null
+  if (sender && userId !== sender.userId && !TENANT_ADMIN_USER_TYPES.has(sender.userType ?? "")) {
     return { success: false, error: "Forbidden — the submitting user must be the signed-in user" }
   }
   const sessionTenant = caller.ok ? caller.brokerageId : null
@@ -155,19 +163,20 @@ export async function submitOfferToCompliance(
   // OC-5 (owner, wave 159 resume — REVERSED: a coordinator used to skip this gate and submit ANY offer of the tenant): the offer
   // has no deal yet, so a coordinator is admitted only when the offer's buyer (contacts.tc_user_id) or its listing is explicitly
   // assigned to them — the ONE assignment resolver decides (lib/auth/agent-work-oversight.ts). Fail closed.
-  if (caller.ok && toCanonicalRole(String(caller.userType ?? "")) === "tc") {
+  if (sender && toCanonicalRole(String(sender.userType ?? "")) === "tc") {
     const { resolveAssignedWork, assignedWorkIncludes } = await import("@/lib/auth/agent-work-oversight")
-    const mine = await resolveAssignedWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    const mine = await resolveAssignedWork(supabase, { userId: sender.userId, brokerageId: sender.brokerageId, userType: sender.userType })
     if (!mine.ok) return { success: false, error: mine.error }
     const onMine = assignedWorkIncludes(mine.scope, { kind: "contact", id: (offer.contact_id as string | null) ?? null }) || assignedWorkIncludes(mine.scope, { kind: "listing", id: (offer.listing_id as string | null) ?? null })
     if (!onMine) return { success: false, error: "This offer is not assigned to you — a coordinator works only the records assigned to them." }
-  } else if (caller.ok) {
+  } else if (sender) {
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-    const reach = await assertOverseesAgentWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (offer.agent_id as string | null) ?? null }, "offer", { act: "deal" })
+    const reach = await assertOverseesAgentWork(supabase, { userId: sender.userId, brokerageId: sender.brokerageId, userType: sender.userType }, { agentId: (offer.agent_id as string | null) ?? null }, "offer", { act: "deal" })
     // R2A-06, owner ruling OI-F2-3 (RESOLVED 2026-12-11): sending an offer to compliance is the AGENT'S act (and the deal's
-    // overseers'); the compliance officer REVIEWS. This door opens the deal, so it asks the ONE reach rule with the party act: a
-    // compliance officer is refused here in words naming who sends (assertOverseesAgentWork, complianceReview), and their review
-    // stays where it is — accepting the packet (app/actions/compliance/representation-review.ts) before the agent sends it again.
+    // overseers'); the compliance officer REVIEWS. This door opens the deal, so a DIRECT send asks the ONE reach rule with the
+    // party act: a compliance officer is refused here in words naming who sends (assertOverseesAgentWork, complianceReview). Their
+    // review stays theirs — accepting the packet (app/actions/compliance/representation-review.ts), whose approval continues the
+    // loop, and the loop's system transition (the internal secret, `sender` null above) makes the deal for the offer's agent.
     if (!reach.ok) return { success: false, error: reach.error }
   }
 

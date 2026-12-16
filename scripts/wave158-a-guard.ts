@@ -651,6 +651,30 @@ async function main() {
     !SC.__err && officerSend?.success === false && /does not act on it as a party/.test(String(officerSend?.error ?? "")) && officerWrote === 0, { err: officerSend?.error, wrote: officerWrote })
   check("§J THE DOOR ITSELF — the destination's agent on the deal sent the copy through app/actions/buyer-offer/submit-to-compliance.ts submitOfferToCompliance, in memory (session = the agent, tenant = the destination); after the destination's compliance officer accepted the packet (the review act) it made ONE deal from the copy through the offer bridge (the creation gate inside it)",
     doorDriven && T("transactions").filter((t) => t.offer_id === copy6?.id && t.brokerage_id === BB).length === 1, doorNote)
+  // THE OFFICER'S APPROVAL CONTINUES (round QZ, the R2A-06 follow-up; RED AT BASE e5c7b42ca — the officer's review door continues
+  // the compliance loop in the officer's session, the loop's system transition presents CRON_SECRET for the offer's agent, and the
+  // party act refused it, so canary offer-lifecycle's approval recorded the review and made no deal). The SYSTEM path, run in the
+  // officer's session on the converted copy, passes the sender checks and reaches the conversion check (one deal, never a second);
+  // the same call without the secret, or with a wrong one, is the officer's own send and is refused as a party act.
+  let sysPath: any = null, sysWrong: any = null, sysWrote = -1
+  if (!SC.__err && doorDriven) {
+    const prevSecret = process.env.CRON_SECRET
+    process.env.CRON_SECRET = "w158a-fixture-internal-secret"
+    try {
+      as(U_COB, "compliance_officer", BB)
+      const tx0 = T("transactions").length
+      sysPath = await quiet(() => SC.submitOfferToCompliance({ offerId: String(copy6?.id), userId: U_AG1, internalSecret: "w158a-fixture-internal-secret" }))
+      sysWrong = await quiet(() => SC.submitOfferToCompliance({ offerId: String(copy6?.id), userId: U_AG1, internalSecret: "w158a-not-the-secret" }))
+      sysWrote = T("transactions").length - tx0
+    } finally {
+      if (prevSecret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = prevSecret
+      as(U_AG1, "agent", BB)
+    }
+  }
+  check("§J SYSTEM PATH (R2A-06 follow-up; RED AT BASE: the party act refused it) — the loop's internal transition, run in the compliance officer's session for the offer's agent, is not judged as the officer's send: it passes the sender checks and stops only at the conversion check ('already converted'), making no second deal",
+    doorDriven && sysPath?.success === false && /already converted/i.test(String(sysPath?.error ?? "")) && !/as a party/.test(String(sysPath?.error ?? "")) && sysWrote === 0, { sys: sysPath?.error, wrote: sysWrote, doorNote })
+  check("§J SYSTEM PATH NEGATIVE — the same call with a WRONG secret is the officer's own send and is still refused as a party act",
+    doorDriven && sysWrong?.success === false && /does not act on it as a party|Forbidden/.test(String(sysWrong?.error ?? "")), { wrong: sysWrong?.error })
   if (!doorDriven && copy6) {
     // the door's ROW EFFECT, exactly as submit-to-compliance.ts writes it: the stamps, the compliance-passed event, the ACCEPTED
     // lifecycle event, then the offer bridge's insert (offer_id = the copy) and offers.transaction_id
