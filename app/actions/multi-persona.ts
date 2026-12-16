@@ -474,15 +474,17 @@ export async function getVendorBookings(vendorId: string) {
 // COMPLIANCE OFFICER FUNCTIONS
 // ============================================
 
-export async function getComplianceOfficerDashboard(_officerId?: string) {
+export async function getComplianceOfficerDashboard(_officerId?: string): Promise<{ pendingReviews: any[]; recentViolations: any[]; error?: string }> {
+  // FAIL CLOSED (wave 159 round QZ, lane FI): an unauthenticated caller or a refused read returned two EMPTY lists, which the
+  // compliance command center rendered as "nothing blocked, nothing flagged". `error` now says the queue could not be read.
   const auth = await requireCaller()
-  if (!auth.ok) return { pendingReviews: [], recentViolations: [] }
+  if (!auth.ok) return { pendingReviews: [], recentViolations: [], error: "Your account could not be confirmed, so the review queue was not read." }
 
   const supabase = await createClient()
 
   // compliance_reviews does not exist — use compliance_checks (violations) and
   // compliance_flags (flagged messages/content). Scope to caller's brokerage.
-  const [{ data: pendingReviews }, { data: recentViolations }] =
+  const [{ data: pendingReviews, error: eventsError }, { data: recentViolations, error: flagsError }] =
     await Promise.all([
       supabase
         .from("compliance_events")
@@ -500,7 +502,10 @@ export async function getComplianceOfficerDashboard(_officerId?: string) {
         .limit(20),
     ])
 
-  return { pendingReviews, recentViolations }
+  if (eventsError || flagsError) {
+    return { pendingReviews: [], recentViolations: [], error: `The review queue could not be read (${(eventsError ?? flagsError)?.message ?? "refused"}).` }
+  }
+  return { pendingReviews: pendingReviews ?? [], recentViolations: recentViolations ?? [] }
 }
 
 export async function submitComplianceReviewDecision(data: {
@@ -1688,100 +1693,148 @@ export async function trackTitleIssues(transactionId: string) {
 // COMPLIANCE RISK SCORING
 // ============================================
 
-export async function calculateComplianceRiskScore(agentId: string) {
+/**
+ * THE BROKERAGE'S COMPLIANCE RISK SCORE — tenant-wide, from the SESSION (wave 159 round QZ, lane FI).
+ *
+ * This took an `agentId` and the compliance command center passed the OFFICER'S `users.id` — but `agents.id` and
+ * `users.id` are disjoint (CLAUDE.md §3), and the three reads mixed id classes besides (compliance_flags.user_id,
+ * activities.agent_id, conversation_insights.agent_id). Every officer therefore saw the same 85 / "Low Risk": 100 for no
+ * flags, 100 for no pending content, and a 50 that was the UNMEASURED placeholder averaged in as if it were a reading,
+ * under a card that claimed "Based on violations, unapproved content, and communication patterns". The officer oversees
+ * the BROKERAGE, so the score is the brokerage's: every read is pinned to the caller's own brokerage_id, the caller must
+ * hold the tenant oversight roster (TENANT_ADMIN_USER_TYPES via isAdminOrBroker — the compliance officer is on it), and
+ * nothing is taken from a parameter. A part that was not measured is reported as NOT MEASURED (`commScore: null`) and is
+ * LEFT OUT of the overall score, whose remaining weights are rescaled — never scored as a neutral 50. A refused read is a
+ * refusal (`ok: false`), never a perfect 100.
+ */
+export async function calculateComplianceRiskScore(): Promise<
+  | {
+      ok: true
+      overallScore: number
+      violationScore: number
+      contentScore: number
+      /** null = no analysed conversation in the window (or the read was refused): NOT MEASURED, not part of overallScore. */
+      commScore: number | null
+      commMeasuredCount: number
+      violationsCount: number
+      unapprovedContentCount: number
+      riskLevel: "low" | "medium" | "high"
+    }
+  | { ok: false; error: string }
+> {
+  const auth = await requireCaller()
+  if (!auth.ok) return { ok: false, error: auth.error }
+  const { isAdminOrBroker } = await import("@/lib/auth/resolve-user-role")
+  if (!isAdminOrBroker({ user_type: auth.userType })) return { ok: false, error: "Only brokerage oversight staff can read the brokerage's compliance risk score." }
   const supabase = await createClient()
+  const brokerageId = auth.brokerageId
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
 
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+  const [flagsRes, contentRes, convRes] = await Promise.all([
+    supabase.from("compliance_flags").select("id").eq("brokerage_id", brokerageId).gte("detected_at", since),
+    supabase.from("activities").select("id").eq("brokerage_id", brokerageId).eq("activity_type", "content.approval").eq("status", "pending").gte("created_at", since),
+    // conversation_insights.health_score is genuinely written for every analysed thread
+    // (lib/intelligence/conversation-insights.ts) on a 0..1 scale (live CHECK) — scaled to 0-100 below.
+    supabase.from("conversation_insights").select("health_score").eq("brokerage_id", brokerageId).not("health_score", "is", null).gte("created_at", since),
+  ])
+  if (flagsRes.error) return { ok: false, error: `Compliance flags could not be read (${flagsRes.error.message})` }
+  if (contentRes.error) return { ok: false, error: `Pending content approvals could not be read (${contentRes.error.message})` }
+  if (convRes.error) console.error("[multi-persona] conversation health read refused — the communication part is reported NOT MEASURED:", convRes.error.message)
 
-  const [{ data: violations }, { data: unapprovedContent }] =
-    await Promise.all([
-      supabase
-        .from("compliance_flags")
-        .select("*")
-        .eq("user_id", agentId)
-        .gte("detected_at", thirtyDaysAgo.toISOString()),
-      supabase
-        .from("activities")
-        .select("*")
-        .eq("agent_id", agentId)
-        .eq("activity_type", "content.approval")
-        .eq("status", "pending")
-        .gte("created_at", thirtyDaysAgo.toISOString()),
-    ])
-
-  // ── THE THIRD OF THIS SCORE WAS A CONSTANT ──────────────────────────────
-  //
-  // This read was `conversations.urgency_score`, chosen because
-  // `conversations.them_first_score` does not exist. Neither does a WRITER for
-  // urgency_score: it was READ BY CODE AND WRITTEN BY NOBODY (census 1b), so
-  // `s.urgency_score || 0` summed to zero on every row, `avgUrgency` was always
-  // 0, and `avgThemFirst = 100 - 0` was a hardcoded 100 — a full 30% of a
-  // compliance RISK score that could never move, in either direction, for any
-  // agent. An agent with a genuinely poor conversation record scored the same
-  // 30 points as the best one.
-  //
-  // SURVIVOR: `conversation_insights.health_score`, which is genuinely written
-  // for every analysed thread (lib/intelligence/conversation-insights.ts:281/314)
-  // and is DERIVED there from the thread itself — reply gaps, unanswered
-  // questions, objections, sentiment. It is stored on a 0..1 scale, enforced by
-  // the live CHECK (`health_score >= 0 AND <= 1`), so it is scaled to the 0-100
-  // this function's arithmetic works in.
-  //
-  // `conversation_insights.agent_id` is the same AGENTS class this function's
-  // other predicates use (conversation_insights_agent_id_fkey → agents, and the
-  // writer carries it straight off the conversation row).
-  const { data: conversationsData, error: convHealthError } = await supabase
-    .from("conversation_insights")
-    .select("health_score")
-    .eq("agent_id", agentId)
-    .not("health_score", "is", null)
-    .gte("created_at", thirtyDaysAgo.toISOString())
-
-  // supabase-js RESOLVES a refusal. A refused read here must not be scored as
-  // "this agent has no conversation history" — that is worth 30 points.
-  if (convHealthError) {
-    console.error("[multi-persona] conversation health read refused — compliance risk score is incomplete:", convHealthError.message)
-  }
-
-  const violationScore = Math.max(0, 100 - (violations?.length || 0) * 10)
-  const contentScore = Math.max(
-    0,
-    100 - (unapprovedContent?.length || 0) * 5
-  )
-  // health_score is 0..1 (live CHECK) — scaled to the 0-100 this file scores in.
-  // An agent with NO analysed conversations has no reading, and a missing
-  // measurement must not be scored as a perfect one: the neutral 50 says
-  // "unmeasured" rather than awarding the full 30 points to someone we have
-  // never looked at, which is what the old constant did.
-  const UNMEASURED_CONVERSATION_HEALTH = 50
-  const healthScores = (conversationsData ?? [])
-    .map((r: any) => (typeof r.health_score === "number" ? r.health_score * 100 : null))
+  const violationsCount = (flagsRes.data ?? []).length
+  const unapprovedContentCount = (contentRes.data ?? []).length
+  const violationScore = Math.max(0, 100 - violationsCount * 10)
+  const contentScore = Math.max(0, 100 - unapprovedContentCount * 5)
+  const healthScores = convRes.error ? [] : ((convRes.data ?? []) as Array<{ health_score: unknown }>)
+    .map((r) => (typeof r.health_score === "number" ? r.health_score * 100 : null))
     .filter((n): n is number => n != null)
-  const avgThemFirst =
-    healthScores.length > 0
-      ? Math.max(0, Math.min(100, healthScores.reduce((a, b) => a + b, 0) / healthScores.length))
-      : UNMEASURED_CONVERSATION_HEALTH
+  const commScore = healthScores.length > 0
+    ? Math.round(Math.max(0, Math.min(100, healthScores.reduce((a, b) => a + b, 0) / healthScores.length)))
+    : null
 
-  const overallScore = (
-    violationScore * 0.4 +
-    contentScore * 0.3 +
-    avgThemFirst * 0.3
-  ).toFixed(0)
+  // Weights 0.4 / 0.3 / 0.3; an unmeasured part is left out and the measured weights are rescaled to sum to 1.
+  const parts: Array<[number, number]> = [[violationScore, 0.4], [contentScore, 0.3]]
+  if (commScore !== null) parts.push([commScore, 0.3])
+  const weight = parts.reduce((a, [, w]) => a + w, 0)
+  const overallScore = Math.round(parts.reduce((a, [v, w]) => a + v * w, 0) / weight)
 
   return {
-    overallScore: Number(overallScore),
+    ok: true,
+    overallScore,
     violationScore,
     contentScore,
-    avgThemFirst: Math.round(avgThemFirst),
-    violationsCount: violations?.length || 0,
-    unapprovedContentCount: unapprovedContent?.length || 0,
-    riskLevel:
-      Number(overallScore) >= 80
-        ? "low"
-        : Number(overallScore) >= 60
-        ? "medium"
-        : "high",
+    commScore,
+    commMeasuredCount: healthScores.length,
+    violationsCount,
+    unapprovedContentCount,
+    riskLevel: overallScore >= 80 ? "low" : overallScore >= 60 ? "medium" : "high",
   }
+}
+
+// ============================================
+// COORDINATOR PROFILE SETUP REQUEST
+// ============================================
+
+/**
+ * "ASK AN ADMIN TO SET ME UP" — the next step on the coordinator home's missing-profile card (wave 159 round QZ, lane FI).
+ *
+ * A transaction coordinator whose coordinator profile does not exist landed on a card with nothing to do: its only button
+ * went back to the dashboard it was already on, and it never said who could fix it. The fix is an admin's (the coordinator
+ * roster, Settings → Team → Transaction Coordinators), so the coordinator's one action is to TELL them, through the tenant's
+ * existing admin channel — lib/notifications/brokerage-admins.ts notifyBrokerageAdmins, the door the TC pool already uses
+ * when a deal is held for want of a coordinator — never a second recipient list.
+ *
+ * A public endpoint (CLAUDE.md §4): the tenant, the person and the role come from the SESSION and it takes no argument. It
+ * refuses anyone who is not a coordinator, anyone who already holds an active profile in this tenant (asked through the ONE
+ * coordinator crossing, lib/auth/agent-work-oversight.ts), and any read it cannot make (fail closed). A second click while
+ * the first notice is still unread sends nothing new.
+ */
+export async function requestCoordinatorProfileSetup(): Promise<
+  { ok: true; notified: number; alreadyAsked: boolean } | { ok: false; error: string }
+> {
+  const auth = await requireCaller()
+  if (!auth.ok) return { ok: false, error: "Sign in again to send this request." }
+  if (auth.userType !== "tc") return { ok: false, error: "Only a transaction coordinator can ask for a coordinator profile." }
+  const brokerageId = auth.brokerageId
+  const svc = createServiceClient()
+
+  const { resolveCoordinatorRecordIdsForUser } = await import("@/lib/auth/agent-work-oversight")
+  const held = await resolveCoordinatorRecordIdsForUser(svc, brokerageId, auth.userId)
+  if (!held.ok) return { ok: false, error: "We couldn't check your coordinator profile, so nothing was sent. Try again." }
+  if (held.coordinatorIds.length > 0) return { ok: false, error: "Your coordinator profile already exists — reload the page to open your workspace." }
+
+  const REQUEST_TYPE = "coordinator_profile_setup_requested"
+  const { data: open, error: openErr } = await svc
+    .from("notifications")
+    .select("id")
+    .eq("brokerage_id", brokerageId)
+    .eq("type", REQUEST_TYPE)
+    .eq("entity_id", auth.userId)
+    .eq("is_read", false)
+    .limit(1)
+  if (openErr) return { ok: false, error: "We couldn't check for an earlier request, so nothing was sent. Try again." }
+  if (Array.isArray(open) && open.length > 0) return { ok: true, notified: 0, alreadyAsked: true }
+
+  const { data: me, error: meErr } = await svc
+    .from("users")
+    .select("first_name, last_name, email")
+    .eq("id", auth.userId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (meErr) return { ok: false, error: "We couldn't read your account, so nothing was sent. Try again." }
+  const who = [me?.first_name, me?.last_name].filter(Boolean).join(" ").trim() || me?.email || "A transaction coordinator"
+
+  const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+  const notified = await notifyBrokerageAdmins(svc as never, brokerageId, {
+    type: REQUEST_TYPE,
+    title: `${who} needs a coordinator profile`,
+    body: `${who} is a transaction coordinator but has no coordinator profile, so their coordinator workspace can't open. Open Settings → Team → Transaction Coordinators and add them.`,
+    entityType: "user",
+    entityId: auth.userId,
+    priority: "high",
+  })
+  if (notified === 0) return { ok: false, error: "No admin could be notified. Ask your broker directly to set up your coordinator profile." }
+  return { ok: true, notified, alreadyAsked: false }
 }
 
 // ============================================

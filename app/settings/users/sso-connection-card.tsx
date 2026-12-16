@@ -115,17 +115,18 @@ export function SsoConnectionCard() {
           </p>
         ) : (
           <>
-            {!panel.proofAvailable && panel.proofUnavailableNote && (
-              <p className="text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded px-2.5 py-2">
-                {panel.proofUnavailableNote}
+            {/* WAVE 159 round QZ (lane FI — the review: deployment internals, a database-update note and a loopback ACS
+                URL were shown to a broker owner). A customer reads ONE line about whether they can use single sign-on; the
+                operator's reasons and the identity-provider values sit behind "Technical details" until SSO can actually
+                be set up here. */}
+            {!live && (
+              <p className="text-sm text-vip-ink" data-testid="sso-unavailable">
+                {panel.demoWorkspace
+                  ? "This is a demo workspace, so single sign-on can't be connected here."
+                  : "Single sign-on isn't available yet. Your team keeps signing in with email and password or magic links."}
               </p>
             )}
-            {panel.demoWorkspace && (
-              <p className="text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded px-2.5 py-2">
-                This is a demo workspace, so single sign-on can't be connected here.
-              </p>
-            )}
-            {!panel.adminConfigured && panel.unconfiguredNote && (
+            {live && !panel.adminConfigured && panel.unconfiguredNote && (
               <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2.5 py-2">
                 {panel.unconfiguredNote}
               </p>
@@ -336,7 +337,7 @@ export function SsoConnectionCard() {
             {error && <p className="text-xs text-red-700">{error}</p>}
 
             {/* ── IdP setup values ────────────────────────────────────── */}
-            {panel.canManage && (panel.acsUrl || panel.entityId) && (
+            {live && panel.canManage && (panel.acsUrl || panel.entityId) && (
               <div className="border-t pt-3 space-y-1.5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Values for your identity provider
@@ -363,11 +364,22 @@ export function SsoConnectionCard() {
                   )
                 })}
                 <p className="text-[11px] text-muted-foreground">
-                  SAML sign-in runs on the platform's Supabase project and requires its Pro plan with the
-                  SAML add-on — if it isn't enabled, the connection shows an honest Error state instead of
+                  If SAML sign-in isn't enabled for this workspace, the connection shows an Error state instead of
                   pretending to work.
                 </p>
               </div>
+            )}
+
+            {!live && panel.canManage && (panel.proofUnavailableNote || panel.unconfiguredNote || panel.acsUrl || panel.entityId) && (
+              <details className="rounded border border-gray-200 px-2.5 py-2 text-[11px] text-muted-foreground">
+                <summary className="cursor-pointer text-xs font-medium text-gray-700">Technical details</summary>
+                <div className="mt-2 space-y-1.5">
+                  {!panel.proofAvailable && panel.proofUnavailableNote && <p>{panel.proofUnavailableNote}</p>}
+                  {!panel.adminConfigured && panel.unconfiguredNote && <p>{panel.unconfiguredNote}</p>}
+                  {panel.acsUrl && <p className="break-all">ACS URL (Single Sign-On URL): <span className="font-mono">{panel.acsUrl}</span></p>}
+                  {panel.entityId && <p className="break-all">Entity ID (Audience URI): <span className="font-mono">{panel.entityId}</span></p>}
+                </div>
+              </details>
             )}
           </>
         )}

@@ -9,8 +9,6 @@ import { SeatPurchasePanel } from "@/app/dashboard/admin/billing/seat-door-card"
 import { InviteUserButton } from "@/app/dashboard/admin/users/invite-user-button"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -28,364 +26,23 @@ import {
 } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Search, Pencil, Trash2, Loader2, User } from "lucide-react"
+import { Search, Pencil, Loader2 } from "lucide-react"
 import { useRouter } from "next/navigation"
-
-type UserRow = {
-  id: string
-  email: string
-  first_name: string | null
-  last_name: string | null
-  user_type: string | null
-  created_at: string
-  brokerage_id: string | null
-}
-
-const ROLE_COLORS: Record<string, string> = {
-  admin: "bg-red-100 text-red-800",
-  superadmin: "bg-red-100 text-red-800",
-  broker: "bg-purple-100 text-purple-800",
-  broker_admin: "bg-purple-100 text-purple-800",
-  agent: "bg-blue-100 text-blue-800",
-  tc: "bg-green-100 text-green-800",
-  isa: "bg-orange-100 text-orange-800",
-  compliance_officer: "bg-yellow-100 text-yellow-800",
-  lender: "bg-cyan-100 text-cyan-800",
-  vendor: "bg-gray-100 text-gray-800",
-  contact: "bg-slate-100 text-slate-800",
-}
-
-interface Props {
-  users: UserRow[]
-  currentUserId: string
-  brokerageId: string | null | undefined
-  /** Caller's user_type — forwarded to the tier-aware invite dialog. */
-  callerRole: string
-  /** brokerages.plan_tier — drives the invitable/assignable role menu. */
-  tier: string | null
-  /**
-   * The user_type values users_user_type_check actually admits, read server-side.
-   * The menu is intersected with it so it can never offer a value the column
-   * would refuse — an INSERT/UPDATE naming one is refused ENTIRELY (CLAUDE.md §3).
-   * Omitted ⇒ the full product menu (the pre-existing behaviour).
-   */
-  storableUserTypes?: readonly string[] | null; /** wave 156Q: the session tenant's noun, resolved once by the server page. */ words?: { payer: string }
-}
-
-export function UsersManagementClient({ users: initialUsers, currentUserId, brokerageId, callerRole, tier, storableUserTypes, words }: Props) {
-  const router = useRouter()
-  const [isPending, startTransition] = useTransition()
-  const [users, setUsers] = useState<UserRow[]>(initialUsers)
-  const [search, setSearch] = useState("")
-  const [editingUser, setEditingUser] = useState<UserRow | null>(null)
-  const [deletingUser, setDeletingUser] = useState<UserRow | null>(null)
-  const [editRole, setEditRole] = useState("")
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  // The SAME matrix as the invite path. A tier no longer withholds any user type
-  // (owner, 2026-08-22 — it caps HOW MANY seats, not which), so what this filter
-  // still removes is a value the DATABASE cannot store.
-  const assignableRoles = seatableUserTypes(tier, storableUserTypes)
-
-  const filtered = users.filter(u => {
-    const q = search.toLowerCase()
-    return (
-      u.email?.toLowerCase().includes(q) ||
-      u.first_name?.toLowerCase().includes(q) ||
-      u.last_name?.toLowerCase().includes(q) ||
-      u.user_type?.toLowerCase().includes(q)
-    )
-  })
-
-  // Role changes ride the guarded server action (tier matrix + brokerage scope +
-  // RBAC sync + audit ledger) — never a raw client-side users update, which
-  // bypassed tierAllowsRole/seatCheck and left no audit trail.
-  async function handleUpdateRole() {
-    if (!editingUser || !editRole) return
-    setSaving(true)
-    setError(null)
-
-    const result = await updateUser({ userId: editingUser.id, updates: { user_type: editRole } })
-    if (!result.success) {
-      setError(result.error ?? "Could not update role")
-      setSaving(false)
-      return
-    }
-
-    setUsers(prev => prev.map(u => u.id === editingUser.id ? { ...u, user_type: editRole } : u))
-    setEditingUser(null)
-    setSaving(false)
-  }
-
-  // Deactivation is the honest offboarding rail: it frees the seat (the ONE count
-  // excludes suspended users), keeps the user's records for reassignment, and lands
-  // in the action ledger. WAVE 159 QZ (QC1): through the ONE removal door
-  // (revokeMemberAccess) — the status flip alone left the person's office / team
-  // placements and any pending invitation active.
-  async function handleDelete() {
-    if (!deletingUser) return
-    setSaving(true)
-    setError(null)
-
-    const result = await revokeMemberAccess({ userId: deletingUser.id, reason: "deactivated from People and roles" })
-    if (!result.success) {
-      setError(result.error ?? "Could not deactivate user")
-      setSaving(false)
-      return
-    }
-
-    setUsers(prev => prev.filter(u => u.id !== deletingUser.id))
-    setDeletingUser(null)
-    setSaving(false)
-    startTransition(() => router.refresh())
-  }
-
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-semibold text-foreground">People and roles</h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            Manage roles and access for {users.length} user{users.length !== 1 ? "s" : ""} in {words?.payer ?? "your account"}.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {/* Pending invites live on the admin console's invitations list —
-              linked here so the invite lifecycle is one click away. */}
-          <Button variant="outline" size="sm" asChild>
-            <a href="/dashboard/admin/users/invitations">Pending invitations</a>
-          </Button>
-          {/* Tier-aware invite — the same seat-gated dialog as /dashboard/admin/users.
-              This surface previously had NO invite path at all. */}
-          <InviteUserButton callerRole={callerRole} brokerageId={brokerageId} tier={tier} />
-        </div>
-      </div>
-
-      <Card>
-        <CardHeader className="pb-4">
-          <div className="flex items-center gap-3">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search users..."
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          {/* MOBILE ADAPTS, never merely shrinks (owner, wave 141; lane 141I): below md the seat list is a
-              card list with the same two actions; the table below is the ≥ md rendering. One data source,
-              one pair of handlers, two layouts. */}
-          <div className="md:hidden divide-y">
-            {filtered.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">No users found</p>
-            ) : (
-              filtered.map(u => (
-                <div key={u.id} className="flex items-start justify-between gap-3 px-4 py-3">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-medium truncate">
-                        {[u.first_name, u.last_name].filter(Boolean).join(" ") || "—"}
-                      </span>
-                      {u.id === currentUserId && (
-                        <Badge variant="outline" className="text-xs">You</Badge>
-                      )}
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${ROLE_COLORS[u.user_type ?? "agent"] ?? "bg-gray-100 text-gray-800"}`}>
-                        {userTypeLabel(u.user_type ?? "agent")}
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground truncate">{u.email}</p>
-                    <p className="text-xs text-muted-foreground">
-                      Joined {u.created_at ? new Date(u.created_at).toLocaleDateString() : "—"}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        setEditingUser(u)
-                        setEditRole(u.user_type ?? "agent")
-                        setError(null)
-                      }}
-                      disabled={u.id === currentUserId}
-                      title="Edit role"
-                      aria-label="Edit role"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        setDeletingUser(u)
-                        setError(null)
-                      }}
-                      disabled={u.id === currentUserId}
-                      className="text-destructive hover:text-destructive"
-                      title="Remove user"
-                      aria-label="Remove user"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-          <div className="hidden md:block">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Joined</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                    No users found
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filtered.map(u => (
-                  <TableRow key={u.id}>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <div className="h-8 w-8 rounded-full bg-muted flex items-center justify-center">
-                          <User className="h-4 w-4 text-muted-foreground" />
-                        </div>
-                        <span className="font-medium">
-                          {[u.first_name, u.last_name].filter(Boolean).join(" ") || "—"}
-                        </span>
-                        {u.id === currentUserId && (
-                          <Badge variant="outline" className="text-xs">You</Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground text-sm">{u.email}</TableCell>
-                    <TableCell>
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${ROLE_COLORS[u.user_type ?? "agent"] ?? "bg-gray-100 text-gray-800"}`}>
-                        {userTypeLabel(u.user_type ?? "agent")}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground text-sm">
-                      {u.created_at ? new Date(u.created_at).toLocaleDateString() : "—"}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => {
-                            setEditingUser(u)
-                            setEditRole(u.user_type ?? "agent")
-                            setError(null)
-                          }}
-                          disabled={u.id === currentUserId}
-                          title="Edit role"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => {
-                            setDeletingUser(u)
-                            setError(null)
-                          }}
-                          disabled={u.id === currentUserId}
-                          className="text-destructive hover:text-destructive"
-                          title="Remove user"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Edit Role Dialog */}
-      <Dialog open={!!editingUser} onOpenChange={open => !open && setEditingUser(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit User Role</DialogTitle>
-            <DialogDescription>
-              Change the role for {editingUser?.email}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            <div className="space-y-2">
-              <Label>Role</Label>
-              <Select value={editRole} onValueChange={setEditRole}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select role" />
-                </SelectTrigger>
-                <SelectContent>
-                  {assignableRoles.map(t => (
-                    <SelectItem key={t} value={t}>{userTypeLabel(t)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditingUser(null)} disabled={saving}>Cancel</Button>
-            <Button onClick={handleUpdateRole} disabled={saving}>
-              {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-              Save Changes
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={!!deletingUser} onOpenChange={open => !open && setDeletingUser(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Deactivate User</DialogTitle>
-            <DialogDescription>
-              Deactivate {deletingUser?.email}? They lose access immediately and their seat is freed.
-              Their contacts, deals, and history are kept so you can reassign them.
-            </DialogDescription>
-          </DialogHeader>
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeletingUser(null)} disabled={saving}>Cancel</Button>
-            <Button variant="destructive" onClick={handleDelete} disabled={saving}>
-              {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-              Deactivate User
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
-}
+import { pluralize } from "@/lib/utils"
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-// BUSINESS ADMINISTRATION (wave 159 round QZ, lane QC1 — gates QZ07, QZ35 and the users/seat half of QZ31). ONE tenant hub that
-// links and upgrades the settings routes it sits over: who is in the workspace and in what state (invited, active, suspended,
-// removed), which seat each person holds and who pays for it, who covers which desk in which office or team (several people per
-// role, primary and backup, with dates), the plan, the revenue seats the bill is based on, buying seats with the proration and
-// renewal shown before any charge, invoices, the payer, and the routes for offices, teams, territories, routing and the TC desk.
-// Every number comes from a server door (getSeatLedgerAction / getBillingAdminAction / getResponsibilityBoardAction) — none is
-// computed here — and every write is a guarded server action. Nothing on this screen prints an id or a raw role key.
+// THE ONE PEOPLE LIST (wave 159 round QZ, lane FI — the review: "the page shows the same 16 people twice … which list to act in
+// is unclear, and they disagree"). Settings → Business administration listed everyone TWICE: the hub's "People and seats" (seat,
+// state, payer, Remove access) and, further down, "People and roles" (role edit, a trash icon) read from a SECOND, unscoped
+// `users` query — so a team lead, whose seat ledger the door already narrows to the teams they lead, was handed the WHOLE tenant
+// roster with edit and delete buttons (owner ruling: a team lead sees and manages only their own team, never the tenant roster).
+//
+// MERGED (CLAUDE.md §1.1): this component is the survivor. Its rows are the seat ledger's rows (app/actions/billing.ts
+// getSeatLedgerAction — tenant from the SESSION, scoped by resolveViewerHierarchy, fail closed), and it carries BOTH action sets:
+// the role change (updateUser — the guarded tier-matrix door) and Remove access (revokeMemberAccess — the ONE revocation door).
+// TOMBSTONE: the hub's own list that stood in BusinessAdminHub below is deleted — its rows, chips and seat words live here; the
+// page's second roster read (`users` … `.eq("brokerage_id", brokerageId)`) is deleted from app/settings/users/page.tsx.
+// Below lg the list is stacked cards (a four-column row cut names to "Bianca Or…" at 768); from lg it is a table.
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 const usdLabel = (cents: number | null | undefined) => (typeof cents === "number" ? `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—")
@@ -403,7 +60,12 @@ const STATE_COPY: Record<string, { label: string; tone: string }> = {
   removed:        { label: "Removed", tone: "bg-muted text-muted-foreground" },
 }
 
-function seatCopy(r: LedgerRow, payerName: string): string {
+const isClientRow = (r: LedgerRow) => r.seatClass === "none" && r.roles.includes("contact")
+
+/** What the seat line says. "Not counted" is said ONLY of the rows the "Not counted" tile counts (`notCounted`, computed on the
+ *  server with lib/kernel/seat-usage.ts isNotCountedRow) — a client with portal access is a client, not "not counted". */
+function seatCopy(r: LedgerRow, payerName: string, notCounted: boolean): string {
+  if (notCounted) return r.state === "invite_revoked" ? "Not counted · seat released" : "Not counted · access removed"
   if (r.seatClass === "revenue") {
     if (r.payer === "sponsored") return `Revenue seat · sponsored by ${payerName}`
     if (r.payer === "account_holder") return "Revenue seat · account holder"
@@ -412,13 +74,304 @@ function seatCopy(r: LedgerRow, payerName: string): string {
   if (r.seatClass === "account") return "Account holder · covered by the plan"
   if (r.seatClass === "staff") return "Staff · never billed"
   if (r.seatClass === "partner") return "Partner · no seat"
-  if (r.state === "invite_revoked") return "Seat released · not billed"
-  return "Not counted"
+  if (isClientRow(r)) return "Client · portal access, no seat"
+  return "No seat"
 }
 
-function Stat({ label, value, note, tone }: { label: string; value: string; note: string; tone?: "caution" }) {
+/** The roster's headcount, in the words the review asked for: members, partners and clients are different kinds of access. */
+function rosterSummary(rows: LedgerRow[], notCountedIds: ReadonlySet<string>): { listed: number; members: number; partners: number; clients: number; notCounted: number; sentence: string } {
+  const notCounted = rows.filter((r) => notCountedIds.has(r.userId)).length
+  const live = rows.filter((r) => !notCountedIds.has(r.userId))
+  const partners = live.filter((r) => r.seatClass === "partner").length
+  const clients = live.filter(isClientRow).length
+  const members = live.length - partners - clients
+  const parts = [pluralize(members, "brokerage member"), pluralize(partners, "partner"), pluralize(clients, "client")]
+  const sentence = `${pluralize(live.length, "person", "people")} with access: ${parts.join(", ")}${notCounted ? ` · ${notCounted} no longer active` : ""}`
+  return { listed: rows.length, members, partners, clients, notCounted, sentence }
+}
+
+interface Props {
+  /** The seat ledger's rows for this viewer — already narrowed to their scope by the door (a team lead: their own team). */
+  ledger: SeatLedgerView
+  /** userIds the "Not counted" tile counts (server-side isNotCountedRow), so the rows and the tile say the same thing. */
+  notCountedIds: string[]
+  currentUserId: string
+  /** brokerages.plan_tier — drives the assignable role menu. */
+  tier: string | null
+  /**
+   * The user_type values users_user_type_check actually admits, read server-side.
+   * The menu is intersected with it so it can never offer a value the column
+   * would refuse — an INSERT/UPDATE naming one is refused ENTIRELY (CLAUDE.md §3).
+   * Omitted ⇒ the full product menu (the pre-existing behaviour).
+   */
+  storableUserTypes?: readonly string[] | null
+  /** wave 156Q: the session tenant's noun, resolved once by the server page. */
+  words?: { payer: string }
+}
+
+export function UsersManagementClient({ ledger, notCountedIds, currentUserId, tier, storableUserTypes, words }: Props) {
+  const router = useRouter()
+  const [isPending, startTransition] = useTransition()
+  const [search, setSearch] = useState("")
+  const [editing, setEditing] = useState<LedgerRow | null>(null)
+  const [removing, setRemoving] = useState<LedgerRow | null>(null)
+  const [editRole, setEditRole] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const payerName = words?.payer ?? "your account"
+  const L = ledger.ledger
+  const notCounted = new Set(notCountedIds)
+  // Role changes and removals are made from the WHOLE-tenant view only. A scoped viewer (a team lead, an office's broker) is
+  // shown their people and who makes those changes — the doors (updateUser / revokeMemberAccess) refuse them anyway, and a
+  // button that can only be refused is not an action.
+  const canManage = ledger.ok && ledger.scope === "tenant"
+
+  // The SAME matrix as the invite path. A tier no longer withholds any user type
+  // (owner, 2026-08-22 — it caps HOW MANY seats, not which), so what this filter
+  // still removes is a value the DATABASE cannot store.
+  const assignableRoles = seatableUserTypes(tier, storableUserTypes)
+
+  if (!ledger.ok || !L) {
+    return (
+      <section aria-labelledby="people" className="space-y-3">
+        <h2 id="people" className="font-display text-lg font-semibold text-vip-midnight">People and seats</h2>
+        <div role="alert" className="rounded-lg border border-vip-sand bg-white p-4 text-sm">
+          <p className="font-medium text-vip-ink">We couldn&apos;t load your people and seats right now. Nothing was changed.</p>
+          <p className="mt-1 text-muted-foreground">{ledger.error ?? "The seat ledger could not be read."} No count is shown until it can be.</p>
+          <a href="/settings/users" className="mt-3 inline-flex min-h-touch items-center rounded-md border border-vip-sand px-4 font-medium text-vip-midnight hover:bg-vip-porcelain">Try again</a>
+        </div>
+      </section>
+    )
+  }
+
+  const q = search.trim().toLowerCase()
+  const filtered = L.rows.filter((r) => !q || r.name.toLowerCase().includes(q) || (r.email ?? "").toLowerCase().includes(q) || r.roles.some((role) => userTypeLabel(role).toLowerCase().includes(q)))
+  const summary = rosterSummary(L.rows, notCounted)
+  const placeOf = (r: LedgerRow) => [r.locationId ? ledger.officeNames[r.locationId] : null, r.teamId ? ledger.teamNames[r.teamId] : null].filter(Boolean).join(" · ")
+  const canActOn = (r: LedgerRow) => canManage && r.userId !== currentUserId && r.state !== "suspended" && r.state !== "removed" && r.state !== "inactive"
+
+  // Role changes ride the guarded server action (tier matrix + brokerage scope +
+  // RBAC sync + audit ledger) — never a raw client-side users update, which
+  // bypassed tierAllowsRole/seatCheck and left no audit trail.
+  async function handleUpdateRole() {
+    if (!editing || !editRole) return
+    setSaving(true)
+    setError(null)
+    const result = await updateUser({ userId: editing.userId, updates: { user_type: editRole } })
+    setSaving(false)
+    if (!result.success) {
+      setError(result.error ?? "The role could not be changed.")
+      return
+    }
+    setNotice(`${editing.name} is now ${userTypeLabel(editRole)}.`)
+    setEditing(null)
+    startTransition(() => router.refresh())
+  }
+
+  // Removing access is the honest offboarding rail through the ONE removal door (revokeMemberAccess): the person is signed out,
+  // their office and team placements end, any pending invitation is revoked and a revenue seat is freed; their records are kept
+  // for reassignment, and it lands in the action ledger. Never the bare status flip.
+  async function handleRemove() {
+    if (!removing) return
+    setSaving(true)
+    setError(null)
+    const result = await revokeMemberAccess({ userId: removing.userId, reason: "removed from Business administration" })
+    setSaving(false)
+    if (!result.success) {
+      setError(result.error ?? "Access was not removed.")
+      return
+    }
+    setNotice(`${removing.name}'s access was removed.`)
+    setRemoving(null)
+    startTransition(() => router.refresh())
+  }
+
+  const stateChip = (r: LedgerRow) => {
+    const st = STATE_COPY[r.state] ?? STATE_COPY.active
+    return (
+      <span className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${st.tone}`}>
+        {st.label}{r.invite?.status === "pending" && r.invite.expiresAt ? ` · expires ${dateLabel(r.invite.expiresAt)}` : ""}
+      </span>
+    )
+  }
+  const warnings = (r: LedgerRow) => (
+    <>
+      {r.state === "invite_revoked" && r.countsTowardLimit && <p className="text-xs text-vip-caution">The invitation was revoked but the seat is still held — remove access to free it.</p>}
+      {r.deactivatedProducerStillSeated && <p className="text-xs text-vip-caution">Agent record switched off — still billed until access is removed.</p>}
+    </>
+  )
+  const rolesText = (r: LedgerRow) => (r.roles.length ? r.roles.map(userTypeLabel).join(", ") : "No role")
+  const actions = (r: LedgerRow) => canActOn(r) ? (
+    <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+      <Button
+        variant="outline"
+        size="sm"
+        className="min-h-touch lg:min-h-0"
+        onClick={() => { setEditing(r); setEditRole(r.primaryRole ?? r.roles[0] ?? ""); setError(null) }}
+        aria-label={`Change role for ${r.name}`}
+      >
+        <Pencil className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />Change role
+      </Button>
+      <Button variant="outline" size="sm" className="min-h-touch lg:min-h-0" disabled={isPending} onClick={() => { setRemoving(r); setError(null) }} aria-label={`Remove access for ${r.name}`}>
+        Remove access
+      </Button>
+    </div>
+  ) : null
+
   return (
-    <div className="min-w-0 rounded-lg border border-vip-sand bg-white p-3 sm:p-4">
+    <section aria-labelledby="people" className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id="people" className="font-display text-lg font-semibold text-vip-midnight">People and seats</h2>
+          <p className="text-sm text-muted-foreground" data-testid="roster-summary">{summary.sentence}.</p>
+        </div>
+        <a href="/dashboard/admin/users/invitations" className="text-sm font-medium text-vip-blue underline-offset-2 hover:underline">Pending invitations</a>
+      </div>
+      {!canManage && (
+        <p className="text-xs text-muted-foreground">
+          {ledger.scope === "scoped" ? "You see the people in the offices and teams you lead. " : ""}
+          Role changes and removing access are made by your broker or a brokerage admin; you can invite people with Invite someone above.
+        </p>
+      )}
+      {notice && <p role="status" className="rounded-md bg-vip-success/10 px-3 py-2 text-sm text-vip-success">{notice}</p>}
+
+      <div className="relative max-w-sm">
+        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input placeholder="Search people" aria-label="Search people" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
+      </div>
+
+      <div className="overflow-hidden rounded-lg border border-vip-sand bg-white">
+        {filtered.length === 0 ? (
+          <p className="p-4 text-sm text-muted-foreground">{L.rows.length === 0 ? "Nobody is listed in your scope yet. Invite your first teammate with Invite someone above." : "Nobody matches that search."}</p>
+        ) : (
+          <>
+            {/* Below lg: stacked cards — every word of the row on its own line, nothing cut. */}
+            <ul className="divide-y divide-vip-sand lg:hidden" aria-label="People">
+              {filtered.map((r) => {
+                const place = placeOf(r)
+                return (
+                  <li key={r.userId} className="space-y-1.5 px-4 py-3">
+                    <p className="break-words font-medium text-vip-ink">{r.name}{r.userId === currentUserId ? <span className="ml-2 rounded border border-vip-sand px-1.5 text-xs text-muted-foreground">You</span> : null}</p>
+                    <p className="break-all text-xs text-muted-foreground">{r.email ?? "No email on file"}</p>
+                    {place && <p className="text-xs text-muted-foreground">{place}</p>}
+                    <p className="text-sm text-vip-ink">{rolesText(r)}{r.seatClass === "revenue" && r.roles.length > 1 ? <span className="text-xs text-muted-foreground"> · {r.roles.length} roles, still one seat</span> : null}</p>
+                    <div className="flex flex-wrap items-center gap-2">{stateChip(r)}<span className="text-xs text-muted-foreground">{seatCopy(r, payerName, notCounted.has(r.userId))}</span></div>
+                    {warnings(r)}
+                    {actions(r)}
+                  </li>
+                )
+              })}
+            </ul>
+            <div className="hidden lg:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Status and seat</TableHead>
+                    <TableHead className="text-right">{canManage ? "Actions" : ""}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((r) => {
+                    const place = placeOf(r)
+                    return (
+                      <TableRow key={r.userId}>
+                        <TableCell className="max-w-[22rem] align-top">
+                          <p className="break-words font-medium text-vip-ink">{r.name}{r.userId === currentUserId ? <span className="ml-2 rounded border border-vip-sand px-1.5 text-xs text-muted-foreground">You</span> : null}</p>
+                          <p className="break-all text-xs text-muted-foreground">{r.email ?? "No email on file"}{place ? ` · ${place}` : ""}</p>
+                        </TableCell>
+                        <TableCell className="align-top text-sm text-vip-ink">
+                          {rolesText(r)}
+                          {r.seatClass === "revenue" && r.roles.length > 1 && <p className="text-xs text-muted-foreground">{r.roles.length} roles · still one seat</p>}
+                        </TableCell>
+                        <TableCell className="align-top">
+                          <div className="space-y-1">{stateChip(r)}<p className="text-xs text-muted-foreground">{seatCopy(r, payerName, notCounted.has(r.userId))}</p>{warnings(r)}</div>
+                        </TableCell>
+                        <TableCell className="align-top text-right">{actions(r)}</TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Change role */}
+      <Dialog open={!!editing} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Change {editing?.name}&apos;s role</DialogTitle>
+            <DialogDescription>A role is what a person is. Where they cover it is set under Roles and assignments.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <div className="space-y-2">
+              <Label htmlFor="edit-role">Role</Label>
+              <Select value={editRole} onValueChange={setEditRole}>
+                <SelectTrigger id="edit-role">
+                  <SelectValue placeholder="Choose a role" />
+                </SelectTrigger>
+                <SelectContent>
+                  {assignableRoles.map((t) => (
+                    <SelectItem key={t} value={t}>{userTypeLabel(t)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditing(null)} disabled={saving}>Cancel</Button>
+            <Button onClick={handleUpdateRole} disabled={saving || !editRole}>
+              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Save role
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Remove access */}
+      <Dialog open={!!removing} onOpenChange={(open) => !open && setRemoving(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove access for {removing?.name}?</DialogTitle>
+            <DialogDescription>
+              They are signed out of the workspace, their office and team placements end, any pending invitation is revoked{removing?.seatClass === "revenue" ? ", and their revenue seat is freed" : ""}. Their contacts, deals and history are kept so you can reassign them.
+            </DialogDescription>
+          </DialogHeader>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRemoving(null)} disabled={saving}>Keep access</Button>
+            <Button variant="destructive" onClick={handleRemove} disabled={saving}>
+              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Remove access
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  )
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// BUSINESS ADMINISTRATION (wave 159 round QZ, lane QC1 — gates QZ07, QZ35 and the users/seat half of QZ31). ONE tenant hub that
+// links and upgrades the settings routes it sits over: who is in the workspace and in what state (invited, active, suspended,
+// removed), which seat each person holds and who pays for it, who covers which desk in which office or team (several people per
+// role, primary and backup, with dates), the plan, the revenue seats the bill is based on, buying seats with the proration and
+// renewal shown before any charge, invoices, the payer, and the routes for offices, teams, territories, routing and the TC desk.
+// Every number comes from a server door (getSeatLedgerAction / getBillingAdminAction / getResponsibilityBoardAction) — none is
+// computed here — and every write is a guarded server action. Nothing on this screen prints an id or a raw role key.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+// (The row types, state chips and seat words the hub's people list used now live with the one people list above.)
+
+function Stat({ label, value, note, tone, className = "" }: { label: string; value: string; note: string; tone?: "caution"; className?: string }) {
+  return (
+    <div className={`min-w-0 rounded-lg border border-vip-sand bg-white p-3 sm:p-4 ${className}`}>
       <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className={`mt-1 text-2xl font-semibold ${tone === "caution" ? "text-vip-caution" : "text-vip-midnight"}`}>{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{note}</p>
@@ -435,13 +388,29 @@ function SectionHeading({ id, title, children }: { id: string; title: string; ch
   )
 }
 
-export function BusinessAdminHub({ ledger, billing, board, viewerId }: { ledger: SeatLedgerView; billing: BillingAdminView; board: ResponsibilityBoard; viewerId: string }) {
+interface BusinessAdminInvite {
+  callerRole: string
+  brokerageId: string | null | undefined
+  tier: string | null
+  storableUserTypes?: readonly string[] | null
+}
+
+export function BusinessAdminHub({ ledger, billing, board, tenantName, notCountedIds = [], invite, children }: {
+  ledger: SeatLedgerView; billing: BillingAdminView; board: ResponsibilityBoard; viewerId: string
+  /** brokerages.name, read by the server page — the hero names the tenant even when billing is not this viewer's to read. */
+  tenantName?: string | null
+  /** The rows the "Not counted" tile counts (server-side isNotCountedRow). */
+  notCountedIds?: string[]
+  /** The tier-aware invite door, offered as the hero's primary action. */
+  invite?: BusinessAdminInvite
+  /** The ONE people list (UsersManagementClient), placed right under the seat tiles. */
+  children?: ReactNode
+}) {
   const router = useRouter()
   const [pending, start] = useTransition()
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
-  const [removing, setRemoving] = useState<LedgerRow | null>(null)
   const L = ledger.ledger
-  const payerName = billing.payerName ?? "this account"
+  const payerName = billing.payerName ?? tenantName ?? "this account"
   const limit = billing.ok ? billing.seatLimit : null
   const over = L && limit !== null && L.revenueSeats > limit
   const run = (fn: () => Promise<{ ok?: boolean; success?: boolean; error?: string }>, done: string) => start(async () => {
@@ -452,15 +421,27 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId }: { ledger:
   })
   const rolesInUse = new Map<string, number>()
   for (const r of L?.rows ?? []) if (r.state !== "removed" && r.state !== "suspended" && r.state !== "inactive") for (const role of r.roles) rolesInUse.set(role, (rolesInUse.get(role) ?? 0) + 1)
+  const notCounted = new Set(notCountedIds)
+  const summary = L ? rosterSummary(L.rows, notCounted) : null
+  // A workspace with nobody but its owner and one producer: the first job is to invite people, so it is said first.
+  const sparse = !!summary && ledger.scope === "tenant" && summary.members <= 2
+  const inviteButton = invite ? (
+    <InviteUserButton callerRole={invite.callerRole} brokerageId={invite.brokerageId} tier={invite.tier} storableUserTypes={invite.storableUserTypes} label="Invite someone" />
+  ) : null
 
   return (
     <div className="space-y-8" data-testid="business-admin-hub">
       <header className="rounded-xl bg-vip-midnight px-5 py-5 text-vip-porcelain sm:px-6">
-        <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne">Settings</p>
-        <h1 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">Business administration</h1>
-        <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80">
-          People, roles, seats and billing for {payerName}. {ledger.scope === "scoped" ? "You see the offices and teams you lead." : "You see everyone in this account."}
-        </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne">Settings{tenantName ? ` · ${tenantName}` : ""}</p>
+            <h1 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">Business administration</h1>
+            <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80">
+              People, roles, seats and billing for {payerName}. {ledger.scope === "scoped" ? "You see the offices and teams you lead." : "You see everyone in this account."}
+            </p>
+          </div>
+          {inviteButton && <div className="shrink-0">{inviteButton}</div>}
+        </div>
         <nav aria-label="Business administration sections" className="mt-4 flex flex-wrap gap-2 text-xs">
           {[["people", "People and seats"], ["assignments", "Roles and assignments"], ["subscription", "Subscription and seats"], ["invoices", "Invoices"], ["structure", "Offices, teams and routing"]].map(([id, label]) => (
             <a key={id} href={`#${id}`} className="rounded-full border border-vip-blue px-3 py-1 text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-champagne">{label}</a>
@@ -470,57 +451,28 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId }: { ledger:
 
       {notice && <p role={notice.ok ? "status" : "alert"} className={`rounded-md px-3 py-2 text-sm ${notice.ok ? "bg-vip-success/10 text-vip-success" : "bg-vip-caution/10 text-vip-ink"}`}>{notice.text}</p>}
 
-      {!ledger.ok || !L ? (
-        <p role="alert" className="rounded-md border border-vip-sand bg-white p-4 text-sm text-vip-caution">Seats could not be shown: {ledger.error ?? "the seat ledger could not be read"}. Nothing below is a count until it can be.</p>
-      ) : (
-        <section aria-labelledby="people" className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Revenue seats" value={limit !== null ? `${L.revenueSeats} of ${limit}` : String(L.revenueSeats)} tone={over ? "caution" : undefined}
-              note={`${L.revenueActive} active · ${L.revenueInvited} invited and holding a seat. Each person counts once.`} />
-            <Stat label="Sponsored seats" value={String(L.sponsoredSeats)} note={`Paid by ${payerName} for its agents · ${L.accountHolderSeats} account holder seat${L.accountHolderSeats === 1 ? "" : "s"}.`} />
-            <Stat label="Staff" value={String(L.staffSeats)} note="Admins, coordinators, compliance and ISA staff are never billed." />
-            <Stat label="Not counted" value={String(L.notCounted)} note={`Access removed, inactive, or invitation revoked. ${L.extraAssignmentsAbsorbed} extra role${L.extraAssignmentsAbsorbed === 1 ? "" : "s"} on seated people added no charge.`} />
+      {sparse && (
+        <section aria-labelledby="add-your-team" className="flex flex-col gap-3 rounded-lg border border-vip-blue/30 bg-vip-blue/5 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="add-your-team">
+          <div className="min-w-0">
+            <h2 id="add-your-team" className="font-medium text-vip-midnight">Add your team</h2>
+            <p className="text-sm text-muted-foreground">Invite agents, a transaction coordinator or a compliance officer. Only producing agents use a revenue seat.</p>
           </div>
-          <SectionHeading id="people" title="People and seats">
-            <a href="/dashboard/admin/users/invitations" className="text-sm font-medium text-vip-blue underline-offset-2 hover:underline">Invitations</a>
-          </SectionHeading>
-          <div className="overflow-hidden rounded-lg border border-vip-sand bg-white">
-            <ul className="divide-y divide-vip-sand">
-              {L.rows.length === 0 && <li className="p-4 text-sm text-muted-foreground">Nobody is seated in your scope yet. Invite your first teammate from People and roles below.</li>}
-              {L.rows.map((r) => {
-                const st = STATE_COPY[r.state] ?? STATE_COPY.active
-                const place = [r.locationId ? ledger.officeNames[r.locationId] : null, r.teamId ? ledger.teamNames[r.teamId] : null].filter(Boolean).join(" · ")
-                const canRemove = r.userId !== viewerId && r.state !== "suspended" && r.state !== "removed" && r.state !== "inactive" && r.seatClass !== "none"
-                return (
-                  <li key={r.userId} className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)_9rem] sm:items-center">
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-vip-ink">{r.name}{r.userId === viewerId ? <span className="ml-2 rounded border border-vip-sand px-1.5 text-xs text-muted-foreground">You</span> : null}</p>
-                      <p className="truncate text-xs text-muted-foreground">{r.email ?? "No email on file"}{place ? ` · ${place}` : ""}</p>
-                    </div>
-                    <div className="min-w-0 text-sm text-vip-ink">
-                      {r.roles.length ? r.roles.map(userTypeLabel).join(", ") : "No role"}
-                      {r.seatClass === "revenue" && r.roles.length > 1 && <p className="text-xs text-muted-foreground">{r.roles.length} roles · still one seat</p>}
-                    </div>
-                    <div className="min-w-0 space-y-1">
-                      <span className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${st.tone}`}>
-                        {st.label}{r.invite?.status === "pending" && r.invite.expiresAt ? ` · expires ${dateLabel(r.invite.expiresAt)}` : ""}
-                      </span>
-                      <p className="text-xs text-muted-foreground">{seatCopy(r, payerName)}</p>
-                      {r.state === "invite_revoked" && r.countsTowardLimit && <p className="text-xs text-vip-caution">The invitation was revoked but the seat is still held — remove access to free it.</p>}
-                      {r.deactivatedProducerStillSeated && <p className="text-xs text-vip-caution">Agent record switched off — still billed until access is removed.</p>}
-                    </div>
-                    <div className="sm:text-right">
-                      {canRemove && (
-                        <Button variant="outline" size="sm" disabled={pending} onClick={() => setRemoving(r)} aria-label={`Remove access for ${r.name}`}>Remove access</Button>
-                      )}
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
+          {inviteButton && <div className="shrink-0">{inviteButton}</div>}
         </section>
       )}
+
+      {ledger.ok && L && summary ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-label="Seats at a glance">
+          <Stat label="Revenue seats" value={limit !== null ? `${L.revenueSeats} of ${limit}` : String(L.revenueSeats)} tone={over ? "caution" : undefined}
+            note={`${L.revenueActive} active · ${L.revenueInvited} invited and holding a seat. Each person counts once.`} />
+          <Stat label="Sponsored seats" value={String(L.sponsoredSeats)} note={`Paid by ${payerName} for its agents · ${L.accountHolderSeats} account holder seat${L.accountHolderSeats === 1 ? "" : "s"}.`} />
+          <Stat label="Staff" value={String(L.staffSeats)} note="Admins, coordinators, compliance and ISA staff are never billed." />
+          <Stat label="Partners and clients" value={String(summary.partners + summary.clients)} note={`${pluralize(summary.partners, "partner")} (vendors) and ${pluralize(summary.clients, "client")} with portal access. Neither uses a seat.`} />
+          <Stat label="Not counted" value={String(summary.notCounted)} className="col-span-2 lg:col-span-1" note={`Access removed, inactive, or invitation revoked. ${L.extraAssignmentsAbsorbed} extra role${L.extraAssignmentsAbsorbed === 1 ? "" : "s"} on seated people added no charge.`} />
+        </div>
+      ) : null}
+
+      {children}
 
       <section aria-labelledby="assignments" className="space-y-4">
         <SectionHeading id="assignments" title="Roles and assignments">
@@ -554,7 +506,7 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId }: { ledger:
               <div><dt className="text-xs text-muted-foreground">Plan</dt><dd className="font-medium text-vip-ink">{billing.tierLabel ?? "Not set"}{billing.status ? ` · ${billing.status === "trialing" ? "trial" : billing.status === "past_due" ? "payment past due" : billing.status}` : ""}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Renews</dt><dd className="font-medium text-vip-ink">{billing.cancelAt ? `Ends ${dateLabel(billing.cancelAt)}` : dateLabel(billing.renewsOn)}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Paid by</dt><dd className="font-medium text-vip-ink">{payerName} (sponsor of record)</dd></div>
-              <div><dt className="text-xs text-muted-foreground">Payment mode</dt><dd className="font-medium text-vip-ink">{billing.mode === "sandbox" ? "Test (sandbox)" : billing.mode === "live" ? "Live" : "Off in this environment"}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Card payments</dt><dd className="font-medium text-vip-ink">{billing.mode === "sandbox" ? "Test mode" : billing.mode === "live" ? "Live" : "Not set up yet"}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Revenue seats in use</dt><dd className="font-medium text-vip-ink">{billing.seatsInUse ?? "—"}{billing.seatLimit !== null ? ` of ${billing.seatLimit}` : " (custom)"}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Seat packages</dt><dd className="font-medium text-vip-ink">{billing.seatPackages}{billing.packageSize ? ` × ${billing.packageSize} seats` : ""}{billing.packagePriceCents !== null ? ` · ${usdLabel(billing.packagePriceCents)} a month each` : ""}</dd></div>
               <div className="col-span-2"><dt className="text-xs text-muted-foreground">Monthly seat-spend cap</dt><dd className="font-medium text-vip-ink">{billing.capCents === null ? "None recorded — live seat purchases are refused until one is set" : usdLabel(billing.capCents)}</dd></div>
@@ -617,20 +569,6 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId }: { ledger:
         </ul>
       </section>
 
-      <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Remove access for {removing?.name}?</DialogTitle>
-            <DialogDescription>
-              They are signed out of the workspace, their office and team placements end, any pending invitation is revoked{removing?.seatClass === "revenue" ? ", and their revenue seat is freed" : ""}. Their contacts, deals and history are kept so you can reassign them.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRemoving(null)} disabled={pending}>Keep access</Button>
-            <Button variant="destructive" disabled={pending} onClick={() => { const r = removing; setRemoving(null); if (r) run(() => revokeMemberAccess({ userId: r.userId, reason: "removed from Business administration" }), `${r.name}'s access was removed.`) }}>Remove access</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
@@ -675,7 +613,7 @@ function ResponsibilityCard({ role, board, pending, run }: { role: Responsibilit
           ))}
         </ul>
       )}
-      {people === 0 ? <p className="text-xs text-muted-foreground">{role.role === "isa" ? "Nobody here is a human ISA. The AI ISA works every lead on its own and needs no assignment." : "Nobody holds this role yet — invite one from People and roles, or change a person's role first."}</p> : (
+      {people === 0 ? <p className="text-xs text-muted-foreground">{role.role === "isa" ? "Nobody here is a human ISA. The AI ISA works every lead on its own and needs no assignment." : "Nobody holds this role yet — invite one with Invite someone at the top of this page, or change a person's role in People and seats."}</p> : (
         <form className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-6" onSubmit={(e) => {
           e.preventDefault()
           const [scope, id] = where.split(":")

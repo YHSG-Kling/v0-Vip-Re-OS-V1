@@ -21,6 +21,7 @@ import {
   type AdoptionPanel, type TransferRequestView,
 } from "@/app/actions/brokerage-transfer"
 import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+import { userTypeLabel } from "@/lib/kernel/tier-role-matrix"
 
 const STATUS_CLS: Record<string, string> = {
   requested: "bg-amber-50 text-amber-700 border-amber-200",
@@ -93,7 +94,7 @@ export function BrokerageAdoptionCard() {
           <div className="space-y-1">
             <Label htmlFor="adopt-role">Seat in your brokerage</Label>
             <select id="adopt-role" value={role} onChange={(e) => setRole(e.target.value as "agent" | "team_lead")} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
-              {panel.roles.map((r) => <option key={r} value={r}>{r.replace(/_/g, " ")}</option>)}
+              {panel.roles.map((r) => <option key={r} value={r}>{userTypeLabel(r)}</option>)}
             </select>
           </div>
         </div>
@@ -116,7 +117,7 @@ export function BrokerageAdoptionCard() {
                 <div className="min-w-0 space-y-0.5">
                   <p className="truncate text-sm font-medium">{r.sourceName ?? "Independent workspace"} <span className="text-muted-foreground">· {r.subjectEmail ?? ""}</span></p>
                   <p className="text-xs text-muted-foreground">
-                    as {r.targetRole.replace(/_/g, " ")} · requested {new Date(r.createdAt).toLocaleDateString()}
+                    as {userTypeLabel(r.targetRole)} · requested {new Date(r.createdAt).toLocaleDateString()}
                     {r.completedAt ? ` · completed ${new Date(r.completedAt).toLocaleDateString()}` : ""}
                     {r.status === "completed" ? ` · ${r.counts.members ?? 0} member(s) moved` : ""}
                   </p>

@@ -11,7 +11,8 @@ interface ComplianceRiskRadarProps {
   missingDisclosures: number
   criticalPressure: number
   reviewBacklog: number
-  complianceRate: number
+  /** null = nothing reviewed in the window: shown as not measured, never as a full bar. */
+  complianceRate: number | null
 }
 
 export function ComplianceRiskRadar({
@@ -93,14 +94,22 @@ export function ComplianceRiskRadar({
         <div className="space-y-2">
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Compliance Rate</span>
-            <span className={`font-medium ${complianceRate >= 90 ? "text-green-700" : complianceRate >= 70 ? "text-orange-700" : "text-destructive"}`}>
-              {complianceRate}%
-            </span>
+            {complianceRate === null ? (
+              <span className="font-medium text-muted-foreground">Not measured</span>
+            ) : (
+              <span className={`font-medium ${complianceRate >= 90 ? "text-green-700" : complianceRate >= 70 ? "text-orange-700" : "text-destructive"}`}>
+                {complianceRate}%
+              </span>
+            )}
           </div>
-          <Progress 
-            value={complianceRate} 
-            className={`h-2 ${complianceRate >= 90 ? "[&>div]:bg-green-500" : complianceRate >= 70 ? "[&>div]:bg-orange-500" : "[&>div]:bg-destructive"}`}
-          />
+          {complianceRate === null ? (
+            <p className="text-xs text-muted-foreground">No communications were reviewed in the last 30 days.</p>
+          ) : (
+            <Progress
+              value={complianceRate}
+              className={`h-2 ${complianceRate >= 90 ? "[&>div]:bg-green-500" : complianceRate >= 70 ? "[&>div]:bg-orange-500" : "[&>div]:bg-destructive"}`}
+            />
+          )}
         </div>
 
         {/* Risk Signals Grid */}

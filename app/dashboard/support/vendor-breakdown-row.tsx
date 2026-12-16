@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { getPlatformVendorBudget } from "@/app/actions/vendor-budget"
 import type { BudgetView } from "@/lib/vendor-governance/budget-visibility"
+import { usd2Grouped } from "@/lib/format/money"
 
 interface SpendRow {
   brokerageId: string
@@ -96,8 +97,8 @@ export function VendorBreakdownRow({
           </button>
         </td>
         <td className="py-2 pr-4 text-muted-foreground">{row.planTier}</td>
-        <td className="py-2 pr-4 text-right tabular-nums">${row.spent.toFixed(2)}</td>
-        <td className="py-2 pr-4 text-right tabular-nums">${row.budget.toFixed(0)}</td>
+        <td className="py-2 pr-4 text-right tabular-nums">{usd2Grouped(row.spent)}</td>
+        <td className="py-2 pr-4 text-right tabular-nums">{usd2Grouped(row.budget)}</td>
         <td className="py-2 pr-4 text-right tabular-nums">{row.percent}%</td>
         <td className="py-2">
           <Badge variant={badge.variant}>{badge.label}</Badge>
@@ -126,7 +127,7 @@ export function VendorBreakdownRow({
                     {vendors.map((v) => (
                       <li key={v.vendor} className="flex justify-between max-w-sm">
                         <span>{v.vendor}</span>
-                        <span className="tabular-nums">${v.spent.toFixed(2)}</span>
+                        <span className="tabular-nums">{usd2Grouped(v.spent)}</span>
                       </li>
                     ))}
                   </ul>
