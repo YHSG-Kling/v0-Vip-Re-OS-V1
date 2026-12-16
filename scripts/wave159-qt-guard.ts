@@ -209,7 +209,9 @@ async function main() {
     const center = stripComments(raw("app/dashboard/marketing/studio/components/content-command-center.tsx")), ed = stripComments(raw("app/dashboard/marketing/studio/components/design-studio-editor.tsx"))
     const steps = {
       page: /params\.design|normalizeGalleryRequest\(params\)/.test(page) && /initialGallery \? "command"/.test(page) && /initialGallery=\{initialGallery\}/.test(page),
-      client: /<ContentCommandCenter initialGallery=\{initialGallery\} \/>/.test(client),
+      // round QZ (lane FD): the mount also carries the empty-state hooks (onNewCampaign, onEmptyChange) — the rule is unchanged: the
+      // gallery request is handed to the Command Center
+      client: /<ContentCommandCenter initialGallery=\{initialGallery\}[^>]*\/>/.test(client),
       center: /initialGallery=\{designOpen\.gallery/.test(center) && /useState<[^>]*gallery[^>]*>\(initialGallery \?/.test(center),
       editor: /readDesignGalleryRequest\(initialGallery\)/.test(ed) && /loadDesignStudioAction\(galleryRequest\.listingId\)/.test(ed),
     }
@@ -298,7 +300,7 @@ async function main() {
       const dup = ids(joined)
       return [dup.length > 0, dup.slice(0, 4)]
     })
-    await t(`QZ21 POSITIVE (absent at base) · the gallery VIEW renders every template once (${T.length}), with no id repeated across its cards, purpose chips that say which is pressed, a listing banner naming the bound listing, and a tag under every card saying what is sample`, async () => {
+    await t(`QZ21 POSITIVE (absent at base) · the gallery VIEW renders every template once (${T.length}), with no id repeated across its cards, purpose chips that say which is pressed, a listing banner naming the bound listing, and a tag under every card that shows a sample saying what is sample`, async () => {
       const ED = await quiet(() => load("app/dashboard/marketing/studio/components/design-studio-editor.tsx"))
       const GalleryView = ED.designStudioEditorProofSeam?.GalleryView
       if (typeof GalleryView !== "function") return [false, "designStudioEditorProofSeam.GalleryView is absent in this tree"]
@@ -319,13 +321,17 @@ async function main() {
       if (!/role="status"[^>]*>[^]*?12 Pier Road, Seaview/.test(withListing)) why.push("the listing banner does not name the bound listing")
       if ((sample.match(/>Sample listing</g) ?? []).length !== T.length) why.push(["sample tags", (sample.match(/>Sample listing</g) ?? []).length])
       // with a listing: a piece ABOUT a listing (the type createFrom binds) previews ITS facts and is tagged for its sample photos
-      // only; every other piece previews the labeled sample listing — no card shows a listing its design would not carry
+      // only; every other piece previews the labeled sample listing — no card shows a listing its design would not carry.
+      // Round QZ (lane FD): the tag says what IS sample, so a listing piece with no photo slot on its shown page (the two signs)
+      // carries no tag — nothing on it is sample (the thumbnail now reports whether a sample photo was drawn; reviewer B saw the
+      // gallery claim sample photos over blank slots). Same rule, made accurate: the photo slot is read from the template itself.
       const byLabel = new Map(T.map((x) => [x.label, x]))
       for (const card of withListing.split(/(?=<li>)/).slice(1)) {
         const label = card.match(/aria-label="Start from ([^"]+)"/)?.[1]?.replace(/&amp;/g, "&") ?? "", tpl = byLabel.get(label)
         if (!tpl) { why.push(["unknown card", label]); continue }
         const about = !!D.DESIGN_ARTIFACT_TYPES[tpl.artifactType]?.listing, tag = card.match(/>(Sample listing|Sample photos)</)?.[1]
-        if (tag !== (about ? "Sample photos" : "Sample listing")) why.push([tpl.id, about ? "listing piece" : "other piece", tag])
+        const photoSlot = tpl.build().pages[0].layers.some((l: any) => l.kind === "image" && l.role !== "logo" && !l.hidden)
+        if (tag !== (about ? (photoSlot ? "Sample photos" : undefined) : "Sample listing")) why.push([tpl.id, about ? "listing piece" : "other piece", tag])
         if (!about && card.includes("12 Pier Road")) why.push([tpl.id, "a piece that is not about a listing previews the bound listing"])
       }
       return [why.length === 0, why]

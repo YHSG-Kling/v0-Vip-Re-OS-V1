@@ -256,12 +256,25 @@ async function listDesignMedia(actor: DesignActor, deps: DesignDeps, brokerageNa
 /** The listings the seat may bind a design to (its listing scope — never the tenant's whole board for an agent). */
 // The tenant is pinned at the call site as well as inside the scope: an injected `listingScope` cannot widen a read past the
 // session's brokerage, and `test:tenant-scope` can see the predicate it judges.
-async function listDesignListings(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignListingFacts[] } | Fail> {
+// Wave 159 round QZ (lane FD): newest first (the read was unordered, so the 200 it kept were arbitrary), and it carries the
+// listing's status, age and agent so the gallery can SUGGEST one (suggestDesignListing) instead of opening every listing piece
+// on "[Bedrooms]" placeholders.
+async function listDesignListings(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignListingFacts[]; suggestedId: string | null } | Fail> {
   const scope = await (deps.listingScope ?? defaultListingScope)(deps.client, actor)
   if (!scope.ok) return { ok: false, error: scope.error }
-  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, public_remarks, open_house_event_date").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(200)
+  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, public_remarks, open_house_event_date, status, created_at, agent_id").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).order("created_at", { ascending: false }).limit(200)
   if (r.error) return { ok: false, error: `Your listings could not be read (${r.error.message}).` }
-  return { ok: true, items: ((r.data ?? []) as Row[]).map(listingFacts) }
+  const rows = (r.data ?? []) as Row[]
+  return { ok: true, items: rows.map(listingFacts), suggestedId: suggestDesignListing(rows, actor) }
+}
+/** PURE — the listing the gallery suggests when it was opened for none (round QZ, lane FD — reviewer B: "ask 'Which listing?'
+ *  (default: newest active)"): among the rows the seat's OWN listing scope returned, the newest ACTIVE one, the seat's own listing
+ *  first (listings.agent_id is an agents.id — compared with actor.agentId, never a users.id). No active listing → null, and the
+ *  gallery previews the labeled sample. Only ever a row the scoped, tenant-pinned read returned — it cannot name another's. */
+function suggestDesignListing(rows: Row[], actor: DesignActor): string | null {
+  const active = rows.filter((r) => r?.id && r.status === "active").sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))
+  const own = actor.agentId ? active.find((r) => r.agent_id === actor.agentId) : undefined
+  return own ? String(own.id) : active[0] ? String(active[0].id) : null
 }
 const listingFacts = (r: Row): DesignListingFacts => ({ id: String(r.id), address: r.address ?? null, city: r.city ?? null, state: r.state ?? null, price: r.list_price == null ? null : Number(r.list_price), beds: r.bedrooms == null ? null : Number(r.bedrooms), baths: r.bathrooms == null ? null : Number(r.bathrooms), sqft: r.sqft == null ? null : Number(r.sqft), zip: r.zip == null ? null : String(r.zip), description: typeof r.public_remarks === "string" && r.public_remarks.trim() ? r.public_remarks : null, openHouse: typeof r.open_house_event_date === "string" && /^\d{4}-\d{2}-\d{2}/.test(r.open_house_event_date) ? r.open_house_event_date.slice(0, 10) : null })
 /** ZT2 — the design owner's own bio (agents.bio), tenant-pinned. A refused read is RETURNED (the export door fails closed on it);
@@ -377,8 +390,15 @@ export async function loadDesignStudio(actor: DesignActor, deps: DesignDeps, inp
   if (tpl.error) return { ok: false as const, error: `Your saved templates could not be read (${tpl.error.message}).` }
   const tenantTemplates = ((tpl.data ?? []) as Row[]).filter((r) => r.metadata?.design_template && (r.agent_user_id === actor.userId || r.visibility_scope === "brokerage" || r.visibility_scope === "multi_location"))
     .map((r) => ({ id: String(r.id), label: String(r.asset_name ?? "Saved template"), artifactType: String(r.metadata.design_template.doc?.artifactType ?? ""), shared: r.visibility_scope !== "agent", doc: r.metadata.design_template.doc as DesignDocument }))
+  // Round QZ (lane FD): the gallery's "Which listing?" — the SAME scoped, tenant-pinned read every binding is held to, and the
+  // listing it suggests (newest active, the seat's own first). `context.listing` stays what the link named; a refused read is
+  // STATED in the gallery (listingsError), never shown as "you have no listings".
+  const choices = await listDesignListings(actor, deps)
   return {
     ok: true as const, brand, context: { listing: context.listing },
+    listings: choices.ok ? choices.items : [],
+    suggestedListingId: choices.ok ? choices.suggestedId : null,
+    listingsError: choices.ok ? null : choices.error,
     templates: DESIGN_TEMPLATES.map((t) => ({ id: t.id, label: t.label, description: t.description, artifactType: t.artifactType, size: t.size, origin: t.origin, author: t.author })),
     tenantTemplates, designs,
     // The outside-editor gate's verdict for this workspace (always false today: flag off by default, no vendor contracted).

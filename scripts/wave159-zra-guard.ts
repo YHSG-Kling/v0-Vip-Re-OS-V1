@@ -374,7 +374,8 @@ async function artifacts() {
   const buttonAt = goesOutAt >= 0 ? studio.lastIndexOf("<button", goesOutAt) : -1
   const guardLine = buttonAt >= 0 ? studio.slice(Math.max(0, studio.lastIndexOf("{(", buttonAt)), buttonAt) : ""
   check("C1 POSITIVE (supplement) the studio offers no \"How it goes out\" control on the private copy (the condition reads privateMeetingCopy) and says why in words",
-    goesOutAt > 0 && /!\s*a\.privateMeetingCopy/.test(guardLine) && /never sent/.test(studioRaw) && /Send the seller copy instead/.test(studioRaw), guardLine.slice(-200))
+    // round QZ (lane FD): the sendable copy is named "the shareable copy" across the studio (one name per thing) — same assertion
+    goesOutAt > 0 && /!\s*a\.privateMeetingCopy/.test(guardLine) && /never sent/.test(studioRaw) && /Send the shareable copy instead/.test(studioRaw), guardLine.slice(-200))
 
   section("A5 — the channel planner plans only for a contact the person reaches, and a private file only for its own contact")
   const dOwn = await door(seatA, { documentId: DOC_SELL, contactId: CS })
@@ -541,8 +542,10 @@ async function sellerCopy() {
 
   // Supplement (comment-stripped JSX): the studio asks which copy, in words, and passes the choice to the door.
   const studioRaw = stripComments(src("app/dashboard/marketing/studio/components/artifact-pdf-studio.tsx"), { jsx: true })
-  check("C1b POSITIVE (supplement) the studio's Create asks which copy — \"My meeting copy (private — net sheet and value range)\" or \"Seller copy (can be sent)\" — and hands the choice to the door",
-    studioRaw.includes("My meeting copy (private — net sheet and value range)") && studioRaw.includes("Seller copy (can be sent)") && /createListingPresentationPdfAction\(\{[^}]*audience:\s*deckAudience/.test(studioRaw),
+  // round QZ (lane FD): the two copies were renamed in plain words (reviewer B: "Seller copy … None of the seller's figures" read as
+  // a contradiction) — the same assertion on the new labels
+  check("C1b POSITIVE (supplement) the studio's Create asks which copy — \"Meeting copy — private, includes the net sheet and value range\" or \"Shareable copy — no net sheet or value range\" — and hands the choice to the door",
+    studioRaw.includes("Meeting copy — private, includes the net sheet and value range") && studioRaw.includes("Shareable copy — no net sheet or value range") && /createListingPresentationPdfAction\(\{[^}]*audience:\s*deckAudience/.test(studioRaw),
     (studioRaw.match(/createListingPresentationPdfAction\([^)]*\)/) ?? [""])[0].slice(0, 200))
 }
 

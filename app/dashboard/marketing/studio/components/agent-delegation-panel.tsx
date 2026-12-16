@@ -100,23 +100,26 @@ function GrantCard() {
               <SelectTrigger className="w-[220px]"><SelectValue placeholder="Staff member" /></SelectTrigger>
               <SelectContent>{board.staff.map((s) => <SelectItem key={s.userId} value={s.userId}>{s.name} · {s.userType.replace(/_/g, " ")}</SelectItem>)}</SelectContent>
             </Select>
-            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={publish} onChange={(e) => { setPublish(e.target.checked); if (!e.target.checked) setAccounts([]) }} /> may queue posts</label>
+            <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={publish} onChange={(e) => { setPublish(e.target.checked); if (!e.target.checked) setAccounts([]) }} /> may queue posts</label>
             {publish && (
               <span className="flex flex-wrap items-center gap-2 text-xs rounded border px-2 py-1">
                 <span>to your accounts:</span>
                 {board.myPublishAccounts.length === 0
                   ? <span className="text-muted-foreground">you have no connected social account yet</span>
                   : board.myPublishAccounts.map((a) => (
-                    <label key={a.id} className="flex items-center gap-1">
-                      <input type="checkbox" checked={accounts.includes(a.id)} onChange={(e) => setAccounts((cur) => e.target.checked ? [...new Set([...cur, a.id])] : cur.filter((x) => x !== a.id))} /> {a.name} ({a.platform.replace(/_/g, " ")})
+                    <label key={a.id} className="flex min-h-touch items-center gap-2">
+                      <input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={accounts.includes(a.id)} onChange={(e) => setAccounts((cur) => e.target.checked ? [...new Set([...cur, a.id])] : cur.filter((x) => x !== a.id))} /> {a.name} ({a.platform.replace(/_/g, " ")})
                     </label>
                   ))}
               </span>
             )}
-            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={send} onChange={(e) => setSend(e.target.checked)} /> may queue newsletter sends</label>
-            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={spend} onChange={(e) => setSpend(e.target.checked)} /> may start paid video renders you approved</label>
+            <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={send} onChange={(e) => setSend(e.target.checked)} /> may queue newsletter sends</label>
+            <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={spend} onChange={(e) => setSpend(e.target.checked)} /> may start paid video renders you approved</label>
             <span className="text-xs text-muted-foreground">(only the agent can add these three)</span>
-            <Input type="date" className="w-[160px]" value={expires} onChange={(e) => setExpires(e.target.value)} aria-label="Expires" />
+            {/* round QZ (lane FD): a VISIBLE label — reviewer B could not tell what this date was */}
+            <label className="grid gap-1 text-xs font-medium text-foreground">Access ends on
+              <Input type="date" className="w-[160px]" value={expires} onChange={(e) => setExpires(e.target.value)} />
+            </label>
             <Button size="sm" onClick={() => void grant()}>Grant</Button>
           </div>
         )}
@@ -124,7 +127,7 @@ function GrantCard() {
           <div className="flex gap-3 text-xs items-center">
             <span>Also require:</span>
             {["team_lead", "compliance"].map((k) => (
-              <label key={k} className="flex items-center gap-1"><input type="checkbox" checked={board.delegatedReview.includes(k)} onChange={(e) => void toggleReview(k, e.target.checked)} /> {k === "team_lead" ? "team lead review" : "compliance review"}</label>
+              <label key={k} className="flex min-h-touch items-center gap-2"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={board.delegatedReview.includes(k)} onChange={(e) => void toggleReview(k, e.target.checked)} /> {k === "team_lead" ? "team lead review" : "compliance review"}</label>
             ))}
           </div>
         )}

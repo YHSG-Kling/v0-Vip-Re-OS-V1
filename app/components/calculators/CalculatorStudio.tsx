@@ -108,13 +108,13 @@ export default function CalculatorStudio() {
       <fieldset className="space-y-1 text-sm">
         <legend className="font-medium">Publish on</legend>
         <p className="text-xs text-muted-foreground">Publishing puts the calculator on its landing page inside your website, and your website lists it with your other free resources.</p>
-        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={qr} onChange={(e) => setQr(e.target.checked)} />QR code</label>
+        <label className="inline-flex min-h-touch items-center gap-2"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={qr} onChange={(e) => setQr(e.target.checked)} />QR code</label>
       </fieldset>
       {optional.length > 0 && (
         <fieldset className="space-y-1 text-sm">
           <legend className="font-medium">Hide optional fields</legend>
           {optional.map((f) => (
-            <label key={f.key} className="mr-4 inline-flex items-center gap-1"><input type="checkbox" checked={hidden.includes(f.key)} onChange={(e) => setHidden(e.target.checked ? [...hidden, f.key] : hidden.filter((h) => h !== f.key))} />{f.label}</label>
+            <label key={f.key} className="mr-4 inline-flex min-h-touch items-center gap-2"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={hidden.includes(f.key)} onChange={(e) => setHidden(e.target.checked ? [...hidden, f.key] : hidden.filter((h) => h !== f.key))} />{f.label}</label>
           ))}
         </fieldset>
       )}
