@@ -15,12 +15,12 @@
  * sweep filtering lifecycle_stage="active" and status="closed" — neither of which exists — so it
  * matched zero rows on every run since it shipped.
  *
- * MEASURED AT GENERATION: 501 tables, 1016 columns.
+ * MEASURED AT GENERATION: 502 tables, 1020 columns.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-12-03
+ * generated: 2026-12-16
  * source: public.live_check_constraints_json()
- * body-sha256: cc320b3e00b899eb7ae77cd4152ae4ed5c41937e25dacc03c426b2a1b84ef8c7
+ * body-sha256: 2b5673494d6bd874fbade89cbd3fadc22cb3554cb2962de90ec796fe1860fd0e
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -638,13 +638,14 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
     ai_autopilot_level: ["aggressive", "conservative", "moderate", "off"],
     buyer_stage: ["BUYER_CLOSED", "BUYER_CONTACT_CREATED", "BUYER_DISENGAGED", "BUYER_FINANCIALLY_VERIFIED", "BUYER_LIFETIME", "BUYER_OFFER_ELIGIBLE", "BUYER_OFFER_SUBMITTED", "BUYER_ON_HOLD", "BUYER_SEARCHING", "BUYER_SEARCH_CONFIGURED", "BUYER_TOURING", "BUYER_TOUR_ELIGIBLE", "BUYER_UNDER_CONTRACT"],
     contact_persona: ["divorce", "downsize", "expired", "first_time", "foreclosure", "fsbo", "investor", "luxury", "military", "other", "probate", "relocated", "senior", "upsize"],
-    contact_type: ["both", "buyer", "lifetime_customer", "other", "referral_partner", "seller", "sphere", "vendor"],
+    contact_type: ["both", "buyer", "lifetime_customer", "seller"],
     lead_temperature: ["cold", "hot", "warm"],
     lender_status: ["cash", "needs_pre_approval", "pre_approved", "unknown"],
     lifetime_segment: ["local_owner", "relocated"],
     phone_status: ["invalid", "reassigned", "unknown", "valid"],
     preferred_language: ["ar", "da", "de", "en", "es", "fi", "fr", "hi", "id", "it", "ja", "ko", "nl", "no", "pl", "pt", "ru", "sv", "tl", "tr", "uk", "vi", "zh"],
     referral_potential: ["high", "low", "medium"],
+    source_origin: ["brokerage", "platform"],
     status: ["active", "archived", "contacted", "deleted", "inactive", "new", "nurture", "qualified"],
     timeline: ["1-3_months", "12+_months", "3-6_months", "6-12_months", "immediate", "researching"],
   },
@@ -994,6 +995,8 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
     lead_temperature: ["cold", "hot", "warm"],
     lender_status: ["cash", "needs_pre_approval", "pre_approved", "unknown"],
     lifecycle_state: ["appointment", "assigned", "consented", "isa_qualifying", "long_term_nurture", "raw", "representation", "unconsented"],
+    phone_status: ["invalid", "reassigned", "unknown", "valid"],
+    preferred_language: ["ar", "da", "de", "en", "es", "fi", "fr", "hi", "id", "it", "ja", "ko", "nl", "no", "pl", "pt", "ru", "sv", "tl", "tr", "uk", "vi", "zh"],
     reengagement_status: ["active", "completed", "handed_to_sphere", "long_horizon", "none", "opted_out", "paused", "stopped"],
     source_family: ["contact_direct", "lead", "raw"],
     source_origin: ["brokerage", "platform"],
@@ -1152,7 +1155,7 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
     placement_type: ["flyer", "listing_asset", "mailer", "podcast_landing", "social_landing", "video_endcard"],
   },
   marketing_assets: {
-    approval_status: ["approved", "pending", "rejected"],
+    approval_status: ["approved", "draft", "pending", "rejected"],
     asset_type: ["ad_creative", "blog", "graphic", "image", "mailer", "newsletter", "podcast", "qr", "script", "snippet", "social_post", "template", "video"],
     purpose: ["ad", "anniversary", "brand", "buyer_education", "campaign", "email_thumbnail", "lead_intro", "listing_promo", "market_update", "recruiting", "seller_equity", "social"],
     regen_status: ["failed", "processing", "requested"],
@@ -1314,6 +1317,9 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   older_persons_housing_verifications: {
     basis: ["55_plus", "62_plus", "federal_state_program"],
     status: ["conditions_unmet", "verified"],
+  },
+  on_camera_releases: {
+    signature_method: ["drawn", "e_sign_provider", "typed_name"],
   },
   onboarding_steps: {
     category: ["certification", "compliance", "practice", "system_setup", "training"],

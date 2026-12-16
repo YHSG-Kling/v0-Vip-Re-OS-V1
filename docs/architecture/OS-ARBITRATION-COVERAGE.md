@@ -37,15 +37,15 @@ Rows: **3214** — working **3088** · partial **0** · missing **59** · owner-
 | server_action | 2059 | 2031 | 0 | 0 |
 | webhook | 28 | 28 | 0 | 0 |
 
-Missing links across all rows: worker 82 · owner 27 · trigger 6 · evidence 2 · schema 2.
+Missing links across all rows: worker 82 · owner 26 · trigger 6 · evidence 2.
 
 ## 2. Kernel-to-customer map (existing components, by contract step)
 
 | contract step (A1) | existing component (live code) |
 |---|---|
 | OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:71 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 |
-| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3666 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
-| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3651 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
+| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3667 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
+| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3652 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:137 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1897 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
 | EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
@@ -288,7 +288,7 @@ Per row: 952 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:scraping_cron_started` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:unknown_sender_identified_as_lead` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `server_action:app/actions/lead-intelligence.ts#resolveIdentity` | owner-held | trigger | data_steward | session actor (requireCaller @ app/actions/lead-intelligence.ts:180) | app/actions/lead-intelligence.ts:2562 |
-| `server_action:app/dashboard/marketing/video-staging/actions.ts#withdrawOnCameraReleaseAction` | owner-held | owner, schema | unresolved: it writes only carriers / unstewarded tables (ag | session actor (getStaffAgentContext @ app/dashboard/marketing/video-st | app/dashboard/marketing/video-staging/actions.ts:195 |
+| `server_action:app/dashboard/marketing/video-staging/actions.ts#withdrawOnCameraReleaseAction` | owner-held |  | asset_manager | session actor (getStaffAgentContext @ app/dashboard/marketing/video-st | app/dashboard/marketing/video-staging/actions.ts:195 |
 
 ### P5 prospects · contacts · portal · conversation — 13 not working
 
@@ -320,7 +320,7 @@ Per row: 952 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:marketing_campaign_approved` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `server_action:app/actions/newsletter/fetch-local-news.ts#fetchLocalNews` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (ap | session actor (auth.getUser @ app/actions/newsletter/fetch-local-news. | app/actions/newsletter/fetch-local-news.ts:11 |
 | `server_action:app/actions/superadmin/platform-social.ts#startPlatformSocialConnectAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (ag | session actor (requirePlatform* @ lib/platform/approval-tiers-platform | app/actions/superadmin/platform-social.ts:72 |
-| `server_action:app/dashboard/marketing/video-staging/actions.ts#recordOnCameraReleaseAction` | owner-held | schema | asset_manager | session actor (getStaffAgentContext @ app/dashboard/marketing/video-st | app/dashboard/marketing/video-staging/actions.ts:150 |
+| `server_action:app/dashboard/marketing/video-staging/actions.ts#recordOnCameraReleaseAction` | owner-held |  | asset_manager | session actor (getStaffAgentContext @ app/dashboard/marketing/video-st | app/dashboard/marketing/video-staging/actions.ts:150 |
 
 ### P7 listings · shopping agent · MLS / IDX — 2 not working
 

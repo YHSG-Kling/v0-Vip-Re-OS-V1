@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042533 m1507_a_contact_keeps_where_it_came_from_the_way_its_lead_did; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §49). Applied with the SQL reviewer's correction (source_origin CHECK).
 -- round QZ, lane QM1 (gate QZ10 — one lead↔contact field dictionary; owner: "fields in contact needs to be in leads and vise versa")
 --
 -- m1507 — A CONTACT KEEPS WHERE IT CAME FROM, WHAT IT WAS INTERESTED IN AND WHERE IT IS, THE WAY ITS LEAD DID.
@@ -19,7 +19,8 @@
 -- utm_medium and utm_campaign are text. property_interest, lat and lng are created with EXACTLY the type public.leads holds them
 -- under, read from the catalog in the DO block below (so the two tables cannot disagree on a type this packet guessed). No
 -- default: a historic contact's origin is unknown, and leads.source_origin's default 'brokerage' is NOT copied — NULL is the
--- honest value. No backfill. No policy change.
+-- honest value. No backfill. No policy change. One CHECK, contacts_source_origin_check, holds source_origin to the lead side's two
+-- words ('platform', 'brokerage') or NULL.
 --
 -- BEFORE (the owner runs these; STOP if any differs):
 --   SELECT c.relname AS table_name, a.attname AS column_name, format_type(a.atttypid, a.atttypmod) AS type
@@ -34,10 +35,13 @@
 --   SELECT count(*) FROM public.contacts;                                                                -- unchanged
 --   SELECT count(*) FROM public.contacts WHERE source_origin IS NOT NULL OR source_page_url IS NOT NULL OR utm_source IS NOT NULL
 --    OR property_interest IS NOT NULL OR lat IS NOT NULL;                                                -- 0 (nothing invented)
+--   BEGIN; UPDATE public.contacts SET source_origin = 'web' WHERE id = (SELECT id FROM public.contacts LIMIT 1); ROLLBACK;
+--                                                                   -- must fail 23514 (contacts_source_origin_check)
 --   Then regenerate the schema caches (scripts/generate-schema-snapshot.ts).
 --
 -- ROLLBACK (exact):
 --   BEGIN;
+--   ALTER TABLE public.contacts DROP CONSTRAINT IF EXISTS contacts_source_origin_check;
 --   ALTER TABLE public.contacts DROP COLUMN IF EXISTS lng, DROP COLUMN IF EXISTS lat, DROP COLUMN IF EXISTS property_interest,
 --     DROP COLUMN IF EXISTS utm_campaign, DROP COLUMN IF EXISTS utm_medium, DROP COLUMN IF EXISTS utm_source,
 --     DROP COLUMN IF EXISTS source_page_url, DROP COLUMN IF EXISTS source_origin;
@@ -50,6 +54,13 @@ ALTER TABLE public.contacts ADD COLUMN IF NOT EXISTS source_page_url text;
 ALTER TABLE public.contacts ADD COLUMN IF NOT EXISTS utm_source text;
 ALTER TABLE public.contacts ADD COLUMN IF NOT EXISTS utm_medium text;
 ALTER TABLE public.contacts ADD COLUMN IF NOT EXISTS utm_campaign text;
+
+-- Reviewer correction (round QZ SQL review, 2026-12-15, made in this file before any live run): the contact's source_origin holds
+-- the SAME two-word vocabulary as public.leads.source_origin (leads_source_origin_check), so a contact cannot be written with an
+-- origin the lead side would refuse (CLAUDE.md §6: one vocabulary per function). NULL stays allowed — a historic contact's origin
+-- is unknown.
+ALTER TABLE public.contacts DROP CONSTRAINT IF EXISTS contacts_source_origin_check;
+ALTER TABLE public.contacts ADD CONSTRAINT contacts_source_origin_check CHECK (source_origin IN ('platform', 'brokerage'));
 
 DO $$
 DECLARE

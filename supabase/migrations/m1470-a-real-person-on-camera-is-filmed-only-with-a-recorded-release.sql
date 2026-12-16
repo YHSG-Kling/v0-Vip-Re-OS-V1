@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041920 m1470_a_real_person_on_camera_is_filmed_only_with_a_recorded_release; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §46).
 -- Round Z, lane ZV (gates Z17 / RA06 — owner request 2026-12-13: professional video posts and ads, with an on-camera release
 -- signed digitally on the spot, and a guardian's consent for a minor).
 --

@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030346 m1384_a_vendor_grant_is_written_by_the_seat_that_oversees_the_contact; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §16).
 --
 -- m1384 — A VENDOR'S GRANT TO A CONTACT IS WRITTEN ONLY BY THE SEAT THAT OVERSEES THAT CONTACT (R2E-03).
 --

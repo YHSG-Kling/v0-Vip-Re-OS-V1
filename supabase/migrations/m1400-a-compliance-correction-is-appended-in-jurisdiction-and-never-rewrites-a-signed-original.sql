@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034608 m1400_a_compliance_correction_is_appended_in_jurisdiction_and_never_rewrites_a_signed_original; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §33).
 -- (round Y, lane Y6) — the header above is the exact first line scripts/packet-register.ts HEADER admits; the round and lane ride here.
 -- m1400 — A COMPLIANCE CORRECTION IS APPENDED, INSIDE THE OFFICER'S JURISDICTION, AND NEVER REWRITES A SIGNED ORIGINAL
 -- (gate G159-N13; owner addendum 2026-12-09 §2D: "Compliance is not licensed to rewrite an executed contract, alter the original

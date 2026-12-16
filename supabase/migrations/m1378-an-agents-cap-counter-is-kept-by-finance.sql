@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025845 m1378_an_agents_cap_counter_is_kept_by_finance; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §8).
 --
 -- m1378 — AN AGENT'S CAP COUNTER IS KEPT BY FINANCE, NOT BY THE AGENT OR THEIR TEAM LEAD (R2A-02).
 --

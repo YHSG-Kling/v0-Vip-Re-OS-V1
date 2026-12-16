@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034350 m1388_a_listings_private_terms_are_read_only_by_those_who_work_the_listing; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §32). Part A only: Part B is m1472, HELD.
 --
 -- m1388 — A LISTING'S PRIVATE TERMS ARE READ ONLY BY THE PEOPLE WHO WORK THE LISTING (lane 159W, finding R2E-04, P1).
 --
@@ -43,7 +43,7 @@
 --          coordinator_id, brokerage_id). This is exactly what lib/auth/agent-work-oversight.ts resolveAssignedWork reads (lane
 --          159A3's OC-5 work). listings itself carries NO assignment column and there is no co-agent table (0 of the five candidate
 --          table names exist), so "the listing's own agent(s)" is listings.agent_id.
---   LR-W8  2026-12-08T01:09:35Z  broker_office_reaches_contact: 0 functions (m1375 is NOT applied). transaction_coordinators 0 rows,
+--   LR-W8  2026-12-08T01:09:35Z  broker_office_reaches_contact: 0 functions (m1375 had not been applied at that read). transaction_coordinators 0 rows,
 --          transaction_assignments 0 rows, 2 transactions name a listing.
 --   LR-W9  2026-12-08T01:09:36Z  seats by user_type: admin 3, agent 6, broker 1, compliance_officer 1, contact 4, system 2, tc 1,
 --          team_lead 1, vendor 4. The one tc seat has no transaction_coordinators row, so under this packet it reads no listing.
@@ -52,7 +52,7 @@
 --   LR-W11 2026-12-08T01:09:50Z  has_column_privilege SELECT on the three columns: authenticated t, anon t, service_role t.
 --   LR-W12 2026-12-08T01:12:08Z / 01:12:11Z  public.listing_agreements: 0 rows; carries listing_id, agent_user_id, seller_contact_id
 --          and the commission terms (listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_flat_amount,
---          adjustment_*). m1386 (NOT APPLIED) lets every STAFF seat — an agent included — read every agreement of the tenant; this
+--          adjustment_*). m1386 (not yet applied at that read) lets every STAFF seat — an agent included — read every agreement of the tenant; this
 --          packet narrows that one policy to the same reach as the listing's terms.
 --
 -- RELATION TO m1386. m1386 restricts the CONTACT and VENDOR seats on listing_agreements and the showing tables, by ALTER POLICY with

@@ -49,6 +49,7 @@ import { randomBytes } from "node:crypto"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
+import { stagedSqlAdmitted } from "./packet-register"
 
 const ROOT = process.env.W159QM2_ROOT || process.cwd()
 const AT_BASE = ROOT !== process.cwd()
@@ -936,7 +937,8 @@ async function main() {
     const sectionOf = (n: string) => { const i = docText.indexOf(`## Packet — ${n}:`); if (i < 0) return ""; const j = docText.indexOf("\n## ", i + 5); return docText.slice(i, j < 0 ? undefined : j) }
     const shaped = (m: { sql: string }, n: string) => {
       const lines = m.sql.split("\n"), s = sectionOf(n)
-      return lines[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && lines[1] === "-- round QZ, lane QM2" && /^BEGIN;$/m.test(code(m.sql)) && /^COMMIT;$/m.test(code(m.sql)) && /-- ROLLBACK/.test(m.sql)
+      // The head is read through stagedSqlAdmitted (NOT APPLIED, or the owner's stamp once applied) — never pinned to one waypoint (CLAUDE.md §2).
+      return stagedSqlAdmitted(m.sql) && lines[1] === "-- round QZ, lane QM2" && /^BEGIN;$/m.test(code(m.sql)) && /^COMMIT;$/m.test(code(m.sql)) && /-- ROLLBACK/.test(m.sql)
         && ["Who runs it", "BEFORE readback", "The change", "AFTER readback", "Rollback", "**Code waiting on this packet:** none"].every((x) => s.includes(x)) && /\bPositive\b/.test(s) && /\bNegative\b/.test(s)
     }
     check("QZ11 m1510 (OWNER SQL, NOT APPLIED) is shaped as a packet: the exact header, the lane line, one transaction, a rollback, and its owner section with every required part",
@@ -946,7 +948,7 @@ async function main() {
         && /SET is_active = false/.test(code(m1510.sql)) && !/DELETE FROM public\.team_members/i.test(code(m1510.sql)) && /ON CONFLICT \(team_member_id\) DO NOTHING/.test(code(m1510.sql))
         && /WHEN a\.is_active = false THEN 's5_agent_switched_off'/.test(code(m1510.sql)))
     const statusList = ((code(m1511.sql).match(/OLD\.status IN \(([^)]*)\)/) ?? [])[1] ?? "").split(",").map((x) => x.trim().replace(/'/g, "")).filter(Boolean)
-    check("QZ12 m1511 (OWNER SQL, NOT APPLIED) is shaped as a packet and refuses re-homing exactly the boards' closed statuses (derived, not restated)",
+    check("QZ12 m1511 (OWNER SQL; stamped once applied) is shaped as a packet and refuses re-homing exactly the boards' closed statuses (derived, not restated)",
       shaped(m1511, "m1511") && JSON.stringify(statusList) === JSON.stringify(TXS.PIPELINE_COLUMN_STATUSES?.closed ?? null) && /BEFORE UPDATE OF brokerage_id ON public\.transactions/.test(code(m1511.sql)) && /SET search_path = public, pg_temp/.test(code(m1511.sql)),
       { f: m1511.f ?? "missing", statusList })
   }

@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216035026 m1404_an_sso_domain_routes_logins_only_once_its_tenant_proves_it_by_dns; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §35).
 -- (round Y, lane Y7B; owner ruling Q3, addendum DG-03 — 2026-12-09)
 --
 -- m1404 — AN SSO DOMAIN ROUTES LOGINS ONLY ONCE ITS TENANT PROVES IT BY DNS.

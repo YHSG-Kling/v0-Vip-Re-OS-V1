@@ -602,7 +602,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Review findings on this gate:**
   - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. Packets m1388 and m1472 drafted (NOT APPLIED): m1388 (the reach rule and the read door) is safe to run first; m1472 (the column revoke, formerly m1388 Part B) waits for 54 session-client sites in 29 files to move (the census in the packets document). Not OWNER-HELD: the code half is not built.
   - R2A-06 (P1) — OPEN — the compliance officer may open a deal through submitOfferToCompliance; left on the review basis pending an owner ruling.
-- **Note:** OPEN P1 R2E-04: an agent reads every listing of the tenant, another office's private terms included, and a TC reads tenant-wide, through row security (live read 2026-12-07). The same finding holds G159-02 at FAIL, and a gate with an OPEN P0/P1 is FAIL. ZC proves the code side, SIMULATED over the in-memory database: the Command Center rail offers a decision to exactly the seats the door admits (the door was called for 8 seats); the office-1 broker's queue holds neither office 2's nor tenant B's work; review seats and platform staff get counts, never a draft; each workspace tile is a page already in that seat's menu. Not proven: row security (not exercised in memory). A team lead's reach after an agent changes teams has its database half in m1465 (lane ZA2), written, NOT APPLIED. R2A-06 (may the compliance officer open a deal through submitOfferToCompliance) is also still OPEN.
+- **Note:** OPEN P1 R2E-04: an agent reads every listing of the tenant, another office's private terms included, and a TC reads tenant-wide, through row security (live read 2026-12-07). The same finding holds G159-02 at FAIL, and a gate with an OPEN P0/P1 is FAIL. ZC proves the code side, SIMULATED over the in-memory database: the Command Center rail offers a decision to exactly the seats the door admits (the door was called for 8 seats); the office-1 broker's queue holds neither office 2's nor tenant B's work; review seats and platform staff get counts, never a draft; each workspace tile is a page already in that seat's menu. Not proven: row security (not exercised in memory). A team lead's reach after an agent changes teams has its database half in m1465 (lane ZA2), applied live 2026-12-16 (ledger 20261216032405). R2A-06 (may the compliance officer open a deal through submitOfferToCompliance) is also still OPEN.
 
 ### G159-Z03 — PARTIAL
 
@@ -722,7 +722,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Lane:** ZD2.
 - **Named evidence:** `test:wave159-zd2` POS `Z17 · LAYOUT KEPT: every variant carries the SAME approved bytes` · NEG `Z17 NEGATIVE · PERMISSION: no text-message consent`, `Z17 NEGATIVE · LEGAL LINES: no license on file`<br>`test:wave159-zv` POS `Z17 POSITIVE one testimonial master plans exactly four placement renders` · NEG `Z17 NEGATIVE a master with the Equal Housing Opportunity line switched off is REFUSED`<br>`test:wave159-zt` POS `Z17 POSITIVE · the marks move nothing on the sheet` · NEG `Z17 NEGATIVE · marks asked for WITHOUT the bleed are NOT drawn`<br>`test:wave159-zn` POS `the email is the EDITORIAL layout (the issue's thesis on its root), never the stacked list` · NEG `with ONLY an identifiable question, the Q&A is HELD`
 - **Exercised:** driven-door, rendered.
-- **Note:** Primary lane ZD2; ZV, ZT and ZN named. SIMULATED: one approved file's email, text, portal and mail variants carry the same bytes, the recipient's permission and each channel's legal lines, and a variant that cannot is refused with its reason (ZD2); one video master plans four placements with the identity and disclosure chrome (ZV). RENDERED: print keeps its layout across PDF and PNG with the printer's marks outside the art (ZT); the newsletter's editorial layout (ZN). Missing: actual thumbnails (no producer writes one for the non-video variants; video placement media and thumbnails come only from a production render, owner-held); working short links (none is built; the door links resolve in the simulation only); a social variant of a non-video artifact; any render of the ZD2 variants. The on-camera release behind video variants is m1470, written, NOT APPLIED; the release doors fail closed (no table means held).
+- **Note:** Primary lane ZD2; ZV, ZT and ZN named. SIMULATED: one approved file's email, text, portal and mail variants carry the same bytes, the recipient's permission and each channel's legal lines, and a variant that cannot is refused with its reason (ZD2); one video master plans four placements with the identity and disclosure chrome (ZV). RENDERED: print keeps its layout across PDF and PNG with the printer's marks outside the art (ZT); the newsletter's editorial layout (ZN). Missing: actual thumbnails (no producer writes one for the non-video variants; video placement media and thumbnails come only from a production render, owner-held); working short links (none is built; the door links resolve in the simulation only); a social variant of a non-video artifact; any render of the ZD2 variants. The on-camera release behind video variants is m1470, applied live 2026-12-16 (ledger 20261216041920); the release doors still fail closed on any refusal.
 
 ### G159-Z18 — PASS—CODE
 
@@ -845,7 +845,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Lane:** ZD1.
 - **Named evidence:** `test:wave159-zd1` POS `RA06 POSITIVE · the insurance trend is ACTIONABLE on its own evidence` · NEG `RA06 NEGATIVE · WEAK EVIDENCE`<br>`test:wave159-zv` POS `RA06 POSITIVE an original draft is staged as a DRAFT creative` · NEG `RA06 NEGATIVE an invented statistic`
 - **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
-- **Note:** SIMULATED. A trend with enough corroborated evidence becomes actionable and routes to an original local campaign; a weak sample, a stale trend and a competitor's brand announcement stay exploratory or held; engagement is never invented and no source words reach the draft (ZD1). ZV named: a competitor's winning ad informs only the angle, a five-word repeat is refused, and an invented statistic or an unsourced figure holds the beat sheet. A testimonial needs a recorded on-camera release whose table is m1470, written, NOT APPLIED: until it is applied the release doors fail closed and a testimonial is held.
+- **Note:** SIMULATED. A trend with enough corroborated evidence becomes actionable and routes to an original local campaign; a weak sample, a stale trend and a competitor's brand announcement stay exploratory or held; engagement is never invented and no source words reach the draft (ZD1). ZV named: a competitor's winning ad informs only the angle, a five-word repeat is refused, and an invented statistic or an unsourced figure holds the beat sheet. A testimonial needs a recorded on-camera release whose table is m1470, applied live 2026-12-16: without a recorded release a testimonial is held, and the release doors fail closed on any refusal.
 
 ### G159-RA07 — PARTIAL
 
@@ -861,7 +861,7 @@ Rows: 233 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Lane:** ZD2.
 - **Named evidence:** `test:wave159-zd2` POS `RA08 POSITIVE · a failure with no other channel falls back to the author's order` · NEG `RA08 NEGATIVE · after a provider FAILURE the next touch goes on another channel`<br>`test:wave159-zv` POS `RA08 POSITIVE hook rate` · NEG `RA08 NEGATIVE absent counts are never zero`
 - **Exercised:** driven-door.
-- **Note:** SIMULATED. After a provider failure the next touch moves to another channel, with no other channel it falls back to the author's order, and the choice reads the contact's measured outcomes (labelled measured or inferred, never above consent): email, text and mail are driven (ZD2). ZV named: a tired paid video creative is refreshed from the tenant's measured hook, hold and link CTR, and an absent count never reads as zero. Missing: the portal is not among the follow-on alternates and a stated channel preference is not weighed; the video-ad hook and hold columns are m1471, written, NOT APPLIED, so production reads NOT MEASURED or INFERRED meanwhile.
+- **Note:** SIMULATED. After a provider failure the next touch moves to another channel, with no other channel it falls back to the author's order, and the choice reads the contact's measured outcomes (labelled measured or inferred, never above consent): email, text and mail are driven (ZD2). ZV named: a tired paid video creative is refreshed from the tenant's measured hook, hold and link CTR, and an absent count never reads as zero. Missing: the portal is not among the follow-on alternates and a stated channel preference is not weighed; the video-ad hook and hold columns are m1471, applied live 2026-12-16 (ledger 20261216042048); a row that has not counted them still reads NOT MEASURED or INFERRED.
 
 ### G159-RA09 — PARTIAL
 
@@ -950,25 +950,13 @@ Authority: the `Code waiting on this packet:` tables of `docs/operations/WAVE159
 - **m1347** — an opt-out keeps where it came from, and is never erased (acceptance 19) — no code waits on it
 - **m1348** — three more deal tables take a row only onto a deal the writer is on — no code waits on it
 - **m1349** — every owner of record holds a recorded tenant leadership grant (lane A0, OC-1) — no code waits on it
-- **m1350** — a human ISA is assigned a Contact by name (lane A0, OC-5)
-  - `lib/auth/agent-work-oversight.ts` `resolveAssignedWork` (read) — `contacts.isa_user_id`
-  - `app/actions/contact-reassignment.ts` `contactHelperAssignmentAction` (read) — `contacts.isa_user_id`
-  - `app/actions/contact-reassignment.ts` `contactHelperAssignmentAction` (write) — `contacts.isa_user_id`
+- **m1350** — a human ISA is assigned a Contact by name (lane A0, OC-5) — no code waits on it
 - **m1351** — a brokerage can own its video templates (lane A4) — no code waits on it
 - **m1361** — a contact's type is one of four (lane T) — no code waits on it
 - **m1353** — every subscriber legal document can carry its own recorded approval, and a document receipt is never rewritten — no code waits on it
 - **m1354** — one pre-sell reel per section and appointment (lane D) — no code waits on it
 - **m1372** — a marketing asset may be a draft (lane S, Design Studio) — no code waits on it
-- **m1365** — a vendor and a representation agreement record their responsible office (lane A1, OC-10 and OC-13)
-  - `app/actions/buyer-broker-agreements.ts` `createBBADraftAction` (write) — `buyer_broker_agreements.location_id`
-  - `app/actions/buyer-broker-agreements.ts` `createBBADraftAction` (write) — `buyer_broker_agreements.responsible_brokerage`
-  - `app/actions/listings-kernel.ts` `sendListingAgreementForSignatureAction` (read) — `listing_agreements.location_id`
-  - `app/actions/seller-listing/execution-engine.ts` `markAgreementSigned` (write) — `listing_agreements.location_id`
-  - `app/actions/seller-listing/execution-engine.ts` `markAgreementSigned` (write) — `listing_agreements.responsible_brokerage`
-  - `lib/brokerage/compliance-identity.ts` `agreementResponsibleOffice` (read) — `buyer_broker_agreements.location_id`
-  - `lib/brokerage/compliance-identity.ts` `agreementResponsibleOffice` (read) — `listing_agreements.location_id`
-  - `lib/vendors/vendor-scope.ts` `readVendorSponsorOffices` (read) — `vendors.sponsor_location_id`
-  - `lib/vendors/vendor-scope.ts` `recordVendorSponsorOffice` (write) — `vendors.sponsor_location_id`
+- **m1365** — a vendor and a representation agreement record their responsible office (lane A1, OC-10 and OC-13) — no code waits on it
 - **m1355** — the full presentation is a registered composition (lane V, gate G159-08) — no code waits on it
 - **m1360** — an e-mail handed to the provider is not a delivery (lane K2) — no code waits on it
 - **m1373** — a user cannot rewrite their own role, tenant or office (lane 159B, review finding A, P0) — no code waits on it

@@ -1,7 +1,7 @@
 /**
  * scripts/live-tables.ts
  *
- * EVERY relation the live public schema exposes — 824 of them — as a flat sorted list.
+ * EVERY relation the live public schema exposes — 825 of them — as a flat sorted list.
  *
  * This is the oracle for "does this name exist in the database", which SCHEMA_SNAPSHOT cannot be:
  * that file holds only the tables the code QUERIES and the database HAS (`referenced ∩ live`), so a
@@ -18,9 +18,9 @@
  * it is committed.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-12-03
+ * generated: 2026-12-16
  * source: public.live_schema_json()
- * body-sha256: f8b9ac20d5b1357d37a725d7af2d35898a1d7e8773b7ad11c9ad9bba70f8f8cb
+ * body-sha256: 6eae2d413f00981332ea0e6cbfae2abd83f529ea56f0dd77f089ddeda840fc61
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -546,6 +546,7 @@ export const LIVE_TABLES: readonly string[] = [
   "offer_strategy_templates",
   "offers",
   "older_persons_housing_verifications",
+  "on_camera_releases",
   "onboarding_ai_chats",
   "onboarding_quizzes",
   "onboarding_steps",

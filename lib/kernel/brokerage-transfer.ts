@@ -349,7 +349,12 @@ const CHILD_CLASS_GROUPS: ReadonlyArray<{ cls: ChildTransferClass; rule: string;
     "document_field_audit", "document_extraction_log", "signature_requests", "deconflict_suppression_log", "assignment_log", "lead_deduplication_log", "data_health_logs",
     "automation_errors", "outcome_reconciliations", "platform_lead_distributions", "lead_sla_tracking", "seo_optimization_log", "support_tickets", "business_card_scans",
     // wave 153 (lane 153C, m905): the insert-only Closing Disclosure delivery / receipt evidence the source's deal ran on.
-    "trid_disclosure_receipts", /* wave 156 (lane 156J, m1035): the SOURCE tenant's private fraud incident case — its report and evidence fingerprints stay with the tenant that filed it; a moved listing or deal takes no case with it (the FK is ON DELETE SET NULL). */ "fraud_incident_cases"] },
+    "trid_disclosure_receipts",
+    // wave 159 round Z (lane ZV, m1470 — applied live 2026-12-16, ledger 20261216041920): the recorded release of a real person
+    // filmed who is not the agent (uses agreed, text version and fingerprint, signature, a minor's guardian, a withdrawal stamp).
+    // A recorded release is evidence the SOURCE brokerage took — its trigger keeps it final except the one withdrawal — so it
+    // stays with the source even when the contact or the video project it names is moved.
+    "on_camera_releases", /* wave 156 (lane 156J, m1035): the SOURCE tenant's private fraud incident case — its report and evidence fingerprints stay with the tenant that filed it; a moved listing or deal takes no case with it (the FK is ON DELETE SET NULL). */ "fraud_incident_cases"] },
   { cls: "historical_immutable", rule: "JOBS AND RUNS — renders, enhancement jobs, packet jobs and workflow runs the source executed (and paid for)", tables: [
     "workflow_runs", "workflow_webhook_events", "video_render_log", "remotion_composition_renders", "photo_enhancement_jobs", "listing_packet_jobs"] },
   // ── derived / read-only ──

@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041134 m1360_an_email_handed_to_the_provider_is_not_a_delivery; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §42).
 --
 -- m1360 — AN E-MAIL HANDED TO THE PROVIDER IS NOT A DELIVERY: email_campaigns gets a column for the number the mail provider
 -- ACCEPTED, so that number never again has to live in delivered_count.

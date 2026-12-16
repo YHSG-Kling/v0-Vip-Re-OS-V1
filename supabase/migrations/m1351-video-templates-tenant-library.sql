@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034120 m1351_video_templates_tenant_library; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §30).
 --
 -- m1351 — A BROKERAGE CAN OWN ITS VIDEO TEMPLATES (lane 159A4, §7.2 "a global video_templates insert").
 --

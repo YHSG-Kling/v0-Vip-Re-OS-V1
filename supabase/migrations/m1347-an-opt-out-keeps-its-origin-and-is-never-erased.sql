@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030546 m1347_an_opt_out_keeps_its_origin_and_is_never_erased; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §19).
 --
 -- m1347 — AN OPT-OUT KEEPS WHERE IT CAME FROM, AND IS NEVER ERASED.
 --

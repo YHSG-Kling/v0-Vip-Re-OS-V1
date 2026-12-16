@@ -278,11 +278,21 @@ function sectionB() {
     check("B6 NEGATIVE CONTROL — a packet-header file that names no BEFORE / AFTER readback (m9998) is not discovered and is listed as a blind spot",
       !fplan.parts.some((p: any) => p.n === 9998) && fplan.blind.some((b: string) => b.startsWith("m9998:")))
     const stamped = fplan.parts.find((p: any) => p.n === 9997)
+    // The fixture root carries the real tree's packets too, and since round QZ (2026-12-16) 52 of them are owner-stamped, so the
+    // ASSUMES RUN line lists them beside m9997. Assert m9997 is IN that list, not that it is the list's first token (a waypoint
+    // that held only while no real packet was stamped).
     check("B7 an owner-STAMPED packet above the readback boundary (m9997) stays discovered, marked stamped and assumed run even in BEFORE — stamping never makes probes vanish",
-      !!stamped && stamped.stamped && gen.assumedRun(fplan, { mode: "before" }).includes("m9997") && /-- ASSUMES RUN: m9997/.test(gen.emitSql(fplan, { mode: "before" })))
+      !!stamped && stamped.stamped && gen.assumedRun(fplan, { mode: "before" }).includes("m9997") && /^-- ASSUMES RUN: (?:[^\n]*, )?m9997(?:,|$)/m.test(gen.emitSql(fplan, { mode: "before" })))
     const pr = gen.probesFor(fplan, { mode: "after", applied: ["m9999"] }).filter((p: any) => p.id.startsWith("PR-"))
+    // "Nothing unassumed" is the RULE: every presence probe belongs to a part the run assumes — m9999, which was named, and every
+    // owner-STAMPED part (m9997 and, since round QZ, the real tree's stamped packets). It was pinned to /^PR-m999[79]-/, a waypoint
+    // that held only while no real packet was stamped. m9998 (no readback) is never assumed, so a probe for it still fails this.
+    const assumedB8 = gen.assumedRun(fplan, { mode: "after", applied: ["m9999"] }) as string[]
+    const stampedB8 = fplan.parts.filter((p: any) => p.stamped).map((p: any) => p.token)
     check("B8 an AFTER run with `--applied m9999` asserts the presence of what m9999 creates (its trigger function and trigger), and of nothing unassumed",
-      pr.some((p: any) => p.id === "PR-m9999-fn-n28_fixture_guard") && pr.some((p: any) => p.id === "PR-m9999-tg-n28_fixture_guard") && pr.every((p: any) => /^PR-m999[79]-/.test(p.id)), pr.map((p: any) => p.id))
+      pr.some((p: any) => p.id === "PR-m9999-fn-n28_fixture_guard") && pr.some((p: any) => p.id === "PR-m9999-tg-n28_fixture_guard") &&
+        JSON.stringify([...assumedB8].sort()) === JSON.stringify([...new Set(["m9999", ...stampedB8])].sort()) && !assumedB8.includes("m9998") &&
+        pr.every((p: any) => assumedB8.some((t) => p.id.startsWith(`PR-${t}-`))), pr.filter((p: any) => !assumedB8.some((t) => p.id.startsWith(`PR-${t}-`))).map((p: any) => p.id))
   } finally { rmSync(fx, { recursive: true, force: true }) }
 }
 
@@ -414,12 +424,23 @@ function sectionF() {
 
 function sectionG() {
   section("§G BEFORE / AFTER — the file records what it assumes has run; output is deterministic; it is never written into the repo")
-  check("G1 BEFORE records MODE BEFORE and assumes nothing has run (no packet in this tree is stamped); AFTER records every discovered part",
-    /^-- MODE: BEFORE$/m.test(before) && /^-- ASSUMES RUN: none$/m.test(before) && /^-- MODE: AFTER$/m.test(after) && new RegExp(`^-- ASSUMES RUN: ${plan.parts.map((p: any) => p.token).join(", ")}$`, "m").test(after))
+  // BEFORE assumes exactly the owner-STAMPED parts (assumedRun's rule), derived from this tree's own stamps. It was pinned to
+  // "none" — true only while no packet was stamped; round QZ (2026-12-16) stamped 52 after their live readback, so "none" would
+  // now be a lie the guard demanded. `stampedG` is read off the plan, never typed here.
+  const stampedG = plan.parts.filter((p: any) => p.stamped).map((p: any) => p.token)
+  const line = (ts: string[]) => `-- ASSUMES RUN: ${ts.length ? ts.join(", ") : "none"}`
+  const hasLine = (doc: string, l: string) => doc.split("\n").includes(l)
+  check(`G1 BEFORE records MODE BEFORE and assumes exactly the owner-stamped parts (${stampedG.length}, read from the tree); AFTER records every discovered part`,
+    /^-- MODE: BEFORE$/m.test(before) && hasLine(before, line(stampedG)) && /^-- MODE: AFTER$/m.test(after) && hasLine(after, line(plan.parts.map((p: any) => p.token))))
   const partial = gen.emitSql(plan, { mode: "after", applied: ["m1373", "m1374", "m9876"] })
   const pr = gen.probesFor(plan, { mode: "after", applied: ["m1373", "m1374"] }).filter((p: any) => p.id.startsWith("PR-"))
-  check("G2 `--applied m1373,m1374` records exactly those (an unknown token is dropped) and asserts presence only for what they create",
-    /^-- ASSUMES RUN: m1373, m1374$/m.test(partial) && pr.length > 0 && pr.every((p: any) => /^PR-m137[34]-/.test(p.id)), pr.map((p: any) => p.id).slice(0, 6))
+  // `--applied` NARROWS the AFTER run to the named parts plus every stamped part (a stamped packet is run, so its presence is
+  // asserted). The rule: the named tokens first, an unknown one dropped, then the stamped parts; presence probes only for those.
+  const expectG2 = [...new Set(["m1373", "m1374", ...stampedG])]
+  check("G2 `--applied m1373,m1374` records exactly those plus the owner-stamped parts (an unknown token is dropped) and asserts presence only for what they create",
+    hasLine(partial, line(expectG2)) && !/m9876/.test(partial.split("\n").find((l: string) => l.startsWith("-- ASSUMES RUN:")) ?? "m9876") &&
+      pr.some((p: any) => /^PR-m137[34]-/.test(p.id)) && pr.every((p: any) => expectG2.some((t) => p.id.startsWith(`PR-${t}-`))),
+    pr.filter((p: any) => !expectG2.some((t) => p.id.startsWith(`PR-${t}-`))).map((p: any) => p.id).slice(0, 6))
   check("G3 BEFORE carries the live positive control (N28-BEFORE-CONTROL) and no presence probe; AFTER carries presence probes and no BEFORE control",
     probesB.some((p: any) => p.id === "N28-BEFORE-CONTROL") && !probesB.some((p: any) => p.id.startsWith("PR-")) && probesA.some((p: any) => p.id.startsWith("PR-")) && !probesA.some((p: any) => p.id === "N28-BEFORE-CONTROL"))
   const negB = probesB.filter((p: any) => p.gating && p.expect === "REFUSED").map((p: any) => p.id).sort()

@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216032308 m1348_three_more_deal_tables_take_a_row_only_onto_a_deal_the_writer_is_on; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §21).
 --
 -- m1348 — THREE MORE DEAL TABLES TAKE A ROW ONLY ONTO A DEAL THE WRITER IS ON (the §R.6 shape, outside the WAVE156 packet).
 --

@@ -35,7 +35,7 @@ import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
-import { HEADER, executable, firstLine } from "./packet-register"
+import { executable, firstLine, stagedSqlAdmitted, stagedState, type StagedState } from "./packet-register"
 
 const ROOT = process.env.W159QM1_ROOT || process.cwd()
 const AT_BASE = ROOT !== process.cwd()
@@ -207,7 +207,17 @@ const DICT = cc.LEAD_CONTACT_FIELD_DICTIONARY as any
 const L_COLS = SCHEMA_SNAPSHOT.leads ?? []
 const C_COLS = SCHEMA_SNAPSHOT.contacts ?? []
 
-/** THE PARTITION RULE, as one function: every column of each table in exactly one bucket, shared means both, pending means one. */
+/** The state of a pending fact's owner packet, read through packet-register's ONE reader of a staged head (CLAUDE.md §2: never a
+ *  pin to the NOT APPLIED waypoint). null = no such file, or a head that is neither admitted form. */
+function packetHead(packet: string): StagedState | null {
+  const dir = join(ROOT, "supabase/migrations")
+  const f = existsSync(dir) ? readdirSync(dir).find((x) => x.startsWith(`${packet}-`) && x.endsWith(".sql")) : undefined
+  return f ? stagedState(readFileSync(join(dir, f), "utf8")) : null
+}
+
+/** THE PARTITION RULE, as one function: every column of each table in exactly one bucket, shared means both, pending means one
+ *  side BEFORE its packet runs and both sides once the packet is stamped applied (two states, each with its own truth — the
+ *  regenerated scripts/schema-snapshot.ts must then show the missing side, and must not show it while the packet is unapplied). */
 function partition(d: any): string[] {
   if (!d || typeof d !== "object") return ["no dictionary is exported"]
   const L = new Set(L_COLS), C = new Set(C_COLS)
@@ -215,7 +225,10 @@ function partition(d: any): string[] {
   const leadBuckets = new Map<string, string[]>(), contactBuckets = new Map<string, string[]>()
   const put = (m: Map<string, string[]>, c: string, b: string) => m.set(c, [...(m.get(c) ?? []), b])
   for (const c of shared) { put(leadBuckets, c, "shared"); put(contactBuckets, c, "shared") }
-  for (const [c, p] of pending) put(p.missing === "contacts" ? leadBuckets : contactBuckets, c, `pending(${p.packet})`)
+  for (const [c, p] of pending) {
+    put(p.missing === "contacts" ? leadBuckets : contactBuckets, c, `pending(${p.packet})`)
+    if (packetHead(p.packet) === "stamped") put(p.missing === "contacts" ? contactBuckets : leadBuckets, c, `pending(${p.packet}, applied)`)
+  }
   for (const c of Object.keys(d.mapped ?? {})) put(leadBuckets, c, "mapped")
   for (const c of d.leadOnly ?? []) put(leadBuckets, c, "leadOnly")
   for (const c of Object.keys(d.setOnContact ?? {})) put(contactBuckets, c, "setOnContact")
@@ -230,13 +243,15 @@ function partition(d: any): string[] {
   for (const [c, p] of pending) {
     const present = p.missing === "contacts" ? L : C, absent = p.missing === "contacts" ? C : L
     if (!present.has(c)) problems.push(`${c} is pending but not on ${p.missing === "contacts" ? "leads" : "contacts"} either`)
-    if (absent.has(c)) problems.push(`${c} is pending but already on ${p.missing} (the packet is applied — make it shared)`)
+    const state = packetHead(p.packet)
+    if (state === "stamped" && !absent.has(c)) problems.push(`${c}: ${p.packet} is stamped APPLIED but ${p.missing}.${c} is not in the regenerated scripts/schema-snapshot.ts`)
+    if (state !== "stamped" && absent.has(c)) problems.push(`${c} is pending but already on ${p.missing} while ${p.packet} is not stamped applied (a column no applied packet explains)`)
   }
   for (const [lc, cc2] of Object.entries(d.mapped ?? {}) as Array<[string, string]>) if (!C.has(cc2)) problems.push(`mapped ${lc} → ${cc2}: no such contacts column`)
   return problems
 }
-/** Every pending column is created by its named packet: a staged file, first line the NOT APPLIED header, naming the column on the
- *  missing table. */
+/** Every pending column is created by its named packet: a staged file whose head is admitted (the NOT APPLIED header, or the
+ *  owner's stamp once applied — stagedSqlAdmitted, never a pin to one waypoint), naming the column on the missing table. */
 function pendingPackets(d: any): string[] {
   const problems: string[] = []
   const dir = join(ROOT, "supabase/migrations")
@@ -245,7 +260,7 @@ function pendingPackets(d: any): string[] {
     const f = files.find((x) => x.startsWith(`${p.packet}-`) && x.endsWith(".sql"))
     if (!f) { problems.push(`${c}: packet ${p.packet} has no file`); continue }
     const sql = readFileSync(join(dir, f), "utf8")
-    if (firstLine(sql) !== HEADER) problems.push(`${f}: first line is not the NOT APPLIED header`)
+    if (!stagedSqlAdmitted(sql)) problems.push(`${f}: first line is neither the NOT APPLIED header nor the owner's stamp — "${firstLine(sql).slice(0, 60)}"`)
     const code = executable(sql)
     if (!new RegExp(`public\\.${p.missing}\\b`).test(code) || !new RegExp(`\\b${c}\\b`).test(code)) problems.push(`${f} does not add ${p.missing}.${c}`)
   }
@@ -260,7 +275,7 @@ section("QZ10 · one lead↔contact field dictionary — every column of both ta
     problems.length === 0, problems.slice(0, 12))
   const pp = DICT ? pendingPackets(DICT) : ["no dictionary is exported"]
   const pend = Object.keys(DICT?.pending ?? {})
-  check(`QZ10 POSITIVE — every person fact on one side only (${pend.length}) is pending in a staged NOT APPLIED owner packet that adds the missing side`,
+  check(`QZ10 POSITIVE — every person fact that was on one side only (${pend.length}) is pending under the admitted owner packet that adds the missing side (NOT APPLIED with that side absent, or stamped APPLIED with it in the regenerated cache)`,
     pend.length > 0 && pp.length === 0, pp.slice(0, 10))
   if (DICT) {
     const shared = Object.keys(DICT.shared ?? {})
@@ -268,9 +283,10 @@ section("QZ10 · one lead↔contact field dictionary — every column of both ta
     out(`  · field-diff report: ${shared.length} shared · ${pend.length} pending (${[...new Set(Object.values(DICT.pending).map((p: any) => p.packet))].join(", ")}) · ` +
       `${Object.keys(DICT.mapped ?? {}).length} mapped · ${(DICT.leadOnly ?? []).length} lead pipeline state · ${Object.keys(DICT.setOnContact ?? {}).length} set at conversion · ` +
       `${(DICT.derivedFromEnrichment ?? []).length} derived from the enrichment profile · ${(DICT.contactOnly ?? []).length} client-relationship state`)
-    check("QZ10 NEGATIVE — no person fact is filed as one-sided state: the consent device and the campaign tags are pending, never lead-only",
-      leadOnlyPersonFacts.every((c) => DICT.pending?.[c] && !(DICT.leadOnly ?? []).includes(c)), leadOnlyPersonFacts.filter((c) => !DICT.pending?.[c]))
-  } else check("QZ10 NEGATIVE — no person fact is filed as one-sided state: the consent device and the campaign tags are pending, never lead-only", false, "no dictionary")
+    check("QZ10 NEGATIVE — no person fact is filed as one-sided state: the consent device and the campaign tags are pending or shared, never lead-only",
+      leadOnlyPersonFacts.every((c) => (DICT.pending?.[c] || DICT.shared?.[c]) && !(DICT.leadOnly ?? []).includes(c)),
+      leadOnlyPersonFacts.filter((c) => !(DICT.pending?.[c] || DICT.shared?.[c]) || (DICT.leadOnly ?? []).includes(c)))
+  } else check("QZ10 NEGATIVE — no person fact is filed as one-sided state: the consent device and the campaign tags are pending or shared, never lead-only", false, "no dictionary")
   // POSITIVE CONTROL (§2): the same rule finds a dropped column, a doubled column and a pending column whose packet is missing.
   const d0 = DICT ?? { shared: {}, pending: {}, mapped: {}, leadOnly: [], setOnContact: {}, derivedFromEnrichment: [], contactOnly: [] }
   const dropped = { ...d0, leadOnly: (d0.leadOnly ?? []).filter((c: string) => c !== "is_active") }
@@ -279,6 +295,20 @@ section("QZ10 · one lead↔contact field dictionary — every column of both ta
   check("POSITIVE CONTROL: the partition rule names a dropped column and a doubled one; the packet rule names a pending column with no packet",
     partition(dropped).some((p) => p.startsWith("leads.is_active")) && partition(doubled).some((p) => p.startsWith("contacts.phone_type")) &&
       pendingPackets(orphanPending).some((p) => p.includes("m9999")))
+  // POSITIVE CONTROL for the two states (round QZ, 2026-12-16): a fact filed under a STAMPED packet whose missing side the
+  // regenerated cache does not show is named, and a fact filed under an UNAPPLIED packet whose missing side the cache already
+  // shows is named. Each control picks its column from the cache, so neither is a restated literal.
+  const stampedPk = Object.values(d0.pending ?? {}).map((p: any) => p.packet).find((pk: string) => packetHead(pk) === "stamped")
+  const unappliedPk = (existsSync(join(ROOT, "supabase/migrations")) ? readdirSync(join(ROOT, "supabase/migrations")) : [])
+    .filter((f) => /^m\d+-.*\.sql$/.test(f)).map((f) => f.split("-")[0]).find((pk) => packetHead(pk) === "unapplied")
+  const contactOnlyCol = C_COLS.find((c) => !L_COLS.includes(c) && !(d0.pending ?? {})[c])
+  const bothCol = Object.keys(d0.shared ?? {}).find((c) => L_COLS.includes(c) && C_COLS.includes(c))
+  const strip = (dd: any, c: string) => ({ ...dd, contactOnly: (dd.contactOnly ?? []).filter((x: string) => x !== c), shared: Object.fromEntries(Object.entries(dd.shared ?? {}).filter(([k]) => k !== c)) })
+  const stampedButAbsent = contactOnlyCol && stampedPk ? partition({ ...strip(d0, contactOnlyCol), pending: { ...(d0.pending ?? {}), [contactOnlyCol]: { missing: "leads", packet: stampedPk, group: "control" } } }) : []
+  const unappliedButPresent = bothCol && unappliedPk ? partition({ ...strip(d0, bothCol), pending: { ...(d0.pending ?? {}), [bothCol]: { missing: "contacts", packet: unappliedPk, group: "control" } } }) : []
+  check("POSITIVE CONTROL (two states): a stamped packet whose side the cache lacks is named, and an unapplied packet whose side the cache already has is named",
+    !!stampedPk && !!unappliedPk && stampedButAbsent.some((p) => p.includes("is stamped APPLIED but")) && unappliedButPresent.some((p) => p.includes("is not stamped applied")),
+    { stampedPk, unappliedPk, contactOnlyCol, bothCol, stampedButAbsent: stampedButAbsent.slice(0, 2), unappliedButPresent: unappliedButPresent.slice(0, 2) })
 }
 
 // ═══ QZ10 · THE SURVIVOR ═══════════════════════════════════════════════════════════════════════════════════════════════════

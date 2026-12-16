@@ -125,8 +125,11 @@ $$;
 REVOKE ALL ON FUNCTION public.tenant_access_row_is_honest_history() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS tenant_access_rows_are_honest ON public.superadmin_audit_log;
+-- Reviewer correction (2026-12-15, applied before any live run): INSERT OR UPDATE, not INSERT alone. The append-only trigger below keys on
+-- OLD.action, so an UPDATE that rewrites some OTHER audit row INTO this family matched neither trigger and bypassed the history rule.
+-- Firing on NEW.action for an UPDATE too sends that rewrite into the function, whose first test refuses every UPDATE.
 CREATE TRIGGER tenant_access_rows_are_honest
-  BEFORE INSERT ON public.superadmin_audit_log
+  BEFORE INSERT OR UPDATE ON public.superadmin_audit_log
   FOR EACH ROW WHEN (NEW.action LIKE 'tenant_access.%' OR NEW.action = 'tenant_directory.view')
   EXECUTE FUNCTION public.tenant_access_row_is_honest_history();
 DROP TRIGGER IF EXISTS tenant_access_rows_are_append_only ON public.superadmin_audit_log;
