@@ -338,7 +338,9 @@ function blockerLayer() {
   check("POSITIVE CONTROL: a plain `===` secret compare (the timing-leak shape 159X3 retired) does not satisfy the offer-door check",
     !/secretsEqual\(internalSecret, cronSecret\)/.test("const presentedInternal = !!cronSecret && !!internalSecret && internalSecret === cronSecret"))
   check("the only sessionless caller (auto-execute-offer) PRESENTS CRON_SECRET", /internalSecret:\s*process\.env\.CRON_SECRET/.test(code("lib/transactions/auto-execute-offer.ts")))
-  check("the userId attribution is the session user unless the caller is on the tenant-admin roster (TENANT_ADMIN_USER_TYPES, not a retyped list)", /TENANT_ADMIN_USER_TYPES\.has\(caller\.userType/.test(stc) && !/\["broker",\s*"broker_admin"/.test(stc))
+  // round QZ (R2A-06 follow-up): the door judges a DIRECT send as `sender` (the session caller when no internal secret was
+  // presented); the internal path's userId is the offer's agent, resolved server-side by auto-execute-offer.
+  check("the userId attribution on a direct send is the session user unless the caller is on the tenant-admin roster (TENANT_ADMIN_USER_TYPES, not a retyped list)", /TENANT_ADMIN_USER_TYPES\.has\((?:caller|sender)\.userType/.test(stc) && !/\["broker",\s*"broker_admin"/.test(stc))
   // direct-mail.ts — trackDelivery: the shared-secret gate precedes the service client
   const dm = code("app/actions/direct-mail.ts")
   const track = dm.slice(dm.indexOf("export async function trackDelivery"))

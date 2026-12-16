@@ -126,6 +126,26 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // ─── WHOSE VIDEO (wave 159 round QZ, lane SQ-R2 — the SQ-R2 review, C-1) ───────────────────────────────────────────────
+    // The delegated door above checks that the video is the agent's (authorizeDelegatedRender). The seat's OWN render checked
+    // nothing: the body could name any video of the tenant, claim its render slot and have this seat's face and voice rendered
+    // onto it, judged against THAT video's on-camera subjects. A seat renders itself only onto its own video — the video's agent
+    // (ai_video_projects.agent_id, an agents.id) crossed to users.id through agents.user_id (the two are disjoint, CLAUDE.md §3),
+    // both reads pinned to the SESSION tenant with the error read. Rendering FOR an agent goes through for_agent_user_id and
+    // that agent's grant. Nothing is claimed or charged on a refusal.
+    if (speakerUserId === auth.userId) {
+      const { createServiceClient: svcOwn } = await import("@/lib/supabase/service")
+      const { readVideoAgentUserId } = await import("@/lib/video/video-staging")
+      const own = await readVideoAgentUserId(svcOwn() as never, auth.brokerageId ?? "", String(video_project_id))
+      if (!own.ok) return NextResponse.json({ error: `${own.error} — nothing was rendered or charged.` }, { status: 500 })
+      if (!auth.userId || own.userId !== auth.userId) {
+        return NextResponse.json(
+          { error: "That video is not yours to render with your face and voice — only the video's own agent renders it, or office staff render it for that agent under the agent's grant. Nothing was rendered or charged.", refused: "video_not_yours" },
+          { status: 403 },
+        )
+      }
+    }
+
     // ─── Resolve D-ID avatar: prefer persistent avatar_id over raw source_url ──
     // Persistent avatars (created via /api/did/create-avatar) render faster and
     // more consistently because D-ID has already processed the source video.

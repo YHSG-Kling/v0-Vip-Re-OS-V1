@@ -377,6 +377,22 @@ export async function resolveRecordOffice(svc: HierarchySvc, brokerageId: string
   return { ok: true, locationId: null, teamId }
 }
 
+/** The office an ASSIGNED record is judged by — the Z11 office transfer (wave 159, round Z, lane ZL), lifted out of
+ *  lib/auth/contact-access.ts in round QZ (lane SQ-R2, review finding P2-2) so the contact gate and the listing private-terms
+ *  door ask ONE rule, the rule owner packet m1587 writes into broker_office_reaches_contact(). A record that names an agent
+ *  belongs to the office and team that agent works out of NOW (resolveRecordOffice({ agentId }): the person's office, then the
+ *  agents row's; the agents row's team). The stamp on the row (location_id / team_id, written at conversion or listing) is
+ *  history, not reach: it decides only an UNASSIGNED record, or one whose agent has no office and no team on record — then the
+ *  stamp's office, else its team's office. Tenant-pinned; a refused read refuses (never "no office"). */
+export async function resolveAssignedRecordOffice(svc: HierarchySvc, brokerageId: string, rec: { locationId?: string | null; teamId?: string | null; agentId?: string | null }): Promise<{ ok: true; locationId: string | null; teamId: string | null } | { ok: false; error: string }> {
+  if (rec.agentId) {
+    const byAgent = await resolveRecordOffice(svc, brokerageId, { agentId: rec.agentId })
+    if (!byAgent.ok) return byAgent
+    if (byAgent.locationId || byAgent.teamId) return byAgent
+  }
+  return resolveRecordOffice(svc, brokerageId, { locationId: rec.locationId ?? null, teamId: rec.teamId ?? null, agentId: rec.agentId ?? null })
+}
+
 /** PURE: does a record-gate scope admit a record? Tenant = all; otherwise the record's office or team must be named by the
  *  scope, or the record is the viewer's own work. */
 export function recordInScope(scope: Pick<HierarchyScope, "kind" | "locationIds" | "teamIds">, rec: { locationId: string | null; teamId: string | null; ownWork: boolean }): boolean {

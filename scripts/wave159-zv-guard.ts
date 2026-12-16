@@ -114,16 +114,30 @@ const U = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, 
 const T1 = U(0xa1), T2 = U(0xa2)
 const USER1 = U(0xa11), USER2 = U(0xa21)
 const ACTOR1 = { userId: USER1, brokerageId: T1 }
+// Wave 159 round QZ (lane SQ-R2, review finding P2-3): a release pinned to no video counts only on a video whose OWN agent recorded
+// it (ai_video_projects.agent_id → agents.user_id = on_camera_releases.recorded_by), so every check below names the video it judges
+// and that video belongs to USER1's agent row — the same person releaseInput() records as. agents.id and users.id stay disjoint.
+const AG_REL = U(0xab1), REL_VIDEO = "v-rel-check"
+const relVideoSeed = () => ({
+  ai_video_projects: [{ id: REL_VIDEO, brokerage_id: T1, agent_id: AG_REL, title: "Client story", video_type: "testimonial", video_metadata: {} }],
+  agents: [{ id: AG_REL, user_id: USER1, brokerage_id: T1 }],
+})
 const BRAND = { brokerageName: "Harbor & Pine Realty (fake)", licenseLine: "Licensed real estate broker · License 000000 (sample)", showEhoMark: true }
 const CAPTION = "We had lost two offers. She showed us how to write one the seller could say yes to, and we closed three weeks later."
 const HOOKS = ["We lost two offers. Then we changed one thing.", "What made the seller say yes?", "Our client's words, three weeks after closing."]
 const RATIOS = ["9:16", "4:5", "1:1", "16:9"]
 const SIZES: Record<string, [number, number]> = { "9:16": [1080, 1920], "4:5": [1080, 1350], "1:1": [1080, 1080], "16:9": [1920, 1080] }
 const brokerages = (): Row[] => [{ id: T1, name: "Harbor & Pine Realty (fake)" }, { id: T2, name: "Cove Street Homes (fake)" }]
+// Round QZ (lane SQ-R2, review C-1): a release is recorded FOR a video (the writer refuses one for none), and covers only that
+// video — so every release below is recorded for REL_VIDEO, the video the checks judge.
 const releaseInput = (over: Record<string, unknown> = {}) => ({
   brokerageId: T1, recordedByUserId: USER1, subjectName: "Sample Client", isMinor: false, signedName: "Sample Client",
-  usesOrganic: true, usesPaid: true, signatureMethod: "typed_name", releaseTextVersion: "2026-12-v1", ...over,
+  usesOrganic: true, usesPaid: true, signatureMethod: "typed_name", releaseTextVersion: "2026-12-v1", videoProjectId: REL_VIDEO, ...over,
 })
+// A copy of a recorded release, as it would read had it been recorded for `videoId` instead — the render and staging doors below
+// judge their own fixture videos, and a release covers only the video it was signed for.
+const pinnedTo = (rows: Row[], releaseId: string | null | undefined, videoId: string): Row[] =>
+  rows.map((r) => ({ ...r, ...(r.id === releaseId ? { video_project_id: videoId } : {}) }))
 const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString()
 
 async function main() {
@@ -203,7 +217,7 @@ async function main() {
   // ════ §C Z17 — THE RECORDED ON-CAMERA RELEASE ════════════════════════════════════════════════════════════════════════════
   section("§C Z17 — the recorded on-camera release (the recipient's permission) at every door")
   const record = fn(vs, "recordOnCameraRelease"), verify = fn(vs, "verifyOnCameraReleases"), revoke = fn(vs, "revokeOnCameraRelease")
-  const memR = memSupabase({ on_camera_releases: [] }, { uuidIds: true })
+  const memR = memSupabase({ on_camera_releases: [], ...relVideoSeed() }, { uuidIds: true })
   const w1 = record ? (await drive(() => record(memR, releaseInput()))).r : null
   const relId: string | null = w1?.ok ? w1.releaseId : null
   const relRow = memR.tables.on_camera_releases?.find((r) => r.id === relId)
@@ -220,12 +234,16 @@ async function main() {
   ]) : []
   check("Z17 NEGATIVE the release refuses — and WRITES NOTHING — for an out-of-date text, no use ticked, a signature that is not the person's, a minor with no guardian, a guardian signature that is not the guardian's, and no session",
     refusals.length === 6 && refusals.every((x) => x.r?.ok === false) && memR.tables.on_camera_releases.length === 1, refusals.map((x) => x.r?.error ?? x.threw))
+  const forNoVideo = record ? await Promise.all([drive(() => record(memR, releaseInput({ videoProjectId: null }))), drive(() => record(memR, releaseInput({ videoProjectId: "  " })))]) : []
+  check("Z17 NEGATIVE (round QZ, SQ-R2 review C-1) a release for NO video is refused in words and WRITES NOTHING — a release covers only the video it was signed for, so one for none would cover nothing",
+    forNoVideo.length === 2 && forNoVideo.every((x) => x.r?.ok === false && /which video is this release for/.test(String(x.r?.error))) && memR.tables.on_camera_releases.length === 1, forNoVideo.map((x) => x.r?.error ?? x.threw))
   const minor = record ? (await drive(() => record(memR, releaseInput({ subjectName: "Sample Minor", isMinor: true, signedName: null, guardianName: "Pat Guardian", guardianRelationship: "parent", guardianSignedName: "pat guardian", usesPaid: false })))).r : null
   check("Z17 POSITIVE a minor's release is recorded only with the guardian's matching signature (the subject's own signature column stays empty)",
     !!minor?.ok && memR.tables.on_camera_releases.some((r) => r.id === minor.releaseId && r.is_minor === true && r.guardian_signed_name === "pat guardian" && r.signed_name === null), minor)
-  // Round Z (lane ZRA, B5): these releases name no video and no contact, so the RULE is that they cover a video only once someone
-  // ATTACHED them to it — every positive below names who attached it (`attachedBy` / `attached_by`), as the record door writes it.
-  const v = (subjects: any[], use: string, db: any = memR, brk = T1) => verify ? drive(() => verify(db, { brokerageId: brk, subjects, use })) : Promise.resolve({ r: null as any, threw: "absent" })
+  // Round Z (lane ZRA, B5) named who attached each release (`attachedBy` / `attached_by`), as the record door writes it. Round QZ
+  // (lane SQ-R2, P2-3 and its review C-1): coverage now rests on the release's own pin alone — every release here is recorded FOR
+  // REL_VIDEO, and every check names that video; `attachedBy` stays on the subjects only as the record door writes it.
+  const v = (subjects: any[], use: string, db: any = memR, brk = T1) => verify ? drive(() => verify(db, { brokerageId: brk, subjects, use, videoId: REL_VIDEO })) : Promise.resolve({ r: null as any, threw: "absent" })
   const okPaid = (await v([{ releaseId: relId, name: "Sample Client", attachedBy: USER1 }], "paid")).r
   check("Z17 PACKET-ONLY READ (m1470 NOT applied) the release reads back verified for paid use, in this tenant", okPaid?.ok === true && okPaid?.state === "verified" && okPaid?.checked === 1, okPaid)
   const minorPaid = (await v([{ releaseId: minor?.releaseId ?? "x", name: "Sample Minor", attachedBy: USER1 }], "paid")).r
@@ -238,9 +256,9 @@ async function main() {
   const unnamed = (await v([{ releaseId: null, name: "Walk-on" }], "render")).r
   check("Z17 NEGATIVE nobody listed, or a person with no release reference, is HELD", nobody?.ok === false && unnamed?.ok === false && /Walk-on/.test(unnamed.reasons.join(" ")), { nobody: nobody?.reasons, unnamed: unnamed?.reasons })
   const memSeeded = memSupabase({ on_camera_releases: [
-    { id: "rel-old", brokerage_id: T1, subject_name: "Old Text", is_minor: false, release_text_version: "2025-01-v0", uses_organic: true, uses_paid: true, signed_at: "2026-01-01T00:00:00Z", revoked_at: null },
-    { id: "rel-kid", brokerage_id: T1, subject_name: "Kid", is_minor: true, guardian_name: null, guardian_signed_name: null, release_text_version: "2026-12-v1", uses_organic: true, uses_paid: true, signed_at: "2026-12-01T00:00:00Z", revoked_at: null },
-  ] })
+    { id: "rel-old", brokerage_id: T1, video_project_id: REL_VIDEO, subject_name: "Old Text", is_minor: false, release_text_version: "2025-01-v0", uses_organic: true, uses_paid: true, signed_at: "2026-01-01T00:00:00Z", recorded_by: USER1, revoked_at: null },
+    { id: "rel-kid", brokerage_id: T1, video_project_id: REL_VIDEO, subject_name: "Kid", is_minor: true, guardian_name: null, guardian_signed_name: null, release_text_version: "2026-12-v1", uses_organic: true, uses_paid: true, signed_at: "2026-12-01T00:00:00Z", recorded_by: USER1, revoked_at: null },
+  ], ...relVideoSeed() })
   const oldText = (await v([{ releaseId: "rel-old", name: null }], "render", memSeeded)).r
   const kid = (await v([{ releaseId: "rel-kid", name: null }], "render", memSeeded)).r
   check("Z17 NEGATIVE a release signed to an older text, or a stored minor's release with no guardian signature, is HELD on read",
@@ -248,12 +266,12 @@ async function main() {
   // Wave 159 round QZ (integration, test:opposite-missing 1a): the evidence a release is RECORDED with is READ on every check —
   // the fingerprint of the words signed, how it was signed, the adult's own signature, and a withdrawal's reason and maker. Each
   // variant below is the recorded release above with ONE piece of evidence wrong; the untouched copy is the positive control.
-  const evidence = (id: string, over: Record<string, unknown> = {}) => ({ ...(relRow ?? {}), id, video_project_id: null, subject_contact_id: null, ...over })
+  const evidence = (id: string, over: Record<string, unknown> = {}) => ({ ...(relRow ?? {}), id, video_project_id: REL_VIDEO, subject_contact_id: null, ...over })
   const memEv = memSupabase({ on_camera_releases: [
     evidence("rel-whole"), evidence("rel-forged", { release_text_sha256: "0".repeat(64) }), evidence("rel-nomethod", { signature_method: null }),
     evidence("rel-nosig", { signed_name: "Someone Else" }),
     evidence("rel-withdrawn", { revoked_at: "2026-12-10T00:00:00Z", revoked_by: relRow?.recorded_by ?? USER1, revoked_reason: "asked for it to come down" }),
-  ] })
+  ], ...relVideoSeed() })
   const ev = async (id: string) => (await v([{ releaseId: id, name: "Sample Client", attachedBy: USER1 }], "paid", memEv)).r
   const [whole, forged, noMethod, noSig, withdrawn] = [await ev("rel-whole"), await ev("rel-forged"), await ev("rel-nomethod"), await ev("rel-nosig"), await ev("rel-withdrawn")]
   check("Z17 POSITIVE CONTROL the recorded release, copied whole, still reads back verified (so each hold below is its one bad field)", !!relRow && whole?.ok === true, whole)
@@ -285,10 +303,11 @@ async function main() {
   const memH = memSupabase({
     ai_video_projects: [
       { id: "proj-none", brokerage_id: T1, video_type: "testimonial", video_metadata: {} },
-      { id: "proj-ok", brokerage_id: T1, video_type: "testimonial", video_metadata: { on_camera_subjects: [{ release_id: relId, name: "Sample Client", attached_by: USER1 }] } },
+      { id: "proj-ok", brokerage_id: T1, agent_id: AG_REL, video_type: "testimonial", video_metadata: { on_camera_subjects: [{ release_id: relId, name: "Sample Client", attached_by: USER1 }] } },
       { id: "proj-cross", brokerage_id: T1, video_type: "market_update", video_metadata: { on_camera_subjects: [{ release_id: "rel-of-t2", name: "Neighbor" }] } },
     ],
-    on_camera_releases: memR.tables.on_camera_releases.map((r) => ({ ...r })).concat([{ id: "rel-of-t2", brokerage_id: T2, subject_name: "Neighbor", is_minor: false, release_text_version: "2026-12-v1", uses_organic: true, uses_paid: true, signed_at: "2026-12-01T00:00:00Z", revoked_at: null }]),
+    on_camera_releases: pinnedTo(memR.tables.on_camera_releases, relId, "proj-ok").concat([{ id: "rel-of-t2", brokerage_id: T2, subject_name: "Neighbor", is_minor: false, release_text_version: "2026-12-v1", uses_organic: true, uses_paid: true, signed_at: "2026-12-01T00:00:00Z", revoked_at: null }]),
+    agents: relVideoSeed().agents,
   })
   const runHold = (projectId: string) => evalHold ? drive(() => evalHold({ supabase: memH, actor: ACTOR1, script: CAPTION, projectId, fileEscalation: false, catalogue: { state: "loaded", rows: [] } })) : Promise.resolve({ r: null as any, threw: "absent" })
   const onCam = (d: any) => (d?.reasons ?? []).some((r: string) => /on-camera release/.test(r))
@@ -309,7 +328,7 @@ async function main() {
   // THE STAGING DOOR — stageVideoForPublication (organic public channels).
   const stage = fn(vs, "stageVideoForPublication")
   const stageRow = (id: string, metadata: Record<string, unknown>) => ({ id, brokerage_id: T1, agent_id: null, title: "Client story", video_type: "testimonial", audience_type: null, usage_intent: "public_marketing", contact_id: null, learning_module_id: null, approval_status: "draft", approved_by: null, status: "completed", compliance_status: "passed", video_url: "https://example.test/v.mp4", video_provider: "remotion", is_published: false, video_metadata: metadata })
-  const memS = memSupabase({ ai_video_projects: [stageRow("v-flag", { testimonial_consent: { verified: true } }), stageRow("v-rel", { on_camera_subjects: [{ release_id: minor?.releaseId ?? "x", name: "Sample Minor", attached_by: USER1 }] })], on_camera_releases: memR.tables.on_camera_releases.map((r) => ({ ...r })), brokerage_settings: [] })
+  const memS = memSupabase({ ai_video_projects: [stageRow("v-flag", { testimonial_consent: { verified: true } }), { ...stageRow("v-rel", { on_camera_subjects: [{ release_id: minor?.releaseId ?? "x", name: "Sample Minor", attached_by: USER1 }] }), agent_id: AG_REL }], on_camera_releases: pinnedTo(memR.tables.on_camera_releases, minor?.releaseId, "v-rel"), brokerage_settings: [], agents: relVideoSeed().agents })
   const stageDeps = { approverFor: async () => ({ ok: true, userIds: [USER1], primaryUserIds: [USER1], basis: "simulated" }), brand: async () => ({ passed: true, violations: [] }), notify: async () => ({ sent: 0, errors: [] }) }
   const sFlag = stage ? (await drive(() => stage(memS, { brokerageId: T1, videoId: "v-flag" }, stageDeps))).r : null
   const sRel = stage ? (await drive(() => stage(memS, { brokerageId: T1, videoId: "v-rel" }, stageDeps))).r : null
@@ -430,13 +449,13 @@ async function main() {
   section("§D Z17 — the paid package (variants keep the layout, the permission and the legal lines) and the audience door")
   const pkg = fn(eng, "packageVideoAdCreative")
   const goodRel = memR.tables.on_camera_releases.find((r) => r.uses_paid === true && !r.revoked_at)
-  const memP = memSupabase({ ad_campaigns: [{ id: "camp-1", brokerage_id: T1, campaign_name: "Spring stories", platform: "facebook" }, { id: "camp-t2", brokerage_id: T2, campaign_name: "Not yours" }], on_camera_releases: [{ ...goodRel, revoked_at: null }, ...(minor?.releaseId ? [memR.tables.on_camera_releases.find((r) => r.id === minor.releaseId)!] : [])], marketing_assets: [], ad_creative_variations: [] }, { uuidIds: true })
+  const memP = memSupabase({ ad_campaigns: [{ id: "camp-1", brokerage_id: T1, campaign_name: "Spring stories", platform: "facebook" }, { id: "camp-t2", brokerage_id: T2, campaign_name: "Not yours" }], on_camera_releases: [{ ...goodRel, revoked_at: null }, ...(minor?.releaseId ? [memR.tables.on_camera_releases.find((r) => r.id === minor.releaseId)!] : [])], marketing_assets: [], ad_creative_variations: [], ...relVideoSeed() }, { uuidIds: true })
   const sheet = { hooks: HOOKS, hold: "They were buying their first home in a market that moved fast.", proof: { kind: "own_words", text: CAPTION, speakerName: "Sample Client", releaseId: goodRel?.id ?? "x" }, ask: "Ask how we would write yours." }
   const pkgInput = (over: Record<string, unknown> = {}) => ({
     brokerageId: T1, userId: USER1, campaignId: "camp-1", format: "client_testimonial", sheet,
     master: { inputProps: { quote: CAPTION, clientName: "Sample Client", captionScript: CAPTION }, brand: BRAND },
     onCameraSubjects: [{ release_id: goodRel?.id ?? "x", name: "Sample Client", attached_by: USER1 }], partnership: { mode: "whitelisted", partnerHandle: "@sample.partner", permissionRecordedAt: "2026-12-10T15:00:00Z" },
-    destinationUrl: "https://example.test/stories", ...over,
+    destinationUrl: "https://example.test/stories", videoId: REL_VIDEO, ...over,
   })
   const pk = pkg ? (await drive(() => pkg(memP, pkgInput()))).r : null
   const assets = memP.tables.marketing_assets ?? [], creatives = memP.tables.ad_creative_variations ?? []
@@ -479,9 +498,9 @@ async function main() {
   const launchDb = (targeting: Record<string, unknown>, subjects: Array<Record<string, unknown>>) => memSupabase({
     ad_campaigns: [{ id: "camp-L", brokerage_id: T1, platform: "facebook", objective: "traffic", campaign_name: "Spring stories", daily_budget: 20, targeting_config: targeting, status: "approved" }],
     ad_creative_variations: [{ id: "cr-L", brokerage_id: T1, ad_campaign_id: "camp-L", approval_status: "approved", headline: "Client story", primary_text: "In their own words.", description: "Client story", call_to_action: "LEARN_MORE", media_asset_url: "https://example.test/9x16.mp4", destination_url: "https://example.test/stories", source_marketing_asset_id: "ma-L", updated_at: "2026-12-12T00:00:00Z" }],
-    marketing_assets: [{ id: "ma-L", brokerage_id: T1, metadata: { video_ad: { format: "client_testimonial", release_required: true, on_camera_subjects: subjects, partnership: { mode: "none", ready: true }, placements: RATIOS.map((ratio) => ({ ratio, media_url: `https://example.test/${ratio}.mp4`, thumbnail_url: `https://example.test/${ratio}.jpg`, brokerage_identified: true, disclosure_shown: true })) } } }],
+    marketing_assets: [{ id: "ma-L", brokerage_id: T1, metadata: { video_ad: { format: "client_testimonial", release_required: true, on_camera_subjects: subjects, video_id: REL_VIDEO, partnership: { mode: "none", ready: true }, placements: RATIOS.map((ratio) => ({ ratio, media_url: `https://example.test/${ratio}.mp4`, thumbnail_url: `https://example.test/${ratio}.jpg`, brokerage_identified: true, disclosure_shown: true })) } } }],
     on_camera_releases: memR.tables.on_camera_releases.map((r) => ({ ...r, revoked_at: null })),
-    facebook_custom_audiences: [],
+    facebook_custom_audiences: [], ...relVideoSeed(),
   })
   const fair = { locations: [{ city: "Cedar Hills", state: "OR", radius_miles: 20 }] }
   const aOk = assemble ? (await drive(() => assemble("camp-L", launchDb(fair, [{ release_id: goodRel?.id, name: "Sample Client", attached_by: USER1 }])))).r : null

@@ -537,7 +537,10 @@ async function main() {
   const seedCommon = (db: MemClient, b: string) => {
     db.tables.users = [{ id: USER, brokerage_id: b, user_type: "broker", first_name: "Ada", last_name: "Agent" }]
     db.tables.agents = [{ id: AGENT, user_id: USER, brokerage_id: b }]
-    db.tables.ai_video_projects = [{ id: "vp-1", brokerage_id: b, status: "draft" }]
+    // Re-pointed by wave 159 round QZ (lane SQ-R2, review C-1): the D-ID route now refuses — before any claim or spend — a seat
+    // rendering itself onto a video that is not its own (ai_video_projects.agent_id → agents.user_id). This fixture's video had
+    // no agent, so it now belongs to the session's own agent row; the paid-door rule asserted here is unchanged.
+    db.tables.ai_video_projects = [{ id: "vp-1", brokerage_id: b, agent_id: AGENT, status: "draft" }]
     db.tables.agent_avatar_assets = [{ id: "twin-1", agent_id: AGENT, is_default: true, simli_face_id: null, avatar_url: "https://bucket.example.test/agent.jpg", thumbnail_url: null, source_url: null, source_type: "photo" }]
     db.tables.video_render_log = []
     G.__S.auth = { userId: USER, brokerageId: b, agentId: AGENT, userType: "broker", user: { id: USER, email: "ada@example.test" } }

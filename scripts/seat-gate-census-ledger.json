@@ -9,15 +9,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
   },
-  "app/actions/admin/update-user.ts::revokeMemberAccess": {
-   "status": "ADJUDICATED",
-   "evidence": "gated before the users update by resolveBrokerageFinanceAdmin (app/actions/admin/update-user.ts:285 -> lib/auth/resolve-user-role.ts:799: users.user_type in BROKERAGE_FINANCE_ADMIN_USER_TYPES, else a grant pinned to the caller's brokerage, else a team-scale tenant's principal; a refused read refuses) - the census's RESOLVER_NAME does not match a resolve*Admin name, so it reads as ungated; the update is pinned .eq(\"brokerage_id\", brokerageId), the caller cannot revoke themselves, and its row count is read"
-  },
-  "app/actions/admin/update-user.ts::updateUser": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
   "app/actions/ai-client-gifting.ts::aiGenerateThankYouNote": {
    "status": "OPEN",
    "rank": "e",

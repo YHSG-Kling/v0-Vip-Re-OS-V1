@@ -1,6 +1,6 @@
 # Wave 159 — owner SQL packets (lane 159B)
 
-**Status: NOT APPLIED.** Every packet below is staged SQL. No lane, agent or integrator runs it.
+**Status: per packet.** Each section's own Status line says whether that packet is staged or applied. No lane or agent runs a packet; the integrator applies a reviewed packet only under the owner's written §10 authorization of 2026-12-15, and the register of every applied packet (ledger row, digests, evidence) is `docs/operations/WAVE159-OWNER-RULING-MATRIX.md`; an applied file's first line carries the owner's stamp.
 
 - **Who runs it:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`.
 - **What a lane did:** lane 159B only READ the live database, through catalog SELECTs and counts. Every query and every result is in `WAVE159-LIVE-SECURITY-READBACK.md`:
@@ -3001,7 +3001,7 @@ A separate read afterwards found the live policy, the ledger (1062, head `202612
 
 File: `supabase/migrations/m1570-a-signed-in-seat-reaches-brokerage-forms-only-under-its-own-form-paths.sql` (wave 159 round QZ, lane SQ-ST; the storage half of N28, round QZ evidence 10-sqst.md). It supersedes the staged `m855-brokerage-forms-storage-policies-owner.sql`, OWNER-SQL §F and §Q.2: its four CREATE POLICY statements are m855's, word for word. It depends on no other packet, and no packet depends on it.
 
-**Status: NOT APPLIED.** Proven only inside one rolled-back transaction (2026-12-16).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (round QZ sqst/REVIEW-independent.md: APPROVE after the CRM-page door fix), ledger `20261216162905` (owner ruling matrix register row 56; round QZ evidence 11-storage-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16).
 
 **Who runs it:** the integrator, through the Supabase MCP as `postgres` under the owner's §10 authorization of 2026-12-15, or the owner in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. `postgres` may create and drop policies on `storage.objects` (round QZ evidence 09). One transaction. Step 0 (file lines 58–95) refuses the whole packet, changing nothing, in any of these cases:
 - the brokerage-forms policy fingerprint is not `30ef4750143d76bacece65c2ad23f7c1` (the four bucket-wide policies measured 2026-12-16);
@@ -3053,7 +3053,7 @@ The whole `storage.objects` set is 39 policies, fingerprint `053b80074c5ead76b92
 
 File: `supabase/migrations/m1571-a-private-document-is-reached-only-through-the-deal-contact-or-license-it-belongs-to.sql` (wave 159 round QZ, lane SQ-ST; round QZ evidence 10-sqst.md). It supersedes the staged `m875-document-bucket-storage-policies-owner.sql` and OWNER-SQL §G: its seven CREATE POLICY statements are m875's, word for word. It depends on no other packet, and no packet depends on it.
 
-**Status: NOT APPLIED.** Proven only inside one rolled-back transaction (2026-12-16).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (APPROVE), ledger `20261216162940` (owner ruling matrix register row 57; round QZ evidence 11-storage-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16).
 
 **Who runs it:** the integrator, through the Supabase MCP as `postgres` under the owner's §10 authorization of 2026-12-15, or the owner in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. Step 0 (file lines 54–110) refuses the whole packet, changing nothing, in any of these cases:
 - any of the four buckets is missing or public;
@@ -3109,7 +3109,7 @@ No table, column or CHECK changes.
 
 File: `supabase/migrations/m1572-a-signed-in-seat-writes-public-media-only-into-its-own-tenant-listing-or-seat-folder.sql` (wave 159 round QZ, lane SQ-ST; round QZ evidence 10-sqst.md). It supersedes OWNER-SQL §L3 and §M.1, the listing-media RESTRICTIVE policies, which never ran. It keeps §M.1's seat rule and reconciles it with today's code in four ways (file lines 7–15). It depends on no other packet, and no packet depends on it.
 
-**Status: NOT APPLIED.** Proven only inside one rolled-back transaction (2026-12-16).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (APPROVE), ledger `20261216163022` (owner ruling matrix register row 58; round QZ evidence 11-storage-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16).
 
 **Who runs it:** the integrator, through the Supabase MCP as `postgres` under the owner's §10 authorization of 2026-12-15, or the owner in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. Step 0 (file lines 63–111) refuses the whole packet, changing nothing, in any of these cases:
 - any of the four buckets is missing or private;
@@ -3183,7 +3183,7 @@ File: `supabase/migrations/m1573-a-filled-offer-copy-is-reached-only-by-a-seat-t
 - It must come after m1570, which is in the ledger since 2026-12-16: m1570's "brokerage-forms owner read" policy is what puts this function in front of every signed-in storage read.
 - It is independent of every other packet, and no packet depends on it.
 
-**Status: NOT APPLIED.** Proven only inside one rolled-back transaction (2026-12-16, round 2 after the independent review; lane SQ-FL proof.md). File md5 `9e1c5350b44e508bf048c36732a90c7a` (287 lines). Section md5s, as executed by the proof: Step 0 `0eb1cc8796651496e21ae2bc8a0816ec`, body `26214ed4c57c18810ec8997fe905b09a`, rollback `2d9a59e011fe67208af06b90d15012c0`.
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (P1-1 and P2-3 fixed before apply; AFTER probe 33/33), ledger `20261216180942` (owner ruling matrix register row 65; round QZ evidence 13-m1573-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16, round 2 after the independent review; lane SQ-FL proof.md). File md5 `9e1c5350b44e508bf048c36732a90c7a` (287 lines). Section md5s, as executed by the proof: Step 0 `0eb1cc8796651496e21ae2bc8a0816ec`, body `26214ed4c57c18810ec8997fe905b09a`, rollback `2d9a59e011fe67208af06b90d15012c0`.
 
 **Who runs it:** the owner in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt` as `postgres`, or the integrator through the Supabase MCP under the owner's written authorization.
 
@@ -3322,7 +3322,7 @@ So applying it changes no live object's reach today. The rule is proven on fixtu
 
 File: `supabase/migrations/m1580-a-signed-in-seat-never-reads-an-on-camera-release-the-render-check-reads-it-behind-its-gate.sql` (wave 159 round QZ, lane SQ-RS; m1470 review finding F3; N28 row PV-m1470-on_camera_releases-SELECT-authenticated). It is independent of every other packet. It must run only AFTER lane SQ-RS's code commit `538e41ba4` is deployed.
 
-**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §2).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY), ledger `20261216170135` (owner ruling matrix register row 59; round QZ evidence 12-policy-residue-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §2).
 
 **Who runs it:** the owner, as `postgres`, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`, or the integrator through the Supabase MCP under the owner's §10 authorization of 2026-12-15. No lane applies it. It is one transaction.
 
@@ -3373,7 +3373,7 @@ The proof ended in RAISE: 35 PASS / 0 FAIL across m1580 and m1581.
 
 File: `supabase/migrations/m1581-a-newsletter-row-stays-in-the-tenant-of-the-seat-that-writes-it.sql` (wave 159 round QZ, lane SQ-RS; N28 rows XT-m1535-newsletter_campaigns-N-A and N-B). It is independent of every other packet and does not touch m1535's columns or trigger.
 
-**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §2).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (APPLY), ledger `20261216170148` (owner ruling matrix register row 60; round QZ evidence 12-policy-residue-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §2).
 
 **Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
 
@@ -3421,7 +3421,7 @@ Same shape elsewhere, not changed here: `ai_video_projects` carries the identica
 
 File: `supabase/migrations/m1582-an-office-admin-reaches-the-contacts-and-listings-of-its-office-and-never-a-listings-private-terms.sql` (wave 159 round QZ, lane SQ-RS; N28 rows XT-m1350-POS-B, XT-m1375-POS-B, XT-m1472-POS-B, SE-m1379-contacts-POS-B and the 27 "seat B may write no contacts row of its own tenant" rows). It runs after m1375, m1388 and m1472, which are all in the ledger. It is independent of m1580, m1581 and m1583–m1585.
 
-**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §3).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (APPLY), ledger `20261216170211` (owner ruling matrix register row 61; round QZ evidence 12-policy-residue-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §3).
 
 **Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
 
@@ -3489,7 +3489,7 @@ Not closed here:
 
 File: `supabase/migrations/m1583-a-vendor-seat-reads-only-the-bookings-of-its-own-tenant.sql` (wave 159 round QZ, lane SQ-RS; the m1565 independent review, finding F7 (a), evidence 05-m1565-independent-review.md). It runs BEFORE m1585, whose Step 0 refuses until this policy reads the text below. It is independent of m1584.
 
-**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (APPLY), ledger `20261216170219` (owner ruling matrix register row 62; round QZ evidence 12-policy-residue-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
 
 **Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
 
@@ -3532,7 +3532,7 @@ The proof ended in RAISE: 59 PASS / 0 FAIL across m1583–m1585.
 
 File: `supabase/migrations/m1584-a-vendor-seat-reaches-a-deal-or-a-contact-only-in-its-own-tenant.sql` (wave 159 round QZ, lane SQ-RS; the m1565 independent review, finding F7 (b), and its twin on contacts). It is independent of every other packet.
 
-**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (APPLY), ledger `20261216170231` (owner ruling matrix register row 63; round QZ evidence 12-policy-residue-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
 
 **Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
 
@@ -3574,7 +3574,7 @@ Not changed here: `transaction_milestones_tenant_insert`'s WITH CHECK is `((brok
 
 File: `supabase/migrations/m1585-a-vendor-seat-reads-no-agents-row-and-still-sees-the-agent-who-assigned-it.sql` (wave 159 round QZ, lane SQ-RS; the m1565 independent review, finding F7 (c)). It runs AFTER m1583: Step 0 refuses until `vendor_bookings_vendor_read_own` reads m1583's text.
 
-**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (APPLY after the vendor portals' agent card moved behind the gate), ledger `20261216170253` (owner ruling matrix register row 64; round QZ evidence 12-policy-residue-applied.md). Before that it was proven inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
 
 **Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
 
@@ -3617,3 +3617,103 @@ The proof ended in RAISE: 59 PASS / 0 FAIL across m1583–m1585.
 **Code waiting on this packet:** none.
 
 **Owner one-liner.** Once this runs, a vendor no longer sees your agents' splits, fees or production. It still sees the name of the agent who hired it. Today any vendor account can read every agent's money in the brokerage.
+
+## Packet — m1586: an offer request is written only by the server, never by a signed-in seat (round QZ, lane SQ-R2, SQ-RS review P2-1)
+
+File: `supabase/migrations/m1586-an-offer-request-is-written-only-by-the-server-never-by-a-signed-in-seat.sql` (wave 159 round QZ, lane SQ-R2; the SQ-RS independent review, finding P2-1). Independent of every other packet.
+
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (round QZ sqr2/REVIEW-independent.md: APPLY, no P1), ledger `20261216195238` (owner ruling matrix register row 66; round QZ evidence 14-m1586-m1589-applied.md). Before that it was proven inside one rolled-back transaction (round QZ sqr2/raise-results.txt: 16 PASS / 0 FAIL). Step 0 and the body ran in one transaction; the BEFORE read equalled the packet's live read, the AFTER read equalled its expected texts, and the rolled-back two-tenant probe against the live rule read 14 PASS / 0 FAIL.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
+
+**Why** (file header, "THE FINDING" and "THE CENSUS"). `offer_intents_insert` (m619) admits a signed-in row through three arms: platform support; any seat that can SEE the contact (an EXISTS that runs under the contacts policies, so m1582 widened it to the office admin); and the contact's own portal seat with no tenant pin, so a portal seat may name any brokerage. The comment-stripped census finds ONE writer, `recordOfferIntent` in `app/actions/buyer-offer-tools.ts`, on the SERVICE client after the portal door's gate; every update, read, move and archive is on the service client too; no RPC, function, trigger or view touches the table. No signed-in seat needs either tenant arm.
+
+**The change:** the INSERT check keeps the platform arm alone, the arm all four `offer_intents` policies already carry. There is no table, column or CHECK change; the select, update and delete policies are untouched.
+
+**BEFORE readback:** md5(with_check) of `offer_intents_insert` = `ca83a89c…` (m619's text); `is_platform_admin()` md5 `ce372af0…`; 0 rows.
+
+**AFTER readback:**
+- **Positive:** the check reads `is_platform_admin()`; a platform admin seat and the service role each insert (1); the contact's agent and the tenant admin still read the row.
+- **Negative:** the tenant admin, a broker, the contact's own agent and the contact's portal seat each get 42501; a portal seat naming another tenant's brokerage gets 42501; the other tenant's admin gets 42501.
+
+**Rollback** (file header, exact): restores m619's three-arm text.
+
+**Not changed here — owner question.** `client_portal_activity_insert`, the review's other half of P2-1, is written by `requestShowing` (`app/actions/showings.ts`) on the SESSION client after the contact gate with intent "write", which admits the office admin m1582 widened. Whether an office admin may log a showing request for a client of its office is the owner's call (owner ruling matrix, SQ-RS review P2-1).
+
+**Code waiting on this packet:** none.
+
+**Owner one-liner.** Once this runs, nobody signed in can add an offer request by talking to the database directly; the buyer portal's own button still works.
+
+## Packet — m1587: an office admin reaches a contact or listing through its agent's current office (round QZ, lane SQ-R2, SQ-RS review P2-2)
+
+File: `supabase/migrations/m1587-an-office-admin-reaches-a-contact-or-listing-through-its-agents-current-office.sql`. It runs AFTER m1582 (applied; Step 0 checks its live text).
+
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (round QZ sqr2/REVIEW-independent.md: APPLY, no P1), ledger `20261216195302` (owner ruling matrix register row 67; round QZ evidence 14-m1586-m1589-applied.md). Before that it was proven inside one rolled-back transaction with two demo offices in tenant b0…01 (round QZ sqr2/raise-results.txt: 24 PASS / 0 FAIL). Step 0 and the body ran in one transaction; the BEFORE read equalled the packet's live read, the AFTER read equalled its expected texts, and the rolled-back two-tenant probe against the live rule read 19 PASS / 0 FAIL, two offices, two tenants.
+
+**Who runs it:** as m1586.
+
+**Why** (file header, "THE FINDING"). m1582's office predicate `broker_office_reaches_contact()` places a record by its STAMP first. The server gate (`lib/auth/contact-access.ts`, the owner's Z11 office-transfer ruling) judges an ASSIGNED record by the office its agent works out of NOW; the stamp decides only an unassigned record. After an agent moves offices the database kept the OLD office's admin on that agent's clients and shut the NEW office's admin out — the reverse of the server. Two answers to one question (CLAUDE.md §6).
+
+**The change** (file header, "THE RULE IS THE CODE'S"): the function reads the agent's current office and team first and falls back to the stamp, with scope offices and scope teams as `resolveHierarchyScope` counts them. The seat set, every tenant pin, the signature, SECURITY DEFINER and `search_path` are kept word for word. The code half — ONE kernel function, `resolveAssignedRecordOffice` in `lib/kernel/resolve-user-office.ts`, asked by the contact gate and the listing private-terms door — ships in the same commit.
+
+**BEFORE readback** (file header, LR-R2-9): `broker_office_reaches_contact` md5 `aeb8e280…`; `listing_private_terms_reachable` md5 `2ee42755…`; the three contacts policies `a9a8abe8…`; `broker_read_brokerage_listings` `b2127aaa…`; the m1472 column privileges still revoked.
+
+**AFTER readback:**
+- **Positive:** the new office's broker reads and updates the moved agent's contact and reaches its listing's private terms; an admin pinned to the new office reads the listing row; an unassigned contact is still placed by its stamp; a single-office tenant answers tenant-wide as before (every live tenant today — LR-R2-10).
+- **Negative:** the old office's admin reaches neither the contact nor the listing; an admin still reads no private term of a listing that is not its own.
+
+**Rollback** (file header, exact): restores m1582's body of `broker_office_reaches_contact` byte for byte (the AFTER read showed `listing_private_terms_reachable` unchanged, `2ee42755…`).
+
+**Not closed here, reported:** the code's owner-of-record tenant arm has no SQL twin (the database is narrower there, failing closed; owner ruling matrix, SQ-R2 review B-1); grant placement (`placeInGrant`, kind "contact") still places by the stamp first — placement, not reach.
+
+**Owner one-liner.** Once this runs, when an agent changes offices their clients move with them for the office admins too, exactly as the app already shows it.
+
+## Packet — m1588: a vendor seat reads only the contact assignments of its own tenant (round QZ, lane SQ-R2, SQ-RS review P2-4 (a))
+
+File: `supabase/migrations/m1588-a-vendor-seat-reads-only-the-contact-assignments-of-its-own-tenant.sql`. Independent of every other packet.
+
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (round QZ sqr2/REVIEW-independent.md: APPLY, no P1), ledger `20261216195307` (owner ruling matrix register row 68; round QZ evidence 14-m1586-m1589-applied.md). Before that it was proven inside one rolled-back transaction (round QZ sqr2/raise-results.txt: 15 PASS / 0 FAIL). Step 0 and the body ran in one transaction; the BEFORE read equalled the packet's live read, the AFTER read equalled its expected texts, and the rolled-back two-tenant probe against the live rule read 13 PASS / 0 FAIL.
+
+**Who runs it:** as m1586.
+
+**Why.** `vca_vendor_read_own` is "the vendor ids of the caller's role grants" with no tenant predicate — the shape m1583 removed from vendor bookings. A shared platform vendor (`vendors.brokerage_id` NULL) can carry seats in two tenants, and each then reads the other tenant's assignment rows: which client, which deal, the scope, notes and who assigned it.
+
+**The change:** the predicate m1583 gave `vendor_bookings_vendor_read_own`, word for word — the row is in the seat's own tenant AND is for one of the seat's vendors (`is_current_user_vendor`). Staff policies, grants, table, columns and CHECKs are untouched.
+
+**Code, same commit:** the server half closed alongside. `listVendorAssignedContactsAction` (`app/actions/vendor-contact-access.ts`) reads the seat's tenant by the session's user id and lists door-1 assignments of that tenant only, and opens door 2 only when the vendor row is anchored to the seat's tenant; the per-contact gate (`lib/vendor/assignment-access.ts`, `vendorContactAccessVerdict`) refuses any contact outside the seat's tenant and reads assignments of that tenant only. Proven by `test:wave159-a1` T66 (a tenant-B seat on the same vendor row is refused tenant A's assigned contact and, after a paid grant, A's other contact; tenant A's seat opens both) and `test:vendor-service-area` A7b–A7d.
+
+**BEFORE readback:** md5(qual) of `vca_vendor_read_own` = `6d064c83…`; `is_current_user_vendor` `5830c22f…`; `current_user_brokerage_id` `ca32e0e6…`; 0 assignment rows.
+
+**AFTER readback:**
+- **Positive:** md5(qual) = `ba80dc7c…` (m1583's text); a vendor seat reads its own tenant's assignment; that tenant's staff still read it.
+- **Negative:** a vendor seat of the other tenant, on the same shared vendor, reads 0 of it; a seat with no link reads 0.
+
+**Rollback** (file header, exact): restores the tenant-less subquery.
+
+**Blind spot:** live data holds 0 assignment rows and 0 vendor role grants, so neither door is exercised by a live row; the proof and the guards use fixtures.
+
+**Owner one-liner.** Once this runs, a vendor working for two brokerages sees each brokerage's client list only from that brokerage's account.
+
+## Packet — m1589: a video project stays in the tenant of the seat that writes it (round QZ, lane SQ-R2, SQ-RS review P2-4 (b))
+
+File: `supabase/migrations/m1589-a-video-project-stays-in-the-tenant-of-the-seat-that-writes-it.sql`. Independent of every other packet; no column, CHECK or trigger of the table is touched.
+
+**Status: APPLIED 2026-12-16** by the integrator under the owner's §10 authorization of 2026-12-15, after the independent review (round QZ sqr2/REVIEW-independent.md: APPLY, no P1), ledger `20261216195323` (owner ruling matrix register row 69; round QZ evidence 14-m1586-m1589-applied.md). Before that it was proven inside one rolled-back transaction (round QZ sqr2/raise-results.txt: 24 PASS / 0 FAIL, then 25 PASS / 0 FAIL once the review's D-3 lock and re-check were added to the body). Step 0 and the body ran in one transaction; the BEFORE read equalled the packet's live read, the AFTER read equalled its expected texts, and the rolled-back two-tenant probe against the live rule read 22 PASS / 0 FAIL.
+
+**Who runs it:** as m1586.
+
+**Why.** All four row policies of `ai_video_projects` carry the null-tenant arm m1581 removed from newsletters, in USING and in WITH CHECK, and `brokerage_id` is nullable. A seat may move its own video to no tenant, or add one that way, and every seat of every tenant then reads, rewrites and deletes it. The comment-stripped census (316 sites in 140 files) finds no code that reads or writes a tenant-less video; its positive control finds the 12 known tenant-less reads of `content_topic_bank`.
+
+**The change:** the null arm is dropped from all four policies — m1581's text, word for word; the insert check keeps its staff-seat gate. The body first holds the table against writes and re-runs the no-tenant-row test under that hold (the review's D-3), so a row added after Step 0 cannot vanish.
+
+**BEFORE readback:** select, update and delete `7d8b833e…`; insert `d01c7751…`; 0 rows, 0 with no tenant (Step 0 refuses while any exists).
+
+**AFTER readback:**
+- **Positive:** the four policies read m1581's texts (`5ce777b4…`, insert `a7405170…`); a staff seat reads, inserts, updates and deletes its own tenant's video.
+- **Negative:** moving its own video to no tenant, or inserting one with none, is refused (42501); the other tenant reads, updates and deletes 0 of them and 0 of a tenant-less row the server wrote.
+
+**Rollback** (file header, exact): restores the four LR-R2-7 texts.
+
+**Not changed here — owner question.** `ai_video_projects_tenant_update` and `_delete` are tenant-wide (any staff seat of a tenant may edit or delete another agent's video row) and `agent_id` is writable by the session. The code no longer trusts `agent_id`: a release counts only by its own pin to the video, and the D-ID render door renders a seat onto its own video only (the SQ-R2 review's C-1, closed in code). Who may edit or delete a video is the owner's call (owner ruling matrix, SQ-R2 review D-1).
+
+**Owner one-liner.** Once this runs, every video belongs to one brokerage and no other brokerage can see or change it.

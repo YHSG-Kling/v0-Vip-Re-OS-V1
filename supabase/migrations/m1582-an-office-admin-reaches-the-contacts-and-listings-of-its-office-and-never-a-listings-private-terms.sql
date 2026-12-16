@@ -36,6 +36,17 @@
 --   broker_update_brokerage_contacts and broker_delete_brokerage_contacts, so an admin / broker_admin may now read, update and
 --   delete the contacts of its office scope — exactly what lib/auth/contact-access.ts already lets the same seat do through the
 --   server. Contact INSERT (broker_insert_contacts) and listing writes are NOT changed.
+--   CORRECTION (wave 159 round QZ, lane SQ-R2, the SQ-RS independent review P2-1 — a comment only; the applied text below is
+--   unchanged): the sentence above is incomplete. Two INSERT checks read contacts through an EXISTS that runs under the
+--   CALLER's contacts row-level security — offer_intents_insert (m619, md5(with_check) ca83a89c…) and
+--   client_portal_activity_insert (md5(with_check) 32eb4bfa…), each `brokerage_id = current_user_brokerage_id() AND EXISTS
+--   (SELECT 1 FROM contacts c WHERE c.id = contact_id AND c.brokerage_id = brokerage_id)` — so widening who reads a contact
+--   widened who may write those two rows: an admin / broker_admin may now INSERT an offer request or a portal-activity row for
+--   any contact of its office scope. offer_intents has no session writer (every insert and update is on the service client):
+--   owner packet m1586 takes every session arm off its INSERT check. client_portal_activity has one —
+--   app/actions/showings.ts requestShowing inserts it on the SESSION client after requireContactAccess (intent "write"), which
+--   admits the same office admins through lib/auth/contact-access.ts — so the widening there is the server gate's own answer;
+--   whether a staff seat should write a portal-activity row at all is an OWNER QUESTION (round QZ sqr2/REPORT.md), not packed.
 --
 -- LIVE READ (2026-12-16, read-only, project hrvaqgvukzxfskkcrwbt; lane SQ-RS evidence 10-sqrs.md §m1582):
 --   LR-RS6  broker_office_reaches_contact(uuid,uuid,uuid,uuid): md5(pg_get_functiondef) 63f3a5a1337083ce10f59febdc07fbee, md5(prosrc)

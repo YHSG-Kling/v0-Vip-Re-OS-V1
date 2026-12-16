@@ -212,8 +212,9 @@ export interface OnCameraSubjectRef {
   name: string | null
   /** WAVE 159 round Z (lane ZRA, B5): the person the video names, when it names one by contact (contacts.id). */
   contactId?: string | null
-  /** WAVE 159 round Z (lane ZRA, B5): who named this release on the video (attachOnCameraReleaseToVideo) — the explicit attach a
-   *  release pinned to no video and no person needs before it can cover one. */
+  /** WAVE 159 round Z (lane ZRA, B5): who named this release on the video (attachOnCameraReleaseToVideo). A record of who did it,
+   *  carried into the ad package's subject list — NOT evidence that a release covers the video: the session can write it, so the
+   *  check decides coverage from the release's own server-written pin alone (round QZ, SQ-R2 review C-1). */
   attachedBy?: string | null
 }
 
@@ -264,14 +265,18 @@ function notSwitchedOn(err: { code?: string; message?: string } | null | undefin
  * satisfy any video: person A's release for video X cleared video Y showing person B. Now a release pinned to a video
  * (video_project_id) covers only that video — `videoId` is the video being judged, and a caller that cannot name it is refused
  * for a pinned release (fail closed); a release pinned to a person (subject_contact_id) does not cover a different person the
- * video names; the name on the video must be the name that signed; and a release pinned to neither covers a video only through
- * an explicit attach that recorded who made it (`attached_by`, attachOnCameraReleaseToVideo).
+ * video names; the name on the video must be the name that signed. A release pinned to NO video covers nothing (round QZ, SQ-R2,
+ * P2-3 and its review C-1: decided first, never echoed) — the one writer pins every release to the video it was signed for, so a
+ * release pinned to none lost its video (ON DELETE SET NULL, m1470) and is signed again for the video that shows the person.
  */
 export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: string; subjects: OnCameraSubjectRef[]; use: OnCameraUse; videoId?: string | null }): Promise<OnCameraReleaseVerdict> {
   const subjects = input.subjects ?? []
   if (subjects.length === 0) return { ok: false, state: "missing", checked: 0, reasons: ["nobody on camera has a release on record — record the person's on-camera release first"] }
   const unnamed = subjects.filter((x) => !x.releaseId)
   if (unnamed.length) return { ok: false, state: "missing", checked: 0, reasons: [`${unnamed.length} ${unnamed.length === 1 ? "person on camera has" : "people on camera have"} no release on record (${unnamed.map((x) => x.name ?? "unnamed").join(", ")})`] }
+  // A release covers only the video it was signed for, so a check that names no video can match none (fail closed).
+  const videoId = String(input.videoId ?? "").trim() || null
+  if (!videoId) return { ok: false, state: "missing", checked: 0, reasons: ["no video is named for this release check, so no release can be matched to it — held"] }
   try {
     const ids = [...new Set(subjects.map((x) => x.releaseId as string))]
     const { data, error } = await svc.from("on_camera_releases")
@@ -285,15 +290,31 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
     const byId = new Map(((data ?? []) as Array<Record<string, any>>).map((r) => [String(r.id), r]))
     const reasons: string[] = []
     const norm = (x: unknown) => String(x ?? "").trim().toLowerCase().replace(/\s+/g, " ")
-    const videoId = String(input.videoId ?? "").trim() || null
     // The evidence a release carries is READ here, not only written (wave 159 round QZ, integration, test:opposite-missing 1a): the
     // fingerprint of the exact words signed, how it was signed and the adult's own signature hold a release that lacks them, and a
     // withdrawal says why and whether its recorder made it.
     const textInForceSha = await sha256Hex(ON_CAMERA_RELEASE_TEXT)
     for (const sub of subjects) {
       const r = byId.get(sub.releaseId as string)
-      const who = sub.name ?? r?.subject_name ?? "a person on camera"
-      if (!r) { reasons.push(`${who}: no release with that reference in this brokerage`); continue }
+      // WAVE 159 round QZ (lane SQ-R2 — review finding P2-3, and the SQ-R2 review's C-1): WHOSE release may cover THIS video,
+      // decided FIRST. The release ids come from ai_video_projects.video_metadata.on_camera_subjects, which a signed-in seat of the
+      // tenant can write — and with them `attached_by` and `contact_id`. So a session could name ANOTHER agent's release on its own
+      // video and have it count, and every reason below would read that release's details back to it (the signer's name, why it
+      // was withdrawn). A release counts here only when it is pinned to THIS video (video_project_id, written by the server when it
+      // was recorded — recordOnCameraRelease refuses a release for no video). P2-3 first let a release pinned to no video count
+      // when this video's agent had recorded it; the review showed that test rests on ai_video_projects.agent_id, which a session
+      // of the tenant can rewrite, so it was not evidence either. A release pinned to no video now covers nothing: its video was
+      // deleted (ON DELETE SET NULL) or it predates the pin, and the person signs again for the video that shows them. Until a
+      // release passes, its reason names the person only by the name the video lists, never by the release's own fields.
+      const label = String(sub.name ?? "").trim() || "a person on camera"
+      if (!r) { reasons.push(`${label}: no release with that reference in this brokerage`); continue }
+      if (!r.video_project_id || r.video_project_id !== videoId) {
+        reasons.push(!r.video_project_id
+          ? `${label}: that release is tied to no video (the video it was signed for was deleted) — record their release for this video`
+          : `${label}: that release was signed for a different video — record their release for this one`)
+        continue
+      }
+      const who = sub.name ?? r.subject_name ?? "a person on camera"
       if (r.revoked_at) {
         const why = String(r.revoked_reason ?? "").trim()
         const by = !r.revoked_by ? "" : r.revoked_by === r.recorded_by ? " by the person who recorded it" : " by another member of the brokerage"
@@ -311,11 +332,11 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
       // signed to different words under the same version (or carries none) — they re-sign before new use.
       if (String(r.release_text_sha256 ?? "").toLowerCase() !== textInForceSha) { reasons.push(`${who}: the words they signed are not the release text in force (its fingerprint differs or is missing) — they re-sign the current one before new use`); continue }
       // B5 — whose release, for which video. A release is only as good as the person and the video it was signed for: one pinned
-      // to another video, signed by another contact or another name, or pinned to nothing and attached by nobody covers no one here.
-      if (r.video_project_id && r.video_project_id !== videoId) { reasons.push(`${who}: that release was signed for a different video — record their release for this one`); continue }
+      // to another video or to none (refused above, before any of its fields was read back), or signed by another contact or
+      // another name, covers no one here. (The round-Z rule "pinned to nothing and attached by nobody" is subsumed by the
+      // refusal above: a release pinned to no video covers nothing, attached or not.)
       if (r.subject_contact_id && sub.contactId && r.subject_contact_id !== sub.contactId) { reasons.push(`${who}: that release was signed by a different person than the one this video names`); continue }
       if (sub.name && r.subject_name && norm(sub.name) !== norm(r.subject_name)) { reasons.push(`${who}: the release on record was signed by someone else (${r.subject_name})`); continue }
-      if (!r.video_project_id && !r.subject_contact_id && !sub.attachedBy) { reasons.push(`${who}: the release names no video and no person, and nobody attached it to this video — attach it here first`); continue }
       const covers = input.use === "paid" ? r.uses_paid === true : input.use === "organic" ? r.uses_organic === true : (r.uses_paid === true || r.uses_organic === true)
       if (!covers) reasons.push(`${who}: the release does not cover ${input.use === "paid" ? "paid advertising" : input.use === "organic" ? "organic posts" : "any use"}`)
     }
@@ -323,6 +344,23 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
   } catch (e) {
     return { ok: false, state: "unreadable", checked: 0, reasons: [`the release check could not run (${e instanceof Error ? e.message : String(e)}) — held`] }
   }
+}
+
+type VideoAgentRead = { ok: true; userId: string | null } | { ok: false; error: string }
+
+/** The users.id of the agent a video belongs to (ai_video_projects.agent_id is an agents.id; crossed through agents.user_id —
+ *  the two ids are disjoint, CLAUDE.md §3). Both reads tenant-pinned, each error read: a refused read refuses, never "no agent".
+ *  A video that is absent, or belongs to no agent, reads as userId null — never as anyone's.
+ *  Read by the D-ID render door (app/api/did/generate-video/route.ts, "WHOSE VIDEO"): a seat renders its own face and voice
+ *  only onto its own video (round QZ, SQ-R2 review C-1). */
+export async function readVideoAgentUserId(svc: Db, brokerageId: string, videoId: string): Promise<VideoAgentRead> {
+  const { data: v, error: vErr } = await svc.from("ai_video_projects").select("id, agent_id").eq("brokerage_id", brokerageId).eq("id", videoId).maybeSingle()
+  if (vErr) return { ok: false, error: `the video could not be read (${vErr.message ?? "unknown"})` }
+  const agentId = (v as { agent_id?: string | null } | null)?.agent_id ?? null
+  if (!agentId) return { ok: true, userId: null }
+  const { data: a, error: aErr } = await svc.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).eq("id", agentId).maybeSingle()
+  if (aErr) return { ok: false, error: `the video's agent could not be read (${aErr.message ?? "unknown"})` }
+  return { ok: true, userId: (a as { user_id?: string | null } | null)?.user_id ?? null }
 }
 
 /** How a release may be signed — the writer's input type and the check's reading of signature_method, one list. */
@@ -351,16 +389,21 @@ export interface RecordOnCameraReleaseInput {
   signatureMethod: "typed_name" | "drawn" | "e_sign_provider"
   /** The version the signer was SHOWN — must be the text in force. */
   releaseTextVersion: string
+  /** The video the person signed for — REQUIRED (round QZ, SQ-R2 review C-1): a release covers only the video it is pinned to
+   *  (verifyOnCameraReleases), so a release for no video would be a row that covers nothing. Optional in the type only so that a
+   *  caller that leaves it out is REFUSED in words rather than failing to compile around it. */
   videoProjectId?: string | null
 }
 
 /**
- * Record a signed on-camera release, signed on the spot. Refuses (never writes) when the signer was shown an older text, no use
- * is ticked, the adult's signature does not match their name, or a minor has no guardian signature or no stated relationship. A counted write.
+ * Record a signed on-camera release, signed on the spot. Refuses (never writes) when no video is named, the signer was shown an
+ * older text, no use is ticked, the adult's signature does not match their name, or a minor has no guardian signature or no
+ * stated relationship. A counted write.
  */
 export async function recordOnCameraRelease(svc: Db, input: RecordOnCameraReleaseInput, deps: { now?: Date } = {}): Promise<{ ok: true; releaseId: string } | { ok: false; error: string }> {
   const name = String(input.subjectName ?? "").trim()
   if (!input.brokerageId || !input.recordedByUserId) return { ok: false, error: "not signed in" }
+  if (!String(input.videoProjectId ?? "").trim()) return { ok: false, error: "which video is this release for? A release covers only the video the person signed it for" }
   if (!name) return { ok: false, error: "the person's name is required" }
   if (input.releaseTextVersion !== ON_CAMERA_RELEASE_TEXT_VERSION) return { ok: false, error: "this release text is out of date — reload and show the person the current text" }
   if (!input.usesOrganic && !input.usesPaid) return { ok: false, error: "tick at least one use (posts, ads, or both)" }
@@ -376,7 +419,7 @@ export async function recordOnCameraRelease(svc: Db, input: RecordOnCameraReleas
   try {
     const now = (deps.now ?? new Date()).toISOString()
     const row = {
-      brokerage_id: input.brokerageId, recorded_by: input.recordedByUserId, video_project_id: input.videoProjectId ?? null,
+      brokerage_id: input.brokerageId, recorded_by: input.recordedByUserId, video_project_id: String(input.videoProjectId).trim(),
       subject_name: name, subject_contact_id: input.subjectContactId ?? null, is_minor: input.isMinor,
       guardian_name: input.isMinor ? String(input.guardianName).trim() : null,
       guardian_relationship: input.isMinor ? String(input.guardianRelationship).trim() : null,
@@ -454,7 +497,10 @@ export async function attachOnCameraReleaseToVideo(svc: Db, input: { brokerageId
     if (!rel) return { ok: false, error: "no release with that reference in this brokerage" }
     if ((rel as { revoked_at?: string | null }).revoked_at) return { ok: false, error: "that release was withdrawn — it cannot cover a video" }
     const pinnedTo = (rel as { video_project_id?: string | null }).video_project_id ?? null
-    if (pinnedTo && pinnedTo !== input.videoId) return { ok: false, error: "that release was signed for a different video — record the person's release for this one" }
+    // A release pinned to no video covers nothing (verifyOnCameraReleases, round QZ SQ-R2 review C-1) — naming it on a video
+    // would list a subject the render door can only hold, so it is refused here in the same words.
+    if (!pinnedTo) return { ok: false, error: "that release is tied to no video (the video it was signed for was deleted) — record the person's release for this video" }
+    if (pinnedTo !== input.videoId) return { ok: false, error: "that release was signed for a different video — record the person's release for this one" }
     const attachedBy = String(input.attachedByUserId ?? "").trim()
     if (!attachedBy) return { ok: false, error: "who is attaching this release? An attach records the person who made it" }
     // WAVE 159 round QZ (lane QV) — THE ATTACH RACE (a ZV shortfall). This was a read-modify-write of the whole
