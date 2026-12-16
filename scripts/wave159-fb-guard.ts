@@ -515,7 +515,7 @@ async function main() {
   const stripTag = /<AgentCommandStrip[\s\S]*?\/>/.exec(PAGE)?.[0] ?? ""
   check("I4 the page passes the strip no name and no action plans", !!stripTag && !/agentName=|actionPlans=/.test(stripTag), stripTag.slice(0, 200))
   const INC = code("app/dashboard/agent/components/income-forecast-card.tsx")
-  check("I5 the income forecast says \"After tonight's update\", not \"Once the cron runs\"", /After tonight(&apos;|')s update/.test(INC) && !/cron runs/i.test(INC.replace(/\/\*[\s\S]*?\*\//g, "")))
+  check("I5 the income forecast says \"After tonight's update\", not \"Once the cron runs\"", /After tonight(&apos;|')s update/.test(INC) && !/cron runs/i.test(INC)) // INC is code(): stripComments already ran (scripts/strip-comments.ts) — no second, hand-rolled pass
   if (fn(CP, "suggestNextActions")) {
     use(book())
     const sug = await quiet(() => CP.suggestNextActions(U))

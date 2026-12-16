@@ -194,12 +194,14 @@ export function buildFixtures(): Db {
   })
   for (let i = 0; i < 46; i++) {
     const ag = rosterAgents[i % rosterAgents.length]
+    // "sphere" is a TAG, not a contact_type (m1361: contact_type is one of four; a sphere contact holds no type and the
+    // `sphere` tag, as captureContact writes it). The tag line below keeps `[type]`, so a sphere contact is still tagged.
     const type = pick(["buyer", "buyer", "seller", "both", "lifetime_customer", "sphere"])
     const [city, zip] = pick(CITIES)
     contacts.push({
       id: fx("d1", 10 + i), contact_id: fx("d2", 10 + i), brokerage_id: TENANT, agent_id: ag.agentId, location_id: ag.office, team_id: ag.team, user_id: null,
       first_name: FIRST[i % FIRST.length], last_name: LAST[(i * 7) % LAST.length], email: `${FIRST[i % FIRST.length].toLowerCase()}.${LAST[(i * 7) % LAST.length].toLowerCase()}@mail.example`,
-      phone: `(555) 01${(i % 9) + 1}-${String(3000 + i * 37).slice(-4)}`, contact_type: type, contact_persona: pick(["first_time", "upsize", "downsize", "relocated", "investor", "military", "luxury"]),
+      phone: `(555) 01${(i % 9) + 1}-${String(3000 + i * 37).slice(-4)}`, contact_type: type === "sphere" ? null : type, contact_persona: pick(["first_time", "upsize", "downsize", "relocated", "investor", "military", "luxury"]),
       status: pick(["active", "active", "nurture", "qualified", "contacted"]), lead_temperature: pick(["hot", "warm", "warm", "cold"]), timeline: pick(["1-3_months", "3-6_months", "6-12_months"]),
       buyer_stage: type === "buyer" ? pick(["BUYER_SEARCHING", "BUYER_TOURING", "BUYER_SEARCH_CONFIGURED", "BUYER_OFFER_ELIGIBLE"]) : null, lender_status: type === "buyer" ? pick(["pre_approved", "needs_pre_approval", "cash"]) : null,
       city, state: "FL", zip_code: zip, preferred_language: i % 9 === 0 ? "es" : "en", metadata: {}, tags: [type], created_at: iso(-200 + i * 4), updated_at: iso(-(i % 12)), last_contacted_at: iso(-(i % 20)), deleted_at: null,
