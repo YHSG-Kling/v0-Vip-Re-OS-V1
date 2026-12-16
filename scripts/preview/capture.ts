@@ -416,12 +416,15 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
   // the keyboard walk scrolled the page, the shell's inner scroll container and any tab strip; put every scroller back at its start
   await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); window.scrollTo(0, 0); for (const el of Array.from(document.querySelectorAll("body *"))) { const he = el as HTMLElement; if (he.scrollTop > 0) he.scrollTop = 0; if (he.scrollLeft > 0) he.scrollLeft = 0 } })
   // The app shell scrolls INSIDE a full-height container, so a "full page" screenshot stops at the viewport. Grow the
-  // viewport to the tallest scroll container's content (capped) and shoot that.
+  // viewport to the tallest scroll container's content (capped) and shoot that. The shell's menu rail (nav[aria-label=Main])
+  // is NOT a page: it scrolls on its own inside the screen's height, and growing the shot to ITS length drew 1,000–1,800 px
+  // of blank page beside it on every desktop capture (round-QZ reviewers S3/S5) — a band no user ever sees.
   const tall = await page.evaluate(() => {
     let max = document.documentElement.scrollHeight
     for (const el of Array.from(document.querySelectorAll("body *"))) {
       const cs = getComputedStyle(el)
       if (!/(auto|scroll)/.test(cs.overflowY)) continue
+      if (el.closest('nav[aria-label="Main"]')) continue
       const he = el as HTMLElement
       if (he.scrollHeight <= he.clientHeight + 4 || he.clientHeight < window.innerHeight * 0.5) continue
       const r = he.getBoundingClientRect()
