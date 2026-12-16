@@ -164,16 +164,17 @@ async function proposeLeadIntroPostcard(
 }
 
 /**
- * The Deal Coordinator's half of the tour recap's hand-off (wave 159 round Z, RA10). It opens ONE pending task for the buyer's
- * OWN agent. The plan's scope names that agent's USER id, and agents.id and users.id are disjoint (CLAUDE.md §3), so it crosses
+ * The Deal Coordinator's OFFER-PREP half of the tour recap's hand-off (wave 159 round Z, RA10). It opens ONE pending task for the buyer's
+ * OWN agent. (The UNDER-CONTRACT half is openDealDeskIntake below — wave 159 lane QL: at round Z both rode this function and the
+ * deal desk got a "Talk offer" task for a buyer whose offer had already been accepted.) The plan's scope names that agent's USER id, and agents.id and users.id are disjoint (CLAUDE.md §3), so it crosses
  * via agents.user_id INSIDE this tenant. An agent of another tenant, or none, opens nothing and says so. A refused read leaves
  * the signal open (null) so it is retried, and never reads as "no agent". A pending task already open for the same buyer, step
  * and title is not opened twice; the lookup carries the buyer, so another buyer's same-titled task never consumes this one's.
  */
-async function openTourOfferTask(signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }, stage: "deal_desk" | "offer_prep"): Promise<string | null> {
+async function openTourOfferTask(signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }): Promise<string | null> {
   const scope = (signal.payload?.scope ?? null) as { agentUserId?: unknown } | null
   const agentUserId = typeof scope?.agentUserId === "string" && scope.agentUserId ? scope.agentUserId : null
-  const step = stage === "offer_prep" ? "offer prep" : "deal desk"
+  const step = "offer prep"
   if (!agentUserId) return `the tour recap's ${step} hand-off names no agent — nothing opened (an unassigned buyer is the lead desk's)`
   const { data: agentRow, error: agentErr } = await ctx.supabase.from("agents").select("id")
     .eq("user_id", agentUserId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
@@ -183,7 +184,7 @@ async function openTourOfferTask(signal: ManagerSignal, ctx: { brokerageId: stri
   const homes = (Array.isArray(signal.payload?.homes) ? (signal.payload.homes as unknown[]) : []).filter((h): h is string => typeof h === "string" && h.trim().length > 0)
   const why = (Array.isArray(signal.payload?.why) ? (signal.payload.why as unknown[]) : []).filter((w): w is string => typeof w === "string")
   const where = homes.length ? homes.slice(0, 2).join("; ") + (homes.length > 2 ? ` and ${homes.length - 2} more` : "") : "the home they loved"
-  const title = (stage === "offer_prep" ? `Offer prep from the tour: ${where}` : `Talk offer — the buyer loved ${where}`).slice(0, 200)
+  const title = `Offer prep from the tour: ${where}`.slice(0, 200)
   const { data: open, error: openErr } = await ctx.supabase.from("tasks").select("id")
     .eq("brokerage_id", ctx.brokerageId).eq("assigned_to_agent_id", agentId).eq("source", "tour_recap_handoff")
     .eq("status", "pending").eq("title", title).filter("contact_id", signal.contactId ? "eq" : "is", signal.contactId ?? null).limit(1)
@@ -192,15 +193,140 @@ async function openTourOfferTask(signal: ManagerSignal, ctx: { brokerageId: stri
   const { error } = await ctx.supabase.from("tasks").insert({
     brokerage_id: ctx.brokerageId, contact_id: signal.contactId, assigned_to_agent_id: agentId,
     title,
-    description: [stage === "offer_prep" ? "The buyer's own lender is ready to bring into offer prep." : "Ask the buyer whether they want to write an offer.", ...why].join(" ").slice(0, 2000),
-    due_date: new Date(Date.now() + (stage === "offer_prep" ? 1 : 2) * 86_400_000).toISOString().slice(0, 10),
+    description: ["The buyer's own lender is ready to bring into offer prep.", ...why].join(" ").slice(0, 2000),
+    due_date: new Date(Date.now() + 1 * 86_400_000).toISOString().slice(0, 10),
     assignee_type: "agent", source: "tour_recap_handoff", status: "pending",
   })
-  return error ? null : `opened a ${step} task for the buyer's agent`
+  return error ? null : `opened an ${step} task for the buyer's agent`
 }
 
-/** A signal handler: acts on one signal, returns the action taken (or null to leave open). */
-export type SignalHandler = (signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }) => Promise<string | null>
+/** The stages a deal is UNDER CONTRACT in (the tour planner's own list — lib/kernel/tour-optimizer.ts readBuyerJourneyFacts). */
+const DEAL_DESK_STAGES: readonly string[] = ["UNDER_CONTRACT", "INSPECTION", "APPRAISAL", "FINANCING_PENDING", "CLOSING_PREP"]
+/** A deal-desk hand-off older than this is EXPIRED: the deal desk works from the deal's own record by then. */
+const DEAL_DESK_SIGNAL_TTL_DAYS = 14
+/** The task source of a deal-desk intake — one PENDING intake per deal (deal-specific idempotency). */
+export const DEAL_DESK_INTAKE_SOURCE = "deal_desk_intake"
+/** A handler's answer that the signal EXPIRED (consumeManagerSignals stores status 'expired' with the reason). */
+export const SIGNAL_EXPIRED_PREFIX = "expired: "
+const expiredSignal = (why: string) => `${SIGNAL_EXPIRED_PREFIX}${why}`
+
+/**
+ * THE DEAL DESK INTAKE (wave 159, lane QL — gate QZ16; replaces round Z's "Talk offer" task for an UNDER-CONTRACT buyer). The tour
+ * recap found the buyer's offer already accepted (planBuyerNextStep stage deal_desk) and handed the tour context to the Deal
+ * Coordinator, naming the deal (payload.transaction_id). The intake:
+ *   · re-reads the deal TENANT-PINNED — a deal of another workspace (or gone) opens nothing and says so (the foreign-event control);
+ *   · refuses a deal that is not this buyer's (contact_id or buyer_contact_id) — never another buyer's deal;
+ *   · EXPIRES the signal when the deal is no longer under contract (closed, lost, removed) or the hand-off is older than
+ *     DEAL_DESK_SIGNAL_TTL_DAYS — status 'expired' with the reason, never acted on late;
+ *   · opens ONE pending task BOUND TO THE DEAL (tasks.transaction_id) for the deal's buyer-side agent (transactions.buyer_agent_id,
+ *     else agent_id, else the recap's agent crossed via agents.user_id inside the tenant) — one per deal however many tours or
+ *     replays file it (looked up by deal, and a concurrent duplicate removes itself, counted);
+ *   · leaves the signal OPEN (null) on any refused read or write so the next consume retries it (recovery), never "checked and fine".
+ */
+async function openDealDeskIntake(signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }, now: Date = new Date()): Promise<string | null> {
+  const txId = typeof signal.payload?.transaction_id === "string" && signal.payload.transaction_id ? signal.payload.transaction_id : null
+  if (!txId) return "the deal desk hand-off names no deal — nothing opened (only an accepted offer reaches the deal desk)"
+  const ageDays = (now.getTime() - Date.parse(signal.createdAt)) / 86_400_000
+  if (Number.isFinite(ageDays) && ageDays > DEAL_DESK_SIGNAL_TTL_DAYS) return expiredSignal(`the deal desk hand-off is ${Math.floor(ageDays)} days old (past ${DEAL_DESK_SIGNAL_TTL_DAYS}) — the deal desk works from the deal's own record now; nothing opened late`)
+  const { data: deal, error: dErr } = await ctx.supabase.from("transactions").select("id, contact_id, buyer_contact_id, stage, deleted_at, agent_id, buyer_agent_id")
+    .eq("id", txId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (dErr) return null
+  const d = deal as { id: string; contact_id: string | null; buyer_contact_id: string | null; stage: string | null; deleted_at: string | null; agent_id: string | null; buyer_agent_id: string | null } | null
+  if (!d) return "the deal this hand-off names is not in this brokerage — nothing opened"
+  if (signal.contactId && d.contact_id !== signal.contactId && d.buyer_contact_id !== signal.contactId) return "the deal this hand-off names is not this buyer's — nothing opened"
+  if (d.deleted_at || !DEAL_DESK_STAGES.includes(String(d.stage))) return expiredSignal(`the deal is no longer under contract (${d.deleted_at ? "removed" : String(d.stage ?? "no stage").toLowerCase().replace(/_/g, " ")}) — the tour context is not filed on a closed, lost or removed deal`)
+  // Who takes it: the deal's buyer-side agent, else its agent, else the recap's agent (users.id → agents.id inside the tenant).
+  let agentId = d.buyer_agent_id ?? d.agent_id ?? null
+  if (!agentId) {
+    const scope = (signal.payload?.scope ?? null) as { agentUserId?: unknown } | null
+    const agentUserId = typeof scope?.agentUserId === "string" && scope.agentUserId ? scope.agentUserId : null
+    if (!agentUserId) return "the deal desk hand-off names no agent and the deal has none on record — nothing opened (the deal desk assigns one)"
+    const { data: ag, error: agErr } = await ctx.supabase.from("agents").select("id").eq("user_id", agentUserId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (agErr) return null
+    agentId = (ag as { id?: string | null } | null)?.id ?? null
+    if (!agentId) return "the deal desk hand-off names a user who is not an agent of this brokerage — nothing opened"
+  } else {
+    const { data: ag, error: agErr } = await ctx.supabase.from("agents").select("id").eq("id", agentId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (agErr) return null
+    if (!ag) return "the deal's agent is not an agent of this brokerage — nothing opened"
+  }
+  // ONE pending intake per DEAL (not per tour, not per title): a second tour, a replay or a re-publish finds it.
+  const pendingIntakes = () => ctx.supabase.from("tasks").select("id, created_at").eq("brokerage_id", ctx.brokerageId).eq("transaction_id", d.id).eq("source", DEAL_DESK_INTAKE_SOURCE).eq("status", "pending")
+  const { data: open, error: openErr } = await pendingIntakes().limit(1)
+  if (openErr) return null
+  if (Array.isArray(open) && open.length > 0) return "the deal desk intake for this deal is already open — the tour context is not filed twice"
+  const homes = (Array.isArray(signal.payload?.homes) ? (signal.payload.homes as unknown[]) : []).filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+  const tuning = (Array.isArray(signal.payload?.tuning) ? (signal.payload.tuning as unknown[]) : []).filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+  const stageWords = String(d.stage).toLowerCase().replace(/_/g, " ")
+  const where = homes.length ? homes.slice(0, 2).join("; ") + (homes.length > 2 ? ` and ${homes.length - 2} more` : "") : null
+  const at = now.toISOString()
+  const { data: ins, error: insErr } = await ctx.supabase.from("tasks").insert({
+    brokerage_id: ctx.brokerageId, transaction_id: d.id, contact_id: signal.contactId, assigned_to_agent_id: agentId,
+    title: `Deal desk intake: carry the tour notes into closing${where ? ` (${where})` : ""}`.slice(0, 200),
+    description: [
+      `The buyer is under contract (${stageWords}). Their tour notes come with the deal so inspection, appraisal and the closing checklist start from what they saw.`,
+      where ? `Homes they loved on the tour: ${where}.` : null,
+      tuning.length ? `In their own words (fair-housing screened): ${tuning.slice(0, 3).join("; ")}.` : null,
+    ].filter(Boolean).join(" ").slice(0, 2000),
+    due_date: new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10),
+    assignee_type: "agent", source: DEAL_DESK_INTAKE_SOURCE, status: "pending", auto_generated: true, tags: ["deal_desk", "tour_recap"], created_at: at, updated_at: at,
+  }).select("id")
+  if (insErr || !Array.isArray(ins) || ins.length !== 1) return null
+  const mine = (ins[0] as { id: string }).id
+  // A concurrent consume may have opened one in the same instant: the OLDEST stands, a later duplicate removes itself (counted).
+  const { data: all, error: allErr } = await pendingIntakes().order("created_at", { ascending: true }).order("id", { ascending: true })
+  if (!allErr && Array.isArray(all) && all.length > 1 && (all[0] as { id: string }).id !== mine) {
+    const { data: gone, error: delErr } = await ctx.supabase.from("tasks").delete().eq("id", mine).eq("brokerage_id", ctx.brokerageId).select("id")
+    if (delErr || !Array.isArray(gone) || gone.length !== 1) console.error(`[manager-signals] duplicate deal-desk intake ${mine} NOT removed (${delErr?.message ?? "matched no row"}) — two intakes are open on deal ${d.id}`)
+    return "the deal desk intake for this deal was opened by a concurrent run — the tour context is not filed twice"
+  }
+  return `opened the deal desk intake on the deal (${stageWords}) for its buyer-side agent, with the tour context`
+}
+
+/** A lead-desk hand-off older than this EXPIRES (the recap is stale by then; the lead desk works the contact on its own record). */
+const LEAD_DESK_SIGNAL_TTL_DAYS = 7
+
+/**
+ * THE LEAD DESK'S CONSUMER of an unassigned buyer's tour recap (wave 159, lane QL — at round Z `buyer_recap_lead_desk` was routed to
+ * the AI ISA with NO consumer: feed-only, so the recap of a buyer with no agent reached nobody). Leads belong to the BROKERAGE: the
+ * recap goes to the HUMAN lead desk (lib/auth/lead-visibility.ts leadDeskRecipientUserIds — the brokerage-wide lead seats; never the
+ * AI's own seat, never an agent) as ONE unread bell per seat per buyer, to qualify and place them. The buyer must still be this
+ * tenant's and still unassigned (an agent placed meanwhile → nothing to do, said). No seat resolvable → left OPEN (never "told
+ * nobody and called it done") until it expires after LEAD_DESK_SIGNAL_TTL_DAYS. A refused read or write leaves it open (retried).
+ * CROSS-LANE (lane QA): the recipients move to selectDecisionActor (lib/kernel/approval-authority.ts) when it merges.
+ */
+async function bellLeadDeskForBuyerRecap(signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }, now: Date = new Date()): Promise<string | null> {
+  const contactId = signal.contactId
+  if (!contactId) return "the lead desk recap names no buyer — nothing to place"
+  const ageDays = (now.getTime() - Date.parse(signal.createdAt)) / 86_400_000
+  if (Number.isFinite(ageDays) && ageDays > LEAD_DESK_SIGNAL_TTL_DAYS) return expiredSignal(`the tour recap is ${Math.floor(ageDays)} days old (past ${LEAD_DESK_SIGNAL_TTL_DAYS}) — the lead desk works the buyer from their own record now`)
+  const { data: c, error: cErr } = await ctx.supabase.from("contacts").select("id, agent_id, first_name, deleted_at").eq("id", contactId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (cErr) return null
+  const buyer = c as { id: string; agent_id: string | null; first_name: string | null; deleted_at: string | null } | null
+  if (!buyer || buyer.deleted_at) return "the buyer is not in this brokerage — nothing placed"
+  if (buyer.agent_id) return "the buyer was placed with an agent after the tour — the recap is theirs now; the lead desk has nothing to place"
+  const { data: already, error: aErr } = await ctx.supabase.from("notifications").select("id").eq("brokerage_id", ctx.brokerageId).eq("type", "buyer_recap_lead_desk").eq("entity_id", contactId).eq("is_read", false).limit(1)
+  if (aErr) return null
+  if (Array.isArray(already) && already.length > 0) return "the lead desk already holds this buyer's tour recap — not belled twice"
+  const { leadDeskRecipientUserIds } = await import("@/lib/auth/lead-visibility")
+  const ids = await leadDeskRecipientUserIds(ctx.supabase as never, ctx.brokerageId, { limit: 10 })
+  if (ids.length === 0) return null
+  const homes = (Array.isArray(signal.payload?.homes) ? (signal.payload.homes as unknown[]) : []).filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+  const who = buyer.first_name?.trim() || "A buyer"
+  const rows = ids.map((uid) => ({
+    user_id: uid, brokerage_id: ctx.brokerageId, contact_id: contactId, type: "buyer_recap_lead_desk",
+    title: `${who} toured homes with no agent assigned`.slice(0, 200),
+    body: `${homes.length ? `They rated ${homes.length === 1 ? "one home" : `${homes.length} homes`} highly (${homes.slice(0, 2).join("; ")}${homes.length > 2 ? " and more" : ""}). ` : ""}Qualify them and place them with an agent — leads belong to the brokerage, so no agent sees this recap until you do.`.slice(0, 1000),
+    entity_type: "contact", entity_id: contactId, priority: "medium", is_read: false, created_at: now.toISOString(),
+  }))
+  const { data: ins, error: insErr } = await ctx.supabase.from("notifications").insert(rows).select("id")
+  if (insErr || !Array.isArray(ins) || ins.length !== rows.length) return null
+  return `belled ${rows.length} lead desk seat${rows.length === 1 ? "" : "s"} to qualify and place the buyer, with the tour recap`
+}
+
+/** A signal handler: acts on one signal, returns the action taken (or null to leave open). A returned string that begins with
+ *  SIGNAL_EXPIRED_PREFIX marks the signal EXPIRED (with the reason) instead of consumed. */
+export type SignalHandler = (signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc; now?: Date }) => Promise<string | null>
 
 /**
  * THE MANAGERS OF ONE RECORD (wave 159, lane 159A4, §7.2). Seven handlers below picked "users of this tenant whose
@@ -3159,11 +3285,13 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     return error ? null : "opened a gated closing-prep task for the buyer's agent"
   },
 
-  // Shopping Agent → Deal Coordinator (wave 159 round Z, RA10 — the tour recap, lib/kernel/tour-optimizer.ts planBuyerNextStep):
-  // a buyer LOVED a home on tour. buyer_deal_desk_handoff = talk offer; buyer_offer_prep_handoff = offer prep with the lender
-  // the buyer already works with. Before this consumer existed both were routed here and silently skipped (no handler).
-  "deal_coordinator:buyer_deal_desk_handoff": (signal, ctx) => openTourOfferTask(signal, ctx, "deal_desk"),
-  "deal_coordinator:buyer_offer_prep_handoff": (signal, ctx) => openTourOfferTask(signal, ctx, "offer_prep"),
+  // Shopping Agent → Deal Coordinator (wave 159 round Z, RA10 — the tour recap, lib/kernel/tour-optimizer.ts planBuyerNextStep).
+  // buyer_deal_desk_handoff = the buyer is UNDER CONTRACT: the deal desk intake, bound to the deal (wave 159 lane QL — it was a
+  // "Talk offer" task at round Z); buyer_offer_prep_handoff = the buyer LOVED a home: offer prep with the lender they already work with.
+  "deal_coordinator:buyer_deal_desk_handoff": (signal, ctx) => openDealDeskIntake(signal, ctx, ctx.now),
+  "deal_coordinator:buyer_offer_prep_handoff": (signal, ctx) => openTourOfferTask(signal, ctx),
+  // Shopping Agent → AI ISA (wave 159 lane QL): an UNASSIGNED buyer's tour recap — the human lead desk qualifies and places them.
+  "ai_isa:buyer_recap_lead_desk": (signal, ctx) => bellLeadDeskForBuyerRecap(signal, ctx, ctx.now),
 
   // Finance Manager → Deal Coordinator (wave 51: from===to is an invalid route —
   // manager-signals.ts:58 validSignalRoute — so the pre-wave-51 finance_manager ->
@@ -4125,17 +4253,19 @@ for (const managerKey of Object.keys(MANAGERS)) {
  * sees them on the Command Center feed). Returns counts.
  */
 export async function consumeManagerSignals(
-  params: { brokerageId: string; toManager: ManagerKey; limit?: number },
+  params: { brokerageId: string; toManager: ManagerKey; limit?: number; now?: Date },
   client?: Svc,
-): Promise<{ consumed: number; skipped: number }> {
+): Promise<{ consumed: number; skipped: number; expired?: number; error?: string }> {
   const supabase = client ?? createServiceClient()
-  const { data } = await supabase
+  const { data, error: readErr } = await supabase
     .from("manager_signals")
     .select("id, from_manager, to_manager, signal_type, message, entity_type, entity_id, contact_id, payload, status, created_at")
     .eq("brokerage_id", params.brokerageId).eq("to_manager", params.toManager).eq("status", "open")
     .order("created_at", { ascending: true }).limit(params.limit ?? 50)
+  // FAIL CLOSED (wave 159, lane QL): a refused inbox read is SAID, never a quiet "nothing to consume".
+  if (readErr) { console.error(`[manager-signals] ${params.toManager} inbox unreadable for ${params.brokerageId}: ${readErr.message}`); return { consumed: 0, skipped: 0, expired: 0, error: readErr.message } }
 
-  let consumed = 0, skipped = 0
+  let consumed = 0, skipped = 0, expired = 0
   for (const row of (data ?? []) as any[]) {
     const signal: ManagerSignal = {
       id: row.id, fromManager: row.from_manager, toManager: row.to_manager,
@@ -4146,16 +4276,21 @@ export async function consumeManagerSignals(
     const handler = SIGNAL_HANDLERS[`${signal.toManager}:${signal.signalType}`]
     if (!handler) { skipped += 1; continue }
     let action: string | null = null
-    try { action = await handler(signal, { brokerageId: params.brokerageId, supabase }) }
+    try { action = await handler(signal, { brokerageId: params.brokerageId, supabase, ...(params.now ? { now: params.now } : {}) }) }
     catch (e) { console.error(`[manager-signals] handler failed for ${signal.id}:`, e); skipped += 1; continue }
     if (!action) { skipped += 1; continue }
-    const { error: consumeErr } = await supabase.from("manager_signals")
-      .update({ status: "consumed", consumed_at: new Date().toISOString(), consumed_action: action })
-      .eq("id", signal.id).eq("status", "open")
-    if (consumeErr) console.error(`[manager-signals] handled signal NOT marked consumed (it may be handled again): ${consumeErr.message}`)
-    consumed += 1
+    // An EXPIRED answer (wave 159, lane QL) closes the signal as 'expired' with its reason — never acted on late, never "consumed".
+    const isExpired = action.startsWith(SIGNAL_EXPIRED_PREFIX)
+    const { data: moved, error: consumeErr } = await supabase.from("manager_signals")
+      .update({ status: isExpired ? "expired" : "consumed", consumed_at: (params.now ?? new Date()).toISOString(), consumed_action: isExpired ? action.slice(SIGNAL_EXPIRED_PREFIX.length) : action })
+      .eq("id", signal.id).eq("status", "open").select("id")
+    if (consumeErr) { console.error(`[manager-signals] handled signal NOT marked ${isExpired ? "expired" : "consumed"} (it may be handled again): ${consumeErr.message}`); skipped += 1; continue }
+    // COUNTED: zero rows means another run closed it first — its handler acted; this one's answer is not counted twice.
+    if (!Array.isArray(moved) || moved.length !== 1) { skipped += 1; continue }
+    if (isExpired) expired += 1
+    else consumed += 1
   }
-  return { consumed, skipped }
+  return { consumed, skipped, expired }
 }
 
 export interface ManagerTalkLine {

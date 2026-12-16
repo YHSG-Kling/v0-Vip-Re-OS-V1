@@ -70,6 +70,8 @@ export async function GET(req: NextRequest) {
         for (const manager of consumers) {
           const c = await consumeManagerSignals({ brokerageId, toManager: manager }, supabase)
           consumed += c.consumed
+          // A refused inbox read is reported, never a quiet zero (wave 159, lane QL — consumeManagerSignals fails closed).
+          if (c.error) errors.push(`consume ${manager} ${brokerageId}: ${c.error}`)
         }
         // THE LIFETIME CHANGE ACTION (wave 145, lane 145F — owner ruling 14): the Sphere just answered its life-change lines
         // (respondToLifeChangeSignal → `sphere_signal_recorded`: the signal JOINED signal_reactivations). Each such lifetime signal

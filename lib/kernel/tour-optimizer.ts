@@ -416,6 +416,8 @@ export interface BuyerNextStepPlan {
   tuning: string[]
   /** What the fair-housing scan removed from the buyer's words before they travelled (labels, never the words). */
   fairHousingRemoved: string[]
+  /** The deal under contract a deal-desk step is about (wave 159 lane QL: the intake binds to THIS deal) — null for every other stage. */
+  deal: { transactionId: string; stage: string } | null
 }
 
 /**
@@ -444,7 +446,7 @@ export function planBuyerNextStep(
     : `no consented channel for this follow-up (${(["email", "sms", "voice"] as const).map((c) => f.consent[c]?.reason).filter(Boolean)[0]?.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "on file") ?? "no consent on record"}) — the agent decides how to reach them; nothing is sent`
   const lovedHomes = stops.filter((s) => s.interestLevel === "love_it").map((s) => s.propertyAddress)
   const likedHomes = stops.filter((s) => s.interestLevel === "like_it").map((s) => s.propertyAddress)
-  const base = { consent, channel, channelWhy, tuning, fairHousingRemoved: [...removed], lender: null as BuyerNextStepPlan["lender"] }
+  const base = { consent, channel, channelWhy, tuning, fairHousingRemoved: [...removed], lender: null as BuyerNextStepPlan["lender"], deal: null as BuyerNextStepPlan["deal"] }
 
   // Leads belong to the brokerage: an unassigned buyer is the lead desk's to qualify and place — never an agent's by default.
   if (!f.agentUserId) {
@@ -458,7 +460,7 @@ export function planBuyerNextStep(
   }
   const scope = { agentUserId: f.agentUserId, locationId: f.contactLocationId, refused: null }
   if (f.underContract) {
-    return { ...base, stage: "deal_desk", to: "deal_coordinator", signalType: "buyer_deal_desk_handoff", homes: lovedHomes, scope,
+    return { ...base, deal: { transactionId: f.underContract.transactionId, stage: f.underContract.stage }, stage: "deal_desk", to: "deal_coordinator", signalType: "buyer_deal_desk_handoff", homes: lovedHomes, scope,
       why: [`the buyer's offer was accepted (stage ${f.underContract.stage.toLowerCase().replace(/_/g, " ")}) — the deal desk takes the contract to closing with the tour context`] }
   }
   if (recap.loved > 0) {
@@ -900,7 +902,7 @@ export async function pushTourRecap(
     const sig = await publishManagerSignal({
       brokerageId: (tour as any).brokerage_id, fromManager: "shopping_agent", toManager: plan.to, signalType: plan.signalType,
       message: `Tour recap → ${plan.stage.replace(/_/g, " ")}: ${plan.why[0]}`, entityType: "tour", entityId: tourId, contactId: (tour as any).contact_id,
-      payload: { stage: plan.stage, homes: plan.homes, why: plan.why, channel: plan.channel, consent: plan.consent, lender_vendor_id: plan.lender?.vendorId ?? null, scope: plan.scope, tuning: plan.tuning },
+      payload: { stage: plan.stage, homes: plan.homes, why: plan.why, channel: plan.channel, consent: plan.consent, lender_vendor_id: plan.lender?.vendorId ?? null, scope: plan.scope, tuning: plan.tuning, ...(plan.deal ? { transaction_id: plan.deal.transactionId, deal_stage: plan.deal.stage } : {}) },
     }, supabase)
     if (!sig.ok) console.error(`[tour-optimizer] tour ${tourId}: the ${plan.stage} hand-off was not filed — ${sig.reason}`)
   }
