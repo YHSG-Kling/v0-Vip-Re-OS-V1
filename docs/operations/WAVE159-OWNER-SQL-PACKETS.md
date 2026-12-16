@@ -3173,3 +3173,305 @@ No table, column or CHECK changes. No code names the function.
 - business-cards staying public is the owner's question.
 
 **Owner one-liner.** Once this runs, listing photos and videos can be changed only by the listing's own brokerage staff and the booked photographer. Today any account in any brokerage can overwrite or delete them. Nobody loses the ability to view public media.
+
+---
+
+## Packet — m1580: a signed-in seat never reads an on-camera release; the render check reads it behind its gate (round QZ, lane SQ-RS, m1470 F3)
+
+File: `supabase/migrations/m1580-a-signed-in-seat-never-reads-an-on-camera-release-the-render-check-reads-it-behind-its-gate.sql` (wave 159 round QZ, lane SQ-RS; m1470 review finding F3; N28 row PV-m1470-on_camera_releases-SELECT-authenticated). It is independent of every other packet. It must run only AFTER lane SQ-RS's code commit `538e41ba4` is deployed.
+
+**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §2).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`, or the integrator through the Supabase MCP under the owner's §10 authorization of 2026-12-15. No lane applies it. It is one transaction.
+
+Step 0 (file lines 60–74) refuses the whole packet, changing nothing, in three cases:
+- the table is missing;
+- `on_camera_releases_tenant_select` is not the m1470 text (md5(qual) `a7405170b6f551c8fda57792150b3ee8`);
+- the service-role policy is missing.
+
+**Why** (file lines 12–25). m1470 gave `authenticated` SELECT on `on_camera_releases`, with the row policy `tenant AND is_tenant_staff_seat()`. So every staff seat of the tenant, every agent included, reads every release:
+- the subject's name;
+- a minor's guardian's name and relationship;
+- the signed name;
+- the revocation reason.
+
+Nobody ruled that, and no screen reads it. All five code sites that touch the table are in `lib/video/video-staging.ts` and use its `svc` parameter. The two callers that handed it a SESSION client now pass the service client after the gate they already pass (`app/api/did/generate-video/route.ts`; `lib/kernel/video.ts` `submitVideoGenerationJob`; `lib/video/video-render-hold.ts` `releaseReader`). No session-client path reads the table, so the narrowest correct reach is none.
+
+**The change** (SQL lines 76–81): `REVOKE SELECT ON public.on_camera_releases FROM authenticated;` and `DROP POLICY on_camera_releases_tenant_select`. The service-role policy and both triggers stay. There is no table, column or CHECK change, so there is no cache to regenerate. Tombstone (file lines 54–56): the survivor for every legitimate read is the service-client path in `lib/video/video-staging.ts`.
+
+**BEFORE readback** (file lines 34–36):
+- query 1: two policies:
+  - `on_camera_releases_tenant_select`: SELECT, `{authenticated}`, md5(qual) `a7405170…`;
+  - `service_role_on_camera_releases`: ALL, `{service_role}`;
+- query 2: `has_table_privilege('authenticated', 'public.on_camera_releases', 'SELECT')` = t.
+
+The table has 0 rows live.
+
+**AFTER readback** (file lines 38–44):
+- **Positive:** `service_role` holds SELECT, its policy is unchanged, and a release written in a rolled-back block is read back by the service role (1).
+- **Negative:** `authenticated` and `anon` hold no SELECT. A signed-in agent, broker and admin of the release's own tenant each get 42501. `on_camera_releases_tenant_select` no longer exists. N28's PV-m1470-on_camera_releases-SELECT-authenticated reads REFUSED.
+
+**Proof, 2026-12-16** (round QZ evidence 10-sqrs.md §2; NOT applied). One DO block executed this file's Step 0 (md5 `46d07faa…`), body (`575ef797…`) and rollback (`5f9a102b…`) on a fixture release in tenant A.
+- BEFORE, the agent read the release (1): the hole, seen.
+- AFTER, A4–A12 were all PASS: service_role reads 1; agent, broker and admin get 42501; one policy is left; the triggers are kept.
+- Step 0 refused a rerun.
+- The rollback restored the qual md5 and the grant.
+
+The proof ended in RAISE: 35 PASS / 0 FAIL across m1580 and m1581.
+
+**Rollback** (file lines 46–52, exact): GRANT SELECT back to `authenticated` and recreate the m1470 policy. Use it only if a release read breaks, because it brings the exposure back.
+
+**Code waiting on this packet:** none. The code it needs is already committed (`538e41ba4`). Applied before that code is deployed, a render with a real person on camera is HELD ("the on-camera releases could not be read"). That fails closed, never as a leak, but a legitimate render waits.
+
+**Owner one-liner.** Once this runs, an on-camera release (who appeared, a minor's guardian, the signature) is read only by the system when it checks a video. Today every agent in the brokerage can read every release.
+
+---
+
+## Packet — m1581: a newsletter row stays in the tenant of the seat that writes it (round QZ, lane SQ-RS, N28 XT-m1535 N-A / N-B)
+
+File: `supabase/migrations/m1581-a-newsletter-row-stays-in-the-tenant-of-the-seat-that-writes-it.sql` (wave 159 round QZ, lane SQ-RS; N28 rows XT-m1535-newsletter_campaigns-N-A and N-B). It is independent of every other packet and does not touch m1535's columns or trigger.
+
+**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §2).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
+
+Step 0 (file lines 63–78) refuses in two cases:
+- the four policies are not the measured text (md5 `7d8b833e…` ×3 qual, update with_check `7d8b833e…`, insert with_check `d01c7751…`);
+- any row with `brokerage_id IS NULL` exists, since that row would vanish from every seat.
+
+**Why** (file lines 9–22). All four row policies of `newsletter_campaigns` carry `(brokerage_id IS NULL) OR (brokerage_id = current_user_brokerage_id())`, in USING and in WITH CHECK. So a seat may:
+- set its own row's tenant to NULL (N28 N-A / N-B: ALLOWED);
+- insert a tenant-less row.
+
+Every seat of EVERY tenant then reads, updates and deletes that row. The code has no tenant-less newsletter. The comment-stripped census found 87 `.from("newsletter_campaigns")` sites in 37 files, with no `brokerage_id.is.null` read and no `brokerage_id: null` write. Every writer stamps the actor's tenant.
+
+**The change** (SQL lines 80–95). ALTER POLICY on all four, to `brokerage_id = public.current_user_brokerage_id()`, in USING and WITH CHECK. The insert keeps `AND public.is_tenant_staff_seat()`. There is no table, column or CHECK change, so there is no cache to regenerate.
+
+**BEFORE readback** (file lines 34–37):
+- query 1: the four policies with the md5s above;
+- query 2: rows with no tenant = 0.
+
+Live: 0 rows.
+
+**AFTER readback** (file lines 39–45):
+- **Positive:** a staff seat reads, inserts, updates and deletes a newsletter row of its own tenant (1 each).
+- **Negative:** the same seat setting its own row to `brokerage_id = NULL` is refused (42501), as is inserting a row with no tenant (42501) and moving its row to the other tenant (42501). A seat of the other tenant reads, updates and deletes 0 of that tenant's rows, and 0 of a tenant-less row written by the server. N28's XT-m1535-newsletter_campaigns-N-A and N-B read REFUSED.
+
+**Proof, 2026-12-16** (round QZ evidence 10-sqrs.md §2; NOT applied). One DO block executed this file's Step 0 (`266470c8…`), body (`ee3df19d…`) and rollback (`f1fd20cc…`).
+- BEFORE: N1–N4 ALLOWED, the hole seen four ways.
+- AFTER: N5–N16 PASS.
+- Step 0 refused a rerun.
+- The rollback restored all four md5s.
+
+The proof ended in RAISE: 35 PASS / 0 FAIL across m1580 and m1581.
+
+**Rollback** (file lines 46–57, exact): it restores the four null-tenant arms, and with them the cross-tenant row.
+
+**Code waiting on this packet:** none.
+
+Same shape elsewhere, not changed here: `ai_video_projects` carries the identical null-tenant arm on its four policies. It needs its own census and packet.
+
+**Owner one-liner.** Once this runs, a newsletter always belongs to the brokerage that wrote it. Today a newsletter can be set to "no brokerage", and every other brokerage can then read, change or delete it.
+
+---
+
+## Packet — m1582: an office admin reaches the contacts and listings of its office, and never a listing's private terms (round QZ, lane SQ-RS, N28 seat-B rows)
+
+File: `supabase/migrations/m1582-an-office-admin-reaches-the-contacts-and-listings-of-its-office-and-never-a-listings-private-terms.sql` (wave 159 round QZ, lane SQ-RS; N28 rows XT-m1350-POS-B, XT-m1375-POS-B, XT-m1472-POS-B, SE-m1379-contacts-POS-B and the 27 "seat B may write no contacts row of its own tenant" rows). It runs after m1375, m1388 and m1472, which are all in the ledger. It is independent of m1580, m1581 and m1583–m1585.
+
+**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §3).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
+
+Step 0 (file lines 148–164) refuses in four cases:
+- `broker_office_reaches_contact` is not m1375's text (md5(pg_get_functiondef) `63f3a5a1…`);
+- `listing_private_terms_reachable` is not m1388's (`86c1d52a…`);
+- `broker_read_brokerage_listings` is not the measured qual (`b54e2273…`);
+- `authenticated` can read `listings.commission_rate`, which means m1472 is not in force.
+
+**Why** (file lines 11–39). A tenant seat typed `admin` or `broker_admin` reads 0 of its own tenant's contacts and listings, and writes none (N28 after m1565). No listings SELECT policy admits it, and m1375's office predicate admits `broker` / `broker_owner` only. The rule is already decided:
+- OC-2 (owner, 2026-12-03): "owners should be tenant wide and brokers should be per location".
+- Wave 158 (W157 §9 #10) admitted admin / broker_admin to `lib/auth/contact-access.ts` `RECORD_ADMIN_USER_TYPES`, judged by the ONE office scope, `resolveRecordGateScope`.
+- m1375's own header says "THE RULE IS THE CODE'S", but its SQL kept two of the code's four seats.
+- `lib/auth/agent-work-oversight.ts` applies the same office scope to listings for "broker / broker admin / owner / admin", and keeps `PRIVATE_TERMS_OFFICE_SEATS` to broker / broker_owner.
+
+Nothing new is decided here. The SQL is made to hold the code's seat set.
+
+**The change** (SQL lines 166–245):
+- `broker_office_reaches_contact()` admits `admin`, `broker`, `broker_admin` and `broker_owner`, with the office scope unchanged. This is the USING of the contacts read, update and delete policies, so an admin seat may now read, update and delete the contacts of its office scope, exactly as the server already lets it.
+- `listing_private_terms_reachable()`: its office arm names `current_user_type() IN ('broker', 'broker_owner')` itself, so its answer is unchanged. Private terms do not widen, and m1472's column REVOKE is untouched.
+- `broker_read_brokerage_listings` keeps its broker / broker_owner tenant arm and gains `OR broker_office_reaches_contact(…)`.
+- Contact INSERT and every listing write are NOT changed.
+- There is no table, column or CHECK change, so there is no cache to regenerate.
+
+**BEFORE readback** (file lines 52–56):
+- md5(pg_get_functiondef) of `broker_office_reaches_contact` = `63f3a5a1…`;
+- md5(pg_get_functiondef) of `listing_private_terms_reachable` = `86c1d52a…`;
+- md5(qual) of `broker_read_brokerage_listings` = `b54e2273…`.
+
+**AFTER readback** (file lines 58–68):
+- **Positive:**
+  - a tenant admin seat (one office in its tenant) reads its tenant's contact and listing (1 each), and updates and deletes the contact (1);
+  - an admin and a broker_admin pinned to office 1 of a two-office tenant read office 1's contact and listing;
+  - a broker's counts are unchanged, and a broker still reaches private terms in its office scope.
+- **Negative:**
+  - the admin reads 0 contacts and 0 listings of the other tenant;
+  - the office-1 seats read and update 0 of office 2;
+  - admin and broker_admin do NOT reach a listing's private terms (`listing_private_terms_reachable` = f) except on their own listing;
+  - SELECT of `commission_rate` is refused 42501;
+  - contact INSERT is still refused 42501;
+  - moving a contact to another tenant is refused 42501;
+  - an admin's listing UPDATE matches 0.
+
+**Proof, 2026-12-16** (round QZ evidence 10-sqrs.md §3; NOT applied). One DO block executed this file's Step 0 (`af8c654f…`), body (`962336de…`) and rollback (`b5cb488d…`), using two-office fixtures in tenant A and fixtures in tenant B.
+- BEFORE: B1/B2 showed the gap (0), and B4/B5 showed that a broker fixture reads the same rows (1).
+- AFTER: P1–P15 and N1–N16 all PASS.
+- Step 0 refused a rerun.
+- The rollback restored all three md5s, and R4 shows the gap back.
+
+The proof ended in RAISE: 50 PASS / 0 FAIL.
+
+**Rollback** (file lines 69–141, exact): it restores m1375's and m1388's bodies byte for byte, and the listings policy's measured text.
+
+**Code waiting on this packet:** none. After it is stamped, `scripts/wave159-qr-guard.ts` C3 should read the private-terms seat pair from this file's `listing_private_terms_reachable` instead of m1375's seat arm.
+
+Not closed here:
+- the seat-B listings and transactions WRITE rows: no ruling gives an admin seat listing or deal write reach through the session;
+- an UNPINNED admin in a tenant with two or more offices still reaches nothing by office (m1375's rule). A tenant-wide owner seated as `admin` needs the tenant leadership grant (m1349).
+
+**Owner one-liner.** Once this runs, your office admins see the contacts and listings of the office they run, as the app already allows, and still never see a listing's private commission or walk-away terms. Today the database shows them nothing.
+
+---
+
+## Packet — m1583: a vendor seat reads only the bookings of its own tenant (round QZ, lane SQ-RS, m1565 review F7 (a))
+
+File: `supabase/migrations/m1583-a-vendor-seat-reads-only-the-bookings-of-its-own-tenant.sql` (wave 159 round QZ, lane SQ-RS; the m1565 independent review, finding F7 (a), evidence 05-m1565-independent-review.md). It runs BEFORE m1585, whose Step 0 refuses until this policy reads the text below. It is independent of m1584.
+
+**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
+
+Step 0 (file lines 47–57) refuses in two cases:
+- `vendor_bookings_vendor_read_own` is not the measured qual (`6d064c83…`);
+- `is_current_user_vendor(uuid)` has drifted (`5830c22f…`).
+
+**Why** (file lines 9–16). `vendor_bookings_vendor_read_own` is `vendor_id IN (the caller's vendor ids)`, with no tenant predicate. A platform vendor (`vendors.brokerage_id` NULL, live `d0…25`) is shared across tenants. So a tenant-B vendor seat linked to it reads every tenant's bookings of that vendor: who booked, the cost, notes, the contact. The sibling `vendor_bookings_vendor_update_own` (m965) already pins the tenant.
+
+**The change** (SQL lines 59–64). `ALTER POLICY vendor_bookings_vendor_read_own USING ((brokerage_id = current_user_brokerage_id()) AND is_current_user_vendor(vendor_id))`, which is the update policy's predicate word for word. There is no table, column or CHECK change.
+
+**BEFORE readback** (file lines 27–29): the three `vendor_bookings` policies:
+- `vb_brokerage` `a7405170…`;
+- `vendor_bookings_vendor_read_own` `6d064c83…`;
+- `vendor_bookings_vendor_update_own` `ba80dc7c…`/`ba80dc7c…`.
+
+Live: 0 bookings.
+
+**AFTER readback** (file lines 31–35):
+- **Positive:** md5(qual) of read_own = `ba80dc7c…`. A vendor seat reads its vendor's booking in its own tenant (1), and a staff seat of that tenant still reads it (1).
+- **Negative:** a vendor seat of the OTHER tenant, linked to the same shared vendor, reads 0 of that booking.
+
+**Proof, 2026-12-16** (round QZ evidence 10-sqrs.md §4; NOT applied). One DO block executed Step 0 (`2f00a94f…`), body (`1d11d18a…`) and rollback (`349d3805…`).
+- BEFORE: K1/K2 showed the cross-tenant read (1 each).
+- AFTER: K5–K11 all PASS.
+- Step 0 refused a rerun.
+- The rollback restored `6d064c83…`, and R7 shows the hole back.
+
+The proof ended in RAISE: 59 PASS / 0 FAIL across m1583–m1585.
+
+**Rollback** (file lines 37–43, exact). Run m1585's rollback FIRST if m1585 is in force.
+
+**Code waiting on this packet:** none.
+
+**Owner one-liner.** Once this runs, a vendor that works for several brokerages sees only the bookings of the brokerage the person signing in belongs to. Today it sees every brokerage's bookings of that vendor.
+
+---
+
+## Packet — m1584: a vendor seat reaches a deal or a contact only in its own tenant (round QZ, lane SQ-RS, m1565 review F7 (b))
+
+File: `supabase/migrations/m1584-a-vendor-seat-reaches-a-deal-or-a-contact-only-in-its-own-tenant.sql` (wave 159 round QZ, lane SQ-RS; the m1565 independent review, finding F7 (b), and its twin on contacts). It is independent of every other packet.
+
+**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
+
+Step 0 (file lines 120–129) refuses unless both of these hold:
+- `vendor_has_transaction_access` is the measured text (`41ff964f…`);
+- `vendor_has_contact_access` is the measured text (`74b9e729…`).
+
+**Why** (file lines 9–21). `transactions_vendor_scoped_read` and `contacts_vendor_scoped_read` have no outer tenant predicate. Their functions pin each arm to the ROW's tenant, never the SEAT's. The review saw it live: a tenant-B vendor seat linked to the shared vendor read a tenant-A deal through tenant A's assignment row. `vendor_has_contact_access` also ran without a pinned `search_path`. `documents_tenant_select` calls the transaction function under an outer tenant pin, so it is not open, and it is unchanged.
+
+**The change** (SQL lines 131–206). Both functions first require that the deal or the contact is in the SEAT's tenant (`current_user_brokerage_id()`, from `auth.uid()`). Every existing arm is kept exactly. `vendor_has_contact_access` also refuses a NULL id and gains `SET search_path = public, pg_temp`. There is no table, column or CHECK change.
+
+**BEFORE readback** (file lines 31–33):
+- `vendor_has_transaction_access` md5(pg_get_functiondef) `41ff964f…`, proconfig `search_path=public, pg_temp`;
+- `vendor_has_contact_access` `74b9e729…`, proconfig NULL.
+
+**AFTER readback** (file lines 35–41):
+- **Positive:** a tenant-A vendor seat linked to the shared vendor reads tenant A's deal through tenant A's assignment (1), and tenant A's contact through its active grant (1). A tenant-A seat of a full-access tenant-A vendor reads its own tenant's deal and contact (1).
+- **Negative:** a tenant-B seat linked to the same vendor reads 0 of that deal and 0 of that contact. A tenant-B seat of the tenant-A full-access vendor reads 0 of both. `vendor_has_contact_access(NULL)` = f.
+
+**Proof, 2026-12-16** (round QZ evidence 10-sqrs.md §4; NOT applied). One DO block executed Step 0 (`b3a9f1af…`), body (`b118d7ea…`) and rollback (`23786799…`).
+- BEFORE: T1, T3, C1 and C3 showed the holes (1 each).
+- AFTER: T5–T9 and C4–C8 all PASS.
+- Step 0 refused a rerun.
+- The rollback restored both md5s and proconfig NULL, and R8 shows the hole back.
+
+The proof ended in RAISE: 59 PASS / 0 FAIL across m1583–m1585.
+
+**Rollback** (file lines 43–109, exact): the live bodies, byte for byte. The contact function's search_path is unpinned again.
+
+**Code waiting on this packet:** none.
+
+Not changed here: `transaction_milestones_tenant_insert`'s WITH CHECK is `((brokerage_id IS NULL) OR (brokerage_id = current_user_brokerage_id())) AND (is_tenant_staff_seat() OR (transaction_id IS NOT NULL AND is_assigned_vendor_on_transaction(transaction_id)))`. By its text, a vendor seat could insert a tenant-less milestone on another tenant's deal assigned to its shared vendor. That was read from the policy, NOT probed, and it needs its own probe, census and packet.
+
+**Owner one-liner.** Once this runs, a vendor sees a deal or a client only inside the brokerage its user belongs to. Today a vendor shared by two brokerages can open one brokerage's deal from the other brokerage's account.
+
+---
+
+## Packet — m1585: a vendor seat reads no agents row, and still sees the agent who assigned it (round QZ, lane SQ-RS, m1565 review F7 (c))
+
+File: `supabase/migrations/m1585-a-vendor-seat-reads-no-agents-row-and-still-sees-the-agent-who-assigned-it.sql` (wave 159 round QZ, lane SQ-RS; the m1565 independent review, finding F7 (c)). It runs AFTER m1583: Step 0 refuses until `vendor_bookings_vendor_read_own` reads m1583's text.
+
+**Status: NOT APPLIED.** It was proven only inside one rolled-back transaction (2026-12-16, round QZ evidence 10-sqrs.md §4).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, or the integrator through the Supabase MCP under the owner's §10 authorization. It is one transaction.
+
+Step 0 (file lines 94–108) refuses in three cases:
+- `agents_read_brokerage` is not the measured qual (`b3e6f364…`);
+- `vendor_seat_counterpart_user_ids()` is not m1565's text (`c40cdc30…`);
+- m1583 is not in force (read_own `ba80dc7c…`).
+
+**Why** (file lines 10–27). `agents_read_brokerage` admits a seat typed `vendor` (and `lender`, which is no user type, per CLAUDE.md §4 and m603) to every agents row of its tenant. That includes `commission_split`, `transaction_fee`, `desk_fee` and `ytd_gci`. CLAUDE.md §5: "Contacts, lenders and vendors see no financials — only their own." The review measured vendor seats reading agents = 4.
+
+A comment-stripped census of 1,014 `.from("agents")` sites found no vendor or lender session path that reads agents. The one dependent is m1565's helper: it copied the policy's list so that a vendor still sees the ASSIGNING agent's users row. So the helper is restated:
+- the booker arm takes m1583's tenant pin;
+- the assigner arm pins the agent's tenant directly.
+
+**The change** (SQL lines 110–151):
+- `agents_read_brokerage` drops `'lender'` and `'vendor'`, with every other seat unchanged;
+- `CREATE OR REPLACE vendor_seat_counterpart_user_ids()`, with the same signature, SECURITY DEFINER and `search_path=''`, and a new COMMENT.
+
+There is no table, column or CHECK change.
+
+**BEFORE readback** (file lines 37–39):
+- md5(qual) of `agents_read_brokerage` = `b3e6f364…`;
+- md5(pg_get_functiondef) of `vendor_seat_counterpart_user_ids()` = `c40cdc30…`.
+
+**AFTER readback** (file lines 41–46):
+- **Positive:** an agent, a broker and the tenant-B admin read the same agents rows as before (4 / 4 / 1). A vendor seat reads the same users rows as before (3), including the booker and the assigning agent.
+- **Negative:** each vendor seat reads 0 agents rows. Its helper no longer returns a booker of another tenant, and it reads 0 of tenant B's booker.
+
+**Proof, 2026-12-16** (round QZ evidence 10-sqrs.md §4; NOT applied). One DO block executed Step 0 (`e535b32a…`), body (`279a3b34…`) and rollback (`9f41d6fa…`).
+- This Step 0 run BEFORE m1583 refused (the order guard).
+- BEFORE: G1/G2 showed vendors reading 4 and 1 agents rows.
+- AFTER: G6–G11 and H6–H11 all PASS.
+- Step 0 refused a rerun.
+- The rollback restored both md5s, and R9 shows the hole back.
+
+The proof ended in RAISE: 59 PASS / 0 FAIL across m1583–m1585.
+
+**Rollback** (file lines 48–90, exact). It restores m1565's helper byte for byte and the 13-name policy. Run it BEFORE m1583's rollback.
+
+**Code waiting on this packet:** none.
+
+**Owner one-liner.** Once this runs, a vendor no longer sees your agents' splits, fees or production. It still sees the name of the agent who hired it. Today any vendor account can read every agent's money in the brokerage.

@@ -257,6 +257,9 @@ export async function POST(request: NextRequest) {
         script,
         projectId: video_project_id,
         title: "Held video script (render blocked)",
+        // Owner packet m1580 (wave 159 round QZ, lane SQ-RS): no signed-in role reads on_camera_releases, so the release check
+        // reads through the service client created above, after requireAuth — the tenant is the session's (auth.brokerageId).
+        releaseReader: ownershipReader,
       })
       if (hold.hold) {
         // Record the hold ON THE PROJECT so the board and the admin queue can

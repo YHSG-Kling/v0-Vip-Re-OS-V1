@@ -423,7 +423,16 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // m1571-a-private-document-is-reached-only-through-the-deal-contact-or-license-it-belongs-to.sql (supersedes the staged m875),
 // m1572-a-signed-in-seat-writes-public-media-only-into-its-own-tenant-listing-or-seat-folder.sql (OWNER-SQL §L3 / §M.1).
 // 8 + 3 = 11, every file named. When the integrator retires m855 and m875 in favor of m1570 and m1571, this drops by two.
-const NOT_APPLIED_BASELINE = 11 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 8 → 14 (wave 159 round QZ, lane SQ-RS, 2026-12-16 — six owner SQL packets, NOT APPLIED, each proven only inside a rolled-back
+// transaction; the OWNER runs them): m1580-a-signed-in-seat-never-reads-an-on-camera-release-the-render-check-reads-it-behind-its-gate.sql,
+// m1581-a-newsletter-row-stays-in-the-tenant-of-the-seat-that-writes-it.sql,
+// m1582-an-office-admin-reaches-the-contacts-and-listings-of-its-office-and-never-a-listings-private-terms.sql,
+// m1583-a-vendor-seat-reads-only-the-bookings-of-its-own-tenant.sql,
+// m1584-a-vendor-seat-reaches-a-deal-or-a-contact-only-in-its-own-tenant.sql,
+// m1585-a-vendor-seat-reads-no-agents-row-and-still-sees-the-agent-who-assigned-it.sql. 8 + 6 = 14, every file named. Sibling QZ
+// lanes bump this line for their own packets — the integrator sums them.
+// 11 + 6 = 17 after the integrator merged both lanes (SQ-ST m1570-m1572, SQ-RS m1580-m1585), every file named above.
+const NOT_APPLIED_BASELINE = 17 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate
