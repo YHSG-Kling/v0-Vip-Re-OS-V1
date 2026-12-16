@@ -104,6 +104,7 @@ import type { DeclaredAffiliationInput } from "@/lib/kernel/brokerage-identity"
 import { invitationLandingUrl } from "@/lib/platform/site-url"
 import { tierCarriesOffices } from "@/lib/kernel/tier-role-matrix"
 import { RESPONSIBILITY_ROLES, RESPONSIBILITY_STANDINGS, RESPONSIBILITIES_KEY, parseResponsibilities, type ResponsibilityRole, type ResponsibilityStanding, type ScopedResponsibility } from "@/lib/kernel/resolve-user-office"
+import type { TelephoneSpendVerdict } from "@/lib/billing/phone-plan-resolve"
 
 export type CanonicalTier = "solo_agent" | "team" | "brokerage" | "multi_location"
 export const CANONICAL_TIERS: readonly CanonicalTier[] = ["solo_agent", "team", "brokerage", "multi_location"]
@@ -227,6 +228,9 @@ export interface TenantProvisioningRecord {
   /** What the structure was asked to provision, kept only while it is incomplete so a resume finishes the SAME
    *  request (initial agents' names and emails are the tenant's own staff, on the tenant's own row). */
   structure_input?: TenantStructureInput | null
+  /** Wave 159 QZ (lane QC2 — QZ08): the website / telephone / domain plan recorded at subscription (planTenantPresence).
+   *  Not a step: it reads only, buys nothing and calls no provider; the live board derives the same lines on every read. */
+  presence?: TenantPresenceRecord
 }
 
 export interface TenantReadinessVerdict { ready: boolean; blockers: string[]; checkedAt: string }
@@ -989,6 +993,9 @@ async function runProvisioningSteps(ctx: ProvisioningCtx): Promise<StepOutputs> 
     record.readiness = { ready: false, blockers: [`readiness evaluation threw: ${(e as Error).message}`], checkedAt: nowIso() }
   }
   out.readiness = record.readiness
+  // 10b. THE PRESENCE PLAN (wave 159 QZ, lane QC2 — QZ08): the website the baseline just minted, the main number PENDING with
+  //      its owner and its spend, every office / team / agent line — recorded on the same write as the verdict. Reads only.
+  await planTenantPresence(service, brokerageId, record, extrasSkipped)
   if (provisioningComplete(record)) record.completed_at = nowIso()
   await persistProvisioningRecord(service, brokerageId, record)
 
@@ -1968,4 +1975,571 @@ export async function moveSeatToTeam(svc: Svc, p: {
     },
     { client: svc as never },
   )
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// ── WEBSITE AND TELEPHONE PRESENCE (wave 159 round QZ, lane QC2 — gate QZ08) ──────────────────────────────────────────
+// Owner, verbatim: "an area for their website that gets created when they purchase the subscription and numbers. their
+// users (agents or team leads) get websites and number options and each branch location too."
+//
+// Folded into the ONE provisioning core, like the structure above (the import budget's union is full — no new module).
+//   · ONE BOARD per tenant (readPresenceFacts → buildPresenceBoard): every OWNER — the brokerage, each office, each team, each agent — with its
+//     website, its telephone number and its domain, each line in one of four states (live / pending / on hold / not set up)
+//     with the exact next step, WHO owns that step (a role and a name, never an id) and what it costs. Derived from live rows on
+//     every read, never a cached "done":
+//       website    brokerage /site/<slug> (minted by the operating baseline at subscription); office /site/<slug>?office=<code>
+//                  (app/site/[slug], the same storefront narrowed to that office's agents); team /team/<public_slug>; agent
+//                  /p/<public_slug>. A team's or an agent's address is minted HERE (mintPresenceWebsite — agents.public_slug and
+//                  teams.public_slug had readers and no writer in the app), by the people who run that team or office.
+//       telephone  tenant_phone_numbers by owner (brokerage / team / agent). An OFFICE number is a 'brokerage' line that names
+//                  its office — owner packet m1495 (tenant_phone_numbers.location_id) — and is HELD in words until it is
+//                  applied, detected by a live probe.
+//       domain     the brokerage's tenant_custom_domains rows (connected through app/actions/custom-domains.ts) and, for an
+//                  office, team or agent, a RECORDED ownership proof (the TXT record a person checks — never assumed; a
+//                  verified one is held, because the website router serves brokerage domains only).
+//   · THE PROVISIONING RECORD (record.presence — not a step; the step vocabulary is the readiness contract's): every door
+//     reaches runProvisioningSteps, and right after the operating baseline mints the website the plan is stamped on
+//     brokerages.billing_metadata.provisioning — the website live or pending, the main number PENDING with its owner and its
+//     spend. Provisioning buys nothing, changes no DNS and calls no provider: `purchases: 0` and `provider_calls: 0` are
+//     recorded as the literal facts they are.
+//   · REQUESTS (brokerage_settings.settings.presence_requests, through THE ONE settings writer mergeBrokerageSettings): a
+//     number or a domain asked for an office, team or agent is RECORDED pending, never bought — the purchase is the existing
+//     door (app/actions/phone-provisioning.ts purchaseBrokerageNumberAction → lib/voice/number-provisioning.ts provisionNumber),
+//     which refuses a PAID number without a recorded monthly telephone spending cap it fits (judgeTelephoneSpend).
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** The owner of a website, number or domain. ONE spelling — organization_members.scope_kind's ("location" is an office). */
+export const PRESENCE_OWNER_KINDS = ["tenant", "location", "team", "agent"] as const
+export type PresenceOwnerKind = (typeof PRESENCE_OWNER_KINDS)[number]
+export const PRESENCE_OWNER_LABELS: Record<PresenceOwnerKind, string> = { tenant: "Brokerage", location: "Office", team: "Team", agent: "Agent" }
+export const PRESENCE_STATES = ["live", "pending", "held", "not_set_up"] as const
+export type PresenceState = (typeof PRESENCE_STATES)[number]
+export const PRESENCE_STATE_LABELS: Record<PresenceState, string> = { live: "Live", pending: "Pending", held: "On hold", not_set_up: "Not set up" }
+export type PresenceChannel = "website" | "telephone" | "domain"
+export type PresenceAction = "create_website" | "request_number" | "request_domain" | "check_domain"
+/** The owner packet an office telephone number waits on (tenant_phone_numbers.location_id — an office's number is a
+ *  'brokerage' line that names its office; scope_type is not widened). */
+export const OFFICE_TELEPHONE_PACKET = "m1495"
+const OFFICE_NUMBER_HELD = "Office telephone numbers are not switched on yet (owner packet m1495 is not applied)."
+const SUB_DOMAIN_HELD = "Connecting a domain to an office, team or agent website is not available yet — only the brokerage's own domain is routed today."
+
+export interface PresenceLine {
+  key: string
+  owner: PresenceOwnerKind
+  ownerId: string
+  ownerName: string
+  channel: PresenceChannel
+  state: PresenceState
+  /** What a person types or dials: a site path, a formatted number or a host. Null while there is none. */
+  address: string | null
+  /** One honest sentence about where it stands. */
+  status: string
+  nextStep: string | null
+  /** Who does the next step — a role, with the person's name when one is on record. */
+  stepOwner: string | null
+  /** Where the next step is done (an in-app path), when it has a screen. */
+  nextHref: string | null
+  /** What it costs, in words. */
+  spend: string
+  /** What THIS viewer may do on the line (decided here, never by the screen). */
+  actions: PresenceAction[]
+  /** The open request this line reflects, when there is one. */
+  requestId: string | null
+  /** A pending domain's TXT record — only to a viewer who may check it. */
+  proofRecord?: { name: string; value: string } | null
+}
+
+export interface PresenceRequest {
+  id: string
+  channel: "telephone" | "domain"
+  owner: PresenceOwnerKind
+  owner_id: string
+  state: "pending" | "held" | "verified" | "cancelled"
+  area_code?: string | null
+  domain?: string | null
+  /** lib/platform/custom-domains.ts DomainOwnershipRecord — the recorded proof challenge (domain requests). */
+  proof?: Record<string, unknown> | null
+  /** The TXT record to add, as the proof module spells it (domainProofRecordName / domainProofExpectedValue) at request time. */
+  proof_record?: { name: string; value: string } | null
+  hold_reason?: string | null
+  /** The spend the request would mean if bought now (telephone requests), recorded at request time. */
+  billing?: "included" | "paid" | "unknown"
+  requested_by_user_id: string
+  requested_at: string
+  updated_at?: string | null
+}
+
+export interface PresenceFacts {
+  brokerage: { id: string; name: string; slug: string | null; status: string | null; ownerUserId: string | null }
+  offices: Array<{ id: string; name: string; officeCode: string | null; status: string | null; headUserId: string | null }>
+  teams: Array<{ id: string; name: string; publicSlug: string | null; locationId: string | null; leadUserId: string | null }>
+  agents: Array<{ id: string; userId: string; name: string; publicSlug: string | null; locationId: string | null; teamId: string | null }>
+  names: Record<string, string>
+  numbers: Array<{ id: string; phone: string; scope: string; agentUserId: string | null; teamId: string | null; locationId: string | null }>
+  domains: Array<{ domain: string; status: string; siteRouting: boolean; errorDetail: string | null }>
+  requests: PresenceRequest[]
+  allowance: {
+    includedNumbers: number; activeNumbers: number; maxNumbers: number | null; overageNumberCents: number | null
+    /** ONE more number under the plan and the recorded cap, judged by THE purchase door's own rule (judgeTelephoneSpend). */
+    next: TelephoneSpendVerdict
+  } | null
+  capCents: number | null
+  /** m1495: true applied, false the column is absent (office numbers held), null not known. */
+  officeNumbersSwitchedOn: boolean | null
+}
+
+/** Who is looking — resolved from the SESSION's user id by the caller, never a body. */
+export interface PresenceActor {
+  userId: string
+  brokerageId: string
+  userType: string | null
+  scope: { kind: "tenant" | "offices" | "teams" | "own"; aggregate: boolean; locationIds: string[]; teamIds: string[] }
+  /** The tenant admin roster (TENANT_ADMIN_USER_TYPES). */
+  tenantAdmin: boolean
+  /** The brokerage's finance seat (BROKERAGE_FINANCE_ADMIN_USER_TYPES) — buys numbers, sets the spending cap. */
+  finance: boolean
+}
+
+export interface PresenceBoard {
+  brokerageId: string
+  brokerageName: string
+  lines: PresenceLine[]
+  telephone: {
+    includedNumbers: number | null; activeNumbers: number | null; overageNumberCents: number | null; capCents: number | null
+    /** One sentence about the plan's numbers and the cap. */
+    summary: string
+    officeNumbers: "switched_on" | "held" | "unknown"
+  }
+  counts: Record<PresenceState, number>
+  /** The state words (PRESENCE_STATE_LABELS) — the screen prints these, never a second spelling of its own. */
+  stateLabels: Record<PresenceState, string>
+  /** The viewer may set the telephone spending cap (the finance seat — the door's own rule). */
+  canSetCap: boolean
+  /** The viewer's reach, in words. */
+  reach: string
+}
+
+/** brokerages.billing_metadata.provisioning.presence — the plan recorded at subscription (not a step). */
+export interface TenantPresenceRecord {
+  version: 1
+  planned_at: string
+  state: "pending" | "live" | "unknown"
+  website: { path: string | null; state: PresenceState }
+  lines: Array<{ owner: PresenceOwnerKind; owner_id: string; channel: PresenceChannel; state: PresenceState; step_owner: string | null }>
+  spend: { telephone_cap_cents: number | null; included_numbers: number | null; overage_number_cents: number | null }
+  /** Literal facts: provisioning buys nothing and calls no provider. */
+  purchases: 0
+  provider_calls: 0
+  error?: string
+}
+
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
+
+/** PURE. "+15125550101" → "(512) 555-0101"; anything else as stored. */
+function formatPresenceNumber(raw: string): string {
+  const d = String(raw ?? "").replace(/\D/g, "")
+  const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d
+  return ten.length === 10 ? `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}` : String(raw ?? "")
+}
+
+/** PURE. The requests as stored, malformed entries dropped. */
+function readPresenceRequests(raw: unknown): PresenceRequest[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((r): r is PresenceRequest => !!r && typeof r === "object"
+    && (r.channel === "telephone" || r.channel === "domain") && (PRESENCE_OWNER_KINDS as readonly string[]).includes(r.owner)
+    && typeof r.owner_id === "string" && typeof r.id === "string" && typeof r.requested_by_user_id === "string"
+    && ["pending", "held", "verified", "cancelled"].includes(r.state))
+}
+
+/** PURE. The spend sentence for ONE more number. The verdict is THE purchase door's (judgeTelephoneSpend, judged in
+ *  readPresenceFacts) — this only words it, so the board can never promise a number the door would refuse. */
+function presenceNumberSpend(f: Pick<PresenceFacts, "allowance">): { words: string; paid: boolean | null; blocked: boolean } {
+  const a = f.allowance
+  if (!a) return { words: "The plan's numbers could not be read — nothing is bought until they can be.", paid: null, blocked: true }
+  if (a.maxNumbers !== null && a.activeNumbers + 1 > a.maxNumbers) return { words: `Your plan allows ${a.maxNumbers} numbers and all are in use — another needs a plan upgrade.`, paid: true, blocked: true }
+  const v = a.next
+  if (!v.paid) return { words: `Included in your plan (${a.activeNumbers} of ${a.includedNumbers} included numbers in use).`, paid: false, blocked: false }
+  if (v.perNumberCents === null) return { words: "Beyond the numbers your plan includes, and no price is set yet — none can be bought.", paid: true, blocked: true }
+  if (v.capRequired || v.capCents === null) return { words: `${money(v.perNumberCents)} a month beyond your plan — needs a monthly telephone spending cap first.`, paid: true, blocked: true }
+  if (!v.allowed) return { words: `${money(v.perNumberCents)} a month beyond your plan — paid numbers would reach ${money(v.projectedMonthlyCents ?? 0)}, over your ${money(v.capCents)} cap.`, paid: true, blocked: true }
+  return { words: `${money(v.perNumberCents)} a month beyond your plan — fits your ${money(v.capCents)} monthly cap.`, paid: true, blocked: false }
+}
+
+/** PURE. May this viewer SEE / MANAGE an owner? Manage = the people who run it (tenant leadership, its office, its team lead). */
+function presenceReach(actor: PresenceActor | null, f: PresenceFacts, owner: PresenceOwnerKind, ownerId: string): { see: boolean; manage: boolean; own: boolean } {
+  if (!actor) return { see: true, manage: false, own: false } // the provisioning plan (system, read-only)
+  const s = actor.scope
+  if (owner === "tenant") return { see: true, manage: s.aggregate && actor.finance, own: false }
+  if (s.aggregate) return { see: true, manage: true, own: false }
+  const locs = new Set(s.locationIds), tms = new Set(s.teamIds)
+  if (owner === "location") { const m = s.kind === "offices" && locs.has(ownerId); return { see: m, manage: m, own: false } }
+  if (owner === "team") {
+    const t = f.teams.find((x) => x.id === ownerId)
+    const m = tms.has(ownerId) || (s.kind === "offices" && !!t?.locationId && locs.has(t.locationId))
+    return { see: m, manage: m, own: false }
+  }
+  const a = f.agents.find((x) => x.id === ownerId)
+  if (!a) return { see: false, manage: false, own: false }
+  const own = a.userId === actor.userId
+  const teamOffice = a.teamId ? f.teams.find((t) => t.id === a.teamId)?.locationId ?? null : null
+  const m = (!!a.teamId && tms.has(a.teamId)) || (s.kind === "offices" && ((!!a.locationId && locs.has(a.locationId)) || (!!teamOffice && locs.has(teamOffice))))
+  return { see: m || own, manage: m && !own, own }
+}
+
+/** PURE. THE BOARD — every owner the viewer may see, each channel one line (see the section header). */
+export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null): PresenceBoard {
+  const lines: PresenceLine[] = []
+  const nm = (userId: string | null | undefined, role: string) => (userId && f.names[userId] ? `${f.names[userId]} (${role})` : role)
+  const admin = nm(f.brokerage.ownerUserId, "brokerage owner") === "brokerage owner" ? "Brokerage owner or admin" : `${nm(f.brokerage.ownerUserId, "brokerage owner")} or an admin`
+  const spendNext = presenceNumberSpend(f)
+  const openReq = (channel: "telephone" | "domain", owner: PresenceOwnerKind, ownerId: string) =>
+    f.requests.find((r) => r.channel === channel && r.owner === owner && r.owner_id === ownerId && r.state !== "cancelled") ?? null
+  const push = (l: Omit<PresenceLine, "key">) => lines.push({ key: `${l.owner}:${l.ownerId}:${l.channel}`, ...l })
+
+  const telephoneLine = (owner: PresenceOwnerKind, ownerId: string, ownerName: string, mine: PresenceFacts["numbers"], manage: boolean, own: boolean, stepOwner: string) => {
+    if (mine.length) {
+      push({ owner, ownerId, ownerName, channel: "telephone", state: "live", address: mine.map((n) => formatPresenceNumber(n.phone)).join(", "), status: mine.length === 1 ? "Answering calls and texts." : `${mine.length} numbers answering calls and texts.`, nextStep: null, stepOwner: null, nextHref: null, spend: "Counted in your plan's numbers.", actions: [], requestId: null })
+      return
+    }
+    const req = openReq("telephone", owner, ownerId)
+    if (owner === "location" && f.officeNumbersSwitchedOn !== true) {
+      push({ owner, ownerId, ownerName, channel: "telephone", state: "held", address: null, status: f.officeNumbersSwitchedOn === false ? OFFICE_NUMBER_HELD : "Whether office numbers are switched on could not be checked — nothing is bought until it can be.", nextStep: "Nothing to do yet — the office can be given a number once this is switched on.", stepOwner: "Platform support", nextHref: null, spend: spendNext.words, actions: [], requestId: req?.id ?? null })
+      return
+    }
+    if (req) {
+      push({ owner, ownerId, ownerName, channel: "telephone", state: req.state === "held" ? "held" : "pending", address: null, status: req.state === "held" ? (req.hold_reason ?? "Requested and on hold.") : `Requested${req.area_code ? ` in area code ${req.area_code}` : ""} — not bought yet.`, nextStep: spendNext.blocked ? (spendNext.paid ? "Set a monthly telephone spending cap, then buy the number on Telephone settings." : "Buy the number on Telephone settings once the plan can be read.") : "Buy the number on Telephone settings.", stepOwner: admin, nextHref: "/dashboard/admin/phone-settings", spend: spendNext.words, actions: [], requestId: req.id })
+      return
+    }
+    push({ owner, ownerId, ownerName, channel: "telephone", state: owner === "tenant" ? "pending" : "not_set_up", address: null, status: owner === "tenant" ? "Your main number is waiting to be picked — nothing has been bought." : "No number yet.", nextStep: owner === "tenant" ? "Pick a local number or bring the number you already have." : "Request a number; the brokerage admin buys it.", stepOwner: owner === "tenant" ? admin : stepOwner, nextHref: owner === "tenant" ? "/dashboard/admin/phone-settings" : null, spend: spendNext.words, actions: owner !== "tenant" && (manage || own) ? ["request_number"] : [], requestId: null })
+  }
+
+  const domainLine = (owner: Exclude<PresenceOwnerKind, "tenant">, ownerId: string, ownerName: string, manage: boolean, own: boolean, stepOwner: string) => {
+    const req = openReq("domain", owner, ownerId)
+    if (!req) {
+      push({ owner, ownerId, ownerName, channel: "domain", state: "not_set_up", address: null, status: "Uses the brokerage's address. A domain of its own is optional.", nextStep: manage || own ? "Optional: add a domain you own and prove it with a DNS record." : null, stepOwner: manage || own ? stepOwner : null, nextHref: null, spend: "No charge from us — the domain stays with your registrar.", actions: manage || own ? ["request_domain"] : [], requestId: null })
+      return
+    }
+    const proved = req.state === "verified"
+    push({ owner, ownerId, ownerName, channel: "domain", state: proved ? "held" : "pending", address: req.domain ?? null, status: proved ? `Ownership proved. ${SUB_DOMAIN_HELD}` : "Waiting for the DNS record that proves you own it — not assumed until a check finds it.", nextStep: proved ? "Nothing to do now — the website keeps its brokerage address meanwhile." : "Add the TXT record shown, then press Check.", stepOwner: proved ? "Platform support" : stepOwner, nextHref: null, spend: "No charge from us — the domain stays with your registrar.", actions: !proved && (manage || own) ? ["check_domain"] : [], requestId: req.id, proofRecord: !proved && (manage || own) ? req.proof_record ?? null : null })
+  }
+
+  // THE BROKERAGE
+  const t = presenceReach(actor, f, "tenant", f.brokerage.id)
+  const sitePath = f.brokerage.slug ? tenantWebsitePath(f.brokerage.slug) : null
+  push({ owner: "tenant", ownerId: f.brokerage.id, ownerName: f.brokerage.name, channel: "website", state: sitePath && f.brokerage.status !== "archived" ? "live" : "pending", address: sitePath, status: sitePath ? "Your brokerage website is live — created when you subscribed." : "The website address has not been minted yet.", nextStep: sitePath ? null : "The website is minted automatically; support finishes it if it is still missing.", stepOwner: sitePath ? null : "Platform support", nextHref: null, spend: "Included in your plan.", actions: [], requestId: null })
+  // The brokerage's own lines: brokerage-scoped and naming no office (an office's line is shown under that office).
+  telephoneLine("tenant", f.brokerage.id, f.brokerage.name, f.numbers.filter((n) => n.scope === "brokerage" && !n.locationId), t.manage, false, admin)
+  const site = f.domains.filter((d) => d.siteRouting)
+  if (!site.length) {
+    push({ owner: "tenant", ownerId: f.brokerage.id, ownerName: f.brokerage.name, channel: "domain", state: "not_set_up", address: null, status: sitePath ? `Served at your ${sitePath} address. A domain of your own is optional.` : "No domain connected.", nextStep: t.manage ? "Optional: connect a domain you own (for example homes.yourbrokerage.com)." : null, stepOwner: t.manage ? admin : null, nextHref: t.manage ? "/settings/branding" : null, spend: "No charge from us — the domain stays with your registrar.", actions: [], requestId: null })
+  }
+  for (const d of site) {
+    const state: PresenceState = d.status === "active" ? "live" : d.status === "error" ? "held" : "pending"
+    const status = d.status === "active" ? "Connected and serving your website." : d.status === "verifying" ? "Your DNS record was seen; the secure certificate is being issued." : d.status === "error" ? `The connection failed${d.errorDetail ? `: ${d.errorDetail}` : ""}.` : "Waiting for your DNS record — not assumed until a check finds it."
+    push({ owner: "tenant", ownerId: f.brokerage.id, ownerName: f.brokerage.name, channel: "domain", state, address: d.domain, status, nextStep: d.status === "active" ? null : d.status === "verifying" ? "Nothing to do — check again in a few minutes." : "Add the DNS record shown under Custom domain, then press Check status.", stepOwner: d.status === "active" || d.status === "verifying" ? null : admin, nextHref: d.status === "active" ? null : "/settings/branding", spend: "No charge from us — the domain stays with your registrar.", actions: [], requestId: null })
+  }
+
+  // OFFICES
+  for (const o of f.offices.filter((x) => (x.status ?? "active") === "active")) {
+    const r = presenceReach(actor, f, "location", o.id)
+    if (!r.see) continue
+    const head = nm(o.headUserId, "office manager")
+    const path = sitePath && o.officeCode ? `${sitePath}?office=${encodeURIComponent(o.officeCode)}` : null
+    push({ owner: "location", ownerId: o.id, ownerName: o.name, channel: "website", state: path ? "live" : "pending", address: path, status: path ? "The brokerage website, showing this office and its agents." : !sitePath ? "Waits on the brokerage website." : "The office has no office code yet, so it has no page of its own.", nextStep: path ? null : sitePath ? "Give the office a code in Offices." : null, stepOwner: path ? null : sitePath ? admin : "Platform support", nextHref: path ? null : sitePath ? "/dashboard/settings/offices" : null, spend: "Included in your plan.", actions: [], requestId: null })
+    telephoneLine("location", o.id, o.name, f.numbers.filter((n) => n.scope === "brokerage" && n.locationId === o.id), r.manage, false, head)
+    domainLine("location", o.id, o.name, r.manage, false, head)
+  }
+
+  // TEAMS
+  for (const tm of f.teams) {
+    const r = presenceReach(actor, f, "team", tm.id)
+    if (!r.see) continue
+    const lead = nm(tm.leadUserId, "team lead")
+    push({ owner: "team", ownerId: tm.id, ownerName: tm.name, channel: "website", state: tm.publicSlug ? "live" : "not_set_up", address: tm.publicSlug ? `/team/${tm.publicSlug}` : null, status: tm.publicSlug ? "The team's website is live." : "No team website yet.", nextStep: tm.publicSlug ? null : "Create the team website — one click, no charge.", stepOwner: tm.publicSlug ? null : lead, nextHref: null, spend: "Included in your plan.", actions: !tm.publicSlug && r.manage ? ["create_website"] : [], requestId: null })
+    telephoneLine("team", tm.id, tm.name, f.numbers.filter((n) => n.scope === "team" && n.teamId === tm.id), r.manage, false, lead)
+    domainLine("team", tm.id, tm.name, r.manage, false, lead)
+  }
+
+  // AGENTS
+  for (const a of f.agents) {
+    const r = presenceReach(actor, f, "agent", a.id)
+    if (!r.see) continue
+    const team = a.teamId ? f.teams.find((x) => x.id === a.teamId) ?? null : null
+    const office = a.locationId ? f.offices.find((x) => x.id === a.locationId) ?? null : null
+    const runner = team ? nm(team.leadUserId, "team lead") : office ? nm(office.headUserId, "office manager") : admin
+    push({ owner: "agent", ownerId: a.id, ownerName: a.name, channel: "website", state: a.publicSlug ? "live" : "not_set_up", address: a.publicSlug ? `/p/${a.publicSlug}` : null, status: a.publicSlug ? "The agent's profile website is live." : "No profile website yet.", nextStep: a.publicSlug ? null : "Create the profile website — one click, no charge.", stepOwner: a.publicSlug ? null : runner, nextHref: null, spend: "Included in your plan.", actions: !a.publicSlug && r.manage ? ["create_website"] : [], requestId: null })
+    telephoneLine("agent", a.id, a.name, f.numbers.filter((n) => n.scope === "agent" && n.agentUserId === a.userId), r.manage, r.own, r.own ? `${a.name} (agent)` : runner)
+    domainLine("agent", a.id, a.name, r.manage, r.own, r.own ? `${a.name} (agent)` : runner)
+  }
+
+  const counts = { live: 0, pending: 0, held: 0, not_set_up: 0 } as Record<PresenceState, number>
+  for (const l of lines) counts[l.state]++
+  const a = f.allowance
+  const summary = !a
+    ? "Your plan's numbers could not be read — no number is bought until they can be."
+    : `${a.activeNumbers} of ${a.includedNumbers} included numbers in use. ${a.overageNumberCents === null ? "Numbers beyond those have no price set, so none can be bought." : `Each number beyond those is ${money(a.overageNumberCents)} a month.`} ${f.capCents === null ? "No monthly telephone spending cap is set, so a paid number is refused." : `Paid numbers are capped at ${money(f.capCents)} a month.`}`
+  const reach = !actor ? "Provisioning plan" : actor.scope.aggregate ? "The whole brokerage" : actor.scope.kind === "offices" ? "Your offices, their teams and agents" : actor.scope.kind === "teams" ? "Your team and its agents" : "Your own website and number"
+  return {
+    brokerageId: f.brokerage.id, brokerageName: f.brokerage.name, lines, counts, reach, stateLabels: { ...PRESENCE_STATE_LABELS },
+    // The same rule as the door (app/actions/phone-provisioning.ts setTelephoneSpendCapAction): the brokerage's finance seat.
+    canSetCap: !!actor && actor.finance,
+    telephone: { includedNumbers: a?.includedNumbers ?? null, activeNumbers: a?.activeNumbers ?? null, overageNumberCents: a?.overageNumberCents ?? null, capCents: f.capCents, summary, officeNumbers: f.officeNumbersSwitchedOn === true ? "switched_on" : f.officeNumbersSwitchedOn === false ? "held" : "unknown" },
+  }
+}
+
+const isMissingColumn = (e: { code?: string; message?: string } | null | undefined, col: string) =>
+  !!e && (e.code === "42703" || e.code === "PGRST204") && String(e.message ?? "").includes(col)
+
+/** The live rows the board is built from. Every read checks its error — a refused read is `ok:false`, never an empty board. */
+export async function readPresenceFacts(svc: Svc, brokerageId: string): Promise<{ ok: true; facts: PresenceFacts } | { ok: false; error: string }> {
+  const [bRes, oRes, tRes, aRes, dRes, sRes] = await Promise.all([
+    svc.from("brokerages").select("id, name, slug, status, billing_metadata").eq("id", brokerageId).maybeSingle(),
+    svc.from("locations").select("id, name, office_code, status, managing_broker_user_id").eq("brokerage_id", brokerageId),
+    svc.from("teams").select("id, name, public_slug, location_id, team_lead_id, deleted_at").eq("brokerage_id", brokerageId),
+    svc.from("agents").select("id, user_id, public_slug, location_id, team_id, is_active").eq("brokerage_id", brokerageId),
+    svc.from("tenant_custom_domains").select("domain, status, verification, error_detail").eq("brokerage_id", brokerageId),
+    svc.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle(),
+  ])
+  for (const [what, r] of [["brokerage", bRes], ["offices", oRes], ["teams", tRes], ["agents", aRes], ["domains", dRes], ["settings", sRes]] as const) {
+    if (r.error) return { ok: false, error: `Your ${what} could not be read (${r.error.message}) — nothing is shown until it can be.` }
+  }
+  if (!bRes.data) return { ok: false, error: "Your brokerage was not found." }
+  // THE OFFICE-NUMBER PROBE (m1495): read location_id; an absent column is the packet not applied — re-read without it.
+  let officeNumbersSwitchedOn: boolean | null = true
+  let nRes = await svc.from("tenant_phone_numbers").select("id, phone_number, scope_type, agent_user_id, team_id, location_id").eq("brokerage_id", brokerageId).eq("is_active", true)
+  if (isMissingColumn(nRes.error, "location_id")) {
+    officeNumbersSwitchedOn = false
+    nRes = await svc.from("tenant_phone_numbers").select("id, phone_number, scope_type, agent_user_id, team_id").eq("brokerage_id", brokerageId).eq("is_active", true)
+  }
+  if (nRes.error) return { ok: false, error: `Your telephone numbers could not be read (${nRes.error.message}) — nothing is shown until they can be.` }
+  const b = bRes.data as { id: string; name: string | null; slug: string | null; status: string | null; billing_metadata?: Record<string, unknown> | null }
+  const agentRows = ((aRes.data ?? []) as Array<{ id: string; user_id: string | null; public_slug: string | null; location_id: string | null; team_id: string | null; is_active: boolean | null }>).filter((a) => a.user_id && a.is_active !== false)
+  const teamRows = ((tRes.data ?? []) as Array<{ id: string; name: string | null; public_slug: string | null; location_id: string | null; team_lead_id: string | null; deleted_at: string | null }>).filter((t) => !t.deleted_at)
+  const officeRows = (oRes.data ?? []) as Array<{ id: string; name: string | null; office_code: string | null; status: string | null; managing_broker_user_id: string | null }>
+  const ownerUserId = ((b.billing_metadata?.provisioning as { owner_user_id?: string } | undefined)?.owner_user_id) ?? null
+  const people = [...new Set([...agentRows.map((a) => a.user_id as string), ...teamRows.map((t) => t.team_lead_id), ...officeRows.map((o) => o.managing_broker_user_id), ownerUserId].filter((x): x is string => !!x))]
+  const names: Record<string, string> = {}
+  if (people.length) {
+    const { data: us, error: uErr } = await svc.from("users").select("id, first_name, last_name").eq("brokerage_id", brokerageId).in("id", people)
+    if (uErr) return { ok: false, error: `Names could not be read (${uErr.message}) — nothing is shown until they can be.` }
+    for (const u of (us ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+      const n = [u.first_name, u.last_name].filter(Boolean).join(" ").trim()
+      if (n) names[u.id] = n
+    }
+  }
+  const { readTenantNumberProvisioning, parseTelephoneSpendCap, judgeTelephoneSpend } = await import("@/lib/billing/phone-plan-resolve")
+  const capCents = parseTelephoneSpendCap(b.billing_metadata)
+  let allowance: PresenceFacts["allowance"] = null
+  try {
+    const v = await readTenantNumberProvisioning(svc, brokerageId)
+    const activeNumbers = (nRes.data ?? []).length
+    allowance = { includedNumbers: v.includedNumbers, activeNumbers, maxNumbers: v.maxNumbers, overageNumberCents: v.allowance.overageNumberCents,
+      next: judgeTelephoneSpend({ activeNumbers, includedNumbers: v.includedNumbers, overageNumberCents: v.allowance.overageNumberCents, capCents }) }
+  } catch { allowance = null }
+  const settings = ((sRes.data as { settings?: Record<string, unknown> } | null)?.settings ?? {}) as Record<string, unknown>
+  return {
+    ok: true,
+    facts: {
+      brokerage: { id: b.id, name: b.name || "Your brokerage", slug: b.slug, status: b.status, ownerUserId },
+      offices: officeRows.map((o) => ({ id: o.id, name: o.name || "Unnamed office", officeCode: o.office_code, status: o.status, headUserId: o.managing_broker_user_id })),
+      teams: teamRows.map((t) => ({ id: t.id, name: t.name || "Unnamed team", publicSlug: t.public_slug, locationId: t.location_id, leadUserId: t.team_lead_id })),
+      agents: agentRows.map((a) => ({ id: a.id, userId: a.user_id as string, name: names[a.user_id as string] ?? "Unnamed agent", publicSlug: a.public_slug, locationId: a.location_id, teamId: a.team_id })),
+      names,
+      numbers: ((nRes.data ?? []) as Array<{ id: string; phone_number: string; scope_type: string; agent_user_id: string | null; team_id: string | null; location_id?: string | null }>).map((n) => ({ id: n.id, phone: n.phone_number, scope: n.scope_type, agentUserId: n.agent_user_id, teamId: n.team_id, locationId: n.location_id ?? null })),
+      domains: ((dRes.data ?? []) as Array<{ domain: string; status: string; verification: Record<string, unknown> | null; error_detail: string | null }>).filter((d) => d.status !== "removed").map((d) => ({ domain: d.domain, status: d.status, siteRouting: d.verification?.site_routing !== false, errorDetail: d.error_detail })),
+      requests: readPresenceRequests(settings.presence_requests),
+      allowance,
+      capCents,
+      officeNumbersSwitchedOn,
+    },
+  }
+}
+
+/** The viewer as the board judges them — from the SESSION's user id; the brokerage is the user's own row's. Fail closed. */
+export async function resolvePresenceActor(svc: Svc, userId: string): Promise<{ ok: true; actor: PresenceActor } | { ok: false; error: string }> {
+  const { data: me, error } = await svc.from("users").select("id, brokerage_id, user_type").eq("id", userId).maybeSingle()
+  if (error) return { ok: false, error: `Your account could not be read (${error.message}).` }
+  const row = me as { brokerage_id: string | null; user_type: string | null } | null
+  if (!row?.brokerage_id) return { ok: false, error: "You are not a member of a brokerage." }
+  const { resolveViewerHierarchy } = await import("@/lib/kernel/resolve-user-office")
+  const h = await resolveViewerHierarchy(svc, { userId, brokerageId: row.brokerage_id })
+  if (!h.ok) return { ok: false, error: `Your access could not be checked (${h.error}) — nothing is shown until it can be.` }
+  const { isAdminOrBroker, isAgentOrTenantAdmin, isBrokerageFinanceAdmin } = await import("@/lib/auth/resolve-user-role")
+  // The board is the brokerage's own people (agents and the tenant admin roster) — never a contact, vendor or lender seat.
+  if (!isAgentOrTenantAdmin({ user_type: row.user_type })) return { ok: false, error: "Websites and numbers are managed by your brokerage's agents and staff." }
+  return { ok: true, actor: {
+    userId, brokerageId: row.brokerage_id, userType: row.user_type,
+    scope: { kind: h.scope.kind, aggregate: h.scope.aggregate, locationIds: h.scope.locationIds, teamIds: h.scope.teamIds },
+    tenantAdmin: isAdminOrBroker({ user_type: row.user_type }), finance: isBrokerageFinanceAdmin({ user_type: row.user_type }),
+  } }
+}
+
+/** PURE. The plan recorded at subscription (record.presence), from the same facts the board reads. */
+function summarizePresencePlan(f: PresenceFacts, now: Date = new Date()): TenantPresenceRecord {
+  const board = buildPresenceBoard(f, null)
+  const site = board.lines.find((l) => l.owner === "tenant" && l.channel === "website")
+  return {
+    version: 1, planned_at: now.toISOString(),
+    state: board.lines.every((l) => l.state === "live" || l.state === "not_set_up") ? "live" : "pending",
+    website: { path: site?.address ?? null, state: site?.state ?? "pending" },
+    lines: board.lines.filter((l) => l.state !== "live" || l.channel === "website").map((l) => ({ owner: l.owner, owner_id: l.ownerId, channel: l.channel, state: l.state, step_owner: l.stepOwner })),
+    spend: { telephone_cap_cents: f.capCents, included_numbers: f.allowance?.includedNumbers ?? null, overage_number_cents: f.allowance?.overageNumberCents ?? null },
+    purchases: 0, provider_calls: 0,
+  }
+}
+
+/** Plan the tenant's presence at provisioning and keep it on the record. Best-effort: a refused read is RECORDED (state
+ *  'unknown' with the reason) and named in extrasSkipped — it never fails a tenant. Reads only; buys and calls nothing. */
+async function planTenantPresence(service: Svc, brokerageId: string, record: TenantProvisioningRecord, extrasSkipped: string[]): Promise<void> {
+  try {
+    const r = await readPresenceFacts(service, brokerageId)
+    record.presence = r.ok ? summarizePresencePlan(r.facts) : { version: 1, planned_at: new Date().toISOString(), state: "unknown", website: { path: null, state: "pending" }, lines: [], spend: { telephone_cap_cents: null, included_numbers: null, overage_number_cents: null }, purchases: 0, provider_calls: 0, error: r.error.slice(0, 300) }
+    if (!r.ok) extrasSkipped.push("presence_plan")
+  } catch (e) {
+    record.presence = { version: 1, planned_at: new Date().toISOString(), state: "unknown", website: { path: null, state: "pending" }, lines: [], spend: { telephone_cap_cents: null, included_numbers: null, overage_number_cents: null }, purchases: 0, provider_calls: 0, error: `presence plan threw: ${String((e as Error)?.message ?? e).slice(0, 280)}` }
+    extrasSkipped.push("presence_plan")
+  }
+}
+
+/** Find the owner on the facts and judge the viewer against it (a name for the words, refused when unseen). */
+function presenceOwnerFor(f: PresenceFacts, actor: PresenceActor, owner: PresenceOwnerKind, ownerId: string): { ok: true; name: string; manage: boolean; own: boolean } | { ok: false; error: string } {
+  if (!(PRESENCE_OWNER_KINDS as readonly string[]).includes(owner)) return { ok: false, error: "Choose the brokerage, an office, a team or an agent." }
+  const name = owner === "tenant" ? (ownerId === f.brokerage.id ? f.brokerage.name : null)
+    : owner === "location" ? f.offices.find((o) => o.id === ownerId)?.name ?? null
+    : owner === "team" ? f.teams.find((t) => t.id === ownerId)?.name ?? null
+    : f.agents.find((a) => a.id === ownerId)?.name ?? null
+  if (!name) return { ok: false, error: "That is not part of your brokerage." }
+  const r = presenceReach(actor, f, owner, ownerId)
+  if (!r.see) return { ok: false, error: "That is outside what you run." }
+  return { ok: true, name, manage: r.manage, own: r.own }
+}
+
+/** Append one request through THE ONE settings writer (a concurrent writer's keys are kept; a lost race retries). */
+async function savePresenceRequest(svc: Svc, brokerageId: string, mutate: (list: PresenceRequest[]) => PresenceRequest[] | { error: string }): Promise<{ ok: true; list: PresenceRequest[] } | { ok: false; error: string }> {
+  const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+  let refusal: string | null = null
+  let list: PresenceRequest[] = []
+  const w = await mergeBrokerageSettings(svc, brokerageId, (current) => {
+    const out = mutate(readPresenceRequests(current.presence_requests))
+    if ("error" in out) { refusal = out.error; return {} }
+    list = out.slice(-200)
+    return { presence_requests: list }
+  })
+  if (refusal) return { ok: false, error: refusal }
+  if (!w.ok) return { ok: false, error: `The request was not saved (${w.error}).` }
+  return { ok: true, list }
+}
+
+/**
+ * REQUEST A TELEPHONE NUMBER for an office, team or agent — RECORDED pending, never bought. The people who run that owner may
+ * ask, and an agent for themself. The spend it would mean NOW is recorded beside it (included / paid); an office request is
+ * recorded HELD until owner packet m1495 is applied. The brokerage's finance seat buys it on Telephone settings, under the cap.
+ */
+export async function requestPresenceNumber(svc: Svc, actor: PresenceActor, p: { owner: PresenceOwnerKind; ownerId: string; areaCode?: string | null; now?: Date }): Promise<{ ok: true; request: PresenceRequest; line: PresenceLine | null } | { ok: false; error: string }> {
+  if (p.owner === "tenant") return { ok: false, error: "The brokerage's main number is picked on Telephone settings." }
+  const area = (p.areaCode ?? "").trim()
+  if (area && !/^[2-9]\d{2}$/.test(area)) return { ok: false, error: "An area code is three digits, for example 512." }
+  const r = await readPresenceFacts(svc, actor.brokerageId)
+  if (!r.ok) return r
+  const who = presenceOwnerFor(r.facts, actor, p.owner, p.ownerId)
+  if (!who.ok) return who
+  if (!who.manage && !who.own) return { ok: false, error: `Only the people who run ${who.name} can ask for its number.` }
+  const already = p.owner === "agent" ? r.facts.numbers.some((n) => n.scope === "agent" && n.agentUserId === r.facts.agents.find((a) => a.id === p.ownerId)?.userId) : p.owner === "team" ? r.facts.numbers.some((n) => n.scope === "team" && n.teamId === p.ownerId) : r.facts.numbers.some((n) => n.scope === "brokerage" && n.locationId === p.ownerId)
+  if (already) return { ok: false, error: `${who.name} already has a number.` }
+  if (r.facts.requests.some((x) => x.channel === "telephone" && x.owner === p.owner && x.owner_id === p.ownerId && (x.state === "pending" || x.state === "held"))) return { ok: false, error: `A number for ${who.name} is already requested.` }
+  const spend = presenceNumberSpend(r.facts)
+  const at = (p.now ?? new Date()).toISOString()
+  const held = p.owner === "location" && r.facts.officeNumbersSwitchedOn !== true
+  const request: PresenceRequest = {
+    id: `pr_${randomPresenceId()}`, channel: "telephone", owner: p.owner, owner_id: p.ownerId, state: held ? "held" : "pending",
+    area_code: area || null, hold_reason: held ? OFFICE_NUMBER_HELD : null, billing: spend.paid === null ? "unknown" : spend.paid ? "paid" : "included",
+    requested_by_user_id: actor.userId, requested_at: at, updated_at: at,
+  }
+  const saved = await savePresenceRequest(svc, actor.brokerageId, (list) => list.some((x) => x.channel === "telephone" && x.owner === p.owner && x.owner_id === p.ownerId && (x.state === "pending" || x.state === "held")) ? { error: `A number for ${who.name} is already requested.` } : [...list, request])
+  if (!saved.ok) return saved
+  const board = buildPresenceBoard({ ...r.facts, requests: saved.list }, actor)
+  return { ok: true, request, line: board.lines.find((l) => l.requestId === request.id) ?? null }
+}
+
+/**
+ * RECORD A DOMAIN for an office, team or agent with its ownership challenge (minted by the caller —
+ * lib/platform/custom-domains.ts mintDomainOwnershipChallenge). Pending until a person's check finds the record; never assumed.
+ */
+export async function requestPresenceDomain(svc: Svc, actor: PresenceActor, p: { owner: Exclude<PresenceOwnerKind, "tenant">; ownerId: string; domain: string; proof: Record<string, unknown>; proofRecord: { name: string; value: string }; now?: Date }): Promise<{ ok: true; request: PresenceRequest } | { ok: false; error: string }> {
+  const r = await readPresenceFacts(svc, actor.brokerageId)
+  if (!r.ok) return r
+  const who = presenceOwnerFor(r.facts, actor, p.owner, p.ownerId)
+  if (!who.ok) return who
+  if (!who.manage && !who.own) return { ok: false, error: `Only the people who run ${who.name} can add its domain.` }
+  if (r.facts.domains.some((d) => d.domain === p.domain)) return { ok: false, error: `${p.domain} is already the brokerage's domain.` }
+  if (r.facts.requests.some((x) => x.channel === "domain" && x.domain === p.domain && x.state !== "cancelled")) return { ok: false, error: `${p.domain} is already recorded for your brokerage.` }
+  if (r.facts.requests.some((x) => x.channel === "domain" && x.owner === p.owner && x.owner_id === p.ownerId && x.state !== "cancelled")) return { ok: false, error: `${who.name} already has a domain recorded.` }
+  const at = (p.now ?? new Date()).toISOString()
+  const request: PresenceRequest = { id: `pr_${randomPresenceId()}`, channel: "domain", owner: p.owner, owner_id: p.ownerId, state: "pending", domain: p.domain, proof: p.proof, proof_record: p.proofRecord, requested_by_user_id: actor.userId, requested_at: at, updated_at: at }
+  const saved = await savePresenceRequest(svc, actor.brokerageId, (list) => {
+    if (list.some((x) => x.channel === "domain" && x.domain === p.domain && x.state !== "cancelled")) return { error: `${p.domain} is already recorded for your brokerage.` }
+    if (list.some((x) => x.channel === "domain" && x.owner === p.owner && x.owner_id === p.ownerId && x.state !== "cancelled")) return { error: `${who.name} already has a domain recorded.` }
+    return [...list, request]
+  })
+  return saved.ok ? { ok: true, request } : saved
+}
+
+/** The recorded domain request a person may check, read back from the live settings (the caller runs the DNS check). */
+export async function readPresenceDomainRequest(svc: Svc, actor: PresenceActor, requestId: string): Promise<{ ok: true; request: PresenceRequest } | { ok: false; error: string }> {
+  const r = await readPresenceFacts(svc, actor.brokerageId)
+  if (!r.ok) return r
+  const req = r.facts.requests.find((x) => x.id === requestId && x.channel === "domain")
+  if (!req) return { ok: false, error: "That domain request was not found." }
+  const who = presenceOwnerFor(r.facts, actor, req.owner, req.owner_id)
+  if (!who.ok) return who
+  if (!who.manage && !who.own) return { ok: false, error: `Only the people who run ${who.name} can check its domain.` }
+  return { ok: true, request: req }
+}
+
+/** Store a check's outcome on the request (the settled proof; 'verified' only when the caller's proof says proved). */
+export async function settlePresenceDomainRequest(svc: Svc, actor: PresenceActor, requestId: string, proof: Record<string, unknown>, proved: boolean, now: Date = new Date()): Promise<{ ok: true; request: PresenceRequest } | { ok: false; error: string }> {
+  let out: PresenceRequest | null = null
+  const saved = await savePresenceRequest(svc, actor.brokerageId, (list) => {
+    const i = list.findIndex((x) => x.id === requestId && x.channel === "domain")
+    if (i < 0) return { error: "That domain request was not found." }
+    out = { ...list[i], proof, state: proved ? "verified" : list[i].state, hold_reason: proved ? SUB_DOMAIN_HELD : list[i].hold_reason ?? null, updated_at: now.toISOString() }
+    return list.map((x, j) => (j === i ? (out as PresenceRequest) : x))
+  })
+  if (!saved.ok) return saved
+  return out ? { ok: true, request: out } : { ok: false, error: "That domain request was not found." }
+}
+
+/**
+ * CREATE A TEAM'S OR AN AGENT'S WEBSITE: mint its public address (teams.public_slug / agents.public_slug — read by /team/[slug]
+ * and /p/[slug], written by nothing in the app until now). The people who run it only (its team lead, its office, tenant
+ * leadership); an address already set is never replaced. The write is COUNTED and pinned to the tenant; a taken address is
+ * re-minted (the same slug builder as the brokerage's, buildTenantSlug).
+ */
+export async function mintPresenceWebsite(svc: Svc, actor: PresenceActor, p: { owner: "team" | "agent"; ownerId: string; suffixes?: string[] }): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+  if (p.owner !== "team" && p.owner !== "agent") return { ok: false, error: "Only a team or an agent website is created here." }
+  const r = await readPresenceFacts(svc, actor.brokerageId)
+  if (!r.ok) return r
+  const who = presenceOwnerFor(r.facts, actor, p.owner, p.ownerId)
+  if (!who.ok) return who
+  if (!who.manage) return { ok: false, error: `Only the people who run ${who.name} can create its website.` }
+  const existing = p.owner === "team" ? r.facts.teams.find((t) => t.id === p.ownerId)?.publicSlug : r.facts.agents.find((a) => a.id === p.ownerId)?.publicSlug
+  if (existing) return { ok: false, error: `${who.name} already has a website.` }
+  const table = p.owner === "team" ? "teams" : "agents"
+  for (let i = 0; i < 3; i++) {
+    const slug = buildTenantSlug(who.name, p.suffixes?.[i])
+    const { data: taken, error: tErr } = await svc.from(table).select("id").eq("public_slug", slug).limit(1)
+    if (tErr) return { ok: false, error: `The address could not be checked (${tErr.message}) — nothing was created.` }
+    if ((taken ?? []).length) continue
+    const { data: rows, error } = await svc.from(table).update({ public_slug: slug }).eq("id", p.ownerId).eq("brokerage_id", actor.brokerageId).is("public_slug", null).select("id")
+    if (error && (error as { code?: string }).code === "23505") continue
+    if (error) return { ok: false, error: `The website was not created (${error.message}).` }
+    if ((rows ?? []).length !== 1) return { ok: false, error: "The website was not created — it already has an address, or it is not part of your brokerage." }
+    return { ok: true, path: p.owner === "team" ? `/team/${slug}` : `/p/${slug}` }
+  }
+  return { ok: false, error: "No free address could be found — try again." }
+}
+
+function randomPresenceId(): string {
+  const g = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  return (g?.randomUUID ? g.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).replace(/-/g, "").slice(0, 16)
 }

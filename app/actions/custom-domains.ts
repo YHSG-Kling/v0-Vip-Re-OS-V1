@@ -312,8 +312,10 @@ export interface CustomDomainView {
   verifiedAt: string | null
   lastCheckedAt: string | null
   createdAt: string | null
-  /** users.id of whoever added this domain — tenant_custom_domains.added_by. */
+  /** users.id of whoever added this domain — tenant_custom_domains.added_by. Never printed (wave 159 QZ, lane QC2). */
   addedBy: string | null
+  /** That person's name, read for the panel (null when unknown) — what the card prints instead of an id. */
+  addedByName?: string | null
 }
 
 export interface CustomDomainsPanel {
@@ -371,12 +373,24 @@ export async function getCustomDomainsPanel(): Promise<
   if (!ctx.ok) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
 
-  const [{ data: brk }, { data: rows }] = await Promise.all([
+  const [{ data: brk, error: bErr }, { data: rows, error: rErr }] = await Promise.all([
     svc.from("brokerages").select("plan_tier, slug").eq("id", ctx.brokerageId).maybeSingle(),
     svc.from("tenant_custom_domains").select(ROW_COLUMNS)
       .eq("brokerage_id", ctx.brokerageId).neq("status", "removed")
       .order("created_at", { ascending: true }),
   ])
+  // A refused read is said (wave 159 QZ, lane QC2 — CLAUDE.md §3), never shown as "no domain connected".
+  if (bErr || rErr) return { ok: false, error: `Your domains could not be read (${(bErr ?? rErr)?.message}) — nothing is shown until they can be.` }
+  // Who added each domain, by NAME (the card used to print the first eight characters of a users.id).
+  const adders = [...new Set(((rows ?? []) as any[]).map((r) => r.added_by).filter((x): x is string => typeof x === "string"))]
+  const adderNames = new Map<string, string>()
+  if (adders.length) {
+    const { data: us, error: uErr } = await svc.from("users").select("id, first_name, last_name").eq("brokerage_id", ctx.brokerageId).in("id", adders)
+    if (!uErr) for (const u of (us ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+      const n = [u.first_name, u.last_name].filter(Boolean).join(" ").trim()
+      if (n) adderNames.set(u.id, n)
+    }
+  }
 
   const tier = (brk as any)?.plan_tier ?? null
   const routing = getVercelDomainsConfig().configured
@@ -391,7 +405,7 @@ export async function getCustomDomainsPanel(): Promise<
       cap: DOMAIN_CAP,
       siteSlug: (brk as any)?.slug ?? null,
       // Y7A: a host connected only for website embeds is not a storefront domain — it lives in Settings → Website Embeds.
-      domains: ((rows ?? []) as any[]).filter((r) => !isEmbedOnlyDomainRow(r)).map(rowToView),
+      domains: ((rows ?? []) as any[]).filter((r) => !isEmbedOnlyDomainRow(r)).map((r) => ({ ...rowToView(r), addedByName: r.added_by ? adderNames.get(r.added_by) ?? null : null })),
     },
   }
 }
@@ -1276,4 +1290,105 @@ export async function removeEmbedDomainAction(id: string): Promise<{ ok: true } 
   await audit(svc, gate.userId, "embed_domain_removed", id, { brokerage_id: gate.brokerageId, domain: found.row.domain, embed_only: embedOnly })
   revalidatePath("/dashboard/settings/embeds")
   return { ok: true }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// A DOMAIN FOR AN OFFICE, A TEAM OR AN AGENT (wave 159 round QZ, lane QC2 — gate QZ08: "custom-domain DNS proof is a recorded
+// verification step and never assumed"). The brokerage's own domain is the panel above (tenant_custom_domains, connected through
+// the routing provider). An office's, a team's or an agent's domain is RECORDED with an ownership challenge — the same proof the
+// embed websites use (lib/platform/custom-domains.ts mintDomainOwnershipChallenge → proveDomainOwnership → settleDomainOwnership:
+// a TXT record on the exact host, checked by a PERSON, sealed with evidence) — on the presence request
+// (lib/kernel/tenant-creation.ts requestPresenceDomain, brokerage_settings.settings.presence_requests). It is pending until the
+// check finds the record; a proved one is HELD, because the website router serves brokerage domains only — nothing is connected,
+// no DNS is changed and the routing provider is never called. Who may: the people who run that office or team, and an agent for
+// their own (lib/kernel/tenant-creation.ts presence reach) — never a body-supplied brokerage.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export interface PresenceDomainProofView {
+  requestId: string
+  domain: string
+  state: "pending" | "verified"
+  /** The TXT record to add — exact name and value. */
+  recordName: string
+  recordValue: string
+  message: string
+}
+
+async function presenceDomainActor() {
+  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false as const, error: "Please sign in again." }
+  const svc = createServiceClient()
+  const { resolvePresenceActor } = await import("@/lib/kernel/tenant-creation")
+  const a = await resolvePresenceActor(svc, ctx.userId)
+  if (!a.ok) return a
+  // The session's tenant and the actor's own row must agree (an act-as session never reaches past its grant).
+  if (a.actor.brokerageId !== ctx.brokerageId) return { ok: false as const, error: "Your brokerage could not be confirmed — nothing was changed." }
+  return { ok: true as const, actor: a.actor, svc }
+}
+
+export async function requestPresenceDomainAction(input: { owner: string; ownerId: string; domain: string }): Promise<{ ok: true; proof: PresenceDomainProofView } | { ok: false; error: string }> {
+  const s = await presenceDomainActor()
+  if (!s.ok) return s
+  const raw = String(input?.owner ?? "")
+  if (raw !== "location" && raw !== "team" && raw !== "agent") return { ok: false, error: "The brokerage's own domain is connected under Custom domain." }
+  const owner = raw as "location" | "team" | "agent"
+  const validated = validateCustomDomain(bareHostFrom(String(input?.domain ?? "")), platformReservedHosts())
+  if (!validated.ok) return { ok: false, error: validated.error }
+  const domain = validated.domain
+  const now = new Date()
+  const challenge = mintDomainOwnershipChallenge("dns_txt", randomBytes(24).toString("base64url"), now)
+  const { requestPresenceDomain } = await import("@/lib/kernel/tenant-creation")
+  const r = await withActionLedger<{ ok: true; requestId: string } | { ok: false; error: string }>({
+    brokerageId: s.actor.brokerageId, action: "presence.domain.request", actor: { type: "user", userId: s.actor.userId },
+    subject: { type: owner, id: String(input?.ownerId ?? ""), ref: domain }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+    detail: { owner, domain, method: "dns_txt", dns_changed: false, provider_calls: 0 },
+  }, async () => {
+    const saved = await requestPresenceDomain(s.svc, s.actor, { owner, ownerId: String(input?.ownerId ?? ""), domain, proof: challenge as unknown as Record<string, unknown>, proofRecord: { name: domainProofRecordName(domain), value: domainProofExpectedValue(challenge.token) }, now })
+    return saved.ok ? { ok: true as const, requestId: saved.request.id } : saved
+  }, {
+    settle: (x) => x.ok ? { status: "executed", outcome: "recorded_pending", error: null } : { status: "failed", outcome: "refused", error: x.error },
+    replay: (claim) => ({ ok: false, error: `The domain could not be evidenced (${claim.kind === "refused" ? claim.error : claim.kind}) — nothing was recorded.` }),
+  })
+  if (!r.ok) return r
+  revalidatePath("/settings/phone")
+  return { ok: true, proof: { requestId: r.requestId, domain, state: "pending", recordName: domainProofRecordName(domain), recordValue: domainProofExpectedValue(challenge.token), message: `Add this TXT record at your domain provider, then press Check. ${domain} is not treated as yours until a check finds it.` } }
+}
+
+/** Run the ownership check for a recorded office / team / agent domain — the person pressing Check is the one recorded. */
+export async function checkPresenceDomainProofAction(requestId: string): Promise<{ ok: true; proof: PresenceDomainProofView } | { ok: false; error: string }> {
+  const s = await presenceDomainActor()
+  if (!s.ok) return s
+  const rate = checkPublicRateLimit("presence-domain-check", s.actor.brokerageId, { limit: 10, windowMs: 60_000 })
+  if (!rate.allowed) return { ok: false, error: "Too many checks — wait a minute, then try again." }
+  const { readPresenceDomainRequest, settlePresenceDomainRequest } = await import("@/lib/kernel/tenant-creation")
+  const found = await readPresenceDomainRequest(s.svc, s.actor, String(requestId ?? ""))
+  if (!found.ok) return found
+  const req = found.request
+  const o = readDomainOwnership(req.proof)
+  if (!o || !req.domain) return { ok: false, error: "There is no verification code for this domain yet — add it again." }
+  const view = (state: "pending" | "verified", message: string): PresenceDomainProofView => ({ requestId: req.id, domain: req.domain as string, state, recordName: domainProofRecordName(req.domain as string), recordValue: domainProofExpectedValue(o.token), message })
+  if (req.state === "verified" && ownershipIsLive(req.proof, new Date())) return { ok: true, proof: view("verified", "Ownership is already proved. Connecting it waits until office, team and agent domains can be routed.") }
+  const now = new Date()
+  const result = await proveDomainOwnership(req.domain, req.proof, { now })
+  const settled = settleDomainOwnership(req.proof, result, s.actor.userId, now)
+  if (!settled) return { ok: false, error: "There is no verification code for this domain yet — add it again." }
+  if (!result.proved) {
+    // Not proved is an ANSWER, not a change: the request stays pending and nothing is written (the challenge is unchanged).
+    return { ok: true, proof: view("pending", `${result.reason} It stays pending until a check finds it.`) }
+  }
+  // The proof is evidenced on the action ledger (LAW 5): who checked, which owner, which host — nothing connected, no DNS changed.
+  const saved = await withActionLedger<{ ok: true } | { ok: false; error: string }>({
+    brokerageId: s.actor.brokerageId, action: "presence.domain.prove", actor: { type: "user", userId: s.actor.userId },
+    subject: { type: req.owner, id: req.owner_id, ref: req.domain }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+    detail: { domain: req.domain, method: "dns_txt", record: domainProofRecordName(req.domain), dns_changed: false, provider_calls: 0 },
+  }, async () => {
+    const w = await settlePresenceDomainRequest(s.svc, s.actor, req.id, settled as unknown as Record<string, unknown>, true, now)
+    return w.ok ? { ok: true as const } : w
+  }, {
+    settle: (x) => x.ok ? { status: "executed", outcome: "proved", error: null } : { status: "failed", outcome: "refused", error: x.error },
+    replay: (claim) => ({ ok: false, error: `The proof could not be evidenced (${claim.kind === "refused" ? claim.error : claim.kind}) — nothing was recorded.` }),
+  })
+  if (!saved.ok) return saved
+  revalidatePath("/settings/phone")
+  return { ok: true, proof: view("verified", `${result.reason} Connecting it waits until office, team and agent domains can be routed — your site keeps its current address meanwhile.`) }
 }

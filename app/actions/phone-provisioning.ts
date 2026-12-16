@@ -17,7 +17,7 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { provisionNumber, searchAvailableNumbers, suggestLocalNumbers, attachOwnedNumber } from "@/lib/voice/number-provisioning"
-import { readTenantNumberProvisioning } from "@/lib/billing/phone-plan-resolve"
+import { readTenantNumberProvisioning, readTelephoneSpend, parseTelephoneSpendCap, TELEPHONE_SPEND_CAP_KEY } from "@/lib/billing/phone-plan-resolve"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 
 // ─── Brokerage-level settings ────────────────────────────────────────────────
@@ -383,6 +383,10 @@ export interface PhoneAllowanceStatus {
   capReason?: string
   /** True when `canAddNumber` is false because of price_not_configured, not the cap. */
   priceNotConfigured?: boolean
+  /** Wave 159 QZ (lane QC2): the monthly telephone spending cap the finance seat recorded (cents; null = none). */
+  spendCapCents?: number | null
+  /** True when `canAddNumber` is false because the next number is PAID and no spending cap is recorded. */
+  spendCapRequired?: boolean
 }
 
 /** Surface the plan's number allowance so the "Add a Number" card can show
@@ -398,6 +402,10 @@ export async function getPhoneAllowanceStatusAction(): Promise<
   const svc = createServiceClient()
   // READ ONLY (wave 155, lane 155R27): the card never pages staff; a refused purchase does (evaluateTenantNumberProvisioning).
   const v = await readTenantNumberProvisioning(svc, ctx.brokerageId)
+  // QZ08 (wave 159 round QZ, lane QC2): the card says BEFORE the buy what the purchase door will refuse — a paid number with no
+  // monthly telephone spending cap recorded, or one the cap does not fit (lib/billing/phone-plan-resolve.ts readTelephoneSpend).
+  const spend = v.allowed ? await readTelephoneSpend(svc, ctx.brokerageId) : null
+  const spendRefusal = spend && !spend.ok ? spend.error : spend && spend.ok && !spend.verdict.allowed ? spend.verdict.reason : null
   return {
     success: true,
     status: {
@@ -407,11 +415,51 @@ export async function getPhoneAllowanceStatusAction(): Promise<
       maxNumbers: v.maxNumbers,
       nextBilling: v.billing,
       nextMonthlyOverageCents: v.monthlyOverageCents,
-      canAddNumber: v.allowed,
-      capReason: v.allowed ? undefined : v.reason,
+      canAddNumber: v.allowed && !spendRefusal,
+      capReason: !v.allowed ? v.reason : spendRefusal ?? undefined,
       priceNotConfigured: v.priceNotConfigured ? true : undefined,
+      spendCapCents: spend && spend.ok ? spend.verdict.capCents : null,
+      spendCapRequired: spend && spend.ok && spend.verdict.capRequired ? true : undefined,
     },
   }
+}
+
+/**
+ * RECORD THE MONTHLY TELEPHONE SPENDING CAP (cents; null clears it) — the ceiling every PAID number (beyond the plan's included
+ * count) must fit before the purchase door buys it (lib/voice/number-provisioning.ts provisionNumber → readTelephoneSpend). The
+ * brokerage's FINANCE seat only (isBrokerRole — the same roster that may buy a number), the tenant from the SESSION. Written to
+ * brokerages.billing_metadata.telephone_spend_cap_cents beside seat_spend_cap_cents (the same carry-bag), the update COUNTED,
+ * the change evidenced on the action ledger (who, from what, to what).
+ */
+export async function setTelephoneSpendCapAction(capCents: number | null): Promise<{ ok: true; capCents: number | null } | { ok: false; error: string }> {
+  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
+  if (!isBrokerRole(ctx.userType)) return { ok: false, error: "Only the brokerage's finance admin (owner, broker or admin) can set the telephone spending cap." }
+  const cap = capCents === null ? null : Math.floor(Number(capCents))
+  if (cap !== null && (!Number.isFinite(cap) || cap < 0 || cap > 10_000_000)) return { ok: false, error: "The cap must be a dollar amount between $0 and $100,000 a month." }
+  const brokerageId = ctx.brokerageId
+  const svc = createServiceClient()
+  const { data: b, error: bErr } = await svc.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle()
+  if (bErr || !b) return { ok: false, error: `Your plan could not be read${bErr ? ` (${bErr.message})` : ""} — the cap was not changed.` }
+  const before = ((b as { billing_metadata?: Record<string, unknown> | null }).billing_metadata ?? {}) as Record<string, unknown>
+  const next: Record<string, unknown> = { ...before }
+  if (cap === null) delete next[TELEPHONE_SPEND_CAP_KEY]
+  else next[TELEPHONE_SPEND_CAP_KEY] = cap
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const r = await withActionLedger<{ ok: true; capCents: number | null } | { ok: false; error: string }>({
+    brokerageId, action: "telephone.spend_cap.set", actor: { type: "user", userId: ctx.actorUserId },
+    subject: { type: "brokerage", id: brokerageId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED",
+    detail: { from_cents: parseTelephoneSpendCap(before), to_cents: cap },
+  }, async () => {
+    const { data: up, error: upErr } = await svc.from("brokerages").update({ billing_metadata: next }).eq("id", brokerageId).select("id")
+    if (upErr) return { ok: false as const, error: `The cap was refused (${upErr.message}).` }
+    if ((up ?? []).length !== 1) return { ok: false as const, error: "The cap was not recorded (the update matched no row)." }
+    return { ok: true as const, capCents: cap }
+  }, {
+    settle: (res) => res.ok ? { status: "executed", outcome: cap === null ? "cleared" : "set", providerRef: null, error: null } : { status: "failed", outcome: "refused", error: res.error },
+    replay: (claim) => ({ ok: false, error: `The cap change could not be evidenced (${claim.kind === "refused" ? claim.error : claim.kind}) — the cap was not changed.` }),
+  }, { client: svc })
+  return r.ok ? { ok: true, capCents: r.capCents } : { ok: false, error: r.error }
 }
 
 /**
@@ -533,10 +581,15 @@ export async function purchaseBrokerageNumberAction(params: {
   phoneNumber: string
   /** Optional: assign to a specific agent (agents.id); else brokerage-scoped inventory. */
   agentId?: string
+  /** Wave 159 QZ (lane QC2): or to a team of this brokerage (teams.id) … */
+  teamId?: string
+  /** … or to an office (locations.id) — refused before any purchase until owner packet m1495 is applied. */
+  locationId?: string
 }): Promise<
   | { success: true; phoneNumber: string; billing: "included" | "overage"; monthlyOverageCents: number; /** wave 82D: the carrier-registration kickoff line (10DLC for local, toll-free verification for 8xx). */ registration: string | null }
-  | { success: false; error: string; capReached?: boolean }
+  | { success: false; error: string; capReached?: boolean; spendCapRequired?: boolean; packetPending?: string }
 > {
+  if ([params.agentId, params.teamId, params.locationId].filter(Boolean).length > 1) return { success: false, error: "A number belongs to one owner — an agent, a team or an office. Choose one; nothing was bought." }
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
   if (!isBrokerRole(ctx.userType)) return { success: false, error: "Only broker / admin can purchase numbers" }
@@ -555,15 +608,18 @@ export async function purchaseBrokerageNumberAction(params: {
   const result = await provisionNumber(svc, {
     brokerageId: ctx.brokerageId,
     phoneNumber: params.phoneNumber,
-    scopeType: params.agentId ? "agent" : "brokerage",
+    // An office's number is the brokerage's line for that office (locationId names it — owner packet m1495).
+    scopeType: params.agentId ? "agent" : params.teamId ? "team" : "brokerage",
     agentUserId,
     agentId: params.agentId ?? null,
+    teamId: params.teamId ?? null,
+    locationId: params.locationId ?? null,
     eventSource: "tenant_action",
     eventNotes: "Purchased via Add-a-Number in AI call settings",
     bindToVoiceLane: true,
     enforceTenantAllowance: true,
   })
-  if (!result.ok) return { success: false, error: result.error, capReached: result.capReached }
+  if (!result.ok) return { success: false, error: result.error, capReached: result.capReached, spendCapRequired: result.spendCapRequired, packetPending: result.packetPending }
   return {
     success: true,
     phoneNumber: result.phoneNumber,

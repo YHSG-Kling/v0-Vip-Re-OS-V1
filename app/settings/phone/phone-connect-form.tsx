@@ -55,9 +55,9 @@ export function PhoneConnectForm({ connected }: { connected: Array<{ platform: s
         >
           {PLATFORMS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
         </select>
-        <Input placeholder={current.sidLabel} value={sid} onChange={(e) => setSid(e.target.value)} />
-        <Input type="password" placeholder="Auth token" value={token} onChange={(e) => setToken(e.target.value)} />
-        <Input placeholder="From number (+15551234567)" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <Input aria-label={current.sidLabel} placeholder={current.sidLabel} value={sid} onChange={(e) => setSid(e.target.value)} />
+        <Input type="password" aria-label="Auth token" placeholder="Auth token" value={token} onChange={(e) => setToken(e.target.value)} />
+        <Input aria-label="From number" placeholder="From number (+15551234567)" value={from} onChange={(e) => setFrom(e.target.value)} />
         <div className="flex gap-2">
           <Button size="sm" disabled={pending} onClick={connect}>{connectedFor ? "Update" : "Connect"}</Button>
           {connectedFor && <Button size="sm" variant="outline" disabled={pending} onClick={disconnect}>Disconnect</Button>}

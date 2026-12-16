@@ -392,7 +392,10 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // m1507-a-contact-keeps-where-it-came-from-the-way-its-lead-did.sql (eight provenance / intent / map columns on contacts) and
 // m1508-a-lead-keeps-how-a-person-likes-to-be-reached-the-way-a-contact-does.sql (five preference columns on leads).
 // 56 + 4 = 60, every file named.
-const NOT_APPLIED_BASELINE = 60 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 60 → 61 (round QZ, lane QC2 — QZ08 office telephone numbers; owner SQL packet, NOT APPLIED; the OWNER runs it):
+// m1495-an-office-number-names-its-office.sql (tenant_phone_numbers.location_id and a CHECK that only a brokerage line
+// may name an office). 60 + 1 = 61, every file named.
+const NOT_APPLIED_BASELINE = 61 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

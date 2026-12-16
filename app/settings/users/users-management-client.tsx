@@ -610,6 +610,7 @@ export function BusinessAdminHub({ ledger, billing, board, viewerId }: { ledger:
             ["/dashboard/admin/assignment-rules", "Lead routing", "How new leads reach the right person."],
             ["/dashboard/settings/team/tc", "Transaction coordinator desk", "Coordinators, their capacity and their deals."],
             ["/dashboard/admin/billing", "Office billing", "Each office's seats and the vendors it sponsors."],
+            ["/settings/phone", "Website and telephone", "Each office's, team's and agent's website, number and domain — what is live, pending or on hold, and who does the next step."],
           ].map(([href, title, note]) => (
             <li key={href}><a href={href} className="block h-full rounded-lg border border-vip-sand bg-white p-4 hover:border-vip-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"><span className="font-medium text-vip-midnight">{title}</span><span className="mt-1 block text-xs text-muted-foreground">{note}</span></a></li>
           ))}

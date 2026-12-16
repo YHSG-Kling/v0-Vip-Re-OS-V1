@@ -636,7 +636,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (Y7A, Y7B).
 - Registry ids: `md:sso_domain_proof_by_dns_txt`, `md:websites_numbers_and_domains_granted_under_proof`, `acc:G159-N17`, `acc:G159-N26`. Proofs (derived): `test:wave159-y7b`, `test:wave159-y7a`.
 - Chain: tenant SSO → writeSsoDomainProof → provenSsoDomains → login; custom domain → ownershipIsLive → embed.
-- Evidence (re-read every run): `lib/platform/tenant-sso.ts:948` defines `writeSsoDomainProof`; `app/actions/tenant-sso.ts:310` calls `writeSsoDomainProof`; `lib/platform/custom-domains.ts:966` defines `ownershipIsLive`; `app/actions/custom-domains.ts:801` calls `ownershipIsLive`.
+- Evidence (re-read every run): `lib/platform/tenant-sso.ts:948` defines `writeSsoDomainProof`; `app/actions/tenant-sso.ts:310` calls `writeSsoDomainProof`; `lib/platform/custom-domains.ts:966` defines `ownershipIsLive`; `app/actions/custom-domains.ts:815` calls `ownershipIsLive`.
 - Verdict: **INTENDED IN CODE, OWNER-HELD PROOF** (M2 today, M2 intended). Identity is deterministic; code complete, live DNS owner-held.
 
 **`lead_contact_assignment`** — Lead → contact assignment: leads belong to the brokerage; a qualified lead reaches the right agent by territory / office / tier; TC pools by admin rule.
