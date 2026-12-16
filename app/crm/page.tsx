@@ -4071,7 +4071,12 @@ export default function CRMPage() {
           mode="offer"
           contact={selectedContact as any}
           brokerageId={brokerageId}
-          agentUserId={(selectedContact as any).agent_id ?? agentId ?? ""}
+          // THE SIGNED-IN SEAT'S OWN USER ID (round QZ, SQ-ST review P1): FormWizard lists and uploads under
+          // `agents/<this id>/` in brokerage-forms, and m1570's rule admits only `agents/<auth.uid()>/`. This
+          // used to pass `contacts.agent_id ?? agentId` — both an agents.id, disjoint from users.id (CLAUDE.md §3)
+          // — so "My Forms" read an empty folder and every upload would be refused once m1570 runs. The other
+          // three mounts (offers/new, listings/new, ListingsNewButton) already pass `user.id`.
+          agentUserId={user?.id ?? ""}
           teamId={teamId}
           open={offerWizardOpen}
           onClose={() => setOfferWizardOpen(false)}

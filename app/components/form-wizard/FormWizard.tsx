@@ -1433,7 +1433,9 @@ function Step2Forms({ mode, state, update, myForms, agentUserId, onUploaded, pro
     setUploading(true)
     try {
       const supabase = createClient()
-      const storagePath = `agents/${agentUserId}/uploads/${Date.now()}-${file.name.replace(/[^\w.\-]/g, "_")}`
+      // A run of dots becomes one (round QZ, SQ-ST review P2): m1570's brokerage-forms rule refuses any name
+      // holding `..`, and this sanitizer kept dots, so "Offer...pdf" was refused at the bucket.
+      const storagePath = `agents/${agentUserId}/uploads/${Date.now()}-${file.name.replace(/[^\w.\-]/g, "_").replace(/\.{2,}/g, ".")}`
       const { error: upErr } = await supabase.storage.from(FORM_PACKET_BUCKET).upload(storagePath, file, { upsert: false })
       if (upErr) { setUploadError(upErr.message); return }
       // FAIL CLOSED — a form the agent just uploaded gets a TIME-LIMITED signed
