@@ -3025,7 +3025,6 @@
     "app/workflows/components/os/workflow-health-radar.tsx": 1,
     "app/workflows/workflows-content.tsx": 1,
     "constants/crm-standards.ts": 2,
-    "contexts/AuthContext.tsx": 2,
     "hooks/use-click-outside.ts": 1,
     "hooks/use-copy-to-clipboard.ts": 1,
     "hooks/use-debounce.ts": 1,
@@ -15059,10 +15058,6 @@
     "constants/crm-standards.ts": [
       "personaLabel",
       "timelineLabel"
-    ],
-    "contexts/AuthContext.tsx": [
-      "AuthProvider",
-      "useAuth"
     ],
     "hooks/use-click-outside.ts": [
       "useClickOutside"

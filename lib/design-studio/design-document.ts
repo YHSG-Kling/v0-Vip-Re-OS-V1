@@ -4219,17 +4219,12 @@ export const designTemplateById = (id: string) => DESIGN_TEMPLATES.find((t) => t
 // the command palette — by ONE link shape, read back by ONE reader. A purpose orders the gallery (that purpose's templates first, the
 // rest after, nothing hidden); a listing (when the link carries one) is read by the store through the actor's listing scope.
 
-/** The purposes a gallery link may carry, in the order the gallery's filter shows them. Membership is DERIVED from each artifact
- *  type's own facts (DESIGN_ARTIFACT_TYPES: listing, audience, mailed) wherever a fact says it; the two lists below are the rest. */
-export const DESIGN_GALLERY_PURPOSES = {
-  listing: { label: "Market a listing", line: "Flyers, brochures, sheets, signs, posts and mailers bound to a listing's own facts." },
-  seller: { label: "For a seller", line: "The seller's box, the prep booklet, the discovery questions and the market analysis slides." },
-  buyer: { label: "For a buyer", line: "The buyer guide, the consultation slides and the planning worksheet." },
-  stay_in_touch: { label: "Stay in touch", line: "Newsletters, postcards, email headers and posts for your sphere and your farm." },
-  brand: { label: "Your brand", line: "Your agent and team brochure, slide deck, booklet and email header in your brand kit." },
-  learning: { label: "Guides and learning", line: "Guides, booklets and worksheets that teach a client the steps." },
-} as const satisfies Record<string, { label: string; line: string }>
-export type DesignGalleryPurpose = keyof typeof DESIGN_GALLERY_PURPOSES
+// MOVED (wave 159 round QZ, lane QB, 2026-12-16 — byte-for-byte, nothing changed): DESIGN_GALLERY_PURPOSES (its note included), the
+// DesignGalleryPurpose type, isGalleryPurpose, the uuid test, designGalleryHref (THE ONE LINK) and readDesignGalleryRequest (THE ONE
+// READER) now live in the pure leaf lib/design-studio/gallery-link.ts:14-39, so the pages that link INTO the gallery reach that one
+// file and not this module. Re-exported here, so every reader of this module (the studio's editor, the guards) is unchanged.
+export { DESIGN_GALLERY_PURPOSES, designGalleryHref, readDesignGalleryRequest, type DesignGalleryPurpose } from "./gallery-link"
+import type { DesignGalleryPurpose } from "./gallery-link"   // here, not at the top: lines above stay where other docs cite them
 const GALLERY_BRAND_TYPES: readonly DesignArtifactType[] = ["agent_team_brochure", "email_header", "slide_deck", "book", "lead_magnet", "thumbnail"]
 const GALLERY_LEARNING_TYPES: readonly DesignArtifactType[] = ["seller_guide", "buyer_guide", "buyer_consultation_worksheet", "lead_magnet", "book", "infographic"]
 const GALLERY_TOUCH_TYPES: readonly DesignArtifactType[] = ["newsletter", "market_newsletter", "email_header", "social_post", "infographic"]
@@ -4244,21 +4239,6 @@ export function designGalleryPurposesOf(type: DesignArtifactType): DesignGallery
   if (GALLERY_BRAND_TYPES.includes(type)) out.push("brand")
   if (GALLERY_LEARNING_TYPES.includes(type)) out.push("learning")
   return out
-}
-const isGalleryPurpose = (v: unknown): v is DesignGalleryPurpose => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_GALLERY_PURPOSES, v)
-const GALLERY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-/** PURE — THE ONE LINK into the gallery: the Design Studio on the Marketing Studio's Command tab, opened on its gallery. */
-export function designGalleryHref(purpose: DesignGalleryPurpose | null = null, o: { listingId?: string | null } = {}): string {
-  const q = ["tab=command", "design=gallery"]
-  if (purpose && isGalleryPurpose(purpose)) q.push(`for=${purpose}`)
-  if (o.listingId && GALLERY_UUID.test(o.listingId)) q.push(`listing=${o.listingId}`)
-  return `/dashboard/marketing/studio?${q.join("&")}`
-}
-/** PURE — THE ONE READER of that link: a purpose outside the vocabulary reads as none (the whole gallery), a listing that is not a
- *  uuid reads as none (the store then reads a uuid through the listing scope and refuses one the actor may not use). */
-export function readDesignGalleryRequest(q: { purpose?: unknown; listingId?: unknown } | null | undefined): { purpose: DesignGalleryPurpose | null; listingId: string | null } {
-  const purpose: unknown = q?.purpose, listingId: unknown = q?.listingId
-  return { purpose: isGalleryPurpose(purpose) ? purpose : null, listingId: typeof listingId === "string" && GALLERY_UUID.test(listingId) ? listingId : null }
 }
 /** PURE — the gallery's templates in the order a purpose asks for: that purpose's first (catalog order), then every other one. */
 export function designGalleryOrder<T extends { artifactType: DesignArtifactType }>(templates: readonly T[], purpose: DesignGalleryPurpose | null): { first: T[]; rest: T[] } {

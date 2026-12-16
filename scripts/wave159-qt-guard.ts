@@ -133,6 +133,23 @@ function galleryLinks(src: string): string[] {
   for (const m of code.matchAll(/(["'`])(\/dashboard\/marketing\/studio\?[^"'`]*design=gallery[^"'`]*)\1/g)) out.push(m[2])
   return out
 }
+/** The gallery links a source file BUILDS (wave 159 round QZ, lane QB — the five entry links now call the one builder instead of
+ *  writing its output out by hand): every call of designGalleryHref in stripped source, each argument read as written — a quoted
+ *  purpose word, an identifier (a hole: each purpose the entry names), null or nothing; a `{ listingId }` object carries the listing.
+ *  Each call is then EVALUATED through the real builder, so the link checked below is the one the page actually renders. */
+function galleryCalls(src: string): Array<{ purpose: string | null; hole: boolean; listing: boolean }> {
+  const code = stripComments(src)
+  const out: Array<{ purpose: string | null; hole: boolean; listing: boolean }> = []
+  for (const m of code.matchAll(/\bdesignGalleryHref\(\s*([^)]*?)\s*\)/g)) {
+    const [first = "", ...rest] = m[1].split(/,(?![^{]*\})/).map((s) => s.trim())
+    const word = /^(["'`])([A-Za-z_]+)\1$/.exec(first)
+    out.push({ purpose: word ? word[2] : null, hole: !word && /^[A-Za-z_$][\w$]*$/.test(first) && first !== "null" && first !== "undefined", listing: rest.some((r) => /^\{\s*listingId(?:\s*:\s*listingId)?\s*\}$/.test(r)) })
+  }
+  return out
+}
+function built(c: { purpose: string | null; hole: boolean; listing: boolean }, purposes: string[], href: (p: string | null, o: { listingId?: string | null }) => string): string[] {
+  return (c.hole ? purposes : [c.purpose]).map((p) => href(p, c.listing ? { listingId: LST } : {}))
+}
 function expand(link: string, purposes: string[]): string[] {
   const filled = link.replace(/\$\{\s*listingId\s*\}/g, LST)
   if (!/\$\{/.test(filled)) return [filled]
@@ -172,10 +189,13 @@ async function main() {
   check("[control] the link finder sees a gallery link in a specimen (quoted and template-literal) and ignores one in a comment and one that is not the gallery",
     galleryLinks(`const a = "/dashboard/marketing/studio?tab=command&design=gallery&for=brand"; const b = \`/dashboard/marketing/studio?tab=command&design=gallery&for=listing&listing=\${listingId}\``).length === 2
     && galleryLinks(`// "/dashboard/marketing/studio?tab=command&design=gallery"\nconst c = "/dashboard/marketing/studio?tab=blog"`).length === 0)
+  check("[control] the builder-call finder reads each call's purpose (quoted word, hole, none) and listing from a specimen, and ignores a call in a comment and the import",
+    JSON.stringify(galleryCalls(`import { designGalleryHref } from "@/lib/design-studio/gallery-link"\nconst a = designGalleryHref("brand"); const b = designGalleryHref(designFor); const c = designGalleryHref("listing", { listingId }); const d = designGalleryHref()\n// designGalleryHref("learning")`))
+      === JSON.stringify([{ purpose: "brand", hole: false, listing: false }, { purpose: null, hole: true, listing: false }, { purpose: "listing", hole: false, listing: true }, { purpose: null, hole: false, listing: false }]))
   for (const e of ENTRIES) {
     await t(`QZ21 POSITIVE (absent at base) · ${e.where} opens the gallery${e.purposes.length ? ` for ${e.purposes.join(" / ")}` : ""}${e.listing ? " with its listing" : ""} — ${e.file}`, () => {
       const read = fn(D, "readDesignGalleryRequest"), href = fn(D, "designGalleryHref")
-      const links = galleryLinks(raw(e.file)).flatMap((l) => expand(l, e.purposes))
+      const links = [...galleryLinks(raw(e.file)).flatMap((l) => expand(l, e.purposes)), ...galleryCalls(raw(e.file)).flatMap((c) => built(c, e.purposes, href))]
       const rows = links.map((l) => { const q = new URL(l, "https://app.example.test"); const r = read({ purpose: q.searchParams.get("for"), listingId: q.searchParams.get("listing") }); return { l, r, same: href(r.purpose, { listingId: r.listingId }) === l } })
       const purposesSeen = new Set(rows.map((x) => x.r.purpose))
       return [rows.length > 0 && rows.every((x) => x.same) && (e.purposes.length === 0 ? purposesSeen.has(null) : e.purposes.every((p) => purposesSeen.has(p))) && (!e.listing || rows.some((x) => x.r.listingId === LST)), rows]
