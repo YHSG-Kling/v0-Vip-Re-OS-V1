@@ -51,7 +51,8 @@ export function AllocationCard({ board }: { board: AllocationBoard }) {
           </>
         )}
         {/* THE MARKETING DOOR — a budget question, answered as a proposal (never spent here). */}
-        <form action={recommendMarketingAllocationFormAction} className="flex items-center gap-2 pt-1">
+        {/* Wraps at 360 (lane FA: the Recommend button ran past the card's edge). */}
+        <form action={recommendMarketingAllocationFormAction} className="flex flex-wrap items-center gap-2 pt-1">
           <label htmlFor="allocation-budget" className="text-xs text-muted-foreground">Recommend a split for $</label>
           <input id="allocation-budget" name="budgetUsd" type="number" min={1} step={50} defaultValue={2000} className="h-8 w-28 rounded border bg-background px-2 text-sm" />
           <button type="submit" className="h-8 rounded border px-3 text-xs hover:bg-muted">Recommend</button>

@@ -29,6 +29,7 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 import { plainScopeBasis } from "@/app/components/layout/plain-label"
+import { namedScopeLabel, basisOnce } from "./words"
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
 import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView } from "./exceptions-first-panel"
@@ -91,12 +92,16 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     if (!mayEnter && viewerScope.multiLocation && viewerScope.scope.kind !== "agent") mayEnter = true
   }
   // The tenant's plan tier — read once: the tier-parity gate below and the page's role shape (wave 159, 159K1) both use it.
+  // WAVE 159 round QZ (lane FA — the reviewer: "Larkhaven Realty Group appears nowhere on the page"): the same row names the
+  // tenant for the masthead. A refused read names nobody (and the tier stays refused, as before).
   let planTier: string | null = null
   let planTierRefused = false
+  let tenantName: string | null = null
   if (!isSuperadmin && brokerageId) {
-    const { data: brk, error: brkErr } = await createServiceClient().from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
+    const { data: brk, error: brkErr } = await createServiceClient().from("brokerages").select("plan_tier, name").eq("id", brokerageId).maybeSingle()
     if (brkErr) { planTierRefused = true; console.error(`[command-center] plan tier read refused: ${brkErr.message}`) }
     planTier = (brk as any)?.plan_tier ?? null
+    tenantName = String((brk as any)?.name ?? "").trim() || null
   }
   if (!mayEnter && brokerageId) {
     const svcGate = createServiceClient()
@@ -218,7 +223,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     }
   }
 
-  const scopeLabel = effectiveScope
+  const scopeWordsLabel = effectiveScope
     ? describeScope(effectiveScope)
     : (isSuperadmin ? "Platform — all brokerages" : "Your brokerage")
 
@@ -227,7 +232,17 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // UUID). Names come from the list scope's office names and one tenant-scoped team read; a refused read is logged and leaves
   // "an office" / "a team" — never the id.
   const scopeNames: Record<string, string> = { ...(listScope?.officeNames ?? {}) }
-  const basisIds = [...new Set((baseScope?.basis ?? []).flatMap((b) => b.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) ?? []))]
+  // WAVE 159 round QZ (lane FA): the offices / teams this view and the base scope cover are named too — the pill, the Viewing
+  // select and the "Showing:" line say "Harbor Office", never "One office" (words.ts namedScopeLabel).
+  const idsOf = (sc: typeof baseScope) => sc ? {
+    offices: [...new Set([...(sc.locationIds ?? []), ...(sc.locationId ? [sc.locationId] : [])])],
+    teams: [...new Set([...(sc.teamIds ?? []), ...(sc.teamId ? [sc.teamId] : [])])],
+  } : { offices: [] as string[], teams: [] as string[] }
+  const effIds = idsOf(effectiveScope), baseIds = idsOf(baseScope)
+  const basisIds = [...new Set([
+    ...(baseScope?.basis ?? []).flatMap((b) => b.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) ?? []),
+    ...effIds.offices, ...effIds.teams, ...baseIds.offices, ...baseIds.teams,
+  ])]
   const unnamed = basisIds.filter((id) => !scopeNames[id])
   if (brokerageId && unnamed.length) {
     const [{ data: nLocs, error: nLocErr }, { data: nTeams, error: nTeamErr }] = await Promise.all([
@@ -240,7 +255,21 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       if (r?.id && String(r.name ?? "").trim()) scopeNames[r.id] = String(r.name).trim()
     }
   }
-  const scopeBasisWords = plainScopeBasis(baseScope?.basis, scopeNames).slice(0, 2)
+  const nameScope = (sc: typeof baseScope, fallback: string, agentName: string | null = null) => sc
+    ? namedScopeLabel({ kind: sc.kind, officeIds: idsOf(sc).offices, teamIds: idsOf(sc).teams, agentName }, scopeNames, fallback)
+    : fallback
+  const viewedAgent = currentView.startsWith("agent:")
+    ? (scopeOptions.find((o) => o.value === currentView)?.label.replace(/^Agent — /, "") ?? null)
+    : null
+  const scopeLabel = nameScope(effectiveScope, scopeWordsLabel, viewedAgent && viewedAgent !== "name not recorded" ? viewedAgent : null)
+  // The first Viewing option of a head of several offices / teams names them ("All of North office and South office").
+  if (narrowSwitch && scopeOptions[0]?.value === "all" && baseScope) {
+    scopeOptions[0] = { ...scopeOptions[0], label: `All of ${nameScope(baseScope, describeScope(baseScope).toLowerCase())}` }
+  }
+  // The scope's own name is said ONCE: the label carries it, so the reasons say "this office" / "this team".
+  const labelNames = (effectiveScope?.kind === "location" ? effIds.offices : effectiveScope?.kind === "team" ? effIds.teams : [])
+    .map((id) => scopeNames[id]).filter((n): n is string => !!n)
+  const scopeBasisWords = basisOnce(plainScopeBasis(baseScope?.basis, scopeNames), labelNames, effectiveScope?.kind === "team" ? "team" : "office").slice(0, 2)
 
   // PLATFORM IS ASKED FOR, NOT INFERRED FROM AN ABSENT ID. This used to read
   // `brokerageId: isSuperadmin ? undefined : brokerageId`, and loadCommandCenter
@@ -500,7 +529,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list (wave 159: always rendered, so a
           view the loader could not build is SAID, never a missing card). */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} />
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} />
       </div>
       {tenantHalt?.halted && (
         <div className="mx-6 mt-4">
@@ -584,7 +613,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       {lift && (lift.playedTotal > 0 || lift.verdict !== "insufficient") && (
         <div className={"mx-6 mt-4 rounded-lg border p-3 text-sm " + (lift.verdict === "lift" ? "border-emerald-200 bg-emerald-50/50" : "bg-muted/20")}>
           <span className="font-semibold">
-            {lift.verdict === "lift" ? "📈 Deal Play lift" : lift.verdict === "no_lift" ? "Deal Play — no clear lift yet" : "Deal Play — still learning"}
+            {lift.verdict === "lift" ? "Deal Play lift" : lift.verdict === "no_lift" ? "Deal Play — no clear lift yet" : "Deal Play — still learning"}
           </span>
           <span className="text-muted-foreground"> · {lift.why}</span>
         </div>
@@ -615,6 +644,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         canSwitch={canSwitch}
         scopeOptions={scopeOptions}
         currentView={currentView}
+        handled={handledAutomaticallyFor(data.exceptionsFirst)}
       />
     </DecisionQueueProvider>
   )

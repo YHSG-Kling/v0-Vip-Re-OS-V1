@@ -17,6 +17,7 @@ import { useMemo, useState } from "react"
 import { Card } from "@/components/ui/card"
 import type { ManagerActivityEntry } from "@/lib/kernel/manager-activity"
 import { ManagerChip, relTime } from "@/app/components/shared/ManagerChip"
+import { plural } from "./words"
 
 const STATUS_STYLE: Record<ManagerActivityEntry["status"], { chip: string; label: string }> = {
   executed:  { chip: "bg-emerald-100 text-emerald-800", label: "executed" },
@@ -40,7 +41,20 @@ const SOURCE_LABEL: Record<ManagerActivityEntry["source"], string> = {
 // census, round 4 (2026-09-09, lane FC): DELETED, byte-identical to
 // app/components/shared/ManagerChip.tsx (imported above).
 
-export function ManagerActivityFeed({ activity }: { activity: ManagerActivityEntry[] }) {
+/**
+ * The feed lists finished pieces of work; it does not COUNT activity. The count is the ledger's (exceptions-first-panel.tsx
+ * handledAutomaticallyFor — the SAME number the page's headline and the standup summary print), passed in as `handled`.
+ * Wave 159 round QZ, lane FA: the owner read "0 activities" in the hero, "4 manager actions in 24h" in the standup and "No
+ * manager actions recorded yet" here — three counts from three sources for one window. An empty list now says what the ONE
+ * count says, and never claims nothing happened while that count says something did.
+ */
+function feedEmptySentence(handled: { count: number; when: string } | null | undefined): string {
+  if (!handled) return "No finished work to list in this view, and the count of what ran is unavailable."
+  if (handled.count === 0) return `Nothing ran ${handled.when}.`
+  return `${plural(handled.count, "action")} ran ${handled.when} (counted under Handled automatically above); none of them was a finished campaign, message, ad or clean-up job, which is what this list shows.`
+}
+
+export function ManagerActivityFeed({ activity, handled = null }: { activity: ManagerActivityEntry[]; handled?: { count: number; when: string } | null }) {
   const [showAll, setShowAll] = useState(false)
   const managerCount = useMemo(
     () => new Set(activity.map((a) => a.managerKey)).size,
@@ -50,8 +64,8 @@ export function ManagerActivityFeed({ activity }: { activity: ManagerActivityEnt
   if (!activity || activity.length === 0) {
     return (
       <section aria-label="What the managers did" className="space-y-1">
-        <h2 className="text-lg font-semibold">What the managers did</h2>
-        <p className="text-sm text-muted-foreground">No manager actions recorded yet in this view.</p>
+        <h2 className="font-display text-title font-normal text-vip-ink">What the managers did</h2>
+        <p className="text-sm text-muted-foreground" data-feed-empty>{feedEmptySentence(handled)}</p>
       </section>
     )
   }
@@ -60,9 +74,9 @@ export function ManagerActivityFeed({ activity }: { activity: ManagerActivityEnt
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold">What the managers did</h2>
+        <h2 className="font-display text-title font-normal text-vip-ink">What the managers did</h2>
         <span className="text-xs text-muted-foreground">
-          {activity.length} recent action{activity.length === 1 ? "" : "s"}
+          {`${plural(activity.length, "finished piece", "finished pieces")} of work, most recent first`}
           {managerCount > 1 ? ` · ${managerCount} managers` : ""}
         </span>
       </div>

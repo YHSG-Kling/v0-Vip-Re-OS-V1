@@ -39,18 +39,19 @@ export function ScopeSwitcher({
 
   if (!canSwitch) {
     return (
-      <span className="inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium text-muted-foreground">
+      <span className="inline-flex max-w-full items-center rounded-full border px-3 py-1 text-xs font-medium text-muted-foreground break-words">
         {label}
       </span>
     )
   }
 
   return (
-    <div className="flex items-center gap-2">
+    // Stacks under the heading on a phone and fills the row (wave 159 round QZ, lane FA: at 360 / 390 the select was cut off).
+    <div className="flex w-full flex-col gap-1 sm:w-auto sm:flex-row sm:items-center sm:gap-2">
       <span className="text-xs text-muted-foreground">Viewing</span>
       <select
         aria-label="Command Center scope"
-        className="rounded-md border bg-background px-2 py-1 text-sm"
+        className="min-h-touch w-full max-w-full rounded-md border bg-background px-2 py-1 text-sm sm:w-auto"
         value={current}
         disabled={isPending}
         onChange={(e) => onChange(e.target.value)}

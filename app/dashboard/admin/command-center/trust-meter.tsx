@@ -3,6 +3,7 @@ import type { ManagerOutcome } from "@/lib/kernel/outcome-learning"
 import { MIN_DECISIONS, TRUST_THRESHOLD } from "@/lib/kernel/outcome-learning"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { plural } from "./words"
 
 /**
  * THE TRUST METER — outcome learning, visible. Per-manager human-approval rates from
@@ -63,7 +64,7 @@ export function TrustMeter({
                 />
               </div>
               <div className="mt-1 text-xs text-muted-foreground">
-                {o!.approved} approved · {o!.rejected} rejected ({o!.decisions} decisions)
+                {`${o!.approved} approved · ${o!.rejected} rejected (${plural(o!.decisions, "decision")})`}
               </div>
               {fb.length > 0 && (
                 <div className="mt-2 text-xs text-muted-foreground italic">
