@@ -18,6 +18,15 @@ interface SidebarProps {
   /** Live badge counts resolved from the DB — show badge only when count > 0 */
   badgeCounts?: Partial<BadgeCounts>
   tenantName?: string | null // the session tenant's name (badge route: brokerages.name of the caller's own brokerage) — QZ/FC
+  tenantLogoUrl?: string | null // the same row's logo_url, https or same-origin only (badge route) — round QZ screen loop
+}
+
+/** The brand tile's letters: the tenant's own initials (first letters of its first two words, "Larkhaven Realty Group" → "LR"),
+ *  or the product's initial when no tenant name was read — the reviewer saw the product's "R" on every tenant's rail. */
+export function brandTileInitials(tenantName: string | null | undefined, productName: string): string {
+  const words = String(tenantName ?? '').trim().split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w))
+  if (!words.length) return productName.trim().charAt(0).toUpperCase()
+  return words.slice(0, 2).map((w) => w.replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase()).join('')
 }
 
 const pathOf = (href: string) => href.split('?')[0].replace(/\/+$/, '') || '/'
@@ -49,7 +58,7 @@ const containsHref = (item: NavItem, href: string | null): boolean =>
  * holds it so. A customer's or partner's short portal menu stays flat. Every section is a labelled heading, the current
  * page carries aria-current, a group is a real button with aria-expanded, and focus is always visible on the navy.
  */
-export function Sidebar({ navigation, userContext, badgeCounts = {}, tenantName = null }: SidebarProps) {
+export function Sidebar({ navigation, userContext, badgeCounts = {}, tenantName = null, tenantLogoUrl = null }: SidebarProps) {
   const pathname = usePathname()
   const items = navigation.sidebarItems
   const activeHref = activeHrefFor(pathname, items)
@@ -159,9 +168,14 @@ export function Sidebar({ navigation, userContext, badgeCounts = {}, tenantName 
           tenant's name leads, the product's name and the person follow. Until the badge route answers (or when it could not
           read the name) the product's name leads, as before — never a guessed tenant. */}
       <div className="flex items-start gap-3 px-5 pb-4 pt-5">
-        <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-cyan text-base font-bold text-primary-foreground">
-          {DEFAULT_PRODUCT_BRAND.name.charAt(0)}
-        </span>
+        {tenantName && tenantLogoUrl ? (
+          // The tenant's own logo; decorative beside its name (alt=""). eslint-disable-next-line @next/next/no-img-element
+          <img data-brand-tile="logo" src={tenantLogoUrl} alt="" className="h-9 w-9 shrink-0 rounded-xl bg-white object-contain p-0.5" />
+        ) : (
+          <span aria-hidden="true" data-brand-tile="initials" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-cyan text-sm font-bold tracking-tight text-primary-foreground">
+            {brandTileInitials(tenantName, DEFAULT_PRODUCT_BRAND.name)}
+          </span>
+        )}
         <div className="min-w-0">
           {tenantName ? (
             <>

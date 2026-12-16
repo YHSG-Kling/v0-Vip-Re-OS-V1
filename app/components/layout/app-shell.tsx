@@ -63,7 +63,7 @@ export function AppShell({ children }: AppShellProps) {
   // The same feed also carries WHOSE workspace this is (tenant_name, scope_name) and whether the Command Center admits this
   // seat (command_center) — all resolved on the server from the SESSION (app/api/dashboard/badge-counts/route.ts), never a
   // parameter (wave 159 round QZ, lane FC).
-  const { data: badgeCounts } = useSWR<Partial<BadgeCounts> & { nav_scope?: NavScope | null; tenant_name?: string | null; scope_name?: string | null; command_center?: boolean | null }>(
+  const { data: badgeCounts } = useSWR<Partial<BadgeCounts> & { nav_scope?: NavScope | null; tenant_name?: string | null; tenant_logo_url?: string | null; scope_name?: string | null; command_center?: boolean | null }>(
     user ? '/api/dashboard/badge-counts' : null,
     badgeFetcher,
     { refreshInterval: 60_000, revalidateOnFocus: true }
@@ -199,6 +199,7 @@ export function AppShell({ children }: AppShellProps) {
   // cannot — the link is hidden (fail closed). Wave 159 round QZ, lane FC.
   const navigation = withoutRefusedCommandCenter(scopedNavigation, badgeCounts?.command_center)
   const tenantName = badgeCounts?.tenant_name ?? null
+  const tenantLogoUrl = badgeCounts?.tenant_logo_url ?? null
   // Where a surface genuinely needs ONE role name, it comes from the shared
   // precedence — never from heldRoles[0], which is unordered.
   const primaryRole = resolvePrimaryRole(heldRoles)
@@ -232,7 +233,7 @@ export function AppShell({ children }: AppShellProps) {
       <div className="flex h-screen bg-canvas">
         {/* Desktop sidebar — hidden below lg breakpoint */}
         <div className="hidden lg:flex w-64 border-r border-sidebar-border bg-sidebar">
-          <Sidebar navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} tenantName={tenantName} />
+          <Sidebar navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} tenantName={tenantName} tenantLogoUrl={tenantLogoUrl} />
         </div>
 
         <div className="flex-1 flex flex-col overflow-hidden">
@@ -286,6 +287,7 @@ export function AppShell({ children }: AppShellProps) {
           userContext={safeUserContext}
           badgeCounts={badgeCounts}
           tenantName={tenantName}
+          tenantLogoUrl={tenantLogoUrl}
         />
 
         {/* Internal AI Assistant — staff roles only.
@@ -335,9 +337,10 @@ interface MobileSidebarDrawerProps {
   userContext: UserContext
   badgeCounts?: Partial<BadgeCounts>
   tenantName?: string | null
+  tenantLogoUrl?: string | null
 }
 
-function MobileSidebarDrawer({ navigation, userContext, badgeCounts, tenantName }: MobileSidebarDrawerProps) {
+function MobileSidebarDrawer({ navigation, userContext, badgeCounts, tenantName, tenantLogoUrl }: MobileSidebarDrawerProps) {
   const { mobileSidebarOpen, setMobileSidebarOpen } = useShell()
   const pathname = usePathname()
 
@@ -388,7 +391,7 @@ function MobileSidebarDrawer({ navigation, userContext, badgeCounts, tenantName 
           </button>
         </div>
         <div className="flex-1 overflow-y-auto">
-          <Sidebar navigation={navigation} userContext={userContext} badgeCounts={badgeCounts} tenantName={tenantName} />
+          <Sidebar navigation={navigation} userContext={userContext} badgeCounts={badgeCounts} tenantName={tenantName} tenantLogoUrl={tenantLogoUrl} />
         </div>
       </div>
     </div>

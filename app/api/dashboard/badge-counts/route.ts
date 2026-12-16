@@ -106,6 +106,7 @@ export async function GET() {
         title_open_orders: 0,
         nav_scope: null,
         tenant_name: null,
+        tenant_logo_url: null,
         scope_name: null,
         command_center: await commandCenterPromise,
       })
@@ -148,12 +149,18 @@ export async function GET() {
     // users.brokerage_id, the office/team ids are the hierarchy resolved above from the caller's own id. Each read goes
     // through the caller's own RLS client and its `{ error }` is read; a refused or empty read is null and the shell falls
     // back to the words it showed before (a name is a label, never a grant — nothing is gated on it).
-    const tenantNamePromise = (async (): Promise<string | null> => {
-      const { data, error } = await supabase.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
-      if (error) { console.error("[badge-counts] tenant name read refused:", error.message); return null }
-      const name = String((data as { name?: string | null } | null)?.name ?? "").trim()
-      return name || null
+    // The same read carries the tenant's logo for the rail's brand tile (the reviewer saw the product's "R" on every tenant's
+    // rail, wave 159 round QZ screen loop). Only an https URL or a same-origin path is handed on — anything else is null and
+    // the tile shows the tenant's initials instead.
+    const tenantPromise = (async (): Promise<{ name: string | null; logoUrl: string | null }> => {
+      const { data, error } = await supabase.from("brokerages").select("name, logo_url").eq("id", brokerageId).maybeSingle()
+      if (error) { console.error("[badge-counts] tenant name read refused:", error.message); return { name: null, logoUrl: null } }
+      const row = data as { name?: string | null; logo_url?: string | null } | null
+      const name = String(row?.name ?? "").trim()
+      const logo = String(row?.logo_url ?? "").trim()
+      return { name: name || null, logoUrl: /^https:\/\/|^\/(?!\/)/.test(logo) ? logo : null }
     })()
+    const tenantNamePromise = tenantPromise.then((t) => t.name)
     const scopeNamePromise = (async (): Promise<string | null> => {
       const { kind, locationIds, teamIds } = await navScopePromise
       // One office or one team only: a list of names is the notice's job, the header has room for one.
@@ -282,6 +289,7 @@ export async function GET() {
       isa_queue_count: isaQueueResult.count ?? 0,
       nav_scope: (await navScopePromise).nav,
       tenant_name: await tenantNamePromise,
+      tenant_logo_url: (await tenantPromise).logoUrl,
       scope_name: await scopeNamePromise,
       command_center: await commandCenterPromise,
     })
@@ -300,6 +308,7 @@ export async function GET() {
         // Fail closed for the all-office nav items without a sentence the reader cannot act on.
         nav_scope: { kind: "unknown", narrowed: true, silent: true },
         tenant_name: null,
+        tenant_logo_url: null,
         scope_name: null,
         // Unknown — the shell hides the Command Center link (fail closed).
         command_center: null,
