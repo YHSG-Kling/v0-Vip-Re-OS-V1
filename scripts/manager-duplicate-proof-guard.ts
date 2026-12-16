@@ -195,15 +195,15 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
         guards_rerun: RERUN,
       } }] },
   getVideoQueue: { verdict: "retired", retiredTwins: [{
-    twin: "app/actions/video-generation.ts", survivor: "app/actions/link-to-video.ts:511",
+    twin: "app/actions/video-generation.ts", survivor: "app/actions/link-to-video.ts:514",
     steps: {
       file_function: "app/actions/video-generation.ts:631 getVideoQueue(_agentId) (wave-146 base bf67aa63)",
       intended_behaviour: "read the caller's video generation queue",
-      candidate_survivor: "app/actions/link-to-video.ts:511 getVideoQueue — the content studio's queue reader",
+      candidate_survivor: "app/actions/link-to-video.ts:514 getVideoQueue — the content studio's queue reader",
       survivor_covers: "session-gated, tenant-scoped read of video_generation_queue (brokerage + its teams) with the project's rendered file embedded",
       callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate",
       unique_behaviour: "none: after its auth gate it always returned [] (its own note: the queue has no agent_id column)",
-      retired_with_tombstone: "video-generation.ts — tombstone names app/actions/link-to-video.ts:511",
+      retired_with_tombstone: "video-generation.ts — tombstone names app/actions/link-to-video.ts:514",
       guards_rerun: RERUN,
     } }] },
   getVideoTemplates: { verdict: "kept", class: "both_wired", survivor: null, dependency: "listing-media.ts:243 (listing media page) and video-generation.ts:447 (video templates page)." },

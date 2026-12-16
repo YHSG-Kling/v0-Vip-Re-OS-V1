@@ -149,12 +149,12 @@
    "sample": []
   },
   "evidenceCreditedByAnAppendOnlySuffixTable": {
-   "rows": 93,
+   "rows": 89,
    "note": "evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome",
    "byTable": {
     "compliance_events": 60,
-    "phone_number_events": 11,
     "mission_events": 8,
+    "phone_number_events": 7,
     "contact_consent_events": 5,
     "usage_events": 5,
     "video_engagement_events": 2,

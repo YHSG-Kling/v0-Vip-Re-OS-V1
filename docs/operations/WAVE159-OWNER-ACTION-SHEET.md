@@ -1009,7 +1009,7 @@ says so in its "Today" cell.
 - **Status (2026-12-16, final2, round QZ evidence 16): `N28=BLOCKED` on 4 of 1,479 gating rows; 1,475 PASS.** 0 ALLOWED where
   they must be refused, 0 REFUSED where they must be allowed. By class: cross-tenant 732/732, self-escalation 296/296, office
   96/96, presence 75/75, storage 61/61, truncate 25/25, control 6/6, privilege 184/188. The 4 are INCONCLUSIVE, not failed:
-  PV-m1500 ×2 and PV-m1510 ×2 probe a function and a table that do not exist because m1500 and m1510 are HELD (m1500: your
+  PV-m1500 ×2 and PV-m1510 ×2 probe a function and a table that do not exist because m1500 and m1510 are OWNER-HELD (m1500: your
   call on the support-view audit rows; m1510: `team_members` holds 0 rows live). **Your action:** rule on m1500 and m1510;
   each approved packet is applied with BEFORE/AFTER readback (a withdrawn one has its probe rows removed with the reason),
   then N28 re-runs. Only `N28=PASS` clears G159-N28, G159-Z23, G159-QZ28 and G159-R2.

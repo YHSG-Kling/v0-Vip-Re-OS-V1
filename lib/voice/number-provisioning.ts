@@ -251,7 +251,8 @@ export type ProvisionNumberResult =
 export async function provisionNumber(svc: any, params: ProvisionNumberParams): Promise<ProvisionNumberResult> {
   if (!params.enforceTenantAllowance) return provisionNumberPipeline(svc, params, null)
   const [{ withActionLedger }, { TELEPHONE_NUMBER_PURCHASE_ACTION }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/billing/phone-plan-resolve")])
-  const reservationKey = `telephony:number_purchase:${params.brokerageId}:${globalThis.crypto.randomUUID()}`
+  // The reservation key is spelled from the action's own name (one vocabulary); nothing reads it by prefix.
+  const reservationKey = `${TELEPHONE_NUMBER_PURCHASE_ACTION}:${params.brokerageId}:${globalThis.crypto.randomUUID()}`
   return withActionLedger<ProvisionNumberResult>(
     {
       brokerageId: params.brokerageId, action: TELEPHONE_NUMBER_PURCHASE_ACTION,
