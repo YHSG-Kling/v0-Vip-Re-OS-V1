@@ -527,6 +527,14 @@ async function persistBrief(
     ), { table: "ai_daily_briefings", flow: "ai_daily_briefings_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
 }
 
+/** The empty-brief headline per role (keyed by the label each brief passes to synthesize). */
+const QUIET_DAY_LINE: Readonly<Record<string, string>> = {
+  "compliance officer": "Quiet day — nothing is waiting on a compliance decision. Good time to review policies or upcoming certification renewals.",
+  "transaction coordinator": "Quiet day — no deadline or document needs you right now. Good time to get ahead on next week's closings.",
+  lender: "Quiet day — no loan condition or referral needs you right now. Good time to follow up on open pre-approvals.",
+  vendor: "Quiet day — no job or request needs you right now. Good time to update your availability and service area.",
+}
+
 async function synthesize(
   userTypeLabel: string,
   priorities: BriefPriority[],
@@ -536,7 +544,8 @@ async function synthesize(
   spendActor: { brokerageId: string | null; userId: string | null } = { brokerageId: null, userId: null },
 ): Promise<string> {
   if (priorities.length === 0) {
-    return `Quiet day for ${userTypeLabel}. Nothing critical on the radar — good time to focus on growth work.`
+    // The quiet day is said in the ROLE's words: "growth work" is an agent's advice, wrong for a compliance officer or a TC.
+    return QUIET_DAY_LINE[userTypeLabel] ?? `Quiet day — nothing critical needs you as ${userTypeLabel} right now.`
   }
   try {
     const { text } = await generateTextRouted({

@@ -6,7 +6,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 
 **Verdicts.** BUILT — the screen reaches a data path. PARTIAL — it reaches one and says honestly that a part is not available / not configured. UNWIRED — interactive controls, no data path. STATIC — informational, no controls, no data (not a defect). REDIRECT — an alias that lands elsewhere. MISSING — no page serves the href. Dead CONTROLS inside a BUILT screen are `test:ui-wiring-census`'s (hard zero on every journey); page role gates are `test:page-role-gate-roster`'s; colour contrast is `test:ui-palette-contrast`'s.
 
-**Totals:** 890 role-surfaces — BUILT 793 · PARTIAL 80 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
+**Totals:** 891 role-surfaces — BUILT 792 · PARTIAL 82 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
 
 ## Role × domain (B = BUILT, P = PARTIAL, U = UNWIRED, S = STATIC, R = REDIRECT, M = MISSING; **GAP** = ruling 18 expects this level here and no surface exists; · = not expected, none)
 
@@ -18,7 +18,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 | **listings** | P1 | B1 | B1 P2 S1 | B2 P2 S1 | B7 P2 S1 | S1 | P1 | P1 | · | · |
 | **properties** | · | B1 | B2 | B2 | B2 | · | · | · | B3 | · |
 | **forms** | B1 | B1 | B7 P1 | B1 | B7 P1 | · | B1 | B1 | B2 | B3 |
-| **transactions** | B1 P1 | · | B1 P1 | B1 P1 | B4 P1 | · | B6 P1 | B4 P1 | B3 | B8 |
+| **transactions** | B1 P1 | · | B1 P1 | B1 P1 | B4 P1 | · | B7 P1 | B4 P1 | B3 | B8 |
 | **closings** | · | · | B3 | B2 | B3 | · | · | · | · | B2 |
 | **portals · dashboards · login · onboarding** | B3 | B5 P1 S1 | B13 | B10 | B12 P1 | B2 | B3 | B2 | B17 S1 | B10 |
 | **vendor marketplace** | B1 | · | B2 | · | B1 | · | B2 | B1 | B1 | B4 |
@@ -29,7 +29,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 | compliance · approvals | B4 | · | B12 P2 S1 | B8 S1 | B3 | · | B4 | B12 P1 S1 | · | · |
 | financials · billing | B7 P1 | · | B12 | B7 | B6 | · | · | · | B1 | B4 |
 | operations · managers · reports | B35 P4 R1 | · | B32 P6 | B7 P2 | B12 P2 | · | B2 | · | · | P1 |
-| settings · people · support | B7 P1 | · | B27 P5 S1 | B15 | B20 P3 | B3 | B4 | B5 P1 | B2 | B3 |
+| settings · people · support | B6 P2 | · | B26 P6 S1 | B15 | B20 P3 | B3 | B4 | B5 P1 | B2 | B3 |
 | (journey) agents & vendors | · | · | B2 | B2 | B2 | B1 | · | · | · | S1 |
 | (journey) compliance | B1 | · | B1 | B1 | B1 | B1 | B1 | B1 | · | · |
 | (journey) transactions & closing | · | · | · | · | · | · | · | · | · | S1 |
@@ -83,6 +83,7 @@ None — every level the ruling names reaches every domain it should, on a real 
 | platform staff | settings · people · support | ↳ from Behavioral Patterns `/dashboard/settings` | `app/dashboard/settings/page.tsx` | PARTIAL | says "Not configured" (`app/dashboard/settings/components/closing-gift-policy-panel.tsx:133` — implemented-missing-owner-config) |
 | platform staff | financials · billing | ↳ from Billing Administration `/dashboard/superadmin/coupons` | `app/dashboard/superadmin/coupons/page.tsx` | PARTIAL | says "not configured" (`app/dashboard/superadmin/coupons/coupons-manager.tsx:126` — implemented-missing-owner-config) |
 | platform staff | listings | ↳ from More `/dashboard/listings` | `app/dashboard/listings/page.tsx` | PARTIAL | says "not configured" (`app/components/form-wizard/FormWizard.tsx:2657` — implemented-missing-owner-config) |
+| platform staff | settings · people · support | ↳ from More `/settings/users` | `app/settings/users/page.tsx` | PARTIAL | says "isn't available yet" (`app/settings/users/sso-connection-card.tsx:126` — implemented-missing-owner-config) |
 | platform staff | operations · managers · reports | ↳ from More `/dashboard/admin/onboarding` | `app/dashboard/admin/onboarding/page.tsx` | PARTIAL | says "Not configured" (`app/dashboard/admin/onboarding/components/os/setup-blockers-panel.tsx:34` — implemented-missing-owner-config) |
 | tenant admins | CRM · contacts · lifetime | ↳ from AI Briefing `/crm` | `app/crm/page.tsx` | PARTIAL | says "not configured" (`app/components/form-wizard/FormWizard.tsx:2657` — implemented-missing-owner-config) |
 | tenant admins | listings | ↳ from AI Briefing `/dashboard/listings/x/lifecycle` | `app/dashboard/listings/[id]/lifecycle/page.tsx` | PARTIAL | says "not configured" (`app/components/dashboard/listings/lifecycle/investor-buybox-preview-card.tsx:61` — implemented-missing-owner-config) |
@@ -92,6 +93,7 @@ None — every level the ruling names reaches every domain it should, on a real 
 | tenant admins | settings · people · support | ↳ from Behavioral Patterns `/dashboard/settings` | `app/dashboard/settings/page.tsx` | PARTIAL | says "Not configured" (`app/dashboard/settings/components/closing-gift-policy-panel.tsx:133` — implemented-missing-owner-config) |
 | tenant admins | marketing · media · communications · AI | ↳ from Review Queue `/social-planner` | `app/social-planner/page.tsx` | PARTIAL | says "isn't configured" (`app/components/ai-image/generate-image-button.tsx:133` — implemented-missing-owner-config) |
 | tenant admins | settings · people · support | ↳ from Compliance & Prohibited Words `/settings/notifications` | `app/settings/notifications/page.tsx` | PARTIAL | says "not configured" (`app/components/shared/push-permission-toggle.tsx:233` — implemented-missing-owner-config) |
+| tenant admins | settings · people · support | ↳ from Team Management `/settings/users` | `app/settings/users/page.tsx` | PARTIAL | says "isn't available yet" (`app/settings/users/sso-connection-card.tsx:126` — implemented-missing-owner-config) |
 | tenant admins | settings · people · support | ↳ from Integrations `/dashboard/settings/integrations/lead-sources` | `app/dashboard/settings/integrations/lead-sources/page.tsx` | PARTIAL | says "isn’t available yet" (`app/dashboard/settings/integrations/lead-sources/acquisition-providers-panel.tsx:151` — implemented-missing-owner-config) |
 | tenant admins | settings · people · support | ↳ from Settings `/settings/commission` | `app/settings/commission/page.tsx` | PARTIAL | says "Not configured" (`app/components/settings/BenefitOfferingsCard.tsx:137` — implemented-missing-owner-config) |
 | tenant admins | settings · people · support | ↳ from Settings `/settings/services` | `app/settings/services/page.tsx` | PARTIAL | says "Not Configured" (`app/settings/services/services-content.tsx:268` — implemented-missing-owner-config) |
@@ -126,11 +128,11 @@ None — every level the ruling names reaches every domain it should, on a real 
 
 ## Classification — every unfinished / not-configured / not-available sentence (ruling 9, lane 147H)
 
-Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that say 'not available yet'. Every exposed function works, gives an honest configuration message, or leaves the advertised launch surface."* Population: every line of STRIPPED source in `app/**` carrying the honest-state phrase family (and every "not available yet" line in `lib/**`) — 193 sentences (49 on screens, 144 server refusals a screen relays). Each sits in exactly one class, **derived from code** for 130 (an env var the runtime reads, a fail-closed tenant guard, a connection / provider probe, a migration stamp) and from the published allow-list (`CLASSIFIED_SURFACES`) for 63. A missing credential is configuration, never an engineering failure.
+Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that say 'not available yet'. Every exposed function works, gives an honest configuration message, or leaves the advertised launch surface."* Population: every line of STRIPPED source in `app/**` carrying the honest-state phrase family (and every "not available yet" line in `lib/**`) — 194 sentences (50 on screens, 144 server refusals a screen relays). Each sits in exactly one class, **derived from code** for 131 (an env var the runtime reads, a fail-closed tenant guard, a connection / provider probe, a migration stamp) and from the published allow-list (`CLASSIFIED_SURFACES`) for 63. A missing credential is configuration, never an engineering failure.
 
 | class | sentences |
 |---|---|
-| implemented-missing-owner-config | 190 |
+| implemented-missing-owner-config | 191 |
 | present-but-unwired | 0 |
 | incomplete-code | 0 |
 | missing-reader/writer/evidence | 0 |
@@ -294,6 +296,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/mobile/voice/voice-session-button.tsx` | 75 | ui | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (isConfigured) | kept: honest refusal naming settings |
 | `app/settings/services/services-content.tsx` | 268 | ui | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (connected) | kept: status label on the configuring page |
 | `app/settings/services/services-content.tsx` | 304 | ui | not configured | implemented-missing-owner-config | allow-list | a tenant service connection that is not connected — this page connects it | kept: status label on the configuring page |
+| `app/settings/users/sso-connection-card.tsx` | 126 | ui | isn't available yet | implemented-missing-owner-config | code | tenant / provider connection probe (unconfigured) | kept: honest configuration copy (derived) |
 | `lib/buyer-search/buyer-criteria.ts` | 423 | server | not available yet | implemented-missing-owner-config | code | fallback for a database missing APPLIED migration m896 (dormant live; the deployment applies it) | kept: honest configuration copy (derived) |
 | `lib/contacts/accessibility-preferences.ts` | 283 | server | not available yet | implemented-missing-owner-config | code | fallback for a database missing APPLIED migration m868 (dormant live; the deployment applies it) | kept: honest configuration copy (derived) |
 | `lib/did/speech-route.ts` | 287 | server | isn't available yet | implemented-missing-owner-config | code | tenant / provider connection probe (didConfigured) | kept: honest configuration copy (derived) |
@@ -422,7 +425,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | settings · people · support | ↳ from More `/dashboard/settings/knowledge-base` | `app/dashboard/settings/knowledge-base/page.tsx` | app/actions/knowledge/search.ts (getEmbeddingQueueStatus, createHelpTopic, updateHelpTopic, …) · app/actions/kb-search.ts | BUILT |
 | settings · people · support | ↳ from AI Command Center `/dashboard/settings/offices` | `app/dashboard/settings/offices/page.tsx` | app/dashboard/settings/offices/actions.ts (grantOfficeMembershipAction, revokeOfficeMembershipAction) · lib/kernel/resolve-user-office.ts | BUILT |
 | settings · people · support | ↳ from More `/settings/integrations` | `app/settings/integrations/page.tsx` (redirects → app/settings/connections/page.tsx) | app/actions/connections/connection-center.ts (getConnectionCenter, connectApiKeyProvider, disconnectProvider, …) · app/actions/settings/global-settings-actions.ts (getByoCarrierPolicy, setByoCarrierPolicy) | BUILT |
-| settings · people · support | ↳ from More `/settings/users` | `app/settings/users/page.tsx` | app/actions/billing.ts (getSeatLedgerAction, getBillingAdminAction, setSeatSpendCapAction, …) · app/actions/brokerage-transfer.ts (getBrokerageAdoptionPanelAction, requestBrokerageAdoptionAction, cancelBrokerageAdoptionAction, …) | BUILT |
+| settings · people · support | ↳ from More `/settings/users` | `app/settings/users/page.tsx` | app/actions/billing.ts (getSeatLedgerAction, getBillingAdminAction, setSeatSpendCapAction, …) · app/actions/brokerage-transfer.ts (getBrokerageAdoptionPanelAction, requestBrokerageAdoptionAction, cancelBrokerageAdoptionAction, …) | PARTIAL |
 | transactions | ↳ from More `/dashboard/transactions` | `app/dashboard/transactions/page.tsx` | app/actions/transactions.ts (getTransactions, createTransaction) · app/actions/ai-transaction-coordinator.ts (monitorTransactionRisks) | BUILT |
 | transactions | ↳ from AI Command Center `/dashboard/transactions/x` | `app/dashboard/transactions/[id]/page.tsx` | app/actions/transactions.ts (detectTransactionIssues, detectTransactionDelays, setMilestoneClientVisibility, …) · app/actions/buyer-offer/request-addendum-signatures.ts (proposeContractAddendum, listAddendumSignatures, reviewAddendumSignatureRequest, …) | PARTIAL |
 | vendor marketplace | ↳ from Platform Admin & Overview `/dashboard/superadmin/vendors` | `app/dashboard/superadmin/vendors/page.tsx` | lib/auth/platform-guard.ts | BUILT |
@@ -696,7 +699,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | settings · people · support | ↳ from Admin Dashboard `/settings/integrations` | `app/settings/integrations/page.tsx` (redirects → app/settings/connections/page.tsx) | app/actions/connections/connection-center.ts (getConnectionCenter, connectApiKeyProvider, disconnectProvider, …) · app/actions/settings/global-settings-actions.ts (getByoCarrierPolicy, setByoCarrierPolicy) | BUILT |
 | settings · people · support | ↳ from Compliance & Prohibited Words `/settings/notifications` | `app/settings/notifications/page.tsx` | app/actions/push-subscriptions.ts (getVapidPublicKey, listMyPushDevices, subscribePush, …) · app/actions/settings/manage-notification-rules.ts (createRule, editRule, removeRule, …) | PARTIAL |
 | settings · people · support | ↳ from Settings `/settings/services` | `app/settings/services/page.tsx` | app/actions/services-config.ts (getServicesRegistry, getAIAgentTemplates, getPlaybooks, …) | PARTIAL |
-| settings · people · support | ↳ from Team Management `/settings/users` | `app/settings/users/page.tsx` | app/actions/billing.ts (getSeatLedgerAction, getBillingAdminAction, setSeatSpendCapAction, …) · app/actions/brokerage-transfer.ts (getBrokerageAdoptionPanelAction, requestBrokerageAdoptionAction, cancelBrokerageAdoptionAction, …) | BUILT |
+| settings · people · support | ↳ from Team Management `/settings/users` | `app/settings/users/page.tsx` | app/actions/billing.ts (getSeatLedgerAction, getBillingAdminAction, setSeatSpendCapAction, …) · app/actions/brokerage-transfer.ts (getBrokerageAdoptionPanelAction, requestBrokerageAdoptionAction, cancelBrokerageAdoptionAction, …) | PARTIAL |
 | transactions | All Transactions `/dashboard/transactions` | `app/dashboard/transactions/page.tsx` | app/actions/transactions.ts (getTransactions, createTransaction) · app/actions/ai-transaction-coordinator.ts (monitorTransactionRisks) | BUILT |
 | transactions | ↳ from Broker Dashboard `/dashboard/transactions/x` | `app/dashboard/transactions/[id]/page.tsx` | app/actions/transactions.ts (detectTransactionIssues, detectTransactionDelays, setMilestoneClientVisibility, …) · app/actions/buyer-offer/request-addendum-signatures.ts (proposeContractAddendum, listAddendumSignatures, reviewAddendumSignatureRequest, …) | PARTIAL |
 | vendor marketplace | Vendor Approvals `/dashboard/admin/vendor-approvals` | `app/dashboard/admin/vendor-approvals/page.tsx` | app/actions/vendor-verification.ts (approveVendor, rejectVendor, requestVendorInfo, …) · app/actions/vendor-marketplace.ts (getVendorReviewModerationQueue, moderateVendorReview) | BUILT |
@@ -1075,7 +1078,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | settings · people · support | Settings `/dashboard/settings/general` | `app/dashboard/settings/general/page.tsx` (redirects → app/settings/general/page.tsx) | app/actions/privacy/privacy-notice.ts (getPrivacyNoticeStatusAction, recordPrivacyNoticeShownAction, acknowledgePrivacyNoticeAction, …) · app/actions/settings/global-settings-actions.ts (getGlobalSettings, getBrokerageStateAgreementAction, alignBrokerageStateSettingsAction, …) | BUILT |
 | settings · people · support | Twin Studio `/dashboard/settings/twin-studio` | `app/dashboard/settings/twin-studio/page.tsx` | app/actions/twin-studio.ts (listMyTwins, listPendingApprovals, setDefaultTwin, …) · app/actions/settings/brokerage-column-settings.ts (getLiveFaceProviderSettingAction, saveLiveFaceProviderOrderAction) | BUILT |
 
-### transaction coordinators (53)
+### transaction coordinators (54)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
@@ -1117,7 +1120,8 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | settings · people · support | ↳ from Coordinator Command `/dashboard/settings/team/tc` | `app/dashboard/settings/team/tc/page.tsx` | app/dashboard/settings/team/tc/tc-actions.ts (createTransactionCoordinator, updateTransactionCoordinator, deleteTransactionCoordinator, …) · lib/auth/resolve-user-role.ts | BUILT |
 | settings · people · support | ↳ from Podcast Studio `/dashboard/settings/twin-studio` | `app/dashboard/settings/twin-studio/page.tsx` | app/actions/twin-studio.ts (listMyTwins, listPendingApprovals, setDefaultTwin, …) · app/actions/settings/brokerage-column-settings.ts (getLiveFaceProviderSettingAction, saveLiveFaceProviderOrderAction) | BUILT |
 | settings · people · support | ↳ from Marketing Studio `/settings/blog-cadence` | `app/settings/blog-cadence/page.tsx` | app/actions/blog-cadence-policy.ts (upsertBlogCadencePolicy, BlogCadencePolicyRow, CadenceValue) · app/actions/marketing-cadence-policy.ts (upsertMarketingCadencePolicy, CadenceChannel) | BUILT |
-| transactions | Coordinator Command `/dashboard/coordinator` | `app/dashboard/coordinator/page.tsx` | app/actions/document-extractions.ts (listRecentExtractionsAction, verifyExtractionAction, ExtractionRow) · app/actions/transaction-compliance.ts (batchPassComplianceChecks, getTransactionComplianceChecks, canProceedToClosingPrep) | BUILT |
+| transactions | Coordinator Command `/dashboard/coordinator` | `app/dashboard/coordinator/page.tsx` | app/actions/multi-persona.ts (predictDeadlineRisks, getCoordinatorDashboard, requestCoordinatorProfileSetup) · app/actions/document-extractions.ts (listRecentExtractionsAction, verifyExtractionAction, ExtractionRow) | BUILT |
+| transactions | ↳ from Coordinator Command `/dashboard/transactions` | `app/dashboard/transactions/page.tsx` | app/actions/transactions.ts (getTransactions, createTransaction) · app/actions/ai-transaction-coordinator.ts (monitorTransactionRisks) | BUILT |
 | transactions | ↳ from Coordinator Command `/dashboard/transactions/x` | `app/dashboard/transactions/[id]/page.tsx` | app/actions/transactions.ts (detectTransactionIssues, detectTransactionDelays, setMilestoneClientVisibility, …) · app/actions/buyer-offer/request-addendum-signatures.ts (proposeContractAddendum, listAddendumSignatures, reviewAddendumSignatureRequest, …) | PARTIAL |
 | transactions | Checklists `/transaction/checklists` | `app/transaction/checklists/page.tsx` (redirects → app/dashboard/coordination/page.tsx) | app/actions/coordination.ts (getActiveSessions, getAgentMetrics, clearHumanOverride, …) · lib/identity/get-agent-context.ts | BUILT |
 | transactions | Active Deals `/transaction/deals` | `app/transaction/deals/page.tsx` (redirects → app/approvals/page.tsx) | fetch /api/approvals/pending · fetch /api/approvals/approve | BUILT |

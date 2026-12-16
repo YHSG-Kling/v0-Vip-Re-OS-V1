@@ -642,7 +642,12 @@ async function main() {
   check("QZ35 wiring — the people screens print role LABELS, never a raw role key (0 `{x.user_type}` / `{x.role}` renders)", rawHits === 0, client.match(RAW_KEY))
   check("QZ35 wiring POSITIVE CONTROL — the raw-key finder catches the specimen it was written for and passes the label form and a React key", ("<td>{u.user_type ?? \"agent\"}</td>".match(RAW_KEY) ?? []).length === 1 && ("<td>{userTypeLabel(u.user_type)}</td><li key={r.role}>".match(RAW_KEY) ?? []).length === 0)
   const removeDoor = stripped("app/settings/users/users-management-client.tsx")
-  check("QZ35 wiring — \"Remove access\" (both the hub and the people list) runs the ONE revocation door (revokeMemberAccess), never the bare status flip", (removeDoor.match(/revokeMemberAccess\(/g) ?? []).length >= 2 && !/updateUser\(\{[^}]*status:\s*"suspended"/.test(removeDoor))
+  // PIN MOVED (wave 159 round QZ, lane FI): this read ">= 2" because there were TWO people lists (the hub's and "People and roles"),
+  // each with its own removal. The review ruled the duplicate a defect and the lists were merged into ONE (UsersManagementClient),
+  // so the count of call sites is now DERIVED — every "Remove access" confirmation on the screen runs the door — instead of pinned
+  // to the number of lists that happened to exist. The rule is unchanged: the door, never the bare status flip.
+  const removeDialogs = (removeDoor.match(/<DialogTitle>Remove access for/g) ?? []).length
+  check("QZ35 wiring — every \"Remove access\" confirmation on the people screen runs the ONE revocation door (revokeMemberAccess), never the bare status flip", removeDialogs >= 1 && (removeDoor.match(/revokeMemberAccess\(/g) ?? []).length >= removeDialogs && !/updateUser\(\{[^}]*status:\s*"suspended"/.test(removeDoor), { removeDialogs, calls: (removeDoor.match(/revokeMemberAccess\(/g) ?? []).length })
 
   // ── the report ────────────────────────────────────────────────────────────────────────────────────────────────────────
   console.log(`\n${passed} passed, ${failed} failed`)

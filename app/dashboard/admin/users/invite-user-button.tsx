@@ -44,6 +44,8 @@ interface InviteUserButtonProps {
    * Omitted ⇒ the full product menu, which is the pre-existing behaviour.
    */
   storableUserTypes?: readonly string[] | null
+  /** The button's words. Default "Invite User"; Business administration's hero says "Invite someone". */
+  label?: string
 }
 
 // TOMBSTONE (wave 159 round QZ, lane QC1): the local ROLE_LABELS map moved, unchanged, to the ONE label map
@@ -68,7 +70,7 @@ function tierLockNote(tier: string | null | undefined): string | null {
   return `Your ${TIER_LABELS[tier]} plan includes ${count}. Only producing members (agents, team leads, producing brokers) use a seat — staff and vendors never do.${upgrade}`
 }
 
-export function InviteUserButton({ callerRole, brokerageId, tier, storableUserTypes }: InviteUserButtonProps) {
+export function InviteUserButton({ callerRole, brokerageId, tier, storableUserTypes, label = "Invite User" }: InviteUserButtonProps) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [inviting, setInviting] = useState(false)
@@ -142,8 +144,8 @@ export function InviteUserButton({ callerRole, brokerageId, tier, storableUserTy
         className="bg-blue-600 hover:bg-blue-700 text-white"
         onClick={handleOpen}
       >
-        <Plus className="w-4 h-4 mr-2" />
-        Invite User
+        <Plus className="w-4 h-4 mr-2" aria-hidden="true" />
+        {label}
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>

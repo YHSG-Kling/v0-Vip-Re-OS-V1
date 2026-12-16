@@ -29,7 +29,8 @@ interface EvaluationEvent {
 }
 
 interface PolicyReportingPanelProps {
-  complianceRate: number
+  /** null = nothing reviewed in the window ("Not measured"). */
+  complianceRate: number | null
   totalViolations: number
   criticalViolations: number
   totalCommunications: number
@@ -115,7 +116,7 @@ export function PolicyReportingPanel({
     }
   }
 
-  const trend = complianceRate >= 90 ? "improving" : complianceRate >= 70 ? "stable" : "declining"
+  const trend = complianceRate === null ? "unmeasured" : complianceRate >= 90 ? "improving" : complianceRate >= 70 ? "stable" : "declining"
 
   return (
     <Card>
@@ -149,9 +150,13 @@ export function PolicyReportingPanel({
                 <TrendingDown className="h-4 w-4 text-destructive" />
               ) : null}
             </div>
-            <div className={`text-2xl font-bold ${complianceRate >= 90 ? "text-green-600" : complianceRate >= 70 ? "text-orange-600" : "text-destructive"}`}>
-              {complianceRate}%
-            </div>
+            {complianceRate === null ? (
+              <div className="text-base font-semibold text-muted-foreground">Not measured</div>
+            ) : (
+              <div className={`text-2xl font-bold ${complianceRate >= 90 ? "text-green-600" : complianceRate >= 70 ? "text-orange-600" : "text-destructive"}`}>
+                {complianceRate}%
+              </div>
+            )}
           </div>
           <div className="rounded-lg bg-muted/50 p-3">
             <span className="text-xs text-muted-foreground">Total Communications</span>
