@@ -65,6 +65,9 @@ interface ContactBasic {
   last_name: string | null
   email?: string | null
   phone?: string | null
+  /** The second phone (contacts.phone_secondary) — on the detail row (getContactById select("*")). Owner ruling: a contact
+   *  shows BOTH phones when both are listed (wave 159 round QZ, lane FH). */
+  phone_secondary?: string | null
   city?: string | null
   state?: string | null
   contact_type?: string | null
@@ -302,6 +305,15 @@ export function ContactHeaderCard({
                    className="flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors">
                   <Phone className="h-3 w-3 shrink-0" />
                   {contact.phone}
+                </a>
+              )}
+              {contact.phone_secondary && contact.phone_secondary !== contact.phone && (
+                <a href={`tel:${contact.phone_secondary}`}
+                   data-second-phone
+                   className="flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors">
+                  <Phone className="h-3 w-3 shrink-0" />
+                  {contact.phone_secondary}
+                  <span className="text-[10px] text-muted-foreground/80">(2nd)</span>
                 </a>
               )}
               {location && (

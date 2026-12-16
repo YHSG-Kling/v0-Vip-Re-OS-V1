@@ -46,7 +46,12 @@ const RISK_TONE: Record<string, string> = {
   low: "bg-emerald-100 text-emerald-800 border-emerald-200",
 }
 
-export function PortfolioRiskScan({ agentId }: { agentId: string }) {
+/**
+ * `aiConfigured` is decided on the SERVER (the page reads whether a model provider key exists — the same test
+ * lib/platform/deal-room-demo.ts makes) and only the boolean crosses to the client. Without a provider the scan cannot run,
+ * so the card says so and the button is disabled — a button that can only fail is not offered as if it would work.
+ */
+export function PortfolioRiskScan({ agentId, aiConfigured = true }: { agentId: string; aiConfigured?: boolean }) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [result, setResult] = useState<ScanResult | null>(null)
@@ -79,12 +84,22 @@ export function PortfolioRiskScan({ agentId }: { agentId: string }) {
   return (
     <Card>
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between gap-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-primary" />
-            AI Portfolio Risk Scan
-          </CardTitle>
-          <Button size="sm" variant="outline" onClick={runScan} disabled={isPending}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-primary" />
+              AI Portfolio Risk Scan
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Reads every deal you have in escrow at once and names each one&apos;s biggest risk and what to do next.
+            </p>
+            {!aiConfigured && (
+              <p role="status" className="text-sm text-muted-foreground">
+                The AI risk scan is unavailable here — no AI provider is configured.
+              </p>
+            )}
+          </div>
+          <Button size="sm" variant="outline" className="sm:shrink-0" onClick={runScan} disabled={isPending || !aiConfigured}>
             {isPending ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : null}
             {isPending ? "Scanning…" : "Scan my open deals"}
           </Button>

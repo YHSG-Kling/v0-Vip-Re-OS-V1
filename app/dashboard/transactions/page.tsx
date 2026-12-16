@@ -11,24 +11,106 @@ import {
   FileText,
   DollarSign,
   Clock,
-  CheckCircle2,
   AlertTriangle,
   ArrowRight,
   Calendar,
-  TrendingUp,
   Plus,
 } from "lucide-react"
 import { TransactionCommandStrip } from "./components/transaction-command-strip"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+// ONE deal vocabulary (CLAUDE.md §6): which statuses are an open deal (lib/transactions/transaction-status.ts), the label
+// every status is shown with (lib/kernel/status-override.ts — a label for EVERY value the CHECK admits), and the closing
+// day a deal is expected on (lib/transactions/closing-dates.ts — actual, else anticipated, else the contract's date).
+import { isOpenDeal } from "@/lib/transactions/transaction-status"
+import { statusLabel } from "@/lib/kernel/status-override"
+import { resolveClosingDates } from "@/lib/transactions/closing-dates"
 
 export const dynamic = "force-dynamic"
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; bgColor: string; icon: typeof CheckCircle2 }> = {
-  active: { label: "Active", color: "text-green-700", bgColor: "bg-green-100", icon: TrendingUp },
-  pending: { label: "Pending", color: "text-amber-700", bgColor: "bg-amber-100", icon: Clock },
-  closed: { label: "Closed", color: "text-blue-700", bgColor: "bg-blue-100", icon: CheckCircle2 },
-  cancelled: { label: "Cancelled", color: "text-red-700", bgColor: "bg-red-100", icon: AlertTriangle },
+// WAVE 159 · ROUND QZ · LANE FH. The chip used to fall back to "Active" for every status this map did not name — so an
+// `under_contract` deal was drawn "Active" while the Active Deals tile (which counted active / pending / in_progress, the
+// last not even a value of the CHECK) said 0. The label now comes from the ONE registry for every value; this map only
+// colours it, and an unknown value is drawn neutral under its own name — never as another status.
+const STATUS_TONE: Record<string, string> = {
+  lead: "bg-gray-100 text-gray-700",
+  qualifying: "bg-gray-100 text-gray-700",
+  active: "bg-green-100 text-green-700",
+  under_contract: "bg-blue-100 text-blue-700",
+  pending: "bg-amber-100 text-amber-700",
+  clear_to_close: "bg-emerald-100 text-emerald-700",
+  closed: "bg-indigo-100 text-indigo-700",
+  funded: "bg-indigo-100 text-indigo-700",
+  lost: "bg-red-100 text-red-700",
+  archived: "bg-gray-100 text-gray-600",
 }
+const NEUTRAL_TONE = "bg-gray-100 text-gray-700"
+
+function formatVolume(n: number): string {
+  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `$${(n / 1_000).toFixed(0)}K`
+  return `$${n.toLocaleString("en-US")}`
+}
+
+/** A YYYY-MM-DD day shown as itself (no timezone shift). */
+function formatDay(d: string): string {
+  const t = new Date(`${d}T12:00:00Z`)
+  return Number.isFinite(t.getTime()) ? t.toLocaleDateString("en-US", { timeZone: "UTC" }) : d
+}
+
+type ClosingCell = { day: string; note: string | null } | null
+/** The closing day this row shows, from the ONE closing-date model — and whether it is expected rather than recorded. */
+function closingOf(tx: Record<string, any>): ClosingCell {
+  const c = resolveClosingDates(tx)
+  if (c.actual) return { day: c.actual.date, note: null }
+  if (c.anticipated) return { day: c.anticipated.date, note: "expected" }
+  if (c.contractual) return { day: c.contractual.date, note: "contract" }
+  return null
+}
+
+function TransactionsHeader({ brokerageInfo }: { brokerageInfo: { name?: string | null; logo_url?: string | null } | null }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        {/* One name for the screen — the nav item, the top bar and the H1 all say "Transactions". */}
+        <h1 className="text-xl sm:text-2xl font-bold text-foreground text-balance">Transactions</h1>
+        <p className="text-muted-foreground text-sm">Your deals in progress and closed</p>
+      </div>
+      {(brokerageInfo?.name || brokerageInfo?.logo_url) && (
+        <div className="flex items-center gap-2 shrink-0">
+          {brokerageInfo.logo_url ? (
+            <img src={brokerageInfo.logo_url} alt={brokerageInfo.name ?? "Brokerage"} className="h-8 w-auto max-w-[120px] object-contain" />
+          ) : (
+            <span className="text-sm font-medium text-muted-foreground">{brokerageInfo.name}</span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * WAVE 159 · ROUND QZ · LANE FH — THE FAILED READ IS SAID, NEVER DRAWN AS AN EMPTY PIPELINE.
+ * `getTransactions` answers `{ success: false, error }` on a refused read; this page used to coerce that to `[]` and draw the
+ * empty tenant — four zero tiles, "0 total", "No active transactions" with two create buttons (an invitation to open
+ * duplicate deals during an outage) and "0 autopsied". On any refused read the page now renders ONLY this card.
+ */
+function TransactionsLoadFailure({ reason, brokerageInfo }: { reason: string | null; brokerageInfo: { name?: string | null; logo_url?: string | null } | null }) {
+  return (
+    <div className="px-4 sm:px-6 py-6 space-y-6">
+      <TransactionsHeader brokerageInfo={brokerageInfo} />
+      <SurfaceState
+        kind="error"
+        title="We couldn't load your transactions just now."
+        detail={`Nothing has been changed — your deals are still on file.${reason ? ` ${reason}` : ""}`}
+        next={{ label: "Try again", href: "/dashboard/transactions" }}
+      />
+    </div>
+  )
+}
+
+/** The action's own plain-language refusal, when it is one a person can act on (never raw database text). */
+const GENERIC_READ_FAILURE = "Your transactions could not be read right now. Try again in a moment."
 
 export default async function TransactionsPage() {
   const supabase = await createClient()
@@ -38,12 +120,14 @@ export default async function TransactionsPage() {
     redirect("/login")
   }
 
-  // Look up agent record — transactions.agent_id = agents.id, not users.id
-  const { data: agentRecord } = await supabase
+  // Look up agent record — transactions.agent_id = agents.id, not users.id. The ERROR is read: a refused read used to
+  // land on "Finishing your account setup", a failure drawn as an onboarding state.
+  const { data: agentRecord, error: agentError } = await supabase
     .from("agents")
     .select("id, brokerage_id")
     .eq("user_id", user.id)
     .maybeSingle()
+  if (agentError) return <TransactionsLoadFailure reason={null} brokerageInfo={null} />
 
   // NOT `?? user.id` (m348). transactions.agent_id FKs agents, so the users id
   // matched nothing and this page rendered "no transactions" — indistinguishable
@@ -59,9 +143,11 @@ export default async function TransactionsPage() {
     )
   }
 
-  const { data: brokerageInfo } = brokerageId
+  // The brokerage's name (identity). A refused read omits the label — it is a name, never a number.
+  const { data: brokerageRow, error: brokerageError } = brokerageId
     ? await supabase.from("brokerages").select("name, logo_url").eq("id", brokerageId).maybeSingle()
-    : { data: null }
+    : { data: null, error: null }
+  const brokerageInfo = brokerageError ? null : (brokerageRow as { name?: string | null; logo_url?: string | null } | null)
 
   // Fetch transactions using server action (proper architecture pattern)
   // getTransactions returns { success, data } or { success: false, error }.
@@ -69,50 +155,54 @@ export default async function TransactionsPage() {
   // page no longer hands them in, because an argument the action ignores reads
   // as though it were honoured.
   const txResult = await getTransactions()
-  const transactions = (txResult && "data" in txResult ? txResult.data : null) ?? []
+  if (!txResult || txResult.success !== true) {
+    const reason = txResult && "error" in txResult && typeof txResult.error === "string" ? txResult.error : null
+    return <TransactionsLoadFailure reason={reason && reason !== GENERIC_READ_FAILURE ? reason : null} brokerageInfo={brokerageInfo} />
+  }
+  const transactions = (txResult.data ?? []) as any[]
 
-  // Fetch deal_health_scores separately — no FK join supported from transactions
+  // Fetch deal_health_scores separately — no FK join supported from transactions. The ERROR is read: a refused read is a
+  // PARTIAL failure — the deals render, the health column says "unavailable" and the At Risk tile reads "—", never 0.
   const txIds = transactions.map((t: any) => t.id)
-  const { data: healthScores } = txIds.length > 0
+  const { data: healthScores, error: healthError } = txIds.length > 0
     ? await supabase
         .from("deal_health_scores")
         .select("transaction_id, overall_score, risk_level")
         .in("transaction_id", txIds)
         .order("scored_at", { ascending: false })
-    : { data: [] }
+    : { data: [], error: null }
+  const healthUnavailable = !!healthError
 
   // Key health scores by transaction_id (most recent per tx wins due to ordering)
-  const healthByTxId = (healthScores ?? []).reduce((acc, h) => {
+  type HealthRow = { transaction_id: string; overall_score: number; risk_level: string }
+  const healthRows: HealthRow[] = healthUnavailable ? [] : ((healthScores ?? []) as HealthRow[])
+  const healthByTxId = healthRows.reduce((acc, h) => {
     if (!acc[h.transaction_id]) acc[h.transaction_id] = h
     return acc
   }, {} as Record<string, { overall_score: number; risk_level: string }>)
 
-  // Calculate stats
-  const activeDeals = transactions.filter(t => {
-    const s = (t.status ?? "").toLowerCase()
-    return s === "active" || s === "pending" || s === "in_progress"
-  })
-  const closedThisYear = transactions.filter(t => {
-    if ((t.status ?? "").toLowerCase() !== "closed" || !t.close_date) return false
-    return new Date(t.close_date).getFullYear() === new Date().getFullYear()
-  })
-  const totalActiveVolume = activeDeals.reduce((sum, t) => sum + (t.purchase_price || 0), 0)
-  const atRiskDeals = activeDeals.filter(t => {
+  // Calculate stats — "open" is the ONE definition (active through clear-to-close), the same set the chip names.
+  const openDeals = transactions.filter((t) => isOpenDeal((t.status ?? "").toLowerCase()))
+  const totalOpenVolume = openDeals.reduce((sum, t) => sum + (t.purchase_price || 0), 0)
+  const atRiskDeals = openDeals.filter(t => {
     const health = healthByTxId[t.id]
     if (!health) return false
     const rl = (health.risk_level ?? "").toLowerCase()
     return rl === "high" || rl === "critical" || rl === "medium" || rl === "at_risk" || health.overall_score < 60
   })
 
-  // Calculate days to close for active deals
-  const upcomingClosings = activeDeals
-    .filter(t => t.close_date)
-    .map(t => ({
-      ...t,
-      daysToClose: Math.ceil((new Date(t.close_date!).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
-    }))
-    .filter(t => t.daysToClose > 0 && t.daysToClose <= 30)
+  // Days to the expected closing day for open deals (the ONE closing-date model — an open deal's day is its anticipated
+  // or contractual date; close_date alone is empty on a deal that has not closed).
+  const todayMs = Date.now()
+  const upcomingClosings = openDeals
+    .map(t => ({ ...t, closing: closingOf(t) }))
+    .filter(t => t.closing)
+    .map(t => ({ ...t, daysToClose: Math.ceil((new Date(`${t.closing!.day}T23:59:59Z`).getTime() - todayMs) / (1000 * 60 * 60 * 24)) }))
+    .filter(t => t.daysToClose >= 0 && t.daysToClose <= 30)
     .sort((a, b) => a.daysToClose - b.daysToClose)
+
+  const hasDeals = transactions.length > 0
+  const aiConfigured = !!process.env.AI_GATEWAY_API_KEY
 
   return (
     <div className="space-y-6">
@@ -121,25 +211,7 @@ export default async function TransactionsPage() {
 
       <div className="px-4 sm:px-6 space-y-6">
         {/* Page Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-foreground text-balance">Transaction Command Center</h1>
-            <p className="text-muted-foreground text-sm">Monitor deal progress and pipeline health</p>
-          </div>
-          {(brokerageInfo?.name || brokerageInfo?.logo_url) && (
-            <div className="flex items-center gap-2 shrink-0">
-              {brokerageInfo.logo_url ? (
-                <img src={brokerageInfo.logo_url} alt={brokerageInfo.name ?? "Brokerage"} className="h-8 w-auto max-w-[120px] object-contain" />
-              ) : (
-                <span className="text-sm font-medium text-muted-foreground">{brokerageInfo.name}</span>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* AI portfolio risk scan — reads the whole in-escrow book at once and
-            writes ai_risk_level / ai_primary_risk back onto each deal. */}
-        <PortfolioRiskScan agentId={agentId} />
+        <TransactionsHeader brokerageInfo={brokerageInfo} />
 
         {/* Status Radar */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -147,8 +219,8 @@ export default async function TransactionsPage() {
             <CardContent className="p-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm text-muted-foreground">Active Deals</p>
-                  <p className="text-2xl font-bold text-foreground">{activeDeals.length}</p>
+                  <p className="text-sm text-muted-foreground">Open Deals</p>
+                  <p className="text-2xl font-bold text-foreground" data-open-deals>{openDeals.length}</p>
                 </div>
                 <FileText className="h-8 w-8 text-green-600 opacity-50" />
               </div>
@@ -160,9 +232,7 @@ export default async function TransactionsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm text-muted-foreground">Pipeline Volume</p>
-                  <p className="text-2xl font-bold text-foreground">
-                    ${(totalActiveVolume / 1000000).toFixed(1)}M
-                  </p>
+                  <p className="text-2xl font-bold text-foreground" data-pipeline-volume>{formatVolume(totalOpenVolume)}</p>
                 </div>
                 <DollarSign className="h-8 w-8 text-blue-500 opacity-50" />
               </div>
@@ -186,7 +256,8 @@ export default async function TransactionsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm text-muted-foreground">At Risk</p>
-                  <p className="text-2xl font-bold text-foreground">{atRiskDeals.length}</p>
+                  <p className="text-2xl font-bold text-foreground" data-at-risk>{healthUnavailable ? "—" : atRiskDeals.length}</p>
+                  {healthUnavailable && <p className="text-xs text-muted-foreground">Health scores unavailable</p>}
                 </div>
                 <AlertTriangle className={`h-8 w-8 opacity-50 ${atRiskDeals.length > 0 ? "text-red-500" : "text-purple-500"}`} />
               </div>
@@ -220,185 +291,186 @@ export default async function TransactionsPage() {
         {/* Transactions Table */}
         <Card>
           <CardHeader className="border-b border-border">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <CardTitle className="text-lg">All Transactions</CardTitle>
               <Badge variant="secondary">{transactions.length} total</Badge>
             </div>
+            {healthUnavailable && (
+              <p role="status" className="flex items-center gap-1.5 text-xs text-amber-700">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                Health scores unavailable right now — a deal may be at risk without it showing here.
+              </p>
+            )}
           </CardHeader>
           <CardContent className="p-0">
-            {/* MOBILE ADAPTS, never merely shrinks (owner, wave 141; lane 141I): below md each transaction is a
-                tappable card (address → detail, type · price · status · health · close date); the seven-column
-                table renders from md up. Same rows, same STATUS_CONFIG, same health map. */}
-            <div className="md:hidden divide-y">
-              {transactions.length > 0 ? (
-                transactions.map((tx) => {
-                  const statusConfig = STATUS_CONFIG[(tx.status ?? "").toLowerCase()] || STATUS_CONFIG.active
-                  const health = healthByTxId[tx.id]
-                  const healthScore = health?.overall_score
-                  const riskLevel = health?.risk_level?.toLowerCase()
-                  return (
-                    <Link key={tx.id} href={`/dashboard/transactions/${tx.id}`} className="block px-4 py-3 hover:bg-muted/50">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-1">
-                          <p className="text-sm font-medium text-foreground truncate">{tx.property_address || "Pending Address"}</p>
-                          <p className="text-xs text-muted-foreground capitalize">
-                            {tx.deal_type || "purchase"} · ${tx.purchase_price?.toLocaleString() || "TBD"} · closes {tx.close_date ? new Date(tx.close_date).toLocaleDateString() : "TBD"}
-                          </p>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <Badge className={`${statusConfig.bgColor} ${statusConfig.color}`}>{statusConfig.label}</Badge>
-                            {healthScore !== undefined && (
-                              <span className="text-xs text-muted-foreground">Health {healthScore}/100{riskLevel ? ` · ${riskLevel.replace(/_/g, " ")}` : ""}</span>
-                            )}
-                          </div>
-                        </div>
-                        <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0 mt-1" />
-                      </div>
-                    </Link>
-                  )
-                })
-              ) : (
-                <div className="px-4 py-12 text-center">
-                  <FileText className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
-                  <p className="text-base font-medium text-foreground mb-1">No active transactions</p>
-                  <p className="text-sm text-muted-foreground mb-6">Start tracking your deals by creating a transaction.</p>
-                  <div className="flex items-center justify-center gap-3 flex-wrap">
-                    <Link href="/crm">
-                      <Button>
-                        <Plus className="h-4 w-4 mr-2" />
-                        Create from Contact
-                      </Button>
-                    </Link>
-                    <Link href="/crm?contact_type=buyer">
-                      <Button variant="outline">Convert from Offer</Button>
-                    </Link>
-                  </div>
+            {!hasDeals ? (
+              /* The TRUE empty pipeline — reached only after a read that SUCCEEDED and returned nothing. One block for every
+                 width, and no table header drawn over nothing. */
+              <div className="px-4 py-12 text-center">
+                <FileText className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
+                <p className="text-base font-medium text-foreground mb-1">No transactions yet</p>
+                <p className="text-sm text-muted-foreground mb-6">
+                  A transaction starts from a contact you are working with — open the contact and start the deal there.
+                </p>
+                <div className="flex flex-col items-center gap-3">
+                  {/* /dashboard/transactions/new does not exist — link to contacts to start a transaction */}
+                  <Link href="/crm">
+                    <Button>
+                      <Plus className="h-4 w-4 mr-2" />
+                      Create from Contact
+                    </Button>
+                  </Link>
+                  {/* offers live under /crm/contacts/[id]/offers */}
+                  <Link href="/crm?contact_type=buyer" className="text-sm text-primary underline underline-offset-2 min-h-touch inline-flex items-center">
+                    Or convert an accepted offer
+                  </Link>
                 </div>
-              )}
-            </div>
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Property</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Type</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Price</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Status</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Health</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Close Date</th>
-                    <th className="px-4 py-3"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {transactions.length > 0 ? (
-                    transactions.map((tx) => {
-                      const statusConfig = STATUS_CONFIG[(tx.status ?? "").toLowerCase()] || STATUS_CONFIG.active
-                      // Health scores fetched separately above and keyed by transaction_id
-                      const health = healthByTxId[tx.id]
-                      const healthScore = health?.overall_score
-                      const riskLevel = health?.risk_level
-                      const normalizedRisk = riskLevel?.toLowerCase()
-                      const isAtRisk = normalizedRisk === "high" || normalizedRisk === "critical" || normalizedRisk === "medium" || normalizedRisk === "at_risk"
-
-                      return (
-                        <tr key={tx.id} className="hover:bg-muted/50 group">
-                          <td className="px-4 py-3">
-                            <Link
-                              href={`/dashboard/transactions/${tx.id}`}
-                              className="text-sm font-medium text-foreground hover:text-primary"
-                            >
-                              {tx.property_address || "Pending Address"}
-                            </Link>
-                          </td>
-                          <td className="px-4 py-3 text-sm text-muted-foreground capitalize">
-                            {/* Live schema column is deal_type, not transaction_type */}
-                            {tx.deal_type || "purchase"}
-                          </td>
-                          <td className="px-4 py-3 text-sm font-medium text-foreground">
-                            {/* Live schema column is purchase_price, not contract_price */}
-                            ${tx.purchase_price?.toLocaleString() || "TBD"}
-                          </td>
-                          <td className="px-4 py-3">
-                            <Badge className={`${statusConfig.bgColor} ${statusConfig.color}`}>
-                              {statusConfig.label}
-                            </Badge>
-                          </td>
-                          <td className="px-4 py-3">
-                            {healthScore !== undefined ? (
-                              <TooltipProvider>
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <div className="flex items-center gap-1.5 cursor-help w-fit">
-                                      <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ${
-                                        normalizedRisk === "low" || normalizedRisk === "healthy" ? "bg-green-100 text-green-700" :
-                                        isAtRisk && !(normalizedRisk === "critical" || normalizedRisk === "high") ? "bg-amber-100 text-amber-700" :
-                                        (normalizedRisk === "critical" || normalizedRisk === "high") ? "bg-red-100 text-red-700" :
-                                        "bg-gray-100 text-gray-600"
-                                      }`}>
-                                        {healthScore}
-                                      </div>
-                                      {isAtRisk && (
-                                        <AlertTriangle className={`h-3 w-3 ${(normalizedRisk === "critical" || normalizedRisk === "high") ? "text-red-500" : "text-amber-600"}`} />
-                                      )}
-                                    </div>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="top" className="max-w-xs text-xs">
-                                    <p className="font-semibold mb-1">
-                                      Health Score: {healthScore}/100 · {riskLevel?.replace(/_/g, " ") ?? "unknown"}
-                                    </p>
-                                    {isAtRisk && (
-                                      <p className="text-muted-foreground">
-                                        This deal has risk factors. Open to view full report.
-                                      </p>
-                                    )}
-                                  </TooltipContent>
-                                </Tooltip>
-                              </TooltipProvider>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">--</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-sm text-muted-foreground">
-                            {tx.close_date ? new Date(tx.close_date).toLocaleDateString() : "TBD"}
-                          </td>
-                          <td className="px-4 py-3">
-                            <Link href={`/dashboard/transactions/${tx.id}`}>
-                              <ArrowRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                            </Link>
-                          </td>
-                        </tr>
-                      )
-                    })
-                  ) : (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center">
-                        <FileText className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
-                        <p className="text-base font-medium text-foreground mb-1">No active transactions</p>
-                        <p className="text-sm text-muted-foreground mb-6">
-                          Start tracking your deals by creating a transaction.
-                        </p>
-                        <div className="flex items-center justify-center gap-3">
-                          {/* /dashboard/transactions/new does not exist — link to contacts to start a transaction */}
-                          <Link href="/crm">
-                            <Button>
-                              <Plus className="h-4 w-4 mr-2" />
-                              Create from Contact
-                            </Button>
-                          </Link>
-                          {/* offers live under /crm/contacts/[id]/offers */}
-                          <Link href="/crm?contact_type=buyer">
-                            <Button variant="outline">
-                              Convert from Offer
-                            </Button>
-                          </Link>
+              </div>
+            ) : (
+              <>
+                {/* MOBILE ADAPTS, never merely shrinks (owner, wave 141; lane 141I): below md each transaction is a
+                    tappable card (address → detail, type · price · status · health · closing); the seven-column
+                    table renders from md up. Same rows, same status vocabulary, same health map. */}
+                <div className="md:hidden divide-y">
+                  {transactions.map((tx) => {
+                    const status = (tx.status ?? "").toLowerCase()
+                    const health = healthByTxId[tx.id]
+                    const healthScore = health?.overall_score
+                    const riskLevel = health?.risk_level?.toLowerCase()
+                    const closing = closingOf(tx)
+                    return (
+                      <Link key={tx.id} href={`/dashboard/transactions/${tx.id}`} className="block px-4 py-3 hover:bg-muted/50">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <p className="text-sm font-medium text-foreground break-words">{tx.property_address || "Pending Address"}</p>
+                            <p className="text-xs text-muted-foreground">
+                              <span className="capitalize">{tx.deal_type || "purchase"}</span> · {tx.purchase_price != null ? `$${tx.purchase_price.toLocaleString()}` : "Price TBD"} · {closing ? `closes ${formatDay(closing.day)}${closing.note === "expected" ? " (expected)" : ""}` : "closing TBD"}
+                            </p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Badge className={STATUS_TONE[status] ?? NEUTRAL_TONE}>{statusLabel("transaction", status)}</Badge>
+                              <span className="text-xs text-muted-foreground">
+                                {healthUnavailable ? "Health unavailable" : healthScore !== undefined ? `Health ${healthScore}/100${riskLevel ? ` · ${riskLevel.replace(/_/g, " ")}` : ""}` : "Health not scored yet"}
+                              </span>
+                            </div>
+                          </div>
+                          <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0 mt-1" />
                         </div>
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                      </Link>
+                    )
+                  })}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Property</th>
+                        <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Type</th>
+                        <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Purchase price</th>
+                        <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Status</th>
+                        <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Health</th>
+                        <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Closing</th>
+                        <th className="px-4 py-3"><span className="sr-only">Open</span></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {transactions.map((tx) => {
+                        const status = (tx.status ?? "").toLowerCase()
+                        // Health scores fetched separately above and keyed by transaction_id
+                        const health = healthByTxId[tx.id]
+                        const healthScore = health?.overall_score
+                        const riskLevel = health?.risk_level
+                        const normalizedRisk = riskLevel?.toLowerCase()
+                        const isAtRisk = normalizedRisk === "high" || normalizedRisk === "critical" || normalizedRisk === "medium" || normalizedRisk === "at_risk"
+                        const closing = closingOf(tx)
+
+                        return (
+                          <tr key={tx.id} className="hover:bg-muted/50 group">
+                            <td className="px-4 py-3">
+                              <Link
+                                href={`/dashboard/transactions/${tx.id}`}
+                                className="text-sm font-medium text-foreground hover:text-primary"
+                              >
+                                {tx.property_address || "Pending Address"}
+                              </Link>
+                            </td>
+                            <td className="px-4 py-3 text-sm text-muted-foreground capitalize">
+                              {/* Live schema column is deal_type, not transaction_type */}
+                              {tx.deal_type || "purchase"}
+                            </td>
+                            <td className="px-4 py-3 text-sm font-medium text-foreground">
+                              {/* Live schema column is purchase_price, not contract_price */}
+                              {tx.purchase_price != null ? `$${tx.purchase_price.toLocaleString()}` : "TBD"}
+                            </td>
+                            <td className="px-4 py-3">
+                              <Badge className={STATUS_TONE[status] ?? NEUTRAL_TONE}>
+                                {statusLabel("transaction", status)}
+                              </Badge>
+                            </td>
+                            <td className="px-4 py-3">
+                              {healthUnavailable ? (
+                                <span className="text-xs text-muted-foreground">Unavailable</span>
+                              ) : healthScore !== undefined ? (
+                                <TooltipProvider>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <div className="flex items-center gap-1.5 cursor-help w-fit">
+                                        <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ${
+                                          normalizedRisk === "low" || normalizedRisk === "healthy" ? "bg-green-100 text-green-700" :
+                                          isAtRisk && !(normalizedRisk === "critical" || normalizedRisk === "high") ? "bg-amber-100 text-amber-700" :
+                                          (normalizedRisk === "critical" || normalizedRisk === "high") ? "bg-red-100 text-red-700" :
+                                          "bg-gray-100 text-gray-600"
+                                        }`}>
+                                          {healthScore}
+                                        </div>
+                                        {isAtRisk && (
+                                          <AlertTriangle className={`h-3 w-3 ${(normalizedRisk === "critical" || normalizedRisk === "high") ? "text-red-500" : "text-amber-600"}`} />
+                                        )}
+                                      </div>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="top" className="max-w-xs text-xs">
+                                      <p className="font-semibold mb-1">
+                                        Health Score: {healthScore}/100 · {riskLevel?.replace(/_/g, " ") ?? "unknown"}
+                                      </p>
+                                      {isAtRisk && (
+                                        <p className="text-muted-foreground">
+                                          This deal has risk factors. Open to view full report.
+                                        </p>
+                                      )}
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">Not scored yet</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-sm text-muted-foreground">
+                              {closing ? (
+                                <>
+                                  {formatDay(closing.day)}
+                                  {closing.note === "expected" && <span className="block text-xs">expected</span>}
+                                </>
+                              ) : "TBD"}
+                            </td>
+                            <td className="px-4 py-3">
+                              <Link href={`/dashboard/transactions/${tx.id}`} aria-label={`Open ${tx.property_address || "this transaction"}`}>
+                                <ArrowRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                              </Link>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
+
+        {/* AI portfolio risk scan — reads the whole in-escrow book at once and writes ai_risk_level / ai_primary_risk
+            back onto each deal. Below the deals it reads (the deals are the page's subject), and only when there is an
+            open deal to scan; it says plainly when no AI provider is configured. */}
+        {openDeals.length > 0 && <PortfolioRiskScan agentId={agentId} aiConfigured={aiConfigured} />}
 
         {/* Deals Lost — the read half of the deal-autopsy learning lane
             (deal_autopsy_observations). The writer runs on every lost deal;

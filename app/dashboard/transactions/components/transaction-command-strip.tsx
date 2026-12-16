@@ -15,7 +15,7 @@ export function TransactionCommandStrip() {
       <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-3 border-b border-border bg-muted/30">
         <Button size="sm" className="gap-2 min-h-touch sm:min-h-0" onClick={() => setSheetOpen(true)}>
           <Plus className="h-4 w-4" />
-          <span className="hidden xs:inline">New </span>Transaction
+          New transaction
         </Button>
         <Link href="/dashboard/transactions?view=timeline">
           <Button variant="outline" size="sm" className="gap-2 min-h-touch sm:min-h-0">
