@@ -245,7 +245,7 @@ export async function aiWriteNewsletterContent(params: {
   }
 }
 
-/** The words the newsletter wizard shows when AI writing is unavailable (app/newsletters/newsletter-view.ts reads them). */
+/** The words the newsletter wizard shows when AI writing is unavailable (lib/kernel/newsletter/section-types.ts aiWritingUnavailableWords reads them — moved from app/newsletters/newsletter-view.ts). */
 const AI_WRITING_UNAVAILABLE_WORDS = "AI writing isn't available on this workspace right now. Write the sections yourself, or try again later."
 
 /**

@@ -1,7 +1,7 @@
 import Link from "next/link"
 import { ShieldCheck, Gauge, PauseCircle } from "lucide-react"
 import type { AutonomyAccuracySummary } from "@/lib/managers/accuracy-gate"
-import { plural } from "./words"
+import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
 
 /**
  * The Command Center governance glance: autonomy is EARNED by measured
@@ -48,13 +48,13 @@ export function AutonomyAccuracyCard({ summary }: { summary: AutonomyAccuracySum
           <span className="inline-flex items-center gap-1.5">
             <PauseCircle className={`h-4 w-4 ${held > 0 ? "text-red-600" : "text-muted-foreground"}`} />
             <span className="font-semibold">{held}</span>
-            <span className="text-muted-foreground">{`${held === 1 ? "send" : "sends"} held for review in the last ${plural(holdWindowDays, "day")}`}</span>
+            <span className="text-muted-foreground">{`${held === 1 ? "send" : "sends"} held for review in the last ${pluralize(holdWindowDays, "day")}`}</span>
           </span>
         </div>
       ) : (
         <p className="mt-3 text-sm text-muted-foreground">
           Still learning — no domain has enough prediction history yet to earn autonomous action.
-          {held > 0 && ` ${plural(held, "send")} held for review in the last ${plural(holdWindowDays, "day")}.`}
+          {held > 0 && ` ${pluralize(held, "send")} held for review in the last ${pluralize(holdWindowDays, "day")}.`}
         </p>
       )}
     </div>

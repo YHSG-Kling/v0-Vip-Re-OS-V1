@@ -100,7 +100,7 @@ import { toast } from "sonner"
 // WAVE 159 (ZN follow-up): why an issue was held, in plain words — the same mapping the writer and send-now use.
 import { newsletterHoldInWords } from "@/lib/kernel/newsletter/section-types"
 // WAVE 159 round QZ (lane FF): the screen's one name, the send clause's tense, the held issue's stored sections, and the
-// writer's typed "AI writing unavailable" result — pure, in one place.
+// writer's typed "AI writing unavailable" result — pure, in one place (MOVED from ./newsletter-view.ts, wave 159 QZ lane FK).
 import {
   NEWSLETTERS_NAME,
   aiWritingUnavailableWords,
@@ -108,7 +108,7 @@ import {
   contentStepComplete,
   handWrittenSectionSeeds,
   storedIssueSections,
-} from "./newsletter-view"
+} from "@/lib/kernel/newsletter/section-types"
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 

@@ -31,7 +31,7 @@ import type { CommandCenterAction } from "@/lib/kernel/command-center"
 import { AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import type { ScopeOption } from "./scope-switcher"
 import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
-import { plural } from "./words"
+import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
 
 // ─── The four role shapes (plus the platform's and the office broker's own) ──────────────────────────────────────────────
 
@@ -159,7 +159,7 @@ function runStatus(s: string): string {
   return plainLabel(STATUS_LABEL, s, "not recorded").toLowerCase()
 }
 
-// `plural` moved to ./words.ts (imported above) so the client board prints counts with the same helper (lane FA).
+// `plural` moved to ./words.ts (lane FA), then merged onto lib/utils.ts pluralize (lane FK) — imported above, one helper.
 
 // ─── The decision rail's authority (wave 159 round Z, lane ZC — Z02) ─────────────────────────────────────────────────────
 
@@ -240,7 +240,7 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
       return {
         authority: {
           mode: "decide", canDecide: true,
-          line: `You decide the client messages that are yours to decide — each card says why.${rest.length ? ` ${plural(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
+          line: `You decide the client messages that are yours to decide — each card says why.${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
           totals: null, actAsHref: null,
         },
         actions: handed.map((a) => withCard(plain(a))),
@@ -301,7 +301,7 @@ export function handledAutomaticallyFor(view: ExceptionsFirstView | null): { cou
  *  window, from three sources). Null when the loader could not count it. */
 function handledAutomaticallyLine(view: ExceptionsFirstView | null): string | null {
   const h = handledAutomaticallyFor(view)
-  return h ? `${plural(h.count, "action")} ${h.when}` : null
+  return h ? `${pluralize(h.count, "action")} ${h.when}` : null
 }
 
 // ─── The workspaces strip (wave 159 round Z, lane ZC — DIRECTIVE §2A "a unified Command Center") ─────────────────────────
@@ -319,15 +319,15 @@ export function workspaceSignals(input: { actions: readonly CommandCenterAction[
   const out: Record<string, string> = {}
   const count = (cat: ExceptionCategoryKey) => input.exceptions.filter((x) => x.category === cat).reduce((s, x) => s + Math.max(1, x.count), 0)
   const deals = count("transaction_at_risk") + input.actions.filter((a) => a.queue === "transaction_task" || a.queue === "transaction_smart_task").length
-  if (deals) out.deals = `${plural(deals, "deal item")} need a person`
+  if (deals) out.deals = `${pluralize(deals, "deal item")} need a person`
   const content = input.actions.filter((a) => CONTENT_QUEUES.has(a.queue)).length
-  if (content) out.marketing = `${plural(content, "piece")} waiting for approval`
+  if (content) out.marketing = `${pluralize(content, "piece")} waiting for approval`
   const messages = input.actions.filter((a) => a.queue === "client_message" || a.queue === "held_send").length
-  if (messages) out.contacts = `${plural(messages, "client message")} to review`
+  if (messages) out.contacts = `${pluralize(messages, "client message")} to review`
   const sellers = input.actions.filter((a) => a.queue === "predictive_listing" || a.actionType === "approve_prelisting_delivery").length
-  if (sellers) out.listings = `${plural(sellers, "seller item")} waiting`
+  if (sellers) out.listings = `${pluralize(sellers, "seller item")} waiting`
   const money = count("billing_anomaly")
-  if (money) out.financials = `${plural(money, "figure")} to review`
+  if (money) out.financials = `${pluralize(money, "figure")} to review`
   if (input.setupPct !== null && input.setupPct < 100) out.settings = `Setup ${Math.max(0, Math.round(input.setupPct))}% complete`
   return out
 }
@@ -406,7 +406,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
 
   const stats: Array<{ label: string; value: string; hint: string }> = [
     { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : exceptions.length.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : "Ranked by urgency" },
-    { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${plural(money.length, "item")} that ${money.length === 1 ? "carries" : "carry"} a dollar figure` : "No item here carries a dollar figure" },
+    { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${pluralize(money.length, "item")} that ${money.length === 1 ? "carries" : "carry"} a dollar figure` : "No item here carries a dollar figure" },
     { label: "Oldest waiting", value: waitingFor(oldest, now) ?? (exceptions.length ? "Unknown" : "Nothing waiting"), hint: oldest ? "Since it first needed a person" : "No waiting time recorded" },
     { label: "Handled automatically", value: handled === null ? "Unknown" : handled.toLocaleString("en-US"), hint: handled === null ? "The count is not available" : `Actions ${when}` },
   ]
@@ -477,7 +477,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                       ? `Not yours to decide — ${verdict.decidedBy ? `it goes to ${verdict.decidedBy}` : "a person whose seat covers it decides"}. You can follow it here.`
                       : verdict && verdict.mine < verdict.of
                         ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`} — the rest go to someone else`
-                        : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${plural(top.evidence.count, "record")}`}
+                        : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${pluralize(top.evidence.count, "record")}`}
                   </span>
                 </div>
               </div>
@@ -490,12 +490,12 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 {!view
                   ? "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."
                   : scopeUnchecked
-                    ? `The ${plural(withheld.length, "area")} this page ranks — ${withheld.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")} — each cover${withheld.length === 1 ? "s" : ""} the whole brokerage, so ${withheld.length === 1 ? "it is" : "they are"} not checked for ${shape === "team" ? "one team" : "one office"} and nothing here is counted as clear. ${usablePages.length ? "Your own work is on these pages:" : "Your own work is on the pages in your menu."}`
+                    ? `The ${pluralize(withheld.length, "area")} this page ranks — ${withheld.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")} — each cover${withheld.length === 1 ? "s" : ""} the whole brokerage, so ${withheld.length === 1 ? "it is" : "they are"} not checked for ${shape === "team" ? "one team" : "one office"} and nothing here is counted as clear. ${usablePages.length ? "Your own work is on these pages:" : "Your own work is on the pages in your menu."}`
                     : nothingChecked
                       ? areaCount
-                        ? `None of the ${plural(areaCount, "exception area")} could be read for this view, so none is counted as clear. Each one below says why.`
+                        ? `None of the ${pluralize(areaCount, "exception area")} could be read for this view, so none is counted as clear. Each one below says why.`
                         : "No exception area was offered for this view, so nothing is counted as clear."
-                      : `All ${plural(published.length, "area")} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`}
+                      : `All ${pluralize(published.length, "area")} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`}
               </p>
               {scopeUnchecked && usablePages.length > 0 && (
                 <ul className="mt-3 flex flex-wrap gap-2" aria-label="Pages you can use">
@@ -505,7 +505,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 </ul>
               )}
               {queueWaiting !== null && queueWaiting > 0 && (
-                <a href="#approval-queue" className={`mt-4 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue ({plural(queueWaiting, "decision")} waiting)</a>
+                <a href="#approval-queue" className={`mt-4 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue ({pluralize(queueWaiting, "decision")} waiting)</a>
               )}
             </article>
           )}
@@ -670,7 +670,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               </ul>
               <p className="mt-2 text-caption text-muted-foreground">
                 Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : "brokerage"}, {when}.
-                {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${plural(a.blindSpots.length, "known gap")} (see the standup below).` : ""}
+                {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${pluralize(a.blindSpots.length, "known gap")} (see the standup below).` : ""}
               </p>
               <p className="mt-1 text-caption text-muted-foreground">The managers&apos; standup is below, collapsed.</p>
             </details>

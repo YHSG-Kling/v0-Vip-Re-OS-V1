@@ -17,7 +17,7 @@ import { ManagerActivityFeed } from "./manager-activity-feed"
 import { CommandBar } from "./command-bar"
 import { TwinScenarioPanel } from "./twin-scenario-panel"
 import { NetworkBenchmarksCard } from "./network-benchmarks-card"
-import { plural } from "./words"
+import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
 
 const SESSION_BADGE: Record<string, string> = {
   running:    "bg-green-100 text-green-800",
@@ -137,7 +137,7 @@ export function CommandCenterClient({
   // The ledger's own per-manager count for the SAME window (lib/kernel/exceptions-first.ts handledAutomatically.buckets) — what
   // each standup card says it did; only when the count itself is known.
   const handledBy = (key: string): number | null => (handled ? (data.exceptionsFirst?.handledAutomatically.buckets.find((b) => b.key === key)?.count ?? 0) : null)
-  const handledLine = handled ? `${plural(handled.count, "action")} ${handled.when}` : "count unavailable"
+  const handledLine = handled ? `${pluralize(handled.count, "action")} ${handled.when}` : "count unavailable"
   // The week's one ask (lib/intelligence/manager-weekly-exec-plan.ts) — marked on its own ranked move below, never a second card.
   const oneAsk = data.weeklyExecPlan ? data.weeklyExecPlan.oneAsk : null
 
@@ -173,7 +173,7 @@ export function CommandCenterClient({
       {/* Summary — the tiles count the ONE roster the "Managers on duty" section lists (managersOnDuty, lane FA). */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         <Stat label="Managers on duty" value={onDuty.length} accent="text-vip-ink" hint="With work waiting or a live session" />
-        <Stat label="Running now" value={summary.activeSessions} accent="text-green-700" hint={`${plural(summary.idleSessions, "idle session")}`} />
+        <Stat label="Running now" value={summary.activeSessions} accent="text-green-700" hint={`${pluralize(summary.idleSessions, "idle session")}`} />
         <Stat label="Errored" value={summary.erroredSessions} accent="text-red-700" hint="Sessions that stopped on an error" />
         <Stat label="Pending approvals" value={summary.pendingApprovals} accent="text-blue-700" />
         <Stat label="SLA breached" value={summary.breachedApprovals} accent={summary.breachedApprovals > 0 ? "text-red-700" : "text-slate-500"} />
@@ -231,20 +231,20 @@ export function CommandCenterClient({
       {data.standup.length > 0 && (
         <details className="space-y-2" open={!data.exceptionsFirst}>
           <summary className="cursor-pointer text-sm text-muted-foreground">
-            Handled automatically — {handledLine} · {plural(data.standup.length, "manager")} reporting
+            Handled automatically — {handledLine} · {pluralize(data.standup.length, "manager")} reporting
           </summary>
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <h2 className={CC_H2}>Manager standup</h2>
             <div className="flex items-center gap-3">
               <StandupAudioButton />
               <span className="text-xs text-muted-foreground">
-                {(() => { const n = data.standup.reduce((s, l) => s + l.needs_human, 0); return `${plural(n, "item")} ${n === 1 ? "needs" : "need"} you` })()}
+                {(() => { const n = data.standup.reduce((s, l) => s + l.needs_human, 0); return `${pluralize(n, "item")} ${n === 1 ? "needs" : "need"} you` })()}
               </span>
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
             {handled
-              ? `Each card says what its manager's area shows today. The count beside it is that manager's share of the ${plural(handled.count, "action")} recorded ${handled.when}, the same count the top of the page reads.`
+              ? `Each card says what its manager's area shows today. The count beside it is that manager's share of the ${pluralize(handled.count, "action")} recorded ${handled.when}, the same count the top of the page reads.`
               : "Each card says what its manager's area shows today. How many actions were recorded could not be counted in this view."}
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -258,7 +258,7 @@ export function CommandCenterClient({
                   <Badge className="bg-slate-900 text-white">{line.label}</Badge>
                   <div className="flex items-center gap-2">
                     {handledBy(line.manager) !== null && (
-                      <span className="text-xs text-muted-foreground">{plural(handledBy(line.manager) ?? 0, "recorded action")}</span>
+                      <span className="text-xs text-muted-foreground">{pluralize(handledBy(line.manager) ?? 0, "recorded action")}</span>
                     )}
                     {line.reaped_24h > 0 && (
                       <Badge className="bg-amber-600 text-white" title="Stuck items the manager's reaper caught & escalated">
@@ -277,7 +277,7 @@ export function CommandCenterClient({
                     onClick={() => scrollToManagerQueue(line.manager)}
                     className="mt-2 text-xs font-medium text-blue-700 hover:underline"
                   >
-                    Review {line.label}&apos;s {plural(line.needs_human, "item")} ↓
+                    Review {line.label}&apos;s {pluralize(line.needs_human, "item")} ↓
                   </button>
                 )}
               </Card>
@@ -490,7 +490,7 @@ export function CommandCenterClient({
                 sentence; the identifiers ride only in the tooltip, for support (lane FA — the reviewer read the raw names). */}
             {data.brokerageTwin.blindSpots.length > 0 && (
               <div className="text-xs text-muted-foreground" title={data.brokerageTwin.blindSpots.join("\n")}>
-                {`Some of what feeds this picture is not recorded yet (${plural(data.brokerageTwin.blindSpots.length, "gap")}), so a classification can miss an agent it should include. Hover for the details support needs.`}
+                {`Some of what feeds this picture is not recorded yet (${pluralize(data.brokerageTwin.blindSpots.length, "gap")}), so a classification can miss an agent it should include. Hover for the details support needs.`}
               </div>
             )}
             {/* Wave 107D — the what-if engine on this twin (app/actions/twin-scenario.ts; simulation only). */}
@@ -659,7 +659,7 @@ export function CommandCenterClient({
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
             <h2 className={CC_H2}>Skill freshness — keep the team sharp</h2>
-            <span className="text-xs text-muted-foreground">{plural(data.skillBoard.scored, "agent")}</span>
+            <span className="text-xs text-muted-foreground">{pluralize(data.skillBoard.scored, "agent")}</span>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <Card className={"p-4 " + (data.skillBoard.needRefresh > 0 ? "border-amber-300 bg-amber-50/40" : "")}>
@@ -687,7 +687,7 @@ export function CommandCenterClient({
               <div className="flex items-baseline justify-between">
                 <span className="text-sm font-medium">Competency gaps</span>
                 <span className="text-xs text-muted-foreground">
-                  {data.skillBoard.competency.withGaps} of {plural(data.skillBoard.competency.scored, "agent")}
+                  {data.skillBoard.competency.withGaps} of {pluralize(data.skillBoard.competency.scored, "agent")}
                   {data.skillBoard.competency.topGap ? ` · most common: ${data.skillBoard.competency.topGap}` : ""}
                 </span>
               </div>
