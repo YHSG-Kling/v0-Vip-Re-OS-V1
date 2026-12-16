@@ -253,9 +253,9 @@ export interface MembershipRecheckOutcome {
  *     grantor no longer covers the agent) goes back to the agent with a notification, instead of waiting to be refused at its
  *     send time. Work the agent queued themselves is "not delegated" and stays scheduled.
  *   · TASKS — the OLD team lead's open tasks on the agent's OWN records (their contacts, deals, listings) leave the old lead, who
- *     no longer reaches those records: to the NEW team's lead when that team has one with an agent profile here, otherwise to
- *     the agent who owns the records. INTERIM CHOICE (CROSS-LANE, lane QA): lib/kernel/approval-authority.ts selectDecisionActor
- *     is the one actor selection once it lands; this reroute calls it then instead of choosing here.
+ *     no longer reaches those records: to the NEW team's lead chosen by the one actor selection (lib/kernel/approval-authority.ts
+ *     selectDecisionActor, team-lead seats only — availability, recorded backup, workload) when one with an agent profile here
+ *     is eligible, otherwise to the agent who owns the records.
  *   · APPROVALS and COMMAND-CENTER CARDS hold no assignee — they are resolved at read time (approverFor; the list scope), so the
  *     move itself re-routes them; nothing is written for them here.
  * A refused read or write throws (the ledger row settles failed and says why); bounded to QUEUE_PAGE per kind.
@@ -309,8 +309,25 @@ async function rerouteTeamMoveWork(svc: Svc, brokerageId: string, userId: string
   const [contacts, deals, listings] = await Promise.all([owned("contacts", open.map((t) => t.contact_id)), owned("transactions", open.map((t) => t.transaction_id)), owned("listings", open.map((t) => t.listing_id))])
   const theirs = open.filter((t) => (t.contact_id && contacts.has(t.contact_id)) || (t.transaction_id && deals.has(t.transaction_id)) || (t.listing_id && listings.has(t.listing_id)))
   if (!theirs.length) return { queueReturned, tasksRerouted: 0 }
-  const newLead = await leadAgentOf(m.toTeamId)
-  const to = newLead.agentId && newLead.agentId !== oldLead.agentId ? newLead.agentId : agentId
+  // WHICH team lead takes them is THE ONE ACTOR SELECTION's call (lib/kernel/approval-authority.ts selectDecisionActor, narrowed
+  // to team-lead seats): a team may have more than one lead; an away lead hands to their recorded backup or the next available
+  // lead who reaches the agent's records; the mover and the old lead are never chosen. Nobody eligible = the record owner.
+  const newLeadAgentId = async (): Promise<string | null> => {
+    if (!m.toTeamId) return null
+    const { selectDecisionActor } = await import("@/lib/kernel/approval-authority")
+    const sel = await selectDecisionActor(svc as never, {
+      brokerageId, domain: "routine_message", seats: ["team_lead"], record: "none", now,
+      resource: { kind: "scope", teamId: m.toTeamId, ownerAgentId: agentId, label: "The open tasks on a moved agent's records" },
+      excludeUserIds: [userId, ...(oldLead.userId ? [oldLead.userId] : [])],
+    })
+    if (!sel.ok) throw new Error(`the new team's lead could not be chosen: ${sel.reason}`)
+    if (!sel.decided) return null
+    const { data: la, error: laErr } = await svc.from("agents").select("id").eq("user_id", sel.decided.userId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (laErr) throw new Error(`the chosen team lead's agent profile could not be read: ${laErr.message}`)
+    return (la as { id?: string } | null)?.id ?? null
+  }
+  const chosen = await newLeadAgentId()
+  const to = chosen && chosen !== oldLead.agentId ? chosen : agentId
   let tasksRerouted = 0
   for (const t of theirs) {
     const { data: up, error: upErr } = await svc.from("tasks").update({ assigned_to_agent_id: to, updated_at: now.toISOString() }).eq("id", t.id).eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", oldLead.agentId).select("id")

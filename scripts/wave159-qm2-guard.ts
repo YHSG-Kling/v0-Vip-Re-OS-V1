@@ -444,6 +444,26 @@ async function main() {
     await drive(U_OWNA, assign(U_AGA1, TA3))
     check("QZ11 POSITIVE a move onto a team with NO lead hands the old lead's task on the agent's record back to the agent who owns the record",
       task(TK_MOVER)?.assigned_to_agent_id === AGA1, task(TK_MOVER))
+
+    // QZ11 × the owner's "multiple people may hold the same role": WHICH lead takes the task is the one actor selection's call
+    // (selectDecisionActor narrowed to team-lead seats), judged by the canonical reach — a team's lead is teams.team_lead_id
+    // (CLAUDE.md §4), so a second person whose SEAT is team_lead but who does not lead this team is not its lead.
+    const U_LEADA2B = id("a", 20), AGA_L2B = id("c", 20)
+    const secondSeat = (away: boolean) => (t: Record<string, Row[]>) => {
+      t.users.push(usr(U_LEADA2B, BA, "team_lead", LA2, TA2))
+      t.organization_members.push(om(20, U_LEADA2B, BA, "location", LA2, null), om(21, U_LEADA2B, BA, "team", null, TA2, "leadership"))
+      t.agents.push(ag(AGA_L2B, U_LEADA2B, BA, TA2, LA2))
+      if (away) {
+        const m = t.organization_members.find((r) => r.id === id("6", 8))!
+        m.permissions = { decision_coverage: { away_until: "2099-01-01T00:00:00.000Z" } }
+      }
+    }
+    const both = await drive(U_OWNA, assign(U_AGA1, TA2), { prep: secondSeat(false) })
+    check("QZ11 POSITIVE CONTROL a second team-lead SEAT on the new team does not make them its lead: the selection picks the team's lead",
+      both.r?.success === true && task(TK_MOVER)?.assigned_to_agent_id === AGA_L2, { task: task(TK_MOVER), r: both.r })
+    const awayRun = await drive(U_OWNA, assign(U_AGA1, TA2), { prep: secondSeat(true) })
+    check("QZ11 NEGATIVE the new team's lead is AWAY (recorded coverage) and nobody else leads that team: the task goes to the agent who owns the record — never to the away lead, the other team-lead seat or the old lead",
+      awayRun.r?.success === true && task(TK_MOVER)?.assigned_to_agent_id === AGA1, { task: task(TK_MOVER), r: awayRun.r })
   }
 
   section("QZ11 · an agent who LEAVES: the seat and the membership end in one step; their closed-deal history stays (CROSS-LANE from QC1)")

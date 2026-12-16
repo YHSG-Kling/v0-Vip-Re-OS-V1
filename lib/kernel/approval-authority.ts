@@ -1707,7 +1707,10 @@ async function recordRouting(svc: Db, brokerageId: string, f: DecisionFacts, dom
  * in scope; nobody eligible = an escalation. `record: "route"` writes the route (or the escalation) to the ledger; the default
  * only reads (the inspector, the cards). Fail closed: an unreadable fact is a refusal with its reason, never "nobody".
  */
-export async function selectDecisionActor(client: Db | undefined, input: { brokerageId: string; domain: DecisionDomain; resource: DecisionResource; now?: Date; excludeUserIds?: string[]; record?: "route" | "none" }): Promise<DecisionSelection | { ok: false; reason: string }> {
+export async function selectDecisionActor(client: Db | undefined, input: { brokerageId: string; domain: DecisionDomain; resource: DecisionResource; now?: Date; excludeUserIds?: string[]; record?: "route" | "none";
+  /** Narrow the people to these seats when the work belongs to one kind of person (a moved agent's tasks go to a TEAM LEAD) —
+   *  the ranking, the away → recorded-backup hand-off and the reasons are this selection's own, applied to that narrower set. */
+  seats?: readonly string[] }): Promise<DecisionSelection | { ok: false; reason: string }> {
   if (!input.brokerageId) return { ok: false, reason: "no tenant" }
   const rule = DECISION_DOMAINS[input.domain]
   if (!rule) return { ok: false, reason: "unknown kind of decision" }
@@ -1723,7 +1726,12 @@ export async function selectDecisionActor(client: Db | undefined, input: { broke
   } else f = scopeFacts(input.brokerageId, input.resource)
   const c = await loadAuthorityContext(svc, input.brokerageId, rule, now)
   if (!c.ok) return { ok: false, reason: c.reason }
-  const { eligible, excluded } = await judgeAll(c.ctx, input.domain, f, input.excludeUserIds ?? [])
+  const judged = await judgeAll(c.ctx, input.domain, f, input.excludeUserIds ?? [])
+  const seats = input.seats?.length ? new Set(input.seats) : null
+  const eligible = seats ? judged.eligible.filter((x) => seats.has(x.seat)) : judged.eligible
+  const excluded = seats
+    ? [...judged.excluded, ...judged.eligible.filter((x) => !seats.has(x.seat)).map((x) => ({ ...x, eligible: false, why: `this work goes to ${[...seats].map(seatWords).join(" or ")} here` }))]
+    : judged.excluded
   const pick = pickFrom(eligible)
   const recorded = input.record === "route" ? await recordRouting(svc, input.brokerageId, f, input.domain, pick, excluded, now) : null
   return {
