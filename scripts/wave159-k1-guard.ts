@@ -227,7 +227,12 @@ async function main() {
     check("§B the scope chip FAILS CLOSED: an unconfirmed scope reads 'Access not confirmed' (state unknown), never the whole brokerage (POSITIVE CONTROL: a recorded tenant grant does read 'Whole brokerage')",
       unk?.state === "unknown" && !/whole brokerage/i.test(`${unk?.label} ${unk?.detail}`) && tenant?.label === "Whole brokerage", { unk, tenant })
     check("§B the chip says how much in counts, never an office's or a team's name or id", one?.label === "One office" && !/[0-9a-f]{8}-/.test(JSON.stringify([unk, tenant, one])), one)
-    check("§B platform staff read 'Platform' whatever scope rides along", chip({ kind: "tenant" }, ["superadmin"])?.label === "Platform")
+    // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane FQ7): the platform words became ONE shared constant,
+    // PLATFORM_SCOPE_WORDS ("Platform staff · all tenants"), which the platform pages' own badge also reads. The rule is the
+    // same: platform staff read the PLATFORM words whatever tenant scope rides along — never the tenant's "Whole brokerage".
+    const platformWords = (NAV as any).PLATFORM_SCOPE_WORDS?.label ?? "Platform"
+    const staffChip = chip({ kind: "tenant" }, ["superadmin"])
+    check("§B platform staff read the platform scope words whatever scope rides along", staffChip?.label === platformWords && /^Platform/.test(staffChip?.label ?? "") && !/whole brokerage/i.test(staffChip?.label ?? ""), staffChip)
   }
 
   // ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════

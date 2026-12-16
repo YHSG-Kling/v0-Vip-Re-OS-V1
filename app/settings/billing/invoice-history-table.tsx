@@ -41,9 +41,12 @@ interface Invoice {
 
 interface InvoiceHistoryTableProps {
   invoices: Invoice[]
+  /** What an EMPTY history says (lib/billing/plan-catalog.ts noInvoicesYetWords — why there are none and when the first one
+   *  comes). WAVE 159 round QZ (lane FQ7): "No invoices found for this period." answered a filter nobody had set. */
+  emptyWords?: string
 }
 
-export function InvoiceHistoryTable({ invoices }: InvoiceHistoryTableProps) {
+export function InvoiceHistoryTable({ invoices, emptyWords }: InvoiceHistoryTableProps) {
   const currentYear = new Date().getFullYear()
   const [selectedYear, setSelectedYear] = useState<string>("all")
 
@@ -90,7 +93,7 @@ export function InvoiceHistoryTable({ invoices }: InvoiceHistoryTableProps) {
               <SelectValue placeholder="Filter year" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Years</SelectItem>
+              <SelectItem value="all">All years</SelectItem>
               {years.map(year => (
                 <SelectItem key={year} value={year.toString()}>
                   {year}
@@ -102,8 +105,10 @@ export function InvoiceHistoryTable({ invoices }: InvoiceHistoryTableProps) {
       </CardHeader>
       <CardContent>
         {filteredInvoices.length === 0 ? (
-          <div className="text-center py-8 text-muted-foreground">
-            No invoices found for this period.
+          <div className="text-center py-8 text-muted-foreground" role="status">
+            {invoices.length === 0
+              ? (emptyWords ?? "No invoices yet — your first one is issued when your plan renews.")
+              : `No invoices in ${selectedYear}. Choose "All years" to see every invoice.`}
           </div>
         ) : (
           <>

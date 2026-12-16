@@ -33,7 +33,7 @@ import {
 } from "@/app/actions/billing"
 import { listManagingBrokerSlotsAction, setManagingBrokerAction } from "@/app/actions/managing-broker"
 import type { ManagingBrokerRoster } from "@/lib/kernel/managing-broker"
-import { TIER_LABELS, isCanonicalTier } from "@/lib/kernel/tier-role-matrix"
+import { TIER_LABELS, isCanonicalTier, userTypeLabel } from "@/lib/kernel/tier-role-matrix"
 
 export function SeatDoorCard() {
   const [door, setDoor] = useState<SeatDoor | null>(null)
@@ -64,33 +64,35 @@ export function SeatDoorCard() {
   return (
     <section className="rounded-lg border p-4 space-y-3">
       <div>
-        <h2 className="text-sm font-semibold">Producer seats</h2>
-        <p className="text-xs text-muted-foreground">
+        {/* WAVE 159 round QZ (lane FQ7): ONE seat term across the three billing surfaces — "revenue seats", the words
+            /settings/billing and Business administration print for the same 9 (this card said "producers seated"). */}
+        <h2 className="text-base font-semibold">Revenue seats</h2>
+        <p className="text-sm text-muted-foreground">
           {/* WAVE 159 round QZ (lane FJ): the plan is named in words (it printed "multi_location" and "band custom"). */}
-          {door.seatCount ?? 0} producer{door.seatCount === 1 ? "" : "s"} seated on the {isCanonicalTier(door.tier) ? TIER_LABELS[door.tier] : "current"} plan
+          {door.seatCount ?? 0} revenue seat{door.seatCount === 1 ? "" : "s"} in use on the {isCanonicalTier(door.tier) ? TIER_LABELS[door.tier] : "current"} plan
           {d ? (d.limit === null
             ? " · no seat cap on this plan"
             : ` · ${d.bandLimit === null || d.overridden ? `${d.limit - d.extraSeats} on your agreed terms` : `${d.bandLimit} included`}${d.extraSeats ? ` + ${d.extraSeats} purchased` : ""}${d.remaining !== null ? ` · ${d.remaining} remaining` : ""}`) : ""}.
-          Agents, team leads, brokers and broker owners are producer seats; staff never take one.
+          Agents, team leads, brokers and broker owners are producer seats — the revenue seats your plan counts; staff never take one.
           A broker who runs the shop and does not sell can be marked non-producing below — except an office&apos;s managing broker, who manages that office&apos;s agents and always holds a producing seat.
         </p>
         {door.message && <p className="text-xs mt-1">{door.message}</p>}
       </div>
       {door.licensed.length > 0 && (
         <div className="space-y-1">
-          <h3 className="text-xs font-medium">Licensed brokers</h3>
+          <h3 className="text-sm font-medium">Licensed brokers</h3>
           <ul className="space-y-1">
             {door.licensed.map((p) => (
-              <li key={p.userId} className="flex items-center justify-between gap-2 text-xs">
+              <li key={p.userId} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>
-                  {p.label} <span className="text-muted-foreground">({p.role.replace("_", " ")})</span>
+                  {p.label} <span className="text-muted-foreground">({userTypeLabel(p.role)})</span>
                   {" — "}
                   {p.managingBrokerOf.length > 0
                     ? <span className="font-medium">managing broker · {p.managingBrokerOf.join(", ")} (seat)</span>
                     : p.producing ? "producing (seat)" : "non-producing (free)"}
                 </span>
                 {p.managingBrokerOf.length === 0 && (
-                  <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={pending}
+                  <Button size="sm" variant="outline" className="min-h-touch" disabled={pending}
                     onClick={() => act(() => setLicensedProducerAction(p.userId, !p.producing), p.producing ? `${p.label} marked non-producing` : `${p.label} marked producing`)}>
                     {p.producing ? "Mark non-producing" : "Mark producing"}
                   </Button>
@@ -102,7 +104,7 @@ export function SeatDoorCard() {
       )}
       {offices && (
         <div className="space-y-1">
-          <h3 className="text-xs font-medium">Managing broker per office</h3>
+          <h3 className="text-sm font-medium">Managing broker per office</h3>
           {!offices.ok && <p className="text-xs text-destructive">{offices.error ?? "Offices unavailable"}</p>}
           {offices.ok && offices.eligible.length === 0 && (
             <p className="text-xs text-muted-foreground">No broker or broker owner is seated yet — invite one to name an office&apos;s managing broker.</p>
@@ -110,7 +112,7 @@ export function SeatDoorCard() {
           {offices.ok && (
             <ul className="space-y-1">
               {offices.slots.map((s) => (
-                <li key={s.locationId ?? "principal"} className="flex items-center justify-between gap-2 text-xs">
+                <li key={s.locationId ?? "principal"} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span>
                     {s.locationName}
                     {s.locationId === null && <span className="text-muted-foreground"> (principal office)</span>}
@@ -118,7 +120,8 @@ export function SeatDoorCard() {
                     {s.managingBrokerLabel ? <span>{s.managingBrokerLabel}{s.assignedAt ? <span className="text-muted-foreground"> · since {s.assignedAt.slice(0, 10)}{s.assignedBy ? " (assigned by an admin)" : ""}</span> : null}</span> : <span className="text-amber-700">no managing broker assigned</span>}
                   </span>
                   <select
-                    className="h-6 rounded border bg-background px-1 text-xs"
+                    aria-label={`Managing broker for ${s.locationName}`}
+                    className="min-h-touch max-w-full rounded border bg-background px-2 text-sm"
                     disabled={pending || offices.eligible.length === 0}
                     value={s.managingBrokerUserId ?? ""}
                     onChange={(e) => {
@@ -127,7 +130,7 @@ export function SeatDoorCard() {
                     }}
                   >
                     <option value="">— none —</option>
-                    {offices.eligible.map((p) => <option key={p.userId} value={p.userId}>{p.label} ({p.role.replace("_", " ")})</option>)}
+                    {offices.eligible.map((p) => <option key={p.userId} value={p.userId}>{p.label} ({userTypeLabel(p.role)})</option>)}
                   </select>
                 </li>
               ))}

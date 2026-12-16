@@ -10,6 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/app/components/ui/ca
 import { Button } from "@/app/components/ui/button"
 import { Badge } from "@/app/components/ui/badge"
 import { AlertCircle } from "lucide-react"
+import { SUBSCRIPTION_STATUS_WORDS, planPriceWords, NO_PRICE_ON_RECORD, isCustomPricedTier } from "@/lib/billing/plan-catalog"
+import { revenueSeatWords } from "@/lib/kernel/tier-role-matrix"
 
 /**
  * STATUS IS THE STORED VOCABULARY, NOT A THIRD SPELLING (§6).
@@ -37,11 +39,26 @@ interface SubscriptionTierCardProps {
    *  "Cancel Subscription" — the most prominent control on their page — that could only fail. Off for them: they manage
    *  their own subscription on /settings/billing (cancel there runs the save-offer flow first). */
   platformControls?: boolean
+  /** WAVE 159 round QZ (lane FQ7): the plan's facts as the ONE billing reader reports them (app/actions/billing.ts
+   *  getBillingAdminAction) — renewal, revenue seats and the price on record. The card was "Subscription plan · Multi-Location
+   *  · Active", the 4th card on the page, with no price and no renewal date. Omitted (a platform viewer inspecting another
+   *  tenant) = the lines are not shown, never guessed. */
+  facts?: {
+    tierKey: string | null
+    renewsOn: string | null
+    cancelAt: string | null
+    seatsInUse: number | null
+    seatLimit: number | null
+    monthlyPriceCents: number | null
+  } | null
 }
 
-const STATUS_WORDS: Record<SubscriptionCardStatus, string> = {
-  active: "Active", trialing: "On trial", past_due: "Payment past due", cancelled: "Cancelled", paused: "Paused", none: "No subscription",
-}
+// TOMBSTONE (wave 159 round QZ, lane FQ7): this card carried its own STATUS_WORDS map — the same six words as
+// SUBSCRIPTION_STATUS_WORDS in lib/billing/plan-catalog.ts, which every billing surface now reads (CLAUDE.md §6). The survivor is
+// that map; this card reads it.
+const STATUS_WORDS: Readonly<Record<SubscriptionCardStatus, string>> = SUBSCRIPTION_STATUS_WORDS
+
+const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
 
 export function SubscriptionTierCard({
   brokerageId,
@@ -49,6 +66,7 @@ export function SubscriptionTierCard({
   status,
   onUpdate,
   platformControls = false,
+  facts = null,
 }: SubscriptionTierCardProps) {
   const router = useRouter()
   const [isUpdating, setIsUpdating] = useState(false)
@@ -89,7 +107,7 @@ export function SubscriptionTierCard({
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between">
-          <CardTitle>Subscription plan</CardTitle>
+          <CardTitle>{platformControls ? "Subscription plan" : "Your plan"}</CardTitle>
           <Badge
             variant={
               status === "active"
@@ -105,6 +123,29 @@ export function SubscriptionTierCard({
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-lg font-semibold">{tierName}</p>
+        {facts && (() => {
+          const price = planPriceWords(facts.monthlyPriceCents, { customPriced: isCustomPricedTier(facts.tierKey) })
+          return (
+            <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
+              <div>
+                <dt className="text-muted-foreground">{facts.cancelAt ? "Ends" : status === "trialing" ? "Trial ends" : "Renews"}</dt>
+                <dd className="font-medium">{facts.cancelAt ? longDate(facts.cancelAt) : facts.renewsOn ? longDate(facts.renewsOn) : "No renewal date on record"}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Revenue seats</dt>
+                <dd className="font-medium">{revenueSeatWords(Boolean(facts.tierKey), facts.seatLimit, facts.seatsInUse)}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Price</dt>
+                <dd className="font-medium">
+                  {price === NO_PRICE_ON_RECORD
+                    ? <>{NO_PRICE_ON_RECORD} — <Link href="/support" className="underline underline-offset-2">contact support</Link></>
+                    : price}
+                </dd>
+              </div>
+            </dl>
+          )
+        })()}
         {status === "none" && (
           <p className="text-sm text-muted-foreground">
             No subscription is on record for this brokerage yet, so nothing is being billed. The plan shown is the one set on
@@ -120,10 +161,13 @@ export function SubscriptionTierCard({
         )}
 
         <div className="flex flex-wrap gap-2">
+          {/* ONE billing button on the page: "Manage billing" in the header (the payment portal). This was a second, near-synonymous
+              "Manage subscription" button (wave 159 round QZ, lane FQ7 — the reviewer could not tell them apart). It is now a plain
+              link saying where it goes: the plan, its invoices and changing it live on the Billing settings page. */}
           {!platformControls && status !== "none" && (
-            <Button asChild variant="outline" size="sm" className="min-h-touch">
-              <Link href="/settings/billing">Manage subscription</Link>
-            </Button>
+            <Link href="/settings/billing" className="inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-2">
+              Plan details, invoices and plan changes
+            </Link>
           )}
           {platformControls && status === "active" && (
             <Button

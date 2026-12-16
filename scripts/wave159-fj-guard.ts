@@ -327,7 +327,10 @@ async function main() {
     const UM = await load("app/settings/billing/upgrade-modal.tsx")
     const none = planCard({ subscription: null, plan: { ...facts, label: null, tierKey: null, status: null } })
     check("F4 NEGATIVE (red at base: loadStripe(undefined) behind an enabled button) — with no publishable key online payment is NOT ready and the plan button says why",
-      UM.ONLINE_PAYMENT_READY === false && /Online payment is not set up in this environment/.test(none) && /haven't chosen a plan yet/i.test(none), { ready: UM.ONLINE_PAYMENT_READY ?? absent("ONLINE_PAYMENT_READY"), none: none.slice(0, 200) })
+      // Pin moved (wave 159 round QZ, lane FQ7): the note's words changed ("Online payment isn't switched on for your account yet")
+      // and the main action became the one that works ("Contact us to choose your plan"); the rule — no key, the screen says why —
+      // is the same. Either spelling passes so the base still reads red only for the loadStripe(undefined) defect.
+      UM.ONLINE_PAYMENT_READY === false && /Online payment (is not set up in this environment|isn't switched on for your account)/.test(none) && /haven't chosen a plan yet/i.test(none), { ready: UM.ONLINE_PAYMENT_READY ?? absent("ONLINE_PAYMENT_READY"), none: none.slice(0, 200) })
     process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY = "pk_test_fj_guard_only"
     const UMk = await load("app/settings/billing/upgrade-modal.tsx", "?with-key")
     delete process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
@@ -378,8 +381,10 @@ async function main() {
     const STC = await load("app/components/features/admin/subscription-tier-card.tsx")
     const tcard = (extra: Record<string, unknown>) => visible(STC.SubscriptionTierCard ? render(h(STC.SubscriptionTierCard, { brokerageId: BA, tierName: "Multi-Location", status: "active", ...extra })) : "NOT LOADED")
     const tenant = tcard({}), staff = tcard({ platformControls: true })
-    check("H1 NEGATIVE (red at base: a solid red \"Cancel Subscription\" that only a platform superadmin's door accepts) — a tenant admin is offered \"Manage subscription\", not Cancel",
-      !/Cancel/i.test(tenant) && /Manage subscription/.test(tenant), tenant.slice(0, 200))
+    // Pin moved (wave 159 round QZ, lane FQ7): the tenant's way to their plan is now a plain link, "Plan details, invoices and plan
+    // changes" (it was a second button, "Manage subscription", beside the header's "Manage billing"). The rule is the same.
+    check("H1 NEGATIVE (red at base: a solid red \"Cancel Subscription\" that only a platform superadmin's door accepts) — a tenant admin is offered the way to their plan page, not Cancel",
+      !/Cancel/i.test(tenant) && /Manage subscription|Plan details, invoices and plan changes/.test(tenant), tenant.slice(0, 200))
     check("H1 POSITIVE CONTROL — with platform controls the Cancel is there (the finder sees it)", /Cancel subscription/i.test(staff), staff.slice(0, 200))
   }
 

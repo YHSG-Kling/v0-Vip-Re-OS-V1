@@ -29,7 +29,7 @@ import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-rost
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 import { getMySponsorConversionOffersAction, getPayerSponsorConversionViewAction } from "@/app/actions/sponsor-conversion"
 import { SponsorConversionOfferCard, SponsorConversionPayerCard } from "./sponsor-conversion-card"
-import { getOfficeBillingViewAction, type OfficeBillingView } from "@/app/actions/billing"
+import { getOfficeBillingViewAction, getBillingAdminAction, type OfficeBillingView } from "@/app/actions/billing"
 
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" })
 
@@ -56,16 +56,23 @@ function OfficeBillingPanel({ view }: { view: OfficeBillingView }) {
           <p className="text-muted-foreground">
             {o.vendorEarnings.vendors === 0
               ? "No vendors are sponsored by this office."
-              : `Vendors this office sponsors (${o.vendorEarnings.vendors}): earned ${usd(o.vendorEarnings.net)} net — ${usd(o.vendorEarnings.pending)} pending, ${usd(o.vendorEarnings.available)} available, ${usd(o.vendorEarnings.paidOut)} paid out.`}
+              : `${o.vendorEarnings.vendors} sponsored vendor${o.vendorEarnings.vendors === 1 ? "" : "s"} earned ${usd(o.vendorEarnings.net)} after fees: ${usd(o.vendorEarnings.paidOut)} paid out, ${usd(o.vendorEarnings.available)} ready to pay, ${usd(o.vendorEarnings.pending)} not yet cleared.`}
           </p>
         </div>
       ))}
       {view.tenantVendorAggregate && (
         <div className="rounded border border-dashed p-3 text-sm space-y-1">
-          <p className="font-medium">All vendors on this account</p>
+          {/* WAVE 159 round QZ (lane FQ7): "3 vendors: earned $0.00 gross, $0.00 net — … (shown here only)" read as a plan figure
+              on a plan page. It now says what it is: what the vendors the brokerage sponsors have earned, and why some are listed
+              only here. */}
+          <p className="font-medium">Vendor earnings across the account</p>
           <p className="text-muted-foreground">
-            {view.tenantVendorAggregate.vendors} vendor{view.tenantVendorAggregate.vendors === 1 ? "" : "s"}: earned {usd(view.tenantVendorAggregate.gross)} gross, {usd(view.tenantVendorAggregate.net)} net
-            {view.tenantVendorAggregate.unsponsoredVendors > 0 ? ` — ${view.tenantVendorAggregate.unsponsoredVendors} with no recorded sponsoring office (shown here only).` : "."}
+            {view.tenantVendorAggregate.vendors === 0
+              ? "No vendor is sponsored on this account."
+              : view.tenantVendorAggregate.gross === 0
+                ? `The ${view.tenantVendorAggregate.vendors} vendor${view.tenantVendorAggregate.vendors === 1 ? "" : "s"} this account sponsors ${view.tenantVendorAggregate.vendors === 1 ? "has" : "have"} earned nothing yet.`
+                : `The ${view.tenantVendorAggregate.vendors} vendor${view.tenantVendorAggregate.vendors === 1 ? "" : "s"} this account sponsors earned ${usd(view.tenantVendorAggregate.gross)} before fees and ${usd(view.tenantVendorAggregate.net)} after.`}
+            {view.tenantVendorAggregate.unsponsoredVendors > 0 ? ` ${view.tenantVendorAggregate.unsponsoredVendors} ${view.tenantVendorAggregate.unsponsoredVendors === 1 ? "has" : "have"} no office recorded as sponsor, so ${view.tenantVendorAggregate.unsponsoredVendors === 1 ? "it is" : "they are"} counted here and in no office above.` : ""}
           </p>
         </div>
       )}
@@ -230,6 +237,14 @@ export default async function BillingAdminPage({
     console.error("[admin-billing] plan or subscription read refused:", planErr?.message ?? subErr?.message)
     return <div className="max-w-3xl mx-auto px-4 py-8 text-sm text-muted-foreground">Your plan could not be read right now, so billing is not shown. Nothing was changed. Please try again shortly.</div>
   }
+  // WAVE 159 round QZ (lane FQ7): the plan's renewal, seats and price — from the ONE billing reader, which reads the SESSION's
+  // brokerage. So it is asked only when the page shows that brokerage; a platform viewer inspecting another tenant by
+  // ?brokerageId= gets no lines rather than their own tenant's facts under someone else's name (fail closed, §4).
+  const showsOwnBrokerage = brokerageId === (userProfile as any).brokerage_id
+  const billingView = showsOwnBrokerage ? await getBillingAdminAction() : null
+  const planFacts = billingView?.ok
+    ? { tierKey: billingView.tier ?? null, renewsOn: billingView.renewsOn, cancelAt: billingView.cancelAt, seatsInUse: billingView.seatsInUse, seatLimit: billingView.seatLimit, monthlyPriceCents: billingView.monthlyPriceCents ?? null }
+    : null
   const brokerageName = (planRow as { name?: string | null } | null)?.name ?? null
   const planTierName = toPlanTier((planRow as { plan_tier?: string | null } | null)?.plan_tier)
   const planDisplayName = TIER_LABELS[planTierName]
@@ -290,14 +305,28 @@ export default async function BillingAdminPage({
           </p>
         </div>}
 
-        {/* Main Grid */}
+        {/* Main Grid — WAVE 159 round QZ (lane FQ7): the plan comes FIRST (it was the 4th card, under a destructive "Stop
+            sponsoring this team…" that was the page's first control), then the seat summary, then the sponsor and office
+            cards. "What your plan includes" moved to the right rail, which at 1440 held one short card above ~1,000px of blank. */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Column - Subscription & Features */}
+          {/* Left Column - Plan, seats, sponsorship, agreement */}
           <div className="lg:col-span-2 space-y-6">
+            <SubscriptionTierCard
+              brokerageId={brokerageId}
+              tierName={planDisplayName}
+              status={cardStatus}
+              platformControls={isSuper}
+              facts={planFacts}
+            />
+            {billingView && !billingView.ok && (
+              <p className="text-sm text-muted-foreground" role="status">
+                {billingView.error ?? "Your plan's renewal, seats and price could not be read just now."} Nothing was changed.
+              </p>
+            )}
+            <SeatDoorCard />
             {sponsorOfferCard}
             {payerSponsorView?.ok && <SponsorConversionPayerCard view={payerSponsorView} />}
             {officeView?.ok && <OfficeBillingPanel view={officeView} />}
-            <SeatDoorCard />
             {agreementView && <SubscriptionAgreementCard initialView={agreementView} />}
             {referralEarnings.length > 0 && <ReferralEarningsCard initialRows={referralEarnings} />}
             {/* PLATFORM-ONLY PANELS (wave 159 round QZ, lane FJ). BillingDashboard and FeatureEntitlementList call
@@ -306,29 +335,22 @@ export default async function BillingAdminPage({
                 and the URL carried the tenant id. They render for platform staff only; the tenant's plan, seats and what the
                 plan includes are on the cards beside them and on the usage page linked below. */}
             {isSuper && <BillingDashboard brokerageId={brokerageId} />}
-            <SubscriptionTierCard
-              brokerageId={brokerageId}
-              tierName={planDisplayName}
-              status={cardStatus}
-              platformControls={isSuper}
-            />
-            {isSuper ? (
-              <FeatureEntitlementList brokerageId={brokerageId} />
-            ) : (
+            {isSuper && <FeatureEntitlementList brokerageId={brokerageId} />}
+          </div>
+
+          {/* Right Column - Usage & Overage */}
+          <div className="space-y-6">
+            {!isSuper && (
               <div className="rounded-lg border p-4 text-sm">
                 <h2 className="font-semibold">What your plan includes</h2>
                 <p className="mt-1 text-muted-foreground">
-                  The {planDisplayName} plan&apos;s allowances — AI, video, contacts and deals — and how much of each this period has used.
+                  {`The ${planDisplayName} plan's allowances — AI, video, contacts and deals — and how much of each this period has used.`}
                 </p>
                 <Link href="/dashboard/settings/usage" className="mt-2 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
                   See your plan&apos;s allowances and usage
                 </Link>
               </div>
             )}
-          </div>
-
-          {/* Right Column - Usage & Overage */}
-          <div className="space-y-6">
             <OverageCalculator brokerageId={brokerageId} projectionDays={30} />
             {/* PLATFORM-WIDE revenue: superadmin only. A tenant billing admin
                 lands on this same page (it is where a blocked tenant is routed
