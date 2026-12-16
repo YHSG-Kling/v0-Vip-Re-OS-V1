@@ -698,21 +698,23 @@ export function redactSupportPayload<T>(value: T): { value: T; redacted: string[
 // ── Tenant health (pure) — the directory's one-word answer to "is this customer OK?" ─────────────────────────────────────
 export type TenantHealth = "healthy" | "attention" | "at_risk"
 export const TENANT_HEALTH_LABELS: Record<TenantHealth, string> = { healthy: "Healthy", attention: "Needs attention", at_risk: "At risk" }
-export function tenantHealthOf(t: {
+// The parameter is `tenant` (a brokerages row's status), never `t`: this file also binds `t` to a support_tickets row
+// (:568), and a one-letter name shared across functions reads as that table to a name-based vocabulary scanner.
+export function tenantHealthOf(tenant: {
   status: string | null; subscriptionStatus: string | null; quotaStatus: string | null
   openIncidents: number; setupComplete: boolean; peopleCount: number
 }): { level: TenantHealth; reasons: string[] } {
   const risk: string[] = [], watch: string[] = []
-  if (t.status === "suspended") risk.push("Suspended")
-  if (t.status === "cancelled" || t.status === "archived") risk.push("No longer a paying customer")
-  if (t.subscriptionStatus === "past_due") risk.push("Payment past due")
-  if (t.quotaStatus === "blocked") risk.push("AI allowance used up")
-  if (t.openIncidents >= 3) risk.push(`${t.openIncidents} open incidents`)
-  else if (t.openIncidents > 0) watch.push(t.openIncidents === 1 ? "1 open incident" : `${t.openIncidents} open incidents`)
-  if (t.quotaStatus === "warning") watch.push("AI allowance nearly used")
-  if (t.subscriptionStatus === "paused") watch.push("Billing paused")
-  if (!t.setupComplete) watch.push("Setup not finished")
-  if (t.peopleCount === 0) watch.push("No one has joined yet")
+  if (tenant.status === "suspended") risk.push("Suspended")
+  if (tenant.status === "cancelled" || tenant.status === "archived") risk.push("No longer a paying customer")
+  if (tenant.subscriptionStatus === "past_due") risk.push("Payment past due")
+  if (tenant.quotaStatus === "blocked") risk.push("AI allowance used up")
+  if (tenant.openIncidents >= 3) risk.push(`${tenant.openIncidents} open incidents`)
+  else if (tenant.openIncidents > 0) watch.push(tenant.openIncidents === 1 ? "1 open incident" : `${tenant.openIncidents} open incidents`)
+  if (tenant.quotaStatus === "warning") watch.push("AI allowance nearly used")
+  if (tenant.subscriptionStatus === "paused") watch.push("Billing paused")
+  if (!tenant.setupComplete) watch.push("Setup not finished")
+  if (tenant.peopleCount === 0) watch.push("No one has joined yet")
   if (risk.length) return { level: "at_risk", reasons: [...risk, ...watch] }
   if (watch.length) return { level: "attention", reasons: watch }
   return { level: "healthy", reasons: [] }
