@@ -1,7 +1,9 @@
 /**
  * lib/listing-presentation/box-kit-pieces.ts — WAVE 159 (lane 159D; OC-30, G159-07, G159-10, owner canary 46).
  *
- * THE SELLER'S BOX KIT, PRINTED. The owner named seven pieces (presell-policy BOX_KIT_PIECES): Pre-Listing Presentation, Seller
+ * THE SELLER'S BOX KIT, PRINTED. The owner named seven pieces (presell-policy BOX_KIT_PIECES): the Seller Prep Booklet (round QZ —
+ * it replaced the agent's Pre-Listing Presentation, which is the agent's meeting deck and the video explainer's source, never a box
+ * piece: owner 2026-12-15), Seller
  * Discovery, the VIP Pre-Listing Experience lid, the Home Description Brochure, the Prep Your Home to Sell Brochure, the Just
  * Listed Postcard and the Just Listed Sign. Measured at a695bfb14: the box was a bill of materials handed to a provider — no piece
  * was ever rendered, and its QR rode loose. Now each piece is a real PDF from THIS seller's facts in the TENANT's brand kit, and
@@ -17,14 +19,20 @@
  * syncEvidenceTask, surface "box_kit").
  *
  * THE INSERTS (wave 159 round Y, lane Y2; owner message 2026-12-09 point 3). Beside the owner's seven named pieces the box carries
- * three letter-size inserts — a Welcome Note, the Agent and Team Brochure (whose pages the presentation also prints: the
- * "presentation insert") and a Property Showcase preview — returned by sellerBoxKitPieceInputs after the seven, each with its own QR from the
+ * three letter-size inserts — a Welcome Note, the Agent and Team Brochure (the box's one introduction to who works on the sale;
+ * the prep booklet no longer repeats its pages — round QZ) and a Property Showcase preview — returned by sellerBoxKitPieceInputs
+ * after the seven, each with its own QR from the
  * same minter to the same versioned packet. SELLER_BOX_KIT_PRINTED is the whole printed set; the print grant waits on all of it.
  *
- * PRICE. Advance seller material carries no price (wave 158 integrator ruling; G159-07): the presentation prints the 159C
- * estimate's cost lines (what each is, who usually pays, how it is figured, its source) and says the net range is reviewed at
- * the meeting. Only `pricing: "authorized"` — the agent's recorded private share for the CURRENT kit version
- * (decideSellerPacketAccess) — prints the 159C net ranges.
+ * PRICE. Advance seller material carries no price (wave 158 integrator ruling; G159-07): the prep booklet prints the 159C
+ * estimate's cost lines (what each is, who usually pays, how it is figured, its source), explains how a net sheet is worked out,
+ * and says the net range is reviewed at the meeting.
+ * TOMBSTONE (wave 159 round QZ, lane QK — owner addendum 2026-12-09 §1E and directive 2026-12-15 §9: the net sheet with dollar
+ * figures belongs ONLY to the agent's private meeting materials — never the box, the QR digital kit, a shareable deck or an
+ * e-mailed chapter): `pricing: "authorized"` printed the 159C net ranges into the box piece when the agent had recorded a
+ * private share. The box has no pricing mode now — every printed piece is screened for THIS seller's figures before it renders.
+ * Survivor for the figures: lib/listing-presentation/meeting-kit.ts netSheetInput (the agent's private net sheet, MEETING_KIT
+ * piece "net_sheet").
  *
  * THE DOORS: sellerBoxKitPieceInputs (the PURE composer of every printed piece) · assembleSellerBoxKit (render + store every
  * printed piece through the artifact producer, under the kit's authority) · sellerBoxKitPrintGrant (paid print starts only when a
@@ -43,7 +51,7 @@ import {
 import { sellerChapterFacts } from "@/lib/cma/seller-upgrades"
 // PURE — the seller's private figures by VALUE (wave 159, ZD2 — P5).
 import { sellerPrivateFiguresOf, findSellerPrivateFigures } from "@/lib/cma/customer-facing-guard"
-import { estimateClosingCosts, estimatePanelRows, estimateRangeText, type ClosingCostEstimate } from "@/lib/offers/net-sheet-calc"
+import { estimateClosingCosts, estimatePanelRows, type ClosingCostEstimate } from "@/lib/offers/net-sheet-calc"
 import { SELLER_SECTIONS, PRESENTATION_SECTION_KEYS, AGENT_TEAM, PREP_STEPS, type TemplateSection } from "@/lib/design-studio/template-copy"
 
 type Db = { from: (table: string) => any }
@@ -66,7 +74,7 @@ const boxKitPrintedLabel = (p: BoxKitPrintedPiece): string => (isInsert(p) ? SEL
 
 /** The printed size each piece's code is minted for (qr-contract qrPlacementFit) — and drawn at. */
 export const BOX_KIT_QR_SIDE_IN: Readonly<Record<BoxKitPrintedPiece, number>> = Object.freeze({
-  pre_listing_presentation: 1.25, seller_discovery: 1.25, vip_pre_listing_experience_lid: 1.8, home_description_brochure: 1,
+  seller_prep_booklet: 1.25, seller_discovery: 1.25, vip_pre_listing_experience_lid: 1.8, home_description_brochure: 1,
   prep_your_home_brochure: 1, just_listed_postcard: 1, just_listed_sign: 4, welcome_note: 1, agent_team_brochure: 1, property_showcase: 1.25,
 })
 /** The ONE QR slot of a mailed box piece. */
@@ -82,8 +90,6 @@ export interface BoxKitPieceContext {
   brand: ClientPdfBrand
   /** Each piece's tracked code (scan URL + the size it was minted for). A piece without its code is refused — never printed bare. */
   qr: Partial<Record<BoxKitPrintedPiece, { scanUrl: string; sideInches: number }>>
-  /** "withheld" (default — advance material) or "authorized" (the agent's recorded private share for the current kit version). */
-  pricing?: "withheld" | "authorized"
   createdAt?: Date | null
 }
 export type BoxKitPieceBuild =
@@ -177,30 +183,32 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
   const answer = (key: string, v: string | null | undefined) => { const s = said(v); return s ? `“${s}” (${told(key)})` : null }
   const agent = c.agent
   const appt = c.appt
-  const pricing = ctx.pricing ?? "withheld"
   const closed = f.cma.comps.filter((x) => (x.status ?? "closed") === "closed" && x.saleDate && x.source)
   const analysisDate = f.cma.report?.created_at ? dateLabel(String(f.cma.report.created_at)) : null
   const ests = sellerEstimates(f)
   const target = ests.find((e) => e.label === "Market-aligned") ?? ests[0] ?? null
   const next = nextStepLine(f, c.facts, agent)
-  const priceNote = pricing === "authorized"
-    ? "The estimated proceeds in this piece were shared with you by your agent for this version of your plan. They are estimates, not an appraisal or a guarantee."
-    : `Nothing in this box states a price for your home. Your home's value and your estimated proceeds are reviewed together at our meeting${appt ? ` on ${appt}` : ""}.`
+  const priceNote = `Nothing in this box states a price for your home. Your home's value and your estimated proceeds are reviewed together at our meeting${appt ? ` on ${appt}` : ""}.`
   const statedNote = "Updates and answers are printed as you told us — they are not independently verified."
   const band = [agent, brand.agentName && brand.brokerageName !== agent ? brand.brokerageName : null].filter(Boolean).join("  |  ")
   const contactCards = [
     { title: agent, text: [brand.licenseLine, brand.agentPhone, brand.agentEmail].filter(Boolean).join(" · ") || "Contact details are on the footer of every page." },
     ...(brand.brokerageName && brand.brokerageName !== agent ? [{ title: brand.brokerageName, text: "Your agent's brokerage — the firm named on every agreement you sign." }] : []),
   ]
-  const QR_CAPTION = "Scan to open your plan online — the same plan as this box, with every short video and its words."
+  const QR_CAPTION = "Scan to open your prep guide online — this booklet, your presentation videos with their words, and the questions to answer online."
   const out: BoxKitPieceBuild[] = []
   const refuse = (piece: BoxKitPiece, reason: string) => out.push({ piece, ok: false, reason })
-  const edu = sectionPages(PRESENTATION_SECTION_KEYS)
+  // The handbook's explanatory pages (template-copy SELLER_SECTIONS — the same words, and the same headings, the gallery prints),
+  // plus the handbook's own first and last chapters (your goals; moving out and handing over).
+  const edu = sectionPages(["seller_goals", ...PRESENTATION_SECTION_KEYS, "moving"])
 
-  // ── 1 · Pre-Listing Presentation (ref-pre-listing-presentation.pdf: cover → welcome → approach → discovery → pricing → financial →
-  //        preparation → marketing → showings → consultation → next steps) ──────────────────────────────────────────────────
+  // ── 1 · Seller Prep Booklet (round QZ, owner 2026-12-15 — the seller handbook's order: what you told us → your goals → your home
+  //        → your prep plan → how value is figured → the market → what selling costs → marketing → showings → offers → closing →
+  //        what to bring → your resources and the QR to the digital kit). It is the SELLER's guide to getting ready, not the agent's
+  //        presentation: no agent and team pages (the insert carries them), no page "filled in together" at the meeting, no figure
+  //        of this seller's. ─────────────────────────────────────────────────────────────────────────────────────────────────────
   {
-    const piece: BoxKitPiece = "pre_listing_presentation"
+    const piece: BoxKitPiece = "seller_prep_booklet"
     const blanks: string[] = []
     const q = qrBlock(piece, QR_CAPTION)
     if (!q) refuse(piece, "the piece's tracked QR code could not be placed — a box piece is never printed without it")
@@ -229,8 +237,9 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
         const panel = estimatePanelRows(target.est, "seller")
         financial.push({ kind: "table", header: ["Closing cost", "Usually paid by", "How it is figured", "Source"], rows: panel.rows.map((r) => [r.label, r.paidBy, plain(r.basis), r.source === "—" ? "—" : plain(r.source)]),
           note: `${panel.phaseText}. ${panel.windowText}. ${plain(panel.disclaimer)}` })
-        if (pricing === "authorized") financial.push({ kind: "facts", items: ests.map((e) => ({ label: `${e.label} — list price ${estimateRangeText({ low: e.listPrice, base: e.listPrice, high: e.listPrice })}`, value: `${e.est.seller.proceedsLabel}: ${estimateRangeText(e.est.seller.proceeds)}` })) })
-        else financial.push({ kind: "paragraphs", items: [`Your estimated net range for each pricing option is worked out from these lines and reviewed together at our meeting${appt ? ` on ${appt}` : ""}.`] })
+        // The net sheet as a CONCEPT (directive §9: the box explains the net sheet and the cost categories; the figures are the
+        // agent's private meeting material). No mode prints a net range here.
+        financial.push({ kind: "paragraphs", items: [`Your estimated net range for each pricing option is worked out from these lines and reviewed together at our meeting${appt ? ` on ${appt}` : ""}.`] })
       } else { financial.push({ kind: "fields", items: [{ label: "Closing-cost estimate", value: null }] }); blanks.push("the closing-cost estimate (no net sheet is stored yet)") }
       const netMissing = fact("net:missing")
       if (netMissing) financial.push({ kind: "cards", items: [{ title: "Still needed for your estimate", text: `${netMissing.value} — ${netMissing.sourceLabel}.` }] })
@@ -251,31 +260,37 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
         ...(target && target.est.lines.some((l) => l.key === "mortgagePayoff" && !l.seller) && !/payoff|mortgage/i.test(netMissing?.value ?? "") ? ["Your latest mortgage statement — the payoff is the one line of your closing-cost estimate only your lender can give"] : []),
         "Any questions you want answered before you decide",
       ]
+      // THE RESOURCES PAGE (directive §9: "resources … and a QR to the authorized digital version"). What the code opens, said
+      // plainly: the same guide online, the presentation videos (the explainer cut from the agent's approved deck — the videos,
+      // never the deck itself), the questions still open, and who to call. Every line is a door that exists, never a promise.
+      const resources = [
+        { title: "This guide, online", text: "The same booklet on your phone or computer, kept current if anything you told us changes." },
+        { title: "Your presentation videos", text: `Short videos, each with its words written out, arrive before our meeting${appt ? ` on ${appt}` : ""}; the whole presentation can be watched in one sitting from the same page.` },
+        { title: "Questions still open", text: "Answer the Seller Discovery questions online instead of on paper — your answers update your plan." },
+        ...contactCards.slice(0, 1).map((x) => ({ title: `Your agent: ${x.title}`, text: x.text })),
+      ]
       const pages: PrintPiecePage[] = [
-        { eyebrow: "Welcome", heading: "What you told us", subheading: "This plan starts from your answers — each one is printed with who gave it and when.", blocks: [{ kind: "cards", items: toldCards }] },
-        // THE PRESENTATION INSERT: the same two pages the Agent and Team Brochure prints (agentTeamPages), then the approach.
-        ...agentTeamPages(brand, agent),
-        edu.approach,
+        { eyebrow: "Welcome", heading: "What you told us", subheading: "This guide starts from your answers — each one is printed with who gave it and when.", blocks: [{ kind: "cards", items: toldCards }] },
+        edu.seller_goals, edu.approach,
         { eyebrow: "Discovery", heading: "Your home's story", subheading: storyCards.length ? "The record and what you told us, side by side." : "We have not heard your home's story yet.", blocks: storyCards.length ? [{ kind: "cards", items: storyCards }] : [{ kind: "fields", items: [{ label: "What makes the home yours", value: null }, { label: "Updates since you bought it", value: null }] }] },
         ...(pause.length ? [{ eyebrow: "Discovery", heading: "What we will prepare for", subheading: "Raised early, so a buyer's question has an answer before it is asked.", blocks: [{ kind: "cards" as const, items: pause }] }] : []),
+        { eyebrow: "Preparation", heading: "Your prep plan", subheading: "Each step rests on something you told us — nothing generic.", blocks: prep.length ? [{ kind: "checklist", items: prep.map((l) => l.text) }] : [{ kind: "fields", items: [{ label: "What to prepare before photos", value: null }] }] },
+        edu.photo_ready, edu.repairs, edu.staging,
         edu.value_vs_appraisal, edu.cma_method, edu.pricing_strategies,
         { eyebrow: "Pricing", heading: "The market around your home", subheading: "Recorded sales and competing listings — the evidence the price conversation starts from.", blocks: market },
         { eyebrow: "Financial", heading: "What selling costs, line by line", subheading: "Your state and county's closing costs, from the closing-cost estimate.", blocks: financial },
         edu.proceeds, edu.compensation,
-        { eyebrow: "Preparation", heading: "Your prep plan", subheading: "Each step rests on something you told us — nothing generic.", blocks: prep.length ? [{ kind: "checklist", items: prep.map((l) => l.text) }] : [{ kind: "fields", items: [{ label: "What to prepare before photos", value: null }] }] },
-        edu.photo_ready, edu.repairs, edu.staging,
         edu.launch_plan, edu.storytelling,
         { eyebrow: "Marketing", heading: "Where buyers will find your home", subheading: "Only channels connected to your agent's account are named.", blocks: [channels.length ? { kind: "cards", items: channels.map((x) => ({ title: x.value, text: x.sourceLabel })) } : { kind: "fields", items: [{ label: "Marketing channels", value: null }] }] },
         edu.reach, edu.communication,
         { eyebrow: "Showings", heading: "Showings on your terms", subheading: "Access, notice and privacy, set once and kept.", blocks: showing.length ? [{ kind: "cards", items: showing }] : [{ kind: "fields", items: [{ label: "Notice you need before a showing", value: null }, { label: "Pets and access", value: null }] }] },
-        edu.showing_safety, edu.offers, edu.under_contract, edu.local_rules,
-        { eyebrow: "Consultation", heading: "What to bring to our meeting", subheading: appt ? `Our meeting: ${appt}.` : "We will confirm the meeting time with you.", blocks: [{ kind: "checklist", items: bring }] },
-        { eyebrow: "Consultation", heading: "Your plan, filled in together", subheading: "We complete this page at our meeting. Nothing on it is decided before then.", blocks: [{ kind: "fields", items: [{ label: "Target date to list", value: null }, { label: "Price range we agree on", value: null }, { label: "Work to finish before photos", value: null }, { label: "Next actions, and who does each", value: null }] }] },
-        { eyebrow: "Next step", heading: "Your next step", subheading: next ? next.text : "Scan the code to open your plan and tell us anything we have missed.", blocks: [q] },
+        edu.showing_safety, edu.offers, edu.under_contract, edu.local_rules, edu.moving,
+        { eyebrow: "Before we meet", heading: "What to bring to our meeting", subheading: appt ? `Our meeting: ${appt}.` : "We will confirm the meeting time with you.", blocks: [{ kind: "checklist", items: bring }] },
+        { eyebrow: "Resources", heading: "Your resources", subheading: next ? next.text : "Scan the code to open your guide online and tell us anything we have missed.", blocks: [{ kind: "cards", items: resources }, q] },
       ].filter((x): x is PrintPiecePage => !!x)
       out.push({ piece, ok: true, blanks, sources: ["The seller's own answers (seller intake), each with who gave it and when", ...(recSrc ? [`Property record: ${recSrc}`] : []), ...(closed.length ? ["The comparative market analysis's recorded sales"] : []), ...(target ? ["The closing-cost estimate (state, county and city rules)"] : [])],
-        input: { ...base, title: `Pre-Listing Presentation — ${address ?? "your home"}`, size: "letter", layout: "pages", disclaimers: [priceNote, statedNote],
-          cover: { title: "Pre-Listing Presentation", subtitle: address ? `A plan for selling ${address}` : "A plan for selling your home", preparedFor: seller, address, band }, pages } })
+        input: { ...base, title: `Seller Prep Booklet — ${address ?? "your home"}`, size: "letter", layout: "pages", disclaimers: [priceNote, statedNote],
+          cover: { title: "Seller Prep Booklet", subtitle: address ? `Getting ${address} ready to sell` : "Getting your home ready to sell", preparedFor: seller, address, band }, pages } })
     }
   }
 
@@ -322,7 +337,7 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
     if (!q) refuse(piece, "the piece's tracked QR code could not be placed — a box piece is never printed without it")
     else out.push({ piece, ok: true, blanks: [], sources: ["The appointment and the seller's record"], input: { ...base, title: `VIP Pre-Listing Experience — ${address ?? "your home"}`, size: "box_lid_12x9", layout: "faces", disclaimers: [],
       pages: [{ mark: true, eyebrow: "VIP Pre-Listing Experience", heading: address ? `A plan made for ${address}` : "A plan made for your home", subheading: [seller ? `Prepared for ${seller}` : null, appt ? `Our meeting: ${appt}` : null].filter(Boolean).join(" · ") || null,
-        blocks: [{ kind: "paragraphs", items: ["Inside: a welcome note, your Pre-Listing Presentation, your Seller Discovery questions, an introduction to your agent and team, a Home Description Brochure, a property showcase preview, your Prep Your Home to Sell guide, and previews of your Just Listed postcard and sign."] }, q] }] } })
+        blocks: [{ kind: "paragraphs", items: ["Inside: a welcome note, your Seller Prep Booklet, your Seller Discovery questions, an introduction to your agent and team, a Home Description Brochure, a property showcase preview, your Prep Your Home to Sell guide, and previews of your Just Listed postcard and sign."] }, q] }] } })
   }
 
   // ── 4 · Home Description Brochure (ref-home-description-booklet.pdf: cover → welcome → highlights → interior → outdoor → notes → back) ──
@@ -451,7 +466,7 @@ function insertPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceContext): BoxKitP
         pages: [{ eyebrow: "Welcome", heading: `A note from ${firstName}`, subheading: seller ? `For ${seller}` : address ? `For the owners of ${address}` : null, blocks: [
           { kind: "paragraphs", items: [
             `Thank you for asking me to help you plan the sale of ${address ?? "your home"}. Selling a home is a personal decision, and everything in this box starts from what you have told me so far.`,
-            "Inside you will find your Pre-Listing Presentation, the Seller Discovery questions, an introduction to who will work with you, a draft description of the home, a preview of how it could be presented, and a guide to preparing it. Read them when it suits you, and answer the discovery questions only as far as you are comfortable.",
+            "Inside you will find your Seller Prep Booklet, the Seller Discovery questions, an introduction to who will work with you, a draft description of the home, a preview of how it could be presented, and a guide to preparing it. Read them when it suits you, and answer the discovery questions only as far as you are comfortable.",
             `When we meet${appt ? ` on ${appt}` : ""}, we will go through your timing, the home itself, how buyers will find it and what selling could mean for you financially. Nothing is decided until you decide it.`,
             "With thanks,",
           ] },
@@ -460,7 +475,7 @@ function insertPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceContext): BoxKitP
         ] }] } })
   }
 
-  // ── Agent and Team Brochure (the box insert; the presentation prints the same two pages) ────────────────────────────────────
+  // ── Agent and Team Brochure (the box insert — the box's one introduction to who works on the sale) ────────────────────────────────────
   {
     const q = qrBlock("agent_team_brochure", "Scan to see your plan and reach your agent.")
     if (!q) refuse("agent_team_brochure")
@@ -526,7 +541,6 @@ export interface BoxKitDeps {
   intake?: KitIntakeReader
   /** The ONE minter (default lib/marketing/tracked-qr.ts resolveArtifactQrSlot). */
   qrResolver?: (args: import("@/lib/marketing/tracked-qr").ResolveArtifactQrArgs, svc: Db) => Promise<import("@/lib/marketing/tracked-qr").ArtifactQrSlotResult>
-  pricing?: "withheld" | "authorized"
 }
 export interface BoxKitPieceOutcome { piece: BoxKitPrintedPiece; label: string; ok: boolean; state: string; documentId: string | null; reason: string | null; blanks: string[]; qrCodeId: string | null; scanUrl: string | null; pageCount: number | null; bytes: Uint8Array | null }
 export type AssembleBoxKitResult =
@@ -583,7 +597,7 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
       if (r.status === "placed") { qr[piece] = { scanUrl: r.scanUrl, sideInches: BOX_KIT_QR_SIDE_IN[piece] }; qrMeta.set(piece, { id: r.qrCodeId, slug: r.slug, scanUrl: r.scanUrl, targetUrl: r.targetUrl }) }
       else qrMeta.set(piece, { reason: r.reason })
     }
-    const pieceCtx: BoxKitPieceContext = { brand, qr, pricing: deps.pricing ?? "withheld", createdAt: now }
+    const pieceCtx: BoxKitPieceContext = { brand, qr, createdAt: now }
     const builds = sellerBoxKitPieceInputs(f, pieceCtx)
     const privateFigures = sellerPrivateFiguresOf(pres as Parameters<typeof sellerPrivateFiguresOf>[0])
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
@@ -594,10 +608,11 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
       const m = qrMeta.get(b.piece)
       const code = m && "id" in m ? m : null
       if (!b.ok) { pieces.push({ piece: b.piece, label, ok: false, state: "refused", documentId: null, reason: code ? b.reason : `${b.reason} (${m && "reason" in m ? m.reason : "no code"})`, blanks: [], qrCodeId: null, scanUrl: null, pageCount: null, bytes: null }); continue }
-      // WAVE 159 (ZD2 — P5): THE SELLER'S OWN FIGURES, BY VALUE. An insert never carries one in any mode; with pricing withheld no
-      // piece does. Every word the piece would print is screened against THIS seller's figures before it is rendered — a bare
-      // "432,500" passes a currency-shape check. A hit refuses the piece; the reason names which figure, never the amount.
-      if (isInsert(b.piece) || (deps.pricing ?? "withheld") === "withheld") {
+      // WAVE 159 (ZD2 — P5): THE SELLER'S OWN FIGURES, BY VALUE. No printed piece carries one (round QZ, lane QK: the box has no
+      // pricing mode any more — the figures are the agent's private meeting material). Every word the piece would print is
+      // screened against THIS seller's figures before it is rendered — a bare "432,500" passes a currency-shape check. A hit
+      // refuses the piece; the reason names which figure, never the amount.
+      {
         const hits = findSellerPrivateFigures(JSON.stringify({ title: b.input.title, cover: (b.input as { cover?: unknown }).cover ?? null, pages: (b.input as { pages?: unknown }).pages ?? null, disclaimers: b.input.disclaimers ?? [] }), privateFigures)
         if (hits.length) { pieces.push({ piece: b.piece, label, ok: false, state: "refused", documentId: null, reason: `a private seller figure reached this piece (${hits.join("; ")}) — it was not printed; the seller's figures are reviewed in person only`, blanks: b.blanks, qrCodeId: code?.id ?? null, scanUrl: code?.scanUrl ?? null, pageCount: null, bytes: null }); continue }
       }
@@ -608,7 +623,7 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
       const r = await produceArtifact({ brokerageId: input.brokerageId, kind: "seller_box_kit_piece", title: b.input.title, source: { table: "listing_presentations", id: String(pres.id) }, privacyClass: "private_client",
         principalUserId: f.principalUserId, principalAgentId, preparedBy: input.actorUserId, contactId: pres.contact_id ?? null, purpose: `box_kit:${b.piece}`, audience: "the seller, before the listing appointment",
         rights: { sources: b.sources, refused: [] }, qr: code ? { qr_code_id: code.id, slug: code.slug, scan_url: code.scanUrl, target_url: code.targetUrl } : null,
-        detail: { piece: b.piece, kit_version: kitVersion, packet_url: packetUrl, appointment_id: pres.appointment_id ?? null, presentation_id: String(pres.id), blanks: b.blanks, pricing: deps.pricing ?? "withheld", page_size: b.input.size, prepared_basis: who.basis },
+        detail: { piece: b.piece, kit_version: kitVersion, packet_url: packetUrl, appointment_id: pres.appointment_id ?? null, presentation_id: String(pres.id), blanks: b.blanks, pricing: "withheld", page_size: b.input.size, prepared_basis: who.basis },
         delegation: who.grant, preparedByManager: manager, versionKey: b.piece, render: async () => rendered }, { client: svc as never, now, host: deps.host as never })
       pieces.push(r.ok ? { piece: b.piece, label, ok: true, state: r.state, documentId: r.documentId, reason: null, blanks: b.blanks, qrCodeId: code?.id ?? null, scanUrl: code?.scanUrl ?? null, pageCount: rendered.pageCount, bytes: rendered.bytes }
         : { piece: b.piece, label, ok: false, state: r.state, documentId: null, reason: r.error, blanks: b.blanks, qrCodeId: code?.id ?? null, scanUrl: code?.scanUrl ?? null, pageCount: rendered.pageCount, bytes: rendered.bytes })

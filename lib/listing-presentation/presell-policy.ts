@@ -350,12 +350,23 @@ export function resolveBoxKitPolicy(raw: unknown): BoxKitPolicy {
  * reversed: the questionnaire is now Seller Discovery, the story sheet the Home Description Brochure, the prep card the Prep
  * Your Home to Sell Brochure, and the QR is printed ON every piece instead of riding loose). Each is rendered from THIS seller's
  * facts in the tenant's brand kit (lib/listing-presentation/box-kit-pieces.ts) — original layouts, no third-party prose.
+ *
+ * TOMBSTONE (wave 159 round QZ, lane QK — owner 2026-12-15: "slides are meant for a video. presentation deck is for a presentation
+ * for the agent and doesn't actually go in the kit. the deck is for the presentation video explainer."): the first piece was
+ * `pre_listing_presentation` — the agent's presentation printed into the seller's box, with a page to fill in together at the
+ * meeting. The deck now lives in exactly two places: the agent's meeting materials (lib/listing-presentation/meeting-kit.ts
+ * MEETING_KIT_PIECES "presentation_deck", private to the agent) and the source the video explainer is cut from (section-drip.ts
+ * planApprovedDeckChapters; remotion/FullListingPresentation.tsx). Survivor in the box: `seller_prep_booklet` — the seller's
+ * prep booklet (what they told us, the prep plan, how value and closing costs are figured with no figure of theirs, the marketing
+ * process, showings, offers, what to bring, and the resources page whose QR opens the digital kit). A code already printed with
+ * the old key (variant box_kit:pre_listing_presentation:<appointment>) names no piece below, so it is read like an insert's —
+ * under the plan's own access rules, opening the seller's digital kit, never the deck.
  */
-export const BOX_KIT_PIECES = Object.freeze(["pre_listing_presentation", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"] as const)
+export const BOX_KIT_PIECES = Object.freeze(["seller_prep_booklet", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"] as const)
 export type BoxKitPiece = (typeof BOX_KIT_PIECES)[number]
 /** What each piece is called where a person reads it (the owner's names). */
 export const BOX_KIT_PIECE_LABEL: Readonly<Record<BoxKitPiece, string>> = Object.freeze({
-  pre_listing_presentation: "Pre-Listing Presentation",
+  seller_prep_booklet: "Seller Prep Booklet",
   seller_discovery: "Seller Discovery",
   vip_pre_listing_experience_lid: "VIP Pre-Listing Experience (the box lid)",
   home_description_brochure: "Home Description Brochure",

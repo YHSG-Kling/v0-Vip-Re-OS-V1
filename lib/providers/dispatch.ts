@@ -2400,6 +2400,10 @@ async function dispatchVideoViaDID({
   // characters are booked by the voice door above, so this books the D-ID leg only (WAVE 58's script-derived estimate,
   // minus the ElevenLabs share it used to fold in — the ledger feeds the overage invoice, §5, and must not count it twice).
   const didLedgerKey = params.ledger?.idempotencyKey ?? (params.ledger?.cycle ? `did_dispatch:${params.brokerageId}:${params.contactId ?? params.recipientEmail}:${params.ledger.cycle}` : null)
+  // THE RECEIPT PLAN (wave 159 round QZ, lane QK — Z15): a personal video narrated by our voice door first (the hosted audio above),
+  // then rendered — the plan names ONE voice row (voice.tts.synthesize, already booked) and the render; this receipt says so.
+  const { speechReceiptPlan, stampSpeechPlan } = await import("@/lib/did/speech-route")
+  const personalVideoPlan = speechReceiptPlan("did_personal_video", { route: "standalone_tts_then_did" })
   const didPaid = await (await import("@/lib/vendor-governance/paid-egress")).runPaidEgress<import("@/lib/agentic-os/connector-gateway").GatewayResponse<{ id?: string }>>({
     brokerageId: params.brokerageId, vendor: "did", usageType: "video_renders", action: "video.did.render", units: 1,
     estimatedCostUsd: Math.max(0, Math.round((estimateAvatarRenderCostUsd(pacedScript) - elevenLabsUsdForChars(pacedScript.length)) * 10000) / 10000),
@@ -2418,6 +2422,7 @@ async function dispatchVideoViaDID({
       result_format: keyed.resultFormat,
       ...(keyed.fallbackReason ? { transparent_fallback_reason: keyed.fallbackReason } : {}),
       ...(params.metadata ?? {}),
+      ...stampSpeechPlan(personalVideoPlan),
     },
   }, () => callConnector<{ id?: string }>({
     connector: "did",

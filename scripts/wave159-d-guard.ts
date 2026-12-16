@@ -783,7 +783,9 @@ async function main() {
   else {
     const r = await drive(() => bkp.assembleSellerBoxKit({ brokerageId: B1, presentationId: P_K, actorUserId: U_AGENT, actorUserType: "agent", origin: ORIGIN }, { client: kw, now: NOW, font, host: docHost }))
     bk = r.r
-    const seven = ["Pre-Listing Presentation", "Seller Discovery", "VIP Pre-Listing Experience (the box lid)", "Home Description Brochure", "Prep Your Home to Sell Brochure", "Just Listed Postcard", "Just Listed Sign"]
+    // Round QZ (lane QK, owner 2026-12-15): the first piece is the Seller Prep Booklet — the agent's Pre-Listing Presentation is the
+    // agent's meeting deck and the video explainer's source, never a box piece (presell-policy BOX_KIT_PIECES tombstone).
+    const seven = ["Seller Prep Booklet", "Seller Discovery", "VIP Pre-Listing Experience (the box lid)", "Home Description Brochure", "Prep Your Home to Sell Brochure", "Just Listed Postcard", "Just Listed Sign"]
     const insertNames: Record<string, string> = { welcome_note: "Welcome Note", agent_team_brochure: "Agent and Team Brochure", property_showcase: "Property Showcase (preview)" }
     const names = [...seven, ...PRINTED.slice(7).map((k) => insertNames[k] ?? k)]
     check("OC-30 POSITIVE (red at base) — the seven owner-named pieces first, then the box's inserts: each rendered, verified and stored as private client material for THIS appointment",
@@ -798,10 +800,14 @@ async function main() {
     const qrAll = Object.fromEntries((pp?.BOX_KIT_PIECES ?? []).map((k: string) => [k, { scanUrl: `${ORIGIN}/api/qr/scan?slug=fixture${k.length}`, sideInches: 2 }]))
     if (facts?.ok && fn(bkp, "sellerBoxKitPieceInputs")) {
       const withheld = bkp.sellerBoxKitPieceInputs(facts.facts, { brand: brandA, qr: qrAll, pricing: "withheld", createdAt: NOW })
-      const authorized = bkp.sellerBoxKitPieceInputs(facts.facts, { brand: brandA, qr: qrAll, pricing: "authorized", createdAt: NOW })
+      // Round QZ (lane QK — owner addendum 2026-12-09 §1E, directive 2026-12-15 §9): the box has NO pricing mode any more; the
+      // seller's figures print only on the agent's PRIVATE net sheet (meeting-kit netSheetInput). The positive controls below read
+      // that sheet — the one composition where the figures legitimately live — instead of the retired "authorized" box piece.
+      const privateSheet = fn(kit, "netSheetInput") ? kit.netSheetInput(facts.facts, brandA) : null
+      const authorized = privateSheet?.ok ? [{ piece: "agent_private_net_sheet", input: privateSheet.input }] : []
       const asB = bkp.sellerBoxKitPieceInputs(facts.facts, { brand: brandB, qr: qrAll, pricing: "withheld", createdAt: NOW })
       const wText = textOf(withheld.map((b: Row) => b.input)), aText = textOf(authorized.map((b: Row) => b.input)), bText = textOf(asB.map((b: Row) => b.input))
-      check("[control] the six-figure finder sees the authorized proceeds on the presentation (the composition can carry a price when allowed)", SIX_FIGURE.test(aText) && mentionsFigure(aText, /\$\s?\d{3},\d{3}/))
+      check("[control] the six-figure finder sees the proceeds on the agent's PRIVATE net sheet (the meeting-kit composition that may carry a price)", SIX_FIGURE.test(aText) && mentionsFigure(aText, /\$\s?\d{3},\d{3}/))
       // The seller's own figures: the CMA range (= the net sheet's list prices), each comparable's sale and adjusted price.
       const sellerFigures = [410000, 432500, 455000, ...[1, 2, 3].flatMap((n) => [420000 + n * 9000, 424000 + n * 9000])]
       const figRe = (n: number) => new RegExp(`\\b${String(n).slice(0, -3)},?${String(n).slice(-3)}\\b`)
@@ -809,7 +815,7 @@ async function main() {
       // "How it is figured" and "Source" — the 159C producer's own rate and citation text (e.g. a statute's rate tier).
       const formulaText = JSON.stringify((finPage?.blocks ?? []).filter((b: Row) => b.kind === "table").flatMap((b: Row) => b.rows.map((r: string[]) => [r[2], r[3]])))
       const printedSix = wText.match(/\$\s?\d{3},\d{3}/g) ?? []
-      check("[control] the seller-figure finder sees the seller's list prices in the AUTHORIZED composition (the same composer, pricing shared) and in prose", sellerFigures.slice(0, 3).every((n) => mentionsFigure(aText, figRe(n))) && mentionsFigure("Market-aligned — list price $432,500", figRe(432500)), sellerFigures.slice(0, 3).filter((n) => !mentionsFigure(aText, figRe(n))))
+      check("[control] the seller-figure finder sees the seller's list prices in the agent's PRIVATE net sheet and in prose", sellerFigures.slice(0, 3).every((n) => mentionsFigure(aText, figRe(n))) && mentionsFigure("Market-aligned — list price $432,500", figRe(432500)), sellerFigures.slice(0, 3).filter((n) => !mentionsFigure(aText, figRe(n))))
       check("G159-07 NEGATIVE (red at base) — advance material states NO price: none of the seller's figures (CMA range, list prices, comparable sale or adjusted prices) anywhere in the seven pieces; the only dollar amounts are the closing-cost formulas' own rate tiers",
         sellerFigures.every((n) => !mentionsFigure(wText, figRe(n))) && printedSix.every((m) => formulaText.includes(m)) && /Nothing in this box states a price/.test(wText), { printedSix, hits: sellerFigures.filter((n) => mentionsFigure(wText, figRe(n))) })
       check("G159-07 POSITIVE — THIS seller's own words are printed, attributed: the porch, the oak, the dogs, the workshop — and the closing-cost lines from the 159C producer (rows, no amounts)",
@@ -828,15 +834,15 @@ async function main() {
       // Inspected render (2026-12-07): "What to bring" said only "any questions" while the 159C estimate printed the payoff as not
       // available — the one line only the seller's lender can give is now asked for by name (never estimated).
       check("G159-07 POSITIVE — a real next step from the 159C estimate's own gap: the seller is asked to bring the mortgage statement the payoff line needs",
-        /Your latest mortgage statement/.test(pieceText(withheld, "pre_listing_presentation")) && /Mortgage payoff/.test(pieceText(withheld, "pre_listing_presentation")))
+        /Your latest mortgage statement/.test(pieceText(withheld, "seller_prep_booklet")) && /Mortgage payoff/.test(pieceText(withheld, "seller_prep_booklet")))
       // Inspected render (2026-12-07): the tri-fold's checklist cut each step mid-sentence ("…answers at your meeting on March…").
       const checklistOf = (builds: Row[], piece: string) => ((builds.find((b: Row) => b.piece === piece)?.input?.pages ?? []) as Row[]).flatMap((pg) => (pg.blocks ?? []).filter((x: Row) => x.kind === "checklist").flatMap((x: Row) => x.items as string[]))
       const ruthBuilds: Row[] = f2?.ok ? bkp.sellerBoxKitPieceInputs(f2.facts, { brand: brandB, qr: qrAll, pricing: "withheld", createdAt: NOW }) : []
-      const stepPairs = [withheld, ruthBuilds].map((bs) => ({ tri: checklistOf(bs, "prep_your_home_brochure"), pres: checklistOf(bs, "pre_listing_presentation") }))
+      const stepPairs = [withheld, ruthBuilds].map((bs) => ({ tri: checklistOf(bs, "prep_your_home_brochure"), pres: checklistOf(bs, "seller_prep_booklet") }))
       check("[control] the cut-step finder sees a step cut mid-sentence", /…$/.test("it is the first thing Dana answers at your meeting on March…"))
       check("G159-07 — the tri-fold prints each prep step WHOLE, for both sellers: the same steps as the presentation, none cut mid-sentence",
         stepPairs.every((sp) => sp.tri.length >= 3 && sp.tri.every((t) => !/…$/.test(t) && sp.pres.includes(t))), stepPairs.map((sp) => sp.tri.filter((t) => /…$/.test(t) || !sp.pres.includes(t))))
-      check("[control] the household's story IS in the seller's own presentation (the finder below can see it)", pieceText(withheld, "pre_listing_presentation").includes("We planted the oak by the driveway"))
+      check("[control] the household's story IS in the seller's own prep booklet (the finder below can see it)", pieceText(withheld, "seller_prep_booklet").includes("We planted the oak by the driveway"))
       check("G159-07 / fair housing NEGATIVE — the Just Listed postcard quotes the home's strength, never the household's story (for either seller)",
         pieceText(withheld, "just_listed_postcard").includes("the screened back porch") && !pieceText(withheld, "just_listed_postcard").includes("We planted the oak") && !/bookshelves|late husband/.test(f2?.ok ? pieceText(bkp.sellerBoxKitPieceInputs(f2.facts, { brand: brandA, qr: qrAll, pricing: "withheld", createdAt: NOW }), "just_listed_postcard") : "bookshelves"),
         pieceText(withheld, "just_listed_postcard").slice(0, 400))
@@ -850,7 +856,7 @@ async function main() {
       const CUT = /…|\.\.\./
       const ctlText = ctl?.r?.bytes ? (await pdfPageTexts(ctl.r.bytes)).join("\n") : ""
       check("[control] the PDF text reader sees an ellipsis the print renderer drew (a cut is extractable, so its absence below is measured)", /Example Oak Street(…|\.\.\.)/.test(ctlText) && CUT.test(ctlText), ctlText.slice(0, 200) || ctl?.threw)
-      const presBytes = bk?.ok ? (bk.pieces as Row[]).find((p) => p.piece === "pre_listing_presentation")?.bytes : null
+      const presBytes = bk?.ok ? (bk.pieces as Row[]).find((p) => p.piece === "seller_prep_booklet")?.bytes : null
       const presPages = presBytes ? await pdfPageTexts(presBytes) : []
       const cellRows: string[][] = (finPage?.blocks ?? []).filter((b: Row) => b.kind === "table").flatMap((b: Row) => b.rows as string[][])
       const words = [...new Set(cellRows.flat().flatMap((c) => String(c ?? "").split(/[^A-Za-z]+/)).filter((w) => w.length >= 4))]
@@ -1289,7 +1295,7 @@ async function main() {
   console.log("  · A chapter whose clip is not verified playable waits REEL_WAIT_HOURS, then goes as the delivery-safe alternate without")
   console.log("    the clip (said on its receipt) — the 159V rendition contract (MIME, duration, captions, expiry) is not read here.")
   console.log("  · The old-day finder knows month-day, day-month, M/D and a changed weekday — not 'tomorrow' or 'in three days'.")
-  console.log("  · The box kit's `pricing: \"authorized\"` composition is driven pure; no door renders an authorized box piece yet.")
+  console.log("  · The box kit has no authorized-pricing mode any more (round QZ, lane QK): the figure-bearing control is the agent's PRIVATE net sheet (meeting-kit netSheetInput), driven pure — no door renders it to a seller here.")
   console.log("  · The leave-behind booklet's QR keeps the agent's public page (W157-48) — only the box kit and the emails open the packet.")
   console.log("  · The private meeting reel's playback door (/api/documents/open admitting personal-videos) is not exercised here.")
   console.log("  · The unique keys of m1354 are an OWNER SQL PACKET (not applied): the duplicate-series rule is the sender's read until then.")
