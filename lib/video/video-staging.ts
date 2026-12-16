@@ -275,7 +275,7 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
   try {
     const ids = [...new Set(subjects.map((x) => x.releaseId as string))]
     const { data, error } = await svc.from("on_camera_releases")
-      .select("id, subject_name, subject_contact_id, video_project_id, is_minor, guardian_name, guardian_signed_name, release_text_version, uses_organic, uses_paid, signed_at, revoked_at")
+      .select("id, subject_name, subject_contact_id, video_project_id, is_minor, guardian_name, guardian_relationship, guardian_signed_name, release_text_version, uses_organic, uses_paid, signed_at, revoked_at")
       .eq("brokerage_id", input.brokerageId).in("id", ids)
     if (error) {
       return notSwitchedOn(error)
@@ -294,6 +294,9 @@ export async function verifyOnCameraReleases(svc: Db, input: { brokerageId: stri
       if (r.release_text_version !== ON_CAMERA_RELEASE_TEXT_VERSION) { reasons.push(`${who}: signed an earlier release text — they re-sign the current one before new use`); continue }
       if (!r.signed_at) { reasons.push(`${who}: the release was never signed`); continue }
       if (r.is_minor === true && !(String(r.guardian_name ?? "").trim() && String(r.guardian_signed_name ?? "").trim())) { reasons.push(`${who}: a minor's release is signed by their parent or guardian — no guardian signature is on record`); continue }
+      // Who the guardian is to the minor is the evidence that the person who signed may sign for them; a release without it does
+      // not show that, so it is held until it is recorded (recordOnCameraRelease now requires it for a minor).
+      if (r.is_minor === true && !String(r.guardian_relationship ?? "").trim()) { reasons.push(`${who}: a minor's release names the guardian's relationship to them (parent, legal guardian) — none is on record; record the release again with it`); continue }
       // B5 — whose release, for which video. A release is only as good as the person and the video it was signed for: one pinned
       // to another video, signed by another contact or another name, or pinned to nothing and attached by nobody covers no one here.
       if (r.video_project_id && r.video_project_id !== videoId) { reasons.push(`${who}: that release was signed for a different video — record their release for this one`); continue }
@@ -337,7 +340,7 @@ export interface RecordOnCameraReleaseInput {
 
 /**
  * Record a signed on-camera release, signed on the spot. Refuses (never writes) when the signer was shown an older text, no use
- * is ticked, the adult's signature does not match their name, or a minor has no guardian signature. A counted write.
+ * is ticked, the adult's signature does not match their name, or a minor has no guardian signature or no stated relationship. A counted write.
  */
 export async function recordOnCameraRelease(svc: Db, input: RecordOnCameraReleaseInput, deps: { now?: Date } = {}): Promise<{ ok: true; releaseId: string } | { ok: false; error: string }> {
   const name = String(input.subjectName ?? "").trim()
@@ -349,6 +352,7 @@ export async function recordOnCameraRelease(svc: Db, input: RecordOnCameraReleas
   if (input.isMinor) {
     if (!String(input.guardianName ?? "").trim() || !String(input.guardianSignedName ?? "").trim()) return { ok: false, error: "a minor's release is signed by their parent or guardian" }
     if (norm(input.guardianSignedName) !== norm(input.guardianName)) return { ok: false, error: "the guardian's signature must match the guardian's name" }
+    if (!String(input.guardianRelationship ?? "").trim()) return { ok: false, error: "say how the guardian is related to the minor (parent, legal guardian)" }
   } else if (norm(input.signedName) !== norm(name)) {
     return { ok: false, error: "the signature must match the person's name" }
   }
@@ -358,7 +362,7 @@ export async function recordOnCameraRelease(svc: Db, input: RecordOnCameraReleas
       brokerage_id: input.brokerageId, recorded_by: input.recordedByUserId, video_project_id: input.videoProjectId ?? null,
       subject_name: name, subject_contact_id: input.subjectContactId ?? null, is_minor: input.isMinor,
       guardian_name: input.isMinor ? String(input.guardianName).trim() : null,
-      guardian_relationship: input.isMinor ? (String(input.guardianRelationship ?? "").trim() || null) : null,
+      guardian_relationship: input.isMinor ? String(input.guardianRelationship).trim() : null,
       guardian_signed_name: input.isMinor ? String(input.guardianSignedName).trim() : null,
       signed_name: input.isMinor ? null : String(input.signedName).trim(),
       signature_method: input.signatureMethod, release_text_version: ON_CAMERA_RELEASE_TEXT_VERSION,

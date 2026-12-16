@@ -72,7 +72,7 @@ function OnCameraReleaseForm({ videoId, release, pending, onDone }: { videoId: s
           </div>
           <div className="space-y-1">
             <Label htmlFor={id("relationship")}>Relationship</Label>
-            <Input id={id("relationship")} value={form.guardianRelationship} onChange={(e) => set("guardianRelationship", e.target.value)} placeholder="Parent" autoComplete="off" />
+            <Input id={id("relationship")} value={form.guardianRelationship} onChange={(e) => set("guardianRelationship", e.target.value)} placeholder="Parent" required autoComplete="off" />
           </div>
           <div className="space-y-1">
             <Label htmlFor={id("guardian-sign")}>Parent or guardian signs (type their full name)</Label>

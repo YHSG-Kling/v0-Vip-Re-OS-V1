@@ -54,11 +54,32 @@ export default async function TCSettingsPage() {
     .not("status", "in", "(closed,cancelled)")
     .order("close_date")
 
-  // Fetch all current assignments
-  const { data: assignments } = await supabase
+  // Fetch the assignments. An assignment whose access was ENDED (m1415 ended_at / ended_by — a reassignment ends the previous
+  // primary's row and keeps it as history) is not a current one: it used to be read as current here, so the old coordinator
+  // still showed the deal and the deal never showed as unassigned. Live rows are the current list; ended rows are shown as
+  // history with who ended them and when. Before m1415 there is no ended_at: the bare read keeps primaries only, as the
+  // live read in lib/auth/agent-work-oversight.ts readLiveAssignmentRows does (fail closed).
+  const withEnded = await supabase
     .from("transaction_assignments")
-    .select("id, transaction_id, coordinator_id, is_primary, assigned_at")
+    .select("id, transaction_id, coordinator_id, is_primary, assigned_at, ended_at, ended_by")
     .eq("brokerage_id", userData.brokerage_id)
+  const bare = withEnded.error
+    ? await supabase
+        .from("transaction_assignments")
+        .select("id, transaction_id, coordinator_id, is_primary, assigned_at")
+        .eq("brokerage_id", userData.brokerage_id)
+    : null
+  if (withEnded.error) console.error("[tc-settings] assignment read with ended_at refused:", withEnded.error.message)
+  if (bare?.error) console.error("[tc-settings] assignment read refused:", bare.error.message)
+  type AssignmentRow = { id: string; transaction_id: string; coordinator_id: string; is_primary: boolean; assigned_at: string; ended_at?: string | null; ended_by?: string | null }
+  const assignmentRows = ((bare ? bare.data : withEnded.data) ?? []) as AssignmentRow[]
+  const assignments = bare ? assignmentRows.filter((a) => a.is_primary === true) : assignmentRows.filter((a) => !a.ended_at)
+  const endedAssignments = bare
+    ? []
+    : assignmentRows
+        .filter((a) => !!a.ended_at)
+        .sort((x, y) => String(y.ended_at).localeCompare(String(x.ended_at)))
+        .map((a) => ({ id: a.id, transaction_id: a.transaction_id, coordinator_id: a.coordinator_id, ended_at: String(a.ended_at), ended_by: a.ended_by ?? null }))
 
   // COORDINATOR POOLS (wave 159 round Y, lane Y5, G159-N12). Who may set a pool, and over which offices and agents, is the ONE
   // assignment seat gate (lib/transactions/tc-pool.ts authorizeTcAssigner → resolveAgentWorkListScope) — the same gate the save
@@ -71,7 +92,8 @@ export default async function TCSettingsPage() {
       coordinators={coordinators || []}
       users={users || []}
       transactions={transactions || []}
-      assignments={assignments || []}
+      assignments={assignments}
+      endedAssignments={endedAssignments}
       brokerageId={userData.brokerage_id}
       pools={pools}
     />

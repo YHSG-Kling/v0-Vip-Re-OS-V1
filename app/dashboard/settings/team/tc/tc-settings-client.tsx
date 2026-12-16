@@ -86,6 +86,15 @@ interface Assignment {
   assigned_at: string
 }
 
+/** An assignment whose access was ended (m1415 ended_at / ended_by): history, never a current assignment. */
+interface EndedAssignment {
+  id: string
+  transaction_id: string
+  coordinator_id: string
+  ended_at: string
+  ended_by: string | null
+}
+
 /** The page's pool read (page.tsx readPoolSettings): labels arrive from the server, so this file restates no vocabulary. */
 interface PoolSettings {
   canEdit: boolean
@@ -105,6 +114,7 @@ interface TCSettingsClientProps {
   users: User[]
   transactions: Transaction[]
   assignments: Assignment[]
+  endedAssignments: EndedAssignment[]
   brokerageId: string
   pools: PoolSettings
 }
@@ -114,6 +124,7 @@ export function TCSettingsClient({
   users,
   transactions,
   assignments: initialAssignments,
+  endedAssignments,
   brokerageId,
   pools,
 }: TCSettingsClientProps) {
@@ -220,7 +231,10 @@ export function TCSettingsClient({
         brokerageId,
       })
       if (result.success && result.assignment) {
-        setAssignments((prev) => [...prev, result.assignment!])
+        // The writer ENDS the deal's previous primary coordinator (tc-pool.ts writeCoordinatorAssignment; this dialog keeps no
+        // helper), so that row leaves the current list here too instead of showing two coordinators on one deal.
+        const txnId = selectedTransactionId
+        setAssignments((prev) => [...prev.filter((a) => !(a.transaction_id === txnId && a.is_primary)), result.assignment!])
         toast.success("Transaction assigned successfully")
         setIsAssignOpen(false)
         setSelectedTransactionId("")
@@ -566,6 +580,25 @@ export function TCSettingsClient({
                         </TableBody>
                       </Table>
                     )}
+                    {(() => {
+                      // History, not a current assignment: the deals this coordinator's access was ended on (open deals only,
+                      // newest first), with who ended it and when. Shown only when there is one.
+                      const ended = endedAssignments.filter((e) => e.coordinator_id === coordinator.id && getTransactionById(e.transaction_id)).slice(0, 5)
+                      if (ended.length === 0) return null
+                      return (
+                        <div className="pt-2">
+                          <h5 className="text-xs font-medium text-muted-foreground">Access ended</h5>
+                          <ul className="mt-1 space-y-1">
+                            {ended.map((e) => (
+                              <li key={e.id} className="text-xs text-muted-foreground">
+                                {getTransactionById(e.transaction_id)?.property_address || "A deal"}: ended {new Date(e.ended_at).toLocaleDateString()}
+                                {e.ended_by ? ` by ${getUserName(e.ended_by) ?? "a teammate"}` : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )
+                    })()}
                   </div>
                 </CardContent>
               </Card>

@@ -329,6 +329,25 @@ export function responsibleBrokerageRecord(o: ResponsibleOfficeBrokerage): Recor
   }
 }
 
+/** The record read back (responsibleBrokerageRecord's shape) as the office it named; null when it is not a well-formed record of
+ *  the row's own office (no legal name, an unknown basis, or a location that is not the row's recorded location_id). */
+function officeFromRecord(raw: unknown, brokerageId: string, rowLocationId: string | null): ResponsibleOfficeBrokerage | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
+  const legalName = str(r.legal_name)
+  const bases: ReadonlyArray<ResponsibleOfficeBrokerage["basis"]> = ["agent_office", "single_office_tenant", "tenant_without_offices"]
+  const basis = bases.find((b) => b === r.basis) ?? null
+  if (!legalName || !basis) return null
+  const locationId = str(r.location_id)
+  if (locationId !== rowLocationId) return null
+  return {
+    brokerageId, locationId, officeName: str(r.office_name), legalName, dba: str(r.dba), licenseNumber: str(r.license_number),
+    licenseState: str(r.license_state), addressLine: str(r.address_line), phone: null, basis,
+    fieldsFromTenant: Array.isArray(r.fields_from_tenant) ? r.fields_from_tenant.filter((x): x is string => typeof x === "string") : [],
+  }
+}
+
 /** Did a write refuse because the m1365 columns (location_id / responsible_brokerage) are not applied yet? */
 export function responsibleBrokerageColumnsAbsent(err: { code?: string | null; message?: string | null } | null | undefined): boolean {
   if (!err) return false
@@ -346,10 +365,16 @@ export async function agreementResponsibleOffice(
   let recorded: string | null = null
   // One literal read per table, so test:schema-drift checks location_id on each (drift until m1365 is applied — by design).
   const { data, error } = a.table === "listing_agreements"
-    ? await svc.from("listing_agreements").select("location_id").eq("id", a.id).eq("brokerage_id", a.brokerageId).maybeSingle()
-    : await svc.from("buyer_broker_agreements").select("location_id").eq("id", a.id).eq("brokerage_id", a.brokerageId).maybeSingle()
+    ? await svc.from("listing_agreements").select("location_id, responsible_brokerage").eq("id", a.id).eq("brokerage_id", a.brokerageId).maybeSingle()
+    : await svc.from("buyer_broker_agreements").select("location_id, responsible_brokerage").eq("id", a.id).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (error && !responsibleBrokerageColumnsAbsent(error)) return { ok: false, error: "The agreement's office could not be read." }
   if (!error) recorded = (data as { location_id?: string | null } | null)?.location_id ?? null
+  // THE IDENTITY THE AGREEMENT WAS DRAFTED WITH. The m1365 responsible_brokerage record is what the agreement named — legal
+  // name, licence, address — at drafting; an office renamed or relicensed later does not rewrite an agreement already made.
+  // A well-formed record on this tenant's row is the answer; a row without one (drafted before m1365, or a malformed record)
+  // resolves the recorded office now, as before.
+  const snapshot = error ? null : officeFromRecord((data as { responsible_brokerage?: unknown } | null)?.responsible_brokerage, a.brokerageId, recorded)
+  if (snapshot) return { ok: true, office: snapshot, line: responsibleBrokerageLine(snapshot) }
   const r = await resolveResponsibleOfficeBrokerage(svc, a.brokerageId, { agentId: a.agentId, locationId: recorded })
   return r.ok ? { ok: true, office: r.office, line: responsibleBrokerageLine(r.office) } : { ok: false, error: r.error }
 }
