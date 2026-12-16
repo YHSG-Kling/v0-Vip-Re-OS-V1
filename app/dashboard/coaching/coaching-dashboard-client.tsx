@@ -35,7 +35,9 @@ import {
 import { toast } from "sonner"
 import { generateWeeklyCoachingReport } from "@/app/actions/coaching"
 import { respondToCoachingMomentAction } from "@/app/actions/onboarding/mentor-session"
-import type { MomentPlan as MomentCard } from "@/lib/kernel/agent-coaching"
+import type { MomentPlan as MomentCard, TeamMomentRow } from "@/lib/kernel/agent-coaching"
+import { BUYER_STAGE_LABELS, isBuyerStage } from "@/lib/contacts/buyer-stage"
+import { WORDS_ONLY, plainLabel } from "@/app/components/layout/plain-label"
 import { createClient } from "@/lib/supabase/client"
 import { aiCoachGoalProgress } from "@/app/actions/ai-agent-goals"
 import { getAgentCoachingInsights } from "@/app/actions/ai-predictions"
@@ -129,7 +131,14 @@ interface CoachingDashboardClientProps {
   callCoachingTips: CallCoachingTip[]
   /** Teachable moments for this agent (wave 159 Y4) — the plan shape lib/kernel/agent-coaching.ts returns. */
   moments: MomentCard[]
+  /** WAVE 159 round QZ (lane QE, QZ20): the coaching of the agents on the teams this person LEADS (null = they lead no team). */
+  teamMoments?: { rows: TeamMomentRow[]; error: string | null } | null
 }
+
+/** Person-facing words for a team member's moment (never the stored value). */
+const TEAM_MOMENT_STATE: Record<TeamMomentRow["state"], string> = { shown: "New", viewed: "Seen", accepted: "Accepted", ignored: "Set aside", completed: "Course passed" }
+const TEAM_MOMENT_LEAD: Record<TeamMomentRow["lead"], string> = { mentor: "Their mentor leads", course: "A course leads", template: "A proven template leads", ask: "Nothing fits yet: they were asked what would help" }
+const TEAM_PENDING_COURSE: Record<NonNullable<TeamMomentRow["pendingCourse"]>["state"], string> = { waiting_review: "is waiting for a reviewer", approved: "was approved and opens for them on their next visit", declined: "was declined by a reviewer", unknown: "could not be checked just now" }
 
 // Score dial SVG component
 function ScoreDial({ score }: { score: number }) {
@@ -226,7 +235,8 @@ function StageCoachingCard({
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
           <CardTitle className="text-base font-medium">{name}</CardTitle>
-          <Badge className={stageBadgeColor}>{stage.replace(/_/g, " ")}</Badge>
+          {/* The stage in the ladder's own words (lib/contacts/buyer-stage.ts), never the stored key in capitals. */}
+          <Badge className={stageBadgeColor}>{type === "buyer" && isBuyerStage(stage) ? BUYER_STAGE_LABELS[stage] : plainLabel(WORDS_ONLY, stage)}</Badge>
         </div>
         <CardDescription>{coaching.coaching_headline}</CardDescription>
       </CardHeader>
@@ -349,7 +359,7 @@ export function CoachingDashboardClient({
   interventions,
   suggestions,
   callCoachingTips,
-  moments, buyerCoachingUnread = 0, buyerListUnread = false,
+  moments, buyerCoachingUnread = 0, buyerListUnread = false, teamMoments = null,
 }: CoachingDashboardClientProps & BuyerReadState) {
   const router = useRouter()
   const [localMoments, setLocalMoments] = useState<MomentCard[]>(moments)
@@ -483,9 +493,9 @@ export function CoachingDashboardClient({
   return (
     <div className="min-h-screen bg-background p-6">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-foreground">Strategic Coaching</h1>
+        <h1 className="text-2xl font-bold text-foreground">Training & Coaching</h1>
         <p className="text-muted-foreground">
-          AI-powered insights and playbooks to improve your performance
+          What to work on next from your own recent work, the courses and templates that teach it, and a playbook for each client by stage
         </p>
       </div>
 
@@ -502,7 +512,7 @@ export function CoachingDashboardClient({
           blank — see the report; do not re-add without a loader. */}
 
       {/* WAVE 159 (Y4, addendum §2B): the teachable moments the OS saw for YOU — why the help fits, your next step, your
-          assigned mentor, the Academy course + quiz and a proven template. Accepting enrols you and asks your mentor for a
+          assigned mentor, the Academy course + quiz and a proven template. Accepting enrolls you and asks your mentor for a
           check-in (no client details travel with it); showing a moment earns nothing — only a passed quiz completes. */}
       {localMoments.length > 0 && (
         <Card className="mb-6">
@@ -527,13 +537,46 @@ export function CoachingDashboardClient({
                 {m.course && <p className="text-sm"><Link className="underline" href={m.course.link}>{m.course.title}</Link> — {m.course.completion}{m.course.enrolled ? " You are enrolled." : ""}</p>}
                 {m.mentor && <p className="text-sm">Your mentor: <Link className="underline" href={m.mentor.link}>{m.mentor.name}</Link></p>}
                 {m.template && <p className="text-sm">Proven template: {m.template.name} (rated {m.template.rating.toFixed(1)}, used {m.template.uses} times)</p>}
-                {m.courseDraftId && <p className="text-xs text-muted-foreground">This keeps coming up on your team, so an outline for a course has been drafted for your reviewers.</p>}
+                {/* WAVE 159 round QZ (lane QE, QZ19): no course fit, so the managers wrote one; it is held for a reviewer and this
+                    says where it stands (waiting, approved, declined), never a draft id. A course measured as not helping is said once,
+                    in "Start with" (coachingHelpLadder's reason carries the count), not again here. */}
+                {m.pendingCourse && <p role="status" className="rounded border border-dashed p-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">Course on the way:</span> {m.pendingCourse.sentence}</p>}
                 {(m.state === "shown" || m.state === "viewed") && (
                   <div className="flex gap-2 pt-1">
-                    <Button size="sm" disabled={momentBusy === m.momentId} onClick={() => respondToMoment(m.momentId, "accepted")}>Accept{m.course ? " and enrol" : ""}</Button>
+                    <Button size="sm" disabled={momentBusy === m.momentId} onClick={() => respondToMoment(m.momentId, "accepted")}>Accept{m.course ? " and enroll" : ""}</Button>
                     <Button size="sm" variant="outline" disabled={momentBusy === m.momentId} onClick={() => respondToMoment(m.momentId, "ignored")}>Not now</Button>
                   </div>
                 )}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* WAVE 159 round QZ (lane QE, QZ20): a team lead steps in — each team member's topic, which help leads, the course and its
+          progress, a course waiting for a reviewer, the measured result. No client detail is read or shown. */}
+      {teamMoments && (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Users className="h-5 w-5 text-vip-marine" />Your team&apos;s coaching</CardTitle>
+            <CardDescription>What the agents on your team are working on, so you can step in. Topics and progress only, never a client&apos;s details.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm">To step in, talk it through with them (their details are on <Link className="underline" href="/dashboard/team">My Team</Link>) or point them to a course in the <Link className="underline" href="/academy">Academy</Link>. A course waiting for a reviewer is decided on <Link className="underline" href="/dashboard/admin/learning-modules/approvals">Learning Module Approvals</Link>.</p>
+            {teamMoments.error ? (
+              <p role="status" className="rounded-lg border border-vip-caution/40 bg-vip-caution/10 px-3 py-2 text-sm text-foreground">{teamMoments.error}</p>
+            ) : teamMoments.rows.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No coaching is open for your team right now.</p>
+            ) : teamMoments.rows.map((r) => (
+              <div key={r.momentId} className="space-y-1 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-medium">{r.agentName}: {r.label}</p>
+                  <Badge variant="outline">{TEAM_MOMENT_STATE[r.state]}</Badge>
+                </div>
+                <p className="text-sm text-muted-foreground">{TEAM_MOMENT_LEAD[r.lead]}{r.lead === "mentor" && r.mentorName ? ` (${r.mentorName})` : ""}.</p>
+                {r.course && <p className="text-sm"><Link className="underline" href={r.course.link}>{r.course.title}</Link>{r.course.completed ? ": passed" : r.course.enrolled ? ": enrolled, not passed yet" : ": not started"}</p>}
+                {r.pendingCourse && <p className="text-xs text-muted-foreground">The course written for this, &ldquo;{r.pendingCourse.title}&rdquo;, {TEAM_PENDING_COURSE[r.pendingCourse.state]}.</p>}
+                {r.outcome && <p className="text-xs text-muted-foreground"><span className="font-medium">Result:</span> {r.outcome}</p>}
               </div>
             ))}
           </CardContent>
@@ -668,7 +711,7 @@ export function CoachingDashboardClient({
             </CardHeader>
             <CardContent>
               <Tabs defaultValue="buyers">
-                <TabsList className="mb-4 w-full grid grid-cols-4">
+                <TabsList className="mb-4 grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4">
                   <TabsTrigger value="buyers" className="text-xs gap-1">
                     <Users className="h-3.5 w-3.5" />
                     Buyers ({buyerCoaching.length})
@@ -981,7 +1024,7 @@ export function CoachingDashboardClient({
             </CardContent>
           </Card>
 
-          {/* Call behaviour — the aggregate pattern across this week's analysed
+          {/* Call behavior — the aggregate pattern across this week's analyzed
               calls (them-first score, talk/listen ratio). Sourced from
               getCoachingTips; the per-call insight list lives on
               /dashboard/voice/isa and is deliberately not duplicated here. */}
@@ -990,10 +1033,10 @@ export function CoachingDashboardClient({
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Gauge className="h-5 w-5 text-sky-600" />
-                  Call Behaviour ({callCoachingTips.length})
+                  Call Behavior ({callCoachingTips.length})
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Patterns across the calls analysed in the last 7 days
+                  Patterns across the calls analyzed in the last 7 days
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">

@@ -279,8 +279,8 @@ const SWITCH_PLAYS: Record<CoachingLeakKey, { order: Array<Exclude<CoachingPlay,
     self_alt: "put one fixed hour on your calendar for the next module instead of fitting it between appointments.",
     mentor: (n) => `agree a ten-minute weekly check on your training with ${n}, your mentor.` },
   competency_gap: { order: ["mentor", "self_alt"],
-    self_alt: "practise this skill on your next three real conversations and write down after each one what you would change.",
-    mentor: (n) => `practise this skill live with ${n}, your mentor (a role-play), instead of another module.` },
+    self_alt: "practice this skill on your next three real conversations and write down after each one what you would change.",
+    mentor: (n) => `practice this skill live with ${n}, your mentor (a role-play), instead of another module.` },
 }
 /** Who carries a play on a leak: the focus line itself is a course for training and competency leaks, a routine otherwise. */
 function playKind(leak: CoachingLeakKey, play: CoachingPlay): CoachingPlayKind {
@@ -657,7 +657,7 @@ export interface WeeklyCoachingReport {
   /** WAVE 159 round Z (lane ZD3): why the top recommendation beat the runner-up, and the evidence behind it. */
   why_this_focus?: string | null
   focus_evidence?: string[]
-  /** Phase 2: when last cycle's focus did not move — how the next approach was picked (from the agent's own record, or the labelled
+  /** Phase 2: when last cycle's focus did not move — how the next approach was picked (from the agent's own record, or the labeled
    *  standard step when there is none) and the record behind it. null when the focus did not stall. */
   next_plan?: { basis: NextCoachingPlan["basis"]; label: string; evidence: string[] } | null
 }
@@ -1016,7 +1016,7 @@ export interface AgentCoachingResult {
   briefsWithLeaks: number
   errors: string[]
   /** Teachable-moment sweep of the same run (wave 159 Y4): raised / settled from evidence / outcomes measured / adaptation suggestions. */
-  moments?: { raised: number; settled: number; measured: number; adaptations: number; errors: string[] }
+  moments?: { raised: number; settled: number; measured: number; adaptations: number; courseRevisions?: number; errors: string[] }
 }
 
 /**
@@ -1174,16 +1174,16 @@ export async function runAgentCoachingForAgent(
 //       client detail;
 //   (b) an existing Academy COURSE that has a QUIZ (the completion criterion): a published learning_modules row in the agent's
 //       tenant/platform and TEAM scope whose tags name the moment. Enrollment is a learning_assignments row made when the agent
-//       ACCEPTS — showing advice never enrols anyone;
+//       ACCEPTS — showing advice never enrolls anyone;
 //   (c) a PROVEN reusable template/playbook: a template_marketplace row the agent may see (own private, own brokerage, or
 //       global) with a rating and use count that earned the word "proven".
 // It also says WHY it fits and the next practical step. Nothing here awards anything: the only completion that counts is the
 // one lib/academy/course-completion.ts persisted from a graded attempt, read back here — a badge for a display does not exist.
 //
 // SURVIVORS (CLAUDE.md §1 — extend, no second store): the moment lives on a `tasks` row (the agent's own coaching to-do; the
-// [COACHING_MOMENT] JSON blob idiom lib/ai-isa/callback-task.ts already uses), enrollment on learning_assignments, the common-
-// issue course DRAFT on learning_modules (status 'draft' — never published without a human, and it carries no quiz so it cannot
-// even be completed until a person writes one), the receipt on withActionLedger. Owner: recruiting_manager (agent
+// [COACHING_MOMENT] JSON blob idiom lib/ai-isa/callback-task.ts already uses), enrollment on learning_assignments, the course the
+// arbiter AUTHORS when none fits on learning_modules (wave 159 QZ19: lessons, a scenario exercise and a quiz, held at
+// 'pending_review' — never published without a human reviewer; see authorCoachingCourse), the receipt on withActionLedger. Owner: recruiting_manager (agent
 // development — this file's header); the course decision stays with the existing education approvers; distribution rides
 // campaign_orchestrator only where a template is sent; cron_manager's weekly agent-coaching cron is the trigger.
 //
@@ -1237,11 +1237,13 @@ const MOMENT_MARK = "[COACHING_MOMENT]"
 const MOMENT_DEDUPE_DAYS = 14
 /** A mentor grant outlives nothing: it expires on its own. */
 const MENTOR_GRANT_DAYS = 14
-/** A common issue = this many moments of one kind in the tenant inside the window, with no course to teach it. */
-const COMMON_ISSUE_MOMENTS = 3
+/** The window "how often this comes up in your brokerage" is counted over, for an authored course (QZ19). The old three-moment
+ *  floor before any course was drafted is retired: one agent's measured bottleneck with no course is enough (owner, QZ19). */
 const COMMON_ISSUE_WINDOW_DAYS = 30
 const MENTORSHIP_LINK = "/dashboard/onboarding/mentorship"
-const coursePath = (id: string) => `/dashboard/academy/modules/${id}`
+// WAVE 159 round QZ (lane QE, ZD3 fix): this pointed at `/dashboard/academy/modules/<id>`, a route that does not exist — every
+// course link on a coaching moment was a dead end. The Academy's one module reader is app/academy/module/[id]/page.tsx.
+const coursePath = (id: string) => `/academy/module/${id}`
 
 export interface MomentState {
   v: 1
@@ -1269,7 +1271,7 @@ export interface MomentState {
 
 // Wave 159 round Y review (C1): the moment's state lives in tasks.description, a column the generic task editor and any direct
 // write can reach, and it decides who may read a client (grants), what counts as "Completed" and which course an accept
-// enrols. So the state is SEALED: an HMAC under a purpose-bound subkey of the platform key (lib/security/secret-crypto.ts
+// enrolls. So the state is SEALED: an HMAC under a purpose-bound subkey of the platform key (lib/security/secret-crypto.ts
 // derivedSigningKeys), over the task row's id plus the JSON, written only here. decodeMoment returns null for a description
 // that is unsealed, sealed for another row, or edited since — the moment then does not exist for any reader (fail closed).
 // No key configured → nothing can be sealed (sealMoment returns null, the write refuses) and nothing verifies.
@@ -1312,8 +1314,14 @@ export interface MomentPlan {
   mentor: { name: string; link: string } | null
   course: { moduleId: string; title: string; link: string; passingScore: number; questions: number; completion: string; enrolled: boolean; alreadyCompleted: boolean } | null
   template: { id: string; name: string; rating: number; uses: number } | null
-  /** A draft outline made because this is a common issue with no course — for a human to complete and publish. */
+  /** QZ19: the course the managers AUTHORED for this moment because no adequate course existed. It is held for a reviewer in the
+   *  brokerage; once approved it is adopted as `course` (adoptAuthoredCourse). */
   courseDraftId: string | null
+  /** QZ19: where that authored course stands, in one person-facing sentence (null when the moment has its course, or had one). */
+  pendingCourse: { title: string; state: "waiting_review" | "approved" | "declined" | "unknown"; sentence: string } | null
+  /** QZ19 OUTCOME FEEDBACK: what `course` has done for this brokerage's agents measured after passing it (null = nobody measured
+   *  yet, or it could not be read). `weak` = it no longer leads the plan (coachingHelpLadder). */
+  courseRecord: { measured: number; improved: number; weak: boolean } | null
   state: "shown" | "viewed" | "accepted" | "ignored" | "completed"
   clientDataShared: false
   /** WAVE 159 round Z (lane ZD3, Z21): which help LEADS, by the safe-failure ladder (coachingHelpLadder): the assigned mentor →
@@ -1337,14 +1345,18 @@ export interface MomentPlan {
  * passed; else a proven, editable template; else it ASKS what would help — it never fills the gap with an invented resource.
  * A course the agent already passed is never the lead (the same course twice is not new help).
  */
-function coachingHelpLadder(h: { kindLabel: string; mentorName: string | null; course: { title: string; alreadyCompleted: boolean } | null; templateName: string | null }): { lead: MomentPlan["lead"]; leadReason: string; ask: string | null } {
+function coachingHelpLadder(h: { kindLabel: string; mentorName: string | null; course: { title: string; alreadyCompleted: boolean; weakRecord?: string | null } | null; templateName: string | null }): { lead: MomentPlan["lead"]; leadReason: string; ask: string | null } {
   const courseOpen = h.course && !h.course.alreadyCompleted ? h.course : null
-  if (h.mentorName) return { lead: "mentor", leadReason: `${h.mentorName} is your assigned mentor, so a conversation with them comes first${courseOpen ? `; "${courseOpen.title}" backs it up` : h.templateName ? `; "${h.templateName}" backs it up` : ""}.`, ask: null }
-  if (courseOpen) return { lead: "course", leadReason: `No mentor is assigned to you, so the course "${courseOpen.title}" leads.`, ask: null }
-  if (h.templateName) return { lead: "template", leadReason: h.course?.alreadyCompleted ? `You already passed "${h.course.title}" and no mentor is assigned, so the proven template "${h.templateName}" leads.` : `No mentor is assigned and no course with a quiz teaches this yet, so the proven template "${h.templateName}" leads.`, ask: null }
+  // QZ19 OUTCOME FEEDBACK: a course that has not moved the numbers of most agents measured after passing it no longer LEADS (or
+  // backs up a mentor); it stays open to the agent, and the reason says so with the count. What helped decides, not a fixed list.
+  const weak = courseOpen?.weakRecord ? courseOpen : null
+  const courseLeads = courseOpen && !weak ? courseOpen : null
+  if (h.mentorName) return { lead: "mentor", leadReason: `${h.mentorName} is your assigned mentor, so a conversation with them comes first${courseLeads ? `; "${courseLeads.title}" backs it up` : h.templateName ? `; "${h.templateName}" backs it up` : ""}.`, ask: null }
+  if (courseLeads) return { lead: "course", leadReason: `No mentor is assigned to you, so the course "${courseLeads.title}" leads.`, ask: null }
+  if (h.templateName) return { lead: "template", leadReason: weak ? `No mentor is assigned, and the course "${weak.title}" has not moved the numbers so far (${weak.weakRecord}), so the proven template "${h.templateName}" leads.` : h.course?.alreadyCompleted ? `You already passed "${h.course.title}" and no mentor is assigned, so the proven template "${h.templateName}" leads.` : `No mentor is assigned and no course with a quiz teaches this yet, so the proven template "${h.templateName}" leads.`, ask: null }
   return {
     lead: "ask",
-    leadReason: h.course?.alreadyCompleted ? `You already passed "${h.course.title}", no mentor is assigned and no proven template fits, so we are asking rather than repeating it.` : "No mentor is assigned, and nothing in your Academy or template library teaches this yet.",
+    leadReason: weak ? `No mentor is assigned, no proven template fits, and the course "${weak.title}" has not moved the numbers so far (${weak.weakRecord}), so we are asking what would help. The course is still open to you.` : h.course?.alreadyCompleted ? `You already passed "${h.course.title}", no mentor is assigned and no proven template fits, so we are asking rather than repeating it.` : "No mentor is assigned, and nothing in your Academy or template library teaches this yet.",
     ask: `What would help most with ${h.kindLabel.toLowerCase()}: a mentor, a short course, or a template? Tell your broker, and it will be routed to the person who builds it.`,
   }
 }
@@ -1447,13 +1459,17 @@ async function moduleCompletion(svc: Svc, userId: string, moduleId: string): Pro
   return { enrolled: a.status !== "dismissed" && a.status !== "superseded", completed: a.status === "completed" && !!a.completed_at, passing: a.status === "completed" && !!a.completed_at && typeof a.quiz_score === "number" }
 }
 
-function planFromState(row: MomentRow, s: MomentState, extra: { mentorName: string | null; courseTitle: string | null; coursePassing: number; courseQuestions: number; enrolled: boolean; completed: boolean; completionUnread?: boolean; templateName: string | null; templateRating: number; templateUses: number }): MomentPlan {
+function planFromState(row: MomentRow, s: MomentState, extra: { mentorName: string | null; courseTitle: string | null; coursePassing: number; courseQuestions: number; enrolled: boolean; completed: boolean; completionUnread?: boolean; templateName: string | null; templateRating: number; templateUses: number; pendingCourse?: MomentPlan["pendingCourse"]; courseRecord?: { measured: number; improved: number } | null }): MomentPlan {
   const spec = MOMENT_SPECS[s.kind]
   const why = [spec.why]
-  if (extra.courseTitle) why.push(`"${extra.courseTitle}" is in your Academy and ends with a ${extra.courseQuestions}-question quiz (pass mark ${extra.coursePassing}).`)
+  if (extra.courseTitle) why.push(`"${extra.courseTitle}" is in your Academy and ends with a ${extra.courseQuestions}-question quiz (pass mark ${extra.coursePassing}%).`)
+  const rec = s.courseId && extra.courseTitle && extra.courseRecord && extra.courseRecord.measured > 0 ? extra.courseRecord : null
+  const weakRecord = rec ? weakCourseRecord(rec) : null
+  // A weak record is said once, in the lead reason (coachingHelpLadder); a record that helped is evidence and goes here.
+  if (rec && !weakRecord) why.push(`Of ${rec.measured} ${rec.measured === 1 ? "agent" : "agents"} in your brokerage measured after passing "${extra.courseTitle}", ${rec.improved} improved.`)
   if (extra.mentorName) why.push(`${extra.mentorName} is your assigned mentor.`)
   if (extra.templateName) why.push(`"${extra.templateName}" is rated ${extra.templateRating.toFixed(1)} and used ${extra.templateUses} times.`)
-  const ladder = coachingHelpLadder({ kindLabel: spec.label, mentorName: extra.mentorName, course: s.courseId && extra.courseTitle ? { title: extra.courseTitle, alreadyCompleted: extra.completed } : null, templateName: s.templateId ? extra.templateName : null })
+  const ladder = coachingHelpLadder({ kindLabel: spec.label, mentorName: extra.mentorName, course: s.courseId && extra.courseTitle ? { title: extra.courseTitle, alreadyCompleted: extra.completed, weakRecord } : null, templateName: s.templateId ? extra.templateName : null })
   const evidence: string[] = []
   if (s.baseline && s.baseline.value != null) {
     const om = OUTCOME_METRICS[s.baseline.metric]
@@ -1470,7 +1486,8 @@ function planFromState(row: MomentRow, s: MomentState, extra: { mentorName: stri
     mentor: extra.mentorName ? { name: extra.mentorName, link: MENTORSHIP_LINK } : null,
     course: s.courseId && extra.courseTitle ? { moduleId: s.courseId, title: extra.courseTitle, link: coursePath(s.courseId), passingScore: extra.coursePassing, questions: extra.courseQuestions, completion: `Complete the lesson, then pass the quiz (${extra.coursePassing}% or better). Viewing it does not complete it.`, enrolled: extra.enrolled, alreadyCompleted: extra.completed } : null,
     template: s.templateId && extra.templateName ? { id: s.templateId, name: extra.templateName, rating: extra.templateRating, uses: extra.templateUses } : null,
-    courseDraftId: s.courseDraftId,
+    courseDraftId: s.courseDraftId, pendingCourse: extra.pendingCourse ?? null,
+    courseRecord: rec ? { measured: rec.measured, improved: rec.improved, weak: !!weakRecord } : null,
     state: s.completedAt ? "completed" : s.decision === "ignored" ? "ignored" : s.decision === "accepted" ? "accepted" : s.viewedAt ? "viewed" : "shown",
     clientDataShared: false,
   }
@@ -1500,7 +1517,7 @@ async function saveMoment(svc: Svc, brokerageId: string, momentId: string, s: Mo
   return !!data && data.length > 0
 }
 
-async function planOf(svc: Svc, row: MomentRow, s: MomentState): Promise<MomentPlan> {
+async function planOf(svc: Svc, row: MomentRow, s: MomentState, brokerageId: string, records?: Map<string, { measured: number; improved: number }> | null): Promise<MomentPlan> {
   let courseTitle: string | null = null, coursePassing = 0, courseQuestions = 0, enrolled = false, completed = false, completionUnread = false
   if (s.courseId) {
     const { data } = await svc.from("learning_modules").select("title, quiz_questions").eq("id", s.courseId).maybeSingle()
@@ -1516,29 +1533,417 @@ async function planOf(svc: Svc, row: MomentRow, s: MomentState): Promise<MomentP
     templateName = t?.template_name ?? null; templateRating = Number(t?.rating ?? 0); templateUses = Number(t?.usage_count ?? 0)
   }
   const mentorName = s.mentorUserId ? await userName(svc, s.mentorUserId) : null
-  return planFromState(row, s, { mentorName, courseTitle, coursePassing, courseQuestions, enrolled, completed, completionUnread, templateName, templateRating, templateUses })
+  // QZ19: the course the managers authored for this moment, until it is adopted — where it stands, read (a refusal says so).
+  let pendingCourse: MomentPlan["pendingCourse"] = null
+  if (!s.courseId && s.courseDraftId) {
+    const { data, error } = await svc.from("learning_modules").select("title, status").eq("id", s.courseDraftId).eq("brokerage_id", brokerageId).maybeSingle()
+    const m = data as { title?: string | null; status?: string | null } | null
+    const title = m?.title ?? "A course for this"
+    pendingCourse = error || !m
+      ? { title, state: "unknown", sentence: "A course was written for this, but whether a reviewer has approved it could not be checked just now." }
+      : m.status === "published"
+        ? { title, state: "approved", sentence: `"${title}" was approved by your brokerage and opens here as your course.` }
+        : m.status === "rejected" || m.status === "archived"
+          ? { title, state: "declined", sentence: `A reviewer in your brokerage declined "${title}", so it is not offered. Your mentor, a template or your broker can help instead.` }
+          : { title, state: "waiting_review", sentence: `No course in your Academy taught this, so "${title}" was written for you, with lessons, a practice scenario and a quiz. A reviewer in your brokerage checks it first; it appears here once approved.` }
+  }
+  const courseRecord = s.courseId ? ((records === undefined ? await courseTrackRecords(svc, brokerageId) : records)?.get(s.courseId) ?? null) : null
+  return planFromState(row, s, { mentorName, courseTitle, coursePassing, courseQuestions, enrolled, completed, completionUnread, templateName, templateRating, templateUses, pendingCourse, courseRecord })
+}
+
+// TOMBSTONE (wave 159 round QZ, lane QE — CLAUDE.md §1): draftCourseOutlineForCommonMoment — it wrote a title and four lesson
+// headings with no lesson text and no quiz (a course that could never be completed), and only once three agents hit the moment.
+// Survivor: authorCoachingCourse (below), which writes the substantive course through the Academy's one gated insert and
+// UPGRADES an outline the old drafter left behind, in place.
+
+// ─── QZ19 · NO COURSE → THE ARBITER AUTHORS ONE WITH THE MANAGERS (wave 159 round QZ, lane QE) ─────────────────────────────
+// Owner, verbatim: "if there is no course then the arbiter creates it with the help of the managers."
+//
+// Before this, a moment with no course drafted an OUTLINE only when three agents hit it in thirty days: a title, four lesson
+// headings, no lesson text and no quiz — it could never be completed, and a single agent's measured bottleneck got nothing. Now
+// any moment with no adequate course (published, quiz-bearing, in the agent's team scope) has a SUBSTANTIVE course authored
+// through the existing Academy pipeline (lib/education/curriculum-author.ts persistCourseDraft — the same gated insert the
+// curriculum author uses), idempotent per tenant and moment kind:
+//   · THE MANAGERS: the Recruiting Manager (the Academy's owner) is responsible; the DOMAIN manager whose records the topic lives
+//     in supplies the source material and is told through the manager feed (publishManagerSignal). The playbook below is the
+//     platform's compliance-first coaching text (fixed, reviewed in code — no model writes it, so nothing is invented); the
+//     tenant's own records add the brokerage's proven script for the topic and how often it comes up;
+//   · objectives, three lessons (the third a SCENARIO EXERCISE with steps and a self-check), a three-question quiz with a marked
+//     answer each, and the Academy's standard pass mark (lib/academy/quiz.ts MODULE_QUIZ_PASSING_SCORE, read through
+//     resolveCoursePassingScore — learning_modules has no per-course passing column, so the existing default applies);
+//   · status 'pending_review' — HELD with its next step: the tenant's reviewers are asked (lib/kernel/approval-authority.ts
+//     approverFor) and decide it through the existing door (app/actions/learning-modules-approvals.ts approveLearningModuleAction,
+//     which applies the regulated-text reviewer rule and the quiz-readiness rule). It is never auto-published, never required,
+//     never continuing-education credit and never a certificate;
+//   · once published it is ADOPTED by every moment waiting on it (adoptAuthoredCourse): the course link appears, an accepted
+//     moment enrolls the agent, the agent is told. Completion is a graded pass (lib/academy/course-completion.ts), the award is
+//     the reactor's once-only TRAINING_COMPLETED (lib/gamification/lifecycle-awards.ts through award_agent_points_once, m968);
+//   · OUTCOME FEEDBACK: each moment's measured outcome (measureMomentOutcome) is the course's track record (courseTrackRecord). A
+//     course that has not moved the numbers of most agents measured after passing it stops LEADING the plan, the plan says so with
+//     the count, and its reviewers are asked to revise it (suggestCourseRevisions) — the recommendation follows what helped.
+type CourseDomainManager = "listing_concierge" | "shopping_agent" | "compliance_officer" | "deal_coordinator"
+interface CourseLesson { title: string; walkthrough: string; keyPoints: string[] }
+interface CoursePlaybook {
+  domainManager: CourseDomainManager
+  /** The domain manager's records this topic lives in, in words (the source a reviewer checks). */
+  domainRecords: string
+  objectives: string[]
+  lessons: [CourseLesson, CourseLesson]
+  scenario: { title: string; situation: string; steps: string[]; selfCheck: string[] }
+  quiz: Array<{ question: string; options: string[]; correctIndex: number }>
+}
+const COURSE_PLAYBOOKS: Record<TeachableMomentKind, CoursePlaybook> = {
+  pricing_objection: {
+    domainManager: "listing_concierge", domainRecords: "pricing conversations and comparable sales on your brokerage's listings",
+    objectives: ["Find out what the client is comparing the price to before you answer.", "Answer a price objection with evidence the client can check.", "End the conversation with one dated next step."],
+    lessons: [
+      { title: "What a price objection is really saying", walkthrough: "A price objection is rarely about the number alone. It usually means the client is comparing the home to something: another listing, an online estimate, what a friend paid, or what they hoped to spend. If you defend the number before you know the comparison, the conversation becomes an argument nobody wins. Your first job is to find out what the price is being measured against, in the client's own words.", keyPoints: ["Find the comparison before you answer.", "Never argue the number in your first reply."] },
+      { title: "Answering with evidence", walkthrough: "Once you know the comparison, answer it with facts the client can check: the closest recent sales, the condition and features that differ, and how long similar homes have taken to sell. Show the evidence and let it make the point. Then hand the decision back with a question: what would they need to see to feel comfortable? Recommend, explain why, and never promise a price, a timeline or a result.", keyPoints: ["Use recent sales the client can look up.", "Recommend and explain; never promise a price or a timeline.", "Hand the decision back with a question."] },
+    ],
+    scenario: { title: "Practice: the buyer who says the home is overpriced", situation: "Your buyer toured a home they like and says: \"It's overpriced. The one down the street sold for less.\"", steps: ["Ask what they liked about the one down the street and what was different.", "Pull the two or three closest recent sales and compare size, condition and sale date.", "Show the comparison and say what it suggests, without pressure.", "Ask whether they want to write an offer, keep watching, or see the other home again.", "Write down the next step you agreed and its date."], selfCheck: ["Did you ask about the comparison before giving your view?", "Did every claim come from a sale the client can look up?", "Did the conversation end with one dated next step?"] },
+    quiz: [
+      { question: "A client says the price is too high. What do you do first?", options: ["Defend the list price with your experience", "Ask what they are comparing the price to", "Offer a discount to make the problem go away"], correctIndex: 1 },
+      { question: "Which reply to a price objection is acceptable?", options: ["\"This home will be worth more next year, for sure.\"", "\"Here are the closest recent sales. Let's compare them together.\"", "\"Everyone pays this much around here.\""], correctIndex: 1 },
+      { question: "How should the conversation end?", options: ["With one next step the client agreed to, and a date", "With the client saying they will call sometime", "With a reminder that prices are going up"], correctIndex: 0 },
+    ],
+  },
+  delayed_showing: {
+    domainManager: "shopping_agent", domainRecords: "showing requests, showing outcomes and buyer feedback on your brokerage's calendar",
+    objectives: ["Confirm, reschedule or decline every showing request the same business day.", "Record what happened at each showing so the buyer and the listing side hear back.", "Spot a showing that is about to slip before it does."],
+    lessons: [
+      { title: "Why a waiting showing costs trust", walkthrough: "A buyer who asks to see a home is deciding, at that moment, whether you are the agent who makes things happen. A request that waits a day reads as a no. A showing that happened but has no recorded outcome leaves the listing agent and the seller guessing, and leaves you without the notes you need for the next conversation with your buyer.", keyPoints: ["Answer the same day, even when the answer is a different time.", "A showing is not finished until its outcome is recorded."] },
+      { title: "The same-day showing routine", walkthrough: "Work showing requests at two fixed points in the day, for example mid-morning and late afternoon. For each request: confirm the time with the buyer, request access from the listing side, and put it on your calendar with the address and the access notes. After each showing, record the buyer's interest and feedback the same day, then send the listing side a short, factual note. If a time no longer works, reschedule before it passes; never let it lapse.", keyPoints: ["Two fixed check-ins a day for showing requests.", "Confirm, request access, then calendar, in that order.", "Record interest and feedback the same day."] },
+    ],
+    scenario: { title: "Practice: three requests on a busy afternoon", situation: "It is 4 p.m. Three showing requests from this morning have no answer, and one showing from yesterday has no feedback recorded.", steps: ["Answer the oldest request first: confirm it, propose a new time, or explain why it cannot happen.", "Request access for each confirmed showing and add it to your calendar with the access notes.", "Record yesterday's showing: the buyer's interest and what they said.", "Send the listing side a two-line factual update on yesterday's showing.", "Block two fixed times tomorrow to work new requests."], selfCheck: ["Did every request get an answer today?", "Is every past showing marked with its outcome?", "Did the listing side hear back?"] },
+    quiz: [
+      { question: "A showing request came in this morning and the time no longer works. What is the right move?", options: ["Wait to see if the buyer asks again", "Reply the same day with another time or the reason it cannot happen", "Cancel it without a message"], correctIndex: 1 },
+      { question: "When is a showing finished?", options: ["When its outcome is recorded and the listing side has heard back", "When the buyer leaves the home", "When the calendar time passes"], correctIndex: 0 },
+      { question: "What helps most to keep requests from waiting?", options: ["Answering requests only on weekends", "Two fixed times each day to work showing requests", "Asking the buyer to call the listing agent instead"], correctIndex: 1 },
+    ],
+  },
+  expired_consent: {
+    domainManager: "compliance_officer", domainRecords: "the consent record your brokerage keeps for every contact and channel",
+    objectives: ["Recognize when a contact has withdrawn consent or opted out of a channel, and stop outreach on it.", "Ask for renewed consent only through the brokerage's consent form.", "Keep the relationship on the channels the contact still allows."],
+    lessons: [
+      { title: "What a lapsed consent means", walkthrough: "When a contact withdraws consent or opts out of a channel, outreach on that channel stops, with no exception for a quick text or a friendly call. The record of what they agreed to protects them, you and the brokerage. The platform holds outreach on that channel by itself; your part is never to work around it, and never to ask a teammate to.", keyPoints: ["An opt-out on a channel stops outreach on that channel.", "Never text or call someone to ask them to opt back in."] },
+      { title: "Renewing consent the right way", walkthrough: "If the contact may still want to hear from you, the only right path is the brokerage's consent form, offered on a channel they have not opted out of, such as their client portal or in person. Explain plainly what they would be agreeing to and let them choose. If they do not renew, note it and keep serving them only on the channels they allow.", keyPoints: ["Use the consent form, on a channel still allowed.", "Explain what they agree to, and let them choose.", "No renewal means no outreach on that channel."] },
+    ],
+    scenario: { title: "Practice: a past client who opted out of texts", situation: "A past client opted out of text messages last month. You have a new listing you think they would love.", steps: ["Check which channels the client still allows.", "If email or the portal is still allowed, use it, and do not text.", "If you would like texting back, offer the consent form on an allowed channel and explain what it covers.", "If they decline, record it and keep in touch only where they allow."], selfCheck: ["Did you check the allowed channels before reaching out?", "Did any message go out on the opted-out channel?", "Was renewed consent asked for only through the form?"] },
+    quiz: [
+      { question: "A contact opted out of texts. You want to send a quick update. What do you do?", options: ["Send one short text, since it is only an update", "Use a channel they still allow, or offer the consent form there", "Ask a teammate to text them instead"], correctIndex: 1 },
+      { question: "How is consent renewed properly?", options: ["Through the brokerage's consent form, on a channel still allowed", "By calling to ask whether texting is okay again", "By assuming it after a friendly phone call"], correctIndex: 0 },
+      { question: "The contact does not renew. What next?", options: ["Try again next week by text", "Record it and keep in touch only on the channels they allow", "Stop serving them entirely"], correctIndex: 1 },
+    ],
+  },
+  low_conversion: {
+    domainManager: "shopping_agent", domainRecords: "tours, buyer feedback and written offers on your brokerage's buyer files",
+    objectives: ["Ask every buyer, within a day of every tour, for one clear next step.", "Tell a buyer who needs more options from one who needs help deciding.", "Turn a top-ranked home into an offer conversation when the buyer is ready."],
+    lessons: [
+      { title: "Why tours stall", walkthrough: "Tours that do not turn into offers usually stall for one of three reasons: the homes do not fit what the buyer needs, the buyer is not ready to decide, or nobody asked for the next step. Each needs a different response. Your tours-to-offers number shows the pattern; the conversation after each tour shows the reason.", keyPoints: ["Find which of the three reasons applies.", "A next step has to be asked for."] },
+      { title: "The after-tour conversation", walkthrough: "Within a day of every tour, ask three questions: what did you like, what would you change, and where does this home rank against the others you have seen. If a home ranks first, ask whether they would like to talk about an offer. If none fit, adjust the search with them before the next tour. If they are not ready, agree what would make them ready and when you will check in.", keyPoints: ["Three questions within a day of each tour.", "A top-ranked home earns an offer conversation.", "No fit means adjusting the search before touring again."] },
+    ],
+    scenario: { title: "Practice: the buyer who liked it, but…", situation: "Your buyer has toured eight homes in three weeks, liked several, and has not written an offer.", steps: ["Ask them to rank the homes they have seen.", "For the top home, ask what would need to be true for them to write an offer.", "If something is missing (a figure, an inspection question, a second visit), agree how to get it and by when.", "If nothing fits, rewrite the search with them before booking more tours.", "Confirm the next step in writing."], selfCheck: ["Did you ask the three questions within a day of the last tour?", "Did the top-ranked home get an offer conversation?", "Is the next step written down with a date?"] },
+    quiz: [
+      { question: "A buyer liked a home on tour. What is the next step?", options: ["Wait for them to bring up an offer", "Ask how it ranks and whether they want to talk about an offer", "Book five more tours right away"], correctIndex: 1 },
+      { question: "Nothing you have shown fits the buyer. What do you do?", options: ["Adjust the search with them before the next tour", "Keep touring the same kind of home", "Tell them their wish list is unrealistic"], correctIndex: 0 },
+      { question: "When should the after-tour questions be asked?", options: ["At the end of the month", "Within a day of the tour", "Only if the buyer calls"], correctIndex: 1 },
+    ],
+  },
+  missed_document: {
+    domainManager: "deal_coordinator", domainRecords: "deal checklists, document deadlines and document status on your brokerage's transactions",
+    objectives: ["Keep every deal's document checklist current from contract to closing.", "Clear an overdue document the day it is flagged.", "Know who owes each document and follow up with them."],
+    lessons: [
+      { title: "Why one missing document matters", walkthrough: "A transaction file is only as complete as its weakest document. A missing signature or a disclosure that was never delivered can delay a closing, expose the client, or fail a file review. Most misses are not hard problems; they are items nobody was watching.", keyPoints: ["Every open item has an owner and a date.", "Most misses are items nobody was watching."] },
+      { title: "Working the checklist", walkthrough: "Open each active deal's checklist at a fixed time every week, and every time a deadline is near. For each open item, name who owes it (the client, the other agent, the lender or the title company) and by when. Follow up the same day an item becomes overdue and record the follow-up. When a document arrives, upload it and mark it on file right away, so the checklist tells the truth.", keyPoints: ["A fixed weekly checklist review on every active deal.", "Follow up the same day an item is overdue.", "Upload and mark a document the moment it arrives."] },
+    ],
+    scenario: { title: "Practice: two overdue items on one deal", situation: "A deal closes in ten days. Its checklist shows a signed addendum and an inspection response as overdue.", steps: ["Confirm who owes each item and whether it was already sent.", "Contact each party the same day with the exact document and the date it is needed.", "Upload anything you already have and mark it on file.", "Set a reminder for the next check before the deadline.", "Tell your client what is outstanding and what you are doing about it."], selfCheck: ["Does every open item have an owner and a date?", "Did each party hear from you today?", "Does the checklist match what is actually on file?"] },
+    quiz: [
+      { question: "An item on the checklist is overdue. When do you follow up?", options: ["The same day it is flagged", "At the closing table", "When the other side asks"], correctIndex: 0 },
+      { question: "A document arrived by email. What do you do?", options: ["Keep it in your inbox for now", "Upload it and mark it on file right away", "Wait until every document arrives"], correctIndex: 1 },
+      { question: "What makes misses least likely?", options: ["A fixed weekly checklist review on every active deal", "Relying on the title company to catch them", "Checking only in the week of closing"], correctIndex: 0 },
+    ],
+  },
+  difficult_negotiation: {
+    domainManager: "deal_coordinator", domainRecords: "offers, counteroffers and their outcomes on your brokerage's transactions",
+    objectives: ["Prepare your client's priorities and walk-away point before you respond.", "Trade one item for another instead of giving items away.", "Keep every exchange factual and in writing."],
+    lessons: [
+      { title: "Preparation decides the outcome", walkthrough: "Hard negotiations go wrong when the reply is written in the heat of the moment. Before you respond to a counter, write down with your client what matters most, what they can give, and the point at which they would walk away. That list is your client's decision, not yours; your job is to make sure it exists before you negotiate.", keyPoints: ["Priorities and a walk-away point come first.", "The decision is your client's."] },
+      { title: "Trading, not giving away", walkthrough: "Treat each term as something that can be traded rather than given away: price, timing, repairs, what stays with the home. When you give on one term, ask for something on another. Keep the tone factual and the record written: summarize every spoken conversation in a short message so nothing is lost or remembered differently.", keyPoints: ["Give on one term only in exchange for another.", "Summarize every spoken agreement in writing."] },
+    ],
+    scenario: { title: "Practice: the counter that asks for everything", situation: "The other side has countered asking for a higher price, a shorter timeline and no repairs.", steps: ["Before replying, review your client's priorities and walk-away point with them.", "Pick the one term that matters most to your client and protect it.", "Offer a trade: give on a lower-priority term in exchange for that one.", "Put the response in writing, factual and calm.", "Agree with your client what you will do if the answer is no."], selfCheck: ["Did you reply only after reviewing your client's priorities?", "Did every concession come with something in return?", "Is the response in writing?"] },
+    quiz: [
+      { question: "A tough counter arrives. What comes first?", options: ["Reply quickly so you do not lose the deal", "Review your client's priorities and walk-away point with them", "Accept it to keep things friendly"], correctIndex: 1 },
+      { question: "What is a trade in a negotiation?", options: ["Giving on one term in exchange for something on another", "Lowering the price until they agree", "Refusing every request"], correctIndex: 0 },
+      { question: "How should a spoken agreement be handled?", options: ["Trust that everyone remembers it", "Summarize it in a short written message", "Mention it at closing"], correctIndex: 1 },
+    ],
+  },
+  seller_expectations: {
+    domainManager: "listing_concierge", domainRecords: "listing presentations, comparable sales and price reviews on your brokerage's listings",
+    objectives: ["Show a seller where the market is, with recent sales, before you list.", "Agree in writing when and how the price will be reviewed.", "Keep the conversation on evidence, not opinion."],
+    lessons: [
+      { title: "Expectations are set early or reset late", walkthrough: "A seller's expectations usually come from what they paid, what they need, an online estimate, or a neighbor's sale. If the market disagrees, it is far easier to show the evidence before the home is listed than to reset it after weeks without offers. The goal is not to win an argument about the number; it is to agree how the market's answer will be read.", keyPoints: ["Show the evidence before listing.", "Agree how the market's answer will be read."] },
+      { title: "Building the evidence", walkthrough: "Prepare the closest recent sales, the homes for sale now that a buyer will compare, and the ones that did not sell. Walk the seller through them in that order: what sold, what buyers are choosing between today, and what sat. Recommend a price range and explain why. Agree in writing when you will review showings, feedback and offers together, and what would start a price conversation.", keyPoints: ["Sold, competing, and did-not-sell, in that order.", "Recommend a range and explain it.", "A written review date, agreed up front."] },
+    ],
+    scenario: { title: "Practice: the seller who saw a higher number online", situation: "A seller tells you an online estimate says their home is worth more than the recent sales suggest.", steps: ["Ask where their number comes from and what matters most to them about the sale.", "Show the closest recent sales, the current competition and the homes that did not sell.", "Recommend a range and explain the reasons.", "Agree on a date to review showings and feedback together.", "Write down what you agreed."], selfCheck: ["Did you ask where their number came from before showing yours?", "Did the seller see sold, competing and unsold homes?", "Is the review date written down?"] },
+    quiz: [
+      { question: "A seller expects more than the market shows. When is it easiest to address?", options: ["Before the home is listed", "After it sits for two months", "Only if a buyer complains"], correctIndex: 0 },
+      { question: "Which evidence should the seller see?", options: ["Only the highest sale in the area", "Recent sales, current competition and homes that did not sell", "Your personal opinion of the home"], correctIndex: 1 },
+      { question: "What should be agreed in writing?", options: ["When and how the price will be reviewed", "That the home will sell within thirty days", "Nothing until there is an offer"], correctIndex: 0 },
+    ],
+  },
+}
+
+/** The person-facing names of the managers a course is made with (the registry's own labels — never a key). */
+type ManagerNames = { responsible: { label: string; domain: string }; domain: { label: string; domain: string } }
+const COURSE_RESPONSIBLE_MANAGER = "recruiting_manager"
+
+/**
+ * PURE — the course for one moment kind: the playbook's objectives and two lessons, the scenario exercise as the third lesson,
+ * the quiz, and what the tenant's own records add (its proven script, how often it comes up). Every sentence is either the
+ * playbook's or a fact read from the tenant's records, and the closing section says which is which.
+ */
+function composeCoachingCourse(kind: TeachableMomentKind, src: { managers: ManagerNames; template: { name: string; rating: number; uses: number; excerpt: string | null } | null; agentsWithMoment: number | null; windowDays: number; passingScore: number }) {
+  const spec = MOMENT_SPECS[kind], pb = COURSE_PLAYBOOKS[kind]
+  const often = src.agentsWithMoment == null ? "" : ` In your brokerage, ${src.agentsWithMoment} ${src.agentsWithMoment === 1 ? "agent" : "agents"} ran into this in the last ${src.windowDays} days.`
+  const script = src.template
+    ? `\n\nYour brokerage's proven script for this is "${src.template.name}" (rated ${src.template.rating.toFixed(1)}, used ${src.template.uses} times).${src.template.excerpt ? ` It reads:\n\n${src.template.excerpt.split("\n").map((l) => `> ${l}`).join("\n")}` : " Open it in your template library."}`
+    : ""
+  const sc = pb.scenario
+  const scenarioLesson: CourseLesson = {
+    title: sc.title,
+    walkthrough: [sc.situation, "", "Work through it, one step at a time:", ...sc.steps.map((x, i) => `${i + 1}. ${x}`)].join("\n"),
+    keyPoints: sc.selfCheck,
+  }
+  const curriculum = {
+    title: `${spec.label}: a practical course`,
+    summary: `${spec.why} This course covers what is happening, the routine that works, and a practice scenario, then a short quiz (pass mark ${src.passingScore}%).`,
+    objectives: pb.objectives,
+    lessons: [{ ...pb.lessons[0], walkthrough: `${pb.lessons[0].walkthrough}${often}` }, { ...pb.lessons[1], walkthrough: `${pb.lessons[1].walkthrough}${script}` }, scenarioLesson],
+    quiz: pb.quiz,
+  }
+  const sources = [
+    `The coaching playbook for "${spec.label}", written compliance-first.`,
+    `The ${src.managers.domain.label} (${src.managers.domain.domain.toLowerCase()}): ${pb.domainRecords}.`,
+    src.template ? `Your brokerage's proven script "${src.template.name}"${src.template.excerpt ? "" : " (named, not quoted: its text carries a personal detail or none was readable)"}.` : "No proven script in your brokerage's template library fits this yet.",
+    src.agentsWithMoment == null ? "How often this comes up in your brokerage could not be counted when the course was made." : `How often it comes up: ${src.agentsWithMoment} ${src.agentsWithMoment === 1 ? "agent" : "agents"} in the last ${src.windowDays} days.`,
+  ]
+  const footer = `Prepared by the ${src.managers.responsible.label} with source material from the ${src.managers.domain.label}. It is coaching practice: it is not continuing-education credit, it does not certify legal or contract accuracy, and nobody is assigned it until a reviewer in your brokerage approves it.`
+  const appendix = ["## How this course was made", ...sources.map((x) => `- ${x}`)].join("\n")
+  return { curriculum, footer, appendix, sources }
+}
+
+/** What became of the course for a moment with none. */
+type CourseAuthoring =
+  | { status: "authored" | "upgraded"; id: string; title: string; reviewersAsked: number; reviewerNote: string | null; managerSignal: boolean }
+  | { status: "exists"; id: string; moduleStatus: string | null }
+  | { status: "refused"; reason: string }
+
+const COURSE_REVIEW_NOTICE = "academy.course_review_requested"
+const COURSE_READY_NOTICE = "coaching.course_ready"
+const COURSE_REVISION_NOTICE = "academy.course_revision_suggested"
+/** Where a reviewer decides, by the name the navigation shows (app/config/navigation-config.ts) — a notice body is read by a
+ *  person, so it names the page rather than printing its path. */
+const APPROVALS_PAGE = "Learning Module Approvals"
+
+/** The tenant's reviewers for a team-less course (lib/kernel/approval-authority.ts approverFor — a brokerage asset), asked once
+ *  each per course by an in-app notification. A reviewer list that cannot be read asks nobody and says why. */
+async function askCourseReviewers(svc: Svc, a: { brokerageId: string; moduleId: string; type: string; title: string; body: string }): Promise<{ asked: number; note: string | null }> {
+  const { approverFor } = await import("@/lib/kernel/approval-authority")
+  const who = await approverFor({ brokerageId: a.brokerageId, assetKind: "publication", scope: {}, client: svc as never })
+  if (!who.ok) return { asked: 0, note: `Nobody could be asked to review it yet: ${who.reason}.` }
+  const { data: had, error: hadErr } = await svc.from("notifications").select("user_id").eq("brokerage_id", a.brokerageId).eq("type", a.type).eq("entity_id", a.moduleId).limit(500)
+  if (hadErr) return { asked: 0, note: "Whether your reviewers were already asked could not be checked, so nobody was asked twice." }
+  const already = new Set(((had ?? []) as Array<{ user_id: string | null }>).map((r) => r.user_id))
+  let asked = 0
+  for (const userId of who.permittedUserIds) {
+    if (already.has(userId)) continue
+    const { error } = await svc.from("notifications").insert({ brokerage_id: a.brokerageId, user_id: userId, type: a.type, title: a.title, body: a.body, entity_type: "learning_module", entity_id: a.moduleId, channel: "in_app", priority: "medium", is_read: false })
+    if (error) console.error(`[agent-coaching] reviewer notice NOT saved: ${error.message}`)
+    else asked++
+  }
+  return { asked, note: asked === 0 && already.size === 0 ? "No reviewer could be notified." : null }
 }
 
 /**
- * A COMMON ISSUE WITH NO COURSE → the arbiter DRAFTS a course OUTLINE for review. Never published, never assigned: status
- * 'draft', no quiz (so it cannot even be completed until a person writes one), authored by nobody (a system draft), idempotent
- * per (tenant, moment kind). The education approvers' existing screens take it from there.
+ * QZ19 — the course for a moment kind with no adequate course, authored once per tenant and kind. An existing row with the kind's
+ * tag is never duplicated: a published or waiting one is reported, a person's draft is left to its author, a declined one is not
+ * re-made, and only the empty system OUTLINE the earlier drafter wrote is upgraded in place. A refused read writes nothing.
  */
-async function draftCourseOutlineForCommonMoment(svc: Svc, brokerageId: string, kind: TeachableMomentKind, now: Date): Promise<string | null> {
-  const gapTag = `moment:${kind}`
-  const { data: existing } = await svc.from("learning_modules").select("id").eq("brokerage_id", brokerageId).contains("gap_tags", [gapTag]).limit(1).maybeSingle()
-  if (existing) return (existing as { id: string }).id
-  const spec = MOMENT_SPECS[kind]
-  const body = [
-    `# ${spec.label} — course outline (DRAFT for review)`, "",
-    `_Drafted ${now.toISOString().slice(0, 10)} because this keeps coming up on your team and there is no course for it. Nothing here is published or assigned; a reviewer completes it first._`, "",
-    "## What the agent should be able to do", `- ${spec.nextAction}`, "",
-    "## Lessons to write", "1. What is happening and why it matters", "2. A worked example from your own market", "3. The words to use, and the words to avoid", "4. A practice exercise", "",
-    "## Quiz", "_Write at least two questions with a marked correct answer before this can be published._",
-  ].join("\n")
-  const { data, error } = await svc.from("learning_modules").insert({ brokerage_id: brokerageId, title: `${spec.label} (outline)`, summary: spec.why, body, status: "draft", is_ai_generated: false, gap_tags: [gapTag], audience_roles: ["agent"], required: false }).select("id").single()
-  if (error || !data) { console.error(`[agent-coaching] course outline NOT drafted: ${error?.message ?? "no row"}`); return null }
-  return (data as { id: string }).id
+async function authorCoachingCourse(svc: Svc, a: { brokerageId: string; kind: TeachableMomentKind; agentId: string; templateId: string | null; now: Date }): Promise<CourseAuthoring> {
+  const gapTag = `moment:${a.kind}`
+  const { data: rows, error } = await svc.from("learning_modules").select("id, status, authored_by, quiz_questions, title").eq("brokerage_id", a.brokerageId).contains("gap_tags", [gapTag]).limit(5)
+  if (error) return { status: "refused", reason: `the course catalog could not be read (${error.message}), so no course was made` }
+  const found = (rows ?? []) as Array<{ id: string; status: string | null; authored_by: string | null; quiz_questions: unknown; title: string | null }>
+  const { parseQuizQuestions, resolveCoursePassingScore } = await import("@/lib/academy/quiz")
+  const rank = (s: string | null) => (s === "published" ? 0 : s === "pending_review" ? 1 : s === "draft" ? 2 : 3)
+  const best = [...found].sort((x, y) => rank(x.status) - rank(y.status) || (x.id < y.id ? -1 : 1))[0]
+  const outline = best && best.status === "draft" && !best.authored_by && parseQuizQuestions(best.quiz_questions).length === 0 ? best : null
+  if (best && !outline) return { status: "exists", id: best.id, moduleStatus: best.status }
+
+  // THE MANAGERS' SOURCE MATERIAL — the registry's names, the tenant's proven script, how often the moment comes up.
+  const pb = COURSE_PLAYBOOKS[a.kind]
+  const { MANAGERS } = await import("@/lib/kernel/manager-registry")
+  const managers: ManagerNames = { responsible: MANAGERS[COURSE_RESPONSIBLE_MANAGER], domain: MANAGERS[pb.domainManager] }
+  let template: { name: string; rating: number; uses: number; excerpt: string | null } | null = null
+  if (a.templateId) {
+    const { data: t, error: tErr } = await svc.from("template_marketplace").select("template_name, template_body, rating, usage_count").eq("id", a.templateId).maybeSingle()
+    const row = t as { template_name?: string | null; template_body?: string | null; rating?: number | null; usage_count?: number | null } | null
+    if (!tErr && row) {
+      const { scanForCrossTenantShare } = await import("@/lib/knowledge/article-publication")
+      const text = String(row.template_body ?? "").trim().slice(0, 600)
+      template = { name: row.template_name ?? "Template", rating: Number(row.rating ?? 0), uses: Number(row.usage_count ?? 0), excerpt: text && scanForCrossTenantShare(text).ok ? text : null }
+    }
+  }
+  const since = new Date(a.now.getTime() - COMMON_ISSUE_WINDOW_DAYS * 86_400_000).toISOString()
+  const { data: seen, error: seenErr } = await svc.from("tasks").select("assigned_to_agent_id").eq("brokerage_id", a.brokerageId).eq("source", MOMENT_SOURCE).contains("tags", [a.kind]).gte("created_at", since).limit(500)
+  const agentsWithMoment = seenErr ? null : new Set([...((seen ?? []) as Array<{ assigned_to_agent_id: string | null }>).map((r) => r.assigned_to_agent_id), a.agentId].filter(Boolean)).size
+  const passingScore = resolveCoursePassingScore(null)
+  const course = composeCoachingCourse(a.kind, { managers, template, agentsWithMoment, windowDays: COMMON_ISSUE_WINDOW_DAYS, passingScore })
+
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const written = await withActionLedger<{ ok: boolean; id?: string; error?: string }>(
+    {
+      brokerageId: a.brokerageId, action: "coaching.course.author", actor: { type: "manager", managerKey: COURSE_RESPONSIBLE_MANAGER }, subject: { type: "agent", id: a.agentId },
+      riskClass: "LOW_RISK_WRITE", systemSource: "agent_coaching", idempotencyKey: `coaching-course:${a.brokerageId}:${a.kind}`,
+      detail: { kind: a.kind, responsible_manager: COURSE_RESPONSIBLE_MANAGER, domain_manager: pb.domainManager, template: !!template, agents_with_moment: agentsWithMoment, upgrade_of_outline: !!outline, status: "pending_review" },
+    },
+    async () => {
+      if (outline) {
+        const { renderModuleBody } = await import("@/lib/education/curriculum-author")
+        const { data: up, error: upErr } = await svc.from("learning_modules").update({
+          title: course.curriculum.title, summary: course.curriculum.summary, body: `${renderModuleBody(course.curriculum, course.footer)}\n\n${course.appendix}`,
+          quiz_questions: course.curriculum.quiz, status: "pending_review", is_ai_generated: false, estimated_minutes: 15, channels: [], updated_at: a.now.toISOString(),
+        }).eq("id", outline.id).eq("brokerage_id", a.brokerageId).eq("status", "draft").is("authored_by", null).select("id")
+        if (upErr) return { ok: false, error: upErr.message }
+        return (up ?? []).length === 1 ? { ok: true, id: outline.id } : { ok: false, error: "the outline changed while the course was being written" }
+      }
+      const { persistCourseDraft } = await import("@/lib/education/curriculum-author")
+      const r = await persistCourseDraft(svc as never, a.brokerageId, { topicKey: gapTag, extraTags: ["source:coaching"], curriculum: course.curriculum, footer: course.footer, appendix: course.appendix, audience: ["agent"], channels: [], estimatedMinutes: 15, required: false, isAiGenerated: false, proposal: null })
+      return "id" in r ? { ok: true, id: r.id } : { ok: false, error: r.error }
+    },
+    {
+      settle: (r) => r.ok ? { status: "executed", outcome: "course_written_for_review", providerRef: r.id ?? null } : { status: "failed", outcome: "not_saved", error: r.error ?? "the course was not saved" },
+      replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `the action ledger refused it (${claim.error})` : `an earlier attempt is on record (${claim.kind})` }),
+    },
+    { client: svc as never },
+  )
+  if (!written.ok || !written.id) return { status: "refused", reason: written.error ?? "the course was not saved" }
+  const id = written.id
+  const reviewers = await askCourseReviewers(svc, {
+    brokerageId: a.brokerageId, moduleId: id, type: COURSE_REVIEW_NOTICE, title: `A coaching course is waiting for your review: ${course.curriculum.title}`,
+    body: `Your agents keep running into "${MOMENT_SPECS[a.kind].label.toLowerCase()}" and no course in your Academy teaches it, so the ${managers.responsible.label} wrote one with source material from the ${managers.domain.label}. Check each step against how your brokerage works, edit anything that differs, then approve or decline it on ${APPROVALS_PAGE}. Nobody is assigned it until it is approved.`,
+  })
+  let managerSignal = false
+  try {
+    const { publishManagerSignal } = await import("@/lib/kernel/manager-signals")
+    const sig = await publishManagerSignal({ brokerageId: a.brokerageId, fromManager: COURSE_RESPONSIBLE_MANAGER, toManager: pb.domainManager, signalType: "coaching_course_source_used", message: `The Academy wrote "${course.curriculum.title}" from your records (${pb.domainRecords}); a reviewer approves it before it is assigned.`, entityType: "learning_module", entityId: id, payload: { moment_kind: a.kind } }, svc as never)
+    managerSignal = sig.ok
+  } catch (e) { console.error("[agent-coaching] manager signal not published:", e instanceof Error ? e.message : e) }
+  return { status: outline ? "upgraded" : "authored", id, title: course.curriculum.title, reviewersAsked: reviewers.asked, reviewerNote: reviewers.note, managerSignal }
+}
+
+/** QZ19 — enroll a moment's agent in its course, once (the row is reopened if it was dismissed). Null = enrolled or already
+ *  enrolled / completed; otherwise the reason, so the caller can put a claim back or say why. */
+async function enrollInMomentCourse(svc: Svc, brokerageId: string, momentId: string, s: MomentState): Promise<string | null> {
+  if (!s.courseId) return null
+  const c = await moduleCompletion(svc, s.agentUserId, s.courseId)
+  if (c.error) return "Your Academy enrollment could not be checked, so you were not enrolled. Try again shortly."
+  if (c.enrolled || c.completed) return null
+  const { data: had, error: hadErr } = await svc.from("learning_assignments").select("id").eq("module_id", s.courseId).eq("agent_user_id", s.agentUserId).maybeSingle()
+  if (hadErr) return "Your Academy enrollment could not be checked, so you were not enrolled. Try again shortly."
+  const res = had
+    ? await svc.from("learning_assignments").update({ status: "open", dismissed_at: null }).eq("id", (had as { id: string }).id).eq("brokerage_id", brokerageId).select("id")
+    : await svc.from("learning_assignments").insert({ brokerage_id: brokerageId, module_id: s.courseId, agent_user_id: s.agentUserId, signal_source: MOMENT_SOURCE, status: "open", signal_metadata: { coaching_moment_id: momentId, kind: s.kind } }).select("id")
+  if (res.error) return `You could not be enrolled: ${res.error.message}`
+  return (res.data ?? []).length > 0 ? null : "You could not be enrolled: the enrollment was not saved."
+}
+
+/**
+ * QZ19 — a course the arbiter authored for this moment is ADOPTED once a reviewer has published it with a quiz: the moment now
+ * carries it as its course (so the plan links it and the ladder can lead with it), an accepted moment enrolls the agent, and the
+ * agent is told once. Not yet published, declined, or unreadable → nothing changes (a refused read is "refused", never "ready").
+ */
+async function adoptAuthoredCourse(svc: Svc, brokerageId: string, row: MomentRow, s: MomentState): Promise<"adopted" | "not_ready" | "refused"> {
+  if (s.courseId || !s.courseDraftId) return "not_ready"
+  const { data, error } = await svc.from("learning_modules").select("id, title, status, quiz_questions").eq("id", s.courseDraftId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) { console.error(`[agent-coaching] authored course not checked for moment ${row.id}: ${error.message}`); return "refused" }
+  const m = data as { id: string; title: string | null; status: string | null; quiz_questions: unknown } | null
+  const { parseQuizQuestions, resolveCoursePassingScore } = await import("@/lib/academy/quiz")
+  if (!m || m.status !== "published" || parseQuizQuestions(m.quiz_questions).length === 0) return "not_ready"
+  const next: MomentState = { ...s, courseId: m.id, grants: [...s.grants] }
+  if (!(await saveMoment(svc, brokerageId, row.id, next, undefined, row.description ?? undefined))) return "refused"
+  if (next.decision === "accepted") {
+    const why = await enrollInMomentCourse(svc, brokerageId, row.id, next)
+    if (why) console.error(`[agent-coaching] moment ${row.id}: the adopted course did not enroll the agent: ${why}`)
+  }
+  const { data: had, error: hadErr } = await svc.from("notifications").select("id").eq("brokerage_id", brokerageId).eq("type", COURSE_READY_NOTICE).eq("entity_id", m.id).eq("user_id", s.agentUserId).limit(1)
+  if (hadErr) console.error(`[agent-coaching] course-ready notice not checked, so not sent twice: ${hadErr.message}`)
+  else if ((had ?? []).length === 0) {
+    const { error: nErr } = await svc.from("notifications").insert({
+      brokerage_id: brokerageId, user_id: s.agentUserId, type: COURSE_READY_NOTICE, title: `Your course is ready: ${m.title ?? "a new course"}`,
+      body: `Your brokerage approved the course written for "${MOMENT_SPECS[s.kind].label.toLowerCase()}". Open it from the coaching moment on Training & Coaching, work through the lessons, then pass the quiz (${resolveCoursePassingScore(m as never)}% or better). Viewing it does not complete it.`,
+      entity_type: "learning_module", entity_id: m.id, channel: "in_app", priority: "medium", is_read: false,
+    })
+    if (nErr) console.error(`[agent-coaching] course-ready notice NOT saved: ${nErr.message}`)
+  }
+  return "adopted"
+}
+
+/**
+ * THE DOOR the approval calls (app/actions/learning-modules-approvals.ts approveLearningModuleAction, after the module is
+ * published): every open moment in this tenant waiting on that course adopts it now, rather than at the agent's next visit or
+ * the weekly sweep. Tenant-pinned; best-effort per moment; a refused read is returned, never "none waiting".
+ */
+export async function adoptPublishedCoachingCourse(svc: Svc, input: { brokerageId: string; moduleId: string }): Promise<{ adopted: number; error: string | null }> {
+  const { data, error } = await svc.from("tasks").select("id, description, status, created_at").eq("brokerage_id", input.brokerageId).eq("source", MOMENT_SOURCE).limit(500)
+  if (error) return { adopted: 0, error: `the coaching moments could not be read (${error.message})` }
+  let adopted = 0
+  for (const r of (data ?? []) as MomentRow[]) {
+    const s = decodeMoment(r.description, r.id)
+    if (!s || s.courseId || s.courseDraftId !== input.moduleId || s.decision === "ignored" || s.completedAt) continue
+    if ((await adoptAuthoredCourse(svc, input.brokerageId, r, s)) === "adopted") adopted++
+  }
+  return { adopted, error: null }
+}
+
+/** QZ19 OUTCOME FEEDBACK — what a course has done for the agents measured after passing it, in this tenant: one read of the
+ *  tenant's moments (sealed state only). Null = could not be read (the plan then claims nothing about the course). */
+async function courseTrackRecords(svc: Svc, brokerageId: string): Promise<Map<string, { measured: number; improved: number }> | null> {
+  const { data, error } = await svc.from("tasks").select("id, description").eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).limit(500)
+  if (error) { console.error(`[agent-coaching] course track records not read: ${error.message}`); return null }
+  const out = new Map<string, { measured: number; improved: number }>()
+  for (const r of (data ?? []) as Array<{ id: string; description: string | null }>) {
+    const s = decodeMoment(r.description, r.id)
+    const v = s?.outcome?.verdict
+    if (!s?.courseId || !s.completedAt || (v !== "improved" && v !== "unchanged" && v !== "worse")) continue
+    const e = out.get(s.courseId) ?? { measured: 0, improved: 0 }
+    e.measured++
+    if (v === "improved") e.improved++
+    out.set(s.courseId, e)
+  }
+  return out
+}
+/** A course has a WEAK record when at least this many agents were measured after passing it and fewer than half improved. */
+const COURSE_RECORD_MIN_MEASURED = 3
+function weakCourseRecord(r: { measured: number; improved: number } | undefined): string | null {
+  return r && r.measured >= COURSE_RECORD_MIN_MEASURED && r.improved * 2 < r.measured ? `it helped ${r.improved} of ${r.measured} agents measured after passing it` : null
+}
+
+/** QZ19 — a course whose record is weak: its reviewers are asked, once per course, to revise it (the weekly sweep). */
+async function suggestCourseRevisions(svc: Svc, brokerageId: string): Promise<number> {
+  const records = await courseTrackRecords(svc, brokerageId)
+  if (!records) return 0
+  let asked = 0
+  for (const [courseId, r] of records) {
+    const weak = weakCourseRecord(r)
+    if (!weak) continue
+    const { data: m, error } = await svc.from("learning_modules").select("id, title").eq("id", courseId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error || !m) continue
+    const title = (m as { title: string | null }).title ?? "a course"
+    const x = await askCourseReviewers(svc, { brokerageId, moduleId: courseId, type: COURSE_REVISION_NOTICE, title: `A course is not moving the numbers: ${title}`, body: `Measured after agents passed it, ${weak}. Coaching no longer leads with it. Revise it in your Academy, or retire it if a better course exists.` })
+    asked += x.asked
+  }
+  return asked
 }
 
 export interface RouteMomentInput {
@@ -1554,8 +1959,8 @@ export type RouteMomentResult = { ok: true; plan: MomentPlan; deduped: boolean }
 
 /**
  * THE DOOR a detector calls when it sees a teachable moment. Resolves the agent, matches the three kinds of help, writes the
- * agent's moment (idempotent per agent + kind inside MOMENT_DEDUPE_DAYS), drafts a course outline when a common issue has no
- * course, and leaves a receipt. No client data in, none out. A detector that cannot resolve the agent routes nothing.
+ * agent's moment (idempotent per agent + kind inside MOMENT_DEDUPE_DAYS), has the managers author a course for review when no
+ * adequate course exists (QZ19, authorCoachingCourse), and leaves a receipt. No client data in, none out. A detector that cannot resolve the agent routes nothing.
  */
 export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): Promise<RouteMomentResult> {
   const now = input.now ?? new Date()
@@ -1570,7 +1975,7 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
   // "Could not check" is never "none yet": a second nudge in a week is the harm, so an unreadable check routes nothing.
   if (recentErr) return { ok: false, error: "Recent coaching could not be checked, so nothing new was created." }
   const prior = ((recent ?? []) as MomentRow[])[0]
-  if (prior) { const ps = decodeMoment(prior.description, prior.id); if (ps) return { ok: true, plan: await planOf(svc, prior, ps), deduped: true } }
+  if (prior) { const ps = decodeMoment(prior.description, prior.id); if (ps) return { ok: true, plan: await planOf(svc, prior, ps, input.brokerageId), deduped: true } }
 
   const [mentor, course, template] = await Promise.all([
     assignedMentor(svc, input.brokerageId, agent.id, now),
@@ -1578,12 +1983,14 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
     matchTemplate(svc, input.brokerageId, input.agentUserId, input.kind),
   ])
 
+  // QZ19 (wave 159 round QZ, lane QE): no adequate course → the arbiter authors one with the managers (authorCoachingCourse).
+  // An existing course row for the kind is never duplicated; a refused read writes nothing and the plan asks instead.
   let courseDraftId: string | null = null
+  let authoring: CourseAuthoring | null = null
   if (!course) {
-    const { data: seen, error: seenErr } = await svc.from("tasks").select("id").eq("brokerage_id", input.brokerageId).eq("source", MOMENT_SOURCE).contains("tags", [input.kind]).gte("created_at", new Date(now.getTime() - COMMON_ISSUE_WINDOW_DAYS * 86_400_000).toISOString()).limit(COMMON_ISSUE_MOMENTS)
-    // This sighting counts too: it is not written yet. A refused count is "could not tell", never "not common" nor "common".
-    if (seenErr) console.error(`[agent-coaching] common-issue count refused — no outline drafted: ${seenErr.message}`)
-    else if ((seen ?? []).length + 1 >= COMMON_ISSUE_MOMENTS) courseDraftId = await draftCourseOutlineForCommonMoment(svc, input.brokerageId, input.kind, now)
+    authoring = await authorCoachingCourse(svc, { brokerageId: input.brokerageId, kind: input.kind, agentId: agent.id, templateId: template?.id ?? null, now })
+    if (authoring.status === "refused") console.error(`[agent-coaching] no course authored for ${input.kind}: ${authoring.reason}`)
+    else courseDraftId = authoring.id
   }
 
   const state: MomentState = {
@@ -1601,7 +2008,7 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
     {
       brokerageId: input.brokerageId, action: "coaching.moment.route", actor: { type: "system", userId: null }, subject: { type: "agent", id: agent.id },
       riskClass: "LOW_RISK_WRITE", systemSource: "agent_coaching", idempotencyKey: key,
-      detail: { kind: input.kind, course: !!course, mentor: !!mentor, template: !!template, course_draft: !!courseDraftId },
+      detail: { kind: input.kind, course: !!course, mentor: !!mentor, template: !!template, course_draft: !!courseDraftId, course_authoring: authoring?.status ?? null },
     },
     async () => {
       const { data, error } = await svc.from("tasks").insert({
@@ -1617,7 +2024,7 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
     { client: svc as never },
   )
   if (!written.ok || !written.id) return { ok: false, error: written.error ?? "The coaching moment was not saved." }
-  return { ok: true, plan: await planOf(svc, { id: written.id, description: sealedState, status: "pending" }, state), deduped: false }
+  return { ok: true, plan: await planOf(svc, { id: written.id, description: sealedState, status: "pending" }, state, input.brokerageId), deduped: false }
 }
 
 export type MomentFeedbackEvent = "viewed" | "accepted" | "ignored"
@@ -1625,7 +2032,7 @@ export type MomentFeedbackResult = { ok: true; plan: MomentPlan } | { ok: false;
 
 /**
  * The agent's feedback on a moment: VIEWED → ACCEPTED | IGNORED. Only the agent the moment belongs to may give it (tenant from
- * the session, agent resolved from it). ACCEPT enrols them in the matched course and asks their mentor for a check-in — the
+ * the session, agent resolved from it). ACCEPT enrolls them in the matched course and asks their mentor for a check-in — the
  * mentor's task names the topic and the agent, never a client. IGNORE closes it and asks nobody. Neither awards anything.
  */
 export async function recordMomentFeedback(svc: Svc, input: { brokerageId: string; userId: string; momentId: string; event: MomentFeedbackEvent; now?: Date }): Promise<MomentFeedbackResult> {
@@ -1636,51 +2043,36 @@ export async function recordMomentFeedback(svc: Svc, input: { brokerageId: strin
   const iso = now.toISOString()
   if (input.event === "viewed") {
     if (!s.viewedAt) { s.viewedAt = iso; if (!(await saveMoment(svc, input.brokerageId, row.id, s))) return { ok: false, error: "Your view was not saved." } }
-    return { ok: true, plan: await planOf(svc, row, s) }
+    return { ok: true, plan: await planOf(svc, row, s, input.brokerageId) }
   }
   // Wave 159 round Y review (C13): accepting used to insert the mentor check-in task BEFORE the moment recorded mentorTaskId, with no
   // compare-and-set, so a retry or two concurrent accepts each created a task. The decision is now CLAIMED first with a
   // compare-and-set on the stored description (only one accept wins; the loser returns the winner's plan and does nothing), and the
-  // check-in task is looked up by its moment tag before one is created. A claim whose enrolment then fails is put back so the
+  // check-in task is looked up by its moment tag before one is created. A claim whose enrollment then fails is put back so the
   // agent can retry; a claimed accept whose check-in task was not saved is resumed by the next accept (idempotent).
   const resume = s.decision === "accepted" && input.event === "accepted" && !!s.mentorAgentId && !s.mentorTaskId
-  if (s.decision && !resume) return { ok: true, plan: await planOf(svc, row, s) } // a decision is once-only
+  if (s.decision && !resume) return { ok: true, plan: await planOf(svc, row, s, input.brokerageId) } // a decision is once-only
   if (input.event === "ignored") {
     s.decision = "ignored"; s.decidedAt = iso; if (!s.viewedAt) s.viewedAt = iso
     if (!(await saveMoment(svc, input.brokerageId, row.id, s, "cancelled", row.description ?? undefined))) return { ok: false, error: "Your choice was not saved." }
-    return { ok: true, plan: await planOf(svc, row, s) }
+    return { ok: true, plan: await planOf(svc, row, s, input.brokerageId) }
   }
-  // accepted — claim, enrol (once), then ask the assigned mentor (once)
+  // accepted — claim, enroll (once), then ask the assigned mentor (once)
   let current = row.description ?? ""
   if (!resume) {
     const before: MomentState = { ...s, grants: [...s.grants] }
     s.decision = "accepted"; s.decidedAt = iso; if (!s.viewedAt) s.viewedAt = iso
     if (!(await saveMoment(svc, input.brokerageId, row.id, s, undefined, current))) {
       const again = await loadMoment(svc, input.brokerageId, row.id)
-      if (again?.s.decision) return { ok: true, plan: await planOf(svc, again.row, again.s) } // another accept won the claim
+      if (again?.s.decision) return { ok: true, plan: await planOf(svc, again.row, again.s, input.brokerageId) } // another accept won the claim
       return { ok: false, error: "Your choice was not saved." }
     }
     current = sealMoment(row.id, s) ?? ""
-    if (s.courseId) {
-      const c = await moduleCompletion(svc, s.agentUserId, s.courseId)
-      if (c.error) {
-        await saveMoment(svc, input.brokerageId, row.id, before, undefined, current) // put the claim back: the agent may retry
-        return { ok: false, error: "Your Academy enrolment could not be checked, so you were not enrolled. Try again shortly." }
-      }
-      if (!c.enrolled && !c.completed) {
-        const { data: had, error: hadErr } = await svc.from("learning_assignments").select("id").eq("module_id", s.courseId).eq("agent_user_id", s.agentUserId).maybeSingle()
-        if (hadErr) {
-          await saveMoment(svc, input.brokerageId, row.id, before, undefined, current) // put the claim back: the agent may retry
-          return { ok: false, error: "Your Academy enrolment could not be checked, so you were not enrolled. Try again shortly." }
-        }
-        const res = had
-          ? await svc.from("learning_assignments").update({ status: "open", dismissed_at: null }).eq("id", (had as { id: string }).id).eq("brokerage_id", input.brokerageId).select("id")
-          : await svc.from("learning_assignments").insert({ brokerage_id: input.brokerageId, module_id: s.courseId, agent_user_id: s.agentUserId, signal_source: MOMENT_SOURCE, status: "open", signal_metadata: { coaching_moment_id: row.id, kind: s.kind } }).select("id")
-        if (res.error) {
-          await saveMoment(svc, input.brokerageId, row.id, before, undefined, current) // put the claim back: the agent may retry
-          return { ok: false, error: `You could not be enrolled: ${res.error.message}` }
-        }
-      }
+    // QZ19: the one enrollment path (enrollInMomentCourse) — the same one a course adopted after approval enrolls through.
+    const why = await enrollInMomentCourse(svc, input.brokerageId, row.id, s)
+    if (why) {
+      await saveMoment(svc, input.brokerageId, row.id, before, undefined, current) // put the claim back: the agent may retry
+      return { ok: false, error: why }
     }
   }
   if (s.mentorAgentId && !s.mentorTaskId) {
@@ -1707,7 +2099,7 @@ export async function recordMomentFeedback(svc: Svc, input: { brokerageId: strin
     }
   }
   const final = await loadMoment(svc, input.brokerageId, row.id)
-  return { ok: true, plan: await planOf(svc, row, final?.s ?? s) }
+  return { ok: true, plan: await planOf(svc, row, final?.s ?? s, input.brokerageId) }
 }
 
 /**
@@ -1715,10 +2107,15 @@ export async function recordMomentFeedback(svc: Svc, input: { brokerageId: strin
  * attempt wrote (status completed + completed_at + a quiz score). A claim from the browser, a view, or an enrolment never
  * completes anything.
  */
-async function settleMomentProgress(svc: Svc, input: { brokerageId: string; momentId: string; now?: Date }): Promise<{ completed: boolean; plan: MomentPlan | null }> {
+async function settleMomentProgress(svc: Svc, input: { brokerageId: string; momentId: string; now?: Date; records?: Map<string, { measured: number; improved: number }> | null }): Promise<{ completed: boolean; plan: MomentPlan | null }> {
   const m = await loadMoment(svc, input.brokerageId, input.momentId)
   if (!m) return { completed: false, plan: null }
-  const { row, s } = m
+  let { row, s } = m
+  // QZ19: a course the managers authored for this moment is adopted once a reviewer has published it.
+  if (!s.completedAt && !s.courseId && s.courseDraftId && s.decision !== "ignored" && (await adoptAuthoredCourse(svc, input.brokerageId, row, s)) === "adopted") {
+    const again = await loadMoment(svc, input.brokerageId, input.momentId)
+    if (again) { row = again.row; s = again.s }
+  }
   if (!s.completedAt && s.courseId) {
     const c = await moduleCompletion(svc, s.agentUserId, s.courseId)
     if (c.error) console.error(`[agent-coaching] moment ${row.id} not settled: the course completion could not be read (${c.error})`)
@@ -1727,7 +2124,7 @@ async function settleMomentProgress(svc: Svc, input: { brokerageId: string; mome
       await saveMoment(svc, input.brokerageId, row.id, s, "completed")
     }
   }
-  return { completed: !!s.completedAt, plan: await planOf(svc, row, s) }
+  return { completed: !!s.completedAt, plan: await planOf(svc, row, s, input.brokerageId, input.records) }
 }
 
 /**
@@ -1797,20 +2194,74 @@ async function measureMomentOutcome(svc: Svc, input: { brokerageId: string; mome
 
 /** The agent's own moments, newest first (their own record — tenant and agent from the session). */
 export async function listMyCoachingMoments(svc: Svc, input: { brokerageId: string; userId: string; limit?: number }): Promise<MomentPlan[]> {
-  const { data: ag } = await svc.from("agents").select("id").eq("user_id", input.userId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  const { data: ag, error: agErr } = await svc.from("agents").select("id").eq("user_id", input.userId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (agErr) { console.error(`[agent-coaching] agent read refused — no moments listed: ${agErr.message}`); return [] }
   const agentId = (ag as { id: string } | null)?.id
   if (!agentId) return []
   const { data, error } = await svc.from("tasks").select("id, description, status, created_at").eq("brokerage_id", input.brokerageId).eq("source", MOMENT_SOURCE).eq("assigned_to_agent_id", agentId).order("created_at", { ascending: false }).limit(input.limit ?? 10)
   if (error) { console.error(`[agent-coaching] moments read refused: ${error.message}`); return [] }
   const out: MomentPlan[] = []
+  const records = await courseTrackRecords(svc, input.brokerageId) // one read of the course track records for the whole list
   for (const r of (data ?? []) as MomentRow[]) {
     const s = decodeMoment(r.description, r.id)
     if (!s || s.agentUserId !== input.userId) continue
-    if (!s.completedAt && s.courseId) await settleMomentProgress(svc, { brokerageId: input.brokerageId, momentId: r.id })
+    if (!s.completedAt && (s.courseId || s.courseDraftId)) await settleMomentProgress(svc, { brokerageId: input.brokerageId, momentId: r.id, records })
     const fresh = await loadMoment(svc, input.brokerageId, r.id)
-    out.push(await planOf(svc, r, fresh?.s ?? s))
+    out.push(await planOf(svc, fresh?.row ?? r, fresh?.s ?? s, input.brokerageId, records))
   }
   return out
+}
+
+/** One coaching moment of an agent on a team the reader LEADS — the topic and progress only (see listTeamCoachingMoments). */
+export interface TeamMomentRow {
+  momentId: string
+  agentName: string
+  label: string
+  state: MomentPlan["state"]
+  lead: MomentPlan["lead"]
+  mentorName: string | null
+  course: { title: string; link: string; enrolled: boolean; completed: boolean } | null
+  pendingCourse: { title: string; state: NonNullable<MomentPlan["pendingCourse"]>["state"] } | null
+  outcome: string | null
+  raisedAt: string | null
+}
+
+/**
+ * QZ20 (wave 159 round QZ, lane QE) — TEAM HELP. The owner: team leads "should have access to the deals/transactions, listings and
+ * shopping, academy/education, support and any other areas that their team/agents work so they can step in". A team lead reads the
+ * coaching moments of the agents on the teams they LEAD (teams.team_lead_id = the SESSION user, in the SESSION tenant): the topic,
+ * where it stands, which help leads, the course and its progress, a course still waiting for a reviewer, and the measured result.
+ * Never a client's detail, the moment's evidence pointer, or a client share. A refused read is an error, never "an empty team".
+ */
+export async function listTeamCoachingMoments(svc: Svc, input: { brokerageId: string; leadUserId: string; limit?: number }): Promise<{ ok: true; teams: number; rows: TeamMomentRow[] } | { ok: false; error: string }> {
+  const { data: teams, error: tErr } = await svc.from("teams").select("id").eq("brokerage_id", input.brokerageId).eq("team_lead_id", input.leadUserId).is("deleted_at", null).limit(20)
+  if (tErr) return { ok: false, error: "Your teams could not be read just now, so your team's coaching is not shown." }
+  const teamIds = ((teams ?? []) as Array<{ id: string }>).map((t) => t.id)
+  if (teamIds.length === 0) return { ok: true, teams: 0, rows: [] }
+  const { data: ags, error: aErr } = await svc.from("agents").select("id, user_id").eq("brokerage_id", input.brokerageId).in("team_id", teamIds).limit(500)
+  if (aErr) return { ok: false, error: "Your team's agents could not be read just now, so their coaching is not shown." }
+  const userOf = new Map(((ags ?? []) as Array<{ id: string; user_id: string | null }>).filter((a) => a.user_id && a.user_id !== input.leadUserId).map((a) => [a.id, a.user_id as string]))
+  if (userOf.size === 0) return { ok: true, teams: teamIds.length, rows: [] }
+  const { data, error } = await svc.from("tasks").select("id, description, status, created_at, assigned_to_agent_id").eq("brokerage_id", input.brokerageId).eq("source", MOMENT_SOURCE).in("assigned_to_agent_id", [...userOf.keys()]).order("created_at", { ascending: false }).limit(input.limit ?? 50)
+  if (error) return { ok: false, error: "Your team's coaching could not be read just now." }
+  const records = await courseTrackRecords(svc, input.brokerageId)
+  const names = new Map<string, string>()
+  const rows: TeamMomentRow[] = []
+  for (const r of (data ?? []) as Array<MomentRow & { assigned_to_agent_id: string | null }>) {
+    const s = decodeMoment(r.description, r.id)
+    // The sealed state must name the same agent the row is assigned to, and that agent must be on a led team.
+    if (!s || r.assigned_to_agent_id !== s.agentId || userOf.get(s.agentId) !== s.agentUserId) continue
+    const plan = await planOf(svc, r, s, input.brokerageId, records)
+    const agentName = names.get(s.agentUserId) ?? (await userName(svc, s.agentUserId))
+    names.set(s.agentUserId, agentName)
+    rows.push({
+      momentId: r.id, agentName, label: plan.label, state: plan.state, lead: plan.lead, mentorName: plan.mentor?.name ?? null,
+      course: plan.course ? { title: plan.course.title, link: plan.course.link, enrolled: plan.course.enrolled, completed: plan.course.alreadyCompleted } : null,
+      pendingCourse: plan.pendingCourse ? { title: plan.pendingCourse.title, state: plan.pendingCourse.state } : null,
+      outcome: plan.outcome, raisedAt: r.created_at ?? null,
+    })
+  }
+  return { ok: true, teams: teamIds.length, rows }
 }
 
 /**
@@ -1907,8 +2358,8 @@ export async function listClientsSharedWithMe(svc: Svc, input: { brokerageId: st
  * open ones from persisted course evidence, measure the outcomes that have come due, and suggest an ORIGINAL adaptation to the
  * authors of high-performing articles. Best-effort per step; one failing agent never stops the rest.
  */
-async function runMomentSweep(svc: Svc, brokerageId: string, statsList: AgentCoachingStats[], now: Date): Promise<{ raised: number; settled: number; measured: number; adaptations: number; errors: string[] }> {
-  const out = { raised: 0, settled: 0, measured: 0, adaptations: 0, errors: [] as string[] }
+async function runMomentSweep(svc: Svc, brokerageId: string, statsList: AgentCoachingStats[], now: Date): Promise<{ raised: number; settled: number; measured: number; adaptations: number; courseRevisions: number; errors: string[] }> {
+  const out = { raised: 0, settled: 0, measured: 0, adaptations: 0, courseRevisions: 0, errors: [] as string[] }
   const byAgent = new Map(statsList.map((s) => [s.agentId, s]))
   const { data: agents } = await svc.from("agents").select("id, user_id").eq("brokerage_id", brokerageId)
   const userOf = new Map(((agents ?? []) as Array<{ id: string; user_id: string | null }>).map((a) => [a.id, a.user_id]))
@@ -1939,6 +2390,9 @@ async function runMomentSweep(svc: Svc, brokerageId: string, statsList: AgentCoa
     } catch (e) { out.errors.push((e as Error).message) }
   }
   try { out.adaptations = await suggestArticleAdaptations(svc, brokerageId) } catch (e) { out.errors.push((e as Error).message) }
+  // QZ19 OUTCOME FEEDBACK: a course that has not moved the numbers of most agents measured after passing it → its reviewers are
+  // asked to revise it (once per course).
+  try { out.courseRevisions = await suggestCourseRevisions(svc, brokerageId) } catch (e) { out.errors.push((e as Error).message) }
   return out
 }
 

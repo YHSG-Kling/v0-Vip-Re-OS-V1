@@ -4,8 +4,8 @@
  * ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  * G159-N10  COACHING MOMENTS — an authorized mentor, an Academy course with a quiz, a proven template; why it fits, the next
  *           action, the link; enrolment and the mentor's check-in only when the AGENT accepts; no client private data to a
- *           coach without existing access PLUS the agent's own grant; no credit for display; a common issue with no course is
- *           DRAFTED as an outline, never published.
+ *           coach without existing access PLUS the agent's own grant; no credit for display; a moment with no course has ONE
+ *           course AUTHORED for review (wave 159 QZ19 — it was an outline drafted on the third sighting), never published here.
  * G159-N14  KNOWLEDGE ARTICLES — an entitled agent or team drafts, edits their own draft and submits; tenant rules decide
  *           who reviews before it is tenant-public; a team's article never reaches another team or the whole tenant unless
  *           the owning broker widened it; sharing across tenants is opt-in, published, and sanitized.
@@ -347,22 +347,23 @@ async function n10() {
     check("positive control: the same agent IS offered the tenant-wide course and the proven template (so the exclusions above are not an empty catalog)", p?.course?.moduleId === COURSE && p?.template?.id === TPL)
   }
 
-  section("N10 · a COMMON issue with NO course → a DRAFT outline for review, never published")
+  // WAVE 159 round QZ (lane QE, QZ19): the owner's ruling "if there is no course then the arbiter creates it with the help of the
+  // managers" retired the three-sighting floor and the empty outline. This section asserted that WAYPOINT ("two sightings draft
+  // nothing", "the draft has no quiz"); it now asserts the RULE: no adequate course → ONE substantive course, held for a reviewer,
+  // reused by every later sighting, never published or assigned by the arbiter. The full chain is test:wave159-qe (QZ19).
+  section("N10 · NO course → the arbiter AUTHORS one course for review, never published or assigned (QZ19)")
   {
     fresh(U_AGENT, { courses: false, templates: false })
-    const ids: Array<[string, string]> = [[U_AGENT, "a"], [U_AGENT2, "b"], [U_AGENT3, "c"]]
     const plans: any[] = []
-    for (const [uid] of ids.slice(0, 2)) plans.push((await drive(() => route(svc(), { brokerageId: B1, agentUserId: uid, kind: "pricing_objection" }))).r)
-    check("positive control: two sightings with no course are NOT yet a common issue (no draft — the threshold is real)", rows("learning_modules").length === 0 && plans.every((p) => p?.plan?.courseDraftId === null), plans.map((p) => p?.plan?.courseDraftId))
-    plans.push((await drive(() => route(svc(), { brokerageId: B1, agentUserId: ids[2][0], kind: "pricing_objection" }))).r)
+    plans.push((await drive(() => route(svc(), { brokerageId: B1, agentUserId: U_AGENT, kind: "pricing_objection" }))).r)
     const drafts = rows("learning_modules")
-    check("N10 POSITIVE the third sighting makes the arbiter DRAFT one course outline", drafts.length === 1 && plans[2]?.plan?.courseDraftId === drafts[0]?.id, { n: drafts.length, id: plans[2]?.plan?.courseDraftId })
+    check("N10 POSITIVE the first sighting with no course has the arbiter author ONE course, linked from the moment", drafts.length === 1 && plans[0]?.plan?.courseDraftId === drafts[0]?.id, { n: drafts.length, id: plans[0]?.plan?.courseDraftId })
     const d = drafts[0] ?? {}
-    check("N10 NEGATIVE the outline is a DRAFT: not published, no quiz, no model author, tagged with its moment", d.status === "draft" && !d.published_at && !(d.quiz_questions && d.quiz_questions.length) && d.is_ai_generated === false && (d.gap_tags ?? []).includes("moment:pricing_objection"), d)
+    check("N10 NEGATIVE the course is HELD: pending_review, not published, no model author, tagged with its moment — and completable (a quiz)", d.status === "pending_review" && !d.published_at && d.is_ai_generated === false && (d.gap_tags ?? []).includes("moment:pricing_objection") && Array.isArray(d.quiz_questions) && d.quiz_questions.length >= 3, d)
     check("N10 NEGATIVE nothing was published or assigned from it (0 channel publications, 0 knowledge articles, 0 assignments)", rows("learning_module_channel_publications").length === 0 && rows("knowledge_articles").length === 0 && rows("learning_assignments").length === 0)
-    await drive(() => route(svc(), { brokerageId: B1, agentUserId: U_TL, kind: "pricing_objection" }))
-    check("N10 POSITIVE a fourth sighting reuses the SAME draft (idempotent per tenant + moment)", rows("learning_modules").length === 1, rows("learning_modules").length)
-    check("N10 NEGATIVE the moment offers no course (there is none to offer) — the agent is not pointed at the draft", plans[2]?.plan?.course === null, plans[2]?.plan?.course)
+    for (const uid of [U_AGENT2, U_AGENT3, U_TL]) plans.push((await drive(() => route(svc(), { brokerageId: B1, agentUserId: uid, kind: "pricing_objection" }))).r)
+    check("N10 POSITIVE every later sighting reuses the SAME course (idempotent per tenant + moment)", rows("learning_modules").length === 1 && plans.every((p) => p?.plan?.courseDraftId === d.id), { n: rows("learning_modules").length, ids: plans.map((p) => p?.plan?.courseDraftId) })
+    check("N10 NEGATIVE the moment offers no course yet (none is approved) — it says the course is waiting for a reviewer", plans[2]?.plan?.course === null && plans[2]?.plan?.pendingCourse?.state === "waiting_review", { course: plans[2]?.plan?.course, pending: plans[2]?.plan?.pendingCourse })
   }
 }
 

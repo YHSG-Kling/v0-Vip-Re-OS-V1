@@ -96,6 +96,8 @@ export function SharedWithMePanel({ items }: { items: SharedWithMe[] }) {
 }
 
 const EDITABLE = new Set(["draft", "rejected"])
+/** WAVE 159 QZ: the article's status in words (the stored value is a code). */
+const ARTICLE_STATUS: Record<string, string> = { draft: "Draft", pending_review: "Waiting for review", published: "Published", rejected: "Declined", archived: "Archived" }
 
 export function MyArticlesPanel({ articles }: { articles: MyArticle[] }) {
   const [pending, start] = useTransition()
@@ -131,8 +133,8 @@ export function MyArticlesPanel({ articles }: { articles: MyArticle[] }) {
         {list.map((a) => (
           <div key={a.id} className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-medium">{a.title}</span>
-            <Badge variant="outline">{a.status.replace("_", " ")}</Badge>
-            {a.teamScoped && <Badge variant="secondary">your team</Badge>}
+            <Badge variant="outline">{ARTICLE_STATUS[a.status] ?? "In progress"}</Badge>
+            {a.teamScoped && <Badge variant="secondary">Your team</Badge>}
             {EDITABLE.has(a.status) && (
               <>
                 <Button size="sm" variant="outline" disabled={pending} onClick={() => { setEditing(a.id); setTitle(a.title); setBody(a.body ?? "") }}>Edit</Button>

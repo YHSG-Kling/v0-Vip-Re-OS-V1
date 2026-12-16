@@ -199,10 +199,8 @@ export function renderModuleBody(c: Curriculum, footer: string): string {
   ].filter(Boolean).join("\n")
 }
 
-/** PURE: render a knowledge-gap curriculum (footer names the gap that triggered it). */
-function renderCurriculumBody(gap: KnowledgeGap, c: Curriculum): string {
-  return renderModuleBody(c, `Authored by the Recruiting Manager from a real, recurring gap: ${gap.rationale}`)
-}
+// TOMBSTONE (wave 159 round QZ, lane QE): renderCurriculumBody(gap, c) — its one caller now passes the same footer to
+// persistCourseDraft, which renders through renderModuleBody (this file, above). Survivor: persistCurriculumDraft's footer.
 
 /** PURE: who a gap's asset is for — skill gaps train agents; compliance AND support how-tos train the whole
  *  roster incl. brokers (office staff raise support tickets too). */
@@ -224,31 +222,59 @@ export const EDUCATION_PROPOSED_EVENT = "education.gap_proposed"
  * approval action fans out to knowledge_articles (the help center the ticket UI searches). Best-effort.
  */
 export async function persistCurriculumDraft(svc: Svc, brokerageId: string, gap: KnowledgeGap, curriculum: Curriculum): Promise<boolean> {
-  const { data, error } = await svc.from("learning_modules").insert({
-    brokerage_id: brokerageId,
-    title: curriculum.title,
-    summary: curriculum.summary,
-    body: renderCurriculumBody(gap, curriculum),
-    quiz_questions: curriculum.quiz as any,
-    is_ai_generated: true,
-    status: "pending_review",
-    gap_tags: [gap.topicKey],
-    audience_roles: audienceForGap(gap),
+  const r = await persistCourseDraft(svc, brokerageId, {
+    topicKey: gap.topicKey, curriculum, footer: `Authored by the Recruiting Manager from a real, recurring gap: ${gap.rationale}`,
+    audience: audienceForGap(gap),
     // Format follows the material — only video-worthy topics render on the video channel; a support how-to is an article.
     channels: channelsForFormat(resolveMaterialFormat({ topicKey: gap.topicKey, source: gap.source })),
-    estimated_minutes: gap.source === "support" ? 3 : 5,
-    required: gap.source === "compliance",
+    estimatedMinutes: gap.source === "support" ? 3 : 5, required: gap.source === "compliance", isAiGenerated: true,
+    // THE COUNTER THE PROPOSAL CARRIES — audit-only, best-effort (the draft stands without it; the measure re-gathers).
+    proposal: { source: gap.source, repeatsBefore: gap.weakCount, weaknessRatio: gap.weaknessRatio, avgScore: gap.avgScore, priority: gap.priority },
+  })
+  return "id" in r
+}
+
+/**
+ * WAVE 159 round QZ (lane QE, gate QZ19) — THE ONE INSERT of a gated course draft, shared by both authors: the curriculum
+ * author above (a recurring knowledge gap, model-written) and the coaching arbiter (lib/kernel/agent-coaching.ts
+ * authorCoachingCourse — an agent's measured bottleneck with no course, composed from the coaching playbook and the tenant's own
+ * records). Always status 'pending_review' — a person approves it through the existing door (app/actions/learning-modules-
+ * approvals.ts approveLearningModuleAction) before anyone is assigned it. The refusal is RETURNED in words (it was a bare false),
+ * so the caller can say why nothing was written. `proposal` emits the repeat-measure evidence row (lib/education/repeat-
+ * measure.ts); the coaching author omits it, because its outcome is measured per agent on the moment, not by topic repeats.
+ */
+export async function persistCourseDraft(svc: Svc, brokerageId: string, d: {
+  topicKey: string; curriculum: Curriculum; footer: string; appendix?: string | null; audience: string[]; channels: string[]
+  estimatedMinutes: number; required: boolean; isAiGenerated: boolean; extraTags?: string[]
+  proposal?: { source: string; repeatsBefore: number | null; weaknessRatio: number | null; avgScore: number | null; priority: unknown } | null
+}): Promise<{ id: string } | { error: string }> {
+  const body = [renderModuleBody(d.curriculum, d.footer), d.appendix ?? ""].filter(Boolean).join("\n\n")
+  const { data, error } = await svc.from("learning_modules").insert({
+    brokerage_id: brokerageId,
+    title: d.curriculum.title,
+    summary: d.curriculum.summary,
+    body,
+    quiz_questions: d.curriculum.quiz as any,
+    is_ai_generated: d.isAiGenerated,
+    status: "pending_review",
+    gap_tags: [d.topicKey, ...(d.extraTags ?? [])],
+    audience_roles: d.audience,
+    channels: d.channels,
+    estimated_minutes: d.estimatedMinutes,
+    required: d.required,
   }).select("id").single()
-  if (error || !data) return false
-  // THE COUNTER THE PROPOSAL CARRIES — audit-only, best-effort (the draft stands without it; the measure re-gathers).
-  try {
-    const { emitKernelEvent } = await import("@/lib/kernel/emit")
-    await emitKernelEvent({
-      event: EDUCATION_PROPOSED_EVENT, brokerageId, entityType: "learning_module", entityId: (data as { id: string }).id, auditOnly: true, client: svc,
-      metadata: { topic_key: gap.topicKey, source: gap.source, repeats_before: gap.weakCount, weakness_ratio: gap.weaknessRatio, avg_score: gap.avgScore, window_days: GAP_WINDOW_DAYS, priority: gap.priority },
-    })
-  } catch { /* evidence is best-effort */ }
-  return true
+  if (error || !data) return { error: error?.message ?? "no row came back" }
+  const id = (data as { id: string }).id
+  if (d.proposal) {
+    try {
+      const { emitKernelEvent } = await import("@/lib/kernel/emit")
+      await emitKernelEvent({
+        event: EDUCATION_PROPOSED_EVENT, brokerageId, entityType: "learning_module", entityId: id, auditOnly: true, client: svc,
+        metadata: { topic_key: d.topicKey, source: d.proposal.source, repeats_before: d.proposal.repeatsBefore, weakness_ratio: d.proposal.weaknessRatio, avg_score: d.proposal.avgScore, window_days: GAP_WINDOW_DAYS, priority: d.proposal.priority },
+      })
+    } catch { /* evidence is best-effort */ }
+  }
+  return { id }
 }
 
 /** Autonomous: author across every brokerage (rides the weekly education-delivery cron — the education owner's host;

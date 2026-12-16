@@ -102,7 +102,7 @@ const BY_URL: Record<string, string> = {
 /** For the coaching PAGE's own imports only (the importer is checked, so no other module is handed these). */
 const PAGE_SEAMS: Record<string, string> = {
   "@/lib/identity/get-agent-context": `export async function getAgentContext(){ return { ...${S}.ctx } }`,
-  "@/lib/kernel/agent-coaching": `export async function getAgentWeeklyReport(){ return null }; export async function listMyCoachingMoments(){ return [] }; export async function listClientsSharedWithMe(){ return [] }`,
+  "@/lib/kernel/agent-coaching": `export async function getAgentWeeklyReport(){ return null }; export async function listMyCoachingMoments(){ return [] }; export async function listClientsSharedWithMe(){ return [] }; export async function listTeamCoachingMoments(){ return { ok: true, teams: 0, rows: [] } }`,
   "@/lib/seller-coaching/coaching-generator": `export async function getSellerCoaching(){ return { coaching_headline: "Seller coaching", suggested_talking_points: [], common_objections: [], next_action_prompt: "", success_signals: [], risk_signals: [] } }`,
   "@/app/actions/buyer-coaching": `export async function getBuyerCoaching(i){ return ${S}.buyer(i) }`,
   "@/app/actions/assistant": `export async function getCoachingTips(){ return { tips: [] } }`,

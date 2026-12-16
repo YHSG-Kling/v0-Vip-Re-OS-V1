@@ -397,6 +397,9 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
       { id: 'overdue', label: 'Overdue', href: '/dashboard/overdue', icon: 'AlertCircle' },
       { id: 'forms-library', label: 'Forms Library', href: '/dashboard/forms', icon: 'ClipboardList' },
       { id: 'approvals', label: 'Approvals', href: '/approvals', icon: 'CheckSquare', badgeKey: 'pending_approvals' },
+      // WAVE 159 QZ: the broker owner is who approverFor asks to review a coaching course or an
+      // agent's article, and the review notice names this page; it had no entry in their menu.
+      { id: 'learning-module-approvals', label: 'Learning Module Approvals', href: '/dashboard/admin/learning-modules/approvals', icon: 'CheckSquare' },
       // Tenant-parity: the Command Center (AI-teammate roster, earned autonomy, trust
       // meter, QBR, autonomy-halt banner) had no nav entry for ANY role — reachable
       // only from QBR email deep-links. It is the principal's room; link it.
@@ -1118,6 +1121,14 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
       // team's CONTACTS, the lead desk is broker/admin + platform staff only.
       { id: 'transactions', label: 'Transactions', href: '/dashboard/transactions', icon: 'FileText' },
       { id: 'agent-roster', label: 'My Team', href: '/dashboard/team', icon: 'UserCheck' },
+      // WAVE 159 round QZ (lane QE, QZ20). Owner: team leads "should have access to ... academy/education, support and any other
+      // areas that their team/agents work so they can step in". The coaching page shows a lead their team's coaching; the Academy
+      // and Help & Support are where their agents learn and ask; the approvals queue is where a lead decides their team's articles.
+      // All four pages already admitted a team lead; none was in this sidebar, so a lead reached them only by typing the address.
+      { id: 'coaching', label: 'Training & Coaching', href: '/dashboard/coaching', icon: 'Award' },
+      { id: 'academy', label: 'Academy', href: '/academy', icon: 'BookOpen' },
+      { id: 'learning-module-approvals', label: 'Learning Module Approvals', href: '/dashboard/admin/learning-modules/approvals', icon: 'CheckSquare' },
+      { id: 'help-support', label: 'Help & Support', href: '/dashboard/help', icon: 'LifeBuoy' },
       // Orphan-route sweep (lane G): the TEAM-scope AI Identity Studio was
       // reachable from nothing. It is not a duplicate of the admin block's
       // 'ai-identity' (/dashboard/admin/ai-identity): that one edits the

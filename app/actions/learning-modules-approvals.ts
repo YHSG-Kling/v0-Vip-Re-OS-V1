@@ -182,11 +182,13 @@ export async function approveLearningModuleAction(
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
-  const { data: m } = await svc
+  // WAVE 159 round QZ (lane QE): the read's error is READ — a refused read answered "Module not found".
+  const { data: m, error: readErr } = await svc
     .from("learning_modules")
-    .select("brokerage_id, status, required, quiz_questions, team_id, authored_by, title, summary, body")
+    .select("brokerage_id, status, required, quiz_questions, team_id, authored_by, title, summary, body, gap_tags")
     .eq("id", moduleId)
     .maybeSingle()
+  if (readErr) return { ok: false, error: "The module could not be read, so nothing was decided. Try again shortly." }
   if (!m) return { ok: false, error: "Module not found" }
   if (m.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
   const mr = await moduleReach(svc, auth)
@@ -215,7 +217,10 @@ export async function approveLearningModuleAction(
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "academy.learning_module.approve", actor: { type: "user", userId: auth.userId }, subject: { type: "learning_module", id: moduleId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
   const now = new Date().toISOString()
-  const { error } = await svc
+  // WAVE 159 round QZ (lane QE): the write is pinned to the SESSION tenant and is a compare-and-set on 'pending_review', and the
+  // rows it changed are COUNTED — an UPDATE that matches nothing resolves with no error (CLAUDE.md §3), so a module another
+  // reviewer decided a moment ago (or one moved out of review) used to report "approved" while nothing was written.
+  const { data: changed, error } = await svc
     .from("learning_modules")
     .update({
       status:       "published",
@@ -225,11 +230,26 @@ export async function approveLearningModuleAction(
       updated_at:   now,
     })
     .eq("id", moduleId)
+    .eq("brokerage_id", auth.brokerageId)
+    .eq("status", "pending_review")
+    .select("id")
   if (error) return { ok: false, error: error.message }
+  if ((changed ?? []).length !== 1) return { ok: false, error: "This module was decided by someone else a moment ago, so nothing changed. Refresh to see where it stands." }
 
   revalidatePath("/dashboard/admin/learning-modules/approvals")
   return { ok: true }
   })
+  // WAVE 159 round QZ (lane QE, QZ19): a course the coaching arbiter authored for a teachable moment is adopted by every moment
+  // waiting on it as soon as it is approved — the agent gets the course link, an accepted moment enrolls them, and they are told
+  // (lib/kernel/agent-coaching.ts adoptPublishedCoachingCourse). Best-effort: the approval stands either way; a moment not
+  // adopted now is adopted at the agent's next visit or the weekly sweep.
+  if ("ok" in r && r.ok && ((m as { gap_tags?: string[] | null }).gap_tags ?? []).some((t) => t.startsWith("moment:"))) {
+    try {
+      const { adoptPublishedCoachingCourse } = await import("@/lib/kernel/agent-coaching")
+      const a = await adoptPublishedCoachingCourse(svc, { brokerageId: auth.brokerageId, moduleId })
+      if (a.error) console.error(`[learning-modules-approvals] approved course not yet adopted by its coaching moments: ${a.error}`)
+    } catch (e) { console.error("[learning-modules-approvals] coaching adoption failed:", e instanceof Error ? e.message : e) }
+  }
   return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
@@ -244,11 +264,12 @@ export async function rejectLearningModuleAction(
   }
 
   const svc = createServiceClient()
-  const { data: m } = await svc
+  const { data: m, error: readErr } = await svc
     .from("learning_modules")
     .select("brokerage_id, status, team_id")
     .eq("id", moduleId)
     .maybeSingle()
+  if (readErr) return { ok: false, error: "The module could not be read, so nothing was decided. Try again shortly." }
   if (!m) return { ok: false, error: "Module not found" }
   if (m.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
   const mr = await moduleReach(svc, auth)
@@ -264,7 +285,7 @@ export async function rejectLearningModuleAction(
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "academy.learning_module.reject", actor: { type: "user", userId: auth.userId }, subject: { type: "learning_module", id: moduleId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
   const now = new Date().toISOString()
-  const { error } = await svc
+  const { data: changed, error } = await svc
     .from("learning_modules")
     .update({
       status:           "rejected",
@@ -274,7 +295,11 @@ export async function rejectLearningModuleAction(
       updated_at:       now,
     })
     .eq("id", moduleId)
+    .eq("brokerage_id", auth.brokerageId)
+    .eq("status", "pending_review")
+    .select("id")
   if (error) return { ok: false, error: error.message }
+  if ((changed ?? []).length !== 1) return { ok: false, error: "This module was decided by someone else a moment ago, so nothing changed. Refresh to see where it stands." }
 
   revalidatePath("/dashboard/admin/learning-modules/approvals")
   return { ok: true }
