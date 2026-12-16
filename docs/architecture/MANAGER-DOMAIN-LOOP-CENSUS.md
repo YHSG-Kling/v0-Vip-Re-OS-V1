@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 753 · `read-surface` 433 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 184 · `registry-only` 0 · `proof-unregistered` 0 — of 1600 rows, over 5525 source files.
+Classes: `loop-complete` 753 · `read-surface` 433 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 185 · `registry-only` 0 · `proof-unregistered` 0 — of 1601 rows, over 5526 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 117 domains
 
@@ -1369,7 +1369,7 @@ Classes: `loop-complete` 753 · `read-surface` 433 · `partial` 229 · `writes-u
 | `membership_transfer_and_closed_history_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qm2` |
 | `round_y_review_coaching_and_knowledge` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrd` |
 
-## Compliance Officer (`compliance_officer`) — 134 domains
+## Compliance Officer (`compliance_officer`) — 135 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1505,6 +1505,7 @@ Classes: `loop-complete` 753 · `read-surface` 433 · `partial` 229 · `writes-u
 | `review_repairs_portal_artifacts_video_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zra` |
 | `round_y_review_consent_voice_marketing` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yrb` |
 | `route_manifest_and_shared_shell_round_qz` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-qu0` |
+| `running_app_command_center_by_role_fa` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fa` |
 | `staff_admin_support_doors_reach_and_platform_role` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-a4` |
 | `website_acknowledgment_cookie_choices_and_phone_is_not_consent` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-e1` |
 
