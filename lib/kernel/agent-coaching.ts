@@ -459,7 +459,7 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
   // ── Deal health (active deals trending healthy vs at-risk) ──
   if (stats.activeDeals > 0 && stats.avgHealthScore != null) {
     if (stats.avgHealthScore >= STRONG_HEALTH) {
-      strengths.push(`Your ${stats.activeDeals} active deal${stats.activeDeals === 1 ? "" : "s"} are healthy (avg health ${stats.avgHealthScore}/100) — you're staying on top of your pipeline.`)
+      strengths.push(`Your ${stats.activeDeals} active deal${stats.activeDeals === 1 ? " is" : "s are"} healthy (avg health ${stats.avgHealthScore}/100) — you're staying on top of your pipeline.`)
     } else if (stats.avgHealthScore <= WEAK_HEALTH) {
       candidates.push({ key: "deal_health", value: stats.avgHealthScore, line: WEAK_HEALTH, sample: stats.activeDeals,
         text: `Your active deals are running at-risk (avg health ${stats.avgHealthScore}/100). At-risk deals fall apart quietly — a deadline + contingency sweep this week protects them.`,

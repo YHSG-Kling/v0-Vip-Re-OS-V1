@@ -417,6 +417,8 @@ async function main() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see above
     const fr: any = fullRun.value
     check("G3 Coaching's win line carries the home's figure: \"$22,572 GCI year-to-date\" over 2 closings", (fr?.wins ?? []).some((w: string) => /2 closings booked \(\$22,572 GCI year-to-date\)/.test(w)), fr?.wins ?? fullRun.threw)
+    check("G3 one deal in escrow reads \"Your 1 active deal is healthy\" (it said \"1 active deal are healthy\")",
+      (fr?.wins ?? []).some((w: string) => /Your 1 active deal is healthy/.test(w)) && !(fr?.wins ?? []).some((w: string) => /active deals? are healthy/.test(w) && /Your 1 /.test(w)), fr?.wins ?? null)
     const said = [fr?.top_recommendation, fr?.why_this_focus, ...(fr?.gaps ?? []), ...(fr?.focus_evidence ?? []), ...(fr?.deal_focus !== fr?.top_recommendation ? [fr?.deal_focus] : [])].filter(Boolean).join(" ¶ ")
     check("G3 the focused gap (buyer consultation 40/100) is stated ONCE across what the report draws — it was the focus, an \"area to improve\" and the evidence line",
       occurrences(said, "40/100") === 1, said.slice(0, 600))
