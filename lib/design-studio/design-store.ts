@@ -346,7 +346,7 @@ function approvalOf(row: Row, approvalReopened: (row: Row) => boolean): DesignSu
 
 /** The studio's opening read: the brand kit, the gallery (first-party + this tenant's templates), the seat's designs. */
 /** The gallery opened FROM somewhere in the app (round QZ, lane QT — owner: "template gallery should be used in the app"): a
- *  listing page, a contact, the newsletter desk, the Academy or the brand kit hands the studio the listing it was opened for. The
+ *  listing page, a contact, the brand kit, the Academy or the command palette opens it, and a listing page names its listing. The
  *  listing is read through the SAME scope every listing binding is held to (listDesignListings), so a listing outside the actor's
  *  scope or tenant is refused by name — never previewed, never bound — and a refused read refuses the open (fail closed). */
 async function galleryListing(actor: DesignActor, deps: DesignDeps, listingId: unknown): Promise<{ ok: true; listing: DesignListingFacts | null } | Fail> {

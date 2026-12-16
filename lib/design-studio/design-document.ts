@@ -4215,8 +4215,8 @@ export const DESIGN_TEMPLATES: readonly DesignTemplate[] = TEMPLATE_DEFS.map((d)
 export const designTemplateById = (id: string) => DESIGN_TEMPLATES.find((t) => t.id === id) ?? null
 
 // ═══ THE GALLERY IN THE APP (wave 159 round QZ, lane QT — owner: "template gallery should be used in the app.") ════════════════
-// The gallery is opened from wherever a printed or digital piece starts — a listing, a contact, the newsletter desk, the Academy,
-// the brand kit — by ONE link shape, read back by ONE reader. A purpose orders the gallery (that purpose's templates first, the
+// The gallery is opened from wherever a printed or digital piece starts — a listing, a contact, the brand kit, the Academy,
+// the command palette — by ONE link shape, read back by ONE reader. A purpose orders the gallery (that purpose's templates first, the
 // rest after, nothing hidden); a listing (when the link carries one) is read by the store through the actor's listing scope.
 
 /** The purposes a gallery link may carry, in the order the gallery's filter shows them. Membership is DERIVED from each artifact

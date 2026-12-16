@@ -40,7 +40,7 @@ function normalizeCampaignId(raw: string | string[] | undefined): string | null 
 }
 
 // `?design=gallery&for=<purpose>&listing=<uuid>` (wave 159 round QZ, lane QT — owner: "template gallery should be used in the
-// app"): a listing page, a contact, the newsletter desk, the Academy or the brand kit opens the Design Studio's gallery here,
+// app"): a listing page, a contact, the brand kit, the Academy or the command palette opens the Design Studio's gallery here,
 // on the Command tab where the studio lives. Only the SHAPE is checked here (a short lowercase purpose word and a uuid); the
 // editor reads the purpose against the gallery's own vocabulary (design-document readDesignGalleryRequest) and the store reads
 // the listing through the actor's listing scope — a listing outside it is refused by name, never previewed or bound.
