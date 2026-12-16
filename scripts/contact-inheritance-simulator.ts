@@ -86,12 +86,28 @@ function resolveRoute(): string {
 /** Minimal chainable mock: agents lookups return `agentRow`; contacts.insert captures the row. */
 function mockSupabase(agentRow: { location_id: string | null; team_id: string | null } | null, captured: { contact?: any }) {
   const make = (table: string) => {
+    // Wave 159 QZ10 (lane QM1): the survivor first asks whether the lead already converted (a fresh `leads.contact_id` read
+    // and a promotion-marker probe — both find nothing here) and links the lead by a compare-and-set update it COUNTS, so
+    // the mock answers those too: the link lands on the one lead row.
+    let op: "select" | "insert" | "update" | "delete" = "select"
     const b: any = {
       select: () => b,
       eq: () => b,
-      insert: (row: any) => { captured.contact = row; return b },
+      like: () => b,
+      // QZ10 follow-up: the survivor asks whether the person is ALREADY a contact here (the named duplicate, the same email,
+      // the same number) — these reads find nothing in this fixture, so every conversion below still writes a new contact.
+      ilike: () => b,
+      in: () => b,
+      order: () => b,
+      is: () => b,
+      limit: () => b,
+      // Only the CONTACT insert is the captured row (the conversion's action-ledger row is an insert too — LAW 5).
+      insert: (row: any) => { op = "insert"; if (table === "contacts") captured.contact = row; return b },
+      update: () => { op = "update"; return b },
+      delete: () => { op = "delete"; return b },
       maybeSingle: async () => ({ data: table === "agents" ? agentRow : null, error: null }),
       single: async () => ({ data: { id: "contact-1" }, error: null }),
+      then: (resolve: any) => resolve(op === "update" && table === "leads" ? { data: [{ id: "lead-1" }], error: null } : { data: [], error: null }),
     }
     return b
   }

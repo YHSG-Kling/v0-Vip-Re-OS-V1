@@ -310,8 +310,8 @@ export async function mergeOrUpdateContactIfDuplicate(params: {
 
 // ─── COMMAND 3: createOrUpdateContactFromDirectIntake ────────────────────────
 /**
- * The CRM's STAFF create (createContactManually: the CRM add dialog, the transaction sheet, the widget callback) and the lead
- * desk's manual conversion (convertLeadToContact).
+ * The CRM's STAFF create (createContactManually: the CRM add dialog, the transaction sheet, the widget callback). The lead desk's
+ * manual conversion no longer rides it (wave 159 QZ10: it converts through contact-creator.ts createContactFromLead; COMMAND 6).
  *
  * WAVE 148 (148Z — owner ruling 4 "all seven doors on the same door"; lane 148B Still open 1): THE DEDUPE AND THE INSERT RIDE
  * THE ONE DOOR. TOMBSTONE: this command kept its own `resolveCanonicalPerson` dedupe, its own `mergeOrUpdateContactIfDuplicate`
@@ -494,7 +494,7 @@ export async function createContactManually(
   // automatic invite lives here and calls the SAME function the converters call — one
   // email channel, one idempotency (UNIQUE(contact_id) + the welcome ledger tag), no
   // copy (§6). It is NOT placed in createOrUpdateContactFromDirectIntake: the manual
-  // lead-desk converter (convertLeadToContact, below) also creates through that, and
+  // lead-desk converter (convertLeadToContact, below; it creates through createContactFromLead since wave 159 QZ10)
   // calls deliverConversionWelcome itself after linking the lead.
   //
   // ONLY A NEW ROW: a dedup merge onto an existing contact is not "a new contact", and
@@ -668,8 +668,7 @@ export async function createLeadOnlyRecordForAcquisitionSource(params: {
 
 // ─── COMMAND 6: convertLeadToContact ─────────────────────────────────────────
 /**
- * Converts a leads row to a full contacts row after consent is established.
- * Sets leads.contact_id, creates the contact, writes lifecycle events.
+ * The lead desk's MANUAL conversion door: a qualified lead becomes a contact of the agent the lead is assigned to.
  *
  * QUALIFICATION GATE (owner, round 37): "leads are promoted and converted to
  * contacts once qualified." This command is the canonical MANUAL conversion
@@ -678,24 +677,43 @@ export async function createLeadOnlyRecordForAcquisitionSource(params: {
  * handleLeadAssigned) enforces the same gate in assignment-engine Step 2 —
  * both doors check server-side; neither can convert an unqualified lead.
  * Idempotent: an already-converted lead returns its existing contact.
+ *
+ * TOMBSTONE (wave 159, round QZ, lane QM1 — gate QZ10, §1 merge onto the survivor). This door used to build its OWN contact:
+ * a narrow lead read (fourteen columns, its error unread) handed five fields — names, email, phone, source — to
+ * createOrUpdateContactFromDirectIntake, so the secondary phone, the address and mailing address, the consent provenance
+ * (when, from where, with what words), every suppression flag (DNC, call stop, opt-outs), the ISA's qualification, the
+ * enrichment profile and the attribution were dropped at the hop; and it passed `tcpa_consent: params.tcpaConsent`, which its
+ * one caller (app/actions/lead-lifecycle.ts) set to `true` for every conversion — a TCPA consent the person never gave,
+ * written on the person's record by a button. SURVIVOR: lib/contact-promotion/contact-creator.ts:193 createContactFromLead (the
+ * lossless converter the automatic lane and the promotion service already use; it carries the lead's own consent and never
+ * creates one) followed by lib/contact-promotion/history-carry.ts carryLeadHistoryToContact (the link, the re-point of the
+ * lead's calls / consent ledger / messages onto the contact) — the same two calls, in the same order, as the other two doors.
+ * The `tcpaConsent` / `consentSource` parameters are gone: there is nothing a caller may assert here. The door's own duties
+ * stay: the qualification gate, the 'assigned' stamp, the deactivation, the audience promote, the event, arming the ISA and
+ * the welcome. Its same-person merge (an active contact here, same email or phone) moved too: contact-creator.ts:838.
  */
 export async function convertLeadToContact(params: {
   leadId: string
   brokerageId: string
+  /** agents.id of the agent the lead is assigned to (the caller checked it against leads.agent_id). */
   agentId: string
-  tcpaConsent: boolean
-  consentSource: string
-}): Promise<CRMContactResult> {
+  /** users.id of the SESSION's user who pressed convert — the action ledger's actor (LAW 5). Never a request body's. */
+  initiatedByUserId?: string | null
+}): Promise<CRMContactResult & { carry?: ContactCreationResult["carry"]; linkedExisting?: ContactCreationResult["linkedExisting"] }> {
   const supabase = createServiceClient()
   const now = new Date().toISOString()
 
-  const { data: lead } = await supabase
+  // The FULL row: the survivor is lossless only when it is handed every column. Read, not swallowed (§3).
+  const { data: lead, error: leadReadError } = await supabase
     .from("leads")
-    .select("id, first_name, last_name, email, phone, phone_digits, lead_type, source, source_family, source_channel, source_subtype, motivation_type, lead_stage, contact_id")
+    .select("*")
     .eq("id", params.leadId)
     .eq("brokerage_id", params.brokerageId)
     .maybeSingle()
 
+  if (leadReadError) {
+    return { success: false, error: `The lead could not be read: ${leadReadError.message}` }
+  }
   if (!lead) {
     return { success: false, error: "Lead not found" }
   }
@@ -716,131 +734,95 @@ export async function convertLeadToContact(params: {
     }
   }
 
-  // Map lead_type → a VALID contacts.contact_type. A raw cast of lead_type
-  // (e.g. "motivated_seller") would violate the CHECK. Derive persona from
-  // motivation_type. An 'investor' lead is a BUYER whose persona is 'investor'
-  // (owner ruling 2026-08-31: "investor is a persona and not a contact type";
-  // m589 admits the persona, m593 retires the type).
-  const lt = (lead.lead_type ?? "").toLowerCase()
-  const contactType: "buyer" | "seller" | "both" =
-    lt.includes("seller") ? "seller" : lt === "both" ? "both" : "buyer"
-  const mt = (lead.motivation_type ?? "").toLowerCase()
-  // NOTE the foreclosure arm: this used to write 'motivated_seller', a value
-  // contacts_contact_persona_check has NEVER admitted — Postgres refused the
-  // whole row (23514, §3) for every foreclosure-motivated conversion. The
-  // persona names the SITUATION; 'foreclosure' is that situation. Urgency lives
-  // on lead_temperature and the scraped signal record, never in the persona.
-  const contactPersona =
-    lt === "investor" ? "investor"
-    : mt === "probate" ? "probate"
-    : mt === "divorce" ? "divorce"
-    : (mt === "foreclosure" || mt === "pre_foreclosure") ? "foreclosure"
-    : mt === "fsbo" ? "fsbo"
-    : undefined
-
-  const result = await createOrUpdateContactFromDirectIntake({
-    first_name:    lead.first_name ?? "Unknown",
-    last_name:     lead.last_name ?? "",
-    email:         lead.email ?? null,
-    phone:         lead.phone ?? null,
-    contact_type:  contactType,
-    contact_persona: contactPersona,
-    tcpa_consent:  params.tcpaConsent,
-    agent_id:      params.agentId,
-    brokerage_id:  params.brokerageId,
-    source: {
-      source:         lead.source ?? "lead_conversion",
-      source_family:  lead.source_family ?? "acquisition",
-      source_channel: lead.source_channel ?? "digital",
-      source_subtype: lead.source_subtype ?? null,
-    },
-  })
-
-  if (!result.success || !result.contactId) {
-    return result
+  // The contact goes to an ACTIVE agent of THIS brokerage (the promotion service's Step 4, the same rule). agents.id is not
+  // users.id (23503), so the agent row is also where the audience step below crosses to users.id.
+  const { data: agentRow, error: agentErr } = await supabase
+    .from("agents")
+    .select("id, user_id")
+    .eq("id", params.agentId)
+    .eq("brokerage_id", params.brokerageId)
+    .eq("is_active", true)
+    .maybeSingle()
+  if (agentErr) {
+    return { success: false, error: `The assigned agent could not be checked: ${agentErr.message}` }
+  }
+  if (!agentRow) {
+    return { success: false, error: "The lead's assigned agent is not an active agent of this brokerage." }
   }
 
-  // ── Link lead → contact, THEN close the lead out ──────────────────────────
-  //
-  // THE CONVERTER GAP (closed here). Three converters exist and they did not
-  // agree on what a conversion writes. This one — the MANUAL lead-desk lane —
-  // stamped `contact_id`, `lifecycle_state` and `converted_at` and stopped:
-  // it never set `is_active=false`, never released `ai_isa_owner`, and never
-  // closed `sequence_enrollments`. So a lead converted through this door stayed
-  // ACTIVE and stayed ENROLLED, and therefore sailed through every downstream
-  // "is_active === false" stop the other two converters relied on. That is the
-  // leak that let the AI ISA, the stale-lead sweeps and the campaign sequences
-  // keep working a person who had already become a client.
-  //
-  // Closed by DELEGATION, not by a third copy (CLAUDE.md §6): the deactivation
-  // is `lib/contact-promotion/lead-deactivator.ts:deactivateLead`, the same one
-  // the promotion service uses. One implementation, three callers.
-  //
-  // NOT reconciled here, and deliberately reported rather than quietly changed:
-  // `lifecycle_state`. This writes 'assigned'; `LEAD_CONVERTED_STATE`
-  // (lib/lead-pipeline/lead-lifecycle.ts:51) is 'representation' and NOTHING
-  // writes it. Moving this to 'representation' is not a one-liner — the
-  // transition graph in lib/kernel/lead-acquisition-handlers.ts:19-24 admits
-  // only assigned→appointment→representation, that file declares itself the
-  // column's ONLY writer, and the readers of 'assigned' live in files this lane
-  // does not own. The conversion GUARD therefore keys on `contact_id`, which is
-  // the one marker every converter writes and every reader can trust.
-  const { error: convertStampErr } = await supabase
-    .from("leads")
-    .update({
-      contact_id:      result.contactId,
-      lifecycle_state: "assigned",
-      converted_at:    now,
-      updated_at:      now,
-    })
-    .eq("id", params.leadId)
-  if (convertStampErr) console.error(`[kernel/crm] lead NOT stamped converted (contact_id/lifecycle) — the conversion guard will not see it: ${convertStampErr.message}`)
+  const { createContactFromLead, resolveContactType } = await import("@/lib/contact-promotion/contact-creator")
+  const conversion = await createContactFromLead(supabase, {
+    leadId: params.leadId,
+    lead,
+    agentId: params.agentId,
+    brokerageId: params.brokerageId,
+    initiatedBy: { door: "lead desk", userId: params.initiatedByUserId ?? null },
+  })
+  if (conversion.error || !conversion.contactId) {
+    return { success: false, error: conversion.error ?? "The contact could not be created." }
+  }
+  // `isDuplicate` keeps its meaning for every guard below: no NEW contact was made — this lead was already a contact (a retry,
+  // or a concurrent conversion won), or its person already was one and the lead was linked to that record (`mergedIntoId`, the
+  // dedupe merge's own spelling on this result). Nothing new is announced, no welcome goes out, and the ISA is not re-armed on
+  // an existing contact an agent may have switched off; the history carry and the deactivation below still run.
+  const result: CRMContactResult & { carry?: ContactCreationResult["carry"]; linkedExisting?: ContactCreationResult["linkedExisting"] } = {
+    success: true,
+    contactId: conversion.contactId,
+    isDuplicate: conversion.reused === true || !!conversion.linkedExisting,
+    ...(conversion.linkedExisting ? { mergedIntoId: conversion.contactId, linkedExisting: conversion.linkedExisting } : {}),
+    carry: conversion.carry,
+  }
+  const contactType = resolveContactType(lead.motivation_type, lead.lead_type)
 
-  // is_active=false + ai_isa_owner=false + sequence_enrollments closed.
-  // Best-effort by construction: the contact EXISTS, and a deactivation failure
-  // must not unwind a successful conversion — but it is READ and reported, never
-  // swallowed, because an active converted lead is the exact shape this whole
-  // guard exists to prevent.
+  // ── THE LINK AND THE HISTORY CARRY — the survivor's second call, as in the other two doors ─────────────────────────────
+  {
+    const { carryLeadHistoryToContact } = await import("@/lib/contact-promotion/history-carry")
+    const carry = await carryLeadHistoryToContact(supabase, {
+      leadId: params.leadId,
+      contactId: conversion.contactId,
+      brokerageId: params.brokerageId,
+    })
+    for (const w of carry.warnings) console.error(`[crm] history carry: ${w}`)
+  }
+
+  // `lifecycle_state`: this door stamps 'assigned' (the link and converted_at are the carry's). NOT reconciled here, and
+  // deliberately reported rather than quietly changed: `LEAD_CONVERTED_STATE` (lib/lead-pipeline/lead-lifecycle.ts:51) is
+  // 'representation' and NOTHING writes it — the transition graph in lib/kernel/lead-acquisition-handlers.ts admits only
+  // assigned→appointment→representation and that file declares itself the column's only writer. The conversion GUARD keys
+  // on `contact_id`, the one marker every converter writes and every reader can trust. Rows counted (§3).
+  {
+    const { data: stamped, error: convertStampErr } = await supabase
+      .from("leads")
+      .update({ lifecycle_state: "assigned", updated_at: now })
+      .eq("id", params.leadId)
+      .eq("brokerage_id", params.brokerageId)
+      .select("id")
+    if (convertStampErr || !Array.isArray(stamped) || stamped.length !== 1) {
+      console.error(`[kernel/crm] lead ${params.leadId} NOT stamped 'assigned': ${convertStampErr?.message ?? `matched ${Array.isArray(stamped) ? stamped.length : 0} rows`}`)
+    }
+  }
+
+  // is_active=false + ai_isa_owner=false + sequence_enrollments closed — THE one implementation
+  // (lib/contact-promotion/lead-deactivator.ts:deactivateLead), the same the other two doors call. Best-effort by
+  // construction: the contact EXISTS, and a deactivation failure must not unwind a conversion — but it is READ and reported,
+  // because an active converted lead is the exact shape the conversion-finality guard exists to prevent.
   {
     const { deactivateLead } = await import("@/lib/contact-promotion/lead-deactivator")
     const deactivated = await deactivateLead(supabase, params.leadId)
     if (!deactivated.success) {
       console.error(
-        `[crm] lead ${params.leadId} converted to contact ${result.contactId} but was NOT deactivated: ${deactivated.error ?? "unknown error"} — ` +
+        `[crm] lead ${params.leadId} converted to contact ${conversion.contactId} but was NOT deactivated: ${deactivated.error ?? "unknown error"} — ` +
           `the lead is still is_active=true and may still be picked up by lead-keyed sweeps.`,
       )
     }
   }
 
-  // PROMOTE THE NEW CONTACT INTO THE AGENT'S RETARGETING AUDIENCE.
-  //
-  // MERGED ONTO THIS SURVIVOR (§1) from the automatic lane, which has always done
-  // it (lib/kernel/lead-acquisition-handlers.ts, inside handleLeadAssigned) while
-  // this MANUAL lane never did. `onLeadConvertedForAudience` had exactly ONE
-  // caller in the tree, and it was that one — so a lead a broker converted by hand
-  // stayed out of the agent's Meta audience while an identical lead converted
-  // automatically went in. Same business fact, two outcomes, decided by which
-  // button someone pressed.
-  //
-  // agentUserId IS A users.id, AND params.agentId IS AN agents.id. Those id spaces
-  // are DISJOINT here (23503 on the FK), so the agents row is crossed via
-  // `user_id` rather than passing agentId straight through — passing it would not
-  // error, it would just silently match no audience row and promote nobody, which
-  // is how this kind of wire looks connected while doing nothing.
-  //
-  // Non-blocking and best-effort by construction: a retargeting push must never
-  // unwind a completed conversion. The failure is logged, not swallowed.
+  // PROMOTE THE NEW CONTACT INTO THE AGENT'S RETARGETING AUDIENCE (merged onto this door from the automatic lane, §1).
+  // agentUserId IS A users.id, crossed from the agents row read above — passing agents.id would silently match no audience
+  // row. Non-blocking and best-effort: a retargeting push must never unwind a completed conversion; logged, not swallowed.
   if (!result.isDuplicate) {
     try {
-      const { data: agentRow, error: agentErr } = await supabase
-        .from("agents")
-        .select("user_id")
-        .eq("id", params.agentId)
-        .maybeSingle()
-      const agentUserId = (agentRow as { user_id?: string | null } | null)?.user_id ?? null
-      if (agentErr) {
-        console.error(`[crm] audience promote skipped — agents.user_id unreadable for ${params.agentId}: ${agentErr.message}`)
-      }
+      const agentUserId = (agentRow as { user_id?: string | null }).user_id ?? null
       const { onLeadConvertedForAudience } = await import("@/lib/audiences/audience-sync")
       void onLeadConvertedForAudience({
         contactId:   result.contactId as string,
@@ -935,9 +917,9 @@ export async function convertLeadToContact(params: {
   // reason to pay for the lookup twice.
   //
   // BEST EFFORT, like the other two callers: never throws, never unwinds a completed
-  // conversion. `contactType` is the same `"buyer" | "seller" | "both"` this function
-  // already derived above for `createOrUpdateContactFromDirectIntake`; `lead` still carries
-  // first_name / last_name from the read at the top of this function.
+  // conversion. `contactType` is the survivor's own decision (resolveContactType — the same
+  // function that typed the contact just written); `lead` still carries first_name /
+  // last_name from the read at the top of this function.
   if (!result.isDuplicate) {
     try {
       const { deliverConversionWelcome } = await import("@/lib/contact-promotion/conversion-welcome")
@@ -1545,3 +1527,6 @@ export async function generateContactFollowupDraft(params: {
  * the unsubscribe endpoint came to report suppressions it had not performed. The
  * survivor now returns AddSuppressionResult and every caller checks it.
  * ───────────────────────────────────────────────────────────────────────────── */
+
+// Imported at the foot (wave 159 QZ10) so the file:line references other files hold into this one stay true.
+import type { ContactCreationResult } from "@/lib/contact-promotion/contact-creator"

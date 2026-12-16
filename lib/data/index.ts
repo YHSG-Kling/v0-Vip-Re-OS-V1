@@ -9,7 +9,7 @@ export { getServiceDeliveryMetrics, getTransactionRisks } from "./serviceDeliver
 // 35 % net margin nobody measured, a fixed 15-minute speed-to-lead and a fixed 12-minute response time. The broker
 // KPIs a broker actually sees live in the survivors, each reading on the caller's session (the first two take the
 // tenant from the session; the third reads with the session's RLS client, its brokerage argument only narrows):
-//   · app/actions/agents.ts:1049 getBrokerageStats — month and last-month GCI from RECORDED agent_commissions
+//   · app/actions/agents.ts:1031 getBrokerageStats — month and last-month GCI from RECORDED agent_commissions
 //     .gross_commission, live deals, active agents, open compliance flags (rendered by app/dashboard/brokerage/page.tsx);
 //   · app/actions/multi-persona.ts:47 getBrokerageDashboard — the active agents roster (agents, not
 //     user_brokerage_roles), live transactions and volume, behind the team panel on the same page;

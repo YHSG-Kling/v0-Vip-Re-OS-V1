@@ -91,7 +91,7 @@ export function AgentCommandStrip({
           {/* Radar pills */}
           <div className="flex flex-wrap gap-2 mt-3">
             <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/20 text-amber-200">
-              {hotLeadsCount} leads showing strong intent
+              {hotLeadsCount} contacts showing strong intent
             </span>
             {dealsAtRiskCount > 0 ? (
               <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-red-500/20 text-red-200">
