@@ -31,9 +31,9 @@ import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { Loader2, Mic, Square, Send, CheckCircle2, ShieldAlert, HelpCircle, Sparkles } from "lucide-react"
+import { Loader2, Mic, Square, Send, CheckCircle2, ShieldAlert, HelpCircle, Sparkles, Undo2 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { IntentInterpretation, IntentScreen } from "@/lib/voice-admin/intent-interface"
+import type { DraftField, IntentInterpretation, IntentScreen } from "@/lib/voice-admin/intent-interface"
 import type { IntentExecution } from "@/lib/voice-admin/intent-interface-live"
 
 interface DoorResponse {
@@ -56,11 +56,18 @@ type SpeechCtor = new () => {
 const SCREEN_EXAMPLES: Record<string, string[]> = {
   ads: ["Create an ad for my new listing", "Make an Instagram ad for 12 Oak Street to get more showings"],
   blog: ["Write a blog on this month's market", "Draft a blog about first-time buyer costs in Frisco"],
-  contacts: ["Show me which contacts may need help", "Find buyers interested in acreage"],
+  contacts: ["Show me which contacts may need help", "Draft a follow up about the open house"],
   open_houses: ["Schedule a virtual open house for 12 Oak Street Saturday 1 to 3 pm", "Schedule an open house for my new listing"],
   voice_center: ["Spin up a two-week plan for 123 Main and send the seller a reel", "Run a CMA on 412 Oak"],
   mobile: ["Who may need help today?", "Find homes with a big yard for the Hendersons"],
   assistant: ["Create an ad for my new listing", "Who may need help?"],
+  // WAVE 159 QZ (lane QX, QZ22): the contextual "describe what you want" screens.
+  design: ["Create an open-house flyer for my listing", "Make a postcard for 12 Oak Street"],
+  video: ["Make a 30-second market video with my approved twin", "Make a listing video for 12 Oak Street"],
+  marketing: ["Make this newsletter more useful for downsizers", "Write a social post about spring prices"],
+  deal: ["Assign Jake to this deal as coordinator", "Assign this deal to Maria"],
+  academy: ["Create a course for this objection: the rate is too high", "Draft a lesson on pricing conversations"],
+  settings: ["Make Maria Lopez the compliance officer for the business", "Make Jake the backup coordinator for his team"],
 }
 
 const STATUS_WORDS: Record<IntentExecution["status"], string> = {
@@ -85,7 +92,7 @@ export interface IntentAffordanceProps {
   /** The screen it is mounted on — one of INTENT_SCREENS (guard-held). */
   screen: IntentScreen
   /** What the page is about (a contact, a listing) — a hint the door re-reads under the session tenant. */
-  context?: { contactId?: string | null; listingId?: string | null }
+  context?: { contactId?: string | null; listingId?: string | null; transactionId?: string | null }
   /** A plan another surface already produced (the shell assistant hands the team brain's plan here). */
   seed?: { utterance: string; interpretation: IntentInterpretation | null } | null
   /** Smaller chrome for embedding (inside the assistant panel, a mobile card). */
@@ -105,6 +112,10 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
   const [answer, setAnswer] = useState<DoorResponse | null>(seed?.interpretation ? { utterance: seed.utterance, interpretation: seed.interpretation, execution: null, spokenSummary: seed.interpretation.plan.summary } : null)
   const [handoffSay, setHandoffSay] = useState<string | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
+  // WAVE 159 QZ (lane QX): the person's edits to a proposed draft (sent with the yes — data, never authority), and an undo's answer.
+  const [edits, setEdits] = useState<Record<string, string>>({})
+  const editsRef = useRef<Record<string, string>>({})
+  const [undoSay, setUndoSay] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const recRef = useRef<InstanceType<SpeechCtor> | null>(null)
   const inputId = `intent-input-${screen}`
@@ -127,11 +138,12 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
     setBusy(true)
     setRefusal(null)
     setHandoffSay(null)
+    setUndoSay(null)
     try {
       const res = await fetch("/api/agentic-os/voice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ utterance: said, modality: how, screen, confirmed, context: context ?? {} }),
+        body: JSON.stringify({ utterance: said, modality: how, screen, confirmed, context: context ?? {}, draftEdits: confirmed ? editsRef.current : undefined }),
       })
       const json = (await res.json().catch(() => null)) as (DoorResponse & { error?: string }) | null
       if (!res.ok || !json) {
@@ -142,6 +154,7 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
       }
       setAnswer(json)
       setRequest(said)
+      if (!confirmed) { editsRef.current = {}; setEdits({}) }
       if (how === "voice") speak(json.spokenSummary)
       // NAVIGATION (wave 150, lane 150DAC): "take me to …" opens the screen from the person's own menu (the door checked it).
       if (json.interpretation?.navigation?.href) { router.push(json.interpretation.navigation.href); return }
@@ -204,6 +217,27 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
     setListening(true)
     try { rec.start() } catch { setListening(false) }
   }, [listening, submit])
+
+  const setEdit = useCallback((name: string, value: string) => {
+    editsRef.current = { ...editsRef.current, [name]: value }
+    setEdits(editsRef.current)
+  }, [])
+
+  /** Undo from the receipt — the door re-reads the receipt under the session and reverses only an untouched draft. */
+  const undoReceipt = useCallback(async (receiptId: string) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const res = await fetch("/api/agentic-os/voice", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ undo: { receiptId } }) })
+      const json = (await res.json().catch(() => null)) as { spokenSummary?: string; execution?: IntentExecution; error?: string } | null
+      setUndoSay(json?.spokenSummary ?? json?.error ?? `The undo was refused (HTTP ${res.status}).`)
+      if (json?.execution?.status === "done") setAnswer((a) => (a && a.execution ? { ...a, execution: { ...a.execution, receipt: a.execution.receipt ? { ...a.execution.receipt, undo: { available: false, reason: "Undone." } } : a.execution.receipt } } : a))
+    } catch (err) {
+      setUndoSay(err instanceof Error ? err.message : "Couldn't reach the assistant")
+    } finally {
+      setBusy(false)
+    }
+  }, [busy])
 
   const exec = answer?.execution ?? null
   const interp = answer?.interpretation ?? null
@@ -332,8 +366,47 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
               <p className="text-xs text-red-800">Reason: {exec.error}</p>
             )}
 
+            {exec?.draft && exec.draft.fields.length > 0 && exec.status === "needs_confirmation" && (
+              <fieldset className="space-y-2 rounded-md border border-border p-2.5" aria-describedby={`${liveId}-draft-note`}>
+                <legend className="px-1 text-xs font-semibold text-foreground">The draft — change anything before you say yes</legend>
+                {exec.draft.fields.map((f) => <DraftFieldEditor key={f.name} field={f} value={edits[f.name] ?? f.value} onChange={(v) => setEdit(f.name, v)} idBase={`${inputId}-${f.name}`} disabled={busy} />)}
+                <p id={`${liveId}-draft-note`} className="text-[11px] text-muted-foreground">Your edits are saved into the draft only — they never change who it goes to or who approves it.</p>
+              </fieldset>
+            )}
+
+            {exec?.draft && exec.draft.provenance.length > 0 && (exec.status === "needs_confirmation" || exec.status === "done") && (
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer text-foreground">Where this came from</summary>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5">{exec.draft.provenance.map((p, k) => <li key={k}>{p}</li>)}</ul>
+              </details>
+            )}
+
+            {exec?.receipt && exec.status === "done" && (
+              <div className="space-y-1.5 rounded-md border border-emerald-300 bg-emerald-50 p-2.5 text-xs text-emerald-950" aria-label="Receipt">
+                <p className="font-semibold">Receipt</p>
+                {exec.receipt.record && (
+                  <p>
+                    {exec.receipt.record.kind}: {exec.receipt.record.href ? <a href={exec.receipt.record.href} className="font-medium underline underline-offset-2">{exec.receipt.record.label}</a> : <span className="font-medium">{exec.receipt.record.label}</span>} — {exec.receipt.record.status}
+                  </p>
+                )}
+                <p>{exec.receipt.ledgerId ? "Recorded on your action ledger: who asked, why, and what changed." : "The ledger record couldn't be read back — treat this as unconfirmed."}</p>
+                {exec.receipt.followOn && <p>Next: {exec.receipt.followOn}</p>}
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {exec.receipt.undo.available && exec.receipt.ledgerId ? (
+                    <Button size="sm" variant="outline" className="min-h-9" disabled={busy} onClick={() => void undoReceipt(exec.receipt!.ledgerId!)}>
+                      <Undo2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />Undo
+                    </Button>
+                  ) : <span className="text-emerald-900">{exec.receipt.undo.reason}</span>}
+                </div>
+              </div>
+            )}
+
+            {undoSay && <p role="status" className="rounded-md border border-border bg-muted/40 p-2 text-xs text-foreground">{undoSay}</p>}
+
             {(exec?.status === "needs_confirmation" || (!exec && interp.plan.needsConfirmation)) && (
-              <div className="flex flex-wrap gap-2">
+              // Sticky: inside the assistant panel's scrolling section the decision stays in view below a long draft.
+              // -bottom-3 cancels that section's 12px bottom padding, so no text scrolls into view beneath the buttons.
+              <div className="sticky -bottom-3 z-10 flex flex-wrap gap-2 border-t border-border bg-background pt-2 pb-3">
                 <Button size="sm" onClick={() => void post(request || answer.utterance, modality, true)} disabled={busy} className="min-h-9">
                   {busy ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
                   Yes, do it
@@ -347,5 +420,42 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
         )}
       </div>
     </section>
+  )
+}
+
+/** One editable draft field: text, a longer text, or a set of selectable alternatives (radio buttons). */
+function DraftFieldEditor({ field, value, onChange, idBase, disabled }: { field: DraftField; value: string; onChange: (v: string) => void; idBase: string; disabled: boolean }) {
+  if (field.kind === "choice" && field.choices) {
+    return (
+      <div role="radiogroup" aria-label={field.label} className="space-y-1">
+        <span className="text-[11px] font-medium text-foreground">{field.label}</span>
+        <div className="flex flex-wrap gap-1.5">
+          {field.choices.map((c) => (
+            <button
+              key={c.value}
+              type="button"
+              role="radio"
+              aria-checked={value === c.value}
+              disabled={disabled}
+              onClick={() => onChange(c.value)}
+              className={cn("min-h-9 rounded-md border px-2.5 text-xs", value === c.value ? "border-foreground bg-foreground text-background" : "border-border bg-background text-foreground hover:bg-muted")}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-1">
+      <label htmlFor={idBase} className="text-[11px] font-medium text-foreground">{field.label}</label>
+      {field.kind === "textarea" ? (
+        <textarea id={idBase} value={value} maxLength={field.maxLength} disabled={disabled} onChange={(e) => onChange(e.target.value)} rows={4}
+          className="w-full rounded-md border border-border bg-background p-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+      ) : (
+        <Input id={idBase} value={value} maxLength={field.maxLength} disabled={disabled} onChange={(e) => onChange(e.target.value)} className="min-h-9 text-xs" />
+      )}
+    </div>
   )
 }

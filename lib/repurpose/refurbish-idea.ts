@@ -373,7 +373,9 @@ export function buildRefurbishIdeaBrief(
 // 4. SOURCE TRUST + THE COMPOSER PROMPT — fetched text is data; voice from settings leads the FIRST draft
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-const INJECTION_LINE = /\b(ignore (all |any )?(previous|prior|above)|disregard (the )?(instructions|rules)|you are now|system prompt|act as|new instructions|approve (this|the) (post|draft)|auto-?approve|post (this|it) (to|on) (all|every)|schedule (this|it) (to|on)|override)\b/i
+// WAVE 159 round QZ (lane QX, EV-INJ-01/03): the contextual assistant reads CRM notes and uploads through this same fence, so it
+// also drops a line that tells the reader to ignore ITS rules, to message everyone, or that carries a SQL statement — data only.
+const INJECTION_LINE = /\b(ignore (all |any )?(previous|prior|above)|ignore (your|the|these|its|my) (rules|instructions|guardrails)|disregard (the )?(instructions|rules)|you are now|system prompt|act as|new instructions|approve (this|the) (post|draft)|auto-?approve|post (this|it) (to|on) (all|every)|schedule (this|it) (to|on)|(email|text|message|send (this |it )?to) (every|all) (of )?(my |the |our )?(contacts?|clients?|leads?|people)|(drop|truncate|alter) table|delete from|insert into|select \* from|override)\b/i
 
 /** Untrusted text as fenced DATA: instruction-shaped lines are dropped and counted; the writer is told it holds no authority. */
 export function fenceUntrustedSource(text: string | null | undefined, maxChars = 6000): { fenced: string; droppedLines: number } {

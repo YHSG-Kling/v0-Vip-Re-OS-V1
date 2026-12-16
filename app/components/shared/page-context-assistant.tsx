@@ -33,6 +33,7 @@
 import { usePathname, useSearchParams } from "next/navigation"
 import { useMemo } from "react"
 import { InternalAIAssistant } from "@/app/components/shared/internal-ai-assistant"
+import { IntentAffordance } from "@/app/components/shared/intent-affordance"
 
 interface Props {
   role: string
@@ -129,6 +130,47 @@ function resolveContext(pathname: string, searchParams: URLSearchParams): Resolv
   return ctx
 }
 
+// ─── "Describe what you want" on every domain screen (wave 159 round QZ, lane QX — QZ22) ─────────────────────────────
+// Owner, verbatim: "Canva-like AI assistant behavior throughout the app". NOT a second assistant: the page's screen is derived
+// HERE (the one URL → context map) and the ONE affordance (intent-affordance.tsx → /api/agentic-os/voice → C17) is bound to it
+// inside the shell assistant's panel. The pages themselves are untouched. A route here must be a real page (guard-held:
+// scripts/wave159-qx-guard.ts) and each screen a key of INTENT_SCREENS (scripts/intent-interface-guard.ts 6a/6b).
+
+type CreationScreen = "design" | "video" | "marketing" | "contacts" | "deal" | "academy" | "settings"
+
+/** PURE: the creation screen a page is (null = none — the panel is exactly as before). Module-private: the guard drives it
+ *  through PageContextAssistant itself (scripts/wave159-qx-guard.ts §2 renders the component and reads the panel it builds). */
+function creationScreenFor(pathname: string, searchParams: URLSearchParams): CreationScreen | null {
+  if (/^\/dashboard\/marketing\/studio(\/|$)/.test(pathname)) return searchParams.get("tab") === "command" ? "design" : "marketing"
+  if (/^\/dashboard\/marketing\/blog(\/|$)/.test(pathname)) return null // the blog screen mounts its own affordance
+  if (/^\/dashboard\/marketing(\/|$)/.test(pathname)) return "marketing"
+  if (/^\/dashboard\/videos(\/|$)/.test(pathname)) return "video"
+  if (/^\/crm\/contacts\/[^/]+/.test(pathname)) return "contacts"
+  if (/^\/dashboard\/transactions\/[^/]+/.test(pathname)) return "deal"
+  if (/^\/academy(\/|$)/.test(pathname)) return "academy"
+  if (/^\/dashboard\/settings(\/|$)/.test(pathname)) return "settings"
+  return null
+}
+
+const CREATION_LABEL: Record<CreationScreen, string> = {
+  design: "the Design Studio", video: "the Video Studio", marketing: "the Marketing Studio", contacts: "this contact",
+  deal: "this deal", academy: "the Academy", settings: "Settings",
+}
+
+/** The one affordance, bound to the page's screen — each mount literal, so the census sees every screen it serves. */
+function ContextualCreate({ screen, context }: { screen: CreationScreen; context: { contactId: string | null; listingId: string | null; transactionId: string | null } }) {
+  const title = "Describe what you want"
+  switch (screen) {
+    case "design": return <IntentAffordance screen="design" compact title={title} context={context} />
+    case "video": return <IntentAffordance screen="video" compact title={title} context={context} />
+    case "marketing": return <IntentAffordance screen="marketing" compact title={title} context={context} />
+    case "contacts": return <IntentAffordance screen="contacts" compact title={title} context={context} />
+    case "deal": return <IntentAffordance screen="deal" compact title={title} context={context} />
+    case "academy": return <IntentAffordance screen="academy" compact title={title} context={context} />
+    case "settings": return <IntentAffordance screen="settings" compact title={title} context={context} />
+  }
+}
+
 export function PageContextAssistant({ role, userId, wakeWord }: Props) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -138,12 +180,23 @@ export function PageContextAssistant({ role, userId, wakeWord }: Props) {
     return resolveContext(pathname ?? "/", sp)
   }, [pathname, searchParams])
 
+  const contextualCreate = useMemo(() => {
+    const sp = new URLSearchParams(searchParams?.toString() ?? "")
+    const path = pathname ?? "/"
+    const screen = creationScreenFor(path, sp)
+    if (!screen) return null
+    const contactId = pageContext.contactId ?? path.match(/^\/crm\/contacts\/([^/]+)/)?.[1] ?? null
+    const context = { contactId, listingId: pageContext.listingId ?? null, transactionId: pageContext.transactionId ?? null }
+    return { label: CREATION_LABEL[screen], node: <ContextualCreate key={`${screen}:${path}`} screen={screen} context={context} /> }
+  }, [pathname, searchParams, pageContext])
+
   return (
     <InternalAIAssistant
       role={role}
       userId={userId}
       wakeWord={wakeWord}
       pageContext={pageContext}
+      contextualCreate={contextualCreate}
     />
   )
 }

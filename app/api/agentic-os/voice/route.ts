@@ -35,7 +35,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { requireAuth } from "@/lib/kernel/api-auth"
 import { resolveAgenticCaller } from "@/lib/agentic-os/agent-credentials"
 import { isIntentScreen, INTENT_MODALITIES, type IntentActor, type IntentModality } from "@/lib/voice-admin/intent-interface"
-import { interpretIntentLive, executeIntent, recordIntentCommand } from "@/lib/voice-admin/intent-interface-live"
+import { interpretIntentLive, executeIntent, recordIntentCommand, undoIntentAction } from "@/lib/voice-admin/intent-interface-live"
 import { withTenantRoleGrants } from "@/lib/auth/role-grants"
 
 export const dynamic = "force-dynamic"
@@ -69,6 +69,16 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "Body must be JSON" }, { status: 400 })
   }
+  // WAVE 159 QZ (lane QX, QZ22): UNDO from a receipt — the receipt id is a HINT; undoIntentAction re-reads it pinned to the
+  // session tenant AND the session person, and reverses only a creation action that is still untouched.
+  const undo = body.undo && typeof body.undo === "object" ? (body.undo as Record<string, unknown>) : null
+  if (undo) {
+    const receiptId = typeof undo.receiptId === "string" && UUID.test(undo.receiptId) ? undo.receiptId : null
+    if (!receiptId) return NextResponse.json({ error: "Which receipt? `undo.receiptId` must be the receipt's id." }, { status: 400 })
+    const undoActor: IntentActor = { userId: auth.userId, userType: auth.userType, platformRole: auth.platformRole, agentId: auth.agentId }
+    const execution = await undoIntentAction({ receiptId }, { actor: undoActor, tenant: { brokerageId: auth.brokerageId }, svc: createServiceClient() })
+    return NextResponse.json({ undo: true, execution, spokenSummary: execution.say })
+  }
   const utterance = typeof body.utterance === "string" ? body.utterance.trim().slice(0, 1000) : ""
   if (!utterance) {
     return NextResponse.json({ error: "Nothing was said — `utterance` is required" }, { status: 400 })
@@ -80,7 +90,14 @@ export async function POST(req: Request) {
   const context = {
     contactId: typeof rawCtx.contactId === "string" && UUID.test(rawCtx.contactId) ? rawCtx.contactId : null,
     listingId: typeof rawCtx.listingId === "string" && UUID.test(rawCtx.listingId) ? rawCtx.listingId : null,
+    transactionId: typeof rawCtx.transactionId === "string" && UUID.test(rawCtx.transactionId) ? rawCtx.transactionId : null,
   }
+  // WAVE 159 QZ (lane QX): the person's edits to a proposed draft — plain strings, capped, DATA only (applyDraftEdits drops
+  // any name the draft does not have and any choice it does not offer). They can never name a tenant, a recipient or a role.
+  const rawEdits = body.draftEdits && typeof body.draftEdits === "object" && !Array.isArray(body.draftEdits) ? (body.draftEdits as Record<string, unknown>) : null
+  const draftEdits = rawEdits
+    ? Object.fromEntries(Object.entries(rawEdits).filter(([k, v]) => /^[a-z_]{1,32}$/.test(k) && typeof v === "string").slice(0, 12).map(([k, v]) => [k, String(v).slice(0, 4000)]))
+    : null
 
   const seatActor: IntentActor = {
     userId: auth.userId,
@@ -101,7 +118,7 @@ export async function POST(req: Request) {
   const actor: IntentActor = granted.actor
 
   const interpretation = await interpretIntentLive({ utterance, modality, actor, tenant, screen, context, svc })
-  const execution = interpretation.capability ? await executeIntent(interpretation, { actor, tenant, confirmed, context, svc }) : null
+  const execution = interpretation.capability ? await executeIntent(interpretation, { actor, tenant, confirmed, context, svc, draftEdits }) : null
   await recordIntentCommand(svc, { actor, tenant, interpretation, execution, source: screen === "mobile" ? "mobile" : "web" })
   // THE LEGACY HAND-OFF RUNS HERE, NOT IN THE BROWSER (wave 148 integrator, proxy-graph budget): an intent a legacy surface
   // still executes (command_layer / field_assistant) is handed the SAME words through that surface's own server door from this
