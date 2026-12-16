@@ -122,7 +122,7 @@ function MediaTile({ r }: { r: CatalogRow }) {
   )
 }
 
-export default function ContentCommandCenter() {
+export default function ContentCommandCenter({ initialGallery = null }: { initialGallery?: { purpose: string | null; listingId: string | null } | null } = {}) {
   const [rows, setRows] = useState<CatalogRow[]>([])
   const [stages, setStages] = useState<Array<{ stage: Stage; label: string }>>([])
   const [loading, setLoading] = useState(true)
@@ -135,7 +135,9 @@ export default function ContentCommandCenter() {
   const [stage, setStage] = useState<Stage | "all">("all")
   const [view, setView] = useState<View>("topic")
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const [designOpen, setDesignOpen] = useState<{ id: string | null } | null>(null)
+  // round QZ (lane QT): a gallery link from elsewhere in the app (a listing, a contact, the Academy, the brand kit) opens the studio
+  // on its gallery, with that link's purpose and listing
+  const [designOpen, setDesignOpen] = useState<{ id: string | null; gallery?: { purpose: string | null; listingId: string | null } | null } | null>(initialGallery ? { id: null, gallery: initialGallery } : null)
   const [busy, setBusy] = useState<CatalogActionKind | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [qrTarget, setQrTarget] = useState("")
@@ -282,7 +284,7 @@ export default function ContentCommandCenter() {
           viewport and the dashboard showed through underneath (measured on the running app, wave 159 lane ZP: box
           (0,0)–(1440,876) of 1440×900, computed margin "0px 0px 24px"). A display:contents wrapper has no box, so the
           margin lands nowhere and the dialog is no longer a child of the column. */}
-      {designOpen ? <div className="contents"><DesignStudioEditor initialDesignId={designOpen.id} onClose={() => { setDesignOpen(null); void load() }} /></div> : null}
+      {designOpen ? <div className="contents"><DesignStudioEditor initialDesignId={designOpen.id} initialGallery={designOpen.gallery ?? null} onClose={() => { setDesignOpen(null); void load() }} /></div> : null}
 
       {platform && platform.visible ? (
         <section aria-labelledby="ccc-platform" className="rounded-2xl border border-held/30 bg-held/5 p-4">

@@ -986,18 +986,20 @@ async function designDoor(): Promise<{ ok: true; deps: import("@/lib/design-stud
   return { ok: true, deps: { client: createServiceClient() as never }, actor: { userId, brokerageId, userType: userType ?? null, agentId: agentId ?? null } }
 }
 
-export async function loadDesignStudioAction() {
+/** `listingId` (round QZ, lane QT): the listing the gallery was opened for — read through the actor's listing scope by the store,
+ *  refused when it is not one the actor may design for (the tenant is the session's, never this argument's). */
+export async function loadDesignStudioAction(listingId?: string | null) {
   const door = await designDoor()
   if (!door.ok) return { ok: false as const, error: door.error }
   const { loadDesignStudio } = await import("@/lib/design-studio/design-store")
-  return loadDesignStudio(door.actor, door.deps)
+  return loadDesignStudio(door.actor, door.deps, { listingId: listingId ?? null })
 }
 
-export async function createDesignAction(templateId: string) {
+export async function createDesignAction(templateId: string, listingId?: string | null) {
   const door = await designDoor()
   if (!door.ok) return { ok: false as const, error: door.error }
   const { createDesign } = await import("@/lib/design-studio/design-store")
-  return createDesign(door.actor, { templateId }, door.deps)
+  return createDesign(door.actor, { templateId, listingId: listingId ?? null }, door.deps)
 }
 
 export async function readDesignAction(designId: string) {

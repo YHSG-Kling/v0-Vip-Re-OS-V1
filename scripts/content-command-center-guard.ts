@@ -556,7 +556,9 @@ function uiSection() {
   check("each action button calls act() with the offered kind; null fields render 'unknown'", /onClick=\{\(\) => void act\(selected, a\.kind\)\}/.test(comp) && /const unknown = /.test(comp))
   check("all eight views exist (campaign, topic, channel, artifact, recipient/journey, creator, status, result)", ["campaign", "topic", "channel", "artifact", "recipient", "creator", "status", "result"].every((v) => new RegExp(`value: "${v}"`).test(comp)))
   const studio = stripComments(src("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
-  check("mounted in the EXISTING Marketing Studio as a lazily loaded tab", /dynamic\(\(\) => import\("\.\/components\/content-command-center"\), \{ ssr: false \}\)/.test(studio) && /<TabsContent value="command"[\s\S]{0,200}<ContentCommandCenter \/>/.test(studio))
+  check("mounted in the EXISTING Marketing Studio as a lazily loaded tab", /dynamic\(\(\) => import\("\.\/components\/content-command-center"\), \{ ssr: false \}\)/.test(studio) && /<TabsContent value="command"[\s\S]{0,200}<ContentCommandCenter\b[^>]*\/>/.test(studio))
+  // round QZ (lane QT): the mount may carry the gallery request (initialGallery) the page read from ?design=gallery — the rule is the
+  // lazy mount inside the command tab, not an empty prop list
   check("the page accepts ?tab=command", /"lab", "command"/.test(stripComments(src("app/dashboard/marketing/studio/page.tsx"))))
 }
 

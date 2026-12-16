@@ -28,7 +28,7 @@ export interface TemplateSection {
 const sec = (key: string, eyebrow: string, heading: string, sub: string, a: [string, string], b: [string, string], c: [string, string]): TemplateSection =>
   Object.freeze({ key, eyebrow, heading, sub, cards: Object.freeze([{ title: a[0], text: a[1] }, { title: b[0], text: b[1] }, { title: c[0], text: c[1] }]) as unknown as readonly [TemplateCard, TemplateCard, TemplateCard] })
 
-// ─── SELLER: the order of the seller handbook and the pre-listing presentation ──────────────────────────────────────────────
+// ─── SELLER: the order of the seller handbook and the seller prep booklet ──────────────────────────────────────────────
 
 export const SELLER_SECTIONS: readonly TemplateSection[] = Object.freeze([
   sec("seller_goals", "Getting started", "Start with what you want from the sale", "Timing, money and convenience pull in different directions. Naming them first makes every later choice easier.",
@@ -119,7 +119,21 @@ export const PREP_STEPS: readonly TemplateCard[] = Object.freeze([
   { title: "Showing-ready", text: "A plan for pets, valuables and keys." },
 ])
 
-/** The order the pre-listing presentation prints its explanatory pages in (the reference presentation's chapters). */
+/** What a seller brings to the listing meeting (round QZ, lane QT — the Seller Prep Booklet's "What to bring" page): the papers a
+ *  buyer, a lender or a title company will ask for. The printed box builds its own list from what is still missing for THAT
+ *  seller (lib/listing-presentation/box-kit-pieces.ts); this is the general list the gallery's booklet prints. No figure. */
+export const SELLER_PREP_BRING: readonly TemplateCard[] = Object.freeze([
+  { title: "Your latest mortgage statement", text: "The payoff on your closing-cost estimate is the one line only your lender can give." },
+  { title: "Receipts for updates and repairs", text: "The roof, the systems and the rooms you changed, with the year of each." },
+  { title: "Association papers, if any", text: "The rules, the dues statement and who to contact for the resale documents." },
+  { title: "Warranties and manuals", text: "For appliances and systems that stay with the home." },
+  { title: "Your survey and title papers", text: "Whatever you kept from your own purchase helps the title company start." },
+  { title: "Keys, remotes and codes", text: "Every key, garage remote and alarm code a showing will need." },
+  { title: "Average utility costs", text: "Buyers ask what the home costs to run; a year of bills answers it." },
+  { title: "Your questions", text: "Write them on the lines below, so nothing is left until after the meeting." },
+])
+
+/** The order the seller prep booklet prints its explanatory pages in (the reference presentation's chapters). */
 export const PRESENTATION_SECTION_KEYS = ["approach", "value_vs_appraisal", "cma_method", "pricing_strategies", "photo_ready", "repairs", "staging", "launch_plan", "storytelling", "reach", "communication", "showing_safety", "offers", "under_contract", "local_rules", "compensation", "proceeds"] as const
 
 // ─── BUYER: the order of the buyer handbook and the buyer consultation worksheet ─────────────────────────────────────────────
@@ -200,6 +214,8 @@ export const BUYER_COMPARISON_ROWS = Object.freeze(["Address", "Price and monthl
 
 export const AGENT_TEAM = Object.freeze({
   meetSub: "One licensed person accountable for your sale, from the first conversation to the closing table.",
+  workEyebrow: "How we work together",
+  workHeading: "You decide, and you see the work first",
   decisions: { title: "How decisions are made", text: "Price, terms and anything shown to the public are decided by people, with you. Nothing is published or sent in your name without your approval." },
   tools: { title: "Tools that save you time", text: "Research and first drafts are prepared with software, and every word that reaches you or a buyer is read and approved by a person first." },
   roles: Object.freeze([
@@ -425,6 +441,11 @@ export const LISTING_TRIFOLD_COPY = Object.freeze({
   coverEyebrow: "Now available",
   flapEyebrow: "At a glance",
   flapTitle: "The home in brief",
+  // round QZ (lane QT): the flap's lower half — when to come and what to ask for (the integrator scored the flap's three facts in
+  // tall empty bands 21)
+  flapVisitLabel: "Open house",
+  flapAskLabel: "Ask for",
+  flapAsk: ["The seller's disclosures", "The floor plan", "Recent sales nearby"],
   backEyebrow: "Plan your visit",
   backTitle: "See it in person",
   backBody: "Ask for a private showing, the disclosures or the floor plan. Your questions are answered by a licensed agent.",

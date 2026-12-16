@@ -252,6 +252,8 @@ interface MarketingStudioClientProps {
   /** `?campaign=<uuid>` — server-validated (page.tsx). Opens that campaign's
    *  detail dialog once per mount, on the campaigns tab. */
   initialCampaignId?: string | null
+  /** `?design=gallery&for=&listing=` — shape-checked (page.tsx); opens the Design Studio's gallery on the Command tab. */
+  initialGallery?: { purpose: string | null; listingId: string | null } | null
 }
 
 /**
@@ -264,7 +266,7 @@ function describeCadence(label: string, row: MarketingCadencePolicyRow | null): 
   return `${label}: auto ${row.cadence}${day}`
 }
 
-export default function MarketingStudioClient({ userId: userIdProp, agentId: agentIdProp, brokerageId: brokerageIdProp, userRole, initialTab = "overview", initialCampaignId = null }: MarketingStudioClientProps) {
+export default function MarketingStudioClient({ userId: userIdProp, agentId: agentIdProp, brokerageId: brokerageIdProp, userRole, initialTab = "overview", initialCampaignId = null, initialGallery = null }: MarketingStudioClientProps) {
   const { toast } = useToast()
   const [activeTab, setActiveTab] = useState(initialTab)
   // Once-per-mount guard for the ?campaign= deep-link (pattern:
@@ -2053,7 +2055,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
           {/* Content and Channel Command Center (wave 154, lane 154G2 — G7): one scoped index of every canonical content
               record, with each action calling its existing writer. Loaded on demand so the studio entry stays light. */}
           <TabsContent value="command" className="space-y-6">
-            {activeTab === "command" && <ContentCommandCenter />}{activeTab === "command" && <ArtifactPdfStudio />}{activeTab === "command" && <CalculatorStudio />}
+            {activeTab === "command" && <ContentCommandCenter initialGallery={initialGallery} />}{activeTab === "command" && <ArtifactPdfStudio />}{activeTab === "command" && <CalculatorStudio />}
           </TabsContent>
 
           {/* Content Lab — the legacy content-studio body, mounted (lane 85E). */}

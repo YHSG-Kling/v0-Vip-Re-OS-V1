@@ -871,6 +871,16 @@ const { data: listingVendorBookings } = await supabase
           <Link href={`/dashboard/listings/${listingId}/deal-team`} className="text-sm font-medium underline underline-offset-4">Open</Link>
         </div>
 
+        {/* WAVE 159 round QZ (lane QT): the listing's print and social pieces start here — the Design Studio gallery — the link shape is lib/design-studio/design-document.ts designGalleryHref (test:wave159-qt reads this href back through readDesignGalleryRequest). A plain
+            link: this page sits at the module-graph budget, and the studio reads the listing through the actor's listing scope. */}
+        <div className="mb-6 rounded-lg border p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="font-medium">Design pieces for this listing</p>
+            <p className="text-sm text-muted-foreground">Flyers, brochures, property sheets, signs, postcards and posts in your brand kit, started already bound to this listing&apos;s facts.</p>
+          </div>
+          <Link href={`/dashboard/marketing/studio?tab=command&design=gallery&for=listing&listing=${listingId}`} className="text-sm font-medium underline underline-offset-4">Open the template gallery</Link>
+        </div>
+
         {/* WAVE 156 (156B): the executed listing agreement's compliance review — its own page, for the same budget reason. */}
         <div className="mb-6 rounded-lg border p-4 flex flex-wrap items-center justify-between gap-3">
           <div>

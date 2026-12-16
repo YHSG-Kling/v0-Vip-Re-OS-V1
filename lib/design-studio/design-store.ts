@@ -40,7 +40,7 @@
 import {
   DESIGN_SCHEMA, DESIGN_SIZES, DESIGN_ARTIFACT_TYPES, DESIGN_TEMPLATES, ICON_PATHS, PRINT_PPI_REFUSE, PRINT_PPI_WARN, designTemplateById, validateDesignStructure,
   designWords, designDigest, resolveField, imageRect, effectivePpi, shapePath, imprintLines, ehoMarkPath, placeLines, layoutText, resolveColor, pageSvg, bleedExtend,
-  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS, expandDesignLayers,
+  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS, expandDesignLayers, withCurrentArtifactType,
   // round Z (lane ZS): the professional editor's model, drawn in the PDF exactly as pageSvg draws it
   isRichText, layoutRichText, layerAlpha, maskOutline, gradientGeometry, dashPattern, normAngle, ITALIC_SLANT_DEG, IMAGE_MASKS, DESIGN_BLEND_MODES,
   type DesignDocument, type DesignBrand, type DesignListingFacts, type DesignImageRights, type ImageLayer, type DesignLayer, type DesignArtifactType,
@@ -155,7 +155,11 @@ async function defaultOversees(svc: Db, actor: DesignActor, ownerUserId: string)
 // ─── reads ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 type Row = Record<string, any>
-const designOf = (row: Row | null | undefined) => (row?.metadata && typeof row.metadata === "object" ? (row.metadata as Row).design : null) as Row | null
+// A stored doc is read under its CURRENT artifact type (design-document withCurrentArtifactType — a retired key reads as its survivor).
+const designOf = (row: Row | null | undefined) => {
+  const d = (row?.metadata && typeof row.metadata === "object" ? (row.metadata as Row).design : null) as Row | null
+  return d && d.doc && typeof d.doc === "object" ? ({ ...d, doc: withCurrentArtifactType(d.doc) } as Row) : d
+}
 
 /** THE ONE WRITE LOCK ON A DESIGN ROW (integrator, 2026-12-08 — the PR review's third finding, on c446f4ca9). A design lives
  *  inside marketing_assets.metadata, and every writer of that row rewrites the whole jsonb from what it READ. The save already
@@ -341,9 +345,24 @@ function approvalOf(row: Row, approvalReopened: (row: Row) => boolean): DesignSu
 }
 
 /** The studio's opening read: the brand kit, the gallery (first-party + this tenant's templates), the seat's designs. */
-export async function loadDesignStudio(actor: DesignActor, deps: DesignDeps) {
+/** The gallery opened FROM somewhere in the app (round QZ, lane QT — owner: "template gallery should be used in the app"): a
+ *  listing page, a contact, the newsletter desk, the Academy or the brand kit hands the studio the listing it was opened for. The
+ *  listing is read through the SAME scope every listing binding is held to (listDesignListings), so a listing outside the actor's
+ *  scope or tenant is refused by name — never previewed, never bound — and a refused read refuses the open (fail closed). */
+async function galleryListing(actor: DesignActor, deps: DesignDeps, listingId: unknown): Promise<{ ok: true; listing: DesignListingFacts | null } | Fail> {
+  if (listingId == null || listingId === "") return { ok: true, listing: null }
+  if (typeof listingId !== "string" || !UUID.test(listingId)) return { ok: false, error: "That listing is not one you can design for." }
+  const l = await listDesignListings(actor, deps)
+  if (!l.ok) return l
+  const listing = l.items.find((x) => x.id === listingId) ?? null
+  return listing ? { ok: true, listing } : { ok: false, error: "That listing is not one you can design for." }
+}
+
+export async function loadDesignStudio(actor: DesignActor, deps: DesignDeps, input: { listingId?: string | null } = {}) {
   if (!actor.userId || !actor.brokerageId) return { ok: false as const, error: "Sign in to use the Design Studio." }
   const svc = deps.client
+  const context = await galleryListing(actor, deps, input?.listingId)
+  if (!context.ok) return { ok: false as const, error: context.error }
   const brand0 = await (deps.brand ?? defaultBrand)(actor, actor.userId)
   // ZT2: the editor previews the agent's own bio where a piece binds it (an unreadable bio previews the held line; the export
   // door re-reads it and refuses on a refusal)
@@ -359,7 +378,7 @@ export async function loadDesignStudio(actor: DesignActor, deps: DesignDeps) {
   const tenantTemplates = ((tpl.data ?? []) as Row[]).filter((r) => r.metadata?.design_template && (r.agent_user_id === actor.userId || r.visibility_scope === "brokerage" || r.visibility_scope === "multi_location"))
     .map((r) => ({ id: String(r.id), label: String(r.asset_name ?? "Saved template"), artifactType: String(r.metadata.design_template.doc?.artifactType ?? ""), shared: r.visibility_scope !== "agent", doc: r.metadata.design_template.doc as DesignDocument }))
   return {
-    ok: true as const, brand,
+    ok: true as const, brand, context: { listing: context.listing },
     templates: DESIGN_TEMPLATES.map((t) => ({ id: t.id, label: t.label, description: t.description, artifactType: t.artifactType, size: t.size, origin: t.origin, author: t.author })),
     tenantTemplates, designs,
     // The outside-editor gate's verdict for this workspace (always false today: flag off by default, no vendor contracted).
@@ -422,9 +441,13 @@ async function ledgeredDesignAct<T extends { ok: boolean }>(
 // ─── create / read ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A new design from a first-party template or one of this tenant's saved templates — the actor owns it. */
-export async function createDesign(actor: DesignActor, input: { templateId: string }, deps: DesignDeps): Promise<{ ok: true; id: string } | Fail> {
+export async function createDesign(actor: DesignActor, input: { templateId: string; listingId?: string | null }, deps: DesignDeps): Promise<{ ok: true; id: string } | Fail> {
   if (!actor.userId || !actor.brokerageId) return { ok: false, error: "Sign in to use the Design Studio." }
   const svc = deps.client
+  // Round QZ (lane QT): a design started from a listing's page starts BOUND to that listing — read through the one listing scope
+  // first, so an out-of-scope or foreign listing refuses the create (no row, no evidence of a design that never existed).
+  const bindTo = await galleryListing(actor, deps, input?.listingId)
+  if (!bindTo.ok) return bindTo
   let doc: DesignDocument | null = designTemplateById(String(input?.templateId ?? ""))?.build() ?? null
   if (!doc && UUID.test(String(input?.templateId ?? ""))) {
     const { data, error } = await svc.from("marketing_assets").select("id, agent_user_id, visibility_scope, asset_name, metadata").eq("id", input.templateId).eq("brokerage_id", actor.brokerageId).eq("asset_type", "template").maybeSingle()
@@ -436,14 +459,14 @@ export async function createDesign(actor: DesignActor, input: { templateId: stri
   }
   if (!doc) return { ok: false, error: "That template is not in the gallery." }
   const now = (deps.now ?? new Date()).toISOString()
-  const made: DesignDocument = doc
+  const made: DesignDocument = bindTo.listing ? { ...doc, bindings: { ...doc.bindings, listingId: bindTo.listing.id } } : doc
   // The id is chosen here so the evidence row names the design it creates before the insert runs.
   const newId = (await import("node:crypto")).randomUUID()
   const insert = async (): Promise<{ ok: true; id: string } | Fail> => {
     const { data, error } = await svc.from("marketing_assets").insert({
       id: newId, brokerage_id: actor.brokerageId, agent_user_id: actor.userId, created_by: actor.userId, visibility_scope: "agent",
       asset_type: designAssetType(made.artifactType), asset_name: made.title, purpose: designPurpose(made.artifactType), approval_status: "pending",
-      preview_text: designWords(made).slice(0, 4000), variants: { design: { revision: 1, digest: designDigest(made) } },
+      listing_id: made.bindings?.listingId ?? null, preview_text: designWords(made).slice(0, 4000), variants: { design: { revision: 1, digest: designDigest(made) } },
       rights: { source: "render", attribution: "Design Studio (first-party)", images: [] }, brand: {},
       metadata: { design: { schema: DESIGN_SCHEMA, doc: made, revision: 1, saved_at: now, saved_by: actor.userId, versions: [], exports: [], approval_request: null, template: made.template } },
     }).select("id").single()
@@ -451,7 +474,7 @@ export async function createDesign(actor: DesignActor, input: { templateId: stri
     return { ok: true, id: String((data as Row).id) }
   }
   return ledgeredDesignAct(actor, deps,
-    { action: "marketing.design.create", id: newId, cycle: "create", reasonDetail: `new ${made.artifactType} design from template ${made.template?.id ?? String(input.templateId)}`, detail: { design_id: newId, template_id: made.template?.id ?? String(input.templateId), template_origin: made.template?.origin ?? null, artifact_type: made.artifactType, revision: 1 } },
+    { action: "marketing.design.create", id: newId, cycle: "create", reasonDetail: `new ${made.artifactType} design from template ${made.template?.id ?? String(input.templateId)}`, detail: { design_id: newId, template_id: made.template?.id ?? String(input.templateId), template_origin: made.template?.origin ?? null, artifact_type: made.artifactType, listing_id: made.bindings?.listingId ?? null, revision: 1 } },
     insert, (r) => ({ outcome: "design_created", ref: r.ok ? r.id : null }), refusedByLedger)
 }
 

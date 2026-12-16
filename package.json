@@ -1343,6 +1343,7 @@
     "test:wave159-za": "tsx --conditions=react-server scripts/wave159-retrospective-maturity.ts",
     "test:wave159-zd2": "tsx --conditions=react-server scripts/wave159-zd2-guard.ts",
     "test:wave159-qk": "tsx scripts/wave159-qk-guard.ts",
+    "test:wave159-qt": "tsx scripts/wave159-qt-guard.ts",
     "test:wave159-za2": "tsx --conditions=react-server scripts/wave159-za2-guard.ts",
     "test:wave159-zra": "NODE_OPTIONS=--max-old-space-size=3072 tsx scripts/wave159-zra-guard.ts",
     "test:embed-join-path-census": "tsx scripts/embed-join-path-census.ts",

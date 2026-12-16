@@ -43,6 +43,15 @@ export default function BrandingPage() {
       {/* The zero-hosting sites this branding feeds — live URLs, finally discoverable. */}
       <YourWebsiteCard />
       <BrandingForm initialData={settings} />
+      {/* Wave 159 round QZ (lane QT): the brand kit's colors, fonts and logo are what every template is drawn in — see them on the
+          pieces in the Design Studio gallery — the link shape is lib/design-studio/design-document.ts designGalleryHref (test:wave159-qt reads this href back through readDesignGalleryRequest). */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+        <div>
+          <p className="font-medium">See your brand on the templates</p>
+          <p className="text-sm text-muted-foreground">Every template in the Design Studio is drawn in these colors, fonts and logo.</p>
+        </div>
+        <a href="/dashboard/marketing/studio?tab=command&design=gallery&for=brand" className="text-sm font-medium underline underline-offset-4">Open the template gallery</a>
+      </div>
       {/* Wave 84D — the registration info carrier registration (A2P 10DLC /
           toll-free) and the number-port form are PULLED from. Self-gated:
           the card renders its own refusal for a non-admin seat. */}
