@@ -21,5 +21,11 @@ export async function getSubscriptionOversightAction(): Promise<
 > {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
-  return { ok: true, data: await loadSubscriptionOversight(createServiceClient()) }
+  // A refused read comes back as a refusal in words (the loader throws rather than returning an empty platform).
+  try {
+    return { ok: true, data: await loadSubscriptionOversight(createServiceClient()) }
+  } catch (err) {
+    console.error("[subscription-oversight]", err)
+    return { ok: false, error: "The subscription records could not be read just now. Nothing was changed." }
+  }
 }

@@ -137,6 +137,9 @@ export function SponsorConversionOfferCard({ view }: { view: MySponsorOffersView
   )
 }
 
+/** A stored value in words ("seat_holder" → "Seat holder"): the payer never reads a key. */
+const inWords = (v: unknown) => { const t = String(v ?? "").replace(/[_.]+/g, " ").trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : "Not recorded" }
+
 export function SponsorConversionPayerCard({ view }: { view: PayerSponsorView }) {
   const [pending, start] = useTransition()
   const [message, setMessage] = useState<string | null>(null)
@@ -157,7 +160,7 @@ export function SponsorConversionPayerCard({ view }: { view: PayerSponsorView })
       {view.offers.length > 0 && (<>
         <p className="text-sm text-muted-foreground">People offered their own plan. You see whether they decided — never their plan or billing.</p>
         <ul className="text-sm divide-y">
-          {view.offers.map((o) => (<li key={o.id} className="py-1 flex justify-between gap-2"><span>{o.name} ({o.subject_kind})</span><span>{o.status}</span></li>))}
+          {view.offers.map((o) => (<li key={o.id} className="py-1 flex flex-wrap justify-between gap-2"><span>{o.name} ({inWords(o.subject_kind).toLowerCase()})</span><span>{inWords(o.status)}</span></li>))}
         </ul>
       </>)}
       {view.custodyTasks.length > 0 && (<>
@@ -182,9 +185,20 @@ export function SponsorConversionPayerCard({ view }: { view: PayerSponsorView })
         </ul>
       </>)}
       {view.teams.length > 0 && (
-        <div className="flex gap-2 items-center text-sm">
-          <select aria-label="Team" value={team} onChange={(e) => setTeam(e.target.value)}>{view.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-          <Button size="sm" variant="outline" disabled={pending || !team} onClick={stopTeam}>Stop sponsoring this team…</Button>
+        // WAVE 159 round QZ (lane FJ): the review found a bare select and a truncated button with no word of what is sponsored.
+        // The count and the teams' names come first; the row wraps and the button's label wraps with it.
+        <div className="space-y-2 text-sm">
+          <p>
+            {view.teams.length === 1 ? "1 team sponsored" : `${view.teams.length} teams sponsored`}: {view.teams.map((t) => t.name).join(", ")}.
+            <span className="block text-xs text-muted-foreground">You pay for their seats. Stopping offers each person their own plan; nothing is charged to them unless they agree.</span>
+          </p>
+          <div className="flex flex-wrap gap-2 items-center">
+            <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+              Team
+              <select aria-label="Team" className="rounded-md border bg-background px-2 py-2 text-sm text-foreground" value={team} onChange={(e) => setTeam(e.target.value)}>{view.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+            </label>
+            <Button size="sm" variant="outline" className="h-auto min-h-touch whitespace-normal self-end" disabled={pending || !team} onClick={stopTeam}>Stop sponsoring this team…</Button>
+          </div>
         </div>
       )}
       {message && <p role="status" className="text-sm">{message}</p>}

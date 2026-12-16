@@ -46,10 +46,10 @@ import {
 import {
   TENANT_ACCESS_ACTIONS, TENANT_ACCESS_TTL_MINUTES, SUPPORT_VIEW_ROW_CAP,
   loadTenantAccessGrant, findLiveTenantAccessGrant, listTenantAccessCases, verifyTenantAccessCase, validateTenantAccessRequest,
-  recordTenantAccessEntry, redactSupportPayload, tenantHealthOf, tenantSectionsFor,
+  recordTenantAccessEntry, redactSupportPayload, tenantHealthOf, tenantSectionsFor, PRICE_MISSING_REASON,
   type TenantAccessGrant, type TenantAccessSection, type TenantAccessCaseKind, type TenantHealth,
 } from "@/lib/platform/impersonation"
-import { resolveSeatUsage, resolveTenantSeatTerms } from "@/lib/kernel/seat-usage"
+import { resolveSeatUsage, resolveTenantSeatTerms, holdsWorkingSeatStatus } from "@/lib/kernel/seat-usage"
 import { effectiveSeatLimit } from "@/lib/kernel/tier-role-matrix"
 import { resolveAgentWorkListScope, applyAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { resolveLeadVisibility, applyLeadRowScope } from "@/lib/auth/lead-visibility"
@@ -152,6 +152,9 @@ export interface BrokerageListRow {
   signup_source:      string
   onboarding_status:  string
   mrr_cents:          number
+  /** WAVE 159 round QZ (lane FJ): false when no monthly price is on record for the tenant's plan (v_platform_margin has no
+   *  positive mrr_cents). The page then says "No price on record" instead of printing $0.00 beside "Paying". */
+  price_on_record:    boolean
   ai_cost_cents:      number
   margin_cents:       number
   margin_percent:     number | null
@@ -204,60 +207,93 @@ const DIRECTORY_PAGE_MAX = 50
 const DIRECTORY_PAGE_DEFAULT = 25
 const HEALTH_ORDER: Record<TenantHealth, number> = { at_risk: 0, attention: 1, healthy: 2 }
 
-export async function listBrokeragesAction(filter?: TenantDirectoryFilter): Promise<
-  | {
-      ok: true
-      rows: BrokerageListRow[]
-      totals: { count: number; total_mrr_cents: number; total_ai_cents: number }
-      page: number
-      pageSize: number
-      pageCount: number
-      /** Tenants per health level across the WHOLE platform (not only this filter), so a chip can say how many it would show. */
-      healthCounts: Record<TenantHealth, number>
-      /** True when an incident source returned its full read cap — the incident counts are then a floor, and the page says so. */
-      incidentCountsCapped: boolean
-    }
-  | { ok: false; error: string }
+/** Why the directory is not shown: a filter it does not know (clearing the filters helps), or a read it could not make (they do not). */
+export type DirectoryRefusal = "filter" | "unreadable" | "forbidden"
+/** The words a person reads when a directory read is refused. The database's own text is logged, never shown (wave 159 QZ, lane FJ:
+ *  the page printed "permission denied for table brokerages" in red). */
+const DIRECTORY_UNREADABLE = "We couldn't load the tenant directory just now. Nothing was changed."
+
+/** Billing states in which the customer is being charged — the ones a missing price is an anomaly for. */
+const CHARGED_SUBSCRIPTION_STATES = new Set(["active", "past_due"])
+/** Rows read per request when counting people and invitations across the platform; the read pages until a short page. */
+const PEOPLE_READ_PAGE = 1000
+const PEOPLE_READ_MAX_PAGES = 200
+
+/**
+ * WHO HAS JOINED EACH CUSTOMER (wave 159 round QZ, lane FJ). The directory used to read v_brokerage_onboarding_progress, whose
+ * team_member_count and pending_invites come from ONE GROUP BY over brokerages LEFT JOIN user_invitations LEFT JOIN users — a
+ * cross product, so a customer with 3 invitations and 10 members reads 30 members and 30 × pending (measured live 2026-12-16:
+ * the definition is exactly that join; latent today only because user_invitations holds 0 rows). It also counted suspended and
+ * removed people. The count now comes from the people themselves, with the ONE working-seat predicate the seat count, the office
+ * cap and the seat ledger read (lib/kernel/seat-usage.ts:holdsWorkingSeatStatus), and portal clients and vendors are not members —
+ * the same split the view meant and the tenant's own People-and-seats page draws. Pages through every row; a refusal is returned.
+ */
+async function readPeopleByBrokerage(svc: ReturnType<typeof createServiceClient>): Promise<
+  { ok: true; members: Map<string, number>; pendingInvites: Map<string, number> } | { ok: false; error: string }
 > {
-  const auth = await requireTenantRead()   // read-only: the whole staff roster
-  if (!auth.ok) return auth
-  const forged = forgedIdentityFieldsIn(filter)
-  if (forged.length) return { ok: false, error: FORGED_IDENTITY_REFUSAL }
-  for (const [key, allowed] of Object.entries(DIRECTORY_VOCAB)) {
-    const v = (filter as unknown as Record<string, unknown> | undefined)?.[key]
-    if (v !== undefined && v !== null && v !== "" && !allowed.includes(String(v))) {
-      return { ok: false, error: "One of the filters is not one this directory knows. Clear the filters and choose again." }
+  const members = new Map<string, number>()
+  const pendingInvites = new Map<string, number>()
+  for (let page = 0; ; page++) {
+    if (page >= PEOPLE_READ_MAX_PAGES) return { ok: false, error: "too many people to count on one page" }
+    const { data, error } = await svc.from("users").select("id, brokerage_id, user_type, status, deleted_at").order("id", { ascending: true })
+      .range(page * PEOPLE_READ_PAGE, page * PEOPLE_READ_PAGE + PEOPLE_READ_PAGE - 1)
+    if (error) return { ok: false, error: error.message }
+    const rows = (data ?? []) as Array<{ brokerage_id: string | null; user_type: string | null; status: string | null; deleted_at: string | null }>
+    for (const u of rows) {
+      if (!u.brokerage_id || u.user_type === "contact" || u.user_type === "vendor" || !holdsWorkingSeatStatus(u)) continue
+      members.set(u.brokerage_id, (members.get(u.brokerage_id) ?? 0) + 1)
     }
+    if (rows.length < PEOPLE_READ_PAGE) break
   }
-  const pageSize = filter?.pageSize === undefined ? DIRECTORY_PAGE_DEFAULT : Math.floor(Number(filter.pageSize))
-  if (!Number.isFinite(pageSize) || pageSize < 1 || pageSize > DIRECTORY_PAGE_MAX) {
-    return { ok: false, error: `A directory page shows at most ${DIRECTORY_PAGE_MAX} brokerages. The directory is for finding a customer, not for exporting the platform.` }
+  for (let page = 0; ; page++) {
+    if (page >= PEOPLE_READ_MAX_PAGES) return { ok: false, error: "too many invitations to count on one page" }
+    const { data, error } = await svc.from("user_invitations").select("id, brokerage_id").eq("status", "pending").order("id", { ascending: true })
+      .range(page * PEOPLE_READ_PAGE, page * PEOPLE_READ_PAGE + PEOPLE_READ_PAGE - 1)
+    if (error) return { ok: false, error: error.message }
+    const rows = (data ?? []) as Array<{ brokerage_id: string | null }>
+    for (const i of rows) if (i.brokerage_id) pendingInvites.set(i.brokerage_id, (pendingInvites.get(i.brokerage_id) ?? 0) + 1)
+    if (rows.length < PEOPLE_READ_PAGE) break
   }
-  const svc = createServiceClient()
+  return { ok: true, members, pendingInvites }
+}
 
-  // Pull from v_platform_margin (Commit B) + brokerages base + onboarding rollup
+/**
+ * THE DIRECTORY ROW, ONE BUILDER (wave 159 round QZ, lane FJ). The directory and the drill-in's summary above the support-case
+ * gate draw the SAME facts — plan, account, billing, health and its reasons, offices, people, open incidents — so both read them
+ * here; `onlyId` narrows the brokerage read to one customer. Every read's refusal is a refusal (§3: a refused incident read is
+ * byte-identical to "nothing open", which on an incident column is a false all-clear); the raw message is logged, not returned.
+ */
+async function buildDirectoryRows(svc: ReturnType<typeof createServiceClient>, onlyId?: string): Promise<
+  { ok: true; rows: BrokerageListRow[]; incidentCountsCapped: boolean } | { ok: false; error: string; refusal: DirectoryRefusal }
+> {
+  const unreadable = (what: string, message: string) => {
+    console.error(`[tenant-directory] ${what} read refused:`, message)
+    return { ok: false as const, error: DIRECTORY_UNREADABLE, refusal: "unreadable" as const }
+  }
+  // Pull from v_platform_margin (Commit B) + brokerages base
   const { data: marginRows, error: marginErr } = await svc.from("v_platform_margin").select("*")
-  if (marginErr) return { ok: false, error: marginErr.message }
+  if (marginErr) return unreadable("v_platform_margin", marginErr.message)
 
-  const { data: brokerages, error: bErr } = await svc
+  let bq = svc
     .from("brokerages")
     .select("id, name, slug, is_demo, plan_tier, status, signup_source, onboarding_status, trial_ends_at, created_at, city, state")
-  if (bErr) return { ok: false, error: bErr.message }
+  if (onlyId) bq = bq.eq("id", onlyId)
+  const { data: brokerages, error: bErr } = await bq
+  if (bErr) return unreadable("brokerages", bErr.message)
 
-  // The operator's other questions, one read each — every read's refusal is a refusal of the page (§3: a refused read is
-  // byte-identical to "nothing open", and "nothing open" on an incident column is a false all-clear).
+  // The operator's other questions, one read each — every read's refusal is a refusal of the page.
   const INCIDENT_CAP = 5000
-  const [progressRes, locRes, subRes, ticketRes, findingRes, errorRes] = await Promise.all([
-    svc.from("v_brokerage_onboarding_progress").select("brokerage_id, team_member_count, pending_invites"),
+  const [people, locRes, subRes, ticketRes, findingRes, errorRes] = await Promise.all([
+    readPeopleByBrokerage(svc),
     svc.from("locations").select("brokerage_id, status"),
     svc.from("subscriptions").select("brokerage_id, status, created_at").order("created_at", { ascending: false }),
     svc.from("support_tickets").select("brokerage_id").eq("lane", "tenant_to_platform").in("status", ["open", "in_progress"]).limit(INCIDENT_CAP),
     svc.from("platform_sentinel_actions").select("brokerage_id").in("status", ["proposed", "approved"]).limit(INCIDENT_CAP),
     svc.from("automation_errors").select("brokerage_id").in("status", ["open", "investigating"]).limit(INCIDENT_CAP),
   ])
-  const refused = [progressRes, locRes, subRes, ticketRes, findingRes, errorRes].find((r) => r.error)
-  if (refused) return { ok: false, error: "Part of the directory could not be read (setup, offices, billing or incidents), so it is not shown rather than shown wrong. Try again." }
-  const progressRows = progressRes.data
+  if (!people.ok) return unreadable("people", people.error)
+  const refused = [locRes, subRes, ticketRes, findingRes, errorRes].find((r) => r.error)
+  if (refused) return unreadable("offices, billing or incidents", refused.error?.message ?? "refused")
   const incidentCountsCapped = [ticketRes, findingRes, errorRes].some((r) => (r.data ?? []).length >= INCIDENT_CAP)
   const countBy = (rows: Array<{ brokerage_id?: string | null }>) => {
     const m = new Map<string, number>()
@@ -273,17 +309,20 @@ export async function listBrokeragesAction(filter?: TenantDirectoryFilter): Prom
   }
 
   const marginMap   = new Map((marginRows ?? []).map((r: any) => [r.brokerage_id, r]))
-  const progressMap = new Map((progressRows ?? []).map((r: any) => [r.brokerage_id, r]))
 
-  const allRows: BrokerageListRow[] = (brokerages ?? []).map((b: any) => {
+  const rows: BrokerageListRow[] = (brokerages ?? []).map((b: any) => {
     const m = marginMap.get(b.id) as any
-    const p = progressMap.get(b.id) as any
     const status = (b.status ?? "active") as BrokerageListRow["status"]
     const onboarding = b.onboarding_status ?? "pending"
-    const people = Number(p?.team_member_count ?? 0)
+    const peopleCount = people.members.get(b.id) ?? 0
     const incidents = incidentsOf.get(b.id) ?? 0
     const subscription = subscriptionOf.get(b.id) ?? null
-    const health = tenantHealthOf({ status, subscriptionStatus: subscription, quotaStatus: m?.quota_status ?? null, openIncidents: incidents, setupComplete: onboarding === "completed", peopleCount: people })
+    const mrr = Number(m?.mrr_cents ?? 0)
+    const priceOnRecord = Number.isFinite(mrr) && mrr > 0
+    const health = tenantHealthOf({
+      status, subscriptionStatus: subscription, quotaStatus: m?.quota_status ?? null, openIncidents: incidents, setupComplete: onboarding === "completed", peopleCount,
+      priceMissing: !priceOnRecord && subscription !== null && CHARGED_SUBSCRIPTION_STATES.has(subscription) && b.is_demo !== true,
+    })
     return {
       id:                b.id,
       name:              b.name,
@@ -294,13 +333,14 @@ export async function listBrokeragesAction(filter?: TenantDirectoryFilter): Prom
       status,
       signup_source:     b.signup_source ?? "superadmin",
       onboarding_status: onboarding,
-      mrr_cents:         Number(m?.mrr_cents ?? 0),
+      mrr_cents:         priceOnRecord ? mrr : 0,
+      price_on_record:   priceOnRecord,
       ai_cost_cents:     Number(m?.ai_cost_cents ?? 0),
       margin_cents:      Number(m?.margin_cents ?? 0),
       margin_percent:    m?.margin_percent !== null && m?.margin_percent !== undefined ? Number(m.margin_percent) : null,
       quota_status:      m?.quota_status ?? null,
-      team_member_count: people,
-      pending_invites:   Number(p?.pending_invites ?? 0),
+      team_member_count: peopleCount,
+      pending_invites:   people.pendingInvites.get(b.id) ?? 0,
       trial_ends_at:     b.trial_ends_at,
       created_at:        b.created_at,
       city:              b.city,
@@ -312,6 +352,43 @@ export async function listBrokeragesAction(filter?: TenantDirectoryFilter): Prom
       health_reasons:    health.reasons,
     }
   })
+  return { ok: true, rows, incidentCountsCapped }
+}
+
+export async function listBrokeragesAction(filter?: TenantDirectoryFilter): Promise<
+  | {
+      ok: true
+      rows: BrokerageListRow[]
+      totals: { count: number; total_mrr_cents: number; total_ai_cents: number; paying_without_price: number }
+      page: number
+      pageSize: number
+      pageCount: number
+      /** Tenants per health level across the WHOLE platform (not only this filter), so a chip can say how many it would show. */
+      healthCounts: Record<TenantHealth, number>
+      /** True when an incident source returned its full read cap — the incident counts are then a floor, and the page says so. */
+      incidentCountsCapped: boolean
+    }
+  | { ok: false; error: string; refusal: DirectoryRefusal }
+> {
+  const auth = await requireTenantRead()   // read-only: the whole staff roster
+  if (!auth.ok) return { ...auth, refusal: "forbidden" }
+  const forged = forgedIdentityFieldsIn(filter)
+  if (forged.length) return { ok: false, error: FORGED_IDENTITY_REFUSAL, refusal: "forbidden" }
+  for (const [key, allowed] of Object.entries(DIRECTORY_VOCAB)) {
+    const v = (filter as unknown as Record<string, unknown> | undefined)?.[key]
+    if (v !== undefined && v !== null && v !== "" && !allowed.includes(String(v))) {
+      return { ok: false, error: "One of the filters is not one this directory knows. Clear the filters and choose again.", refusal: "filter" }
+    }
+  }
+  const pageSize = filter?.pageSize === undefined ? DIRECTORY_PAGE_DEFAULT : Math.floor(Number(filter.pageSize))
+  if (!Number.isFinite(pageSize) || pageSize < 1 || pageSize > DIRECTORY_PAGE_MAX) {
+    return { ok: false, error: `A directory page shows at most ${DIRECTORY_PAGE_MAX} brokerages. The directory is for finding a customer, not for exporting the platform.`, refusal: "filter" }
+  }
+  const svc = createServiceClient()
+  const built = await buildDirectoryRows(svc)
+  if (!built.ok) return built
+  const allRows = built.rows
+  const incidentCountsCapped = built.incidentCountsCapped
 
   const healthCounts: Record<TenantHealth, number> = { healthy: 0, attention: 0, at_risk: 0 }
   for (const r of allRows) healthCounts[r.health]++
@@ -354,7 +431,7 @@ export async function listBrokeragesAction(filter?: TenantDirectoryFilter): Prom
     details: { filters: setFilters, page, page_size: pageSize, shown: rows.length, matched: filtered.length, role: auth.actor.role },
     ...meta,
   })
-  if (!viewed.ok) return { ok: false, error: viewed.error }
+  if (!viewed.ok) return { ok: false, error: viewed.error, refusal: "unreadable" }
 
   return {
     ok: true,
@@ -363,6 +440,7 @@ export async function listBrokeragesAction(filter?: TenantDirectoryFilter): Prom
       count:           filtered.length,
       total_mrr_cents: filtered.reduce((s, r) => s + r.mrr_cents, 0),
       total_ai_cents:  filtered.reduce((s, r) => s + r.ai_cost_cents, 0),
+      paying_without_price: filtered.filter((r) => r.health_reasons.includes(PRICE_MISSING_REASON)).length,
     },
     page,
     pageSize,
@@ -408,6 +486,32 @@ export interface TenantSupportView {
   sellerDecisions: Array<{ at: string | null; what: string; listing: string | null; detail: string | null }>
 }
 
+/** What the drill-in shows before a grant: the customer's name, the open cases a grant may cite, and the directory's own row for it. */
+export interface TenantSupportGate {
+  brokerageName: string | null
+  cases: Array<{ kind: TenantAccessCaseKind; id: string; label: string; openedAt: string | null }>
+  casesError: string | null
+  /** The customer's directory row (plan, account, billing, health and why, offices, people, incidents) — null when it could not be read or recorded. */
+  summary: BrokerageListRow | null
+  summaryError: string | null
+}
+
+async function gateSummary(svc: ReturnType<typeof createServiceClient>, actor: TenantlessStaffSeat, brokerageId: string): Promise<
+  { ok: true; row: BrokerageListRow } | { ok: false; error: string }
+> {
+  const built = await buildDirectoryRows(svc, brokerageId)
+  if (!built.ok) return { ok: false, error: "This customer's summary could not be read just now." }
+  const row = built.rows.find((r) => r.id === brokerageId)
+  if (!row) return { ok: false, error: "This customer's summary could not be read just now." }
+  const meta = await requestMeta()
+  const viewed = await recordTenantAccessEntry(svc, {
+    action: TENANT_ACCESS_ACTIONS.directory, actorUserId: actor.userId, actorEmail: actor.email, brokerageId,
+    details: { summary_of: brokerageId, shown: 1, role: actor.role }, ...meta,
+  })
+  if (!viewed.ok) return { ok: false, error: "This customer's summary is not shown because the view could not be recorded." }
+  return { ok: true, row }
+}
+
 const sentence = (s: unknown) => String(s ?? "").replace(/[_.]+/g, " ").replace(/\s+/g, " ").trim()
 /** A provider, a step or an event shown as a name: "follow_up_boss" → "Follow up boss". */
 const named = (s: unknown) => { const t = sentence(s); return t ? t.charAt(0).toUpperCase() + t.slice(1) : t }
@@ -431,7 +535,7 @@ export async function getBrokerageDetailAction(brokerageId: string, opts?: { gra
       } | null
       support: TenantSupportView
     }
-  | { ok: false; error: string; needsGrant?: true; gate?: { brokerageName: string | null; cases: Array<{ kind: TenantAccessCaseKind; id: string; label: string; openedAt: string | null }>; casesError: string | null } }
+  | { ok: false; error: string; needsGrant?: true; gate?: TenantSupportGate }
 > {
   const auth = await requireTenantRead()   // read-only: the whole staff roster
   if (!auth.ok) return auth
@@ -452,9 +556,16 @@ export async function getBrokerageDetailAction(brokerageId: string, opts?: { gra
     if (nameErr) return { ok: false, error: "This brokerage could not be read right now. Nothing was shown." }
     if (!named) return { ok: false, error: "Brokerage not found" }
     const cases = await listTenantAccessCases(svc, brokerageId)
+    // THE SUMMARY ABOVE THE GATE (wave 159 round QZ, lane FJ). The facts the directory already shows every staff seat for this
+    // customer — the SAME builder, narrowed to one row — so the drill-in is never thinner than the list that led to it. Records
+    // stay behind the grant. It is recorded as a directory view naming the customer BEFORE it is returned (no record, no summary).
+    const summary = await gateSummary(svc, auth.actor, brokerageId)
     return {
       ok: false, needsGrant: true, error: decision.error,
-      gate: { brokerageName: (named as { name: string | null }).name ?? null, cases: cases.ok ? cases.cases : [], casesError: cases.ok ? null : cases.error },
+      gate: {
+        brokerageName: (named as { name: string | null }).name ?? null, cases: cases.ok ? cases.cases : [], casesError: cases.ok ? null : cases.error,
+        summary: summary.ok ? summary.row : null, summaryError: summary.ok ? null : summary.error,
+      },
     }
   }
   const grant = decision.grant

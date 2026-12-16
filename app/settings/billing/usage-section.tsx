@@ -34,6 +34,12 @@ interface UsageSectionProps {
    *  which reaches `maxAgents` as the same `null` unlimited uses, and used to
    *  print "Unlimited". An absent entitlement is not the largest one (§4). */
   hasTier: boolean
+  /** WAVE 159 round QZ (lane FJ): revenue seats in use as the seat ledger counts them (resolveSeatUsage, via the page's one plan
+   *  reader — the count Business administration shows). The card said "Not measured yet" beside a tenant with 9 working seats,
+   *  because the usage overview's active_users counter was not written. Undefined falls back to that counter. */
+  seatsInUse?: number | null
+  /** The plan could not be read — the seat cap is then unknown, never "No plan". */
+  planUnreadable?: boolean
 }
 
 const ICONS: Record<string, typeof Cpu> = {
@@ -58,28 +64,36 @@ interface MeterRow {
   max: string
   percent: number
   measured: boolean
+  /** The whole right-hand phrase, when "current / max" would not read as a sentence (no plan, or a plan that could not be read). */
+  text?: string
 }
 
-export function UsageSection({ overview, error, maxAgents, hasTier }: UsageSectionProps) {
+export function UsageSection({ overview, error, maxAgents, hasTier, seatsInUse, planUnreadable = false }: UsageSectionProps) {
   const byMetric = new Map((overview?.metrics ?? []).map((m) => [m.metric, m]))
 
   // null = unlimited ⇒ no percentage to draw. Folded through the ONE shared
   // normalizer so display and the seat gate cannot disagree.
   const seatCap = normalizeCatalogSeatLimit(maxAgents)
   const seats = byMetric.get("active_users")
-  const seatsMeasured = !!seats && seats.source !== "unmeasured"
-  const seatsUsed = seatsMeasured ? seats.used : 0
+  const seatsFromLedger = typeof seatsInUse === "number"
+  const seatsMeasured = seatsFromLedger || (!!seats && seats.source !== "unmeasured")
+  const seatsUsed = seatsFromLedger ? seatsInUse : seatsMeasured && seats ? seats.used : 0
   const seatPercent = seatsMeasured && seatCap !== null && seatCap > 0 ? Math.min((seatsUsed / seatCap) * 100, 100) : 0
 
   const rows: MeterRow[] = [
     {
       key: "seats",
-      label: "Seats in use",
+      label: "Revenue seats in use",
       icon: Users,
       current: seatsMeasured ? String(seatsUsed) : "—",
       max: formatTenantSeatLimit(hasTier, maxAgents),
-      percent: seatPercent,
-      measured: seatsMeasured,
+      percent: hasTier && !planUnreadable ? seatPercent : 0,
+      measured: seatsMeasured && hasTier && !planUnreadable,
+      text: planUnreadable
+        ? `${seatsMeasured ? `${seatsUsed} in use · ` : ""}the plan could not be read`
+        : !hasTier
+          ? `${seatsMeasured ? `${seatsUsed} in use · ` : ""}no plan chosen yet`
+          : undefined,
     },
   ]
   for (const metric of PLAN_CARD_METRICS) {
@@ -125,7 +139,7 @@ export function UsageSection({ overview, error, maxAgents, hasTier }: UsageSecti
                     {item.label}
                   </div>
                   <span className="text-sm text-muted-foreground">
-                    {item.measured ? `${item.current} / ${item.max}` : `Not measured yet · ${item.max} included`}
+                    {item.text ?? (item.measured ? `${item.current} / ${item.max}` : `Not measured yet · ${item.max} included`)}
                   </span>
                 </div>
                 {item.measured && (

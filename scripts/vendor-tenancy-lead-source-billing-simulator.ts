@@ -462,8 +462,11 @@ function sourceBilling() {
   check("BP2 the page still mounts all three billing surfaces (it is wiring, not a stub)",
     /<CurrentPlanCard/.test(page) && /<UsageSection/.test(page) && /<InvoiceHistoryTable/.test(page))
 
-  check("BP3 the page tells its children whether a catalogue tier was READ, not only what it held",
-    /const hasTier\s*=\s*Boolean\(currentTier\)/.test(page) && /hasTier=\{hasTier\}/.test(page))
+  // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane FJ): the page now asks "was a plan READ" of the survivor reader
+  // (getBillingAdminAction — the plan Business administration shows), not of the subscription row's tier embed, which did not
+  // resolve and so named a Multi-Location tenant "No plan". The rule is the same: a boolean for READ travels beside the value.
+  check("BP3 the page tells its children whether a plan was READ, not only what it held",
+    /const hasTier\s*=\s*Boolean\((?:currentTier|plan && plan\.label)\)/.test(page) && /hasTier=\{hasTier\}/.test(page))
 
   const usage = src(USAGE_SECTION)
   const card = src(PLAN_CARD)

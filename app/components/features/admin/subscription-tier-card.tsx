@@ -5,6 +5,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/app/components/ui/card"
 import { Button } from "@/app/components/ui/button"
 import { Badge } from "@/app/components/ui/badge"
@@ -31,6 +32,15 @@ interface SubscriptionTierCardProps {
    *  (app/dashboard/admin/billing/page.tsx) is a server component, and a server component
    *  cannot pass a function prop across the RSC boundary to a client component. */
   onUpdate?: () => void
+  /** WAVE 159 round QZ (lane FJ): may this viewer change the status here? The status door behind the buttons
+   *  (/api/admin/billing/subscriptions/[brokerageId]) is superadmin-only, so a tenant admin was shown a solid red
+   *  "Cancel Subscription" — the most prominent control on their page — that could only fail. Off for them: they manage
+   *  their own subscription on /settings/billing (cancel there runs the save-offer flow first). */
+  platformControls?: boolean
+}
+
+const STATUS_WORDS: Record<SubscriptionCardStatus, string> = {
+  active: "Active", trialing: "On trial", past_due: "Payment past due", cancelled: "Cancelled", paused: "Paused", none: "No subscription",
 }
 
 export function SubscriptionTierCard({
@@ -38,6 +48,7 @@ export function SubscriptionTierCard({
   tierName,
   status,
   onUpdate,
+  platformControls = false,
 }: SubscriptionTierCardProps) {
   const router = useRouter()
   const [isUpdating, setIsUpdating] = useState(false)
@@ -78,7 +89,7 @@ export function SubscriptionTierCard({
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between">
-          <CardTitle>Subscription Tier</CardTitle>
+          <CardTitle>Subscription plan</CardTitle>
           <Badge
             variant={
               status === "active"
@@ -88,7 +99,7 @@ export function SubscriptionTierCard({
                   : "destructive"
             }
           >
-            {status === "none" ? "NO SUBSCRIPTION" : status.replace("_", " ").toUpperCase()}
+            {STATUS_WORDS[status]}
           </Badge>
         </div>
       </CardHeader>
@@ -96,8 +107,8 @@ export function SubscriptionTierCard({
         <p className="text-lg font-semibold">{tierName}</p>
         {status === "none" && (
           <p className="text-sm text-muted-foreground">
-            No subscription record exists for this brokerage yet — the plan shown is the
-            tenant&apos;s <code>brokerages.plan_tier</code>. Nothing is being billed.
+            No subscription is on record for this brokerage yet, so nothing is being billed. The plan shown is the one set on
+            the account.
           </p>
         )}
 
@@ -108,18 +119,24 @@ export function SubscriptionTierCard({
           </div>
         )}
 
-        <div className="flex gap-2">
-          {status === "active" && (
+        <div className="flex flex-wrap gap-2">
+          {!platformControls && status !== "none" && (
+            <Button asChild variant="outline" size="sm" className="min-h-touch">
+              <Link href="/settings/billing">Manage subscription</Link>
+            </Button>
+          )}
+          {platformControls && status === "active" && (
             <Button
-              variant="destructive"
+              variant="outline"
               onClick={() => handleStatusChange("cancelled")}
               disabled={isUpdating}
               size="sm"
+              className="min-h-touch"
             >
-              {isUpdating ? "Cancelling..." : "Cancel Subscription"}
+              {isUpdating ? "Cancelling…" : "Cancel subscription"}
             </Button>
           )}
-          {status === "cancelled" && (
+          {platformControls && status === "cancelled" && (
             <Button
               onClick={() => handleStatusChange("active")}
               disabled={isUpdating}

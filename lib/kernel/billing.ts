@@ -186,6 +186,10 @@ export interface CalculateOverageExposureOutput {
   >
   totalExposureCents?: number
   error?: string
+  /** WAVE 159 round QZ (lane FJ): set when there is nothing to project AGAINST — no subscription row, or no plan limits on record
+   *  for it. That is not a failure, and the tenant's billing page showed it as one ("Error: Tier limits not found" in red beside
+   *  "Multi-Location ACTIVE"). A caller renders it as "not available yet"; a real read failure still comes back as `error`. */
+  unavailable?: "no_subscription" | "no_plan_limits"
 }
 
 export interface LoadRevenueSummaryInput {
@@ -852,6 +856,7 @@ export async function calculateOverageExposure(
       return {
         success: false,
         error: "Subscription not found",
+        unavailable: "no_subscription",
       }
     }
 
@@ -866,6 +871,7 @@ export async function calculateOverageExposure(
       return {
         success: false,
         error: "Tier limits not found",
+        unavailable: "no_plan_limits",
       }
     }
 

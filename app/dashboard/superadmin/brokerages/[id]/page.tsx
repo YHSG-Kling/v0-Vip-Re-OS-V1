@@ -8,13 +8,14 @@ import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { redirect } from "next/navigation"
 import {
   getBrokerageDetailAction, compareTenantUserViewAction, openTenantSupportGrantFormAction, endTenantSupportGrantFormAction,
-  type TenantUserViewComparison,
+  type TenantUserViewComparison, type BrokerageListRow,
 } from "@/app/actions/superadmin/brokerage-management"
 import {
   TENANT_ACCESS_PURPOSES, TENANT_ACCESS_PURPOSE_LABELS, TENANT_ACCESS_CASE_LABELS, TENANT_ACCESS_NOTE_MIN, TENANT_ACCESS_TTL_MINUTES,
-  TENANT_ACCESS_SECTION_LABELS, TENANT_ACCESS_SECTIONS, SUPPORT_VIEW_ROW_CAP,
+  TENANT_ACCESS_SECTION_LABELS, TENANT_ACCESS_SECTIONS, SUPPORT_VIEW_ROW_CAP, TENANT_HEALTH_LABELS,
 } from "@/lib/platform/impersonation"
 import { TIER_LABELS } from "@/lib/kernel/tier-role-matrix"
+import { RoleGateNotice, SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { BrokerageActions } from "./brokerage-actions"
 import { TenantUsersPanel } from "./tenant-users-panel"
 import { TenantSetupPanel } from "./tenant-setup-panel"
@@ -105,6 +106,53 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="text-sm text-muted-foreground">{children}</p>
 }
 
+/**
+ * THE CUSTOMER AT A GLANCE, ABOVE THE CASE GATE (wave 159 round QZ, lane FJ). The review: "the drill-down shows only the tenant
+ * name and a support-case form — none of the non-secret facts the list already shows". This is the directory's OWN row for the
+ * customer (getBrokerageDetailAction → buildDirectoryRows, narrowed to one id), so the two can never disagree; records stay
+ * behind the grant. When the row could not be read or its view recorded, it says so instead of showing nothing.
+ */
+function GateSummary({ row, error }: { row: BrokerageListRow | null; error: string | null }) {
+  if (!row) return <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{error ?? "This customer's summary could not be read just now."}</p>
+  const healthTone = row.health === "at_risk" ? "bg-red-100 text-red-800" : row.health === "attention" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-800"
+  const facts: Array<[string, string]> = [
+    ["Plan", TIER_LABELS[row.plan_tier] ?? "Plan not set"],
+    ["Account", say(row.status)],
+    ["Billing", row.subscription_status ? say(row.subscription_status) : "No subscription"],
+    ["Monthly revenue", row.price_on_record ? money(row.mrr_cents) : "No price on record"],
+    ["People", `${row.team_member_count.toLocaleString("en-US")}${row.pending_invites > 0 ? ` (+${row.pending_invites} invited)` : ""}`],
+    ["Offices", row.offices.toLocaleString("en-US")],
+    ["Open incidents", row.open_incidents.toLocaleString("en-US")],
+    ["Setup", say(row.onboarding_status)],
+    ["AI usage", say(row.quota_status, "No allowance on record")],
+    ["Customer since", when(row.created_at)],
+  ]
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base flex items-center gap-2 flex-wrap">
+          At a glance <Badge className={`${healthTone} text-xs`}>{TENANT_HEALTH_LABELS[row.health]}</Badge>
+        </CardTitle>
+        <p className="text-sm text-muted-foreground">
+          {row.health_reasons.length ? row.health_reasons.join(" · ") : "Nothing open and nothing overdue."}
+          {row.city || row.state ? ` · ${[row.city, row.state].filter(Boolean).join(", ")}` : ""}
+        </p>
+      </CardHeader>
+      <CardContent>
+        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-sm">
+          {facts.map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{k}</dt>
+              <dd className="break-words">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 text-xs text-muted-foreground">The same facts the all-brokerages list shows. This view is recorded.</p>
+      </CardContent>
+    </Card>
+  )
+}
+
 /** "WHAT THIS USER SEES" — computed by the server from the user's seat, no impersonation (compareTenantUserViewAction). */
 function ComparePanel({ cmp, error }: { cmp: TenantUserViewComparison | null; error: string | null }) {
   if (error) return <p className="text-sm text-red-700">{error}</p>
@@ -158,7 +206,7 @@ export default async function SuperadminBrokerageDetailPage(
   const gate = await requirePlatformCapability("tenants")
   if (!gate.userId) redirect("/login")
   if (!gate.ok) {
-    return <div className="p-6 text-red-700">This page is for platform staff whose role includes customer accounts.</div>
+    return <RoleGateNotice surface="A customer's page" audience="platform staff whose role includes customer accounts" fallbackHref="/dashboard/superadmin/home" fallbackLabel="platform home" />
   }
 
   const { id } = await params
@@ -167,14 +215,21 @@ export default async function SuperadminBrokerageDetailPage(
 
   // ── NO GRANT, NO RECORDS (QZ06): open a support case first — purpose, case, note — and it is recorded. ──────────────────
   if (!r.ok) {
-    if (!r.needsGrant || !r.gate) return <div className="p-6 text-red-700">{r.error}</div>
+    if (!r.needsGrant || !r.gate) {
+      return (
+        <div className="p-4 sm:p-6 max-w-3xl mx-auto">
+          <SurfaceState kind="error" title={r.error} detail="Nothing was shown and nothing was changed." next={{ label: "Back to all brokerages", href: "/dashboard/superadmin/brokerages" }} />
+        </div>
+      )
+    }
     const g = r.gate
     return (
       <div className="p-4 sm:p-6 max-w-3xl mx-auto space-y-5">
         <Link href="/dashboard/superadmin/brokerages" className="text-xs text-muted-foreground hover:underline flex items-center gap-1">
           <ArrowLeft className="h-3 w-3" aria-hidden /> All brokerages
         </Link>
-        <h1 className="text-2xl font-bold flex items-center gap-2"><Building2 className="h-5 w-5 text-primary" aria-hidden />{g.brokerageName ?? "Unnamed brokerage"}</h1>
+        <h1 className="text-2xl font-bold flex items-center gap-2 flex-wrap"><Building2 className="h-5 w-5 text-primary" aria-hidden />{g.brokerageName ?? "Unnamed brokerage"}</h1>
+        <GateSummary row={g.summary} error={g.summaryError} />
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-primary" aria-hidden />Open a support case to see this customer&apos;s records</CardTitle>
@@ -188,33 +243,47 @@ export default async function SuperadminBrokerageDetailPage(
             {(sp.grantError || sp.grant) && (
               <p role="alert" className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">{sp.grantError ?? r.error}</p>
             )}
+            {/* WAVE 159 round QZ (lane FJ): which fields are required is said, and an empty case list is a sentence, not a
+                select whose chosen "value" is that sentence (it clipped at 390). Placeholders are short enough to show whole. */}
             <form action={openTenantSupportGrantFormAction} className="space-y-3">
               <input type="hidden" name="brokerageId" value={id} />
+              <p className="text-xs text-muted-foreground">Fields marked <span aria-hidden>*</span><span className="sr-only">with a star</span> are required. Give an open case or an outside reference.</p>
               <label className="block text-sm">
-                <span className="font-medium">Why do you need to look?</span>
-                <select name="purpose" required defaultValue="" className="mt-1 w-full rounded-md border px-2 py-2 text-sm bg-background">
+                <span className="font-medium">Why do you need to look? <span aria-hidden className="text-red-700">*</span></span>
+                <select name="purpose" required aria-required="true" defaultValue="" className="mt-1 w-full rounded-md border px-2 py-2 text-sm bg-background">
                   <option value="" disabled>Choose a purpose</option>
                   {TENANT_ACCESS_PURPOSES.map((p) => <option key={p} value={p}>{TENANT_ACCESS_PURPOSE_LABELS[p]}</option>)}
                 </select>
               </label>
+              {g.cases.length > 0 ? (
+                <label className="block text-sm">
+                  <span className="font-medium">Which case are you working? <span aria-hidden className="text-red-700">*</span></span>
+                  <span className="block text-xs text-muted-foreground">Or give an outside reference below instead.</span>
+                  <select name="case" defaultValue="" className="mt-1 w-full rounded-md border px-2 py-2 text-sm bg-background">
+                    <option value="">Choose an open case</option>
+                    {g.cases.map((c) => <option key={`${c.kind}:${c.id}`} value={`${c.kind}:${c.id}`}>{c.label}{c.openedAt ? ` (opened ${when(c.openedAt)})` : ""}</option>)}
+                  </select>
+                  {g.casesError && <span className="mt-1 block text-xs text-amber-800">{g.casesError}</span>}
+                </label>
+              ) : (
+                <div className="text-sm">
+                  <span className="font-medium">Which case are you working?</span>
+                  <p className="mt-1 rounded-md border border-dashed p-2 text-sm text-muted-foreground">
+                    {g.casesError ?? "This customer has no open case on the platform."} Give an outside reference below.
+                  </p>
+                </div>
+              )}
               <label className="block text-sm">
-                <span className="font-medium">Which case are you working?</span>
-                <select name="case" defaultValue="" className="mt-1 w-full rounded-md border px-2 py-2 text-sm bg-background">
-                  <option value="">{g.cases.length ? "Choose one of this customer's open cases" : "This customer has no open case on the platform"}</option>
-                  {g.cases.map((c) => <option key={`${c.kind}:${c.id}`} value={`${c.kind}:${c.id}`}>{c.label}{c.openedAt ? ` (opened ${when(c.openedAt)})` : ""}</option>)}
-                </select>
-                {g.casesError && <span className="mt-1 block text-xs text-amber-800">{g.casesError}</span>}
-              </label>
-              <label className="block text-sm">
-                <span className="font-medium">Or an outside reference</span>
+                <span className="font-medium">{g.cases.length > 0 ? "Or an outside reference" : "Outside reference"}{g.cases.length === 0 && <span aria-hidden className="text-red-700"> *</span>}</span>
                 <span className="block text-xs text-muted-foreground">A call log or e-mail reference, when the case did not start on the platform. It is recorded as not verified.</span>
-                <input name="outsideRef" maxLength={80} className="mt-1 w-full rounded-md border px-2 py-2 text-sm bg-background" placeholder="For example: Call 2291 with the office manager" />
+                <input name="outsideRef" maxLength={80} required={g.cases.length === 0} aria-required={g.cases.length === 0 ? "true" : undefined} className="mt-1 w-full rounded-md border px-2 py-2 text-sm bg-background" placeholder="e.g. Call 2291" />
               </label>
               <label className="block text-sm">
-                <span className="font-medium">What are you checking?</span>
-                <textarea name="note" required minLength={TENANT_ACCESS_NOTE_MIN} maxLength={500} rows={2} className="mt-1 w-full rounded-md border px-2 py-2 text-sm bg-background" placeholder="For example: The agent says a listing disappeared from her list after the office move" />
+                <span className="font-medium">What are you checking? <span aria-hidden className="text-red-700">*</span></span>
+                <span className="block text-xs text-muted-foreground">At least {TENANT_ACCESS_NOTE_MIN} characters.</span>
+                <textarea name="note" required aria-required="true" minLength={TENANT_ACCESS_NOTE_MIN} maxLength={500} rows={3} className="mt-1 w-full rounded-md border px-2 py-2 text-sm bg-background" placeholder="e.g. A listing vanished after the office move" />
               </label>
-              <Button type="submit">Open support access</Button>
+              <Button type="submit" className="min-h-touch">Open support access</Button>
             </form>
           </CardContent>
         </Card>

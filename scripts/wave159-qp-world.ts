@@ -31,6 +31,11 @@ export function seedOf(): Record<string, Row[]> {
   const usr = (uid: string, b: string | null, t: string | null, extra: Partial<Row> = {}): Row =>
     ({ id: uid, brokerage_id: b, user_type: t, platform_role: null, location_id: null, team_id: null, status: "active", deleted_at: null, first_name: `Person ${uid.slice(-2)}`, last_name: "Example", email: `seat-${uid.slice(-2)}@example.test`, created_at: at(-1000), ...extra })
   const filler = Array.from({ length: FILLER }, (_, i) => usr(id("f", i + 1), BA, "agent", { first_name: `Agent ${String(i + 1).padStart(2, "0")}`, created_at: at(-900 + i) }))
+  // WAVE 159 round QZ (lane FJ): Gamma's people. The directory counted members from v_brokerage_onboarding_progress (seeded "5"
+  // below) and this world gave Gamma no user rows at all; the directory now counts the people themselves (the view's join
+  // inflates by invitations — app/actions/superadmin/brokerage-management.ts readPeopleByBrokerage), so the world carries the
+  // five it always claimed. Nothing about Gamma's health changes: five working seats, as before.
+  const gamma = Array.from({ length: 5 }, (_, i) => usr(id("4", 21 + i), BC, "agent", { first_name: `Gamma agent ${i + 1}`, created_at: at(-800 + i) }))
   return {
     brokerages: [
       { id: BA, name: "Alpha Realty", slug: "alpha-realty", plan_tier: "multi_location", status: "active", signup_source: "self_serve", onboarding_status: "in_progress", is_demo: false, city: "Pace", state: "FL", created_at: at(-5000), trial_ends_at: null, cancelled_at: null,
@@ -46,6 +51,7 @@ export function seedOf(): Record<string, Row[]> {
       usr(U_FORGED, BA, "broker_owner", { platform_role: "support", first_name: "Riley", last_name: "Shaw" }),
       ...filler,
       usr(U_AGB, BB, "agent", { location_id: LB1, first_name: "Jordan", last_name: "Park" }),
+      ...gamma,
       // platform staff: platform_role only, no brokerage (CLAUDE.md §4)
       usr(U_SUP, null, "support", { platform_role: "support" }), usr(U_SUP2, null, "support", { platform_role: "support" }),
       usr(U_MKT, null, "system", { platform_role: "marketing" }), usr(U_SUPER, null, "admin", { platform_role: "superadmin" }),
