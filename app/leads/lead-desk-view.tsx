@@ -6,12 +6,12 @@
  *     probe, so it read 1;
  *   · the scope bar's "N awaiting assignment" counted the CURRENT PAGE's ten rows;
  *   · the Unassigned card counted the tenant.
- * The SURVIVOR is the tenant-wide pipeline stat (`readLeadPipelineStats` below, which the page's stats bar already
+ * The SURVIVOR is the tenant-wide pipeline stat (`readLeadDeskStats` below, which the page's stats bar already
  * rendered). Every unassigned number on the desk now reads that one value, handed in as `unassigned`; nothing here
  * counts rows on screen. A null stat (unread, or refused) prints no number at all — never 0, never a guess.
  *
  * The page renders these; nothing here reads the session or the tenant. The tenant is the SESSION's, resolved by the page
- * (users.brokerage_id of the signed-in user) and handed to `readLeadPipelineStats`, whose every count is pinned to it.
+ * (users.brokerage_id of the signed-in user) and handed to `readLeadDeskStats`, whose every count is pinned to it.
  */
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
@@ -21,7 +21,7 @@ import type { LeadRowScope } from "@/lib/auth/lead-visibility"
 /** The one name of this screen — in the H1 here and on the nav entry for /leads (app/config/navigation-config.ts). */
 export const LEAD_DESK_NAME = "Lead Desk"
 
-export interface LeadPipelineStats {
+export interface LeadDeskStats {
   unassigned: number
   assigned: number
   isa_working: number
@@ -39,10 +39,10 @@ const NO_AGENT = "00000000-0000-0000-0000-000000000000"
  * FAIL CLOSED: any refused count returns `{ ok: false }` and the caller shows no numbers — a refused read must never
  * render as "0 unassigned".
  */
-export async function readLeadPipelineStats(
+export async function readLeadDeskStats(
   supabase: any,
   args: { brokerageId: string; scope: LeadRowScope | null },
-): Promise<{ ok: true; stats: LeadPipelineStats } | { ok: false; error: string }> {
+): Promise<{ ok: true; stats: LeadDeskStats } | { ok: false; error: string }> {
   if (!args.brokerageId) return { ok: false, error: "No brokerage on this session." }
   const base = () => {
     let q = supabase.from("leads").select("id", { count: "exact", head: true }).eq("brokerage_id", args.brokerageId).eq("is_active", true)

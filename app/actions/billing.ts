@@ -1010,10 +1010,28 @@ export async function setSeatSpendCapAction(capCents: number | null): Promise<{ 
   const next: Record<string, unknown> = { ...before }
   if (cap === null) delete next.seat_spend_cap_cents
   else next.seat_spend_cap_cents = cap
-  const { data: up, error: upErr } = await svc.from("brokerages").update({ billing_metadata: next }).eq("id", auth.brokerageId).select("id")
-  if (upErr) return { ok: false, error: `The cap was refused (${upErr.message}).` }
-  if ((up ?? []).length !== 1) return { ok: false, error: "The cap was not recorded (the update matched no row)." }
-  await auditSeatDoor(svc, auth, "subscription.seat_spend_cap_set", auth.brokerageId, { from_cents: parseSeatSpendCap(before), to_cents: cap })
+  // Consequential (FINANCIAL — LAW 5): who moved the cap, from what to what, and whether it landed, on the action ledger. Each
+  // press is its own action (a later A→B after B→A is a real change, not a replay); writing the same value twice is harmless.
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const fromCents = parseSeatSpendCap(before)
+  const op = await withActionLedger<{ ok: boolean; error?: string }>(
+    { brokerageId: auth.brokerageId, action: "billing.seat_spend_cap.set", actor: { type: "user", userId: auth.userId },
+      subject: { type: "brokerage", id: auth.brokerageId }, idempotencyKey: `billing:seat_spend_cap:${auth.brokerageId}:${globalThis.crypto.randomUUID()}`,
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: `monthly seat-spend cap ${fromCents ?? "none"} → ${cap ?? "none"} (cents)`, riskClass: "FINANCIAL",
+      systemSource: "billing_lifecycle", detail: { from_cents: fromCents, to_cents: cap } },
+    async () => {
+      const { data: up, error: upErr } = await svc.from("brokerages").update({ billing_metadata: next }).eq("id", auth.brokerageId).select("id")
+      if (upErr) return { ok: false, error: `The cap was refused (${upErr.message}).` }
+      if ((up ?? []).length !== 1) return { ok: false, error: "The cap was not recorded (the update matched no row)." }
+      return { ok: true }
+    },
+    {
+      settle: (r) => ({ status: r.ok ? "executed" : "failed", outcome: r.ok ? "cap_recorded" : "cap_refused", error: r.error ?? null }),
+      replay: (claim) => (claim.kind === "refused" ? { ok: false, error: `The action ledger refused the change (${claim.error}) — the cap was not changed.` } : { ok: false, error: "This change was already recorded." }),
+    },
+  )
+  if (!op.ok) return { ok: false, error: op.error ?? "The cap was not changed." }
+  await auditSeatDoor(svc, auth, "subscription.seat_spend_cap_set", auth.brokerageId, { from_cents: fromCents, to_cents: cap })
   return { ok: true, capCents: cap }
 }
 

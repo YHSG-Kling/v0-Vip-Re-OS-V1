@@ -14578,7 +14578,7 @@
       "StaleLeadQueue"
     ],
     "app/leads/lead-desk-view.tsx": [
-      "readLeadPipelineStats",
+      "readLeadDeskStats",
       "leadPageClause",
       "formatAiScore",
       "leadDeskEmptyKind",

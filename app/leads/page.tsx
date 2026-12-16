@@ -65,7 +65,7 @@ import {
 } from "@/app/actions/lead-management"
 // TOMBSTONE (wave 159 round QZ, lane FF): `listUnassignedLeads` was imported here only to feed the Assign button's badge
 // with a `limit: 1` probe that fell back to the probe's own row count, so the badge read 1 beside a card reading 24. The
-// SURVIVOR is the tenant-wide pipeline stat, readLeadPipelineStats (app/leads/lead-desk-view.tsx). The action itself
+// SURVIVOR is the tenant-wide pipeline stat, readLeadDeskStats (app/leads/lead-desk-view.tsx). The action itself
 // still serves the assignment panel (app/components/leads/AdminAssignmentPanel.tsx).
 import { convertLeadToContact } from "@/app/actions/lead-lifecycle"
 import { batchEvaluateLeadReadiness } from "@/app/actions/lead-readiness/evaluate-readiness"
@@ -134,8 +134,8 @@ import {
   awaitingAssignmentLine,
   formatAiScore,
   leadDeskEmptyKind,
-  readLeadPipelineStats,
-  type LeadPipelineStats,
+  readLeadDeskStats,
+  type LeadDeskStats,
 } from "@/app/leads/lead-desk-view"
 
 export default function LeadsPage() {
@@ -274,7 +274,7 @@ export default function LeadsPage() {
   // Admin pipeline stats bar — and THE ONE unassigned number. The Assign button's count, the scope strip's "awaiting
   // assignment" line and the Unassigned card all read `pipelineStats.unassigned` (tenant-wide, from the session's
   // brokerage); none of them counts the rows on this page. Null = not read or refused: no number is shown.
-  const [pipelineStats, setPipelineStats] = useState<LeadPipelineStats | null>(null)
+  const [pipelineStats, setPipelineStats] = useState<LeadDeskStats | null>(null)
 
   // Admin assignment panel
   const [adminPanelOpen, setAdminPanelOpen] = useState(false)
@@ -450,7 +450,7 @@ export default function LeadsPage() {
   /** Re-reads the tenant-wide pipeline stat. A refused count clears the numbers (fail closed) rather than keeping stale ones. */
   const refreshPipelineStats = async (tenantId: string, scope: LeadRowScope | null) => {
     try {
-      const res = await readLeadPipelineStats(createClient(), { brokerageId: tenantId, scope })
+      const res = await readLeadDeskStats(createClient(), { brokerageId: tenantId, scope })
       if (res.ok) setPipelineStats(res.stats)
       else {
         console.warn("[leads] pipeline counts refused:", res.error)

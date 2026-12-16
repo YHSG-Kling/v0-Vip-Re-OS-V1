@@ -5,7 +5,7 @@
  * WHAT IT PROVES, by driving the product's own modules (never a copy of them), for the five screens reviewer C failed:
  *   L. THE LEAD DESK (app/leads/page.tsx + app/leads/lead-desk-view.tsx)
  *      L1 the unassigned badge and the "awaiting assignment" line come from ONE tenant-wide pipeline stat
- *         (readLeadPipelineStats — exact head counts over the tenant, from the session's brokerage), never from the 10 rows
+ *         (readLeadDeskStats — exact head counts over the tenant, from the session's brokerage), never from the 10 rows
  *         on the current page nor a limit:1 probe; a refused count fails CLOSED (no number at all);
  *      L2 a lead with no AI score reads "Not scored", never a bare "/5";
  *      L3 an empty tenant gets the intentional empty state (import a CSV or connect a lead source) — "No leads match your
@@ -177,20 +177,20 @@ async function main() {
   for (let i = 0; i < 6; i++) rows.push({ brokerage_id: T1, is_active: true, agent_id: AG1, lead_stage: "working" })
   for (let i = 0; i < 2; i++) rows.push({ brokerage_id: T1, is_active: false, agent_id: null })   // retired — never counted
   for (let i = 0; i < 7; i++) rows.push({ brokerage_id: T2, is_active: true, agent_id: null })    // another tenant — never counted
-  const readStats = fn(LD, "readLeadPipelineStats")
+  const readStats = fn(LD, "readLeadDeskStats")
   const db = fakeLeadsClient(rows)
   const got = readStats ? await readStats(db, { brokerageId: T1, scope: { kind: "brokerage" } }) : null
   check("L1 the tenant-wide stat counts EVERY unassigned active lead of the session's tenant (24 — not the 10 rows a page shows, not the other tenant's 7, not the 2 retired)",
-    got?.ok === true && got.stats.unassigned === 24 && got.stats.assigned === 6 && got.stats.isa_working === 3 && got.stats.stale === 2 && got.stats.ghost_recovery === 1, got ?? absent("readLeadPipelineStats"))
+    got?.ok === true && got.stats.unassigned === 24 && got.stats.assigned === 6 && got.stats.isa_working === 3 && got.stats.stale === 2 && got.stats.ghost_recovery === 1, got ?? absent("readLeadDeskStats"))
   check("L1 …as exact HEAD counts, every one pinned to the tenant and to active leads (no row download capped at 1000)",
     db.asked.length === 5 && db.asked.every((a) => a.table === "leads" && a.head && a.count === "exact" && a.columns.includes("brokerage_id") && a.columns.includes("is_active")), db.asked)
   const team = readStats ? await readStats(fakeLeadsClient(rows), { brokerageId: T1, scope: { kind: "team", agentIds: [AG1] } }) : null
   check("L1 a TEAM scope counts only its agents' rows (the unassigned pool is the brokerage's, so a team sees 0 of it — the rule the page always had)",
-    team?.ok === true && team.stats.assigned === 6 && team.stats.unassigned === 0, team ?? absent("readLeadPipelineStats"))
+    team?.ok === true && team.stats.assigned === 6 && team.stats.unassigned === 0, team ?? absent("readLeadDeskStats"))
   const refused = readStats ? await readStats(fakeLeadsClient(rows, { refuseColumn: "lead_stage" }), { brokerageId: T1, scope: { kind: "brokerage" } }) : null
-  check("L1 FAIL CLOSED — one refused count refuses the whole stat (no badge number at all, never a partial or a 0)", refused?.ok === false && typeof refused.error === "string" && !("stats" in (refused ?? {})), refused ?? absent("readLeadPipelineStats"))
+  check("L1 FAIL CLOSED — one refused count refuses the whole stat (no badge number at all, never a partial or a 0)", refused?.ok === false && typeof refused.error === "string" && !("stats" in (refused ?? {})), refused ?? absent("readLeadDeskStats"))
   const noTenant = readStats ? await readStats(fakeLeadsClient(rows), { brokerageId: "", scope: null }) : null
-  check("L1 FAIL CLOSED — no brokerage on the session reads nothing", noTenant?.ok === false, noTenant ?? absent("readLeadPipelineStats"))
+  check("L1 FAIL CLOSED — no brokerage on the session reads nothing", noTenant?.ok === false, noTenant ?? absent("readLeadDeskStats"))
   check("CONTROL — the fake table honours its filters (asked for the OTHER tenant it answers that tenant's 7)",
     !readStats || ((await readStats(fakeLeadsClient(rows), { brokerageId: T2, scope: { kind: "brokerage" } })) as any)?.stats?.unassigned === 7)
 
@@ -205,8 +205,8 @@ async function main() {
   check("CONTROL — the finders still find the defect: the limit:1 badge probe and the page-row awaiting count (the base page's own shape)", PROBE.test(BASE_SHAPE) && PAGE_ROW_AWAITING.test(BASE_SHAPE))
   check("L1 the Lead Desk page has NO limit:1 badge probe and NO awaiting count computed from the current page's rows (stripped, strings blanked)",
     !!leadsPage && !PROBE.test(leadsPage) && !PAGE_ROW_AWAITING.test(leadsPage), leadsPage ? "a page-scoped count is still there" : absent("app/leads/page.tsx"))
-  check("L1 …the badge, the awaiting line and the queues all read the one stat (readLeadPipelineStats → LeadDeskHeader unassigned= · awaitingAssignmentLine)",
-    /readLeadPipelineStats\(/.test(leadsPage) && /<LeadDeskHeader\b[\s\S]{0,400}?unassigned=\{pipelineStats\s*\?\s*pipelineStats\.unassigned\s*:\s*null\}/.test(leadsPageCode) && /awaitingAssignmentLine\(pipelineStats\s*\?\s*pipelineStats\.unassigned\s*:\s*null\)/.test(leadsPageCode))
+  check("L1 …the badge, the awaiting line and the queues all read the one stat (readLeadDeskStats → LeadDeskHeader unassigned= · awaitingAssignmentLine)",
+    /readLeadDeskStats\(/.test(leadsPage) && /<LeadDeskHeader\b[\s\S]{0,400}?unassigned=\{pipelineStats\s*\?\s*pipelineStats\.unassigned\s*:\s*null\}/.test(leadsPageCode) && /awaitingAssignmentLine\(pipelineStats\s*\?\s*pipelineStats\.unassigned\s*:\s*null\)/.test(leadsPageCode))
 
   section("L2–L4 · the score, the empty tenant, the one action, the one name")
   const fmt = fn(LD, "formatAiScore")

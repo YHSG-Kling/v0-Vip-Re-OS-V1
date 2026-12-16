@@ -884,8 +884,14 @@ async function isAuthUser(service: ReturnType<typeof createServiceClient>, id: s
 async function resolveEmailHolder(
   service: ReturnType<typeof createServiceClient>,
   email: string,
-): Promise<{ authUserId: string | null; orphanToMerge: string | null }> {
-  const { data: existing } = await service.from("users").select("id").eq("email", email).maybeSingle()
+): Promise<{ authUserId: string | null; orphanToMerge: string | null; refused?: string }> {
+  // READ the error: a refused lookup is not "nobody holds this email". Reading it as that sends the invite on to collide
+  // with (or silently skip) the real holder, so a refused read stops the invite and says why.
+  const { data: existing, error: holderErr } = await service.from("users").select("id").eq("email", email).maybeSingle()
+  if (holderErr) {
+    console.error("[kernel/users] could not check who holds the email:", holderErr.message)
+    return { authUserId: null, orphanToMerge: null, refused: `could not check whether this email is already in use: ${holderErr.message}` }
+  }
   if (!existing?.id) return { authUserId: null, orphanToMerge: null }
   if (await isAuthUser(service, existing.id)) return { authUserId: existing.id, orphanToMerge: null }
   // Orphan — free the unique email so the trigger can insert the canonical row.
@@ -1152,7 +1158,8 @@ export async function inviteTenantMember(params: TenantMemberParams): Promise<Te
   const lastName = params.lastName ?? ""
   const redirectTo = params.redirectTo ?? invitationLandingUrl()
 
-  const { authUserId: linked, orphanToMerge } = await resolveEmailHolder(service, email)
+  const { authUserId: linked, orphanToMerge, refused: holderRefused } = await resolveEmailHolder(service, email)
+  if (holderRefused) return { success: false, userId: null, agentId: null, error: holderRefused }
   let authUserId = linked
 
   // CROSS-TENANT CAPTURE GUARD.
@@ -1408,7 +1415,8 @@ export async function provisionTenantOwner(params: TenantOwnerParams): Promise<T
   // 1. Resolve the email holder: reuse a REAL auth-linked user (idempotent re-run) or
   //    free a stale ORPHAN email (failed pre-invite / seed) so the trigger can create
   //    the canonical row; the orphan's children are merged onto the auth id afterwards.
-  const { authUserId: linkedId, orphanToMerge } = await resolveEmailHolder(service, email)
+  const { authUserId: linkedId, orphanToMerge, refused: holderRefused } = await resolveEmailHolder(service, email)
+  if (holderRefused) return { success: false, userId: null, agentId: null, teamId: null, inviteSent: false, error: holderRefused }
 
   // SEATS — the owner is the tenant's FIRST seat, and on a brand-new tenant this
   // is a no-op (0 in use, 2 available on the smallest plan). It is here for the
@@ -1676,8 +1684,10 @@ export async function releaseInvitationSeat(
   if (h.otherPending) return { ok: true, releasedUserId: null, why: "still_invited" }
   if (h.joinedUnknown) return { ok: true, releasedUserId: null, why: "sign_in_unknown" }
   // Compare-and-set on the status just read (a NULL status — the column's default not yet applied — is matched as NULL).
-  const release = service.from("users").update({ status: "inactive", updated_at: new Date().toISOString() }).eq("id", h.userId).eq("brokerage_id", p.brokerageId)
-  const { data: up, error: upErr } = await (h.status === null ? release.is("status", null) : release.eq("status", h.status)).select("id")
+  const releasedAt = new Date().toISOString()
+  const { data: up, error: upErr } = h.status === null
+    ? await service.from("users").update({ status: "inactive", updated_at: releasedAt }).eq("id", h.userId).eq("brokerage_id", p.brokerageId).is("status", null).select("id")
+    : await service.from("users").update({ status: "inactive", updated_at: releasedAt }).eq("id", h.userId).eq("brokerage_id", p.brokerageId).eq("status", h.status).select("id")
   if (upErr) return { ok: false, error: `the invitee's seat was not released (${upErr.message})` }
   if ((up ?? []).length !== 1) return { ok: false, error: "the invitee's seat was not released (the update matched no row — it changed meanwhile; try again)" }
   const { revokeScopeMemberships } = await import("./tenant-creation")

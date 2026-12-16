@@ -1685,13 +1685,13 @@ async function judgeAll(ctx: AuthorityContext, domain: DecisionDomain, f: Decisi
 
 /** Record a route (who it was handed to, and why) or an escalation (nobody may) on the ledger — once per artifact revision
  *  and assignee. Never a person picked by default; never a silent drop. */
-async function recordRouting(svc: Db, brokerageId: string, f: DecisionFacts, domain: DecisionDomain, pick: { decided: DecisionCandidate | null; reason: string }, excluded: DecisionCandidate[], now: Date): Promise<{ kind: "route" | "escalation"; id: string | null }> {
+async function recordRouting(svc: Db, brokerageId: string, f: DecisionFacts, domain: DecisionDomain, pick: { decided: DecisionCandidate | null; reason: string }, excluded: DecisionCandidate[], now: Date): Promise<{ kind: "route" | "escalation"; id: string | null; refused?: string }> {
   if (!f.id || !f.revision) return { kind: pick.decided ? "route" : "escalation", id: null }
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   const escalation = !pick.decided
   const action = escalation ? DECISION_LEDGER_ACTIONS.escalate : DECISION_LEDGER_ACTIONS.route
   let id: string | null = null
-  await withActionLedger({
+  const receipt = await withActionLedger({
     brokerageId, action, actor: { type: "system" },
     subject: { type: f.kind === "client_message" ? "agent_client_message" : f.kind, id: f.id },
     idempotencyKey: `authority:${escalation ? "escalate" : "route"}:${f.kind}:${f.id}:${f.revision}${escalation ? "" : `:${pick.decided!.userId}`}`,
@@ -1700,10 +1700,15 @@ async function recordRouting(svc: Db, brokerageId: string, f: DecisionFacts, dom
       domain, revision: f.revision, reason: pick.reason,
       ...(escalation ? { open: true, excluded: excluded.slice(0, 12).map((c) => ({ user_id: c.userId, seat: c.seat, why: c.why })) } : { assignee_user_id: pick.decided!.userId, assignee_seat: pick.decided!.seat }),
     },
-  }, async () => ({ ok: true }), {
+  }, async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }), {
     settle: () => ({ status: "executed", outcome: escalation ? "escalated_no_eligible_person" : "routed" }),
-    replay: () => ({ ok: true }),
+    // A refused claim is NOT a recorded route: say so, never answer it like the replay of a row that exists.
+    replay: (claim) => (claim.kind === "refused" ? { ok: false, error: claim.error } : { ok: true }),
   }, { client: svc as any, now })
+  if (receipt && receipt.ok === false) {
+    console.error(`[approval-authority] the ${escalation ? "escalation" : "route"} could not be recorded:`, receipt.error)
+    return { kind: escalation ? "escalation" : "route", id: null, refused: receipt.error ?? "the action ledger refused the record" }
+  }
   const { data } = await svc.from("agent_action_ledger").select("id").eq("brokerage_id", brokerageId).eq("idempotency_key", `authority:${escalation ? "escalate" : "route"}:${f.kind}:${f.id}:${f.revision}${escalation ? "" : `:${pick.decided!.userId}`}`).maybeSingle()
   id = (data as { id?: string } | null)?.id ?? null
   return { kind: escalation ? "escalation" : "route", id }

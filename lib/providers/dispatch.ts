@@ -535,6 +535,7 @@ async function autonomyGate(args: {
   // not a cap (fail closed, CLAUDE.md §4).
   if (decision.allow && machineSend?.standingGrant && coveringGrantId) {
     let receipted = false
+    let receiptError: string | null = null
     try {
       const [{ withActionLedger }, { MACHINE_GRANT_ACTIONS }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/kernel/approval-authority")])
       const r = await withActionLedger({
@@ -543,10 +544,16 @@ async function autonomyGate(args: {
         idempotencyKey: `authority:machine_release:dispatch:${coveringGrantId}:${globalThis.crypto.randomUUID()}`,
         reasonCode: "SERVICE_NOTICE", reasonDetail: `AI ISA send to a client under standing grant ${coveringGrantId}`,
         detail: { grant_id: coveringGrantId, via: "dispatch", channel: channel ?? "email", purpose: "ai_isa", approved_by: null },
-      }, async () => ({ ok: true as const }), { settle: () => ({ status: "executed", outcome: "released_under_standing_grant" }), replay: () => ({ ok: false as const }) })
+      }, async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }), {
+        settle: () => ({ status: "executed", outcome: "released_under_standing_grant" }),
+        // The key is unique per send, so ANY non-acting claim means no receipt was written: a refusal says why; either way the
+        // send is held, because a send the daily cap cannot count must not go.
+        replay: (claim) => (claim.kind === "refused" ? { ok: false, error: claim.error } : { ok: false, error: "the receipt key was already taken" }),
+      })
       receipted = r.ok
-    } catch { receipted = false }
-    if (!receipted) return { success: false, providerKey: "autonomy_gate", error: "Outbound held: the release receipt for the standing grant could not be written, so its daily cap cannot be counted" }
+      if (!r.ok) receiptError = r.error ?? null
+    } catch (e) { receipted = false; receiptError = e instanceof Error ? e.message : String(e) }
+    if (!receipted) return { success: false, providerKey: "autonomy_gate", error: `Outbound held: the release receipt for the standing grant could not be written${receiptError ? ` (${receiptError})` : ""}, so its daily cap cannot be counted` }
     return null
   }
   if (decision.allow) return null

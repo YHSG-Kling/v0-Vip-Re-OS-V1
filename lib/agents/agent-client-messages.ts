@@ -536,13 +536,18 @@ export async function releaseClientMessageAsMachine(input: {
   const decision = authority.decideMachineRelease(gathered.facts)
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   if (decision.decision === "held") {
-    await withActionLedger({
+    const holdReceipt = await withActionLedger({
       brokerageId: input.brokerageId, action: authority.MACHINE_GRANT_ACTIONS.held, actor: { type: "manager", managerKey: "ai_isa" },
       subject: { type: "agent_client_message", id: input.messageId },
       idempotencyKey: `authority:machine_hold:${input.messageId}:${decision.revision}:${authority.approvalFingerprint({ r: decision.reasons, a: input.actor.kind })}`,
       reasonCode: "NO_ACTION_NEEDED", reasonDetail: decision.reasons.join("; ").slice(0, 500),
       detail: { revision: decision.revision, reasons: decision.reasons, asked_by: input.actor.kind, held_for: "a person on the decision card" },
-    }, async () => ({ ok: true }), { settle: () => ({ status: "skipped", outcome: "held_for_a_person" }), replay: () => ({ ok: true }) }, { client: supabase, now })
+    }, async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }), {
+      settle: () => ({ status: "skipped", outcome: "held_for_a_person" }),
+      // A refused claim is not a recorded hold — the reasons say the hold left no receipt.
+      replay: (claim) => (claim.kind === "refused" ? { ok: false, error: claim.error } : { ok: true }),
+    }, { client: supabase, now })
+    if (holdReceipt && holdReceipt.ok === false) return { ok: false, reasons: [...decision.reasons, `the hold could not be recorded on the action ledger (${holdReceipt.error ?? "refused"})`] }
     return { ok: false, reasons: decision.reasons }
   }
   const REASON: Record<string, import("@/lib/kernel/action-ledger").ActionReasonCode> = { deal_coordinator: "TRANSACTION_MILESTONE", listing_concierge: "SERVICE_NOTICE", shopping_agent: "BUYER_PROPERTY_MATCH" }

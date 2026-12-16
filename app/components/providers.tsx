@@ -10,7 +10,7 @@ import { Toaster as SonnerToaster } from "@/app/components/ui/sonner"
 
 // TOMBSTONE (orphan doctrine §1.1 — a DUPLICATE exists; wave 159 round QZ, lane QB, 2026-12-16):
 // contexts/AuthContext.tsx, the "BACKWARD-COMPAT SHIM" whose one remaining importer was THIS file, is deleted.
-//   · AuthContext + AuthProvider moved here byte-for-byte (lines 21-30 below). This file was the provider's only
+//   · AuthContext + AuthProvider moved here byte-for-byte (lines 21-31 below). This file was the provider's only
 //     consumer, so the survivor is the module already on that path. (The shim's own note named lib/auth/client.ts as
 //     the place to inline it; that barrel has no importer at all, is a .ts file, and carries no "use client" — inlining a
 //     context provider there would ADD it and lib/auth/permissions-client.ts to the app graph, not remove a module.)
@@ -24,7 +24,8 @@ import { Toaster as SonnerToaster } from "@/app/components/ui/sonner"
 // Its value is populated by the canonical hook.
 const AuthContext = createContext<AuthState | undefined>(undefined)
 
-function AuthProvider({ children }: { children: React.ReactNode }) {
+type AuthProviderProps = { children: React.ReactNode }
+const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const auth = useCanonicalAuth()
   return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>
 }
