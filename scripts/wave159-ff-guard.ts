@@ -122,7 +122,7 @@ const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))
 const fn = (m: any, n: string) => (m && typeof m[n] === "function" ? m[n] : null)
 const absent = (what: string) => (AT_BASE ? `ABSENT AT BASE (${what})` : `${what} did not load`)
 const visible = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim()
-async function quiet<T>(f: () => Promise<T>): Promise<T> {
+async function quiet(f: () => Promise<any>): Promise<any> {
   const e = console.error, w = console.warn, l = console.log
   console.error = () => {}; console.warn = () => {}
   try { return await f() } finally { console.error = e; console.warn = w; console.log = l }
@@ -349,7 +349,7 @@ async function main() {
   const okText = visible(okHtml)
   check("O the page has a REAL H1 (text-2xl, bold) and its two sections are H2s", /<h1 class="[^"]*\btext-2xl\b[^"]*\bfont-bold\b[^"]*">Buyer Offer Requests<\/h1>/.test(okHtml) && (okHtml.match(/<h2\b/g) ?? []).length >= 2, (/<h1[^>]*>[\s\S]*?<\/h1>/.exec(okHtml)?.[0] ?? okText.slice(0, 160)) || absent("offers page"))
   const startBtns = okHtml.match(/<button[^>]*data-start-offer[^>]*>[\s\S]*?<\/button>/g) ?? []
-  check("O the header carries ONE primary \"Start an offer\" (the subtitle's \"start the offer yourself\" is now a button)", startBtns.length >= 1 && visible(startBtns[0]) === "Start an offer" && /\bbg-primary\b/.test(startBtns[0]), startBtns[0] ?? okText.slice(0, 200))
+  check("O the header carries ONE primary \"Start an offer\" (the subtitle's \"start the offer yourself\" is now a button)", startBtns.length >= 1 && visible(startBtns[0] ?? "") === "Start an offer" && /\bbg-primary\b/.test(startBtns[0] ?? ""), startBtns[0] ?? okText.slice(0, 200))
   check("O the header stacks below sm (flex-col, sm:flex-row) so the H1 is never squeezed beside the button at 390", /<div class="[^"]*\bflex-col\b[^"]*\bsm:flex-row\b[^"]*"><div class="min-w-0"><h1/.test(okHtml))
   check("O the outside-offers empty line NAMES its next step and offers the same picker", /Next step: start an offer for a buyer, then enter the address of the property listed elsewhere/.test(okText) && startBtns.length >= 2 && /Start an offer on an outside listing/.test(okText), okText.slice(-400))
   check("O the buyer-requests empty line says how a request arrives (the buyer's portal) and the way to start one", /A request lands here when one of your buyers presses .submit an offer. in their buyer portal/.test(okText))
