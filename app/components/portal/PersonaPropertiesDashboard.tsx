@@ -46,6 +46,13 @@ import {
 // been computing `customFields` off contacts.metadata and passing it in beside
 // `personaConfig` for exactly this. Only the render site was missing.
 import { getPersonaWidgets, formatWidgetValue, getInvestorCriteria, investorCriteriaAsks } from "@/lib/portal/persona-config"
+// WAVE 159 round QZ (lane FE): the facts this page prints, each read in ONE place — beds/baths under either spelling, the one
+// showing-request verb, and the budget / areas the buyer already gave (portal-facts.ts).
+import { bedsBathsOf, buyerSearchFacts, fillWidgetsFromSearchFacts, SHOWING_REQUEST_VERB } from "@/app/components/features/portal/portal-facts"
+
+/** Tab-strip columns by tab count — literal classes (so Tailwind sees them); 4 tabs take two rows on a phone instead of
+ *  squeezing "Smart Matches" into "Saved Homes" at 390 px (wave 159 round QZ, lane FE). */
+const TAB_GRID: Record<number, string> = { 1: "grid-cols-1", 2: "grid-cols-2", 3: "grid-cols-3", 4: "grid-cols-2 sm:grid-cols-4" }
 
 interface PersonaPropertiesDashboardProps {
   contact: any
@@ -892,8 +899,10 @@ export default function PersonaPropertiesDashboard({
                   ${prop.list_price?.toLocaleString()}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {prop.bedrooms}bd &middot; {prop.bathrooms}ba
-                  {prop.sqft ? ` · ${prop.sqft.toLocaleString()} sqft` : ""}
+                  {(() => {
+                    const { beds, baths } = bedsBathsOf(prop)
+                    return [beds !== null ? `${beds} bd` : null, baths !== null ? `${baths} ba` : null, prop.sqft ? `${prop.sqft.toLocaleString()} sqft` : null].filter(Boolean).join(" · ")
+                  })()}
                 </p>
                 {prop.cap_rate?.status === "sourced" && (
                   <p className="text-xs mt-2"><span className="font-semibold">Cap rate {prop.cap_rate.percent}%</span> <span className="text-muted-foreground">from {prop.cap_rate.basis}</span></p>
@@ -1037,7 +1046,7 @@ export default function PersonaPropertiesDashboard({
       <Card key={property.id || property.mlsNumber} className="overflow-hidden hover:shadow-lg transition-shadow">
         <div className="relative h-48 bg-slate-100">
           <img
-            src={property.listing_photos?.[0] || property.photos?.[0] || property.image || "/placeholder.svg?height=192&width=384&query=modern+home+exterior"}
+            src={property.listing_photos?.[0] || property.photos?.[0] || property.primary_photo_url || property.image || "/placeholder.svg?height=192&width=384&query=modern+home+exterior"}
             alt={property.property_address || property.address}
             className="w-full h-full object-cover"
           />
@@ -1104,20 +1113,35 @@ export default function PersonaPropertiesDashboard({
             </div>
           </div>
 
-          <div className="flex items-center gap-4 text-sm">
-            <span className="flex items-center gap-1">
-              <Bed className="w-4 h-4 text-muted-foreground" />
-              {property.beds} bd
-            </span>
-            <span className="flex items-center gap-1">
-              <Bath className="w-4 h-4 text-muted-foreground" />
-              {property.baths} ba
-            </span>
-            <span className="flex items-center gap-1">
-              <Square className="w-4 h-4 text-muted-foreground" />
-              {(property.sqft || 0).toLocaleString()} sqft
-            </span>
-          </div>
+          {/* WAVE 159 round QZ (lane FE, measured on the running app): every match card printed "bd" and "ba" with NO number
+              — it read property.beds / property.baths, and these rows (saved_properties) carry bedrooms / bathrooms. Read through
+              the ONE reader (either spelling); an unknown count is left out, never printed bare or as 0. */}
+          {(() => {
+            const { beds, baths } = bedsBathsOf(property)
+            const sqft = Number(property.sqft ?? property.square_feet)
+            return (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                {beds !== null && (
+                  <span className="flex items-center gap-1">
+                    <Bed className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+                    {beds} bd
+                  </span>
+                )}
+                {baths !== null && (
+                  <span className="flex items-center gap-1">
+                    <Bath className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+                    {baths} ba
+                  </span>
+                )}
+                {Number.isFinite(sqft) && sqft > 0 && (
+                  <span className="flex items-center gap-1">
+                    <Square className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+                    {sqft.toLocaleString()} sqft
+                  </span>
+                )}
+              </div>
+            )
+          })()}
 
           {/* Investment Metrics for Investors */}
           {investmentMetrics && (
@@ -1162,8 +1186,10 @@ export default function PersonaPropertiesDashboard({
                 setShowShowingDialog(true)
               }}
             >
-              <Calendar className="w-4 h-4 mr-2" /> 
-              {persona === "investor" ? "Analyze Deal" : "Schedule Tour"}
+              <Calendar className="w-4 h-4 mr-2" />
+              {/* ONE verb for the one action (it opens the showing-request dialog for every persona) — it was "Schedule Tour"
+                  here beside "Request Showing" on the Coming Soon cards above. */}
+              {SHOWING_REQUEST_VERB}
             </Button>
             <Button variant="outline" size="sm" asChild className="bg-transparent">
               {/*
@@ -1230,11 +1256,16 @@ export default function PersonaPropertiesDashboard({
                       {listing.address}, {listing.city}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                    {listing.bedrooms && <span>{listing.bedrooms} bd</span>}
-                    {listing.bathrooms && <span>{listing.bathrooms} ba</span>}
-                    {listing.sqft && <span>{listing.sqft.toLocaleString()} sqft</span>}
-                  </div>
+                  {(() => {
+                    const { beds, baths } = bedsBathsOf(listing)
+                    return (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                        {beds !== null && <span>{beds} bd</span>}
+                        {baths !== null && <span>{baths} ba</span>}
+                        {listing.sqft ? <span>{listing.sqft.toLocaleString()} sqft</span> : null}
+                      </div>
+                    )
+                  })()}
                   <Button
                     size="sm"
                     className="w-full bg-purple-600 hover:bg-purple-700 text-white"
@@ -1268,7 +1299,7 @@ export default function PersonaPropertiesDashboard({
                     disabled={isPending}
                   >
                     <Calendar className="h-3 w-3 mr-2" />
-                    Request Showing
+                    {SHOWING_REQUEST_VERB}
                   </Button>
                 </CardContent>
               </Card>
@@ -1347,7 +1378,8 @@ export default function PersonaPropertiesDashboard({
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">{personaConfig.propertySearchTitle || "Property Search"}</h1>
+          {/* The page's own heading ("Properties") is the h1 (app/portal/[contactId]/properties/page.tsx); this section is an h2. */}
+          <h2 className="text-2xl font-bold">{personaConfig.propertySearchTitle || "Property Search"}</h2>
           <p className="text-muted-foreground">{personaConfig.propertySearchDescription || "Find your perfect property with AI-powered matches"}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -1382,7 +1414,13 @@ export default function PersonaPropertiesDashboard({
           has nothing to show at all, the whole strip disappears instead of
           leaving an empty card. */}
       {(() => {
-        const widgets = getPersonaWidgets(persona, customFields).filter(
+        // WAVE 159 round QZ (lane FE, measured on the running app): "Target budget — Set your budget range" and "Preferred
+        // areas — Tell us your preferred neighborhoods" were ASKED on a page that already showed this buyer's saved searches
+        // ($380,000–$640,000 · Larkhaven Beach, Port Wren, Bayhollow) and learned preferences. An unstated widget is now
+        // filled from those facts (saved searches first, then what was learned) and says where the value came from; a value
+        // the buyer stated in their profile always wins (portal-facts.ts fillWidgetsFromSearchFacts).
+        const searchFacts = buyerSearchFacts({ smartSearches: buyerSmartSearches, inferredPrefs: buyerInferredPrefs })
+        const widgets = fillWidgetsFromSearchFacts(getPersonaWidgets(persona, customFields), searchFacts).filter(
           (w) => w.value !== undefined && w.value !== null && w.value !== "" ? true : !!w.emptyMessage,
         )
         if (widgets.length === 0) return null
@@ -1400,8 +1438,8 @@ export default function PersonaPropertiesDashboard({
                     </div>
                     {has ? (
                       <>
-                        <p className="text-xl font-semibold">{formatWidgetValue(w.value, w.format)}</p>
-                        <p className="text-xs text-muted-foreground">{w.description}</p>
+                        <p className="text-xl font-semibold break-words">{formatWidgetValue(w.value, w.format)}</p>
+                        <p className="text-xs text-muted-foreground">{w.source ?? w.description}</p>
                       </>
                     ) : (
                       <p className="text-sm text-muted-foreground">{w.emptyMessage}</p>
@@ -1434,8 +1472,9 @@ export default function PersonaPropertiesDashboard({
               </Badge>
             </div>
             
-            <div className="flex gap-2">
-              <div className="relative flex-1">
+            {/* Stacks below sm: at 390 the input was squeezed to "Describe you" beside a 140 px button. */}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="relative min-w-0 flex-1">
                 <Input
                   type="text"
                   placeholder={persona === "investor" 
@@ -1458,7 +1497,7 @@ export default function PersonaPropertiesDashboard({
                   <Mic className={`w-4 h-4 ${voiceListening ? "animate-pulse" : ""}`} />
                 </Button>
               </div>
-              <Button onClick={() => handleSmartSearch()} disabled={isSearching} size="lg" className="min-w-[140px]">
+              <Button onClick={() => handleSmartSearch()} disabled={isSearching} size="lg" className="w-full sm:w-auto sm:min-w-[140px]">
                 {isSearching ? (
                   <>
                     <Loader2 className="mr-2 h-5 w-5 animate-spin" />
@@ -1601,9 +1640,9 @@ export default function PersonaPropertiesDashboard({
 
       {/* Main Tabs - Persona Specific */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className={`grid w-full grid-cols-${tabConfig.tabs.length}`}>
+        <TabsList className={`grid h-auto w-full gap-1 ${TAB_GRID[tabConfig.tabs.length] ?? "grid-cols-2 sm:grid-cols-4"}`}>
           {tabConfig.tabs.map((tab) => (
-            <TabsTrigger key={tab} value={tab}>
+            <TabsTrigger key={tab} value={tab} className="min-h-8 whitespace-normal text-center leading-tight">
               {tabConfig.labels[tab]}
             </TabsTrigger>
           ))}
@@ -1991,7 +2030,8 @@ export default function PersonaPropertiesDashboard({
             </Card>
           )}
 
-          {/* AI Recommendation Banner */}
+          {/* AI Recommendation Banner. WAVE 159 round QZ (lane FE): "we're analyzing properties for you" stayed above the
+              finished results; with results on screen the banner says what they are instead. */}
           <Card className="bg-gradient-to-r from-blue-50 to-purple-50 border-blue-200">
             <CardContent className="p-4">
               <div className="flex items-start gap-4">
@@ -2001,7 +2041,9 @@ export default function PersonaPropertiesDashboard({
                 <div>
                   <h3 className="font-semibold">AI Property Matches</h3>
                   <p className="text-sm text-muted-foreground">
-                    Based on your search history and preferences, we're analyzing properties for you.
+                    {visibleSavedProperties.length > 0
+                      ? `${visibleSavedProperties.length} ${visibleSavedProperties.length === 1 ? "home" : "homes"}, each scored for how well it fits your saved searches and preferences.`
+                      : "Based on your search history and preferences, we're analyzing properties for you."}
                   </p>
                 </div>
               </div>
@@ -2071,7 +2113,11 @@ export default function PersonaPropertiesDashboard({
                         ${(property.price || property.list_price || 0).toLocaleString()}
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        {property.beds || property.bedrooms || 0} bed | {property.baths || property.bathrooms || 0} bath | {(property.sqft || property.square_feet || 0).toLocaleString()} sqft
+                        {(() => {
+                          const { beds, baths } = bedsBathsOf(property)
+                          const sqft = Number(property.sqft ?? property.square_feet)
+                          return [beds !== null ? `${beds} bed` : null, baths !== null ? `${baths} bath` : null, Number.isFinite(sqft) && sqft > 0 ? `${sqft.toLocaleString()} sqft` : null].filter(Boolean).join(" | ")
+                        })()}
                       </p>
                       {property.mls_number && (
                         <Button
@@ -2275,7 +2321,7 @@ export default function PersonaPropertiesDashboard({
                 <CardContent className="py-12 text-center">
                   <Calendar className="w-16 h-16 mx-auto text-muted-foreground mb-4" />
                   <h3 className="text-xl font-semibold mb-2">No Scheduled Showings</h3>
-                  <p className="text-muted-foreground">Schedule a showing from any property you like.</p>
+                  <p className="text-muted-foreground">{SHOWING_REQUEST_VERB} on any home you like and it appears here.</p>
                 </CardContent>
               </Card>
             )}
@@ -2675,7 +2721,7 @@ export default function PersonaPropertiesDashboard({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {persona === "investor" ? "Schedule Property Analysis" : "Schedule a Showing"}
+              {SHOWING_REQUEST_VERB}
             </DialogTitle>
             <DialogDescription>
               {selectedProperty?.property_address || selectedProperty?.address}
@@ -2720,7 +2766,7 @@ export default function PersonaPropertiesDashboard({
             </div>
             <Button onClick={handleRequestShowing} disabled={isPending} className="w-full">
               {isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Calendar className="w-4 h-4 mr-2" />}
-              Request Showing
+              {SHOWING_REQUEST_VERB}
             </Button>
           </div>
         </DialogContent>

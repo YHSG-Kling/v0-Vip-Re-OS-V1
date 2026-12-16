@@ -359,6 +359,12 @@ export default async function PortalLayout({
 
       <main className="container mx-auto px-4 py-8">{children}</main>
 
+      {/* Launcher clearance (wave 159 round QZ, lane FE — the portal twin of app-shell.tsx's block): the "Call me back" pill
+          sits fixed at bottom 96 px with its top ~134 px up (≈180 px when the "Live" button stacks above it), and at the end
+          of the page it covered the last card's "View Details" (buyer) and "View Documents" (seller). In flow after main, this
+          block lets the end of every portal page scroll clear of it. */}
+      <div aria-hidden="true" data-launcher-clearance="" className={agentHasDIDAvatar ? "h-40" : "h-28"} />
+
       <PortalChatLauncher
         contact={contact}
         contactId={contactId}

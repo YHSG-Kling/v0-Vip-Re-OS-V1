@@ -305,11 +305,17 @@ async function main() {
     check("P8f the coaching badges no longer print stored keys", !RAW_KEYS.test(coach) && /tip\.category \?\? ""\)\.replace\(\/_\/g, " "\)/.test(coach))
 
     // g. a DATE column formatted in the browser's zone shows the day before (and mismatches the server's render)
+    // The pin MOVED with the line (wave 159 round QZ, lane FE): the card prints listingMarketLine(listing).dateLabel, and the ONE
+    // formatter of that date is fmtDay in app/components/features/portal/portal-facts.ts. Same assertion — the stored calendar
+    // day, formatted in UTC — read at its new address; a zoneless call left in the card still fails it.
     const stats = code(read("app/components/portal/ListingStatsCard.tsx"))
-    const dateCall = (src: string) => /new Date\(listing\.listing_date\)\.toLocaleDateString\(([^)]*)\)/.exec(src)?.[1] ?? null
+    const facts = code(read("app/components/features/portal/portal-facts.ts"))
+    const dateCall = (src: string) => /new Date\((?:listing\.listing_date|`\$\{ymd\}T00:00:00Z`)\)\.toLocaleDateString\(([^)]*)\)/.exec(src)?.[1] ?? null
     const zoned = (args: string | null) => args !== null && /timeZone:\s*["']UTC["']/.test(args)
     check("P8g POSITIVE control: formatting the DATE column without a zone IS found", dateCall('new Date(listing.listing_date).toLocaleDateString("en-US", { month: "short" })') !== null && !zoned(dateCall('new Date(listing.listing_date).toLocaleDateString("en-US", { month: "short" })')))
-    check("P8g the seller's \"Listed\" date prints the stored calendar day (formatted in UTC, the same on server and browser)", zoned(dateCall(stats)), String(dateCall(stats)))
+    check("P8g the seller's \"Listed\" date prints the stored calendar day (formatted in UTC, the same on server and browser)",
+      /listingMarketLine\(listing\)/.test(stats) && (dateCall(stats) === null || zoned(dateCall(stats))) && zoned(dateCall(facts)),
+      `card: ${dateCall(stats)} · formatter: ${dateCall(facts)}`)
 
     // i. the portal header row must wrap on a phone
     const portalLayout = code(read("app/portal/[contactId]/layout.tsx"))

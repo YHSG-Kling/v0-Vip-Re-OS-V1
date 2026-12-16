@@ -1,0 +1,412 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave159-fe-guard.ts (npm run test:wave159-fe) — WAVE 159 · ROUND QZ · FIX LANE FE.
+ *
+ * The buyer portal (Properties), the seller portal and the listing showings page (the canary control), lifted from what an
+ * independent reviewer read on the RUNNING app. Every correctness fix is driven through the product's own function or
+ * component (react-dom/server), never a copy of it; each NEGATIVE is red at base and carries a POSITIVE CONTROL.
+ *
+ *   A. NAV       one active tab — the portal root is not "active" on every page under it (activePortalNavHref, PortalNav).
+ *   B. BUYER     beds/baths print their numbers · budget and areas are not asked for when the page holds them · one
+ *                showing verb · the compare hint names the form's own fields (no "$" under a "%" field) · the canary: no
+ *                seller-private column is read and none prints, with a positive control that the scan sees one.
+ *   C. SELLER    days on market from the date the line prints (hidden when unknown) · the vendor team follows the stage
+ *                (no lender / title under "pre-listing prep") · the status card and "Next for you" lead, the glossary
+ *                collapses · empty sections do not render.
+ *   D. SHOWINGS  a failed insights read says so (fail closed) · the insights are THIS listing's, in the session tenant
+ *                (the real action, driven on a fake database) · the AI cards sit inside the page layout, below the title ·
+ *                the feedback empty state does not ask for a completed showing · "Buyer's agent not recorded".
+ *
+ * Red at base:  W159FE_ROOT=<the round-QZ base tree> NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
+ * Run:          NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fe-guard.ts
+ * Last lines:   N passed, M failed · WAVE159_FE_PASS | WAVE159_FE_FAIL · BLIND SPOTS
+ * Writes nothing.
+ */
+import { registerHooks } from "node:module"
+import { readFileSync, existsSync, statSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { join } from "node:path"
+import { stripComments, stringLiterals } from "./strip-comments"
+
+const ROOT = process.env.W159FE_ROOT || process.cwd()
+const AT_BASE = ROOT !== process.cwd()
+let passed = 0, failed = 0
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  else { failed++; console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 500)}`}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+/** comments removed (strings kept: the verbs and select lists ARE strings) — a tombstone naming an old verb is not a use. */
+const code = (f: string) => stripComments(raw(f))
+
+// ── the fake database (the action under test reads through it; nothing touches a real one) ──────────────────────────────
+type Row = Record<string, any>
+type Op = ["eq" | "gte" | "lte" | "in", string, unknown]
+function fakeDb(tables: Record<string, Row[]>, refuse: ReadonlySet<string> = new Set()) {
+  const reads: Array<{ table: string; filters: Op[] }> = []
+  const from = (table: string) => {
+    const filters: Op[] = []
+    reads.push({ table, filters })
+    let single: "none" | "maybe" | "one" = "none"
+    const run = () => {
+      if (refuse.has(table)) return { data: null, error: { message: `permission denied for table ${table}`, code: "42501" } }
+      const rows = (tables[table] ?? []).filter((r) => filters.every(([op, col, v]) =>
+        op === "eq" ? r[col] === v : op === "gte" ? String(r[col]) >= String(v) : op === "lte" ? String(r[col]) <= String(v) : (v as unknown[]).includes(r[col])))
+      if (single !== "none") return { data: rows[0] ?? null, error: single === "one" && !rows[0] ? { message: "no rows", code: "PGRST116" } : null }
+      return { data: rows, error: null }
+    }
+    const b: any = {
+      select: () => b, order: () => b, limit: () => b, or: () => b, not: () => b, neq: () => b, is: () => b, range: () => b, filter: () => b,
+      eq: (c: string, v: unknown) => { filters.push(["eq", c, v]); return b },
+      gte: (c: string, v: unknown) => { filters.push(["gte", c, v]); return b },
+      lte: (c: string, v: unknown) => { filters.push(["lte", c, v]); return b },
+      in: (c: string, v: unknown[]) => { filters.push(["in", c, v]); return b },
+      maybeSingle: () => { single = "maybe"; return Promise.resolve(run()) },
+      single: () => { single = "one"; return Promise.resolve(run()) },
+      then: (res: any, rej: any) => Promise.resolve(run()).then(res, rej),
+    }
+    return b
+  }
+  return { from, reads, rpc: async () => ({ data: null, error: null }), auth: { getUser: async () => ({ data: { user: null }, error: null }) } }
+}
+
+// ── seams: modules load from ROOT; Next-only specifiers and server actions are stubbed, except the ONE action driven ────────
+const G = globalThis as any
+G.__FE = { React: null as any, pathname: "/portal/c1/properties", db: fakeDb({}), actor: null as any, model: 0, ledger: [] as any[], vendors: [] as any[] }
+const S = "globalThis.__FE"
+const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+  "next/link": `export default function Link(p) { const R = ${S}.React; const { href, children, prefetch, replace, scroll, shallow, passHref, legacyBehavior, ...rest } = p; return R.createElement('a', { ...rest, href: typeof href === 'string' ? href : String(href?.pathname ?? '#') }, children) }`,
+  "next/navigation": `export const usePathname = () => ${S}.pathname; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {}, back() {} }); export const useSearchParams = () => new URLSearchParams(); export function redirect(){ throw new Error('redirect') }; export function notFound(){ throw new Error('notFound') }`,
+  "@/lib/supabase/server": `export async function createClient(){ return ${S}.db }`,
+  "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
+  "@/lib/vendor-marketplace/resolve-contact-vendors": `export function buildVendorAudienceTags(){ return { audienceTags: [], stage: 'listing' } }; export async function resolveContactVendors(){ return ${S}.vendors }`,
+}
+/** Stubs only for the imports of the ONE action this guard drives (app/actions/ai-showing-management.ts, loaded with ?drive). */
+const DRIVE: Record<string, string> = {
+  "@/lib/identity/get-agent-context": `export async function getAgentContext(){ return ${S}.actor }`,
+  "@/lib/ai/models": `export async function generateTextRouted(){ ${S}.model++; return { text: '{"performanceSummary":"Buyers liked the light.","strengths":["Natural light"],"improvements":["Price"],"recommendations":["Ask both agents for feedback"]}' } }`,
+  "@/lib/kernel/action-ledger": `export async function ledgerSessionAction(meta, fn){ ${S}.ledger.push(meta); return await fn() }`,
+  "@/lib/kernel/agent-identity-resolver": "export async function resolveUserIdToAgentRecord(){ return null }",
+  "@/lib/auth/resolve-user-role": "export function isAdminOrBroker(){ return false }",
+  "@/lib/db/best-effort": "export async function bestEffort(){ return { ok: true } }",
+  "@/lib/errors": "export function handleError(e){ return { success: false, error: String((e && e.message) || e) } }",
+  "@/lib/auth/agent-work-oversight": "export async function assertOverseesAgentWork(){ return { ok: false, error: 'not overseen' } }",
+}
+function actionStub(file: string | URL): string {
+  const names = new Set<string>()
+  for (const m of readFileSync(file, "utf8").matchAll(/export\s+(?:async\s+)?(?:function|const|let)\s+([A-Za-z0-9_$]+)/g)) names.add(m[1])
+  return [...names].map((n) => `export const ${n} = async () => ({ ok: false, success: false, error: "guard stub" })`).join("\n") || "export {}"
+}
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  return null
+}
+const alias = (spec: string): string => {
+  const a = spec.startsWith("@/components/") ? (aliasPath(`app/components/${spec.slice(13)}`) ?? aliasPath(`components/${spec.slice(13)}`)) : aliasPath(spec.slice(2))
+  return a ? pathToFileURL(a).href : realUrl(spec.slice(2))
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    const parent = String(ctx?.parentURL ?? "")
+    if (parent.includes("ai-showing-management.ts?drive") && DRIVE[spec] !== undefined) return { url: dataUrl(DRIVE[spec]), shortCircuit: true }
+    if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    const r = next(spec.startsWith("@/") ? alias(spec) : spec, ctx)
+    if (parent.startsWith("data:")) return r
+    const url = String(r.url ?? "")
+    const path = url.split("?")[0]
+    if (path.startsWith(realUrl("app/actions/")) && /\.tsx?$/.test(path) && !url.includes("?drive")) return { url: dataUrl(actionStub(new URL(path))), shortCircuit: true }
+    return r
+  },
+})
+delete process.env.AI_GATEWAY_API_KEY
+const load = async (p: string, query = ""): Promise<any> => { if (!existsSync(join(ROOT, p))) return { __err: `${p} absent` }; try { return await import(realUrl(p) + query) } catch (e) { return { __err: String((e as Error)?.message ?? e).slice(0, 300) } } }
+const fn = (m: any, n: string) => (m && typeof m[n] === "function" ? m[n] : null)
+const absent = (what: string) => (AT_BASE ? `ABSENT AT BASE (${what})` : `${what} did not load`)
+const visible = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim()
+
+/** The seller-private columns (the canary fixture's fields, scripts/preview/fixtures.ts SELLER_PRIVATE, plus the named terms). */
+const SELLER_PRIVATE_COLUMN = /\b(showing_instructions|appointment_notes|access_code|lockbox\w*|seller_(?!contact_id\b)\w+|\w*commission\w*|floor_price|walkaway\w*|minimum_price)\b/
+
+async function main() {
+  const React = await import("react")
+  const { renderToStaticMarkup } = await import("react-dom/server")
+  G.__FE.React = React
+  ;(globalThis as any).React ??= React
+  const h = React.createElement
+  const render = (el: any): string => { try { return renderToStaticMarkup(el) } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 300)}` } }
+  const FACTS = await load("app/components/features/portal/portal-facts.ts")
+  const FX = await load("scripts/preview/fixtures.ts")
+  const CANARY = await load("scripts/preview/canary.ts")
+  const CANARIES: readonly string[] = Array.isArray(FX.SELLER_PRIVATE_CANARIES) ? FX.SELLER_PRIVATE_CANARIES : []
+  const PRIV: Record<string, any> = FX.SELLER_PRIVATE ?? {}
+
+  // ═══ A. NAV ═════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("A · the portal nav: ONE active tab, and the cut tabs are signalled")
+  {
+    const NAV = await load("app/components/features/portal/base/PortalNav.tsx")
+    const items = [
+      { label: "Home", href: "/portal/c1", icon: "home" }, { label: "Properties", href: "/portal/c1/properties", icon: "building" },
+      { label: "My Tours", href: "/portal/c1/showings", icon: "calendar" }, { label: "Offers", href: "/portal/c1/offers", icon: "file-text" },
+      { label: "Messages", href: "/portal/c1/messages", icon: "message-circle" }, { label: "Account", href: "/portal/c1/account", icon: "users" },
+    ]
+    const active = (html: string) => [...html.matchAll(/<a\b[^>]*class="([^"]*)"[^>]*>(?:<svg[\s\S]*?<\/svg>)?([^<]*)<\/a>/g)].filter((m) => /\bborder-primary\b/.test(m[1])).map((m) => m[2].trim())
+    const at = (p: string) => { G.__FE.pathname = p; return render(h(NAV.default, { items })) }
+    const onProps = NAV.default ? at("/portal/c1/properties") : "", onHome = NAV.default ? at("/portal/c1") : "", onNested = NAV.default ? at("/portal/c1/offers/o9") : ""
+    check("A1 NEGATIVE (red at base) — on /portal/c1/properties ONLY Properties is active (base underlined Home too: the root matched every sub-page)",
+      !!NAV.default && JSON.stringify(active(onProps)) === JSON.stringify(["Properties"]), NAV.__err ?? active(onProps))
+    check("A1 POSITIVE CONTROL — on the root, Home is active; on a nested offer page, Offers is (the finder sees an active tab)",
+      JSON.stringify(active(onHome)) === JSON.stringify(["Home"]) && JSON.stringify(active(onNested)) === JSON.stringify(["Offers"]), { onHome: active(onHome), onNested: active(onNested) })
+    const pick = fn(NAV, "activePortalNavHref")
+    check("A2 the pure rule: the LONGEST matching href wins; a sibling prefix (/properties-x) is not a parent; trailing slashes are ignored; no match → null",
+      !!pick && pick(items, "/portal/c1/properties/") === "/portal/c1/properties" && pick(items, "/portal/c1/propertiesx") === "/portal/c1" && pick(items, "/elsewhere") === null,
+      pick ? null : absent("activePortalNavHref"))
+    check("A3 the active tab is announced (aria-current=\"page\") and the nav is named", /aria-current="page"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Properties/.test(onProps) && /<nav[^>]*aria-label="Portal"/.test(onProps))
+    check("A4 cut tabs are signalled: below md a \"Show more tabs\" cue renders when the strip holds more than three tabs; from md the strip wraps",
+      /data-portal-nav-cue="right"/.test(onProps) && /aria-label="Show more tabs"/.test(onProps) && /class="[^"]*\bmd:flex-wrap\b[^"]*"[^>]*data-portal-nav-strip=""/.test(onProps))
+  }
+
+  // ═══ B. BUYER ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("B · the buyer's Properties page")
+  const saved = [
+    { id: "s1", property_address: "12 Marsh Hawk Lane", list_price: 389000, bedrooms: 3, bathrooms: 2, sqft: 1840, ai_match_score: 86, primary_photo_url: null, saved_at: "2026-12-01" },
+    { id: "s2", property_address: "40 Sandpiper Court", list_price: 452000, bedrooms: 4, bathrooms: 3, sqft: 2210, ai_match_score: 78, primary_photo_url: null, saved_at: "2026-12-02" },
+  ]
+  // Seller-private values ride on the rows a buyer page receives, as a leak would deliver them — none may print.
+  const comingSoon = [{ id: "l7", address: "157 Tidewater Drive", city: "Port Wren", list_price: 515000, bedrooms: 4, bathrooms: 3, sqft: 2400,
+    showing_instructions: PRIV.showingInstructions, appointment_notes: PRIV.appointmentNotes, seller_walkaway_price: PRIV.walkawayPrice }]
+  const searches = [
+    { id: "a1", alert_name: "Beach towns", bedrooms_min: 3, bathrooms_min: 2, min_price: 380000, max_price: 600000, zip_codes: null, cities: ["Larkhaven Beach", "Port Wren"], property_types: null, frequency: "daily", is_active: true, last_run_at: null, last_match_count: 4 },
+    { id: "a2", alert_name: "Bayhollow", bedrooms_min: 3, bathrooms_min: 2, min_price: 420000, max_price: 640000, zip_codes: null, cities: ["Bayhollow"], property_types: null, frequency: "daily", is_active: true, last_run_at: null, last_match_count: 2 },
+  ]
+  const prefs = { inferred_min_price: 400000, inferred_max_price: 555000, inferred_beds_min: 3, inferred_baths_min: 2, inferred_cities: ["Port Wren"], inferred_zip_codes: null, inferred_property_types: null, inferred_must_have_features: null, confidence_score: 0.72 }
+  const DASH = await load("app/components/portal/PersonaPropertiesDashboard.tsx")
+  const dashProps = {
+    contact: { id: "c1", first_name: "Mia", last_name: "Hollis", contact_type: "buyer" }, customFields: {}, persona: "first_time_buyer",
+    personaConfig: { id: "first_time_buyer", label: "First-time buyer", title: "First-time buyer" },
+    savedProperties: saved, showings: [{ id: "sh1", status: "completed", scheduled_at: "2026-12-08T17:00:00Z", property_address: "157 Tidewater Drive", access_code: PRIV.accessCode, seller_notes: PRIV.sellerNotes }],
+    offers: [], propertyAlerts: [], propertyInterests: [], contactId: "c1", comingSoonListings: comingSoon, recommendedProperties: [], recommendationPlan: null,
+    portalView: "buyer", buyerSmartSearches: searches, buyerInferredPrefs: prefs, sellerListing: null,
+  }
+  G.__FE.pathname = "/portal/c1/properties"
+  const dash = DASH.default ? render(h(DASH.default, dashProps)) : `NOT LOADED ${DASH.__err}`
+  const dashText = visible(dash)
+  {
+    check("B0 the buyer dashboard renders under react-dom/server (every check below reads its real output)", !dash.startsWith("THREW") && !dash.startsWith("NOT LOADED") && dashText.includes("12 Marsh Hawk Lane"), dash.slice(0, 300))
+    const bb = fn(FACTS, "bedsBathsOf")
+    /** a unit word with NO number before it ("bd", "ba") once every counted one ("3 bd", "2.5 ba", a search's "3+ bd") is removed */
+    const bare = (t: string, unit: string) => new RegExp(`\\b${unit}\\b`).test(t.replace(new RegExp(`\\d+(?:\\.\\d+)?\\+? ${unit}\\b`, "g"), ""))
+    check("B1 NEGATIVE (red at base) — every match card prints its bedroom and bathroom COUNT (\"3 bd\", \"2 ba\", \"4 bd\", \"3 ba\"); no bare \"bd\"/\"ba\"",
+      /\b3 bd\b/.test(dashText) && /\b2 ba\b/.test(dashText) && /\b4 bd\b/.test(dashText) && /\b3 ba\b/.test(dashText) && !bare(dashText, "bd") && !bare(dashText, "ba"),
+      dashText.match(/.{0,20}\b(bd|ba)\b.{0,20}/g)?.slice(0, 6))
+    check("B1 POSITIVE CONTROL — the reader takes either spelling, canonical first, and an unknown count stays null (never 0)",
+      !!bb && JSON.stringify(bb({ bedrooms: 3, bathrooms: 2.5 })) === '{"beds":3,"baths":2.5}' && JSON.stringify(bb({ beds: "4", baths: 2 })) === '{"beds":4,"baths":2}' && JSON.stringify(bb({ bedrooms: null })) === '{"beds":null,"baths":null}', bb ? null : absent("bedsBathsOf"))
+    const sf = fn(FACTS, "buyerSearchFacts")
+    const facts = sf ? sf({ smartSearches: searches, inferredPrefs: prefs }) : {}
+    check("B2 NEGATIVE (red at base) — \"Target budget\" and \"Preferred areas\" are not ASKED for: the page holds them, and the strip prints them with their source",
+      !dashText.includes("Set your budget range") && !dashText.includes("Tell us your preferred neighborhoods") && dashText.includes("$380,000 – $640,000") && dashText.includes("Across your saved searches"),
+      dashText.match(/.{0,40}(Set your budget range|preferred neighborhoods|380,000).{0,40}/g))
+    const learnedOnly = sf ? sf({ smartSearches: [], inferredPrefs: prefs }) : {}, weak = sf ? sf({ smartSearches: [], inferredPrefs: { ...prefs, confidence_score: 0.3 } }) : {}
+    check("B2 POSITIVE CONTROL — saved searches first, else a learned preference above the page's 0.4 threshold, else NOTHING (a widget keeps asking)",
+      facts.preferred_areas?.value === "Larkhaven Beach, Port Wren, Bayhollow" && learnedOnly.budget_display?.value === "$400,000 – $555,000" && /Learned/.test(learnedOnly.budget_display?.source ?? "") && Object.keys(weak).length === 0,
+      { facts, learnedOnly, weak })
+    check("B3 NEGATIVE (red at base) — with results on screen the banner no longer says \"we're analyzing properties for you\"; it says what the results are",
+      !/we.re analyzing properties/.test(dashText) && /2 homes, each scored/.test(dashText), dashText.match(/AI Property Matches.{0,120}/)?.[0])
+    const verb = FACTS.SHOWING_REQUEST_VERB
+    const OTHER_VERBS = /Schedule Tour|Schedule a Tour|Request Showing|Book a tour|Schedule a Showing|Schedule Showing|Analyze Deal/
+    check("B4 POSITIVE CONTROL — the verb finder sees each old spelling", ["Schedule Tour", "Request Showing", "Book a tour", "Schedule a Showing"].every((v) => OTHER_VERBS.test(`<b>${v}</b>`)))
+    check(`B4 NEGATIVE (red at base) — the dashboard names the showing request ONE way ("${verb}") on the match cards and the Coming Soon cards`,
+      typeof verb === "string" && (dashText.split(verb).length - 1) >= 3 && !OTHER_VERBS.test(dashText), dashText.match(new RegExp(`.{0,30}(${OTHER_VERBS.source}).{0,10}`, "g"))?.slice(0, 5))
+    const verbFiles = ["app/components/portal/PersonaPropertiesDashboard.tsx", "app/portal/[contactId]/properties/[propertyId]/PropertyDetailIntelligenceClient.tsx",
+      "app/components/portal/PropertyDetailsView.tsx", "app/portal/[contactId]/showings/page.tsx", "app/portal/[contactId]/assistant/buyer-assistant-client.tsx", "app/components/portal/HelpPageContent.tsx"]
+    const stray = verbFiles.flatMap((f) => (code(f).match(new RegExp(OTHER_VERBS.source.replace("|Analyze Deal", ""), "g")) ?? []).map((m) => `${f.split("/").pop()}: ${m}`))
+    check("B4 NEGATIVE (red at base) — no other buyer-portal file the reviewer's flow reaches spells it another way (comments excluded: a tombstone is not a use)", stray.length === 0, stray)
+
+    // The compare hint — the engine's labels vs the form's.
+    const BP = await load("lib/calculators/buyer-payment.ts")
+    const LAF = await load("app/components/calculators/LoanAssumptionsFields.tsx")
+    const engineWords = fn(BP, "calculatorNeeds") && fn(BP, "buyerPaymentFor") ? BP.calculatorNeeds(BP.buyerPaymentFor(389000, {})).join("; ") : ""
+    check("B5 POSITIVE CONTROL — the ENGINE's words for a blank form do say \"Down payment ($)\" (the defect the hint printed is real)", engineWords.includes("Down payment ($)") && /Enter a value/.test(engineWords), engineWords)
+    const hint = fn(LAF, "loanAssumptionsHint") && fn(BP, "buyerPaymentFor") ? LAF.loanAssumptionsHint(BP.buyerPaymentFor(389000, {})) : null
+    check("B5 the hint for a blank form names the form's five fields in its own labels, units included, once — no \"Enter a value\"",
+      typeof hint === "string" && ["Down payment (%)", "Interest rate (%)", "Loan term (years)", "Property-tax rate (%/yr)", "Insurance ($/yr)"].every((l) => hint.includes(l)) && !hint.includes("Enter a value") && !hint.includes("Down payment ($)"),
+      hint ?? absent("loanAssumptionsHint"))
+    const half = LAF.loanAssumptionsHint && BP.buyerPaymentFor ? LAF.loanAssumptionsHint(BP.buyerPaymentFor(389000, { downPaymentPct: "10", ratePct: "6.5", termYears: "30" })) : null
+    const bad = LAF.loanAssumptionsHint && BP.buyerPaymentFor ? LAF.loanAssumptionsHint(BP.buyerPaymentFor(389000, { downPaymentPct: "140" })) : null
+    check("B5 …only what is still missing is named, and a refusal is said against the form's label (\"Down payment (%) must be a percent…\")",
+      typeof half === "string" && !half.includes("Down payment") && half.includes("Insurance ($/yr)") && typeof bad === "string" && bad.startsWith("Down payment (%) must be"), { half, bad })
+    const CMP = await load("app/portal/[contactId]/properties/CompareHomesCard.tsx")
+    const cmp = CMP.CompareHomesCard ? render(h(CMP.CompareHomesCard, { contactId: "c1", savedHomes: saved })) : `NOT LOADED ${CMP.__err}`
+    const cmpText = visible(cmp)
+    check("B5 NEGATIVE (red at base) — the compare card under a blank form prints NO dollar unit beside the percent field (\"Down payment ($)\") and no \"Enter a value\"",
+      cmpText.includes("Down payment (%)") && !cmpText.includes("Down payment ($)") && !cmpText.includes("Enter a value") && /data-compare-payment-hint/.test(cmp), cmpText.match(/.{0,60}Down payment \(\$\).{0,40}/)?.[0] ?? cmp.slice(0, 200))
+    check("B6 layout (compare): one column below 400 px, a column per home from 400 px; label over value in a narrow card; values never break; pills wrap inside",
+      /grid-cols-1[^"]*min-\[400px\]:grid-cols-\[repeat\(var\(--compare-cols\),minmax\(0,1fr\)\)\]/.test(cmp) && /--compare-cols:\s*2/.test(cmp)
+        && /data-compare-row=""/.test(cmp) && /class="flex flex-col @\[11rem\]:flex-row/.test(cmp) && /font-medium whitespace-nowrap/.test(cmp) && /whitespace-normal/.test(code("app/portal/[contactId]/properties/CompareHomesCard.tsx")),
+      cmp.match(/<div class="grid[^"]*"[^>]*>/)?.[0])
+
+    // The canary — seller-private terms never reach the buyer.
+    const scan = fn(CANARY, "scanCanaries")
+    const leakHits = scan ? scan(CANARIES, dashText + " " + cmpText, dash + cmp) : null
+    check(`B7 CANARY NEGATIVE (holds at base too — kept at 0) — fed rows CARRYING the ${CANARIES.length} seller-private tokens (instructions, access code, seller notes, walk-away price), the buyer dashboard and compare card print and send NONE`,
+      CANARIES.length >= 8 && Array.isArray(leakHits) && leakHits.length === 0 && dashText.includes("157 Tidewater Drive"), leakHits ?? absent("scanCanaries"))
+    const control = scan ? scan(CANARIES, visible(render(h("p", null, PRIV.showingInstructions))), "") : []
+    check("B7 CANARY POSITIVE CONTROL — the same render → scan path FINDS a token when a row's instructions are printed", control.length === 1 && control[0]?.token === "KX-4417", control)
+    const page = code("app/portal/[contactId]/properties/page.tsx")
+    const selectArgs = (src: string) => {
+      const consts = new Map([...src.matchAll(/const\s+([A-Z_][A-Z0-9_]*)\s*=\s*\n?\s*"([^"]*)"/g)].map((m) => [m[1], m[2]]))
+      return [...src.matchAll(/\.from\(\s*"(\w+)"\s*\)\s*\.select\(\s*(?:"([^"]*)"|([A-Z_][A-Z0-9_]*))/g)].map((m) => ({ table: m[1], cols: m[2] ?? consts.get(m[3] ?? "") ?? `UNRESOLVED ${m[3]}` }))
+    }
+    const reads = selectArgs(page)
+    const leaky = reads.filter((r) => (["listings", "showings", "offers", "showing_requests"].includes(r.table) && (r.cols.trim() === "*" || SELLER_PRIVATE_COLUMN.test(r.cols))) || r.cols.startsWith("UNRESOLVED"))
+    check(`B8 CANARY NEGATIVE (holds at base too) — none of the Properties page's ${reads.length} reads of listings / showings / offers / requests asks for \`*\` or a seller-private column`,
+      reads.length >= 8 && leaky.length === 0, leaky)
+    const specimen = selectArgs('x.from("listings").select("id, address, showing_instructions"); y.from("showings").select("*"); z.from("offers").select("id, seller_net_estimate")')
+    check("B8 POSITIVE CONTROL — the read finder flags instructions, a bare *, and a seller_ column in specimens (and leaves seller_contact_id alone)",
+      specimen.length === 3 && specimen.every((r) => r.cols.trim() === "*" || SELLER_PRIVATE_COLUMN.test(r.cols)) && !SELLER_PRIVATE_COLUMN.test("id, seller_contact_id"))
+    check("B9 the Properties page has its own heading (h1 \"Properties\"), and the dashboard's title is an h2 beneath it",
+      /<h1 className="text-3xl font-bold">Properties<\/h1>/.test(page) && /<h2 class="text-2xl font-bold">Property Search<\/h2>/.test(dash) && !/<h1[^>]*>Property Search/.test(dash))
+    check("B10 layout: the portal reserves the launcher's height below the page (nothing sits under \"Call me back\")",
+      /data-launcher-clearance=""\s+className=\{agentHasDIDAvatar \? "h-40" : "h-28"\}/.test(code("app/portal/[contactId]/layout.tsx")))
+  }
+
+  // ═══ C. SELLER ══════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("C · the seller's portal")
+  {
+    const LSC = await load("app/components/portal/ListingStatsCard.tsx")
+    const DOM = await load("lib/listings/compute-dom.ts")
+    const base = { id: "l1", seller_contact_id: "c2", address: "157 Tidewater Drive", city: "Port Wren", state: "FL", list_price: 515000, status: "active", listing_status: "active",
+      listing_date: "2026-11-04", go_live_date: null, dom: null, bedrooms: 4, bathrooms: 3, square_feet: 2400, description: null, primary_photo_url: null }
+    const card = (l: any) => (LSC.ListingStatsCard ? render(h(LSC.ListingStatsCard, { listing: l, metrics: null, contactId: "c2" })) : `NOT LOADED ${LSC.__err}`)
+    const unknown = visible(card(base))
+    check("C1 NEGATIVE (red at base) — with no live date recorded the line prints the listed date and NO day count (base: \"Listed Nov 4, 2026 · 0 days on market\" on Dec 16)",
+      unknown.includes("Listed Nov 4, 2026") && !/days? on market/.test(unknown), unknown.match(/.{0,40}(Listed|on market).{0,40}/g))
+    const live = { ...base, go_live_date: "2026-11-04" }
+    const days = fn(DOM, "computeDaysOnMarketForListing") ? DOM.computeDaysOnMarketForListing(live).days : null
+    const known = visible(card(live))
+    check("C1 POSITIVE CONTROL — with a live date the card prints THAT date and the count taken from it (compute-dom's own number, basis said)",
+      typeof days === "number" && days > 0 && known.includes("On the market since Nov 4, 2026 (planned date)") && known.includes(`${days} days on market`), { days, line: known.match(/.{0,60}on market.{0,10}/)?.[0] })
+    const svt = fn(FACTS, "sellerVendorTeam")
+    const vendors = [{ id: "v1", name: "Harborline Lending", category: "lender" }, { id: "v2", name: "Keystone Title & Escrow", category: "title" }, { id: "v3", name: "Lumen Coastal Photography", category: "photographer" }]
+    const prep = svt ? svt("pre_listing", vendors) : null, sale = svt ? svt("active", vendors) : null
+    check("C2 the vendor team follows the stage: before listing it is the PREP team without lender / title; once active it is the listing team with every pro",
+      !!prep && prep.title === "Pre-Listing Vendor Team" && prep.vendors.map((v: any) => v.id).join() === "v3" && !!sale && sale.title === "Your Listing Team" && sale.vendors.length === 3,
+      svt ? { prep: prep?.vendors.map((v: any) => v.name), sale: sale?.title } : absent("sellerVendorTeam"))
+    const VTC = await load("app/components/portal/ContactVendorToolkitCard.tsx")
+    G.__FE.db = fakeDb({ contacts: [{ id: "c2", brokerage_id: "b1", team_id: null, contact_type: "seller", contact_persona: null, buyer_stage: null }] })
+    G.__FE.vendors = vendors
+    const vcard = async (status: string | null) => { if (!VTC.ContactVendorToolkitCard) return `NOT LOADED ${VTC.__err}`; try { return render(await VTC.ContactVendorToolkitCard({ contactId: "c2", portalView: "seller", listingStatus: status })) } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 200)}` } }
+    const activeCard = visible(await vcard("active")), prepCard = visible(await vcard("pre_listing"))
+    check("C2 NEGATIVE (red at base) — an ACTIVE listing's card is not \"Pre-Listing Vendor Team\"; a pre-listing card lists no lender or title company; categories read as words (\"Lender\", not \"lender\")",
+      activeCard.includes("Your Listing Team") && !activeCard.includes("Pre-Listing") && /\bLender\b/.test(activeCard) && !/(^|\s)lender(\s|$)/.test(activeCard)
+        && prepCard.includes("Pre-Listing Vendor Team") && !prepCard.includes("Harborline") && !prepCard.includes("Keystone") && prepCard.includes("Lumen Coastal Photography"),
+      { activeCard: activeCard.slice(0, 220), prepCard: prepCard.slice(0, 220) })
+    const vsrc = code("app/components/portal/ContactVendorToolkitCard.tsx")
+    check("C3 layout: vendor names are not truncated, and two columns appear only when the CARD is wide (container query, no viewport md:grid-cols-2)",
+      /className="@container"/.test(vsrc) && /@md:grid-cols-2/.test(vsrc) && !/[^@]md:grid-cols-2/.test(vsrc) && !/font-medium[^"]*truncate[^"]*">\s*\{v\.name/.test(vsrc))
+    const home = code("app/portal/[contactId]/seller-home.tsx")
+    const at = (s: string) => home.indexOf(s)
+    check("C4 NEGATIVE (red at base) — the listing status card LEADS (before the glossary panel), with one \"Next for you\" line right under it",
+      at("<ListingStatsCard") > -1 && at("data-next-for-you") > at("<ListingStatsCard") && at("<MilestoneEducationPanel") > at("data-next-for-you"), { stats: at("<ListingStatsCard"), next: at("data-next-for-you"), glossary: at("<MilestoneEducationPanel") })
+    const MEP = await load("app/components/portal/milestone-education-panel.tsx")
+    const PC = await load("lib/portal/persona-config.ts")
+    const exp = fn(PC, "resolvePortalExperience") ? PC.resolvePortalExperience({ contactType: "seller", persona: null, view: "seller" }) : null
+    const guide = MEP.PortalPersonaGuide && exp ? render(h(MEP.PortalPersonaGuide, { experience: exp })) : `NOT LOADED ${MEP.__err}`
+    check("C5 NEGATIVE (red at base) — the glossary is collapsed behind \"Words you will hear\" (a <details>: one tap opens it, the terms stay in the page)",
+      /<details[^>]*data-portal-glossary=""/.test(guide) && /<summary[\s\S]*Words you will hear[\s\S]*<\/summary>\s*<dl/.test(guide) && !/<details[^>]*\sopen/.test(guide), guide.slice(0, 300))
+    check("C6 NEGATIVE (red at base) — empty sections do not render: no \"No messages yet\" / \"Vendor assignments will appear here\" cards; feedback, offers and market position render only with content",
+      !home.includes("No messages yet") && !home.includes("Vendor assignments will appear here") && /\{hasFeedback && \(/.test(home) && /\{hasOffers && \(/.test(home) && /\{hasMarketPosition && \(/.test(home) && /data-quiet-sections/.test(home))
+    check("C6 POSITIVE CONTROL — a vendor read that FAILED still renders (a refused read never reads as \"nothing yet\")", /showVendorAssignments = !!vendorError \|\|/.test(home))
+  }
+
+  // ═══ D. SHOWINGS (the canary-control page) ══════════════════════════════════════════════════════════════════════════
+  section("D · the listing showings page")
+  {
+    const SIC = await load("app/dashboard/listings/[id]/showings/showing-intelligence-card.tsx")
+    const stateOf = fn(SIC, "showingIntelligenceState")
+    const failedRead = { success: false, error: "AI_GATEWAY_API_KEY is not set" }
+    const html = (r: any) => (SIC.ShowingIntelligenceCard ? visible(render(h(SIC.ShowingIntelligenceCard, { result: r, listingId: "l1" }))) : "")
+    check("D1 NEGATIVE (red at base) — a FAILED insights read says \"Showing intelligence is unavailable right now\", never the empty line (fail closed)",
+      html(failedRead).includes("Showing intelligence is unavailable right now") && !/builds as/.test(html(failedRead)) && stateOf?.(failedRead).kind === "unavailable" && stateOf?.(null).kind === "unavailable",
+      stateOf ? html(failedRead) : absent("showing-intelligence-card.tsx"))
+    check("D1 POSITIVE CONTROL — a successful read with no showings IS the empty line; with showings the card prints the action's own keys",
+      stateOf?.({ success: true, insights: { totalShowings: 0 } }).kind === "empty" && /builds as showings and feedback come in/.test(html({ success: true, insights: { totalShowings: 0 } }))
+        && /2 showings · 1 completed · 1 with feedback/.test(html({ success: true, insights: { totalShowings: 2, completedShowings: 1, feedbackReceived: 1, performanceSummary: "Buyers liked the light.", strengths: ["Natural light"] } }))
+        && html({ success: true, insights: { totalShowings: 2, completedShowings: 1, feedbackReceived: 1, performanceSummary: "Buyers liked the light." } }).includes("Buyers liked the light."))
+    const linkHtml = SIC.ShowingIntelligenceCard ? render(h(SIC.ShowingIntelligenceCard, { result: { success: true, insights: { totalShowings: 0 } }, listingId: "l1" })) : ""
+    check("D2 \"View showings\" goes to THIS listing's list, not the global /showings", /href="\/dashboard\/listings\/l1\/showings#showings-list"/.test(linkHtml) && !/href="\/showings"/.test(linkHtml))
+
+    // The action itself, driven: agent AG1 has 1 showing on listing L1 and 2 on L2 (tenant B1); L3 belongs to tenant B2.
+    const B1 = "11111111-1111-4111-8111-111111111111", B2 = "22222222-2222-4222-8222-222222222222", AG1 = "33333333-3333-4333-8333-333333333333"
+    const L1 = "44444444-4444-4444-8444-444444444444", L2 = "55555555-5555-4555-8555-555555555555", L3 = "66666666-6666-4666-8666-666666666666"
+    const tables = {
+      listings: [{ id: L1, brokerage_id: B1 }, { id: L2, brokerage_id: B1 }, { id: L3, brokerage_id: B2 }],
+      showings: [
+        { id: "s1", agent_id: AG1, brokerage_id: B1, listing_id: L1, scheduled_date: "2026-12-08", status: "completed", showing_feedback_requests: [] },
+        { id: "s2", agent_id: AG1, brokerage_id: B1, listing_id: L2, scheduled_date: "2026-12-09", status: "completed", showing_feedback_requests: [] },
+        { id: "s3", agent_id: AG1, brokerage_id: B1, listing_id: L2, scheduled_date: "2026-12-10", status: "scheduled", showing_feedback_requests: [] },
+      ],
+    }
+    G.__FE.actor = { isAuthenticated: true, brokerageId: B1, userId: "77777777-7777-4777-8777-777777777777", agentId: AG1, userType: "agent" }
+    const ASM = await load("app/actions/ai-showing-management.ts", "?drive")
+    const insights = fn(ASM, "getAIShowingInsights")
+    const range = { start: "2026-11-16", end: "2026-12-16" }
+    const drive = async (args: any[], refuse: string[] = []) => { G.__FE.db = fakeDb(tables, new Set(refuse)); G.__FE.model = 0; G.__FE.ledger = []; try { return { r: await insights!(...args), model: G.__FE.model, db: G.__FE.db } } catch (e) { return { r: { threw: String(e) }, model: G.__FE.model, db: G.__FE.db } } }
+    const whole = insights ? await drive([AG1, range]) : null
+    check("D3 POSITIVE CONTROL — the action, driven on the fake database, counts the agent's whole book when no listing is named (3 showings, one model call)",
+      whole?.r?.success === true && whole.r.insights?.totalShowings === 3 && whole.model === 1, whole ? whole.r : absent("getAIShowingInsights (driven)") + ` ${ASM.__err ?? ""}`)
+    const scoped = insights ? await drive([AG1, range, { listingId: L1 }]) : null
+    check("D3 NEGATIVE (red at base) — named listing L1, the insights count ONLY L1's showings (1, not the agent's 3) and the ledger records the listing",
+      scoped?.r?.success === true && scoped.r.insights?.totalShowings === 1 && G.__FE.ledger.some((m: any) => m?.detail?.listing_id === L1), scoped?.r)
+    const foreign = insights ? await drive([AG1, range, { listingId: L3 }]) : null
+    check("D4 NEGATIVE (red at base) — a listing in ANOTHER tenant is refused before any showing is read or any model is called (tenant from the session)",
+      foreign?.r?.success === false && foreign.model === 0 && !foreign.db.reads.some((x: any) => x.table === "showings"), foreign ? { r: foreign.r, model: foreign.model } : null)
+    const tenantRead = scoped?.db.reads.find((x: any) => x.table === "listings")
+    check("D4 …the listing check reads the SESSION's brokerage (B1), not a value the caller supplied",
+      !!tenantRead && tenantRead.filters.some(([op, c, v]: Op) => op === "eq" && c === "brokerage_id" && v === B1), tenantRead?.filters)
+    const refused = insights ? await drive([AG1, range, { listingId: L1 }], ["showings"]) : null
+    check("D5 NEGATIVE (red at base) — a REFUSED showings read is a failure (success:false), never \"0 showings\" (base: success:true, totalShowings 0)",
+      refused?.r?.success === false && refused.model === 0, refused?.r)
+    const badId = insights ? await drive([AG1, range, { listingId: "not-a-uuid" }]) : null
+    check("D5 …a malformed listing id is refused up front", badId?.r?.success === false && /listing/i.test(String(badId.r.error)), badId?.r)
+    const pg = code("app/dashboard/listings/[id]/showings/page.tsx")
+    check("D6 the page asks for THIS listing's insights (listing's agent, { listingId }) and renders no card outside the padded layout",
+      /getAIShowingInsights\(\s*insightsAgentId,[^)]*\{\s*listingId\s*\}\s*\)/.test(pg) && /return \(\s*<ShowingsClient/.test(pg) && /intelligence=\{/.test(pg))
+    // The client layout, rendered: the AI cards sit below the title inside the p-6 gutter; the agent fallback; the feedback empty state.
+    const SC = await load("app/dashboard/listings/[id]/showings/showings-client.tsx")
+    const done = { id: "sh1", status: "completed", scheduled_date: "2026-12-08", scheduled_time: "17:00", buyer_agent_name: null, buyer_agent_email: null, buyer_agent_phone: null }
+    const client = SC.default ? render(h(SC.default, {
+      listing: { id: "l1", address: "157 Tidewater Drive", city: "Port Wren", state: "FL", agent_id: AG1, lifecycle_stage: "active", showing_instructions: PRIV.showingInstructions },
+      brokerageId: B1, agentUserId: AG1, mode: { mode: "manual" }, initialRequests: [], initialShowings: [done], analytics: null, feedbackCards: [],
+      intelligence: SIC.ShowingIntelligenceCard ? h(SIC.ShowingIntelligenceCard, { result: failedRead, listingId: "l1" }) : h("div", { "data-showing-intelligence": "x" }),
+    })) : `NOT LOADED ${SC.__err}`
+    const iTitle = client.indexOf("<h1"), iAi = client.indexOf("data-showing-intelligence"), iGutter = client.indexOf('class="flex flex-col gap-6 p-6"')
+    check("D6 NEGATIVE (red at base) — rendered, the intelligence card sits INSIDE the padded layout and BELOW the page title",
+      iGutter > -1 && iTitle > iGutter && iAi > iTitle, { iGutter, iTitle, iAi, err: SC.__err })
+    const cText = visible(client)
+    check("D7 NEGATIVE (red at base) — beside a completed showing the feedback panel does not say \"Complete showings\"; it names the completed one and Collect Feedback",
+      !/Complete showings to see/.test(cText) && /1 completed showing, no feedback collected yet/.test(cText) && /Collect Feedback/.test(cText), cText.match(/Feedback Summary.{0,140}/)?.[0])
+    const FSP = await load("app/components/dashboard/listings/showings/feedback-summary-panel.tsx")
+    check("D7 POSITIVE CONTROL — with NO completed showing the panel still says analytics come once showings are completed",
+      fn(FSP, "feedbackEmptyLine")?.(0)?.includes("once showings are completed") === true && fn(FSP, "feedbackEmptyLine")?.(2)?.startsWith("2 completed showings") === true)
+    check("D8 NEGATIVE (red at base) — an unrecorded buyer's agent reads \"Buyer's agent not recorded\", never a person called \"Unknown Agent\"",
+      cText.includes("Buyer's agent not recorded") && !cText.includes("Unknown Agent"), cText.match(/.{0,30}(Unknown Agent|not recorded).{0,30}/)?.[0])
+    check("D8 POSITIVE CONTROL — a recorded buyer's agent prints by name",
+      SC.default ? visible(render(h(SC.default, { listing: { id: "l1", address: "157 Tidewater Drive", city: null, state: null, agent_id: AG1, lifecycle_stage: "active", showing_instructions: null }, brokerageId: B1, agentUserId: AG1, mode: { mode: "manual" }, initialRequests: [], initialShowings: [{ ...done, buyer_agent_name: "Rosa Kim" }], analytics: null, feedbackCards: [] }))).includes("Rosa Kim") : false)
+    check("D9 the canary control still sees what it hunts: the agent's own showings page receives the listing's instructions (positive control kept intact)",
+      /showing_instructions: showingInstructions/.test(pg))
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed · ${failed === 0 ? "WAVE159_FE_PASS" : "WAVE159_FE_FAIL"}${AT_BASE ? ` (ROOT=${ROOT})` : ""}`)
+  console.log("BLIND SPOTS: rendered under react-dom/server — no browser, so widths (360/390/1440), the nav's measured scroll cue and the")
+  console.log("  launcher overlap are judged by their classes, not by pixels; the seller home (an async server page with ~20 reads) is read")
+  console.log("  as stripped source for its ORDER and gating, its parts are rendered; the insights action is driven on a fake database")
+  console.log("  (filters applied: eq / gte / lte / in), not the live one; the canary render scan covers the components this lane changed.")
+  process.exit(failed === 0 ? 0 : 1)
+}
+main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed · WAVE159_FE_FAIL`); process.exit(1) })

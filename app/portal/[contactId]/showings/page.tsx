@@ -16,6 +16,8 @@ import { ArrowLeft, Calendar, Eye, Clock, CheckCircle, XCircle, Home, MessageSqu
 import { cn } from "@/lib/utils"
 import { BuyerTourCard } from "./components/buyer-tour-card"
 import { getPortalBuyerTours } from "@/app/actions/portal-tours"
+// ONE verb for asking to see a home across the buyer portal (wave 159 round QZ, lane FE) — this button said "Schedule Tour".
+import { bedsBathsOf, SHOWING_REQUEST_VERB } from "@/app/components/features/portal/portal-facts"
 
 // Status config
 const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
@@ -132,12 +134,12 @@ export default async function ShowingsPage({
             </Link>
           </Button>
           <h1 className="text-3xl font-bold">My Tours</h1>
-          <p className="text-muted-foreground mt-1">Schedule property tours and share your feedback</p>
+          <p className="text-muted-foreground mt-1">Your tours, the showings you asked for, and your feedback</p>
         </div>
         <Button asChild>
           <Link href={`/portal/${contactId}/messages`}>
             <Calendar className="h-4 w-4 mr-2" />
-            Schedule Tour
+            {SHOWING_REQUEST_VERB}
           </Link>
         </Button>
       </div>
@@ -201,7 +203,7 @@ export default async function ShowingsPage({
                 <Eye className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
                 <h3 className="text-lg font-semibold mb-2">No upcoming tours scheduled</h3>
                 <p className="text-muted-foreground mb-4">
-                  Find a property you like and schedule a tour
+                  Find a home you like and choose “{SHOWING_REQUEST_VERB}” on it
                 </p>
                 <Button asChild>
                   <Link href={`/portal/${contactId}/search`}>
@@ -434,9 +436,12 @@ function ShowingCard({
                   {item.listing?.list_price && (
                     <span>${item.listing.list_price.toLocaleString()}</span>
                   )}
-                  {item.listing?.bedrooms && (
-                    <span>{item.listing.bedrooms}bd / {item.listing.bathrooms || 0}ba</span>
-                  )}
+                  {(() => {
+                    // Either spelling; an unknown bath count is left out, never printed as "0ba" (portal-facts.ts bedsBathsOf).
+                    const { beds, baths } = bedsBathsOf(item.listing)
+                    const text = [beds !== null ? `${beds} bd` : null, baths !== null ? `${baths} ba` : null].filter(Boolean).join(" / ")
+                    return text ? <span>{text}</span> : null
+                  })()}
                 </div>
               </div>
               <Badge variant="secondary" className={cn("shrink-0", status.color)}>

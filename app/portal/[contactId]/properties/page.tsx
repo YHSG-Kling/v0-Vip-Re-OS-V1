@@ -240,6 +240,13 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
 
   return (
     <>
+      {/* WAVE 159 round QZ (lane FE, measured on the running app): the Properties page had no heading of its own — it opened
+          on "Your top matches" and its only h1-sized title, "Property Search", sat three cards down. Every other portal page
+          names itself (My Tours, Your Offers, Home Search); this one now does too, and the dashboard's title is an h2. */}
+      <header className="max-w-6xl mx-auto px-4" data-portal-page-heading="">
+        <h1 className="text-3xl font-bold">Properties</h1>
+        <p className="text-muted-foreground mt-1">Homes picked for you, the homes you saved, and your showings in one place.</p>
+      </header>
       {topMatches.length > 0 && (
         <div className="max-w-6xl mx-auto px-4 pt-6">
           <TopMatchesPanel contactId={contactId} matches={topMatches} />

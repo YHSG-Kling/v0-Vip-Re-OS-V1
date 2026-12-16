@@ -22,9 +22,9 @@ import {
   LISTING_STATUS_CONFIG,
   type ListingData,
   type ListingMetrics,
-  calculateDOM,
 } from "@/lib/portal/seller-context-presentation"
 import { usdOrNAOnNullish as formatPrice } from "@/lib/format/money"
+import { listingMarketLine } from "@/app/components/features/portal/portal-facts"
 
 interface ListingStatsCardProps {
   listing: ListingData | null
@@ -74,10 +74,12 @@ export function ListingStatsCard({
   const status = LISTING_STATUS_CONFIG[listing.listing_status ?? listing.status ?? "active"] ?? 
     LISTING_STATUS_CONFIG.active
   const address = listing.address || listing.property_address || "Your Property"
-  // DOM is computed from listings.go_live_date (the public-active date).
-  // listing.dom comes pre-computed from resolve-seller-context when this
-  // card is wired into a seller portal; fall back to computing inline.
-  const dom = listing.dom ?? calculateDOM(listing.go_live_date ?? null)
+  // WAVE 159 round QZ (lane FE, measured on the running app): this line read "Listed Nov 4, 2026 · 0 days on market" on
+  // Dec 16 — the date printed was listings.listing_date (the day the agent pressed Launch), while the count came from
+  // go_live_date, which was unrecorded, and an unrecorded date became 0. ONE reader now gives both halves from ONE date
+  // (portal-facts.ts listingMarketLine over lib/listings/compute-dom.ts): the MLS live date and the days since it, the
+  // planned date said as planned, and NO count at all when no live date is known.
+  const market = listingMarketLine(listing)
 
   // Determine banner color based on status
   const isUnderContract = listing.listing_status === "under_contract" || listing.listing_status === "pending"
@@ -104,19 +106,20 @@ export function ListingStatsCard({
               <span className="font-medium text-foreground">
                 {formatPrice(listing.list_price)}
               </span>
-              {listing.listing_date && (
+              {market.dateLabel && (
                 <span className="flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5" />
-                  {/* WAVE 159 round Z (lane ZP, running app): listing_date is a DATE column. new Date("2026-11-04") is UTC midnight, so a
-                      seller in any US time zone read "Listed Nov 3" while the server (UTC) rendered "Nov 4" (a hydration mismatch, and
-                      the wrong day). Formatting in UTC prints the stored calendar day on both sides. */}
-                  Listed {new Date(listing.listing_date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}
+                  {/* WAVE 159 round Z (lane ZP, running app): a DATE column is formatted as its stored calendar day in UTC on both
+                      sides (no "Nov 3" in the browser beside "Nov 4" from the server) — listingMarketLine keeps that rule. */}
+                  {market.dateLabel}
                 </span>
               )}
-              <span className="flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5" />
-                {dom} days on market
-              </span>
+              {market.days !== null && (
+                <span className="flex items-center gap-1">
+                  <Clock className="h-3.5 w-3.5" />
+                  {market.days} {market.days === 1 ? "day" : "days"} on market
+                </span>
+              )}
             </div>
           </div>
 

@@ -1147,10 +1147,19 @@ Analyze and provide:
 /**
  * Get AI-Powered Showing Insights
  * Dashboard analytics for showing performance
+ *
+ * `scope.listingId` (WAVE 159 round QZ, lane FE, measured on the running app): the single-listing showings page fed this the
+ * agent's WHOLE book for 30 days and printed it as that listing's intelligence. With a listing named, the listing must be in the
+ * SESSION tenant (read, error read) and only its showings are counted. The showings read now reads its error too: a refused read
+ * used to come back as `{ success: true, totalShowings: 0 }` — "nothing yet" — and now it is a failure the page says out loud.
  */
-export async function getAIShowingInsights(agentId: string, dateRange?: { start: string; end: string }) {
+export async function getAIShowingInsights(agentId: string, dateRange?: { start: string; end: string }, scope?: { listingId?: string | null }) {
   if (!isValidUUID(agentId)) {
     return { success: false, error: "Invalid agent ID" }
+  }
+  const listingId = scope?.listingId ?? null
+  if (listingId !== null && !isValidUUID(listingId)) {
+    return { success: false, error: "Invalid listing ID" }
   }
 
   // Tenant for the AI cost ledger — SESSION, never `agentId` (§4).
@@ -1165,10 +1174,21 @@ export async function getAIShowingInsights(agentId: string, dateRange?: { start:
     const reach = await assertOverseesAgentWork(createServiceClient() as never, { userId: spendActor.userId, brokerageId: spendActor.brokerageId, userType: spendActor.userType }, { agentId }, "showing book")
     if (!reach.ok) return { success: false, error: reach.error }
   }
+  if (listingId !== null) {
+    // The listing named must be in the SESSION's tenant — never the caller's word for it (§4). A refused read is a failure.
+    const { data: ownListing, error: listingErr } = await supabase
+      .from("listings")
+      .select("id")
+      .eq("id", listingId)
+      .eq("brokerage_id", spendActor.brokerageId)
+      .maybeSingle()
+    if (listingErr) return { success: false, error: `The listing could not be read: ${listingErr.message}` }
+    if (!ownListing) return { success: false, error: "Listing not found" }
+  }
 
   try {
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-    return await ledgerSessionAction({ brokerageId: spendActor.brokerageId ?? "", action: "showing.insights.generate", actor: { type: "user", userId: spendActor.userId || null, agentId: spendActor.agentId ?? null }, subject: { type: "ai_tool_usage", ref: "showing_insights" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { agent_id: agentId } }, async () => {
+    return await ledgerSessionAction({ brokerageId: spendActor.brokerageId ?? "", action: "showing.insights.generate", actor: { type: "user", userId: spendActor.userId || null, agentId: spendActor.agentId ?? null }, subject: { type: "ai_tool_usage", ref: "showing_insights" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { agent_id: agentId, ...(listingId !== null ? { listing_id: listingId } : {}) } }, async () => {
     let query = supabase
       .from("showings")
       .select(`
@@ -1178,11 +1198,14 @@ export async function getAIShowingInsights(agentId: string, dateRange?: { start:
       .eq("agent_id", agentId)
       .eq("brokerage_id", spendActor.brokerageId)
 
+    if (listingId !== null) query = query.eq("listing_id", listingId)
+
     if (dateRange) {
       query = query.gte("scheduled_date", dateRange.start).lte("scheduled_date", dateRange.end)
     }
 
-    const { data: showings } = await query
+    const { data: showings, error: showingsErr } = await query
+    if (showingsErr) return { success: false, error: `Showings could not be read: ${showingsErr.message}` }
 
     if (!showings || showings.length === 0) {
       return { success: true, insights: { totalShowings: 0 } }

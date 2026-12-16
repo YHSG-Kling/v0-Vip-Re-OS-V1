@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -33,6 +33,8 @@ interface Props {
   initialShowings: any[]
   analytics: any
   feedbackCards: any[]
+  /** The page's AI cards (showing intelligence, seller sentiment), rendered below the title inside this padded layout. */
+  intelligence?: ReactNode
 }
 
 export default function ShowingsClient({
@@ -44,6 +46,7 @@ export default function ShowingsClient({
   initialShowings,
   analytics,
   feedbackCards,
+  intelligence,
 }: Props) {
   const [requests, setRequests] = useState(initialRequests)
   const [showings, setShowings] = useState(initialShowings)
@@ -192,6 +195,9 @@ export default function ShowingsClient({
         </Card>
       )}
 
+      {/* The AI cards — below the title and the mode banner, inside the page gutter (wave 159 round QZ, lane FE). */}
+      {intelligence ? <div className="grid gap-4 lg:grid-cols-2" data-showings-ai="">{intelligence}</div> : null}
+
       {/* Main two-panel layout */}
       <div className="flex flex-col gap-6 lg:flex-row">
         {/* Left: requests + confirmed showings */}
@@ -222,8 +228,8 @@ export default function ShowingsClient({
             </Card>
           )}
 
-          {/* Confirmed showings */}
-          <Card>
+          {/* Confirmed showings — the anchor the intelligence card's "View showings" lands on. */}
+          <Card id="showings-list" className="scroll-mt-20">
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <BarChart2 className="h-4 w-4" />
@@ -251,6 +257,7 @@ export default function ShowingsClient({
           <FeedbackSummaryPanel
             analytics={analytics}
             feedbackCards={feedbackCards}
+            completedShowings={showings.filter((s: { status?: string | null }) => s?.status === "completed").length}
           />
         </div>
       </div>

@@ -59,9 +59,16 @@ export function PortalPersonaGuide({ experience, compact, idSuffix }: { experien
           </ul>
         </div>
       )}
+      {/* WAVE 159 round QZ (lane FE, measured on the running app): the glossary was open by default, so on the seller home it
+          was the first thing on the page and pushed the listing's own status ~1,100 px down. It is folded behind "Words you
+          will hear" — one tap opens it, and the terms are still in the page (a <details> keeps its content in the markup). */}
       {experience.terms.length > 0 && (
-        <div className="mt-3">
-          <h3 className="text-sm font-medium">Words you will hear, in plain English</h3>
+        <details className="group mt-3" data-portal-glossary="">
+          <summary className="cursor-pointer list-none text-sm font-medium text-primary underline-offset-2 hover:underline [&::-webkit-details-marker]:hidden">
+            <h3 className="inline text-sm font-medium">Words you will hear, in plain English</h3>
+            <span className="ml-1 text-xs text-muted-foreground group-open:hidden">— show {experience.terms.length} terms</span>
+            <span className="ml-1 hidden text-xs text-muted-foreground group-open:inline">— hide</span>
+          </summary>
           <dl className="mt-1 grid gap-2 sm:grid-cols-2">
             {experience.terms.map((t) => (
               <div key={t.term} className="rounded-md border bg-muted/30 p-2.5">
@@ -70,7 +77,7 @@ export function PortalPersonaGuide({ experience, compact, idSuffix }: { experien
               </div>
             ))}
           </dl>
-        </div>
+        </details>
       )}
       <p className="mt-3 text-xs text-muted-foreground">Have a question this does not answer? Ask in Messages — your agent sees it.</p>
     </section>

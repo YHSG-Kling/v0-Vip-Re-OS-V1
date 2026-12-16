@@ -226,9 +226,13 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
             <li key={s.id} className="flex flex-col gap-2 px-6 py-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex flex-col gap-0.5">
-                  <span className="font-medium text-foreground">
-                    {s.buyer_agent_name ?? "Unknown Agent"}
-                  </span>
+                  {/* A stand-in NAME where a fact belongs read as a person called "Unknown Agent" (wave 159 round QZ, lane FE):
+                      an unrecorded buyer's agent now says so, in muted type. */}
+                  {s.buyer_agent_name?.trim() ? (
+                    <span className="font-medium text-foreground">{s.buyer_agent_name.trim()}</span>
+                  ) : (
+                    <span className="font-medium text-muted-foreground" data-buyer-agent-missing="">Buyer&apos;s agent not recorded</span>
+                  )}
                   <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                     {s.buyer_agent_email && (
                       <span className="flex items-center gap-1">

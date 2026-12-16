@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 185 · `registry-only` 0 · `proof-unregistered` 0 — of 1602 rows, over 5527 source files.
+Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 186 · `registry-only` 0 · `proof-unregistered` 0 — of 1603 rows, over 5529 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 117 domains
 
@@ -200,7 +200,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `strategy_learning_loop` | partial (no closure) | action `actions/buyer-offers.ts` (+1) | — | `close-strategy-loop.ts` | negotiation_strategies, strategy_outcomes, strategy_recommendations | 11 reader(s) | — | — | — | `test:strategy-learning` |
 | `portal_nl_search_gate` | guard-only | — | — | — | — | — | — | — | — | `test:portal-nl-search-gate` |
 
-## Listing Concierge (`listing_concierge`) — 96 domains
+## Listing Concierge (`listing_concierge`) — 97 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -298,6 +298,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `meeting_kit_is_specific_to_this_seller` | guard-only | — | — | — | — | — | — | — | — | `test:wave158-h` |
 | `one_cma_engine` | guard-only | — | — | — | — | — | — | — | — | `test:one-cma-engine` |
 | `presell_chapters_from_the_approved_deck` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y1b` |
+| `running_app_portals_and_showings_fe` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-fe` |
 | `seller_box_kit_and_deck_versions_round_y` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-y1a` |
 | `seller_buyer_journeys_and_channel_variants_round_z` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-zd2` |
 
