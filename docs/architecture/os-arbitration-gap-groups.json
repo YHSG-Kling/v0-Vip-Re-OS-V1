@@ -120,10 +120,10 @@
     "OWNER_HELD entry: owner-held pending owner decision: compliance_events is GENERIC for ownership (lane 155R16) so a gated draft is not compli": 1,
     "OWNER_HELD entry: owner-held pending owner ruling (lane 155R27): a broker/admin overrides the argued winner of a cross-manager deliberation,": 1,
     "OWNER_HELD entry: owner-held pending owner ruling (lane 155R27): the yearly regional closing-cost convention review is typed as the Finance ": 1,
-    "OWNER_HELD entry: owner-held pending owner SQL packet m1470 (written, not applied): on_camera_releases is not a live table, so the release d": 1,
-    "OWNER_HELD entry: owner-held pending owner SQL packet m1470 (written, not applied): the withdrawal updates on_camera_releases, which is not ": 1,
     "OWNER_HELD entry: owner-held pending the own-record ruling (lane 155R18 owner decision 3 / rule C): the seat's OWN session-start row in the ": 1,
     "OWNER_HELD entry: owner-held pending the own-span rule: it writes only its own evidence row; the twin it projects is read inside the same-fi": 1,
+    "OWNER_HELD entry: owner-held pending the owner's confirmation of this door's steward (the census rule cannot derive it; lane 155R20 R2): own": 1,
+    "OWNER_HELD entry: owner-held pending the owner's confirmation of this door's steward: owner SQL packet m1470 was applied live 2026-12-16 (le": 1,
     "OWNER_HELD entry: owner-held pending the same owner decision as evaluateCompliance (an explicit compliance evaluation; reference owner compl": 1
    },
    "sample": [

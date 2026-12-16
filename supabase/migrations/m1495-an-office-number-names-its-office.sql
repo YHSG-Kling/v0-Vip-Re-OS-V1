@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042358 m1495_an_office_number_names_its_office; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §48). Applied with the SQL reviewer's correction (same-tenant office FK).
 -- round QZ, lane QC2
 --
 -- m1495 — AN OFFICE'S TELEPHONE NUMBER NAMES ITS OFFICE (gate QZ08; owner: "their users (agents or team leads) get websites
@@ -44,22 +44,35 @@ begin
   end if;
 end $$;
 
--- STEP 1 — the column that names the office. An office that is deleted leaves its number as the brokerage's line (SET NULL),
--- never a dangling id.
-alter table public.tenant_phone_numbers
-  add column if not exists location_id uuid references public.locations(id) on delete set null;
+-- Reviewer correction (round QZ SQL review, 2026-12-15, made in this file before any live run): the single-column foreign key
+-- proved only that the office exists SOMEWHERE, and the live UPDATE policy admits any authenticated seat of the brokerage, so a
+-- seat could point its own brokerage's line at ANOTHER tenant's office. STEP 1 now holds the office to THIS row's brokerage with
+-- the composite foreign key the house already uses for this column (m957 teams_location_same_tenant_fkey; locations_id_brokerage_key
+-- UNIQUE (id, brokerage_id) is live), and STEP 2's CHECK also requires brokerage_id, because MATCH SIMPLE skips the foreign key
+-- when brokerage_id is null.
+
+-- STEP 1 — the column that names the office, held to an office of THIS row's brokerage (the m957 house pattern:
+-- teams_location_same_tenant_fkey). A deleted office leaves its number as the brokerage's line (SET NULL on location_id only).
+alter table public.tenant_phone_numbers add column if not exists location_id uuid;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'tenant_phone_numbers_location_same_tenant_fkey') then
+    alter table public.tenant_phone_numbers add constraint tenant_phone_numbers_location_same_tenant_fkey
+      foreign key (location_id, brokerage_id) references public.locations (id, brokerage_id) on delete set null (location_id);
+  end if;
+end $$;
 comment on column public.tenant_phone_numbers.location_id is
-  'The office (locations.id) a scope_type=''brokerage'' line answers for — wave 159 QZ, lane QC2, packet m1495. Null = the brokerage''s own line. The office must be of the same brokerage (the code pins it: lib/voice/number-provisioning.ts provisionNumber reads the office under the tenant before any purchase).';
+  'The office (locations.id) a scope_type=''brokerage'' line answers for — wave 159 QZ, lane QC2, packet m1495. Null = the brokerage''s own line. The office is of the same brokerage: the composite foreign key tenant_phone_numbers_location_same_tenant_fkey holds it.';
 create index if not exists tenant_phone_numbers_location_id_idx
   on public.tenant_phone_numbers (location_id) where location_id is not null;
 
--- STEP 2 — only a brokerage line names an office (an agent's or a team's line never does). NOT VALID then VALIDATE: every
--- existing row has location_id null, so validation is instant.
+-- STEP 2 — only a brokerage's own line names an office (never an agent's, a team's, or a line without a brokerage: MATCH SIMPLE
+-- skips the foreign key when brokerage_id is null, so the CHECK closes that door).
 do $$
 begin
   if not exists (select 1 from pg_constraint where conname = 'tenant_phone_numbers_office_line_is_brokerage') then
     alter table public.tenant_phone_numbers add constraint tenant_phone_numbers_office_line_is_brokerage
-      check (location_id is null or scope_type = 'brokerage') not valid;
+      check (location_id is null or (scope_type = 'brokerage' and brokerage_id is not null)) not valid;
   end if;
 end $$;
 alter table public.tenant_phone_numbers validate constraint tenant_phone_numbers_office_line_is_brokerage;
@@ -86,12 +99,17 @@ commit;
 -- A7  NEGATIVE (must fail 23503, then roll back): an office that does not exist:
 --     begin; insert into public.tenant_phone_numbers (brokerage_id, scope_type, location_id, phone_number, phone_digits, number_source, is_active)
 --       select id, 'brokerage', '00000000-0000-4000-8000-000000000000', '+15005550006', '+15005550006', 'byoc_twilio', false from public.brokerages limit 1; rollback;
+-- A8  NEGATIVE (must fail 23503, then roll back): an office of ANOTHER brokerage:
+--     begin; insert into public.tenant_phone_numbers (brokerage_id, scope_type, location_id, phone_number, phone_digits, number_source, is_active)
+--       select b.id, 'brokerage', l.id, '+15005550006', '+15005550006', 'byoc_twilio', false
+--         from public.locations l join public.brokerages b on b.id <> l.brokerage_id limit 1; rollback;
 -- THEN the integrator regenerates the schema caches — scripts/schema-snapshot.ts (the column) and scripts/schema-fk-map.ts (the
 -- foreign key); scripts/check-vocabularies.ts does not change (no IN / ANY vocabulary is declared) — and removes the m1495 rows
 -- from the register.
 --
 -- ─── ROLLBACK (safe at any time: an office line becomes the brokerage's line again) ──────────────────────────────────────────
 -- begin;
+-- alter table public.tenant_phone_numbers drop constraint if exists tenant_phone_numbers_location_same_tenant_fkey;
 -- alter table public.tenant_phone_numbers drop constraint if exists tenant_phone_numbers_office_line_is_brokerage;
 -- drop index if exists public.tenant_phone_numbers_location_id_idx;
 -- alter table public.tenant_phone_numbers drop column if exists location_id;

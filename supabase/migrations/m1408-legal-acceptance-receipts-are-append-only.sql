@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041812 m1408_legal_acceptance_receipts_are_append_only; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §45).
 -- (round Y, lane Y9) — DG-04 (addendum 2026-12-09 §3), gate G159-N18.
 --
 -- m1408 — A LEGAL ACCEPTANCE RECEIPT IS AN APPEND-ONLY EVENT: NO UNIQUE (email, tos_version), NO UPDATE, NO DELETE, NO TRUNCATE.

@@ -7,7 +7,7 @@
 - Every query is recorded verbatim, with its timestamp and result, in **Appendix A**.
 - **§8 is a fresh readback of 2026-12-07** (LR45–LR54, 17:54–17:59 UTC), recorded verbatim in **Appendix B**. It found the database unchanged.
 
-LAST APPLIED LIVE MIGRATION: m1346 (LR09: `supabase_migrations.schema_migrations` holds no row after `20261203134223 m1346_…`)
+LAST APPLIED LIVE MIGRATION: m1346 (the boundary the packet guards read: the last migration applied live BEFORE the Wave 159 owner-packet series began — LR09, no ledger row after `20261203134223 m1346_…`. Round QZ, re-read live 2026-12-16: the integrator applied 52 packets above it under the owner's §10 authorization of 2026-12-15, and each says so on its own first line (`-- OWNER APPROVED AND APPLIED …`); the guards read those by that stamp, never by this line. The five held files (m1353, m1369, m1472, m1500, m1510) still say NOT APPLIED. `supabase_migrations.schema_migrations` holds 1062 rows, head `20261216043543 m1414_…`. The contiguous applied run reaches m1351 — m1353 is held — but this number is not moved: every packet guard treats it as the start of the staged series, and moving it turned 22 checks red in wave159-b, wave159-y12 and wave159-o.)
 
 ## 1. Acceptance 13–19 — MET / NOT MET
 

@@ -399,7 +399,19 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // runs it): m1535-a-compliance-written-newsletter-is-sent-only-once-a-named-seat-takes-it-over.sql (newsletter_campaigns
 // edition_owner_user_id / edition_takeover, written only by the server action). 61 + 1 = 62, every file named. Sibling QZ lanes
 // bump this line for their own packets — the integrator sums them.
-const NOT_APPLIED_BASELINE = 62 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 62 → 10 (wave 159 round QZ, 2026-12-16 — the integrator applied the reviewed owner SQL packets live under the owner's
+// §10 authorization of 2026-12-15 and stamped each applied file's first line `-- OWNER APPROVED AND APPLIED …` only after
+// its readback; 52 files left the NOT APPLIED census that way). DERIVED, not chosen: claimOf() over supabase/migrations
+// counts exactly these 10 — the five round-QZ packets HELD (m1353 counsel approval of the legal document set;
+// m1369 its readers are not moved; m1472 = m1388 Part B, after every reader migration; m1500 the owner's call;
+// m1510 team_members holds 0 rows) and the five owner storage / retired-index packets from earlier waves
+// (m739, m771, m795, m855, m875). 62 − 52 = 10, every file named.
+// 10 → 11 (wave 159 round QZ, the live-SQL lane, 2026-12-16 — the P0 its N28 AFTER run found; owner SQL packet, NOT APPLIED,
+// proven only inside one rolled-back transaction and held for independent review before any apply):
+// m1565-a-signed-in-read-of-users-asks-one-definer-helper-and-never-loops.sql (users_same_brokerage_select reads a vendor
+// seat's counterparts through one SECURITY DEFINER helper, so a signed-in read of users no longer recurses, 42P17).
+// 10 + 1 = 11, every file named.
+const NOT_APPLIED_BASELINE = 11 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

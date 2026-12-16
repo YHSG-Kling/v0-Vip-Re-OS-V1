@@ -286,13 +286,18 @@ export function declarationHistory(files: Array<{ name: string; sql: string }>):
   // listing_media_photo_source_check after m993 (applied 2026-11-06), and name order read m993's older two-value list as
   // the one in force — accusing the live three-value CHECK of an extra value. Only a strictly EARLIER stamped date yields;
   // an unstamped file, or a tie, keeps name order exactly as before.
+  // THE RECOGNISER READS EVERY LINE-1 STAMP THE TREE USES (§2): `── APPLIED LIVE <date>` (waves 149–158) and the owner-packet
+  // stamp `OWNER APPROVED AND APPLIED <date>` (scripts/packet-register.ts APPROVAL; wave 159 round QZ, 2026-12-16). Reading only
+  // the first spelling put m1361 (applied 2026-12-16: contacts.contact_type narrowed to four) BEHIND m935 (applied 2026-11-03,
+  // eight values) — "m1361" sorts before "m935" by name — so the guard accused the live four-value CHECK of missing the four
+  // values m1361 removed on purpose.
   const appliedOn = new Map<string, string>()
   for (const f of files) {
-    const m = /^--\s*── APPLIED LIVE (\d{4}-\d{2}-\d{2})/.exec(f.sql)
+    const m = /^--\s*(?:── APPLIED LIVE|OWNER APPROVED AND APPLIED) (\d{4}-\d{2}-\d{2})/.exec(f.sql)
     if (m) appliedOn.set(f.name, m[1])
   }
   const appliedBefore = (a: string, b: string) => { const da = appliedOn.get(a), db = appliedOn.get(b); return !!da && !!db && da < db }
-  for (const f of [...files].sort((a, b) => a.name.localeCompare(b.name, "en"))) {
+  for (const f of [...files].sort(migrationOrder)) {
     const events: Array<{ at: number; add?: CheckDeclaration; drop?: ConstraintDrop }> = [
       ...parseCheckDeclarations(f.sql, f.name).map((d) => ({ at: d.index, add: d })),
       ...parseConstraintDrops(f.sql, f.name).map((d) => ({ at: d.index, drop: d })),
@@ -319,7 +324,21 @@ export function declarationHistory(files: Array<{ name: string; sql: string }>):
   return { latest, retired }
 }
 
-/** PURE — last declaration wins, keyed table.column, over migrations in name order (drops retire). */
+/**
+ * PURE — the order migrations were WRITTEN in: by their m-NUMBER, not by their name as a string. Name order held while every
+ * file was m1–m999; from m1000 on it put every four-digit file BEFORE every m2xx–m9xx file ("m1361" < "m539" as strings), so an
+ * older unstamped re-declaration (m539, m563, m593, m595 for contacts.contact_type) silently outranked a newer one (m1361,
+ * applied live 2026-12-16), and the guard accused the live CHECK of missing the values the newer migration removed. Files
+ * that carry no m-number (the 0xx legacy files) keep name order and come first, exactly as they did. A suffix letter (m531a)
+ * follows its number.
+ */
+export function migrationOrder(a: { name: string }, b: { name: string }): number {
+  const ma = /^m(\d+)([a-z]*)/.exec(a.name), mb = /^m(\d+)([a-z]*)/.exec(b.name)
+  if (ma && mb) return Number(ma[1]) - Number(mb[1]) || ma[2].localeCompare(mb[2], "en") || a.name.localeCompare(b.name, "en")
+  return a.name.localeCompare(b.name, "en")
+}
+
+/** PURE — last declaration wins, keyed table.column, over migrations in number order (drops retire). */
 export function latestDeclarations(files: Array<{ name: string; sql: string }>): Map<string, CheckDeclaration> {
   return declarationHistory(files).latest
 }
@@ -425,6 +444,22 @@ console.log("\n[pure — the SQL parser]")
     JSON.stringify(inverted.latest.get("widgets.kind")?.values) === JSON.stringify(["a", "b", "c"]) && inverted.latest.get("widgets.kind")?.migration === "m966.sql" && !inverted.retired.has("widgets.kind"))
   const unstamped = declarationHistory([{ name: "m993.sql", sql: reDecl("'a','b'") }, { name: "m966.sql", sql: stamp("2026-11-09") + reDecl("'a','b','c'") }])
   const tied = declarationHistory([{ name: "m993.sql", sql: stamp("2026-11-09") + reDecl("'a','b'") }, { name: "m966.sql", sql: stamp("2026-11-09") + reDecl("'a','b','c'") }])
+  check("migrations are ordered by m-NUMBER (m539 before m1361, m531a after m531, legacy 0xx first), never by name as a string",
+    JSON.stringify(["m1361-z.sql", "m539-a.sql", "023-x.sql", "m531a-b.sql", "m531-c.sql"].map((name) => ({ name })).sort(migrationOrder).map((f) => f.name)) ===
+      JSON.stringify(["023-x.sql", "m531-c.sql", "m531a-b.sql", "m539-a.sql", "m1361-z.sql"]))
+  const fourDigit = declarationHistory([
+    { name: "m1361.sql", sql: reDecl("'a','b'") },
+    { name: "m539.sql", sql: reDecl("'a','b','c','d'") },
+  ])
+  check("an UNSTAMPED four-digit migration re-declaring a CHECK stays in force over an older three-digit one (number order, not name order)",
+    fourDigit.latest.get("widgets.kind")?.migration === "m1361.sql")
+  const ownerStamp = (d: string) => `-- OWNER APPROVED AND APPLIED ${d} via Supabase MCP (project x) by the integrator — ledger 1 x\n`
+  const narrowed = declarationHistory([
+    { name: "m1361.sql", sql: ownerStamp("2026-12-16") + reDecl("'a','b'") },
+    { name: "m935.sql", sql: stamp("2026-11-03") + reDecl("'a','b','c','d'") },
+  ])
+  check("an owner-STAMPED packet (OWNER APPROVED AND APPLIED <date>) applied later stays in force over a name-later file applied earlier",
+    JSON.stringify(narrowed.latest.get("widgets.kind")?.values) === JSON.stringify(["a", "b"]) && narrowed.latest.get("widgets.kind")?.migration === "m1361.sql")
   check("CONTROL: with ONE file unstamped, or a tie on the date, name order holds exactly as before (the name-later file wins)",
     unstamped.latest.get("widgets.kind")?.migration === "m993.sql" && tied.latest.get("widgets.kind")?.migration === "m993.sql")
 

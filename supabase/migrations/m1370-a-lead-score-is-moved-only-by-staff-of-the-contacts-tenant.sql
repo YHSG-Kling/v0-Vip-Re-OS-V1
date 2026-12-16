@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025758 m1370_a_lead_score_is_moved_only_by_staff_of_the_contacts_tenant; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §4).
 --
 -- m1370 — A LEAD SCORE IS MOVED ONLY BY STAFF OF THE CONTACT'S TENANT (lane 159B, from the catalog sweep, P0).
 --

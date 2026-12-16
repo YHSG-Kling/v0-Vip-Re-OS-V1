@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025937 m1505_a_lead_keeps_each_telephone_lines_facts_the_way_a_contact_does; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §10).
 -- round QZ, lane QM1 (gate QZ10 — one lead↔contact field dictionary; owner: "fields in contact needs to be in leads and vise versa")
 --
 -- m1505 — A LEAD KEEPS EACH TELEPHONE LINE'S TYPE, STATUS AND VERIFICATION, THE WAY A CONTACT DOES.

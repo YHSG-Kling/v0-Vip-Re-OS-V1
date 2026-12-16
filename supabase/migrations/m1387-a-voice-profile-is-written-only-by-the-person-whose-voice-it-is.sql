@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025851 m1387_a_voice_profile_is_written_only_by_the_person_whose_voice_it_is; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §9).
 --
 -- m1387 — A VOICE PROFILE IS WRITTEN ONLY BY THE PERSON WHOSE VOICE IT IS.
 --

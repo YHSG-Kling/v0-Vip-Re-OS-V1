@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216035144 m1405_a_legacy_sso_connection_is_quarantined_until_its_domain_is_proven; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §36). Part A and Part B sent as two md5-guarded blocks in one migration.
 -- (round Y, lane Y7B; addendum DG-05, owner ruling Q5 — 2026-12-09)
 --
 -- m1405 — A LEGACY SSO CONNECTION IS QUARANTINED UNTIL ITS DOMAIN IS PROVEN.

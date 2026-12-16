@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025644 m1374_an_agent_cannot_rewrite_their_own_split_fees_team_or_office; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §2).
 --
 -- m1374 — AN AGENT CANNOT REWRITE THEIR OWN SPLIT, FEES, TEAM OR OFFICE (lane 159B, review finding B, P0).
 --

@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216032332 m1398_a_coordinator_reads_only_the_deals_assigned_to_it; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §22).
 -- Round Y, lane Y5 (gate G159-N12 — "One TC cannot view/edit the other's unassigned deals by virtue of same-office role alone").
 --
 -- m1398 — A TRANSACTION COORDINATOR READS ONLY THE DEALS ASSIGNED TO IT.

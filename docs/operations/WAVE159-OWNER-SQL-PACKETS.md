@@ -284,13 +284,7 @@ File: `supabase/migrations/m1350-a-human-isa-is-assigned-a-contact-by-name.sql`.
 
 **Rollback** (cited): the file's ROLLBACK (lines 42–48) drops the trigger, function, index and column. Dropping the column loses every assignment recorded since.
 
-**Code waiting on this packet:**
-
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `lib/auth/agent-work-oversight.ts` | `resolveAssignedWork` | read | `contacts.isa_user_id` | `test:wave159-a0` | `CANARY 11 DENIED` | It drives an ISA seat through `resolveAssignedWork` on today's live schema, built with `missingColumns: { contacts: ["isa_user_id"] }`. The read gets 42703. The assertion requires `ok: false` with "not recorded yet": the refusal is relayed in words and no contact is listed. Verified 2026-12-07 by lane 159B: the guard ran 82 passed, 0 failed. |
-| `app/actions/contact-reassignment.ts` | `contactHelperAssignmentAction` | read | `contacts.isa_user_id` | `test:wave159-a0` | `§6 D7 ISA PROBE` | It drives the door's read path (the contact's own agent, no `set`) through the exported action on today's live schema, built with `missingColumns: { contacts: ["isa_user_id"] }`. The one isolated probe gets 42703. The action treats only a missing-column error as "not recorded"; any other refusal refuses the whole read. The assertion requires `ok: true`, `isaRecorded: false`, `isaUserId: null` and no ISA choice listed, while the coordinator choices are still offered and a coordinator assignment on the same contact succeeds. `ok: true` with `isaRecorded: false` can only come from that missing-column branch, so the refusal is relayed as a typed flag, not swallowed into an empty list. Assertion `§6 P2 READ` shows `isaRecorded: true` when the column exists. The dialog's words ("Inside sales (ISA) assignment is not recorded yet in this workspace — owner action pending.", `app/crm/components/reassign-contact-dialog.tsx`) are not asserted by this guard. |
-| `app/actions/contact-reassignment.ts` | `contactHelperAssignmentAction` | write | `contacts.isa_user_id` | `test:wave159-a0` | `§6 D7 ISA BEFORE m1350` | It drives an ISA assignment through the exported action. The UPDATE naming `isa_user_id` is refused PGRST204 (simulated: "Could not find the 'isa_user_id' column of 'contacts' in the schema cache"), and reads keep the in-memory 42703. The assertion requires `ok: false` with "ISA assignment is not recorded yet in this workspace — owner action pending.". It also requires exactly one PGRST204 write attempt, so the write was reached rather than skipped, and exactly one ledger row `contact.assignment.isa`, settled `failed` / `isa_column_not_recorded`, with no executed row. |
+**Code waiting on this packet:** none now. m1350 was applied live on 2026-12-16 (ledger 20261216033949, round QZ evidence 02-applies.md §28) and the schema caches were regenerated from live (§57), so `contacts.isa_user_id` is in `scripts/schema-snapshot.ts`. The 3 register rows that waited here (`contactHelperAssignmentAction`, `resolveAssignedWork`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 Both `contact-reassignment.ts` rows were verified 2026-12-07 by lane 159B on head `f20fff17d`. Each assertion was read in the stripped source of `scripts/wave159-a0-guard.ts`, the action's code paths were read, and the guard was run: 96 passed, 0 failed.
 
@@ -544,19 +538,7 @@ STOP if any value differs.
 
 **Rollback** (cited): the file's ROLLBACK (lines 157–170) is the exact inverse. It drops the triggers, functions, indexes and columns. Dropping the columns loses every sponsor and agreement office recorded since; the code then fails closed again, exactly as it does today.
 
-**Code waiting on this packet:**
-
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `app/actions/buyer-broker-agreements.ts` | `createBBADraftAction` | write | `buyer_broker_agreements.location_id` | `test:wave159-a1` | `T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | A multi-office tenant's draft through the exported action. The insert naming the office is refused PGRST204 (simulated, exactly as PostgREST words it), reached exactly once. The assertion requires `ok: false` with "cannot yet name the office" and zero agreement rows. `T60 POSITIVE (m1365 NOT applied)` shows a one-office tenant drafting as before after the same refusal. |
-| `app/actions/buyer-broker-agreements.ts` | `createBBADraftAction` | write | `buyer_broker_agreements.responsible_brokerage` | `test:wave159-a1` | `T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | The same insert, which names both columns; the same assertion. |
-| `app/actions/listings-kernel.ts` | `sendListingAgreementForSignatureAction` | read | `listing_agreements.location_id` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | The send's one isolated probe gets 42703. The assertion requires blocker `responsible_office` with "cannot yet name the office", zero listing-agreement writes and no e-sign provider reached. `T61 POSITIVE — with m1365 applied` shows a one-office tenant passing the office rule after the same probe. |
-| `app/actions/seller-listing/execution-engine.ts` | `markAgreementSigned` | write | `listing_agreements.location_id` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — the executed agreement; RED AT BASE)` | A multi-office tenant's executed agreement through the exported action. The insert naming the office is refused PGRST204, reached exactly once. The assertion requires `success: false` with "cannot yet name the office" and zero listing-agreement rows. `T61 POSITIVE (the executed agreement; RED AT BASE)` shows a one-office tenant recording as before after the same refusal. |
-| `app/actions/seller-listing/execution-engine.ts` | `markAgreementSigned` | write | `listing_agreements.responsible_brokerage` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — the executed agreement; RED AT BASE)` | The same insert, which names both columns; the same assertion. |
-| `lib/brokerage/compliance-identity.ts` | `agreementResponsibleOffice` | read | `buyer_broker_agreements.location_id` | `test:wave159-a1` | `T60 POSITIVE — an agreement already drafted names the office recorded on it` | The read of the recorded office gets 42703. Only a missing-column answer falls back to the agent's office now; any other refusal refuses. The assertion requires the agent's office (Harbor) without the column, the recorded office (Summit) with it, and no office for another tenant. |
-| `lib/brokerage/compliance-identity.ts` | `agreementResponsibleOffice` | read | `listing_agreements.location_id` | `test:wave159-a1` | `T61 POSITIVE (an executed listing agreement names its office; RED AT BASE)` | The same rule for a listing agreement: 42703 falls back to the agent's office now, the column names the recorded office, and another tenant gets none. |
-| `lib/vendors/vendor-scope.ts` | `readVendorSponsorOffices` | read | `vendors.sponsor_location_id` | `test:wave159-a1` | `T62 NEGATIVE (m1365 NOT applied — today's live schema; fail closed)` | The read gets 42703 and returns `recorded: false`. The assertion requires the office-1 broker to read none of the vendor's earnings, told in words that the sponsoring office is not recorded, while the owner still reads them and the billing page says sponsors are not recorded. |
-| `lib/vendors/vendor-scope.ts` | `recordVendorSponsorOffice` | write | `vendors.sponsor_location_id` | `test:wave159-a1` | `T62 NEGATIVE (the writer before m1365; RED AT BASE)` | The update is refused PGRST204, reached exactly once. The assertion requires `outcome: not_recorded_yet` with "not recorded yet … owner action pending" and no sponsor written. With the column it records Harbor Office; a second inviter gets `already_sponsored` (the update is selected and counted). `T62 POSITIVE (the writer; RED AT BASE)` drives the same write through `inviteVendorToPlatformAction`. |
+**Code waiting on this packet:** none now. m1365 was applied live on 2026-12-16 (ledger 20261216034226, round QZ evidence 02-applies.md §31) and the schema caches were regenerated from live (§57), so `buyer_broker_agreements.location_id`, `buyer_broker_agreements.responsible_brokerage`, `listing_agreements.location_id`, `listing_agreements.responsible_brokerage`, `vendors.sponsor_location_id` are in `scripts/schema-snapshot.ts`. The 9 register rows that waited here (`agreementResponsibleOffice`, `createBBADraftAction`, `markAgreementSigned`, `readVendorSponsorOffices`, `recordVendorSponsorOffice`, `sendListingAgreementForSignatureAction`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 Verified 2026-12-07 by lane 159A1: `test:wave159-a1` ran 207 passed, 0 failed (`WAVE159_A1_PASS`), and 88 passed, 119 failed at base `77122101c`.
 
@@ -2390,12 +2372,7 @@ File: `supabase/migrations/m1404-an-sso-domain-routes-logins-only-once-its-tenan
 
 **Risk.** None for password, magic-link or OAuth sign-in. Before the packet the code refuses every SSO sign-in and the card says why (`SSO_PROOF_UNAVAILABLE`); after it, SSO works only for domains proven by DNS.
 
-**Code waiting on this packet:**
-
-| file | exported function | read or write | packet-only schema | guard key | assertion id |
-|---|---|---|---|---|---|
-| `lib/platform/tenant-sso.ts` | `readSsoConnections` | read | `tenant_sso_connections.domain_proof` | `test:wave159-y7b` | `Y7B-P1 readSsoConnections relays the absent domain_proof column` |
-| `lib/platform/tenant-sso.ts` | `writeSsoDomainProof` | write | `tenant_sso_connections.domain_proof` | `test:wave159-y7b` | `Y7B-P2 writeSsoDomainProof relays the absent domain_proof column` |
+**Code waiting on this packet:** none now. m1404 was applied live on 2026-12-16 (ledger 20261216035026, round QZ evidence 02-applies.md §35) and the schema caches were regenerated from live (§57), so `tenant_sso_connections.domain_proof` is in `scripts/schema-snapshot.ts`. The 2 register rows that waited here (`readSsoConnections`, `writeSsoDomainProof`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 Every other door reaches the column only through these two functions (`app/actions/tenant-sso.ts`, `app/auth/callback/route.ts`); before the packet the read answers "proof unavailable" in words and the write answers `SSO_PROOF_UNAVAILABLE` — nothing is saved and no sign-in is routed.
 
@@ -2446,14 +2423,7 @@ File: `supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-n
 
 **BEFORE re-read live 2026-12-15 (lane QS):** `ended_at` / `ended_by` absent (0 rows); `is_primary = false` rows 0 — MATCH.
 
-**Code waiting on this packet:**
-
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `lib/transactions/tc-pool.ts` | `writeCoordinatorAssignment` | write | `transaction_assignments.ended_at` | `test:wave159-y5` | `N12 PACKET-ONLY WRITE (m1415 NOT applied)` | It drives the writer on today's live schema, built with `missingColumns: { transaction_assignments: ["ended_at", "ended_by"] }`, so any statement naming either column is refused 42703. Reassigning D1 succeeds without naming the column: Jake is demoted and kept on file, Gerald is primary, and the live read (`endedAtColumn: false`) admits only Gerald. A named-helper request on the same schema is refused with `helper_needs_migration`, and nothing is written. Verified 2026-12-09 by the integrator: the guard ran 123 passed, 0 failed. |
-| `lib/transactions/tc-pool.ts` | `writeCoordinatorAssignment` | write | `transaction_assignments.ended_by` | `test:wave159-y5` | `N12 PACKET-ONLY WRITE (m1415 NOT applied)` | The same writer and the same assertions. `ended_by` is written only beside `ended_at`, in the same statement. |
-| `lib/transactions/tc-pool.ts` | `endCoordinatorAssignment` | write | `transaction_assignments.ended_at` | `test:wave159-y5` | `N12 PACKET-ONLY END (m1415 NOT applied)` | The Settings unassign writer (review lane RC, C3: unassign ends a row, never deletes it). It runs on today's live schema, built with the same `missingColumns`. Ending Jake's D1 assignment succeeds without naming either column: the row is demoted and kept on file, D1's coordinator column is released, and the live read admits nobody on D1. Ending it again is refused `not_found`. A control on the post-packet schema shows that the same call stamps `ended_at` and `ended_by`. Added 2026-12-11; the chain caught this use after lane RC. |
-| `lib/transactions/tc-pool.ts` | `endCoordinatorAssignment` | write | `transaction_assignments.ended_by` | `test:wave159-y5` | `N12 PACKET-ONLY END (m1415 NOT applied)` | The same writer and the same assertions. `ended_by` is written only beside `ended_at`, in the same statement. |
+**Code waiting on this packet:** none now. m1415 was applied live on 2026-12-16 (ledger 20261216030208, round QZ evidence 02-applies.md §13) and the schema caches were regenerated from live (§57), so `transaction_assignments.ended_at`, `transaction_assignments.ended_by` are in `scripts/schema-snapshot.ts`. The 4 register rows that waited here (`endCoordinatorAssignment`, `writeCoordinatorAssignment`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 Until the packet is applied, a non-primary row admits nobody (fail closed), and a named-helper request is refused. Ending a previous primary works either way: it is demoted, and the live read keeps primaries only.
 
@@ -2512,16 +2482,7 @@ agent still active). Voice consents recorded before the ledger keep working with
 **Owner-held beside the SQL:** counsel's grant wording (`TWIN_GRANT_WORDING`, version `twin-grant-2026-12-09.pending`), the
 pre-ledger switch, and the provider-side deletion of a withdrawn voice or face (a human task row is written today).
 
-**Code waiting on this packet:**
-
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.twin_grant` | `test:wave159-y8` | `REGISTER READ twin_grant` | It drives `readTwinGrantTerms` on a world built with `missingColumns: { agent_voice_consents: ["twin_grant"] }` — today's live schema. The read gets 42703. The assertion requires `ledger: "not_applied"` with no rows and no throw; the Twin Studio record (`readVoiceConsentRecords`) carries `twinGrant.ledger: "not_applied"`; the person's grant (`recordVoiceConsent` with a twin grant) is refused with "isn't switched on yet … your existing consent is unchanged", no row inserted and the existing consent still live; a website widget is refused with "that grant record isn't switched on yet"; and an in-app use of the pre-ledger consent still speaks. |
-| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.evidence_sha256` | `test:wave159-y8` | `REGISTER READ evidence_sha256` | The same drive, with `missingColumns: { agent_voice_consents: ["evidence_sha256"] }`: 42703, the same `not_applied` relay, the same refusal words, the existing consent untouched. |
-| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.likeness_ids` | `test:wave159-y8` | `REGISTER READ likeness_ids` | The same drive, with `missingColumns: { agent_voice_consents: ["likeness_ids"] }`: 42703, the same `not_applied` relay, the same refusal words, the existing consent untouched. |
-| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.twin_grant` | `test:wave159-y8` | `REGISTER WRITE twin_grant` | It drives `writeTwinGrantRow`, and `recordTwinGrantEvidence` which calls it, with a client whose INSERT naming `twin_grant` is refused PGRST204 (simulated: "Could not find the 'twin_grant' column of 'agent_voice_consents' in the schema cache"; the in-memory fake itself answers 42703, which the writer treats the same). The assertion requires `ok: false`, code `twin_grant_not_switched_on`, the words "isn't switched on yet" and "Nothing was recorded", exactly one INSERT attempt (the write was reached, not skipped), and no row added. |
-| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.evidence_sha256` | `test:wave159-y8` | `REGISTER WRITE evidence_sha256` | The same drive, with the INSERT naming `evidence_sha256` refused PGRST204 (simulated): the same code, the same words, one attempt, no row. |
-| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.likeness_ids` | `test:wave159-y8` | `REGISTER WRITE likeness_ids` | The same drive, with the INSERT naming `likeness_ids` refused PGRST204 (simulated): the same code, the same words, one attempt, no row. |
+**Code waiting on this packet:** none now. m1406 was applied live on 2026-12-16 (ledger 20261216035241, round QZ evidence 02-applies.md §37) and the schema caches were regenerated from live (§57), so `agent_voice_consents.evidence_sha256`, `agent_voice_consents.likeness_ids`, `agent_voice_consents.twin_grant` are in `scripts/schema-snapshot.ts`. The 6 register rows that waited here (`readTwinGrantTerms`, `writeTwinGrantRow`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 `test:wave159-y8` is not yet a script in `package.json` (an integrator file). Until the integrator adds
 `"test:wave159-y8": "tsx scripts/wave159-y8-guard.ts"`, rule (3) of the register reports these six rows as unproven.
@@ -2640,15 +2601,7 @@ File: `supabase/migrations/m1470-a-real-person-on-camera-is-filmed-only-with-a-r
 
 **Rollback** (file lines 123–133): only while no real release is signed. A release is evidence, so export every row first if any exist. The rollback drops both triggers, the function and the table. The code keeps holding.
 
-**Code waiting on this packet:**
-
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `lib/video/video-staging.ts` | `verifyOnCameraReleases` | read | `on_camera_releases` | `test:wave159-zv` | `Z17 PACKET-ONLY READ (m1470 NOT applied)` | It drives the check on today's live schema, built with `missingTables: ["on_camera_releases"]`, so the read is refused 42P01. The verdict is `not_switched_on` with the words "not switched on yet (owner packet m1470 is not applied)". It never reads as `verified`. The same schema through the real render door (`evaluateVideoRenderHold`, a testimonial project that lists its subject) holds the render with that sentence. |
-| `lib/video/video-staging.ts` | `recordOnCameraRelease` | write | `on_camera_releases` | `test:wave159-zv` | `Z17 PACKET-ONLY WRITE (m1470 NOT applied)` | The same schema: recording a valid adult release returns `ok: false` with "not switched on yet (owner packet m1470 is not applied)". No row is written anywhere. A control on the post-packet schema records it, with one row read back carrying the text version and a 64-hex fingerprint. |
-| `lib/video/video-staging.ts` | `revokeOnCameraRelease` | write | `on_camera_releases` | `test:wave159-zv` | `Z17 PACKET-ONLY REVOKE (m1470 NOT applied)` | The same schema: a withdrawal returns `ok: false` with the not-switched-on sentence. A control on the post-packet schema stamps the withdrawal once, a second withdrawal matches no row and is refused in words, and the next check of that person holds. |
-| `lib/video/video-staging.ts` | `attachOnCameraReleaseToVideo` | read | `on_camera_releases` | `test:wave159-zv` | `Z17 PACKET-ONLY ATTACH (m1470 NOT applied)` | The same schema: naming a release on a video returns `ok: false` with the not-switched-on sentence, and the video's metadata is unchanged. On the post-packet schema the Video Staging screen's door (`recordOnCameraReleaseAction`) records the release in the session's brokerage, names it on the video, and the render door then raises no on-camera hold. |
-| `lib/video/video-staging.ts` | `readOnCameraReleaseOwnership` | read | `on_camera_releases` | `test:wave159-zra` | `A4 PACKET-ONLY READ (m1470 NOT applied)` | Added by review repair ZRA (A4): whose release this is (the video it was signed for, the seat that recorded it), read before the withdraw door judges reach. On today's live schema, built with `missingTables: ["on_camera_releases"]`, the read is refused and comes back `ok: false` in words naming owner packet m1470, with no video or recorder; the withdraw door then withdraws nothing. The positive control on the post-packet schema names the video and the recorder. |
+**Code waiting on this packet:** none now. m1470 was applied live on 2026-12-16 (ledger 20261216041920, round QZ evidence 02-applies.md §46) and the schema caches were regenerated from live (§57), so `on_camera_releases` is in `scripts/schema-snapshot.ts`. The 5 register rows that waited here (`attachOnCameraReleaseToVideo`, `readOnCameraReleaseOwnership`, `recordOnCameraRelease`, `revokeOnCameraRelease`, `verifyOnCameraReleases`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 Until the packet is applied, nothing with a real person on camera other than the agent is rendered, posted or advertised. Every check says why.
 
@@ -2675,13 +2628,7 @@ File: `supabase/migrations/m1471-a-video-ads-hook-and-hold-are-counted-not-guess
 
 **Rollback** (file lines 40–45, exact): drop the three columns. The reader labels the rates "not measured" again.
 
-**Code waiting on this packet:**
-
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `lib/video/format-learning.ts` | `loadVideoAdOutcomes` | read | `ad_performance.video_plays_3s` | `test:wave159-zv` | `RA08 PACKET-ONLY READ (m1471 NOT applied)` | It drives the reader on today's live schema, built with `missingColumns: { ad_performance: ["video_plays_3s", "video_thruplays", "link_clicks"] }`, so the first read is refused 42703. The reader re-reads without the three columns. Every outcome comes back with hook rate and hold rate `not_measured` and link CTR `inferred`, and the note names owner packet m1471. The tenant's next-creative choice is still made from the counts it does have. |
-| `lib/video/format-learning.ts` | `loadVideoAdOutcomes` | read | `ad_performance.video_thruplays` | `test:wave159-zv` | `RA08 PACKET-ONLY READ (m1471 NOT applied)` | The same reader, the same statement and the same assertions. |
-| `lib/video/format-learning.ts` | `loadVideoAdOutcomes` | read | `ad_performance.link_clicks` | `test:wave159-zv` | `RA08 PACKET-ONLY READ (m1471 NOT applied)` | The same reader, the same statement and the same assertions. |
+**Code waiting on this packet:** none now. m1471 was applied live on 2026-12-16 (ledger 20261216042048, round QZ evidence 02-applies.md §47) and the schema caches were regenerated from live (§57), so `ad_performance.link_clicks`, `ad_performance.video_plays_3s`, `ad_performance.video_thruplays` are in `scripts/schema-snapshot.ts`. The 3 register rows that waited here (`loadVideoAdOutcomes`) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 One more use, which the finder counts as unresolved (the row is built in `toAdPerformanceRow` and inserted through a variable): `lib/ads/ad-performance-ingest.ts` `insertAdPerformanceReading` writes the three counts when a provider reports them. On today's schema the write is refused PGRST204 and the reading is re-written without them; the caller is told `videoCountsDropped`. The reading is never lost. The guard drives this path too, under `RA08 PACKET-ONLY WRITE (m1471 NOT applied)`.
 
@@ -2924,13 +2871,7 @@ There is no new table and no policy change. The existing tenant policies on `ten
 
 **Rollback** (file lines 92–99). It is safe at any time: an office line simply becomes the brokerage's line again. It drops the office CHECK, the index and the column. The code then holds again, and numbers already bought for an office keep answering as brokerage lines.
 
-**Code waiting on this packet:**
-
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `lib/kernel/tenant-creation.ts` | `readPresenceFacts` | read | `tenant_phone_numbers.location_id` | `test:wave159-qc2` | `QZ08 PACKET-ONLY READ (m1495 NOT applied)` | It drives the Website and telephone board on today's live schema, built with `missingColumns: { tenant_phone_numbers: ["location_id"] }`, so the first read is refused 42703. The reader re-reads without the column, and every number the tenant has still shows. The board says office numbers are held. Each office's Telephone line is ON HOLD with the sentence naming owner packet m1495, and never pending or live. The positive control, on the post-packet schema, shows an office's number on that office's line. |
-| `lib/voice/number-provisioning.ts` | `provisionNumber` | read | `tenant_phone_numbers.location_id` | `test:wave159-qc2` | `QZ08 PACKET-ONLY PROBE (m1495 NOT applied)` | The same schema, through the real purchase door `purchaseBrokerageNumberAction` with an office named. The probe is refused 42703, and the door returns `ok: false` with "not switched on yet (owner packet m1495 is not applied) — nothing was bought". It also returns `packetPending: "m1495"`. The counted provider seam records 0 calls, and no `tenant_phone_numbers` row is written. |
-| `lib/voice/number-provisioning.ts` | `provisionNumber` | write | `tenant_phone_numbers.location_id` | `test:wave159-qc2` | `QZ08 PACKET-ONLY WRITE (m1495 NOT applied)` | The office insert is reached only after the probe passes, so on today's schema it is never sent and PGRST204 cannot strand a bought number. The guard proves that order: it shows 0 writes and 0 provider calls before the packet. On the post-packet schema, the same door saves one row with `scope_type` `brokerage` and that office's `location_id`, and it is read back on the office's line, never as the brokerage's main number. A brokerage or team purchase never names the column, so it works the same on both schemas. |
+**Code waiting on this packet:** none now. m1495 was applied live on 2026-12-16 (ledger 20261216042358, round QZ evidence 02-applies.md §48) and the schema caches were regenerated from live (§57), so `tenant_phone_numbers.location_id` is in `scripts/schema-snapshot.ts`. The 3 register rows that waited here (`readPresenceFacts` read, `provisionNumber` read and write) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 **Owner one-liner.** Once this runs, each branch office can have its own local number, shown under that office. Before it, office numbers say "on hold", and nothing is ever bought for an office.
 
@@ -2979,18 +2920,73 @@ No new table is added, so there is no new RLS. The table's existing row-level se
 
 **Rollback** (file lines 59–68, exact). Run it only while nothing has been taken over. Export any row that has `edition_takeover` first, because it is the record of who took an edition over. The rollback drops the trigger, the function, the index and the two columns. The code keeps working: the action refuses in words naming this packet, and a compliance-written edition stays held.
 
-**Code waiting on this packet:**
-
-| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
-|---|---|---|---|---|---|---|
-| `app/actions/ai-newsletter.ts` | `takeOverNewsletterEdition` | read | `newsletter_campaigns.edition_owner_user_id` | `test:wave159-qn` | `QZ18 PACKET-ONLY TAKEOVER READ (m1535 NOT applied)` | It drives the action on today's live schema, built with `missingColumns: { newsletter_campaigns: ["edition_owner_user_id", "edition_takeover"] }`, so the first read is refused 42703. The owner's takeover is refused with the words "Taking over an edition is not recorded in this workspace yet (owner action pending: packet m1535)" and the reason `takeover:not_recordable`. No ledger row is written, and the campaign is unchanged. |
-| `app/actions/ai-newsletter.ts` | `takeOverNewsletterEdition` | write | `newsletter_campaigns.edition_owner_user_id` | `test:wave159-qn` | `QZ18 PACKET-ONLY TAKEOVER WRITE (m1535 NOT applied)` | The read is answered, and the update naming the two columns is refused PGRST204. The action refuses in the same m1535 words, with the reason `takeover:not_recorded`. The ledger receipt settles `failed`, and the campaign is unchanged: no owner, no record, approval as before. |
-| `app/actions/ai-newsletter.ts` | `takeOverNewsletterEdition` | write | `newsletter_campaigns.edition_takeover` | `test:wave159-qn` | `QZ18 PACKET-ONLY TAKEOVER WRITE (m1535 NOT applied)` | The same statement and the same assertions. |
-| `lib/kernel/newsletter/assemble.ts` | `resolveEditionAudience` | read | `newsletter_campaigns.edition_owner_user_id` | `test:wave159-qn` | `QZ18 PACKET-ONLY AUDIENCE READ (m1535 NOT applied)` | On today's schema a compliance-written brokerage edition reads 42703. The audience is refused as `brokerage_edition:compliance_creator_unowned:takeover_not_recordable`, and the publish cron holds the edition with 0 mailed. It is never sent in the brokerage's name unowned. |
-| `lib/kernel/newsletter/assemble.ts` | `resolveEditionAudience` | read | `newsletter_campaigns.edition_takeover` | `test:wave159-qn` | `QZ18 PACKET-ONLY AUDIENCE READ (m1535 NOT applied)` | The same statement and the same assertions. |
-| `lib/kernel/newsletter/assemble.ts` | `resolveNewsletterSendFrame` | read | `newsletter_campaigns.edition_owner_user_id` | `test:wave159-qn` | `QZ18 PACKET-ONLY FRAME READ (m1535 NOT applied)` | On today's schema the owner read is refused 42703, and the frame falls back to the creator's own frame. The audience is still refused, so nothing is sent. A control shows that any other refusal of that read is `sender_unreadable` (fail closed), never the creator's frame. |
-| `lib/kernel/newsletter/assemble.ts` | `resolveNewsletterSendFrame` | read | `newsletter_campaigns.edition_takeover` | `test:wave159-qn` | `QZ18 PACKET-ONLY FRAME READ (m1535 NOT applied)` | The same statement and the same assertions. On the post-packet schema an edition a campaign delegate took over is framed as the brokerage (no office), as its record says. |
+**Code waiting on this packet:** none now. m1535 was applied live on 2026-12-16 (ledger 20261216042840, round QZ evidence 02-applies.md §52) and the schema caches were regenerated from live (§57), so `newsletter_campaigns.edition_owner_user_id` and `newsletter_campaigns.edition_takeover` are in `scripts/schema-snapshot.ts`. The 7 register rows that waited here (`takeOverNewsletterEdition` read and writes, `resolveEditionAudience` and `resolveNewsletterSendFrame` reads) were retired as `scripts/wave159-b-guard.ts` §B requires of an applied packet; the guards they named still drive the same code with the column simulated absent.
 
 Until the packet is applied, a newsletter that the compliance officer wrote is held, and the takeover action says why. Nothing is sent under the brokerage's name without a named seat.
 
 **Owner one-liner.** When your compliance officer drafts a brokerage newsletter, you — or a seat you have given marketing authority for the brokerage — can take it over in one step. It keeps who wrote it, records who took it over and why, and goes back for approval before it is sent.
+
+---
+
+## Packet — m1565: a signed-in read of users asks one definer helper and never loops (round QZ, live-SQL lane, the N28 AFTER P0)
+
+File: `supabase/migrations/m1565-a-signed-in-read-of-users-asks-one-definer-helper-and-never-loops.sql` (wave 159 round QZ, the live-SQL lane; the P0 the N28 AFTER run of 2026-12-16 found, round QZ evidence 02-applies.md §55). It depends only on packets already applied live (m964's policy and the five definer helpers it calls), and no other packet depends on it. The number was claimed by derivation: m1535 was the highest file on every branch and worktree, the lane reservations ran to m1564 (round QZ lane QX held m1560–m1564; Batch C holds m1590–m1594), and m1565 was the first number neither a file nor a reservation held. `scripts/schema-drift-guard.ts` layer 4 holds it unique.
+
+**Who runs it:** nobody yet. It runs only after the independent review the integrator ordered has passed. Then the integrator runs it through the Supabase MCP as `postgres` under the owner's §10 authorization of 2026-12-15, or the owner runs it in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. One transaction. Step 0 (file lines 80–97) refuses the whole packet, changing nothing, if the live policy is not the m964 text it was proven against (md5 of its qual `72ce6331db3522c67685c60223a832f3`), if the helper already exists, or if any of the five helpers it calls is missing or is not SECURITY DEFINER.
+
+**Why** (file lines 10–20). `users.users_same_brokerage_select` (m964) reads `vendor_bookings`, `user_role_assignments` and `vendor_assignments` JOIN `agents` AS THE CALLER. Their own read policies therefore run inside it, and two of them read `users` again:
+- `agents.agents_read_brokerage` reads the caller's `users` row for its type;
+- `user_role_assignments.user_role_assignments_select_brokerage` reads the caller's `users` row for its brokerage.
+
+PostgreSQL sees the loop when it plans the query and refuses with 42P17, "infinite recursion detected in policy for relation users", before any row is judged. Every read policy that asks `users` for the caller's type inherits the loop. The N28 AFTER run measured 21 of 21 signed-in reads failing for three product seats (agent …0005, admin …0001, broker …0002) on `users` (the seat's own row), `agents`, `contacts`, `listings`, `listing_agreements`, `transactions` and `showing_requests`. It fails closed, so no row leaks, but every browser-session read of those tables is broken.
+
+**The change** (file lines 22–41, SQL lines 101–155).
+- One function, `public.vendor_seat_counterpart_user_ids()`: STABLE, SECURITY DEFINER, `search_path` pinned to `''`, no parameter (it answers for `auth.uid()` and nobody else). EXECUTE is revoked from PUBLIC and `anon` and granted to `authenticated`. It returns the two sets the policy computed inline: the people who booked one of the caller's vendors, and the agents who assigned one of the caller's vendors.
+- `ALTER POLICY users_same_brokerage_select`: the same name, command (SELECT) and role (`authenticated`), and every other arm unchanged. Only the two inline subqueries become `id IN (SELECT public.vendor_seat_counterpart_user_ids())`.
+- The rows admitted are exactly the same. Read as the caller, each inner read was filtered by that table's own read policies (no RESTRICTIVE policy exists on any of the five tables). The helper keeps every filter that could drop a row: `vendor_assignments_tenant_select` and `agents_read_own` / `agents_read_brokerage` are carried into its WHERE clause verbatim. The `user_role_assignments` and `vendor_bookings` reads ask only for rows their own policies already admit.
+
+No table, column or CHECK changes, so there is no cache to regenerate.
+
+**BEFORE readback** (file lines 72–78):
+- query 1: `users` has two policies, `"Users can update own row"` (UPDATE) and `users_same_brokerage_select` (SELECT, `authenticated`, md5(qual) `72ce6331db3522c67685c60223a832f3`);
+- query 2: `to_regprocedure('public.vendor_seat_counterpart_user_ids()')` is NULL;
+- query 3: as a signed-in product seat, inside BEGIN … ROLLBACK, reading the seat's own `users` row fails with 42P17 (this packet's reason).
+
+**AFTER readback** (file lines 159–177). Every probe runs inside BEGIN … ROLLBACK, so nothing persists.
+- **Positive:**
+  - the policy is still SELECT for `authenticated`, and its qual names the helper and none of `vendor_bookings`, `vendor_assignments`, `agents` or `user_role_assignments`;
+  - the function is SECURITY DEFINER, STABLE, `search_path=""`, with no argument, and `authenticated` may execute it;
+  - each product seat's reads of the seven tables return counts, not 42P17;
+  - for EVERY `users` row taken as the seat, the ids it now reads equal the ids the m964 predicate, evaluated verbatim as that seat, admits;
+  - a vendor seat reads exactly its own row plus the booker and the assigning agent of its own tenant.
+- **Negative:**
+  - `anon` may not execute the helper (42501);
+  - each seat of tenant A reads 0 of tenant B's rows in the seven tables, and updates or deletes 0 of them; tenant B's seat gets the same against tenant A;
+  - an office-pinned broker with no tenant leadership grant reads, updates and deletes 0 contacts of a sibling office;
+  - the vendor seat does not read a tenant-B person who booked the same vendor, or a tenant-B agent who assigned it.
+
+**Proof, 2026-12-16 (one rolled-back transaction on the live database; NOT applied).** The integrator ordered it, and it is recorded in round QZ evidence 04-recursion-fix.md. One DO block checked the three literals it executes against this file, then:
+1. measured R0 (21 of 21 reads fail 42P17);
+2. ran Step 0 and the body;
+3. read the DDL back;
+4. ran the reads on live rows and with demo fixtures: two offices in tenant A, a broker pinned to one of them, and tenant-A and tenant-B rows in each of the seven tables plus a vendor, a booking and an assignment, including a tenant-B booking and assignment of the same vendor;
+5. ran the exactness test, the vendor probe, and the cross-tenant and cross-office negatives;
+6. ran this file's rollback text;
+7. ended in RAISE, so every effect was undone.
+
+The results:
+- 0 of 21 reads failed, both on live rows and with fixtures.
+- The new policy and the m964 predicate admit the same set for all 23 `users` rows.
+- The vendor seat read exactly {…0004, …0005, …0010}.
+- `anon` was refused 42501.
+- All 51 cross-tenant read/update/delete negatives (3 seats × 7 reads, 5 updates and 5 deletes) were PASS, each against a target row that existed, so none was INCONCLUSIVE.
+- The office negatives and the agent's own-contact positive were PASS.
+- The rollback text restored md5(qual) `72ce6331db3522c67685c60223a832f3`, and with it the 42P17.
+
+A separate read afterwards found the live policy, the ledger (1062, head `20261216043543`) and every fixture table unchanged.
+
+**Rollback** (file lines 179–192, exact). Run it for a wrong row set only, because it brings back the 42P17 loop. It restores the policy to the m964 expression with each name schema-qualified (PostgreSQL stores the same expression: md5(qual) `72ce6331db3522c67685c60223a832f3` again, as the proof measured) and then drops the function.
+
+**Code waiting on this packet:** none. No code change goes with it, and the code is the same before and after. Until it runs, browser-session reads of the seven tables keep failing closed with 42P17.
+
+**Owner one-liner.** Once this runs, signed-in people can read their own profile, their contacts, listings, deals and showings again. Today every one of those reads is refused by a loop in the database's own rules. Nobody sees anything they could not see before.

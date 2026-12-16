@@ -87,3 +87,143 @@ lane guard. A ruling is not live until its owner packet (if any) is applied; the
 | Templates | The owner's uploaded references are content and layout sources for brand-adaptable subscriber templates; no tenant identity is hardcoded. The newsletter uses its own sections: the Etsy listing the owner pointed at refused automated reading (HTTP 403), so the newsletter layout is an original design and is not claimed to mirror it. | Y2 · supports G159-N01 · `test:wave159-y2` | none |
 | §1A–§1E | Buyer consultation is not a seller kit; seller intake is a bonus, never a dependency; the full presentation is generated first and the video chapters derive from the approved deck; one chapter about every other day (fewer, longer ones on short notice); net-sheet dollars only in the agent meeting copy. | Y1A, Y1B · G159-N01..N07 | none |
 | §2A–§2E | A closed deal with unaccounted commission is a durable exception; coaching moments link a real mentor, course and template; multi-agent ZIP territories and multi-TC office pools; compliance writes across the deal lifecycle inside its jurisdiction, never as a party; teams and agents draft knowledge articles under review. | Y3, Y4, Y5, Y6 · G159-N08..N14 | m1398, m1399, m1400, m1415 |
+
+## Round QZ — the owner's authorization to apply reviewed SQL packets to the live database (2026-12-15)
+
+This is the owner register entry that the directive's §10 requires before any packet is run. It records the owner's words, the
+target, the actor, the purpose and the limits. Each applied packet then gets a row below, with the digest of the exact text applied
+and where its evidence is kept.
+
+- **The owner's written authorization, dated 2026-12-15** (WAVE159 FINAL OWNER-RATIFIED COMPLETION DIRECTIVE, §10, quoted
+  exactly): "The owner explicitly authorizes execution of reviewed staged SQL packets on the live Supabase database because data is
+  demo and app not in production. This changes the earlier blanket no-live-SQL restriction for this bounded scope." The owner's
+  covering message of the same date: "the sql packets should be run using the live supadatabase since it is not in production."
+- **Target project:** `hrvaqgvukzxfskkcrwbt`. Confirmed with `get_project` before any write: `ACTIVE_HEALTHY`, PostgreSQL
+  17.6.1.063.
+- **Actor:** the integrator. The tool is the Supabase MCP (`apply_migration` for each packet, `execute_sql` for reads and
+  rolled-back probes). The role is `postgres`.
+  - Preflight read: `transaction_read_only` off, bypasses RLS, a member of anon and authenticated.
+  - It is NOT a member of `supabase_admin` or `supabase_storage_admin`. Any step that needs those roles is reported as not
+    performed. It is never attempted.
+- **Purpose:** to apply the reviewed Wave 159 owner SQL packets, in the dependency order of `WAVE159-OWNER-ACTION-SHEET.md` Step 6
+  (as corrected by lane QS's plan). Each packet is run only after its own BEFORE is re-read live. After each packet, its AFTER
+  readback runs, with positive and negative probes inside BEGIN … ROLLBACK. The N28 two-tenant probe runs once before the batch and
+  once after it.
+- **Limits, from §10, verbatim:** "This is not authorization for arbitrary SQL, destructive reset, real consent creation, paid
+  provider calls, legal approval or public launch." So:
+  - not arbitrary SQL;
+  - no destructive reset;
+  - no real consent;
+  - no paid provider calls;
+  - no legal approval;
+  - no public launch.
+
+  No credential appears in chat, git or a log. "Do NOT blindly apply stale packet text": a packet whose BEFORE differs live is
+  stopped and reported. Legal-dependent packets without the exact document approval are held (m1353). Demo data never confers
+  marketing or clone consent.
+- **Evidence:** redacted, outside git, in the integrator's scratchpad folder `wave159/roundQZ/sql/evidence/`. It holds:
+  - the drift check (`00-drift-check.md`);
+  - the N28 BEFORE and AFTER outputs with their judge verdicts;
+  - per packet, its BEFORE read, its apply result and its AFTER readback.
+
+  It holds no secret and no personal data: the demo seats appear by id only.
+- **How a row below is written:**
+  - `sha256` is the digest of the exact SQL text executed: the packet's transaction body, without its outer `BEGIN;` and
+    `COMMIT;` lines, because `apply_migration` runs the text in its own transaction and records it in
+    `supabase_migrations.schema_migrations`. The text was not sent bare. Each migration's query is a DO block that holds the
+    body as a dollar-quoted literal and REFUSES unless that literal's md5 equals the md5 of the local file's body; only then is it
+    EXECUTEd. A transport or retyping error therefore cannot apply altered text (one send was refused that way and nothing
+    applied). `apply_migration` was first proven atomic by a probe migration that created a table and then divided by zero: no
+    table, no ledger row. A packet's Step 0 that sits outside its BEGIN was sent verbatim ahead of the guarded block, in the same
+    migration. Where the evidence records the digest per part (a packet holding two transactions, a step sent alone), the cell
+    points to the evidence section instead of one digest.
+  - `file sha256` is the digest of the reviewed packet file just before its first line was stamped.
+  - The packet's stamp (`-- OWNER APPROVED AND APPLIED …`) is written only after its AFTER readback passed.
+
+| Order | Packet | Ledger name (`schema_migrations`) | sha256 of the SQL applied | file sha256 before stamp | Evidence |
+|---|---|---|---|---|---|
+| 1 | m1373 | `20261216025538` `m1373_a_user_cannot_rewrite_their_own_role_tenant_or_office` | `5daf058d5cad7d2379c19618658e271c17ecc3dadf129ecc0589336a717ddfc4` | `3c52be1c9061c25243de2bdbf8e0f33909e9becc0aa593eedf3401702ecef3a7` | 02-applies.md §1 |
+| 2 | m1374 | `20261216025644` `m1374_an_agent_cannot_rewrite_their_own_split_fees_team_or_office` | `da57014e37838bc59759bd23947acb734b30f6cee619ef6f577035966bd6c83b` | `cc9c5bc34883ad8d274f0f2e53f8a99995adc36cdac11cae208064707bd47c3a` | 02-applies.md §2 |
+| 3 | m1376 | `20261216025714` `m1376_a_vendor_row_is_changed_only_by_tenant_staff` | `3b9fcd12b6bdf059d0c9363cf7f6068eddb653097f0866472079004fc6a69269` | `56843b9106bf46b15776f5348c21d2d362a8a63e61cf47c8e216d35d21b1d033` | 02-applies.md §3 |
+| 4 | m1370 | `20261216025758` `m1370_a_lead_score_is_moved_only_by_staff_of_the_contacts_tenant` | `3bdcb1658104fccab2075b0233bc49f80c21a7113a2b9d617d558897dc1486cb` | `af1e626a2f56443c7044e9b127ea34e4ba1f38871ac6693179cd7855e4b50914` | 02-applies.md §4 |
+| 5 | m1371 | `20261216025803` `m1371_an_invitation_never_seats_someone_above_what_its_inviter_may_assign` | `521f1f62395acd4651e17d508894ce6673817ed9cdf6cc05e183e67363143132` | `897c421a80250f3ca4b0c38f1c729af20577039ecacb138bfa7eff94e2eefa48` | 02-applies.md §5 |
+| 6 | m1380 | `20261216025828` `m1380_a_cda_is_approved_and_signed_by_its_approvers_not_its_agent` | `c742b2675b958c651bcd3e787022b62fde6a4a67a5e952c31abf599eed5dac3e` | `e5d87cd142fae3768bc27088142da108ed18b009b534ac35c59644e3b0e6805f` | 02-applies.md §6 |
+| 7 | m1382 | `20261216025841` `m1382_a_commission_distribution_is_written_by_finance` | `a85605713f546c4f8ebc75f38cfee723830998d9d46073b1269e544c79789064` | `cba4d6eff05f239159d1992c7cddc931282a3c67163526cdb462d6b1d490b291` | 02-applies.md §7 |
+| 8 | m1378 | `20261216025845` `m1378_an_agents_cap_counter_is_kept_by_finance` | `6ad9e82987a1f7c3aa5d62e99538ef4851f1aa82d0a6758360504cb8e59cf85a` | `c2bfa2a432701b5ed43ec403d8a94cb4ac040f0549d53acd776d3cae5b6c85f1` | 02-applies.md §8 |
+| 9 | m1387 | `20261216025851` `m1387_a_voice_profile_is_written_only_by_the_person_whose_voice_it_is` | `cd1db4033570d53d5a6c67c0b895744ea65e1c64a6259d32a2f623f3760be345` | `3a2f6ce5fd372e93e1b47923c17ffc9bbb42326e783740030902d24ad463b0d0` | 02-applies.md §9 |
+| 10 | m1505 | `20261216025937` `m1505_a_lead_keeps_each_telephone_lines_facts_the_way_a_contact_does` | `2b3e2b42218dac2ee5e7f79488a2b97ff2f6e73a8a34b2c7027dfadd02987124` | `633bf845d5dff1c4508f3e56d91f15ee2608277ef521a504dd717e51fb9736b3` | 02-applies.md §10 |
+| 11 | m1506 | `20261216025939` `m1506_a_contact_keeps_the_device_its_consent_was_given_from` | `88e1ce6bc1dc97e1d49eed6097a807100021aea13ad5aa476f8bd1195ab47dd0` | `24c388386002b0157779c67ce3e7604bd73ff944caef2b13ed1a32275b10f275` | 02-applies.md §11 |
+| 12 | m1379 | `20261216030023` `m1379_a_stop_or_consent_flag_is_written_only_by_the_consent_door` | `3859e5166a7a2fdc22ffc0924bec62c3a342266d9c286134b4ba30e89771f53c` | `5782167f9e67e329cc004acebc8c57d07dc1d1fd8f0821b24f70586194461b2e` | 02-applies.md §12 |
+| 13 | m1415 | `20261216030208` `m1415_a_reassigned_coordinators_assignment_is_ended_not_deleted` | `4c5e0fe18c7530641e4a619fbda9c8b4d6c4180110cf57600cafbcb32368c2bd` | `c9e1e90c45c95a3838b93fc6028d8bb6a914b75895597fe59a4af460b57a1034` | 02-applies.md §13 |
+| 14 | m1381 | `20261216030338` `m1381_an_agent_does_not_mark_their_own_fee_paid` | `2a9d2e6037d3a1a65e604d06e790d888f2a4c2d6bd19a26f4db2ae91cd04c45d` | `a569ccd8d6b85936c98043bc4d2cd3f398791d30d182076e2a5c827fa9ffda8a` | 02-applies.md §14 |
+| 15 | m1383 | `20261216030343` `m1383_a_transaction_commission_is_written_by_finance` | `3afee9e54aabd2e48e9d952c018751b1cb5dfc4bda75f2e7aed2b72b257b1963` | `2aff249c698ef8a6bf88d337946571cf16fa046dba6def522507d22e01977d22` | 02-applies.md §15 |
+| 16 | m1384 | `20261216030346` `m1384_a_vendor_grant_is_written_by_the_seat_that_oversees_the_contact` | `cdb60a075cbec40aaea815b8a3af84f66d5d4094269e54081eadc2c6c823f0a3` | `1ee816a70f4c5383ea1b45288980647b304f996e373f94cab02ced761bd9ab2a` | 02-applies.md §16 |
+| 17 | m1385 | `20261216030349` `m1385_a_campaign_is_changed_by_its_owner_or_its_approver` | `b0e14a7153d7ffaaadf236f5add56382fffa7bbf972f9ba6ec1caf6d4bad0f24` | `d2ba05c4e7ec967efb8db700f46faff9dd24c50c9f59a15be596ac197805b448` | 02-applies.md §17 |
+| 18 | m1386 | `20261216030541` `m1386_a_contact_or_vendor_seat_does_not_read_listing_terms_or_showings` | `7dc2007fac8cab5743a5b202b5f58d603dae5d41e6cef782c092ae573057c41d` | `00981bb7f4cd9e81ddf80dff082771fb339d329b9c2456bd666df562e0cb06e9` | 02-applies.md §18 |
+| 19 | m1347 | `20261216030546` `m1347_an_opt_out_keeps_its_origin_and_is_never_erased` | `49383006b980216955e43fa5fb363f23521119c2f36f1240f14b4bf688041fd8` | `5de96bb516d20587d3a9228a5e44ea47c977c432ccb5459ae407a9a20ebeee01` | 02-applies.md §19 |
+| 20 | m1377 | `20261216030726` `m1377_a_showing_or_open_house_row_never_leaves_its_tenant` | `03bb7d35fbaa4c147785195ce98d722957efb06a0dae4ceaa84e8bfc830f4e80` | `31ed5c5ec17585b07688fdb09866307239c6615525f0773fc70ded4a2e4e010b` | 02-applies.md §20 |
+| 21 | m1348 | `20261216032308` `m1348_three_more_deal_tables_take_a_row_only_onto_a_deal_the_writer_is_on` | `b18f22872ff0f3cd22b4ba885c586d96412d00ca460226f6e8fedd2291686402` | `15cdd0af4cf6f8070943109f247fe8c8ea5b8be32e8f7022537d17588033b8ab` | 02-applies.md §21 |
+| 22 | m1398 | `20261216032332` `m1398_a_coordinator_reads_only_the_deals_assigned_to_it` | `60642b3f8336f798dc0c22152d7ee30b601d92cde4a663f2452f9dafb08b270c` | `3d00f2672bde105370feebb9821d88518b68623b6ace2e9603510c2ff53dbc95` | 02-applies.md §22 |
+| 23 | m1399 | `20261216032350` `m1399_the_coordinator_roster_and_deal_assignments_are_written_by_admins` | `2fd3e9fb31a4758d1762e218530997ea3370a4446df3744201dcf87cbe3f787a` | `bc8be4ff4267a610272b78c53e50c3a02adb1cc75582d23f26a86b11697dc034` | 02-applies.md §23 |
+| 24 | m1465 | `20261216032405` `m1465_a_team_lead_reads_a_contact_by_the_team_its_agent_is_on_now` | `c8e66151d9ddfcc890e17a67921416414c88c1cc997e5af10f3cd27190134466` | `ac9708e75abda3c1deb855f8a6c0f54613bc07f5c812629fd47a1fc30dbdb922` | 02-applies.md §24 |
+| 25 | m1349 | `20261216033515` `m1349_every_owner_of_record_holds_a_recorded_tenant_leadership_grant` | `a53cc43f5751a07805cfb7ebbbab3629e4cad35a0e2cda24aa44f03c00eda9da` | `158b36c87870d79218912ce68a1d5ae0e7434136c64cd0eb42e8622d315e0e8c` | 02-applies.md §26 |
+| 26 | m1375 | `20261216033806` `m1375_contacts_reach_follows_assignment_and_office` | `5209613d4649e8834277c7ff88ee0b2dae379522ff82b7792aff1308349404a5` | `a6ded5ba4802f2a20a4731e3c4514df3843cd5fff84f5f0a8e43c9ef360fcfc4` | 02-applies.md §27 |
+| 27 | m1350 | `20261216033949` `m1350_a_human_isa_is_assigned_a_contact_by_name` | `b6dfe16dbcbfee4f2fa2a52d78c3d07dba50d25b575b3edaadfb21fd3f28ff39` | `3dd354a3683dcc1a8fc6afa4ade75dcdc5427abaf5c93d150a95dc696663a0bf` | 02-applies.md §28 |
+| 28 | m1361 | `20261216034048` `m1361_contact_type_is_one_of_four` | `0e77433b84632510702fd40554017e1a6c95f99eed31489ed73946aa568d714e` | `db09ae66b7a70c9cfd045f025586f1c9f7876432510147525e486c73a0b13ae6` | 02-applies.md §29 |
+| 29 | m1351 | `20261216034120` `m1351_video_templates_tenant_library` | `48ea38e1679e1dbf918db8bd2c41414097fc8fea814f463bb07c0d02202b5b4e` | `816f62d23ae9cda918046fdae8638170528ce0d468049cd0532781039f770566` | 02-applies.md §30 |
+| 30 | m1365 | `20261216034226` `m1365_a_vendor_and_a_representation_agreement_record_their_responsible_office` | `1e4bcabc5d641dcd97ab1cf261d5306c1a78a8d9cbe4e6f80504d67a6c3469aa` | `ec1b4bfab2d1c2e09529c778f3b0dbc0e0085d851671f7dc7ca1cca72a682d20` | 02-applies.md §31 |
+| 31 | m1388 | `20261216034350` `m1388_a_listings_private_terms_are_read_only_by_those_who_work_the_listing` | `b52a0d76f69fce875b60f838ec05584268c165e16a2c62d790f13a17008d9c99` | `8cb7e57e1e296c9031b54b536d7479d8325428625842513736ac129805340c9f` | 02-applies.md §32 |
+| 32 | m1400 | `20261216034608` `m1400_a_compliance_correction_is_appended_in_jurisdiction_and_never_rewrites_a_signed_original` | `e53b2c94802dabecc43603ad610ecc8326a4a2bdfbc1f98b840b9b6f307ce545` | `5e6afc5d0644116a5b028dff0d91d072850a4418c9ce6e42590c7776f3a8d5d5` | 02-applies.md §33 |
+| 33 | m1401 | `20261216034745` `m1401_a_platform_write_to_a_tenants_seller_decisions_needs_an_independently_approved_grant` | `f53b386f5196b7edb52eaba0d8a28b1bdd75d20254ef4c6779bf229e5fa34ab7` | `c7ccaebaa263c26d25c6bc937e590166d0fd5ab7f83f1c759938ae9785a079a9` | 02-applies.md §34 |
+| 34 | m1404 | `20261216035026` `m1404_an_sso_domain_routes_logins_only_once_its_tenant_proves_it_by_dns` | `28b73b969eb148d6268c633b2e53d66c9b669fb3267ebc45c49257d43b60d8b7` | `d9b8bf58eb5822c5e342f1eb7594e5d6af9cdbe312cfe3c349af93cf3b8f3a0c` | 02-applies.md §35 |
+| 35 | m1405 | `20261216035144` `m1405_a_legacy_sso_connection_is_quarantined_until_its_domain_is_proven` | `3d923dba15462d2a33501132378992de8cac7c8bea72197f338add8ca1ff91e6` | `10d2d6352e2bbff48074a9b133791dc6842b8d319bcc74665ab1327869141916` | 02-applies.md §36 |
+| 36 | m1406 | `20261216035241` `m1406_a_twin_is_used_only_within_the_grant_its_owner_gave` | `55448bf1de2cf68044bf2b65f40cf8930448cddd74f522c720381690afed52cb` | `3f130a7fb0b0571ef2bac2f116da264dc4c02214359e9ed00541674bebd7a60e` | 02-applies.md §37 |
+| 37 | m1407 | `20261216035607` `m1407_a_twin_grant_is_never_rewritten_and_its_evidence_is_not_read_tenant_wide` | `89a1b7db66e2048341d495aa72e5bcb0612e7cd523c9d51a9db5127abc7ec439` | `e2c4bcd49d4bc942ebbc2de71d27661f6372cc14954049ff03529cd5334477c2` | 02-applies.md §38 |
+| 38 | m1372 | `20261216040750` `m1372_a_marketing_asset_may_be_a_draft` | `53adba569fd66fae53c50ea719c275b72737ba110f84f67adf436793405b9a2d` | `42cb54955890075d88dc7e430bc74f4a44738bbadc8e171764c200dd7916410b` | 02-applies.md §39 |
+| 39 | m1354 | `20261216040851` `m1354_one_presell_reel_per_section_and_appointment` | `b6dcf9effa89375543a1d44bbb4be45987acd2f6f55d5535a6168156dbbff507` | `63bc51389db1febebb178e235226cbd0b9ade6cb666e697f74bd03d376966e42` | 02-applies.md §40 |
+| 40 | m1355 | `20261216041048` `m1355_the_full_presentation_is_a_registered_composition` | `a180e0b6021916cfc03b172e9359e40424e70b915436ebbf1ae0a07a73260711` | `53218c4630cccd2425c6421eeb46c299169866dcdd1a6b5418edf5d6d2cf019c` | 02-applies.md §41 |
+| 41 | m1360 | `20261216041134` `m1360_an_email_handed_to_the_provider_is_not_a_delivery` | `18048ad5b43fdf2af90b4e2dcdb63f9ba471993b4e7d418268a401b780f486e0` | `19d0fe2dfcd1641a90d26771cd3824ed2d792000c7bc0161460f8a34f1173cf5` | 02-applies.md §42 |
+| 42 | m1402 | `20261216041437` `m1402_a_website_runs_the_live_agent_only_after_its_owner_proves_it` | `d9c28f9d4cd1b0cc072fe2e63e2f6db4edfd59f2aed58da883e86d0e65798ef7` | `a7b06353ac623ec1e4b3cced7611fad23dac0f7ca526b8fc734c61fce1fb2872` | 02-applies.md §43 |
+| 43 | m1403 | `20261216041629` `m1403_one_active_row_per_phone_number` | `badca3a142dbafd02beab1322e06f055bed5090dd6ae4893783ed0e2119f650c` | `beba5e9ca29bdec14c70ec52d8d2bb53a4381aac7cdbb0e9cd6a28b616893053` | 02-applies.md §44 |
+| 44 | m1408 | `20261216041812` `m1408_legal_acceptance_receipts_are_append_only` | `0540fd5f93e1f87355d5b99eec8d564562e625555a3da17fb1e0759d07c47617` | `d274d19dd98ce470ca062889a360535dee803bccc9e1d968cb638ed07f5aa2f6` | 02-applies.md §45 |
+| 45 | m1470 | `20261216041920` `m1470_a_real_person_on_camera_is_filmed_only_with_a_recorded_release` | `b63da75b4ab4423bbf1379cd3fd2bf19b897c52903da594e46a926ca810039c2` | `96d490141d87a532e66e4fa334bcfc8c234ef69e8a3a9cd30f0526aae12e61a9` | 02-applies.md §46 |
+| 46 | m1471 | `20261216042048` `m1471_a_video_ads_hook_and_hold_are_counted_not_guessed` | `2347659882bb440c1d459eec63c1f61b68f79f1456498e7585b6c38957e865c9` | `f608aae52d212a7d85588ec38835a9bf1acab86ee8dc969926cda8f9cbbfeb0d` | 02-applies.md §47 |
+| 47 | m1495 | `20261216042358` `m1495_an_office_number_names_its_office` | `80b5066f08fb7b03f46a2140ba3376efe9cf31bc4da684a64cc545002b7fa578` | `b2766a23a41df5cdabb7feaa13ed2a778387dae54b8304e50a97afad81e87de8` | 02-applies.md §48 |
+| 48 | m1507 | `20261216042533` `m1507_a_contact_keeps_where_it_came_from_the_way_its_lead_did` | `74cf9fb85a44eb7a79f40b7b70e1fb3aa62254c34c8d0108924cb3476d2aaf76` | `3b83a29887f2c028b22539f3e5029b1b455e90c342d540e77881b1bf7af953f4` | 02-applies.md §49 |
+| 49 | m1508 | `20261216042627` `m1508_a_lead_keeps_how_a_person_likes_to_be_reached_the_way_a_contact_does` | `ede8d69c4a7b5d1feeac35aebf537fbad0db300fcf734226f11f3468a1016940` | `576a60146fc2cf46d79940d64488756e8b0be192ae8bb0ecb4c6c1cdf37fe2bd` | 02-applies.md §50 |
+| 50 | m1511 | `20261216042731` `m1511_a_closed_deal_stays_with_the_brokerage_it_closed_in` | `02849e93d4e506a93e813fb51f88eecf4214fcc08d1f0006191d2ba28a166ee9` | `19be448c9456ff07739dd8117e0b54018c4715c569dbaa9c06dd228a578d15fa` | 02-applies.md §51 |
+| 51 | m1535 | `20261216042840` `m1535_a_compliance_written_newsletter_is_sent_only_once_a_named_seat_takes_it_over` | `c7a3cf545df4e4d040db808f5f65b4d17b18828343fad00cd8cea94abd23b499` | `3ec37ad8dc6d0e10354cab0415b1938aa24173dfb02a265285ee8dd6ba5c9d84` | 02-applies.md §52 |
+| 52 | m1414 | `20261216043543` `m1414_signed_in_and_anonymous_seats_can_no_longer_truncate_a_table` | `1667e3189da86073e6db9e59111ce057482cc17fe3962916573486ae0a0ac203` | `8adc82c3a0c0010ef5d7548ab7ce64c31f6833989284a1d1fc4badbdfa109428` | 02-applies.md §54 |
+
+**Also applied, not a packet file:** owner-sheet Step 3 with the R6 correction (R-3) — ledger `20261216033334`
+`step3_r6_five_deal_tables_take_a_row_only_onto_a_deal_the_writer_is_on`: the WAVE156 §3 block (whitespace-collapsed sha256
+`41350c1715b02ece98c084a0deda6248420a4311e7b7b39a399fa521c99c47ad`, the deal-desk guard's reviewed digest) with only the five
+`trx_broker_*` USING / WITH CHECK replaced by m1348 lines 109 / 110, so a coordinator reaches only a deal assigned to it. Executed
+literal sha256 `4edb30b56e3dd78f117e735ab45bac5012efc6ea7ac4cbae5d160d9711786887`; evidence 02-applies.md §25.
+
+**Held, not applied (and why):**
+- m1353 — legal-dependent: the exact document approval by counsel is missing, and no counsel sign-off is fabricated.
+- m1369 — the session-client readers of the stored secrets have not all moved to their doors; applying it would break them.
+- m1472 (m1388 Part B) — runs only after every reader migration; m1388 Part A was applied and stamped "Part A only".
+- m1500 — the owner's call (the support-view audit rows), not made.
+- m1510 — `team_members` holds 0 rows, so there is nothing for it to end; it stays staged.
+
+**After the batch:** ledger 1062 rows, head `20261216043543` (m1414, applied last). The N28 two-tenant probe moved from
+PASS 442 of 1237 gating checks BEFORE to PASS 666 of 1302 AFTER, ALLOWED-where-it-should-be-refused 283 → 56, and stays
+**BLOCKED**: of the 56, 9 are storage policies that need `supabase_storage_admin`, 36 wait on m1369, 8 on m1472, 1 is m1470
+(the authenticated role still holds SELECT on `on_camera_releases`) and 2 are m1535's null-tenant arm. INCONCLUSIVE 570 (a
+missing target row or a refusal that came before the policy is not a pass). REFUSED-where-allowed 10, unchanged.
+
+**P0 found by the AFTER probe (pre-existing, widened by this batch):** every signed-in read of `users`, `agents`, `contacts`,
+`listings`, `listing_agreements`, `transactions` and `showing_requests` fails with 42P17 "infinite recursion detected in policy
+for relation users" (21 of 21 reads, three product seats). It fails closed — nothing leaks — but browser-session reads of those
+tables are broken. The cycle starts at m964's `users_same_brokerage_select` and runs through `user_role_assignments` and
+`agents`; m1374, m1375, m1386–m1388, m1398, m1400 and m1465 added policies that now reach it. The fix is a NEW reviewed packet
+(SECURITY DEFINER helpers on `auth.uid()` only): m1565, proven 2026-12-16 in one rolled-back transaction on the live database
+(round QZ evidence 04-recursion-fix.md) and NOT applied until the independent review passes.
+
+**Privileged steps NOT performed** (postgres is not a member of either role, and none was attempted):
+- Storage Steps 1 and 2 (the storage policies) need `supabase_storage_admin`.
+- `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM anon, authenticated;` needs
+  a `supabase_admin` session (Supabase support). Today 0 public tables are owned by `supabase_admin`; m1414 closed TRUNCATE on
+  every table that exists.

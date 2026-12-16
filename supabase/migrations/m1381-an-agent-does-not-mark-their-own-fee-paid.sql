@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030338 m1381_an_agent_does_not_mark_their_own_fee_paid; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §14).
 --
 -- m1381 — AN AGENT DOES NOT MARK THEIR OWN BROKERAGE FEE PAID, WAIVED OR SMALLER (R2A-14).
 --

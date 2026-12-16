@@ -859,7 +859,11 @@ async function findExistingContact(supabase: any, data: ContactCreationData): Pr
   if (own) return { own: own.row.id as string }
   for (const f of found) {
     const row = f.row
-    if (row.deleted_at || row.privacy_anonymized_at || CLOSED_CONTACT_STATUSES.has(String(row.status ?? "")) || row.contact_type === "vendor") continue
+    // A vendor is not a consumer contact, so a lead never merges into one. Since m1361 (applied live 2026-12-16, ledger
+    // 20261216034048) contacts.contact_type cannot hold "vendor": m1361 cleared a vendor row's type and tagged it
+    // 'vendor_review' (the row is kept — it may anchor messages or documents). The tag is now what marks a vendor row.
+    const vendorRow = Array.isArray(row.tags) && row.tags.includes("vendor_review")
+    if (row.deleted_at || row.privacy_anonymized_at || CLOSED_CONTACT_STATUSES.has(String(row.status ?? "")) || vendorRow) continue
     // Re-checked on the row itself: phone_digits is generated and its exact spelling is not the read's to know.
     if (f.by === "same email" && String(row.email ?? "").trim().toLowerCase() !== email) continue
     if (f.by === "same phone number" && !keys.some((k) => k === lineKey(row.phone) || k === lineKey(row.phone_secondary))) continue
@@ -915,7 +919,10 @@ export const LEAD_CONTACT_FIELD_DICTIONARY = {
     status: "record:set ('active' — two vocabularies)", lifecycle_state: "record:set ('new' — two vocabularies)",
     notes: "record:map (promotion marker first, the lead's notes after)", created_at: "record:set", updated_at: "record:set",
   },
-  /** A person fact on ONE table today. `missing` is the side the packet adds; the conversion carries it once both exist. */
+  /** A person fact that sat on ONE table until its owner packet added the missing side. `missing` is that side; the conversion
+   *  carries it LINE TO LINE once both exist. m1505–m1508 were applied live on 2026-12-16 (round QZ), so every entry below is now
+   *  on both tables; the entries stay here because this carry, not the plain copy of `shared`, is what keeps a line's facts on
+   *  that line (scripts/wave159-qm1-guard.ts reads each packet's state, NOT APPLIED or stamped, and holds the cache to it). */
   pending: {
     phone_type: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
     phone_status: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
@@ -976,14 +983,16 @@ export const LEAD_CONTACT_FIELD_DICTIONARY = {
   ],
   /** The client relationship's own state (portal, transaction, scoring, staff attestations): exists only once they are a client.
    *  email/sms_unsubscribed(_at) are the contact-side mirrors of the shared email_opt_out / sms_opt_out (a second spelling,
-   *  reported, not copied onto leads); video_opt_out guards video, which only a contact is sent. */
+   *  reported, not copied onto leads); video_opt_out guards video, which only a contact is sent. isa_user_id (m1350, applied live
+   *  2026-12-16) is the human ISA assigned to the contact by name — the contact's staffing, like tc_user_id; a lead's ISA work
+   *  is the lead pipeline's own state. */
   contactOnly: [
     "accessibility_preferences", "ai_autopilot_level", "ai_conversion_probability", "ai_insights", "ai_isa_enabled",
     "ai_predicted_close_date", "avatar_url", "birthday", "buyer_stage", "compliance_officer_id", "confidence_score",
     "contact_user_id", "court_records", "credit_pipeline_stage", "credit_score_band", "credit_status",
     "data_source", "deleted_at", "dl_image_url", "email_unsubscribed", "email_unsubscribed_at", "embed_widget_id",
     "engagement_score", "funds_max_purchase", "funds_source_type", "ghl_contact_id", "has_login", "home_anniversary",
-    "intent_score", "isa_reengage_marked_by", "isa_reengage_set_at", "last_life_change_check", "last_life_event_detected",
+    "intent_score", "isa_reengage_marked_by", "isa_reengage_set_at", "isa_user_id", "last_life_change_check", "last_life_event_detected",
     "last_pls_scored_at", "last_promise", "last_promise_at", "last_scored_at", "legal_first_name", "legal_last_name",
     "legal_middle_name", "legal_name_source", "legal_name_verified_at", "lifetime_segment", "login_created_at", "metadata",
     "name_pronunciation", "nurture_status", "privacy_anonymized_at", "privacy_anonymized_reason", "property_records",

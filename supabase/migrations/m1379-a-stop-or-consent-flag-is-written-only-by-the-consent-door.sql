@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030023 m1379_a_stop_or_consent_flag_is_written_only_by_the_consent_door; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §12). Its column lists were extended before apply (dated note in the body).
 --
 -- m1379 — A STOP OR CONSENT FLAG IS WRITTEN ONLY BY THE CONSENT DOOR (lane 159B, from lane 159A0's P0; consent rule: a
 -- person's STOP is lifted only by the person's own message).
@@ -40,6 +40,10 @@
 -- SETTING a stop keeps working through those server doors; from a session client it is refused like lifting one (one rule:
 -- the consent door writes consent).
 --
+-- LISTS EXTENDED 2026-12-16, before this packet was applied (the lane-packet review's m1379 coupling): m1505 and m1506 were
+-- applied first, so the leads list gained dnc_verified_at, phone_secondary_dnc_status and phone_secondary_opt_out (m1505) and
+-- the contacts list gained tcpa_consent_user_agent (m1506) — each a stop/consent column by the naming rule above.
+--
 -- BEFORE (run first; quote; STOP if any differs):
 --   SELECT tgname FROM pg_trigger WHERE tgrelid IN ('public.contacts'::regclass, 'public.leads'::regclass) AND NOT tgisinternal ORDER BY 1;  -- trg_contacts_emit_agent_assigned only
 --   SELECT has_column_privilege('authenticated', 'public.contacts', 'call_stop_flag', 'UPDATE'),
@@ -54,7 +58,7 @@ LANGUAGE plpgsql
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-  privileged constant text[] := ARRAY['call_stop_flag', 'direct_mail_opt_out', 'dnc_status', 'dnc_verified_at', 'email_opt_out', 'email_unsubscribed', 'email_unsubscribed_at', 'opt_out_channels', 'opt_out_reason', 'opt_out_source', 'opted_out_at', 'phone_opt_out', 'phone_secondary_dnc_status', 'phone_secondary_opt_out', 'sms_opt_out', 'sms_unsubscribed', 'sms_unsubscribed_at', 'tcpa_consent', 'tcpa_consent_at', 'tcpa_consent_date', 'tcpa_consent_ip', 'tcpa_consent_source', 'tcpa_consent_text', 'tcpa_marked_at', 'tcpa_marked_by', 'unsubscribe_token', 'video_opt_out'];
+  privileged constant text[] := ARRAY['call_stop_flag', 'direct_mail_opt_out', 'dnc_status', 'dnc_verified_at', 'email_opt_out', 'email_unsubscribed', 'email_unsubscribed_at', 'opt_out_channels', 'opt_out_reason', 'opt_out_source', 'opted_out_at', 'phone_opt_out', 'phone_secondary_dnc_status', 'phone_secondary_opt_out', 'sms_opt_out', 'sms_unsubscribed', 'sms_unsubscribed_at', 'tcpa_consent', 'tcpa_consent_at', 'tcpa_consent_date', 'tcpa_consent_ip', 'tcpa_consent_source', 'tcpa_consent_text', 'tcpa_consent_user_agent', 'tcpa_marked_at', 'tcpa_marked_by', 'unsubscribe_token', 'video_opt_out'];
   claim_role text := coalesce(nullif(current_setting('request.jwt.claim.role', true), ''),
                               (nullif(current_setting('request.jwt.claims', true), '')::jsonb) ->> 'role');
   col text;
@@ -78,7 +82,7 @@ LANGUAGE plpgsql
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
-  privileged constant text[] := ARRAY['call_stop_flag', 'direct_mail_opt_out', 'dnc_status', 'email_opt_out', 'opt_out_channels', 'opt_out_reason', 'opt_out_source', 'opted_out_at', 'phone_opt_out', 'sms_opt_out', 'tcpa_consent', 'tcpa_consent_at', 'tcpa_consent_ip', 'tcpa_consent_source', 'tcpa_consent_text', 'tcpa_consent_user_agent'];
+  privileged constant text[] := ARRAY['call_stop_flag', 'direct_mail_opt_out', 'dnc_status', 'dnc_verified_at', 'email_opt_out', 'opt_out_channels', 'opt_out_reason', 'opt_out_source', 'opted_out_at', 'phone_opt_out', 'phone_secondary_dnc_status', 'phone_secondary_opt_out', 'sms_opt_out', 'tcpa_consent', 'tcpa_consent_at', 'tcpa_consent_ip', 'tcpa_consent_source', 'tcpa_consent_text', 'tcpa_consent_user_agent'];
   claim_role text := coalesce(nullif(current_setting('request.jwt.claim.role', true), ''),
                               (nullif(current_setting('request.jwt.claims', true), '')::jsonb) ->> 'role');
   col text;

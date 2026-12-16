@@ -45,7 +45,7 @@
  * separator: every relname in this schema matches /^[a-z0-9_]+$/.
  *
  * ONLY PAIRS ABOVE ONE ARE STORED. A pair with exactly one FK is unambiguous and is the
- * overwhelming majority (2012 of 2104 pairs) — storing them would be
+ * overwhelming majority (2020 of 2114 pairs) — storing them would be
  * many times the bytes to encode "nothing to see here". An absent key therefore means "one FK or
  * none", i.e. NOT ambiguous. A self-referential pair (a === b) is stored under "t|t" and is
  * included: two self-FKs on one table are ambiguous exactly like two FKs between different
@@ -61,7 +61,7 @@
  * ── COMPOSITE FOREIGN KEYS, AND WHY THIS MAP IS NOT TOTAL ───────────────────────────
  * This header used to claim "every foreign key single-column, and no (table, column) pair carrying
  * FKs to two different targets, so the map is total and unambiguous". That was true when written
- * and is FALSE now: 4 foreign keys span more than one column.
+ * and is FALSE now: 5 foreign keys span more than one column.
  * `live_foreign_keys_json()` unnests `conkey`, so a composite FK arrives once PER COLUMN, and one
  * column can carry a single-column FK to one table AND be part of a composite FK to another.
  *
@@ -73,20 +73,20 @@
  * targets. Such a column is left OUT of the map and published in SCHEMA_FK_COLUMN_AMBIGUOUS with
  * all of its candidates — the map holds one target per column and cannot say "two", so it says
  * nothing, which the SAFETY PROPERTY above turns into a skipped embed rather than a wrong answer.
- * 3 columns are in that state.
+ * 4 columns are in that state.
  *
- * MEASURED AT GENERATION: 2224 edges across 776 source tables — one target per
- * (table, column), every ambiguous column excluded and listed separately. 2104 unordered
- * table pairs carry at least one FK; 92
+ * MEASURED AT GENERATION: 2236 edges across 778 source tables — one target per
+ * (table, column), every ambiguous column excluded and listed separately. 2114 unordered
+ * table pairs carry at least one FK; 94
  * carry more than one and are listed below. 25 of the constraints are self-referential.
  * THE PAIR COUNT COUNTS CONSTRAINTS, NOT COLUMNS: a composite FK is ONE relationship to PostgREST
  * however many columns it spans, so counting its unnested rows separately would flag an
  * unambiguous pair as ambiguous.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-12-03
+ * generated: 2026-12-16
  * source: public.live_foreign_keys_json()
- * body-sha256: fa60782143f81f8e38eaba172e822536785d3e33b41969885d9cb7ede7355066
+ * body-sha256: 2ff646eb74e1b1dfd4d8313aa5ff61eedd17eba137e67fe6923c66bac9337d33
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -243,7 +243,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "business_expenses": { "agent_id": "agents", "brokerage_id": "brokerages", "location_id": "locations", "team_id": "teams" },
   "buyer_behavior_log": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts", "listing_id": "listings" },
   "buyer_behavior_predictions": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts" },
-  "buyer_broker_agreements": { "agent_id": "agents", "brokerage_id": "brokerages", "buyer_contact_id": "contacts", "cancelled_by": "users", "created_by": "users", "superseded_by": "buyer_broker_agreements" },
+  "buyer_broker_agreements": { "agent_id": "agents", "brokerage_id": "brokerages", "buyer_contact_id": "contacts", "cancelled_by": "users", "created_by": "users", "location_id": "locations", "superseded_by": "buyer_broker_agreements" },
   "buyer_criteria_changes": { "brokerage_id": "brokerages", "contact_id": "contacts", "created_by_user_id": "users" },
   "buyer_criteria_utterances": { "brokerage_id": "brokerages", "contact_id": "contacts", "created_by_user_id": "users" },
   "buyer_fatigue_scores": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts" },
@@ -331,7 +331,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "contact_segments": { "brokerage_id": "brokerages", "contact_id": "contacts" },
   "contact_suppression_list": { "brokerage_id": "brokerages", "contact_id": "contacts" },
   "contact_vendors": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts", "transaction_id": "transactions", "vendor_id": "vendors" },
-  "contacts": { "agent_id": "agents", "brokerage_id": "brokerages", "campaign_attribution_id": "marketing_campaigns", "compliance_officer_id": "users", "embed_widget_id": "embed_widgets", "isa_reengage_marked_by": "users", "location_id": "locations", "source_agent_id": "users", "tc_user_id": "users", "tcpa_marked_by": "users", "team_id": "teams", "user_id": "users", "vendor_id": "vendors" },
+  "contacts": { "agent_id": "agents", "brokerage_id": "brokerages", "campaign_attribution_id": "marketing_campaigns", "compliance_officer_id": "users", "embed_widget_id": "embed_widgets", "isa_reengage_marked_by": "users", "isa_user_id": "users", "location_id": "locations", "source_agent_id": "users", "tc_user_id": "users", "tcpa_marked_by": "users", "team_id": "teams", "user_id": "users", "vendor_id": "vendors" },
   "content_ab_tests": { "agent_id": "agents", "brokerage_id": "brokerages", "variant_a_id": "ai_generated_content", "variant_b_id": "ai_generated_content", "winner_id": "ai_generated_content" },
   "content_asset_persona_performance": { "topic_id": "content_topic_bank" },
   "content_calendar": { "agent_id": "agents", "brokerage_id": "brokerages" },
@@ -492,7 +492,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "lifecycle_promo_policy": { "updated_by": "users" },
   "lifetime_customer_npv_scores": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts" },
   "lifetime_customer_touchpoints": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts", "related_transaction_id": "transactions" },
-  "listing_agreements": { "agent_user_id": "users", "brokerage_id": "brokerages", "listing_id": "listings", "seller_contact_id": "contacts" },
+  "listing_agreements": { "agent_user_id": "users", "brokerage_id": "brokerages", "listing_id": "listings", "location_id": "locations", "seller_contact_id": "contacts" },
   "listing_health_interventions": { "agent_id": "agents", "brokerage_id": "brokerages", "listing_id": "listings", "resolved_by": "users" },
   "listing_health_scores": { "agent_id": "agents", "brokerage_id": "brokerages", "listing_id": "listings" },
   "listing_inquiries": { "brokerage_id": "brokerages", "listing_id": "listings" },
@@ -563,7 +563,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "net_sheet_reconciliations": { "brokerage_id": "brokerages", "offer_id": "offers", "transaction_id": "transactions" },
   "newsletter_brokers_templates": { "approved_by": "users", "brokerage_id": "brokerages", "created_by": "users" },
   "newsletter_cadence_policy": { "brokerage_id": "brokerages", "updated_by": "users" },
-  "newsletter_campaigns": { "agent_id": "agents", "brokerage_id": "brokerages", "created_by": "users", "marketing_campaign_id": "marketing_campaigns" },
+  "newsletter_campaigns": { "agent_id": "agents", "brokerage_id": "brokerages", "created_by": "users", "edition_owner_user_id": "users", "marketing_campaign_id": "marketing_campaigns" },
   "newsletter_local_content": { "brokerage_id": "brokerages", "newsletter_id": "newsletter_campaigns" },
   "newsletter_scheduled_sends": { "agent_id": "agents", "brokerage_id": "brokerages", "newsletter_id": "newsletter_campaigns", "template_id": "newsletter_brokers_templates" },
   "newsletter_sections": { "brokerage_id": "brokerages", "newsletter_id": "newsletter_campaigns" },
@@ -585,6 +585,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "offer_strategy_templates": { "brokerage_id": "brokerages" },
   "offers": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts", "listing_id": "listings", "parent_offer_id": "offers", "presented_to_seller_by_agent_id": "agents", "strategy_recommendation_id": "strategy_recommendations", "transaction_id": "transactions", "uploaded_by": "users" },
   "older_persons_housing_verifications": { "brokerage_id": "brokerages", "verified_by": "users" },
+  "on_camera_releases": { "brokerage_id": "brokerages", "recorded_by": "users", "revoked_by": "users", "subject_contact_id": "contacts", "video_project_id": "ai_video_projects" },
   "onboarding_ai_chats": { "agent_id": "agents", "agent_onboarding_id": "agent_onboarding", "brokerage_id": "brokerages" },
   "onboarding_quizzes": { "step_id": "onboarding_steps" },
   "onboarding_steps": { "brokerage_id": "brokerages" },
@@ -767,7 +768,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "tenant_ai_teammates": { "brokerage_id": "brokerages", "created_by": "users" },
   "tenant_contract_signatures": { "brokerage_id": "brokerages", "signed_by": "users", "template_id": "platform_contract_templates" },
   "tenant_custom_domains": { "added_by": "users", "brokerage_id": "brokerages" },
-  "tenant_phone_numbers": { "agent_user_id": "users", "brokerage_id": "brokerages", "team_id": "teams" },
+  "tenant_phone_numbers": { "agent_user_id": "users", "location_id": "locations", "team_id": "teams" },
   "tenant_policy_versions": { "brokerage_id": "brokerages", "changed_by": "users" },
   "tenant_safety_findings": { "resolved_by": "users" },
   "tenant_sso_connections": { "brokerage_id": "brokerages", "created_by": "users" },
@@ -788,7 +789,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "tours": { "agent_approved_by": "users", "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts" },
   "training_videos": { "ai_video_project_id": "ai_video_projects", "brokerage_id": "brokerages", "created_by": "users", "provider_project_id": "ai_video_projects" },
   "transaction_agent_roles": { "agent_id": "agents", "brokerage_id": "brokerages", "transaction_id": "transactions" },
-  "transaction_assignments": { "brokerage_id": "brokerages", "coordinator_id": "transaction_coordinators", "transaction_id": "transactions" },
+  "transaction_assignments": { "brokerage_id": "brokerages", "coordinator_id": "transaction_coordinators", "ended_by": "users", "transaction_id": "transactions" },
   "transaction_closing_prep": { "brokerage_id": "brokerages", "transaction_id": "transactions" },
   "transaction_commissions": { "brokerage_id": "brokerages", "transaction_id": "transactions" },
   "transaction_communications": { "agent_id": "agents", "brokerage_id": "brokerages", "transaction_id": "transactions" },
@@ -849,7 +850,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "vendor_tax_documents": { "brokerage_id": "brokerages", "vendor_id": "vendors" },
   "vendor_transactions": { "brokerage_id": "brokerages", "subscription_id": "vendor_subscriptions", "vendor_id": "vendor_marketplace_profiles" },
   "vendor_usage_tracking": { "agent_id": "agents", "brokerage_id": "brokerages", "lead_id": "leads" },
-  "vendors": { "brokerage_id": "brokerages", "invited_by_team_id": "teams", "invited_by_user_id": "users", "platform_vendor_id": "vendor_marketplace_profiles", "team_id": "teams", "verified_by": "users" },
+  "vendors": { "brokerage_id": "brokerages", "invited_by_team_id": "teams", "invited_by_user_id": "users", "platform_vendor_id": "vendor_marketplace_profiles", "sponsor_location_id": "locations", "team_id": "teams", "verified_by": "users" },
   "video_assets": { "agent_id": "agents", "brokerage_id": "brokerages", "created_by": "users", "team_id": "teams" },
   "video_completion_tracking": { "agent_id": "agents", "brokerage_id": "brokerages", "training_video_id": "training_videos" },
   "video_engagement_events": { "brokerage_id": "brokerages", "contact_id": "contacts", "video_asset_id": "video_assets" },
@@ -859,6 +860,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "video_scripts_library": { "agent_id": "agents", "approved_by": "users", "brokerage_id": "brokerages", "contact_id": "contacts", "created_by": "users", "listing_id": "listings", "rejected_by": "users", "template_id": "video_templates" },
   "video_snippets": { "brokerage_id": "brokerages", "created_by": "users", "source_video_asset_id": "video_assets", "video_project_id": "ai_video_projects" },
   "video_streaming_status": { "brokerage_id": "brokerages", "video_project_id": "ai_video_projects" },
+  "video_templates": { "brokerage_id": "brokerages" },
   "voice_assistant_config": { "agent_id": "agents", "brokerage_id": "brokerages" },
   "voice_assistant_sessions": { "agent_id": "agents", "brokerage_id": "brokerages" },
   "voice_calls": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts", "lead_id": "leads" },
@@ -885,6 +887,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
 export const SCHEMA_FK_COLUMN_AMBIGUOUS: Record<string, Record<string, string[]>> = {
   "organization_members": { "brokerage_id": ["brokerages","locations","teams"] },
   "teams": { "brokerage_id": ["brokerages","locations"] },
+  "tenant_phone_numbers": { "brokerage_id": ["brokerages","locations"] },
   "vendor_subscriptions": { "brokerage_id": ["brokerages","vendor_plans"] },
 }
 
@@ -941,7 +944,7 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "contacts|listings": 2,
   "contacts|referrals": 2,
   "contacts|transactions": 3,
-  "contacts|users": 6,
+  "contacts|users": 7,
   "contract_term_versions|offers": 2,
   "data_subject_requests|users": 3,
   "deal_mobility_cases|transactions": 2,
@@ -961,9 +964,11 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "marketing_assets|users": 3,
   "marketing_campaigns|users": 2,
   "newsletter_brokers_templates|users": 2,
+  "newsletter_campaigns|users": 2,
   "offers|outside_offer_messages": 2,
   "offers|strategy_recommendations": 2,
   "offers|transactions": 2,
+  "on_camera_releases|users": 2,
   "organization_members|users": 3,
   "outside_offer_messages|users": 2,
   "platform_contract_templates|users": 2,

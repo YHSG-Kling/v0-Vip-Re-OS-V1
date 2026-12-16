@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042627 m1508_a_lead_keeps_how_a_person_likes_to_be_reached_the_way_a_contact_does; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §50).
 -- round QZ, lane QM1 (gate QZ10 — one lead↔contact field dictionary; owner: "fields in contact needs to be in leads and vise versa")
 --
 -- m1508 — A LEAD KEEPS HOW A PERSON LIKES TO BE REACHED, AND WHEN THEIR EMAIL WAS VERIFIED, THE WAY A CONTACT DOES.

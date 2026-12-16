@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034745 m1401_a_platform_write_to_a_tenants_seller_decisions_needs_an_independently_approved_grant; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §34). Applied with the SQL reviewer's trigger correction.
 -- (round Y, lane Y6) — the header above is the exact first line scripts/packet-register.ts HEADER admits; the round and lane ride here.
 -- m1401 — A PLATFORM WRITE TO A TENANT'S SELLER DECISIONS NEEDS AN INDEPENDENTLY APPROVED GRANT (gate G159-N25; owner addendum
 -- 2026-12-09 DG-09: "use role-appropriate tenant selection and a recorded act-as/support grant, with reason, duration, affected
@@ -89,8 +89,11 @@ BEGIN
 END
 $$;
 DROP TRIGGER IF EXISTS support_grant_rows_are_honest_history ON public.superadmin_audit_log;
+-- Reviewer correction (2026-12-15, applied before any live run): INSERT OR UPDATE, not INSERT alone. The append-only trigger below keys on
+-- OLD.action, so an UPDATE that rewrites some OTHER audit row INTO this family matched neither trigger and bypassed the history rule.
+-- Firing on NEW.action for an UPDATE too sends that rewrite into the function, whose first test refuses every UPDATE.
 CREATE TRIGGER support_grant_rows_are_honest_history
-  BEFORE INSERT ON public.superadmin_audit_log
+  BEFORE INSERT OR UPDATE ON public.superadmin_audit_log
   FOR EACH ROW WHEN (NEW.action LIKE 'support_grant.%')
   EXECUTE FUNCTION public.support_grant_row_is_honest();
 DROP TRIGGER IF EXISTS support_grant_rows_are_append_only ON public.superadmin_audit_log;

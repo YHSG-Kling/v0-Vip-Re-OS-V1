@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030349 m1385_a_campaign_is_changed_by_its_owner_or_its_approver; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §17).
 --
 -- m1385 — AN EMAIL CAMPAIGN IS CHANGED OR DELETED ONLY BY ITS OWNER OR THE SEATS THAT OVERSEE THEM (R2D-02).
 --
