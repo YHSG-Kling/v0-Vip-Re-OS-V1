@@ -1265,7 +1265,7 @@ export interface SaveTeamRevenueGoalResult {
  *
  * `team_performance.goal_amount` is read in four places — the team P&L report
  * (lib/kernel/reporting.ts:747, which divides by it to produce `attainment_pct`),
- * the team financials page (app/dashboard/financials/team/page.tsx:285, whose
+ * the team financials page (app/dashboard/financials/team/page.tsx:337, whose
  * "Team Below Revenue Target" priority card is gated on `goalAmount > 0`), the
  * reports client (app/dashboard/reports/reports-client.tsx:870) and the AI tools
  * hub summary (app/actions/ai-tools-hub.ts:1567) — and NOTHING has ever written

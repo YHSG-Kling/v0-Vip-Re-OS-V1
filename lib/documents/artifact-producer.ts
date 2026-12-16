@@ -820,7 +820,7 @@ const isDoorLink = (u: string | null): boolean => {
  * WAVE 159 round Z (lane ZRA, C1) — why the agent's private meeting copy never goes out (lib/storage/signed-doc-url.ts
  * isPrivateMeetingCopy is the one predicate; the door refuses its share links with the same rule).
  */
-const PRIVATE_MEETING_COPY_REFUSAL = "this is the agent's private meeting copy of the presentation: it carries the seller's net sheet and the value range, so it is never sent by any channel. Send the seller copy instead"
+const PRIVATE_MEETING_COPY_REFUSAL = "this is the agent's private meeting copy of the presentation: it carries the seller's net sheet and the value range, so it is never sent by any channel. Send the shareable copy instead"
 
 /** PURE — the four channel variants of one artifact, each with its permission, its link, its legal lines and its reason. */
 function planArtifactChannelVariants(rec: ArtifactRecord, ctx: ArtifactVariantContext): ArtifactChannelVariant[] {

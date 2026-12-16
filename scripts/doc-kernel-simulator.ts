@@ -1945,8 +1945,8 @@ async function main() {
         && src("app/dashboard/financials/expenses/page.tsx").includes("<AddExpenseDialog agentId={expenseAgentId}")
         && src("app/dashboard/financials/expenses/page.tsx").includes("<ExportCSVButton agentId={expenseAgentId}")
         && src("app/dashboard/financials/brokerage/page.tsx").includes("brokerAgentId && <ProfitLossReportPanel")
-        && src("app/actions/marketing-studio.ts").includes('.eq("agent_user_id", userId)')
-        && !src("app/actions/marketing-studio.ts").includes('.eq("agent_user_id", agentId)')
+        && /agent_user_id\.eq\.\$\{userId\}/.test(stripComments(src("app/actions/marketing-studio.ts"))) // w159 QZ FL: same assertion, moved off the retired dashboard counters' reads onto the surviving campaign/asset readers, read STRIPPED (a tombstone is not a call site)
+        && !src("app/actions/marketing-studio.ts").includes('.eq("agent_user_id", agentId)') && !/agent_user_id\.eq\.\$\{agentId\}/.test(src("app/actions/marketing-studio.ts"))
         // WAS PINNED TO THE LITERAL `eq("user_id", pres.agent_user_id)` INLINE IN
         // THE ORCHESTRATOR, and went red when that line moved into the named
         // resolver `resolveAgentNarrationAssets` — i.e. it failed BECAUSE the

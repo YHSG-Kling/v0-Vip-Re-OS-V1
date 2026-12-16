@@ -131,3 +131,52 @@ export async function runTeamPnlAll(svc: Svc, now?: Date): Promise<{ brokerages:
   }
   return out
 }
+
+// ─── THE TEAM'S MONTH, READ BACK (wave 159 QZ, lane FL) ──────────────────────────────────────────────────────────────────
+
+export interface TeamMonthBooks {
+  /** The writer's own period key (monthLabel) — the row the nightly rollup keys "this month" under. */
+  period: string
+  /** team_earnings' month-to-date gross commission for this period — null when the nightly rollup has no row for the month yet,
+   *  or the read was refused (then `unread` says so). Never an invented 0. */
+  grossCommissionMtd: number | null
+  /** The TEAM BOOK's logged expenses this month: business_expenses with this team_id and no agent_id (the team-scope marker
+   *  app/actions/financials.ts logScopedExpense stamps), expense_date inside the month runTeamPnl uses. A read that came back
+   *  with no rows is a real $0 logged; only a REFUSED read is null. */
+  expensesMtd: number | null
+  /** One plain sentence per figure that could not be read — never folded into a zero. */
+  unread: string[]
+}
+
+/**
+ * The team financials page's month figures (app/dashboard/financials/team/page.tsx). That page printed `pendingCommissions: 0`
+ * and `expensesMTD: 0` as literals, and its revenue from brokerage-summary fields that summary never returns (so "$0" for
+ * every viewer). This reads the TEAM's own books for the SAME month the writer above rolls up — its revenue from the row
+ * runTeamPnl writes (team_earnings, the team sibling of the brokerage_earnings row the brokerage view prints), its expenses
+ * from the team book of the ledger the brokerage P&L folds for the company (lib/finance/brokerage-earnings-writer.ts reads
+ * business_expenses with agent_id AND team_id NULL; the team's book is its team_id). The tenant and the team are the CALLER's
+ * session-derived ones (the page: getAgentContext + resolveLedTeamId); both are pinned on every read. Every error is READ.
+ */
+export async function readTeamMonthBooks(svc: Svc, params: { brokerageId: string; teamId: string; now?: Date }): Promise<TeamMonthBooks> {
+  const now = params.now ?? new Date()
+  const period = monthLabel(now)
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString().slice(0, 10)
+  const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)
+  const [earnRes, expRes] = await Promise.all([
+    svc.from("team_earnings").select("gross_commission")
+      .eq("brokerage_id", params.brokerageId).eq("team_id", params.teamId).eq("period_type", "mtd").eq("period_label", period).maybeSingle(),
+    svc.from("business_expenses").select("amount")
+      .eq("brokerage_id", params.brokerageId).eq("team_id", params.teamId).is("agent_id", null)
+      .gte("expense_date", monthStart).lte("expense_date", monthEnd).limit(5000),
+  ])
+  const unread: string[] = []
+  if (earnRes.error) unread.push("This month's team revenue couldn't be read just now.")
+  if (expRes.error) unread.push("This month's team expenses couldn't be read just now.")
+  const earned = (earnRes.data as { gross_commission?: number | string | null } | null)?.gross_commission
+  return {
+    period,
+    grossCommissionMtd: earnRes.error || earned == null ? null : Number(earned) || 0,
+    expensesMtd: expRes.error ? null : Math.round(((expRes.data ?? []) as Array<{ amount: number | string | null }>).reduce((s, e) => s + (Number(e.amount) || 0), 0) * 100) / 100,
+    unread,
+  }
+}

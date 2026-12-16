@@ -99,9 +99,17 @@ export interface IntentAffordanceProps {
   compact?: boolean
   title?: string
   className?: string
+  /** The page has nothing in it yet (an empty book). Every example on a screen is about its records ("Draft a follow up
+   *  about the open house"), and a placeholder must never lead nowhere (QZ22), so an empty page shows no example — it says
+   *  what to do first. (Wave 159 round QZ, lane FL: the reviewer's "Import my contacts from a spreadsheet" has no route on
+   *  the door, so offering it would be the example that leads nowhere.) */
+  emptyBook?: boolean
 }
 
-export function IntentAffordance({ screen, context, seed, compact, title, className }: IntentAffordanceProps) {
+/** What the affordance says instead of an example while the page is empty. */
+export const EMPTY_BOOK_PROMPT = "Nothing here to ask about yet — add or import your first records, then ask in your own words."
+
+export function IntentAffordance({ screen, context, seed, compact, title, className, emptyBook }: IntentAffordanceProps) {
   const router = useRouter()
   const [text, setText] = useState("")
   const [request, setRequest] = useState<string>(seed?.utterance ?? "")
@@ -254,10 +262,14 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
             <Sparkles className="h-4 w-4" aria-hidden="true" />
             {title ?? "Say or type what you want done"}
           </h2>
+          {emptyBook ? (
+            <p className="text-xs text-muted-foreground" data-intent-empty-book>{EMPTY_BOOK_PROMPT}</p>
+          ) : (
           <p className="text-xs text-muted-foreground">
             In your own words — for example &ldquo;{examples[0]}&rdquo;. I&rsquo;ll tell you the plan, ask for anything
             missing, and nothing that changes anything happens until you say yes.
           </p>
+          )}
         </div>
       )}
 
@@ -274,7 +286,7 @@ export function IntentAffordance({ screen, context, seed, compact, title, classN
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Escape" && listening) { e.preventDefault(); try { recRef.current?.stop() } catch { /* stopped */ } } }}
-          placeholder={exec?.status === "needs_info" ? "Your answer…" : examples[examples.length > 1 ? 1 : 0]}
+          placeholder={exec?.status === "needs_info" ? "Your answer…" : emptyBook ? "Describe what you want done…" : examples[examples.length > 1 ? 1 : 0]}
           disabled={busy}
           aria-describedby={liveId}
           className="min-h-9 flex-1"

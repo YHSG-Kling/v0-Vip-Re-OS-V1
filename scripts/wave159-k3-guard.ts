@@ -707,11 +707,11 @@ async function main() {
   section("§L COPY-AUDIT — stored keys shown as words (plainLabel), in this lane's files")
   {
     // THE one display vocabulary is app/components/layout/plain-label.ts (159K1). This lane's maps were MERGED onto it (§1 case 1).
-    const PL = await tryLoad("app/components/layout/plain-label.ts")
+    const PL = await tryLoad("app/components/layout/plain-label.ts"); const VCL = (await tryLoad("lib/kernel/vendor-categories.ts"))?.VENDOR_CATEGORY_LABELS // QZ FL: the vendor-category words moved to THE one map (same assertion, same sentence)
     const pl = fn(PL, "plainLabel")
     check("§L (red at base) — the ONE label map (plain-label.ts) writes this lane's stored keys as English: a status, a stage in capitals, a party role, a vendor category, an acronym kept; absent → the fallback",
-      !!pl && !!PL.STAGE_LABEL && !!PL.PARTY_ROLE_LABEL && !!PL.VENDOR_CATEGORY_LABEL && pl(PL.STATUS_LABEL, "countered") === "Countered" && pl(PL.STAGE_LABEL, "UNDER_CONTRACT") === "Under contract"
-        && pl(PL.PARTY_ROLE_LABEL, "buyer_attorney") === "Buyer's attorney" && pl(PL.VENDOR_CATEGORY_LABEL, "pest_control") === "Pest control" && pl(PL.WORDS_ONLY, "hoa_review") === "HOA review"
+      !!pl && !!PL.STAGE_LABEL && !!PL.PARTY_ROLE_LABEL && !!VCL && pl(PL.STATUS_LABEL, "countered") === "Countered" && pl(PL.STAGE_LABEL, "UNDER_CONTRACT") === "Under contract"
+        && pl(PL.PARTY_ROLE_LABEL, "buyer_attorney") === "Buyer's attorney" && pl(VCL, "pest_control") === "Pest control" && pl(PL.WORDS_ONLY, "hoa_review") === "HOA review"
         && pl(PL.STAGE_LABEL, null, "Stage not recorded") === "Stage not recorded",
       pl ? [pl(PL.STATUS_LABEL ?? {}, "countered"), pl(PL.WORDS_ONLY ?? {}, "hoa_review")] : null)
     const utilsCode = code("lib/utils.ts")
@@ -723,7 +723,7 @@ async function main() {
       ["app/portal/[contactId]/buyer-home.tsx", /plainLabel\(STATUS_LABEL, offer\.status\)/, />\{offer\.status\}</],
       ["app/portal/[contactId]/seller-home.tsx", /plainLabel\(STAGE_LABEL, m\.milestone_name\)/, /\{m\.milestone_name\?\.replace\(/],
       ["app/portal/[contactId]/seller-home.tsx", /plainLabel\(STATUS_LABEL, va\.status\)/, />\{va\.status\}</],
-      ["app/portal/[contactId]/lifetime-home.tsx", /plainLabel\(VENDOR_CATEGORY_LABEL, v\.category\)/, /^\s*\{v\.category\}\s*$/m],
+      ["app/portal/[contactId]/lifetime-home.tsx", /plainLabel\(VENDOR_CATEGORY_LABELS, v\.category\)/, /^\s*\{v\.category\}\s*$/m],
       ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", /plainLabel\(PARTY_ROLE_LABEL, item\.category\)/, />\{item\.category\}</],
       ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", /plainLabel\(PARTY_ROLE_LABEL, member\.role\)/, />\{member\.role\}</],
       ["app/components/compliance/transaction-compliance-tab.tsx", /plainLabel\(SEVERITY_LABEL, v\.severity\)/, /\[\{v\.severity\}\]/],

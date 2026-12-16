@@ -1498,7 +1498,7 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
       // chapter or the box narrates from (getApprovedDeck). It is approved separately, by a person, through the same approval door.
       if (r.ok) {
         const s = await produceListingPresentationDeck({ ...deckCall, audience: "seller_distribution" }, { client: svc, now: deps.now, authorize, brandResolver: async () => brand, font, host: deps.host })
-        if (!s.ok) (r.omitted ??= []).push(`the seller copy of the deck was not produced: ${s.error}`)
+        if (!s.ok) (r.omitted ??= []).push(`the shareable copy of the deck was not produced: ${s.error}`)
       }
       outcomes.push(r.ok ? { piece: "presentation_deck", ok: true, state: r.state, documentId: r.documentId, reused: r.reused, reason: null, missing: r.omitted ?? [], printReady: r.record.print_ready, pageCount: r.record.page_count } : { piece: "presentation_deck", ok: false, state: /no stored slide deck/i.test(r.error) ? "missing" : r.state, documentId: null, reused: false, reason: r.error, missing: [], printReady: null, pageCount: null })
     }

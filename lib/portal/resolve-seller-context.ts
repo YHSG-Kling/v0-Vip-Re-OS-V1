@@ -21,6 +21,27 @@ import type {
 // ─── SELLER CONTEXT RESOLUTION ────────────────────────────────────────────────
 
 /**
+ * THE seller's listing read: the active or most recent listing for this seller. The `dom` column does NOT exist in the live
+ * schema — `go_live_date` is selected and DOM computed via the canonical helper. `error` carries a refused read (§3: supabase-js
+ * RESOLVES refusals), so a caller that prints the listing's STAGE can tell "no listing yet" from "could not be read" — the
+ * portal vendors page (wave 159 QZ, lane FL) titles itself by this row's status and refuses to name a stage it did not read.
+ */
+export async function readSellerListing(
+  supabase: SupabaseClient,
+  contactId: string,
+): Promise<{ listing: ListingData | null; error: string | null }> {
+  const { data: listings, error } = await supabase
+    .from("listings")
+    .select("id, seller_contact_id, address, city, state, list_price, status, listing_status:status, listing_date, go_live_date, bedrooms, bathrooms, square_feet:sqft, description:public_remarks, primary_photo_url")
+    .eq("seller_contact_id", contactId)
+    .order("listing_date", { ascending: false })
+    .limit(1)
+  if (error) return { listing: null, error: error.message }
+  const rawListing = listings?.[0] ?? null
+  return { listing: rawListing ? { ...rawListing, dom: computeDaysOnMarket(rawListing.go_live_date) } : null, error: null }
+}
+
+/**
  * Resolves the full seller context for a contact.
  * Returns listing, metrics, and transaction info for seller portal views.
  */
@@ -37,20 +58,7 @@ export async function resolveSellerContext(
 
   const contactName = contact?.first_name || "there"
 
-  // Get active or most recent listing for this seller. The `dom` column
-  // does NOT exist in the live schema — we select `go_live_date` and
-  // compute DOM via the canonical helper.
-  const { data: listings } = await supabase
-    .from("listings")
-    .select("id, seller_contact_id, address, city, state, list_price, status, listing_status:status, listing_date, go_live_date, bedrooms, bathrooms, square_feet:sqft, description:public_remarks, primary_photo_url")
-    .eq("seller_contact_id", contactId)
-    .order("listing_date", { ascending: false })
-    .limit(1)
-
-  const rawListing = listings?.[0] ?? null
-  const listing: ListingData | null = rawListing
-    ? { ...rawListing, dom: computeDaysOnMarket(rawListing.go_live_date) }
-    : null
+  const { listing } = await readSellerListing(supabase, contactId)
 
   // Get listing metrics if listing exists
   let metrics: ListingMetrics | null = null

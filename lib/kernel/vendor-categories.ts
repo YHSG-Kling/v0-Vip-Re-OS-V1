@@ -79,23 +79,23 @@ export const VENDOR_CATEGORIES = [
 
 export type VendorCategory = (typeof VENDOR_CATEGORIES)[number]
 
-/** Display labels — beside the vocabulary so a category cannot be added without
- *  one, or labelled without existing. */
+/** Display labels — beside the vocabulary so a category cannot be added without one, or labelled without existing. THE ONE
+ *  vendor-category label map (QZ FL, §1 case 1 / §6: plain-label.ts's partial VENDOR_CATEGORY_LABEL merged here, sentence case). */
 export const VENDOR_CATEGORY_LABELS: Record<VendorCategory, string> = {
-  lender: "Lender", refinance_lender: "Refinance Lender", title: "Title Company",
+  lender: "Lender", refinance_lender: "Refinance lender", title: "Title company",
   attorney: "Attorney", inspector: "Inspector", appraiser: "Appraiser",
-  surveyor: "Land Surveyor",
+  surveyor: "Land surveyor",
   stager: "Stager", photographer: "Photographer", videographer: "Videographer",
-  drone_pilot: "Drone Pilot", "3d_tour": "3D Tour", interior_design: "Interior Design",
-  mover: "Mover", cleaner: "Cleaner", organizer: "Organizer", estate_sale: "Estate Sale",
+  drone_pilot: "Drone pilot", "3d_tour": "3D tour", interior_design: "Interior design",
+  mover: "Mover", cleaner: "Cleaner", organizer: "Organizer", estate_sale: "Estate sale",
   contractor: "Contractor", handyman: "Handyman", landscaping: "Landscaping",
-  pest_control: "Pest Control", pool_service: "Pool Service", hvac: "HVAC",
+  pest_control: "Pest control", pool_service: "Pool service", hvac: "HVAC",
   plumber: "Plumber", electrician: "Electrician", roofer: "Roofer", painter: "Painter",
-  flooring: "Flooring", solar: "Solar", security: "Security", smart_home: "Smart Home",
-  appliance_repair: "Appliance Repair", window_treatment: "Window Treatment",
-  garage_door: "Garage Door",
-  property_management: "Property Management", home_warranty: "Home Warranty",
-  insurance: "Insurance", tax_pro: "Tax Professional", financial_advisor: "Financial Advisor",
+  flooring: "Flooring", solar: "Solar", security: "Security", smart_home: "Smart home",
+  appliance_repair: "Appliance repair", window_treatment: "Window treatment",
+  garage_door: "Garage door",
+  property_management: "Property management", home_warranty: "Home warranty",
+  insurance: "Insurance", tax_pro: "Tax professional", financial_advisor: "Financial advisor",
   other: "Other",
 }
 

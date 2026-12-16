@@ -310,8 +310,8 @@ async function artifacts() {
   const grantOf = (u: string | null) => { try { const g = new URL(String(u)).searchParams.get("g"); const o = g ? sc.decryptSecret(g) : null; return o ? JSON.parse(o) : null } catch { return null } }
 
   const meet = await plan(DOC_MEET, CS)
-  const allRefusedPrivate = (r: any) => r?.ok === true && r.variants.length === 4 && r.variants.every((v: any) => v.send === false && v.link === null && v.thumbnail === null && /private meeting copy/.test(v.refused ?? "") && /net sheet/.test(v.refused ?? "") && /seller copy/.test(v.refused ?? ""))
-  check("C1 NEGATIVE the APPROVED agent_meeting deck, addressed to the seller: every channel (email, text, portal, mail) is refused with why — the private meeting copy carries the net sheet and the value range; send the seller copy — and NO share grant is minted",
+  const allRefusedPrivate = (r: any) => r?.ok === true && r.variants.length === 4 && r.variants.every((v: any) => v.send === false && v.link === null && v.thumbnail === null && /private meeting copy/.test(v.refused ?? "") && /net sheet/.test(v.refused ?? "") && /shareable copy/.test(v.refused ?? ""))
+  check("C1 NEGATIVE the APPROVED agent_meeting deck, addressed to the seller: every channel (email, text, portal, mail) is refused with why — the private meeting copy carries the net sheet and the value range; send the shareable copy (round QZ: one name for the sendable copy, lane FL moved the pin, same assertion) — and NO share grant is minted",
     allRefusedPrivate(meet.r) && meet.seals === 0, { variants: meet.r?.ok ? meet.r.variants.map((v: any) => [v.channel, v.send, String(v.refused ?? "").slice(0, 70)]) : meet.r, seals: meet.seals, threw: meet.threw })
   const sell = await plan(DOC_SELL, CS)
   check("C1 POSITIVE the approved seller_distribution copy of the same presentation still plans: email, text and portal go with a door link minted for the seller (grants were sealed), mail prints",

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
 import { getTransactions } from "@/app/actions/transactions"
 import { PortfolioRiskScan } from "./portfolio-risk-scan"
-import { DealsLostBoard } from "./deals-lost-board"
+import { DealsLostBoard } from "./deals-lost-board"; import { ScoreDealButton } from "./score-deal-button"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -440,7 +440,7 @@ export default async function TransactionsPage() {
                                   </Tooltip>
                                 </TooltipProvider>
                               ) : (
-                                <span className="text-xs text-muted-foreground">Not scored yet</span>
+                                <ScoreDealButton transactionId={tx.id} />
                               )}
                             </td>
                             <td className="px-4 py-3 text-sm text-muted-foreground">

@@ -13,7 +13,7 @@
 import { bestEffort } from "@/lib/db/best-effort"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getAgentContext } from "@/lib/identity/get-agent-context"; import { academyResourceType } from "@/lib/education/delivery-format"
 
 // ─── Learning content (delegates to learning_modules) ────────────────────────
 //
@@ -74,7 +74,7 @@ export async function getAcademyContent(filters?: {
   return (data ?? []).map((r: Record<string, unknown>) => ({
     id:                r.id as string,
     title:             r.title as string,
-    type:              (((r.channels as string[] | null) ?? [])[0]) ?? "article",
+    type:              academyResourceType(r.channels as string[] | null), // QZ FL: the page's vocabulary, not the raw channel
     description:       (r.summary as string | null) ?? "",
     body:              (r.body as string | null) ?? "",
     tags:              [

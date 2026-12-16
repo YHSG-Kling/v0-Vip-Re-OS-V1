@@ -88,6 +88,20 @@ interface ContactBasic {
   preferred_language?: string | null
 }
 
+/**
+ * PURE. The phones a contact has LISTED, primary first — the ONE rule the contact header and the CRM list row both print
+ * (wave 159 QZ, lane FL; owner: "phones should be included if they both are listed"). A second number that is the first
+ * one again (same digits, however it is punctuated) is shown once; a blank one is absent.
+ */
+export function contactPhoneNumbers(c: { phone?: string | null; phone_secondary?: string | null }): { primary: string | null; secondary: string | null } {
+  const clean = (v: string | null | undefined) => (typeof v === "string" && v.trim() ? v.trim() : null)
+  const digits = (v: string) => v.replace(/\D/g, "")
+  const primary = clean(c.phone)
+  const second = clean(c.phone_secondary)
+  const secondary = second && (!primary || digits(second) !== digits(primary)) ? second : null
+  return { primary, secondary }
+}
+
 interface Props {
   contact: ContactBasic
   agentId: string
@@ -156,6 +170,7 @@ export function ContactHeaderCard({
     .filter(Boolean).join("").toUpperCase() || "?"
   const fullName = `${contact.first_name ?? ""} ${contact.last_name ?? ""}`.trim() || "Contact"
   const location = [contact.city, contact.state].filter(Boolean).join(", ")
+  const phones = contactPhoneNumbers(contact)
 
   // Type-keyed avatar color (matches contact list card)
   const typeKey = (contact.contact_type ?? "other").toLowerCase()
@@ -307,12 +322,12 @@ export function ContactHeaderCard({
                   {contact.phone}
                 </a>
               )}
-              {contact.phone_secondary && contact.phone_secondary !== contact.phone && (
-                <a href={`tel:${contact.phone_secondary}`}
+              {phones.secondary && (
+                <a href={`tel:${phones.secondary}`}
                    data-second-phone
                    className="flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors">
                   <Phone className="h-3 w-3 shrink-0" />
-                  {contact.phone_secondary}
+                  {phones.secondary}
                   <span className="text-[10px] text-muted-foreground/80">(2nd)</span>
                 </a>
               )}

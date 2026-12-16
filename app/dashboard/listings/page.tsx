@@ -445,6 +445,7 @@ export default async function ListingsPage() {
               city={refListing.city}
               state={refListing.state}
               agentId={agentId}
+              aiConfigured={!!process.env.AI_GATEWAY_API_KEY}
             />
           )
         })()}

@@ -407,7 +407,7 @@ function deckForAudience(
     if (f.key !== "agent_team" && at === keyed.length && keyed[keyed.length - 1]?.slide.layout === "agent") at = keyed.length - 1
     keyed.splice(at, 0, { key: f.key, slide: filler[f.key]() })
   }
-  if (audience === "seller_distribution" && keyed.some((k) => k.slide.layout === "value-range" || k.slide.layout === "net-sheet")) throw new ArtifactRenderRefused("The seller copy still carried a figure slide — nothing was printed.")
+  if (audience === "seller_distribution" && keyed.some((k) => k.slide.layout === "value-range" || k.slide.layout === "net-sheet")) throw new ArtifactRenderRefused("The shareable copy still carried a figure slide — nothing was printed.")
   const sections: DeckSection[] = []
   for (const f of FULL_DECK_SECTIONS) {
     const mine = keyed.filter((k) => k.key === f.key)
@@ -614,18 +614,18 @@ export async function produceListingPresentationDeck(
     // left is screened again exactly as it prints. A screen that cannot run prints NOTHING — never a copy that was not screened.
     let slidesIn = mapped.input.slides
     let localMarket = input.kit?.localMarket ?? null
-    const unscreened = (reason: string) => ({ ok: false as const, state: "refused" as const, error: `The seller copy was not printed: ${reason}. A copy is never printed before it has been screened for the seller's figures.` })
+    const unscreened = (reason: string) => ({ ok: false as const, state: "refused" as const, error: `The shareable copy was not printed: ${reason}. A copy is never printed before it has been screened for the seller's figures.` })
     if (audience === "seller_distribution") {
       const forms = { stateName: costs.stateName, closingCostCategories: costs.labels }
       const first = await screenSellerPlanPieces(svc, { brokerageId: input.brokerageId, presentationId: row.id, pieces: [...slidesIn.map((s, i) => ({ key: `slide:${i}`, texts: slidePrintedTexts(sellerFormOf(s, forms)) })), { key: "market", texts: localMarket ?? [] }] })
       if (!first.ok) return unscreened(first.reason)
       slidesIn = slidesIn.filter((s, i) => {
         const hit = first.withheld.get(`slide:${i}`)
-        if (hit) mapped.omitted.push(`${SLIDE_KIND_WORD[s.layout]} writes ${hit.join(" and ")} — the seller copy leaves it out, because it carries none of the seller's figures`)
+        if (hit) mapped.omitted.push(`${SLIDE_KIND_WORD[s.layout]} writes ${hit.join(" and ")} — the shareable copy leaves it out, because it carries none of the seller's figures`)
         return !hit
       })
       const marketHit = first.withheld.get("market")
-      if (marketHit) { mapped.omitted.push(`the local-market lines write ${marketHit.join(" and ")} — the seller copy leaves them out`); localMarket = null }
+      if (marketHit) { mapped.omitted.push(`the local-market lines write ${marketHit.join(" and ")} — the shareable copy leaves them out`); localMarket = null }
     }
     const full = deckForAudience(slidesIn, audience, { brand, localMarket, closingCostCategories: costs.labels, stateName: costs.stateName })
     if (audience === "seller_distribution") {
@@ -779,7 +779,7 @@ export async function getApprovedDeck(
     const { readArtifactVersions, artifactStateOf } = await import("./artifact-producer")
     const seller = await readArtifactVersions(svc, input.brokerageId, "presentation_deck", deckSourceIdOf(pres.id, "seller_distribution"))
     if (!seller.ok) return { ok: false, code: "unreadable", reason: `The deck's versions could not be read (${seller.error}).` }
-    if (!seller.rows.length) return { ok: false, code: "not_produced", reason: "No seller copy of this presentation's deck has been produced yet." }
+    if (!seller.rows.length) return { ok: false, code: "not_produced", reason: "No shareable copy of this presentation's deck has been produced yet." }
     const byVersion = [...seller.rows].sort((a, b) => b.record.version - a.record.version)
     const latest = byVersion[0]
     const st = artifactStateOf(latest.record)

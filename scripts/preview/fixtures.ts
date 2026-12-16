@@ -236,7 +236,10 @@ export function buildFixtures(): Db {
   })
 
   // ── transactions (deals) ──────────────────────────────────────────────────────────────────────────────────────
-  const dealDefs: Array<[string, string, string, number, number?]> = [["under_contract", "INSPECTION", "buyer", 512000], ["under_contract", "FINANCING_PENDING", "seller", 649000], ["clear_to_close", "CLOSING_PREP", "buyer", 433500], ["active", "UNDER_CONTRACT", "dual", 785000], ["closed", "CLOSED", "seller", 571000], ["closed", "CLOSED", "buyer", 398000], ["pending", "APPRAISAL", "buyer", 462000]]
+  // The first four deals are ON the first four listings (listing_id below), so their contract price sits just under that
+  // listing's list price (wave 159 round QZ, lane FL: 157 Tidewater Drive was listed at $450,500 and its deal read $649,000;
+  // all four linked deals disagreed with their listing — 120 Marsh Hawk was $389,000 listed and $512,000 under contract).
+  const dealDefs: Array<[string, string, string, number, number?]> = [["under_contract", "INSPECTION", "buyer", 384000], ["under_contract", "FINANCING_PENDING", "seller", 446000], ["clear_to_close", "CLOSING_PREP", "buyer", 507500], ["active", "UNDER_CONTRACT", "dual", 568000], ["closed", "CLOSED", "seller", 571000], ["closed", "CLOSED", "buyer", 398000], ["pending", "APPRAISAL", "buyer", 462000]]
   // earlier closings this year, so the books, leaderboards and year-to-date figures have a real ledger beneath them
   const earlierClosings: Array<[string, number, number]> = [["seller", 455000, -320], ["buyer", 362500, -290], ["buyer", 518000, -240], ["seller", 689000, -205], ["buyer", 341000, -170], ["dual", 602000, -133], ["seller", 476500, -96], ["buyer", 425000, -61], ["buyer", 389900, -38]]
   for (const [dealType, price, closedDay] of earlierClosings) dealDefs.push(["closed", "CLOSED", dealType, price, closedDay])
@@ -390,6 +393,65 @@ export function buildFixtures(): Db {
       { title: "Timeline", layout: "timeline", content: { steps: [{ day: "Today", label: "Listing agreement signed" }, { day: "Day 1-3", label: "Photography + final prep" }, { day: "Day 4-7", label: "Coming Soon marketing" }, { day: "Day 8", label: "MLS active" }, { day: "Day ~24", label: "Offers received" }] } },
     ],
   })
+  // ── wave 159 round QZ (lane FL, for lane FG's captures): the Academy, Jordan's video scripts, the help center, the books ──
+  // Academy modules in the vocabulary the WRITERS use (lib/education/delivery-format.ts channelsForFormat: "article" or
+  // "video"); the /academy page counts them through academyResourceType. Nothing writes a "script" channel, so "Scripts &
+  // Templates" stays "Course being prepared" — the fixture does not plant a value no writer produces.
+  const MODULES: Array<[string, string, string, number, string[]]> = [
+    ["article", "Running a listing appointment, start to finish", "The checklist the Harbor office uses from the first call to the signed agreement.", 14, ["listing_presentation"]],
+    ["article", "Writing a clean offer: the ten fields buyers' agents miss", "Financing, contingencies, dates and the earnest-money line, with the common errors called out.", 11, ["offer_writing"]],
+    ["article", "Handling the first week under contract", "Inspection, appraisal and lender deadlines, and who to call for each.", 9, ["transaction_management"]],
+    ["video", "Pricing conversations with a seller who wants more", "A six-minute walk-through of a pricing conversation built on three closed sales.", 6, ["pricing"]],
+    ["video", "Following up after an open house", "What to send within a day, what to send within a week, and when to stop.", 5, ["follow_up"]],
+  ]
+  MODULES.forEach(([channel, title, summary, minutes, gaps], i) => {
+    put("learning_modules", {
+      id: fx("e2", i + 1), brokerage_id: TENANT, team_id: null, title, summary, body: `${summary}\n\nWork through each step with a current client in mind, then mark the module complete.`,
+      channels: [channel], status: "published", published_at: iso(-60 + i * 7), approved_at: iso(-60 + i * 7), approved_by: PERSONAS.owner.userId, authored_by: i % 2 === 0 ? PERSONAS.owner.userId : PERSONAS.teamLead.userId,
+      audience_roles: ["agent"], audience_personas: [], audience_generations: [], audience_age_segs: [], gap_tags: gaps, stage_tags: [], estimated_minutes: minutes, view_count: 40 - i * 6,
+      display_priority: i, required: i === 0, is_ai_generated: false, quiz_questions: [], prerequisite_module_ids: [], created_at: iso(-62 + i * 7), updated_at: iso(-60 + i * 7),
+    })
+  })
+  // three of them assigned to Jordan: one open, one viewed, one completed
+  ;(["open", "viewed", "completed"] as const).forEach((status, i) =>
+    put("learning_assignments", {
+      id: fx("e2", 20 + i), brokerage_id: TENANT, module_id: fx("e2", i + 1), agent_user_id: PERSONAS.agent.userId, staff_user_id: null, contact_id: null, status,
+      viewed_at: status === "open" ? null : iso(-6 + i), completed_at: status === "completed" ? iso(-3) : null, quiz_score: null, due_at: iso(10 + i * 7), priority_score: 80 - i * 10,
+      signal_source: "broker_assigned", signal_metadata: {}, dismissed_at: null, created_at: iso(-12),
+    }))
+  // Jordan's video scripts — one each draft, waiting for review, approved (the live approval_status CHECK)
+  ;([["draft", "market_update", "December in Port Wren: what buyers are seeing"], ["pending_review", "buyer_education", "Three costs first-time buyers forget"], ["approved", "agent_intro", "Meet Jordan Reyes, Coastline Collective"]] as const).forEach(([status, type, title], i) =>
+    put("video_scripts_library", {
+      id: fx("e3", i + 1), brokerage_id: TENANT, agent_id: PERSONAS.agent.agentId, created_by: PERSONAS.agent.userId, contact_id: null, listing_id: null, template_id: null,
+      title, script_type: type, script_content: `${title}. Open on the marina, then the three points in plain words, then how to reach me.`, duration_target_seconds: 60 + i * 15,
+      brand_voice_tone: "warm and plain", ai_generated: true, is_active: true, approval_status: status, approved_at: status === "approved" ? iso(-2) : null, approved_by: status === "approved" ? PERSONAS.owner.userId : null,
+      rejected_at: null, rejected_by: null, rejection_reason: null, compliance_review_notes: null, required_brand_assets: [], created_at: iso(-8 + i * 2), updated_at: iso(-2 + i),
+    }))
+  // published help articles for Larkhaven (the live knowledge_articles category/status CHECKs)
+  ;([["onboarding", "Setting up your profile and license", "Add your license number and photo so your listings and emails carry them."], ["leads", "How leads reach you", "Leads belong to the brokerage; a lead comes to you once it is qualified or shows real intent."], ["transactions", "Opening a deal after an accepted offer", "Start the deal from the accepted offer so the dates and the parties carry over."], ["marketing", "Getting a newsletter approved", "Drafts go to review before they send; here is what the reviewer checks."]] as const).forEach(([category, title, excerpt], i) =>
+    put("knowledge_articles", {
+      id: fx("e4", i + 1), brokerage_id: TENANT, author_id: PERSONAS.owner.userId, category, title, excerpt, content: `${excerpt} Step by step, with the screens you will see.`,
+      slug: title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""), status: "published", published_at: iso(-90 + i * 10), tags: [category], helpful_count: 12 - i * 2, not_helpful_count: i, view_count: 120 - i * 20,
+      content_embedding: null, created_at: iso(-92 + i * 10), updated_at: iso(-30 + i),
+    }))
+  // the brokerage's books, as lib/finance/brokerage-earnings-writer.ts writes them (one monthly row for the current month,
+  // one annual row, one P&L row for the month), FOLDED FROM THE SAME CLOSINGS above (gross 3%, 70/30) — so the summary and
+  // the ledger agree. December has no closing yet, so the month reads $0 (true), and no brokerage expense is logged, so the
+  // P&L's expense buckets stay NULL (the writer's honest-null rule).
+  {
+    const monthLabel = new Date(NOW).toISOString().slice(0, 7), year = String(new Date(NOW).getUTCFullYear()), monthStart = `${monthLabel}-01`
+    const closedRows = (db.transactions ?? []).filter((t) => t.status === "closed" && typeof t.actual_close_date === "string")
+    const fold = (rows: Row[]) => {
+      const gci = rows.reduce((s, t) => s + Math.round(Number(t.purchase_price) * 0.03), 0)
+      const splits = Math.round(gci * 0.7 * 100) / 100
+      return { gci, splits, net: Math.round((gci - splits) * 100) / 100, txCount: rows.length, agentCount: new Set(rows.map((t) => t.agent_id)).size }
+    }
+    const ytd = fold(closedRows.filter((t) => String(t.actual_close_date) >= `${year}-01-01`))
+    const mtd = fold(closedRows.filter((t) => String(t.actual_close_date) >= monthStart))
+    ;([["monthly", monthLabel, mtd], ["annual", year, ytd]] as const).forEach(([period_type, period_label, f], i) =>
+      put("brokerage_earnings", { id: fx("e5", i + 1), brokerage_id: TENANT, period_type, period_label, gross_commission_income: f.gci, agent_splits_paid: f.splits, brokerage_net: f.net, transaction_count: f.txCount, active_agent_count: f.agentCount, computed_at: iso(-0.5) }))
+    put("brokerage_p_l", { id: fx("e5", 10), brokerage_id: TENANT, period_label: monthLabel, gross_commission_income: mtd.gci, agent_splits_paid: mtd.splits, net_profit: mtd.net, profit_margin_pct: mtd.gci > 0 ? Math.round((mtd.net / mtd.gci) * 1000) / 10 : null, marketing_expenses: null, office_expenses: null, operating_expenses: null, tech_expenses: null, notes: null, computed_at: iso(-0.5) })
+  }
   put("proactive_interventions", { id: fx("fd", 20), brokerage_id: TENANT, transaction_id: fx("f2", 2), issue_detected: "Appraisal is not ordered and the financing deadline is in 9 days.", ai_recommendation: "Ask the lender to confirm the appraisal order today.", client_impacted: "Mateo Alvarez", severity: "high", resolved: false, created_at: iso(-1) })
 
   return db
