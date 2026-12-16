@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY, Step 0 tightened per P2 before the send) — ledger 20261216170211 m1582_an_office_admin_reaches_the_contacts_and_listings_of_its_office_and_never_a_listings_private_terms; Step 0 and the body ran in one transaction; BEFORE/AFTER readback and the rolled-back two-tenant probe are kept outside git (round QZ evidence 12-policy-residue-applied.md). — Wave 159
 --
 -- m1582 — AN OFFICE ADMIN REACHES THE CONTACTS AND LISTINGS OF ITS OFFICE, AND NEVER A LISTING'S PRIVATE TERMS (wave 159 round
 -- QZ, lane SQ-RS; N28 rows XT-m1350-POS-B, XT-m1375-POS-B, XT-m1472-POS-B, SE-m1379-contacts-POS-B and the 27 seat-B rows
@@ -160,6 +160,13 @@ BEGIN
   END IF;
   IF has_column_privilege('authenticated', 'public.listings', 'commission_rate', 'SELECT') THEN
     RAISE EXCEPTION 'm1582 refused: authenticated reads listings.commission_rate — m1472 is not in force, so a wider row read would show private terms.';
+  END IF;
+  -- (added 2026-12-16 by the integrator after the independent review, P2: the other two private-terms columns m1472 revoked)
+  IF has_column_privilege('authenticated', 'public.listings', 'seller_walkaway_price', 'SELECT') THEN
+    RAISE EXCEPTION 'm1582 refused: authenticated reads listings.seller_walkaway_price — m1472 is not in force, so a wider row read would show private terms.';
+  END IF;
+  IF has_column_privilege('authenticated', 'public.listings', 'showing_instructions', 'SELECT') THEN
+    RAISE EXCEPTION 'm1582 refused: authenticated reads listings.showing_instructions — m1472 is not in force, so a wider row read would show private terms.';
   END IF;
 END $$;
 

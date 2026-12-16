@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY once the render-check read is deployed) — ledger 20261216170135 m1580_a_signed_in_seat_never_reads_an_on_camera_release_the_render_check_reads_it_behind_its_gate; Step 0 and the body ran in one transaction; BEFORE/AFTER readback and the rolled-back two-tenant probe are kept outside git (round QZ evidence 12-policy-residue-applied.md). — Wave 159
 --
 -- m1580 — A SIGNED-IN SEAT NEVER READS AN ON-CAMERA RELEASE; THE RENDER CHECK READS IT BEHIND ITS GATE (wave 159 round QZ,
 -- lane SQ-RS; m1470 review finding F3; N28 row PV-m1470-on_camera_releases-SELECT-authenticated).

@@ -2,7 +2,7 @@
 
 Three migration files are held back from the integrator on purpose, and one more is waiting on an owner decision. This page is the exact script for each, **verbatim from the migration file** (the guard `scripts/operations-docs-guard.ts` fails if any statement here differs from its file), with the check to run *before*, the check to run *after*, and what to do in the repository afterwards.
 
-**Nothing on this page has been run.** Project `hrvaqgvukzxfskkcrwbt`. Where: Supabase dashboard → SQL Editor, signed in as the project owner.
+**As of 2026-12-16, §A, §B, §F and §G have been applied by the integrator** under the owner's written authorization of 2026-12-15 (each section's Status line names its ledger row); §C and the sections marked OPEN have not been run. Project `hrvaqgvukzxfskkcrwbt`. Where: Supabase dashboard → SQL Editor, signed in as the project owner.
 
 ## Why these are yours
 
@@ -16,7 +16,7 @@ The Supabase MCP the integrator works through **holds destructive DDL for the ow
 
 ## A. m739 — retire the three superseded skill-listing indexes
 
-`supabase/migrations/m739-drop-retired-skill-listing-indexes.sql`. m738 (the one extension lifecycle) re-keyed these by `extension_kind` and its replacements are live (`uq_extension_listings_global_version`, `uq_extension_listings_tenant_version`, `idx_extension_listings_kind_status`). Until the old indexes are dropped, the retired global index is *stricter* than its replacement: a platform strategy and a platform skill cannot share a `skill_id` + `version` (an insert of the second is refused 23505 and surfaced as a refusal, never a silent loss). Live rows: 0.
+**Status: APPLIED 2026-12-16 by the integrator via Supabase MCP (ledger 20261216170304, project `hrvaqgvukzxfskkcrwbt`) under the owner's §10 authorization of 2026-12-15, after the round QZ independent review (APPLY), behind a precondition that the three replacement indexes were live; AFTER: 4 skill-listing indexes, the three old names gone (round QZ evidence 12-policy-residue-applied.md, kept outside git). Do not re-run.** `supabase/migrations/m739-drop-retired-skill-listing-indexes.sql`. m738 (the one extension lifecycle) re-keyed these by `extension_kind` and its replacements are live (`uq_extension_listings_global_version`, `uq_extension_listings_tenant_version`, `idx_extension_listings_kind_status`). Until the old indexes are dropped, the retired global index is *stricter* than its replacement: a platform strategy and a platform skill cannot share a `skill_id` + `version` (an insert of the second is refused 23505 and surfaced as a refusal, never a silent loss). Live rows: 0.
 
 **Before** (expect the three old names AND the three new names):
 
@@ -40,7 +40,7 @@ select indexname from pg_indexes where schemaname = 'public' and (indexname like
 
 ## B. m771 — drop the Airtable remnant column
 
-`supabase/migrations/m771-airtable-retired-drop-global-settings-airtable-api-key.sql`. Airtable is retired (owner, wave 141). `global_settings.airtable_api_key` has no reader and no writer (the row type no longer names it), 0 rows hold a value, and the SMTP columns and `ghl_api_key` are **deliberately not touched** (owner: both are configured paths). A retired vendor's API key is a credential, not history — so read the *before* number first.
+**Status: APPLIED 2026-12-16 by the integrator via Supabase MCP (ledger 20261216170309, project `hrvaqgvukzxfskkcrwbt`) under the owner's §10 authorization of 2026-12-15, after the round QZ independent review (APPLY), behind a precondition that no row held a value (0 did); AFTER: the column is gone (round QZ evidence 12-policy-residue-applied.md, kept outside git). Do not re-run.** `supabase/migrations/m771-airtable-retired-drop-global-settings-airtable-api-key.sql`. Airtable is retired (owner, wave 141). `global_settings.airtable_api_key` has no reader and no writer (the row type no longer names it), 0 rows hold a value, and the SMTP columns and `ghl_api_key` are **deliberately not touched** (owner: both are configured paths). A retired vendor's API key is a credential, not history — so read the *before* number first.
 
 **Before — must print `0`.** If it prints anything else, stop: do not drop a column that holds a value; read the row, decide, then continue.
 

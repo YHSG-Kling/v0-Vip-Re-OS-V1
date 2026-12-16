@@ -229,11 +229,14 @@ async function ensureGlobalSettingsRow(
 /**
  * WAVE 159 (lane 159A4 — owner ruling "secrets are never shown in clear", one masker). EVERY global_settings column that holds a
  * secret. The redaction runs over the LIVE row (the read is `select("*")`), so it must cover a secret column the row TYPE no
- * longer declares: the retired CRM key column (third below — m771 drops it, still live until that packet is applied) rode
- * the spread out to the browser in clear while the two declared fields were nulled. test:wave159-a4 holds this list to the
- * schema snapshot's secret-shaped columns of the table, so a new secret column cannot be added beside it unredacted.
+ * longer declares. test:wave159-a4 holds this list to the schema snapshot's secret-shaped columns of the table, so a new secret
+ * column cannot be added beside it unredacted.
+ * TOMBSTONE (wave 159 round QZ, 2026-12-16): the retired CRM key column was a third entry here while it was still live. m771
+ * dropped it (ledger 20261216170309; supabase/migrations/m771-airtable-retired-drop-global-settings-airtable-api-key.sql:1),
+ * so no row carries it and nothing read its masked form. The name survives only where a dropped name must still be refused:
+ * SNAPSHOT_FORBIDDEN_FIELDS (lib/platform/config-snapshots.ts:27).
  */
-export const GLOBAL_SETTINGS_SECRET_FIELDS = ["smtp_password", "ghl_api_key", "airtable_api_key"] as const
+export const GLOBAL_SETTINGS_SECRET_FIELDS = ["smtp_password", "ghl_api_key"] as const
 
 type GlobalSettingsView = GlobalSettingsRow & {
   smtp_password: null

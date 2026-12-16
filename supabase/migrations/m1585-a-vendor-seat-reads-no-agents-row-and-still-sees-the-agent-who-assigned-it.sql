@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY after the vendor portals' agent card moved behind the gate) — ledger 20261216170253 m1585_a_vendor_seat_reads_no_agents_row_and_still_sees_the_agent_who_assigned_it; Step 0 and the body ran in one transaction; BEFORE/AFTER readback and the rolled-back two-tenant probe are kept outside git (round QZ evidence 12-policy-residue-applied.md). — Wave 159
 --
 -- m1585 — A VENDOR SEAT READS NO AGENTS ROW; IT STILL SEES THE AGENT WHO ASSIGNED IT (wave 159 round QZ, lane SQ-RS; m1565
 -- independent review finding F7 (c)).

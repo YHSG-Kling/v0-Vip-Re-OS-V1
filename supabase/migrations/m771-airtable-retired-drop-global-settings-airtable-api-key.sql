@@ -1,4 +1,5 @@
--- ── WRITTEN, NOT APPLIED — the integrator applies it (CLAUDE.md §3: files are not the database) ──
+-- ── APPLIED LIVE 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt), ledger 20261216170309 m771_airtable_retired_drop_global_settings_airtable_api_key, behind a precondition that no row held a value in the column — a wave 141 file (lane 141D), applied and stamped by the integrator in wave 159 round QZ under the owner's written authorization of 2026-12-15 after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY); BEFORE/AFTER readback is kept outside git (round QZ evidence 12-policy-residue-applied.md) ──
+-- (line 1 until 2026-12-16 was the lane's staged header, which said the integrator applies it — CLAUDE.md §3: files are not the database)
 --
 -- m771 — AIRTABLE IS RETIRED (owner, wave 141, 2026-10-14; lane 141D): drop the one schema
 --        remnant of the Airtable era, global_settings.airtable_api_key.

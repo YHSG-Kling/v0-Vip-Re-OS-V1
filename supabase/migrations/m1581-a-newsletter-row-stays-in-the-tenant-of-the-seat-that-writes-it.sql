@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY) — ledger 20261216170148 m1581_a_newsletter_row_stays_in_the_tenant_of_the_seat_that_writes_it; Step 0 and the body ran in one transaction; BEFORE/AFTER readback and the rolled-back two-tenant probe are kept outside git (round QZ evidence 12-policy-residue-applied.md). — Wave 159
 --
 -- m1581 — A NEWSLETTER ROW STAYS IN THE TENANT OF THE SEAT THAT WRITES IT (wave 159 round QZ, lane SQ-RS; N28 rows
 -- XT-m1535-newsletter_campaigns-N-A and XT-m1535-newsletter_campaigns-N-B, open since the round QZ BEFORE run).

@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY) — ledger 20261216170231 m1584_a_vendor_seat_reaches_a_deal_or_a_contact_only_in_its_own_tenant; Step 0 and the body ran in one transaction; BEFORE/AFTER readback and the rolled-back two-tenant probe are kept outside git (round QZ evidence 12-policy-residue-applied.md). — Wave 159
 --
 -- m1584 — A VENDOR SEAT REACHES A DEAL OR A CONTACT ONLY IN ITS OWN TENANT (wave 159 round QZ, lane SQ-RS; m1565 independent
 -- review finding F7 (b), and its twin on contacts found by this lane).

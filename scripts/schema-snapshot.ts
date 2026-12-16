@@ -6,7 +6,7 @@
  * the "code references a column the table doesn't have → query silently errors" bug class (which
  * broke buyer matching, lead-magnet capture, and the agents-identity selects) can't come back.
  *
- * COVERAGE: 766 tables — those the code queries AND the live schema has. Tables
+ * COVERAGE: 765 tables — those the code queries AND the live schema has. Tables
  * referenced in code but ABSENT from the live schema (RPC names / phantom tables) go to
  * scripts/schema-drift-unguarded-baseline.json instead, which the guard ratchets.
  *
@@ -17,7 +17,7 @@
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
  * generated: 2026-12-16
  * source: public.live_schema_json()
- * body-sha256: 743a5c04e66ba7548c1823dc958e127d5cb66360a55a72fbd856dfcf724680cf
+ * body-sha256: a13057919b6a8047ff91c205186f0f969242643c68c13b062fa3f0851182dc45
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -349,7 +349,7 @@ export const SCHEMA_SNAPSHOT: Record<string, string[]> = {
   gamification_badges: ["badge_category", "badge_description", "badge_icon", "badge_name", "badge_tier", "brokerage_id", "created_at", "id", "is_active", "required_points", "trigger_event"],
   generated_documents: ["agent_id", "blob_id", "blob_url", "brokerage_id", "contact_id", "created_at", "document_type", "file_name", "file_size", "id", "listing_id", "metadata", "transaction_id"],
   gift_vendors: ["agent_id", "brokerage_id", "category", "contact_name", "created_at", "email", "id", "is_active", "name", "notes", "phone", "updated_at", "website"],
-  global_settings: ["additional_settings", "agent_notification_enabled", "airtable_api_key", "app_logo_url", "app_name", "brokerage_id", "buyer_notification_enabled", "created_at", "created_by_user_id", "currency_symbol", "date_format", "email_notifications_enabled", "fiscal_year_start", "font_family", "from_email", "from_name", "ghl_api_key", "id", "primary_color", "push_notifications_enabled", "secondary_color", "seller_notification_enabled", "sms_notifications_enabled", "smtp_host", "smtp_password", "smtp_port", "smtp_username", "timezone", "updated_at"],
+  global_settings: ["additional_settings", "agent_notification_enabled", "app_logo_url", "app_name", "brokerage_id", "buyer_notification_enabled", "created_at", "created_by_user_id", "currency_symbol", "date_format", "email_notifications_enabled", "fiscal_year_start", "font_family", "from_email", "from_name", "ghl_api_key", "id", "primary_color", "push_notifications_enabled", "secondary_color", "seller_notification_enabled", "sms_notifications_enabled", "smtp_host", "smtp_password", "smtp_port", "smtp_username", "timezone", "updated_at"],
   hashtag_performance: ["agent_id", "avg_engagement", "brokerage_id", "engagement", "hashtag", "id", "last_used_at", "platform", "posts_count", "reach"],
   health_check_history: ["avg_response_ms", "brokerage_id", "failed_checks", "id", "incidents", "service_key", "snapshot_date", "total_checks", "uptime_pct"],
   help_topics_kb: ["brokerage_id", "category", "content", "content_embedding", "created_at", "id", "is_active", "tags", "title", "topic_key", "updated_at"],
@@ -746,7 +746,6 @@ export const SCHEMA_SNAPSHOT: Record<string, string[]> = {
   user_role_assignments: ["agent_id", "brokerage_id", "created_at", "id", "role", "team_id", "updated_at", "user_id", "vendor_id"],
   users: ["assistant_wake_name", "brokerage", "brokerage_id", "communication_preferences", "contact_persona", "contact_type", "created_at", "created_by", "deleted_at", "email", "email_signature", "first_name", "id", "is_contact", "last_dashboard_visit_at", "last_name", "location_id", "password_hash", "personal_website_url", "phone", "platform_role", "predictive_auto_send_opt_out", "presentation_take", "role", "status", "team_id", "updated_at", "user_type", "username"],
   v_brokerage_ai_quota: ["brokerage_id", "brokerage_name", "percent_used", "period_end", "period_start", "plan_tier", "quota_status", "soft_threshold", "token_limit", "tokens_used"],
-  v_brokerage_onboarding_progress: ["accepted_invites", "brokerage_id", "brokerage_name", "days_since_signup", "onboarding_status", "pending_invites", "plan_tier", "signed_up_at", "signup_source", "team_member_count", "trial_ends_at"],
   v_platform_margin: ["ai_cost_cents", "ai_tokens", "brokerage_created_at", "brokerage_id", "brokerage_name", "margin_cents", "margin_percent", "mrr_cents", "plan_tier", "quota_percent_used", "quota_status", "tier_display_name"],
   valuation_requests: ["agent_id", "appointment_at", "appointment_scheduled", "bathrooms", "bedrooms", "brokerage_id", "city", "cma_sent", "cma_sent_at", "condition", "contact_id", "id", "property_address", "property_type", "qualification_data", "ref_agent_slug", "square_feet", "state", "submitted_at", "utm_source", "year_built", "zip_code"],
   value_delivered_daily: ["agent_id", "brokerage_id", "cost_to_deliver", "created_at", "date", "id", "recipients_count", "total_value_delivered_dollars", "updated_at", "value_breakdown"],

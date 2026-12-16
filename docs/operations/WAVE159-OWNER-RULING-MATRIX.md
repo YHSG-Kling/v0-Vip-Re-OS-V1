@@ -202,6 +202,31 @@ and where its evidence is kept.
 | 56 | m1570 | `20261216162905` `m1570_a_signed_in_seat_reaches_brokerage_forms_only_under_its_own_form_paths` | `f022831b2526852584d49b282ea6618eb2e15c69c6bdef999e06963f254b8640` | `95c4516d49c29d98b22bcf142acfe3e6d4473e1f909afcaef77c327853345f4e` | 11-storage-applied.md (review sqst/REVIEW-independent.md: APPROVE after the CRM-page door fix) |
 | 57 | m1571 | `20261216162940` `m1571_a_private_document_is_reached_only_through_the_deal_contact_or_license_it_belongs_to` | `4a1282501c695b9f2d892a7c45d1b10617c3ade0f90f1b7d60db0fb8769ed62e` | `1edd16f1f770bfb489763087ce9e7f97a987efa7af0f92b3d725a2b805f71838` | 11-storage-applied.md (review: APPROVE) |
 | 58 | m1572 | `20261216163022` `m1572_a_signed_in_seat_writes_public_media_only_into_its_own_tenant_listing_or_seat_folder` | `e1d23bed03ed7a915e3f0db752d1acf4b3ed72ba26c1e38ecbce34d79cf4418d` | `56c26d3fa09cb1a14197c0cdab5ac4cb1767879e91769703749464a9f0b6e29d` | 11-storage-applied.md (review: APPROVE) |
+| 59 | m1580 | `20261216170135` `m1580_a_signed_in_seat_never_reads_an_on_camera_release_the_render_check_reads_it_behind_its_gate` | `e12f1ca7a78ee6fa74091a782092abdeae307649be26e7e45b3afc9dfaf77571` | `ee31bee4fa18ba1e7d87ed3a4ab243ffba1ddbf6c3bdcdc016985f4e26e79b56` | 12-policy-residue-applied.md (review sqrs/REVIEW-independent.md: APPLY once the render check reads behind its gate — it does on this branch) |
+| 60 | m1581 | `20261216170148` `m1581_a_newsletter_row_stays_in_the_tenant_of_the_seat_that_writes_it` | `6c5ae8f7303e01db0569db7fac0959c97b09582291a1efa7f7daeb34bfd5e944` | `5a0a318109f5250a8674f14a5ef6afbbd9da9087e9369eba8a65b5dab3a4820e` | 12-policy-residue-applied.md (review: APPLY) |
+| 61 | m1582 | `20261216170211` `m1582_an_office_admin_reaches_the_contacts_and_listings_of_its_office_and_never_a_listings_private_terms` | `7ef0191e3d2714ec40d248ddbce38aa25b002a09297a800a88cc700b08b5a25e` | `de70050b3af5df6c751ff1813500bafd9855ff3e71069846b6468d63bc4befca` | 12-policy-residue-applied.md (review: APPLY; Step 0 also asserts the two other private-term columns are revoked) |
+| 62 | m1583 | `20261216170219` `m1583_a_vendor_seat_reads_only_the_bookings_of_its_own_tenant` | `6e7f156690449539ad7e7033e7a902bb0f05962e47f0330ce38a96fba26635ac` | `3dc8b49bb35c19bd1c6d73bb4e9adadadd08968da90230f6d7e12b369aeddf7a` | 12-policy-residue-applied.md (review: APPLY; closes F7 (a)) |
+| 63 | m1584 | `20261216170231` `m1584_a_vendor_seat_reaches_a_deal_or_a_contact_only_in_its_own_tenant` | `1a302f30f32be55e1a95e24816d135d1d3aa9589cddb80207ccd1c6281cbd91b` | `8d95e0815cea31354d3c76219e8e6b5b368829ff4cf9b40cfccd7fb719fb35b2` | 12-policy-residue-applied.md (review: APPLY; closes F7 (b)) |
+| 64 | m1585 | `20261216170253` `m1585_a_vendor_seat_reads_no_agents_row_and_still_sees_the_agent_who_assigned_it` | `910659d926581898e7c78f2ed3feaf399024b801fcda15f4cf967111a4d0dd4b` | `af523e13b54e8f744cfc0a965d9125606f87b45a8d97cbd122e65374e12be884` | 12-policy-residue-applied.md (review: APPLY after the vendor portals' agent card moved behind the gate — lib/portal/deal-agent-card.ts; closes F7 (c)) |
+
+**Also applied, older-wave files (not Wave 159 packets, so not register rows — each file's line 1 carries `APPLIED LIVE`):**
+- m739 (wave 137, lane 137D: drop the three skill-listing indexes m738 re-keyed) — ledger `20261216170304`
+  `m739_drop_retired_skill_listing_indexes`, behind a precondition DO block that the three replacement indexes were live. SQL sent
+  sha256 `8034a75e257bed5f097cf0be10f57c1cc79c3b3344836676a34bc5ac41598a71`; file sha256 before stamp
+  `83a70a247bd5b5c0b513f003639e8de23ec3ad99ed93a5c148c760e6bb69ade7`. AFTER: 4 skill-listing indexes (the three old ones gone).
+- m771 (wave 141, lane 141D: Airtable retired) — ledger `20261216170309`
+  `m771_airtable_retired_drop_global_settings_airtable_api_key`, behind a precondition DO block that no row held a value. SQL sent
+  sha256 `72d73771caf7bbb3d2d84def72f34726a2f7e097da47e9bfc7d68ac6f14b4d34`; file sha256 before stamp
+  `32c7e3a107d392bd1c969c0873d7594803893a2b4cf47f66804d2131030f93f6`. AFTER: the column is gone (0 of 0 rows held a value).
+
+**After the policy-residue batch (rows 59–64, m739, m771; evidence 12-policy-residue-applied.md):** ledger 1068 → 1076 rows,
+head `20261216170309`. The 13-policy fingerprint moved `926ea4d6…` → `53b13596…`: `on_camera_releases_tenant_select` is gone and
+`authenticated` holds no SELECT on `on_camera_releases` (service role still does); `agents_read_brokerage`,
+`broker_read_brokerage_listings`, the newsletter read and insert policies and `vendor_bookings_vendor_read_own` were re-read
+against the reviewed text. A rolled-back two-tenant probe read: a tenant-B vendor seat 0 tenant-A deals, bookings or agents rows;
+the tenant-A vendor seat its 1 deal and 1 booking, 0 agents rows and its two counterpart users; the tenant-A office admin 4
+contacts and 3 listings of its office, 0 private terms (42501 on the private columns), the tenant-B admin 0 of tenant A's; the
+broker its 3 listings' private terms; a tenant-B seat's insert of a tenant-A newsletter row refused (42501).
 
 **Also applied, not a packet file:** owner-sheet Step 3 with the R6 correction (R-3) — ledger `20261216033334`
 `step3_r6_five_deal_tables_take_a_row_only_onto_a_deal_the_writer_is_on`: the WAVE156 §3 block (whitespace-collapsed sha256
@@ -237,12 +262,30 @@ and showing_requests; staff read their whole tenant's users (18 of 18), a vendor
 The vendor arm is INCONCLUSIVE on live data (0 vendor bookings, assignments or links live) and was proven only with the reviewer's
 rolled-back fixtures.
 
-**Found by the m1565 review, NOT fixed, each needs its own packet (review F7, pre-existing):** (a) `vendor_bookings_vendor_read_own`
+**Found by the m1565 review (review F7, pre-existing) — (a), (b) and (c) CLOSED 2026-12-16 by m1583, m1584 and m1585 (rows 62–64); the F1/F2/F5 hardening below is still open:** (a) `vendor_bookings_vendor_read_own`
 has no tenant predicate, so a shared platform vendor's seats read every tenant's bookings of it; (b) `vendor_has_transaction_access`
 pins the assignment's tenant to the deal's, not to the seat's own tenant, so a tenant-B vendor seat read a tenant-A transaction under
 fixtures; (c) `agents_read_brokerage` admits `vendor` seats to every agents row of the tenant, including `commission_split` and
 `ytd_gci`, against CLAUDE.md §5. Live data holds 0 target rows for each today. Hardening of m1565 itself (F1 tenant-filter the
 helper's RPC output, F2 assert the copied policies in step 0, F5 one shared type list) is a follow-up packet too.
+
+**Found by the SQ-RS review (round QZ sqrs/REVIEW-independent.md), open after the apply — each with its next action:**
+- (P2-1) m1582 widens two INSERTs it did not name: `offer_intents_insert` and `client_portal_activity_insert` admit a row when the
+  writer can see the contact, so an office admin / broker_admin can now insert both for its office's contacts (in tenant, in office).
+  m1582's "no write is widened" sentence does not cover them. Next action: a follow-up packet pins both INSERTs to the seats the
+  code writes them for, or the owner accepts admin inserts there; the packet text is corrected either way.
+- (P2-2) Office precedence disagrees between the database and the code. m1375 (brokers) and now m1582 (admin seats) take a
+  contact's office from its stored `location_id` first; `lib/auth/contact-access.ts:213-220` (Z11) takes the assigned agent's office
+  NOW and treats the stamp as history. After an agent moves offices, the old office's admin keeps RLS reach the code refuses, and the
+  new office's admin is refused what the code admits. Next action: one follow-up packet makes `broker_office_reaches_contact` read the
+  agent's current office first, as the code does (the code is the owner's Z11 ruling).
+- (P2-3, pre-existing, narrowed by m1580) The render check reads release ids from `video_metadata`, which the session can write: a
+  same-tenant agent who knows another agent's release UUID can point a video at it, and the hold text echoes `subject_name` /
+  `revoked_reason`. After m1580 no session can list release ids. Next action: the render check refuses a release not attached by
+  the video's own agent (a code change in `lib/video/video-staging.ts`).
+- (P2-4, outside these packets) `vca_vendor_read_own` on `vendor_contact_assignments` has the same tenant-less shape F7 (a) had;
+  `ai_video_projects` keeps a null-tenant arm on all four of its policies. Next action: one follow-up packet each, the same shape as
+  m1583 and m1581.
 
 **Privileged steps NOT performed** (postgres is not a member of either role, and none was attempted):
 - ~~Storage Steps 1 and 2 (the storage policies) need `supabase_storage_admin`.~~ CORRECTED 2026-12-16: that was never measured,

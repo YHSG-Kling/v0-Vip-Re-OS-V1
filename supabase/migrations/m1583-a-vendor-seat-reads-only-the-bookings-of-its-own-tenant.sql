@@ -1,4 +1,4 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15, after the independent review (round QZ sqrs/REVIEW-independent.md: APPLY) — ledger 20261216170219 m1583_a_vendor_seat_reads_only_the_bookings_of_its_own_tenant; Step 0 and the body ran in one transaction; BEFORE/AFTER readback and the rolled-back two-tenant probe are kept outside git (round QZ evidence 12-policy-residue-applied.md). — Wave 159
 --
 -- m1583 — A VENDOR SEAT READS ONLY THE BOOKINGS OF ITS OWN TENANT (wave 159 round QZ, lane SQ-RS; m1565 independent review
 -- finding F7 (a), evidence 05-m1565-independent-review.md).
