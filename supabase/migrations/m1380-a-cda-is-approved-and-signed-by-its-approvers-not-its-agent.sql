@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025828 m1380_a_cda_is_approved_and_signed_by_its_approvers_not_its_agent; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §6).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025828 m1380_a_cda_is_approved_and_signed_by_its_approvers_not_its_agent; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §6). — Wave 159
 --
 -- m1380 — A CDA IS APPROVED AND SIGNED BY ITS APPROVERS, NOT BY ITS AGENT (R2A-13).
 --

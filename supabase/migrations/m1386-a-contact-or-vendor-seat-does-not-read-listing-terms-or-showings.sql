@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030541 m1386_a_contact_or_vendor_seat_does_not_read_listing_terms_or_showings; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §18).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030541 m1386_a_contact_or_vendor_seat_does_not_read_listing_terms_or_showings; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §18). — Wave 159
 --
 -- m1386 — A CONTACT OR VENDOR SEAT DOES NOT READ LISTING COMMISSION TERMS OR SHOWING DATA THAT IS NOT ITS OWN (R2E-15).
 --

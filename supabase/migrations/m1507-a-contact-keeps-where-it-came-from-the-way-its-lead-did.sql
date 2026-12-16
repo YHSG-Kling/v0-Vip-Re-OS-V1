@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042533 m1507_a_contact_keeps_where_it_came_from_the_way_its_lead_did; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §49). Applied with the SQL reviewer's correction (source_origin CHECK).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042533 m1507_a_contact_keeps_where_it_came_from_the_way_its_lead_did; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §49). Applied with the SQL reviewer's correction (source_origin CHECK). — Wave 159
 -- round QZ, lane QM1 (gate QZ10 — one lead↔contact field dictionary; owner: "fields in contact needs to be in leads and vise versa")
 --
 -- m1507 — A CONTACT KEEPS WHERE IT CAME FROM, WHAT IT WAS INTERESTED IN AND WHERE IT IS, THE WAY ITS LEAD DID.

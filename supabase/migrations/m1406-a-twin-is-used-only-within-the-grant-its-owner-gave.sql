@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216035241 m1406_a_twin_is_used_only_within_the_grant_its_owner_gave; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §37).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216035241 m1406_a_twin_is_used_only_within_the_grant_its_owner_gave; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §37). — Wave 159
 -- (round Y, lane Y8) m1406 — A TWIN IS USED ONLY WITHIN THE GRANT ITS OWNER GAVE (DG-02, addendum 2026-12-09 §3, gate G159-N15).
 --
 -- WHO RUNS IT: the OWNER, in the Supabase SQL editor of project hrvaqgvukzxfskkcrwbt, after reading

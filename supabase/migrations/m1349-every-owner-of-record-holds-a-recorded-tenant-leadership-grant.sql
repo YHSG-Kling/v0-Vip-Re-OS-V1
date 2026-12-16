@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216033515 m1349_every_owner_of_record_holds_a_recorded_tenant_leadership_grant; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §26).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216033515 m1349_every_owner_of_record_holds_a_recorded_tenant_leadership_grant; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §26). — Wave 159
 --
 -- m1349 — every owner of record holds a RECORDED tenant leadership grant.
 -- OWNER SQL PACKET · owner-held (wave 159, lane 159A0 — owner ruling OC-1, ADDENDUM §E/§K).

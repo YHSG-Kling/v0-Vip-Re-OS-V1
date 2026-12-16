@@ -54,8 +54,11 @@ export function stagedState(sql: string): StagedState | null {
   if (!stagedSqlAdmitted(sql)) return null
   return firstLine(sql) === HEADER ? "unapplied" : "stamped"
 }
-/** The stamp's form, as the integrator writes it (2026-12-15). APPROVAL must admit it; every two-state control re-heads with it. */
-export const STAMP_SPECIMEN = "-- OWNER APPROVED AND APPLIED 2026-12-15 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — …"
+/** The stamp's form, as the integrator writes it (2026-12-15). APPROVAL must admit it; every two-state control re-heads with it.
+ *  It ENDS by naming its wave (round QZ, 2026-12-16): the unapplied header this stamp replaces named "Wave 159", and
+ *  scripts/wave158-n-guard.ts lets go of an m13NN file only when its first line names another wave — a stamp that dropped
+ *  the wave handed 37 Wave 159 packets to the Wave 158 sheet. */
+export const STAMP_SPECIMEN = "-- OWNER APPROVED AND APPLIED 2026-12-15 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — … — Wave 159"
 /** Heads close to one of the two admitted forms and equal to neither. Each must read as state null. */
 export const NEAR_MISS_HEADS: readonly string[] = [
   "-- OWNER SQL PACKET — APPLIED — Wave 159",

@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042840 m1535_a_compliance_written_newsletter_is_sent_only_once_a_named_seat_takes_it_over; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §52).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042840 m1535_a_compliance_written_newsletter_is_sent_only_once_a_named_seat_takes_it_over; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §52). — Wave 159
 -- round QZ, lane QN (gate QZ18 — DIRECTIVE §7: "allow an authorized takeover of a compliance-written edition by an active scoped
 -- agent, admin, compliance seat or campaign delegate; preserve the creator and the editor; re-approve the exact revision; never
 -- silently rebrand or re-target").

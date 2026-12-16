@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034226 m1365_a_vendor_and_a_representation_agreement_record_their_responsible_office; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §31).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034226 m1365_a_vendor_and_a_representation_agreement_record_their_responsible_office; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §31). — Wave 159
 -- m1365 — a vendor records the OFFICE that sponsors it, and a buyer or seller representation agreement records the LOCATION
 -- brokerage responsible for it (lane 159A1, the number the integrator allocated to A1 — owner rulings OC-10 and OC-13, ADDENDUM
 -- §E/§K; owner canaries 23, 24, 32, 33; part of gate G159-05). Two parts, one transaction; each part stands alone.

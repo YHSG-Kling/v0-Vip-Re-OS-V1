@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042048 m1471_a_video_ads_hook_and_hold_are_counted_not_guessed; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §47).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042048 m1471_a_video_ads_hook_and_hold_are_counted_not_guessed; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §47). — Wave 159
 -- Round Z, lane ZV (gate RA08 — owner request 2026-12-13: video creative is judged by hook rate, hold rate and link CTR).
 --
 -- m1471 — A VIDEO AD'S HOOK AND HOLD ARE COUNTED, NOT GUESSED.

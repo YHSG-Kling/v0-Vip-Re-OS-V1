@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034048 m1361_contact_type_is_one_of_four; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §29).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034048 m1361_contact_type_is_one_of_four; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §29). — Wave 159
 --
 -- m1361 — A CONTACT'S TYPE IS ONE OF FOUR: Buyer, Seller, Buyer and Seller, Lifetime Customer.
 --

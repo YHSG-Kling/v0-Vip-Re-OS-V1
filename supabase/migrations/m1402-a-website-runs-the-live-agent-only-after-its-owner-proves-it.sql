@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041437 m1402_a_website_runs_the_live_agent_only_after_its_owner_proves_it; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §43).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041437 m1402_a_website_runs_the_live_agent_only_after_its_owner_proves_it; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §43). — Wave 159
 -- (round Y, lane Y7A — the first line above is exactly the packet header scripts/packet-register.ts HEADER reads)
 --
 -- m1402 — A WEBSITE RUNS THE LIVE AGENT ONLY AFTER ITS OWNER PROVES IT (gates G159-N16, G159-N19).

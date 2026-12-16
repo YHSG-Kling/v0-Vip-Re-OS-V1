@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216033949 m1350_a_human_isa_is_assigned_a_contact_by_name; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §28).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216033949 m1350_a_human_isa_is_assigned_a_contact_by_name; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §28). — Wave 159
 --
 -- m1350 — a HUMAN ISA is assigned a Contact explicitly (contacts.isa_user_id).
 -- OWNER SQL PACKET · owner-held (wave 159, lane 159A0 — owner ruling OC-5, ADDENDUM §E:

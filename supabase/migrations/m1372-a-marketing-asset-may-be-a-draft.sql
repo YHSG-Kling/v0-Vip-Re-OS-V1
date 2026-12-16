@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216040750 m1372_a_marketing_asset_may_be_a_draft; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §39).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216040750 m1372_a_marketing_asset_may_be_a_draft; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §39). — Wave 159
 --
 -- m1372 — A MARKETING ASSET MAY BE A DRAFT (lane 159S, Design Studio — OC-29, G159-11).
 --

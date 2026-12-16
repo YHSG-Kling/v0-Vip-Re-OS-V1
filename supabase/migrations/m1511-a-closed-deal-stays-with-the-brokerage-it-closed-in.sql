@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042731 m1511_a_closed_deal_stays_with_the_brokerage_it_closed_in; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §51).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042731 m1511_a_closed_deal_stays_with_the_brokerage_it_closed_in; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §51). — Wave 159
 -- round QZ, lane QM2
 -- m1511 — A CLOSED DEAL STAYS WITH THE BROKERAGE IT CLOSED IN: THE DATABASE REFUSES TO RE-HOME IT.
 --

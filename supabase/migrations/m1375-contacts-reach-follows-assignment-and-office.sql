@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216033806 m1375_contacts_reach_follows_assignment_and_office; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §27).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216033806 m1375_contacts_reach_follows_assignment_and_office; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §27). — Wave 159
 --
 -- m1375 — A CONTACT IS REACHED BY ASSIGNMENT AND BY OFFICE, NOT BY SEAT TYPE (lane 159B, review finding C, P1; owner rulings
 -- OC-5 and OC-2).

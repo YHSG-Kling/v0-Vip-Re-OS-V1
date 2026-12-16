@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025939 m1506_a_contact_keeps_the_device_its_consent_was_given_from; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §11).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025939 m1506_a_contact_keeps_the_device_its_consent_was_given_from; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §11). — Wave 159
 -- round QZ, lane QM1 (gate QZ10 — consent evidence carries whole from lead to contact; consent is never created)
 --
 -- m1506 — A CONTACT KEEPS THE DEVICE ITS CONSENT WAS GIVEN FROM, THE WAY A LEAD DOES.

@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034350 m1388_a_listings_private_terms_are_read_only_by_those_who_work_the_listing; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §32). Part A only: Part B is m1472, HELD.
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216034350 m1388_a_listings_private_terms_are_read_only_by_those_who_work_the_listing; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §32). Part A only: Part B is m1472, HELD. — Wave 159
 --
 -- m1388 — A LISTING'S PRIVATE TERMS ARE READ ONLY BY THE PEOPLE WHO WORK THE LISTING (lane 159W, finding R2E-04, P1).
 --

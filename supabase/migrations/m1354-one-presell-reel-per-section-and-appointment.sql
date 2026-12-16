@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216040851 m1354_one_presell_reel_per_section_and_appointment; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §40).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216040851 m1354_one_presell_reel_per_section_and_appointment; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §40). — Wave 159
 -- Lane 159D (directive pre-send checks: "one reel per section and appointment (enforce unique DB key after owner-reviewed migration)").
 --
 -- WHAT IS ALREADY UNIQUE (m179): presentation_sections (presentation_id, section_key) — one part per section of ONE presentation.

@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025714 m1376_a_vendor_row_is_changed_only_by_tenant_staff; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §3).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025714 m1376_a_vendor_row_is_changed_only_by_tenant_staff; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §3). — Wave 159
 --
 -- m1376 — A VENDOR ROW IS CHANGED ONLY BY TENANT STAFF (lane 159B, review finding R2E-01, P0).
 --

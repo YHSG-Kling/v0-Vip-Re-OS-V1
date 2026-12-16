@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216032350 m1399_the_coordinator_roster_and_deal_assignments_are_written_by_admins; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §23).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216032350 m1399_the_coordinator_roster_and_deal_assignments_are_written_by_admins; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §23). — Wave 159
 -- Round Y, lane Y5 (gate G159-N12 — a coordinator cannot hand itself another coordinator's deal).
 --
 -- m1399 — THE COORDINATOR ROSTER AND DEAL ASSIGNMENTS ARE WRITTEN BY THE BROKERAGE'S ADMINS.

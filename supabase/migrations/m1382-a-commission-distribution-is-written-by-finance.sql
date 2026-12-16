@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025841 m1382_a_commission_distribution_is_written_by_finance; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §7).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025841 m1382_a_commission_distribution_is_written_by_finance; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §7). — Wave 159
 --
 -- m1382 — A COMMISSION DISTRIBUTION (WHO GETS PAID, HOW MUCH) IS WRITTEN BY FINANCE (R2A-15).
 --

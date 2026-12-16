@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216032405 m1465_a_team_lead_reads_a_contact_by_the_team_its_agent_is_on_now; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §24).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216032405 m1465_a_team_lead_reads_a_contact_by_the_team_its_agent_is_on_now; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §24). — Wave 159
 -- Round Z, lane ZA2 (team transfer: the integrator's two reach defects). The first line is exactly the packet header the admission rule reads (scripts/packet-register.ts HEADER).
 -- m1465 — A TEAM LEAD READS A CONTACT BY THE TEAM ITS AGENT IS ON NOW, NOT BY THE TEAM STAMPED ON IT AT CONVERSION.
 --

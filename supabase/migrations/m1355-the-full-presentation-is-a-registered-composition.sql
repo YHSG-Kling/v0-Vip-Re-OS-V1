@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041048 m1355_the_full_presentation_is_a_registered_composition; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §41).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041048 m1355_the_full_presentation_is_a_registered_composition; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §41). — Wave 159
 -- m1355 — Wave 159 (lane 159V, gate G159-08): register the FullListingPresentation composition.
 --
 -- The whole pre-listing presentation: the approved chapter clips (ListingSectionReel renders) in deck order, an

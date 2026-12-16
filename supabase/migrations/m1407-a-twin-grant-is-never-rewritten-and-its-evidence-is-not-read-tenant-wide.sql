@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216035607 m1407_a_twin_grant_is_never_rewritten_and_its_evidence_is_not_read_tenant_wide; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §38).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216035607 m1407_a_twin_grant_is_never_rewritten_and_its_evidence_is_not_read_tenant_wide; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §38). — Wave 159
 -- (round Y, lane Y8) m1407 — A TWIN GRANT IS NEVER REWRITTEN OR ERASED, AND ITS EVIDENCE IS NOT READ TENANT-WIDE (DG-02).
 --
 -- WHO RUNS IT: the OWNER, in the Supabase SQL editor of project hrvaqgvukzxfskkcrwbt, after reading

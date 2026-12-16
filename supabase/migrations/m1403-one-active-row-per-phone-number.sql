@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041629 m1403_one_active_row_per_phone_number; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §44). One documented deviation: STEP 2 ran without CONCURRENTLY inside the migration transaction.
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216041629 m1403_one_active_row_per_phone_number; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §44). One documented deviation: STEP 2 ran without CONCURRENTLY inside the migration transaction. — Wave 159
 -- (round Y, lane Y7A — the first line above is exactly the packet header scripts/packet-register.ts HEADER reads)
 --
 -- m1403 — ONE ACTIVE ROW PER PHONE NUMBER, AND EVERY SCOPED LINE NAMES ITS OWNER (gate G159-N26).

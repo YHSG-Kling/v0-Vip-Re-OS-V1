@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030023 m1379_a_stop_or_consent_flag_is_written_only_by_the_consent_door; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §12). Its column lists were extended before apply (dated note in the body).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030023 m1379_a_stop_or_consent_flag_is_written_only_by_the_consent_door; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §12). Its column lists were extended before apply (dated note in the body). — Wave 159
 --
 -- m1379 — A STOP OR CONSENT FLAG IS WRITTEN ONLY BY THE CONSENT DOOR (lane 159B, from lane 159A0's P0; consent rule: a
 -- person's STOP is lifted only by the person's own message).

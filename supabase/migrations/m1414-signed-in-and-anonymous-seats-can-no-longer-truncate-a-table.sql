@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216043543 m1414_signed_in_and_anonymous_seats_can_no_longer_truncate_a_table; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §54).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216043543 m1414_signed_in_and_anonymous_seats_can_no_longer_truncate_a_table; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §54). — Wave 159
 -- Round Y, lane Y12.
 -- m1414 — SIGNED-IN AND ANONYMOUS SEATS CAN NO LONGER TRUNCATE A TABLE (R-8, register OI-08; gate G159-N28, owner sheet Step 7).
 --

@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030726 m1377_a_showing_or_open_house_row_never_leaves_its_tenant; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §20).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216030726 m1377_a_showing_or_open_house_row_never_leaves_its_tenant; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §20). — Wave 159
 --
 -- m1377 — A SHOWING OR OPEN-HOUSE ROW NEVER LEAVES ITS TENANT (lane 159B, review finding R2E-02, P1 latent).
 --

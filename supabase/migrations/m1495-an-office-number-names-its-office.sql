@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042358 m1495_an_office_number_names_its_office; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §48). Applied with the SQL reviewer's correction (same-tenant office FK).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216042358 m1495_an_office_number_names_its_office; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §48). Applied with the SQL reviewer's correction (same-tenant office FK). — Wave 159
 -- round QZ, lane QC2
 --
 -- m1495 — AN OFFICE'S TELEPHONE NUMBER NAMES ITS OFFICE (gate QZ08; owner: "their users (agents or team leads) get websites

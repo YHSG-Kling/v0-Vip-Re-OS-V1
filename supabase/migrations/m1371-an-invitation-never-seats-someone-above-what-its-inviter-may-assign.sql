@@ -1,4 +1,4 @@
--- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025803 m1371_an_invitation_never_seats_someone_above_what_its_inviter_may_assign; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §5).
+-- OWNER APPROVED AND APPLIED 2026-12-16 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) by the integrator under the owner's written authorization of 2026-12-15 — ledger 20261216025803 m1371_an_invitation_never_seats_someone_above_what_its_inviter_may_assign; BEFORE/AFTER readback and rolled-back probes are kept outside git (round QZ evidence 02-applies.md §5). — Wave 159
 --
 -- m1371 — AN INVITATION NEVER SEATS SOMEONE ABOVE WHAT ITS INVITER MAY ASSIGN (lane 159B, from the catalog sweep, P0 role).
 --
