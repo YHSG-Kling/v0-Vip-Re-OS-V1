@@ -232,8 +232,27 @@ export interface HierarchyScope {
   ownerGrantMissing?: boolean
 }
 
+// WAVE 159 round QZ (lane QQ — the integrator's team-lead scope item; CLAUDE.md §4 "Teams see only their own board", and the
+// owner's rule that a team lead steps in on their own team's work only). On a SINGLE-office tenant the roster line below made
+// every roster seat tenant-wide by user_type alone — team_lead included, so a team lead of one team read as the whole tenant
+// to every reader of this rule (QR authority, delegated marketing, campaign delegation, marketing approval, the office
+// directory and office CRUD). The seats that line widens are the roster MINUS team_lead, by named subtraction (the same
+// subtraction lane QU0 names OFFICE_PIN_USER_TYPES for the multi-office pin — one set, two lines; fold them at merge). A team
+// lead now reaches the teams they lead (teams.team_lead_id) or hold a team leadership grant for, below. The ONE exception is
+// the tenant principal (m526 is_tenant_principal_team_lead, lib/auth/resolve-user-role.ts resolveTenantPrincipalTeamLead):
+// a team or solo subscription from the plan_tier column, exactly one live team, and this seat leads it — their team IS the
+// tenant, so they keep the whole tenant (the facts are this rule's own: tier, the live teams, the led teams).
+const SINGLE_OFFICE_TENANT_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
+
+/** PURE: m526's tenant principal from this rule's own facts — a team / solo subscription (the column's tier), exactly one
+ *  live team, led by this seat. */
+function leadsTheTenantsOnlyTeam(f: HierarchyFacts): boolean {
+  const live = Object.keys(f.teamOffice)
+  return (f.tier === "team" || f.tier === "solo_agent") && live.length === 1 && f.ledTeamIds.includes(live[0])
+}
+
 /** PURE: the C34 authorization rule. Never reads platform_role / superadmin; user_type widens only a SINGLE-office
- *  tenant (the §4 roster), never a multi-location one.
+ *  tenant (the §4 roster minus team_lead — SINGLE_OFFICE_TENANT_USER_TYPES), never a multi-location one.
  *  Exported (wave 159, lane 159A4) for its one other reader: lib/kernel/org-recipients.ts resolveOrgRecipients asks the
  *  SAME rule in reverse — "whose scope holds this record?" — so a notification reaches the record's office broker and not
  *  every broker of the tenant. One rule, two directions; never a copy of it. */
@@ -248,7 +267,7 @@ export function resolveHierarchyScope(f: HierarchyFacts): HierarchyScope {
     return { kind: "tenant", aggregate: true, locationIds: [...f.officeIds], teamIds: Object.keys(f.teamOffice), basis: ["owner of record (the tenant-creation record names this seat)"], ownerGrantMissing: true }
   }
   const roster = TENANT_ADMIN_USER_TYPES.has(String(f.userType ?? ""))
-  if (!multi && roster) return { kind: "tenant", aggregate: true, locationIds: [...f.officeIds], teamIds: Object.keys(f.teamOffice), basis: ["single-office tenant admin (CLAUDE.md §4 roster)"] }
+  if (!multi && (SINGLE_OFFICE_TENANT_USER_TYPES.has(String(f.userType ?? "")) || (roster && leadsTheTenantsOnlyTeam(f)))) return { kind: "tenant", aggregate: true, locationIds: [...f.officeIds], teamIds: Object.keys(f.teamOffice), basis: [SINGLE_OFFICE_TENANT_USER_TYPES.has(String(f.userType ?? "")) ? "single-office tenant admin (CLAUDE.md §4 roster)" : "tenant principal — leads the one team of a team or solo subscription"] }
   const offices = new Set<string>()
   const basis: string[] = []
   for (const m of active) if (m.scope_kind === "location" && m.access_level === "leadership" && m.location_id) { offices.add(m.location_id); basis.push(`office leadership grant ${m.location_id}`) }

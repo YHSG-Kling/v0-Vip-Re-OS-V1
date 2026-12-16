@@ -214,7 +214,13 @@ async function main() {
   }
   const { resolveViewerHierarchy } = await import("../lib/kernel/resolve-user-office")
   const hier = await resolveViewerHierarchy(teamWorld() as never, { userId: "u-tl", brokerageId: A })
-  check("POSITIVE CONTROL — the single-office roster rule ALONE would have widened the team lead to the whole tenant (so section 7 is load-bearing)", hier.ok && hier.scope.aggregate, JSON.stringify(hier))
+  // WAVE 159 round QZ (lane QQ): this was a WAYPOINT ("the roster rule ALONE would have widened the team lead") — true only while
+  // the resolver widened them. The resolver now answers the team (lib/kernel/resolve-user-office.ts SINGLE_OFFICE_TENANT_USER_TYPES,
+  // the roster minus team_lead by named subtraction), so the RULE is asserted, beside a positive control that the roster rule
+  // still runs in this world.
+  check("THE RULE AT ITS ROOT — the single-office hierarchy gives the team lead the team they lead (t-1), never the whole tenant; section 7's team step is now a second fence", hier.ok && !hier.scope.aggregate && hier.scope.kind === "teams" && hier.scope.teamIds.join() === "t-1", JSON.stringify(hier))
+  const hierBroker = await resolveViewerHierarchy(teamWorld() as never, { userId: "u-broker", brokerageId: A })
+  check("POSITIVE CONTROL — the single-office roster rule still runs here: the broker of the same tenant IS the whole tenant", hierBroker.ok && hierBroker.scope.aggregate && hierBroker.scope.kind === "tenant", JSON.stringify(hierBroker))
 
   console.log("\nBLIND SPOTS: memSupabase enforces no RLS (judged by test:cross-office-rls and, for m963–m965, test:access-matrix); the UI is source-censused, not rendered; team_members rosters are proven by the lead-visibility suite and test:access-matrix; relevance ranking is not measured.")
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ SCOPED_SEARCH_PASS" : ""}`)

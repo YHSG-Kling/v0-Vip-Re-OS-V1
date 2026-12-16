@@ -468,26 +468,50 @@ export async function resolveAssignedWork(
   }
 
   const [coordRes, contactRes] = await Promise.all([
-    resolveCoordinatorRecordIdsForUser(svc, brokerageId, userId),
+    readCoordinatorAssignedDeals(svc, brokerageId, userId),
     svc.from("contacts").select("id").eq("brokerage_id", brokerageId).eq("tc_user_id", userId),
   ])
-  if (!coordRes.ok) return blind("deals")
+  if (!coordRes.ok) return blind(coordRes.what)
   if (contactRes.error) return blind("contacts")
-  const coordIds = coordRes.coordinatorIds
   const contactIds = ((contactRes.data ?? []) as Array<{ id: string }>).map((r) => r.id)
+  const { dealIds, listingIds } = coordRes
+  return {
+    ok: true,
+    scope: { brokerageId, seat, contactIds, listingIds, dealIds, basis: [`${dealIds.length} deal(s), ${contactIds.length} contact(s), ${listingIds.length} listing(s) assigned to this coordinator`] },
+  }
+}
+
+/**
+ * THE COORDINATOR HALF of resolveAssignedWork, for ANY person (wave 159 round QZ, lane QQ — EV-SCOPE-07, directive §5: "A person
+ * can carry multiple authorized memberships or responsibilities … Resolve the effective active scope for each operation rather
+ * than unioning unrelated privileges into unrestricted access"). The deals a person coordinates through their ACTIVE
+ * transaction_coordinators rows — transactions.coordinator_id, or a LIVE transaction_assignments row (readLiveAssignmentRows: an
+ * ended row admits nobody) — and the listings those deals name. Asked by resolveAssignedWork for a coordinator seat, and by
+ * resolveAgentWorkListScope for a person whose seat is something else (an agent who also coordinates team B's deals): the
+ * assignment is a fact about the person's coordinator ROW, never about their user_type. No row: empty (they coordinate nothing).
+ * Tenant-pinned; any refused read is { ok: false } naming what could not be read (fail closed — never "nothing assigned").
+ */
+async function readCoordinatorAssignedDeals(
+  svc: TableReader,
+  brokerageId: string,
+  userId: string,
+): Promise<{ ok: true; coordinatorIds: string[]; dealIds: string[]; listingIds: string[] } | { ok: false; what: string }> {
+  const coordRes = await resolveCoordinatorRecordIdsForUser(svc, brokerageId, userId)
+  if (!coordRes.ok) return { ok: false, what: "deals" }
+  const coordIds = coordRes.coordinatorIds
   const deals = new Map<string, string | null>()
   if (coordIds.length) {
     const [named, asg] = await Promise.all([
       svc.from("transactions").select("id, listing_id").eq("brokerage_id", brokerageId).in("coordinator_id", coordIds),
       readLiveAssignmentRows(svc, brokerageId, { coordinatorIds: coordIds }),
     ])
-    if (named.error || !asg.ok) return blind("deals")
+    if (named.error || !asg.ok) return { ok: false, what: "deals" }
     for (const t of (named.data ?? []) as Array<{ id: string; listing_id: string | null }>) deals.set(t.id, t.listing_id ?? null)
     const extra = [...new Set(asg.rows.map((r) => r.transaction_id).filter((x): x is string => !!x && !deals.has(x)))]
     if (extra.length) {
       // The assignment row is tenant-pinned; the deal it names must be THIS tenant's too.
       const more = await svc.from("transactions").select("id, listing_id").eq("brokerage_id", brokerageId).in("id", extra)
-      if (more.error) return blind("deals")
+      if (more.error) return { ok: false, what: "deals" }
       for (const t of (more.data ?? []) as Array<{ id: string; listing_id: string | null }>) deals.set(t.id, t.listing_id ?? null)
     }
   }
@@ -495,13 +519,10 @@ export async function resolveAssignedWork(
   let listingIds: string[] = []
   if (listingCandidates.length) {
     const l = await svc.from("listings").select("id").eq("brokerage_id", brokerageId).in("id", listingCandidates)
-    if (l.error) return blind("listings")
+    if (l.error) return { ok: false, what: "listings" }
     listingIds = ((l.data ?? []) as Array<{ id: string }>).map((r) => r.id)
   }
-  return {
-    ok: true,
-    scope: { brokerageId, seat, contactIds, listingIds, dealIds: [...deals.keys()], basis: [`${deals.size} deal(s), ${contactIds.length} contact(s), ${listingIds.length} listing(s) assigned to this coordinator`] },
-  }
+  return { ok: true, coordinatorIds: coordIds, dealIds: [...deals.keys()], listingIds }
 }
 
 /** PURE: is this record in an assignment scope? */
@@ -658,18 +679,33 @@ export async function resolveAgentWorkListScope(
     ({ ok: true as const, scope: build("tenant", canWrite, basis, activeOffices, [...teamOffice.keys()], everyone, everyone) })
   const ownWork = (basis: string[]) => ({ ok: true as const, scope: build("own", true, basis, [], [], () => false, () => false) })
 
+  // EV-SCOPE-07 (wave 159 round QZ, lane QQ): a narrower seat whose PERSON also holds an active coordinator row works the deals
+  // assigned to that row as well — the UNION of the two scoped sets (their seat's, and the explicit assignments), never the
+  // tenant. readCoordinatorAssignedDeals is the coordinator half of resolveAssignedWork, so "assigned to them" has one meaning.
+  // No coordinator row: the scope is returned unchanged (`assigned` stays null). A refused read refuses the list (fail closed).
+  const withCoordination = async (r: { ok: true; scope: AgentWorkListScope }): Promise<{ ok: true; scope: AgentWorkListScope } | { ok: false; error: string }> => {
+    if (r.scope.kind === "tenant") return r
+    const c = await readCoordinatorAssignedDeals(svc, brokerageId, userId)
+    if (!c.ok) return { ok: false, error: `Your assigned ${c.what} could not be read — this list is held until they can.` }
+    if (c.coordinatorIds.length === 0) return r
+    return {
+      ok: true,
+      scope: { ...r.scope, assigned: { contactIds: [], listingIds: c.listingIds, dealIds: c.dealIds }, basis: [...r.scope.basis, `also coordinates ${c.dealIds.length} assigned deal(s)`] },
+    }
+  }
+
   if (seat === "compliance") return tenantWide(false, ["compliance officer — tenant-wide, read only"])
-  if (seat === "own") return ownWork(["own work"])
+  if (seat === "own") return withCoordination(ownWork(["own work"]))
 
   if (seat === "team_lead") {
     const res = await resolveTeamLeadContactScope(svc, { userId, brokerageId })
     if (!res.ok) return { ok: false, error: "Your team could not be read — this list is held until it can." }
     if (res.scope.kind === "brokerage") return tenantWide(true, ["team lead whose team is the tenant"])
-    if (res.scope.kind === "none") return ownWork(["team lead who leads no team — own work"])
+    if (res.scope.kind === "none") return withCoordination(ownWork(["team lead who leads no team — own work"]))
     // The roster alone for anyone with an agents row (the precedence rule — ZA2, as assertOverseesAgentWork above); a person
     // with no agents row by their own users.team_id.
     const ledAgents = new Set(res.scope.agentIds), ledTeams = new Set(res.scope.teamIds)
-    return {
+    return withCoordination({
       ok: true,
       scope: build("teams", true, ["leads " + res.scope.teamIds.length + " team(s)"], [], res.scope.teamIds,
         (a) => ledAgents.has(a.id),
@@ -677,7 +713,7 @@ export async function resolveAgentWorkListScope(
           const a = firstAgentOf.get(u), t = person.get(u)?.team_id ?? null
           return a ? ledAgents.has(a.id) : (!!t && ledTeams.has(t))
         }),
-    }
+    })
   }
 
   // The office admin — the ONE record-gate scope.
@@ -686,7 +722,7 @@ export async function resolveAgentWorkListScope(
   if (gate.scope.kind === "tenant") return tenantWide(true, gate.scope.basis.length ? gate.scope.basis : ["tenant-wide"])
   const scope = gate.scope
   const inScope = (locationId: string | null, teamId: string | null) => recordInScope(scope, { locationId, teamId, ownWork: false })
-  return {
+  return withCoordination({
     ok: true,
     scope: build(scope.kind === "own" ? "own" : scope.kind, true, scope.basis, scope.locationIds, scope.teamIds,
       // the { agentId } form: resolveRecordOffice({ agentId }) — the person's office, then the agents row's; the agents row's team
@@ -698,7 +734,7 @@ export async function resolveAgentWorkListScope(
         const locationId = a ? (teamId ? teamOffice.get(teamId) ?? null : null) ?? officeOfAgent(a) : p?.location_id ?? null
         return inScope(locationId, teamId)
       }),
-  }
+  })
 }
 
 /**
@@ -706,7 +742,8 @@ export async function resolveAgentWorkListScope(
  * names no owner (a team's or an office's configuration row) by its own `teamId` / `locationId`. The tenant must match when
  * the row carries one. Same answer as applyAgentWorkListScope for the same row. Kind `assigned` (a coordinator / human ISA,
  * OC-5): a row that names its `record` ({ kind: contact | listing | deal, id }) is judged by the assignment; one that does not
- * is judged by its owner (their own work).
+ * is judged by its owner (their own work). Any other narrower scope that carries `assigned` (EV-SCOPE-07 — a person whose seat
+ * also holds a coordinator row, lane QQ) admits those records the same way: the union of the two sets, never more.
  */
 export function agentWorkInListScope(
   scope: AgentWorkListScope,
@@ -715,7 +752,7 @@ export function agentWorkInListScope(
   if (scope.kind === "none" || scope.kind === "lead_desk") return false
   if (row.brokerageId !== undefined && row.brokerageId !== scope.brokerageId) return false
   if (scope.kind === "tenant") return true
-  if (scope.kind === "assigned" && row.record && scope.assigned) {
+  if (row.record && scope.assigned) {
     if (assignedWorkIncludes({ brokerageId: scope.brokerageId, seat: "tc", basis: [], ...scope.assigned }, { kind: row.record.kind, id: row.record.id })) return true
   }
   // Each id is judged only against the set of ITS OWN class (agents.id vs users.id are disjoint) — never one for the other.
@@ -735,11 +772,15 @@ export function agentWorkInListScope(
  * tenant only. Narrower: the tenant AND the owner in scope. None / lead desk, or a narrower scope over a table that names no
  * owner column: an impossible filter — no rows, never "no filter". Kind `assigned` (OC-5): name the table's record kind and id
  * column (`record: "contact" | "listing" | "deal"`, `id` default "id") and the assigned ids are admitted beside the viewer's own.
+ * WAVE 159 round QZ (lane QQ): `agents` names SEVERAL agents.id columns (a deal's agent_id / buyer_agent_id / seller_agent_id —
+ * role-guard.ts agentsOnDeal's sides), and `records` names a table's columns that POINT AT an assignable record (a task's
+ * transaction_id / contact_id / listing_id) so assigned work reaches the rows hanging off it. A narrower scope that carries
+ * `assigned` (EV-SCOPE-07) admits those ids exactly as kind `assigned` does.
  */
 export function applyAgentWorkListScope<Q>(
   query: Q,
   scope: AgentWorkListScope,
-  columns: { brokerage?: string; agent?: string; user?: string; record?: AssignedRecordKind; id?: string },
+  columns: { brokerage?: string; agent?: string; agents?: string[]; user?: string; team?: string; record?: AssignedRecordKind; id?: string; records?: Array<{ kind: AssignedRecordKind; column: string }> },
 ): Q {
   const q = query as any
   const brokerageCol = columns.brokerage ?? "brokerage_id"
@@ -747,14 +788,192 @@ export function applyAgentWorkListScope<Q>(
   const scoped = q.eq(brokerageCol, scope.brokerageId)
   if (scope.kind === "tenant") return scoped as Q
   const terms: string[] = []
-  if (scope.kind === "assigned" && scope.assigned && columns.record) {
-    const ids = columns.record === "contact" ? scope.assigned.contactIds : columns.record === "listing" ? scope.assigned.listingIds : scope.assigned.dealIds
+  const assignedIds = (kind: AssignedRecordKind): string[] =>
+    !scope.assigned ? [] : kind === "contact" ? scope.assigned.contactIds : kind === "listing" ? scope.assigned.listingIds : scope.assigned.dealIds
+  if (columns.record) {
+    const ids = assignedIds(columns.record)
     if (ids.length) terms.push(`${columns.id ?? "id"}.in.(${ids.join(",")})`)
   }
-  if (columns.agent && scope.agentIds.length) terms.push(`${columns.agent}.in.(${scope.agentIds.join(",")})`)
+  for (const r of columns.records ?? []) {
+    const ids = assignedIds(r.kind)
+    if (ids.length) terms.push(`${r.column}.in.(${ids.join(",")})`)
+  }
+  for (const col of [...(columns.agent ? [columns.agent] : []), ...(columns.agents ?? [])]) {
+    if (scope.agentIds.length) terms.push(`${col}.in.(${scope.agentIds.join(",")})`)
+  }
   if (columns.user && scope.userIds.length) terms.push(`${columns.user}.in.(${scope.userIds.join(",")})`)
+  if (columns.team && scope.teamIds.length) terms.push(`${columns.team}.in.(${scope.teamIds.join(",")})`)
   if (terms.length === 0) return scoped.eq(brokerageCol, NIL_UUID) as Q
   return (terms.length === 1 ? scoped.or(terms[0]) : scoped.or(terms.join(","))) as Q
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE WORK BOARD (wave 159 round QZ, lane QQ — directive §2: "Team leads see their agents' deals, transactions, listings,
+// shopping, Academy, support, tasks and marketing; assist through scoped assignment/oversight rights, not ownership theft or
+// cross-team visibility. Single team is not a reason for tenant-wide reach.")
+//
+// The seven areas a person who oversees agents steps in on, each read through THE list scope above — never a role list, never
+// `.eq("brokerage_id")` alone. A team lead gets the agents of the teams they LEAD (their own work included); an office broker their
+// office; an agent their own work plus any deal their coordinator row is assigned (EV-SCOPE-07); a coordinator their assigned
+// deals; the tenant owner / compliance officer the tenant. The owner columns are each table's own (scripts/schema-fk-map.ts):
+//   deals       transactions.agent_id / buyer_agent_id / seller_agent_id (agents), the deal id for assigned work
+//   listings    listings.agent_id (agents), the listing id for assigned work
+//   shopping    showing_requests of the CONTACTS in scope (contacts.agent_id — agents; showing_requests names no agent)
+//   academy     learning_assignments.agent_user_id (users)
+//   support     support_tickets.agent_id (agents) or submitted_by_user_id (users)
+//   tasks       tasks.assigned_to_agent_id (agents), or a task on an assigned deal / contact / listing
+//   marketing   marketing_assets.agent_user_id (users) or team_id (teams in scope)
+// FAIL CLOSED PER AREA: a refused read is that area `{ ok: false }` with words ("could not be read"), never an empty list that
+// would read as "nothing to do" — and the other areas still show. The scope itself refusing refuses the whole board. Reads only.
+// Runs on the client the caller hands in AFTER the session gate (the tenant and the viewer come from the session).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export type AgentWorkBoardArea = "deals" | "listings" | "shopping" | "academy" | "support" | "tasks" | "marketing"
+export const AGENT_WORK_BOARD_AREAS: ReadonlyArray<{ key: AgentWorkBoardArea; label: string; href: string }> = [
+  { key: "deals", label: "Deals and transactions", href: "/dashboard/transactions" },
+  { key: "listings", label: "Listings", href: "/dashboard/listings" },
+  { key: "shopping", label: "Buyer shopping", href: "/crm" },
+  { key: "academy", label: "Academy progress", href: "/academy" },
+  { key: "support", label: "Support tickets", href: "/dashboard/support" },
+  { key: "tasks", label: "Open tasks", href: "/dashboard/tasks" },
+  { key: "marketing", label: "Marketing", href: "/dashboard/marketing" },
+]
+export interface AgentWorkBoardItem {
+  id: string
+  title: string
+  /** Plain words (never a raw status code) — the caller shows it as is. */
+  status: string | null
+  when: string | null
+  /** Whose work it is, as a person's name (null when the row names nobody the board can place). */
+  owner: string | null
+  href: string | null
+}
+export type AgentWorkBoardSection = { ok: true; items: AgentWorkBoardItem[] } | { ok: false; error: string }
+export interface AgentWorkBoard {
+  kind: AgentWorkListScope["kind"]
+  basis: string[]
+  /** How many agents' work the board covers (the viewer's own included when they have an agents row). */
+  agentCount: number
+  areas: Record<AgentWorkBoardArea, AgentWorkBoardSection>
+}
+
+/**
+ * WHOSE COMMISSION BOARD (wave 159 round QZ, lane QQ). The team page's leaderboard tier, read off the viewer's LIST SCOPE. CLAUDE.md
+ * §5: commission amounts are shown to the team lead for THEIR teams — never the brokerage's. The page's own tier answers "brokerage"
+ * for a team lead (TENANT_ADMIN_USER_TYPES holds team_lead), so the board said "brokerage-wide" to a lead and asked the tenant's
+ * whole ledger, leaving row security to narrow it. Here a scope of led teams gives those teams' agents (agents.id — the class
+ * agent_commissions.agent_id holds) and their team ids; a scope that could not be read HOLDS the board (never the brokerage's in its
+ * place); every other scope keeps the page's tier. Platform staff keep the page's tier (their reach is the support grant, judged
+ * elsewhere). Pure: the scope was resolved by resolveAgentWorkListScope.
+ */
+export type CommissionBoardTier = "brokerage" | "team" | "self" | "none"
+export function commissionBoardReach(input: { tier: CommissionBoardTier; scope: AgentWorkListScope | null; platformStaff: boolean }):
+  { tier: CommissionBoardTier | "held"; agentIds: string[] | null; teamIds: string[] } {
+  const unchanged = { tier: input.tier, agentIds: null, teamIds: [] as string[] }
+  if (input.platformStaff || input.tier === "self" || input.tier === "none") return unchanged
+  if (!input.scope) return { tier: "held", agentIds: [], teamIds: [] }
+  if (input.scope.kind === "teams") return { tier: "team", agentIds: [...input.scope.agentIds], teamIds: [...input.scope.teamIds] }
+  return unchanged
+}
+
+/** "under_contract" → "Under contract"; null stays null. A status is a word on the board, never a code. */
+const boardWords = (s: unknown): string | null => {
+  const t = String(s ?? "").trim()
+  if (!t) return null
+  const w = t.replace(/[_-]+/g, " ").toLowerCase()
+  return w.charAt(0).toUpperCase() + w.slice(1)
+}
+
+export async function loadAgentWorkBoard(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  opts?: { limit?: number },
+): Promise<{ ok: true; board: AgentWorkBoard } | { ok: false; error: string }> {
+  const listed = await resolveAgentWorkListScope(svc, viewer)
+  if (!listed.ok) return { ok: false, error: listed.error }
+  const scope = listed.scope
+  if (scope.kind === "none" || scope.kind === "lead_desk") return { ok: false, error: "Your seat does not oversee any agent's work." }
+  const limit = Math.min(Math.max(opts?.limit ?? 8, 1), 50)
+  const brokerageId = scope.brokerageId
+  const refused = (what: string): AgentWorkBoardSection => ({ ok: false, error: `${what} could not be read right now — this part of the board is held until it can.` })
+  type R = Record<string, any>
+  const ownerAgent: Array<string | null> = [], ownerUser: Array<string | null> = []
+  const rowsOf = (res: { data: unknown; error: unknown }): R[] | null => (res.error ? null : ((res.data ?? []) as R[]))
+
+  const [dealsRes, listingsRes, academyRes, supportRes, tasksRes, marketingRes, contactsRes] = await Promise.all([
+    applyAgentWorkListScope(svc.from("transactions").select("id, property_address, deal_name, status, stage, agent_id, estimated_close_date, updated_at").eq("brokerage_id", brokerageId).is("deleted_at", null),
+      scope, { agents: ["agent_id", "buyer_agent_id", "seller_agent_id"], record: "deal" }).order("updated_at", { ascending: false }).limit(limit),
+    applyAgentWorkListScope(svc.from("listings").select("id, address, city, status, agent_id, list_price, updated_at").eq("brokerage_id", brokerageId).is("deleted_at", null),
+      scope, { agent: "agent_id", record: "listing" }).order("updated_at", { ascending: false }).limit(limit),
+    applyAgentWorkListScope(svc.from("learning_assignments").select("id, agent_user_id, module_id, status, due_at, completed_at, created_at, learning_modules ( title )").eq("brokerage_id", brokerageId).is("dismissed_at", null),
+      scope, { user: "agent_user_id" }).order("created_at", { ascending: false }).limit(limit),
+    applyAgentWorkListScope(svc.from("support_tickets").select("id, subject, status, priority, agent_id, submitted_by_user_id, created_at").eq("brokerage_id", brokerageId),
+      scope, { agent: "agent_id", user: "submitted_by_user_id" }).order("created_at", { ascending: false }).limit(limit),
+    applyAgentWorkListScope(svc.from("tasks").select("id, title, status, priority, due_date, assigned_to_agent_id, transaction_id, contact_id, listing_id").eq("brokerage_id", brokerageId).is("completed_at", null),
+      scope, { agent: "assigned_to_agent_id", records: [{ kind: "deal", column: "transaction_id" }, { kind: "contact", column: "contact_id" }, { kind: "listing", column: "listing_id" }] })
+      .order("due_date", { ascending: true }).limit(limit),
+    applyAgentWorkListScope(svc.from("marketing_assets").select("id, asset_name, asset_type, approval_status, agent_user_id, team_id, created_at").eq("brokerage_id", brokerageId),
+      scope, { user: "agent_user_id", team: "team_id" }).order("created_at", { ascending: false }).limit(limit),
+    applyAgentWorkListScope(svc.from("contacts").select("id, first_name, last_name, agent_id").eq("brokerage_id", brokerageId).is("deleted_at", null),
+      scope, { agent: "agent_id", record: "contact" }).limit(500),
+  ])
+
+  const areas = {} as Record<AgentWorkBoardArea, AgentWorkBoardSection>
+  const deals = rowsOf(dealsRes)
+  areas.deals = deals ? { ok: true, items: deals.map((d) => { ownerAgent.push(d.agent_id ?? null); return { id: d.id, title: String(d.property_address ?? d.deal_name ?? "Untitled deal"), status: boardWords(d.stage ?? d.status), when: d.estimated_close_date ?? null, owner: d.agent_id ?? null, href: `/dashboard/transactions/${d.id}` } }) } : refused("Deals")
+  const listings = rowsOf(listingsRes)
+  areas.listings = listings ? { ok: true, items: listings.map((l) => { ownerAgent.push(l.agent_id ?? null); return { id: l.id, title: [l.address, l.city].filter(Boolean).join(", ") || "Untitled listing", status: boardWords(l.status), when: l.updated_at ?? null, owner: l.agent_id ?? null, href: `/dashboard/listings/${l.id}` } }) } : refused("Listings")
+  const support = rowsOf(supportRes)
+  areas.support = support ? { ok: true, items: support.map((t) => { ownerAgent.push(t.agent_id ?? null); ownerUser.push(t.submitted_by_user_id ?? null); return { id: t.id, title: String(t.subject ?? "Support ticket"), status: boardWords(t.status), when: t.created_at ?? null, owner: t.agent_id ?? (t.submitted_by_user_id ? `u:${t.submitted_by_user_id}` : null), href: "/dashboard/support" } }) } : refused("Support tickets")
+  const tasks = rowsOf(tasksRes)
+  areas.tasks = tasks ? { ok: true, items: tasks.map((t) => { ownerAgent.push(t.assigned_to_agent_id ?? null); return { id: t.id, title: String(t.title ?? "Task"), status: boardWords(t.priority ? `${t.priority} priority` : t.status), when: t.due_date ?? null, owner: t.assigned_to_agent_id ?? null, href: t.transaction_id ? `/dashboard/transactions/${t.transaction_id}` : "/dashboard/tasks" } }) } : refused("Tasks")
+  const marketing = rowsOf(marketingRes)
+  areas.marketing = marketing ? { ok: true, items: marketing.map((m) => { ownerUser.push(m.agent_user_id ?? null); return { id: m.id, title: String(m.asset_name ?? boardWords(m.asset_type) ?? "Marketing piece"), status: boardWords(m.approval_status), when: m.created_at ?? null, owner: m.agent_user_id ? `u:${m.agent_user_id}` : null, href: "/dashboard/marketing" } }) } : refused("Marketing")
+
+  // Academy: the module's title rides the tenant-pinned assignment read as its embed (learning_assignments.module_id → learning_modules,
+  // the one FK — the same read app/actions/admin/staff-360.ts makes). A module row with no tenant is the platform's and is
+  // still reached that way; a second, unpinned read of the catalog by id is not made.
+  const academy = rowsOf(academyRes)
+  if (!academy) areas.academy = refused("Academy progress")
+  else {
+    const titleOf = (a: R): string | null => { const m = Array.isArray(a.learning_modules) ? a.learning_modules[0] : a.learning_modules; return m && typeof m.title === "string" && m.title.trim() ? m.title : null }
+    areas.academy = { ok: true, items: academy.map((a) => { ownerUser.push(a.agent_user_id ?? null); return { id: a.id, title: titleOf(a) ?? "An assigned Academy module", status: a.completed_at ? "Completed" : boardWords(a.status), when: a.due_at ?? a.created_at ?? null, owner: a.agent_user_id ? `u:${a.agent_user_id}` : null, href: "/academy" } }) }
+  }
+
+  // Buyer shopping: the showing requests of the contacts in scope (a showing request names its contact, never an agent).
+  const contacts = rowsOf(contactsRes)
+  if (!contacts) areas.shopping = refused("Buyer shopping")
+  else if (contacts.length === 0) areas.shopping = { ok: true, items: [] }
+  else {
+    const byContact = new Map(contacts.map((c) => [c.id, c]))
+    const sr = await svc.from("showing_requests").select("id, contact_id, property_address, property_city, status, requested_date, created_at").eq("brokerage_id", brokerageId)
+      .in("contact_id", [...byContact.keys()]).order("created_at", { ascending: false }).limit(limit)
+    const shown = rowsOf(sr)
+    areas.shopping = shown ? { ok: true, items: shown.map((s) => {
+      const c = byContact.get(s.contact_id)
+      ownerAgent.push(c?.agent_id ?? null)
+      const who = [c?.first_name, c?.last_name].filter(Boolean).join(" ") || "A buyer"
+      return { id: s.id, title: `${who} — ${[s.property_address, s.property_city].filter(Boolean).join(", ") || "a home"}`, status: boardWords(s.status), when: s.requested_date ?? s.created_at ?? null, owner: c?.agent_id ?? null, href: `/crm/contacts/${s.contact_id}` }
+    }) } : refused("Buyer shopping")
+  }
+
+  // Owners as NAMES (agents.id → their person; users.id directly) — never an id on the board. A refused name read leaves the
+  // owner blank ("names could not be read" is cosmetic; the rows themselves were scoped above).
+  const agentIds = [...new Set(ownerAgent.filter((x): x is string => !!x))]
+  const agentRows = agentIds.length ? await svc.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).in("id", agentIds) : { data: [], error: null }
+  const agentUser = new Map(((agentRows.error ? [] : agentRows.data ?? []) as R[]).map((a) => [a.id, a.user_id as string | null]))
+  const userIds = [...new Set([...agentUser.values(), ...ownerUser].filter((x): x is string => !!x))]
+  const userRows = userIds.length ? await svc.from("users").select("id, first_name, last_name").eq("brokerage_id", brokerageId).in("id", userIds) : { data: [], error: null }
+  const nameOf = new Map(((userRows.error ? [] : userRows.data ?? []) as R[]).map((u) => [u.id, [u.first_name, u.last_name].filter(Boolean).join(" ") || null]))
+  for (const key of Object.keys(areas) as AgentWorkBoardArea[]) {
+    const section = areas[key]
+    if (!section.ok) continue
+    for (const item of section.items) {
+      const o = item.owner
+      item.owner = !o ? null : o.startsWith("u:") ? nameOf.get(o.slice(2)) ?? null : nameOf.get(agentUser.get(o) ?? "") ?? null
+    }
+  }
+  return { ok: true, board: { kind: scope.kind, basis: scope.basis, agentCount: scope.agentIds.length, areas } }
 }
 
 /**

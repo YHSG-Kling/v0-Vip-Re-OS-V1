@@ -1,6 +1,5 @@
 "use server"
 
-import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 import { handleError } from "@/lib/errors"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
@@ -67,17 +66,24 @@ export async function getTasks(params?: {
       return { success: false, error: "Your account is not linked to a brokerage yet.", tasks: [] }
     }
 
-    // tasks.assigned_to_agent_id → agents.id. Resolved from the session, never
-    // substituted from users.id.
-    let assigneeFilter: string | undefined
-    if (isAdminOrBroker({ user_type: ctx.userType })) {
-      assigneeFilter = params?.assignedTo
-    } else {
-      if (!ctx.agentId) return { success: false, error: "Agent profile not found", tasks: [] }
-      assigneeFilter = ctx.agentId
+    // WAVE 159 ROUND QZ (lane QQ — directive §2: team leads see their agents' tasks "not … cross-team visibility"; OC-5 / R6 TC
+    // arm: a coordinator works ASSIGNED records only). The assignee scope was isAdminOrBroker: a team lead read EVERY task of the
+    // tenant and any agent's worklist by id, an office broker every office's, and a coordinator with no agents row got "Agent
+    // profile not found" instead of the tasks on the deals assigned to them. THE list scope decides now
+    // (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope) — tasks.assigned_to_agent_id (agents.id) in scope, or a task
+    // hanging off an assigned deal / contact / listing — read on the service client AFTER that session gate. `assignedTo` only
+    // NARROWS, to an agent inside the scope. A scope that cannot be read refuses (fail closed).
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const supabase = createServiceClient()
+    const listed = await resolveAgentWorkListScope(supabase, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listed.ok) return { success: false, error: listed.error, tasks: [] }
+    const scope = listed.scope
+    if (scope.kind === "none" || scope.kind === "lead_desk") return { success: false, error: "Your seat does not have a task list.", tasks: [] }
+    const assigneeFilter = params?.assignedTo
+    if (assigneeFilter && scope.kind !== "tenant" && !scope.agentIds.includes(assigneeFilter)) {
+      return { success: false, error: "That agent's tasks are outside your team or office.", tasks: [] }
     }
-
-    const supabase = await createClient()
 
     // `agents` has NO first_name / last_name (verified against
     // information_schema) — the assignee's name lives on `users`, reached
@@ -86,13 +92,15 @@ export async function getTasks(params?: {
     // threw on every call and the task list rendered as "no tasks".
     // The !tasks_assigned_to_agent_id_fkey hint stays: `tasks` has TWO FKs to
     // agents (assigned_to_agent_id and created_by_agent_id).
-    let query = supabase
-      .from("tasks")
-      .select(
-        "*, assigned_agent:agents!tasks_assigned_to_agent_id_fkey(id, users:user_id(first_name, last_name))",
-      )
-      .eq("brokerage_id", ctx.brokerageId)
-      .order("due_date", { ascending: true })
+    let query = applyAgentWorkListScope(
+      supabase
+        .from("tasks")
+        .select(
+          "*, assigned_agent:agents!tasks_assigned_to_agent_id_fkey(id, users:user_id(first_name, last_name))",
+        ),
+      scope,
+      { agent: "assigned_to_agent_id", records: [{ kind: "deal", column: "transaction_id" }, { kind: "contact", column: "contact_id" }, { kind: "listing", column: "listing_id" }] },
+    ).order("due_date", { ascending: true })
 
     if (assigneeFilter) query = query.eq("assigned_to_agent_id", assigneeFilter)
     if (params?.contactId) query = query.eq("contact_id", params.contactId)
@@ -180,11 +188,14 @@ export async function getTaskById(
     if (!ctx.brokerageId) {
       return { success: false, error: "Your account is not linked to a brokerage yet." }
     }
-    const isTenantAdmin = isAdminOrBroker({ user_type: ctx.userType })
-    // Fail closed: a non-admin seat with no agents row can own nothing.
-    if (!isTenantAdmin && !ctx.agentId) return { success: false, error: "Agent profile not found" }
-
-    const supabase = await createClient()
+    // WAVE 159 ROUND QZ (lane QQ): the SAME scope as getTasks above, record by record — the list scope's pure twin
+    // (agentWorkInListScope), so a team lead opens their led teams' tasks and not another team's, an office broker their
+    // office's, a coordinator a task on an assigned deal / contact / listing. Read on the service client after the gate.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const supabase = createServiceClient()
+    const listed = await resolveAgentWorkListScope(supabase, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listed.ok) return { success: false, error: listed.error }
 
     // The disambiguated embed getTasks uses (see the comment above its query):
     // `tasks` has TWO FKs to agents, so a bare embed is PGRST201.
@@ -199,7 +210,13 @@ export async function getTaskById(
 
     if (error) throw error
     if (!data) return { success: false, error: "Task not found in your brokerage" }
-    if (!isTenantAdmin && data.assigned_to_agent_id !== ctx.agentId) {
+    const row = data as { assigned_to_agent_id?: string | null; transaction_id?: string | null; contact_id?: string | null; listing_id?: string | null }
+    const inScope = agentWorkInListScope(listed.scope, { brokerageId: ctx.brokerageId, agentId: row.assigned_to_agent_id ?? null })
+      || (["deal", "contact", "listing"] as const).some((kind) => {
+        const id = kind === "deal" ? row.transaction_id : kind === "contact" ? row.contact_id : row.listing_id
+        return !!id && agentWorkInListScope(listed.scope, { brokerageId: ctx.brokerageId, record: { kind, id }, agentId: null, userId: null })
+      })
+    if (!inScope) {
       // Deliberately the not-found string — do not leak that the id exists.
       return { success: false, error: "Task not found in your brokerage" }
     }
@@ -341,8 +358,22 @@ export async function updateTask(params: {
       const isOwner =
         !!ctx.agentId &&
         (before.assigned_to_agent_id === ctx.agentId || before.created_by_agent_id === ctx.agentId)
-      if (!isOwner && !isAdminOrBroker({ user_type: ctx.userType })) {
-        return { success: false, error: "Forbidden: not your task to reassign" }
+      if (!isOwner) {
+        // WAVE 159 ROUND QZ (lane QQ — "assist through scoped assignment/oversight rights, not ownership theft or cross-team
+        // visibility"): stepping in on SOMEONE ELSE's task was isAdminOrBroker, so a team lead could take any team's task and
+        // hand it to anyone in the tenant. The overseer must reach BOTH ends — the task's current assignee and the new one —
+        // through the one list scope (a team lead their led teams, an office broker their office, the tenant owner the tenant);
+        // a read-only scope (the compliance officer's) never reassigns. A scope that cannot be read refuses (fail closed).
+        if (!isAdminOrBroker({ user_type: ctx.userType })) return { success: false, error: "Forbidden: not your task to reassign" }
+        const { createServiceClient } = await import("@/lib/supabase/service")
+        const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+        const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+        if (!listed.ok) return { success: false, error: listed.error }
+        const s = listed.scope
+        const reaches = (agentId: string | null | undefined) => !!agentId && agentWorkInListScope(s, { brokerageId: ctx.brokerageId, agentId })
+        if (!s.canWrite || !reaches(before.assigned_to_agent_id) || !reaches(params.assignedTo)) {
+          return { success: false, error: "You can reassign tasks only between agents on your own team or in your own office." }
+        }
       }
     }
 

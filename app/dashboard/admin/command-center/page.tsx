@@ -529,7 +529,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
           tier-parity rule); the server action re-enforces it. In-app only. */}
       {brokerageId && !isSuperadmin && (
         <div className="mx-6 mt-4">
-          <TeamAnnouncementComposer canChooseScope={isAdminOrBroker({ user_type: userType })} />
+          <TeamAnnouncementComposer />
         </div>
       )}
       {/* RESOURCE ALLOCATION (wave 106A) — the open recommendations a human decides; admin roster only. */}

@@ -965,37 +965,51 @@ export async function getTeamDashboard(teamId: string) {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
 
-  const supabase = await createClient()
+  // WAVE 159 ROUND QZ (lane QQ — CLAUDE.md §4 "Teams see only their own board"; directive §2 "not … cross-team visibility",
+  // §4 "Commission roster is historical/finance attribution, not current operational team reach"). This roll-up read ANY team
+  // of the tenant for ANY seat (a team lead opened another team's members and open deals by id), and it took the team's
+  // members from team_members — the commission SPLIT roster, which a transfer leaves behind (wave 159 ZA2). Now:
+  //   · WHO: the one list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope) must cover the team — the tenant
+  //     (owner, compliance read), a team lead's LED teams, an office broker's granted teams or a team based in their office.
+  //     Anyone else (an agent, a coordinator, another team's lead) is refused in words. A scope that cannot be read refuses.
+  //   · WHAT: the team's agents NOW (agents.team_id — the operational column), and their open deals, tenant-pinned, read on
+  //     the service client after that gate, each read's error read (a refused read throws; the page renders the row as before).
+  const svc = createServiceClient()
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!listed.ok) throw new Error(listed.error)
+  const scope = listed.scope
 
-  const { data: team } = await supabase
+  const { data: team, error: teamErr } = await svc
     .from("teams")
     .select("*")
     .eq("id", teamId)
     .eq("brokerage_id", auth.brokerageId)
-    .single()
-
+    .maybeSingle()
+  if (teamErr) throw new Error("The team could not be read right now.")
   if (!team) throw new Error("Team not found")
+  const teamOffice = (team as { location_id?: string | null }).location_id ?? null
+  const teamInOversight = scope.kind === "tenant"
+    || ((scope.kind === "teams" || scope.kind === "offices") && (scope.teamIds.includes(teamId) || (!!teamOffice && scope.locationIds.includes(teamOffice))))
+  if (!teamInOversight) throw new Error("This team is outside your oversight — a team lead sees the teams they lead, and an office broker the teams of their office.")
 
-  // team_members junction table
-  const { data: teamMemberRows } = await supabase
-    .from("team_members")
-    .select("agent_id")
+  const { data: teamMembers, error: membersErr } = await svc
+    .from("agents")
+    .select("*")
+    .eq("brokerage_id", auth.brokerageId)
     .eq("team_id", teamId)
-    .eq("is_active", true)
+  if (membersErr) throw new Error("The team's agents could not be read right now.")
+  const agentIds = ((teamMembers ?? []) as Array<{ id: string }>).map((a) => a.id)
 
-  const agentIds = teamMemberRows?.map((r) => r.agent_id) || []
-
-  const { data: teamMembers } = agentIds.length > 0
-    ? await supabase.from("agents").select("*").in("id", agentIds)
-    : { data: [] }
-
-  const { data: teamTransactions } = agentIds.length > 0
-    ? await supabase
+  const { data: teamTransactions, error: txErr } = agentIds.length > 0
+    ? await svc
         .from("transactions")
         .select("*")
+        .eq("brokerage_id", auth.brokerageId)
         .in("agent_id", agentIds)
         .not("status", "in", `(${TRANSACTION_STATUSES_TERMINAL.join(",")})`)
-    : { data: [] }
+    : { data: [] as any[], error: null }
+  if (txErr) throw new Error("The team's open deals could not be read right now.")
 
   return {
     team,
@@ -1005,7 +1019,7 @@ export async function getTeamDashboard(teamId: string) {
       totalMembers: teamMembers?.length || 0,
       activeTransactions: teamTransactions?.length || 0,
       totalVolume:
-        teamTransactions?.reduce(
+        (teamTransactions as Array<{ purchase_price?: number | null }> | null)?.reduce(
           (sum, t) => sum + (t.purchase_price || 0),
           0
         ) || 0,

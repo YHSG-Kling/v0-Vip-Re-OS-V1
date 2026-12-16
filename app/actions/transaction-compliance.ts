@@ -67,6 +67,28 @@ async function sessionAgentOnDeal(
 /** The row version a compliance officer edits (OC-4): the check's last change, or its creation when it was never changed. */
 const checkVersionOf = (row: { updated_at?: string | null; created_at?: string | null }): string | null => row.updated_at ?? row.created_at ?? null
 
+/** The deal timeline's activity type for an evidence submission — ONE spelling, written by submitComplianceEvidence and read below. */
+const EVIDENCE_SUBMITTED_ACTIVITY = "compliance_evidence_submitted"
+
+/**
+ * WAVE 159 · ROUND QZ · LANE QQ (QZ05): WHO SUBMITTED EVIDENCE for this check — the users.id of every evidence entry on the deal
+ * timeline that names it (written by submitComplianceEvidence below). Tenant- and deal-pinned; a refused read is `ok: false` and
+ * the caller changes nothing (fail closed — "nobody checked" never reads as "nobody submitted"). Not exported ("use server").
+ */
+async function evidenceSubmittersOf(
+  svc: ReturnType<typeof createServiceClient>,
+  at: { brokerageId: string; transactionId: string; checkId: string },
+): Promise<{ ok: true; userIds: Set<string> } | { ok: false }> {
+  const { data, error } = await svc.from("transaction_timeline").select("performed_by, metadata")
+    .eq("transaction_id", at.transactionId).eq("brokerage_id", at.brokerageId).eq("activity_type", EVIDENCE_SUBMITTED_ACTIVITY)
+  if (error) return { ok: false }
+  const userIds = new Set<string>()
+  for (const r of (data ?? []) as Array<{ performed_by?: string | null; metadata?: { check_id?: string | null } | null }>) {
+    if (r.metadata?.check_id === at.checkId && r.performed_by) userIds.add(r.performed_by)
+  }
+  return { ok: true, userIds }
+}
+
 /**
  * OC-4 (owner, wave 159 resume — "a compliance officer is NOT read-only"): a compliance officer CORRECTS a deal's compliance check
  * through the ONE compliance write (lib/auth/agent-work-oversight.ts withComplianceWrite): their CURRENT grant is checked against
@@ -238,7 +260,7 @@ export async function updateComplianceCheck(params: {
   // Get current check for context (a refused read is said, never read as "not found")
   const { data: check, error: checkErr } = await supabase
     .from("transaction_compliance_log")
-    .select("id, check_type, check_label, status, is_blocking, updated_at, created_at")
+    .select("id, check_type, check_label, status, is_blocking, checked_by, updated_at, created_at")
     .eq("id", params.checkId)
     .eq("transaction_id", params.transactionId)
     .eq("brokerage_id", brokerageId)
@@ -262,28 +284,40 @@ export async function updateComplianceCheck(params: {
     if (!own.ok) return { success: false, error: "Nothing was changed: we could not confirm whether you are an agent on this deal right now. Try again in a moment." }
     actorIsDealAgent = own.onDeal
   }
+  // WAVE 159 · ROUND QZ · LANE QQ (QZ05 — no self-certification): verifying a BLOCKING row is a reviewer's act (the override roster
+  // — the tenant admin roster minus team_lead), and never the act of the person who SUBMITTED its evidence. Who submitted is read
+  // from the row (a row in review names its submitter in checked_by) and from the deal timeline's evidence entries for this check;
+  // a refused timeline read changes nothing (fail closed). Asked only where it can matter (a pass of a blocking row).
+  const mayReview = COMPLIANCE_OVERRIDE_USER_TYPES.has(String(ctx.userType ?? "").toLowerCase())
+  let actorSubmittedEvidence = false
+  if (params.status === STATUS_PASS && check.is_blocking === true) {
+    const submitted = await evidenceSubmittersOf(supabase, { brokerageId, transactionId: params.transactionId, checkId: params.checkId })
+    if (!submitted.ok) return { success: false, error: "Nothing was changed: we could not confirm who submitted this check's evidence right now. Try again in a moment." }
+    actorSubmittedEvidence = submitted.userIds.has(String(user.id ?? ""))
+      || (check.status === STATUS_NEEDS_REVIEW && (check as { checked_by?: string | null }).checked_by === user.id)
+  }
   const decision = decideComplianceCheckChange({
     checkType: String(check.check_type ?? ""), isBlocking: check.is_blocking === true, toStatus: params.status,
-    actorMayOverride: COMPLIANCE_OVERRIDE_USER_TYPES.has(String(ctx.userType ?? "").toLowerCase()), reason: params.resolutionNotes ?? null,
-    actorIsDealAgent,
+    actorMayOverride: mayReview, reason: params.resolutionNotes ?? null,
+    actorIsDealAgent, actorMayReview: mayReview, actorSubmittedEvidence,
   })
   if (!decision.ok) {
     // LAW 5: a refused attempt to clear one's own deal's blocking row is evidence — who tried, which check, from → to, and the rule
     // that refused it (plane "closing", verdict "blocked" → DENY). The row is the attempt's only write; the check is untouched.
-    if (decision.code === "deal_agent_self_clear") {
+    if (decision.code === "deal_agent_self_clear" || decision.code === "evidence_self_verify") {
       const { recordNonAction, governanceRecord } = await import("@/lib/kernel/action-ledger")
       const rec = await recordNonAction({
         brokerageId, domain: "compliance", decision: "do_nothing",
         actor: { type: "user", userId: user.id },
         subject: { type: "transaction", id: params.transactionId, ref: String(check.check_type ?? params.checkId) },
         reasonCode: "HUMAN_REQUESTED", riskClass: "LEGAL", systemSource: "compliance_self_clear_refused",
-        reasonDetail: `refused: an agent on this deal asked to mark the blocking check "${String(check.check_label ?? check.check_type ?? "")}" ${params.status}`.slice(0, 500),
+        reasonDetail: `refused: ${decision.code === "evidence_self_verify" ? "the person who submitted its evidence" : "an agent on this deal"} asked to mark the blocking check "${String(check.check_label ?? check.check_type ?? "")}" ${params.status}`.slice(0, 500),
         detail: {
           check_id: params.checkId, check_type: check.check_type, check_label: check.check_label, from: check.status, to: params.status, user_type: ctx.userType, blocking: check.is_blocking,
           governance: governanceRecord({
             plane: "closing", verdict: "blocked", scope: { brokerageId, userId: user.id }, actor: { type: "user", id: user.id },
             entity: { type: "transaction_compliance_log", id: params.checkId, version: checkVersionOf(check as { updated_at?: string | null; created_at?: string | null }) },
-            objective: `compliance.check.${params.status}`, policyConstraints: ["decideComplianceCheckChange: a deal's own agent never clears its blocking compliance check"],
+            objective: `compliance.check.${params.status}`, policyConstraints: [decision.code === "evidence_self_verify" ? "decideComplianceCheckChange: the submitter of a blocking check's evidence never verifies it" : "decideComplianceCheckChange: a deal's own agent never clears its blocking compliance check"],
             rationale: decision.reason, trustClass: "authorized_human",
           }),
         },
@@ -734,4 +768,162 @@ export async function batchPassComplianceChecks(params: {
   revalidatePath("/dashboard/compliance")
 
   return { success: true, updated, refused }
+}
+
+// ─── SUBMIT EVIDENCE FOR A COMPLIANCE ITEM ──────────────────────────────────────
+//
+// WAVE 159 · ROUND QZ · LANE QQ (gate QZ05). Owner (verbatim): "agents should be able to provide any blocking closing compliance
+// item as well as the transaction coordinator since they work with the deals contacts directly". Directive §2: "Assigned agent and
+// TC may supply, correct, upload and submit any blocking item; assigned authorized reviewer may mark verified when policy permits.
+// Compliance can read/write/save all tenant deals including post-close within its grant. Distinguish submitting evidence from
+// independently attesting disputed or legally material facts. No self-certification of fabricated or incomplete evidence;
+// auto-pass objectively verified matching items."
+//
+// THE DOOR. Who: the deal desk (complianceDesk above — the deal's agent on any side, their team lead, the office's broker, the
+// coordinator the deal is ASSIGNED to, the compliance officer inside their grant). What: evidence for ONE item — a document already
+// in THIS deal's file (a deal upload, transaction_documents; or a scanned deal-file document, documents) and/or a written note —
+// never the verdict. Then exactly one of:
+//   · VERIFIED BY RULE (pass): the evidence is a scanned deal-file document the pure rule (lib/transactions/closing-compliance-core.ts
+//     decideEvidenceAutoVerify) proves IS the item — the matching classification read with high confidence, final, not replaced,
+//     fully signed where it carries signatures. Recorded as the rule's verification (resolved_by stays empty — no person attested).
+//   · IN REVIEW (needs_review): everything else. checked_by names the submitter; a reviewer (the compliance officer or a broker who
+//     is not on the deal — updateComplianceCheck) verifies it, and the submitter is refused if they try (no self-certification).
+// Never: a computed row (it re-checks from the documents), a row already verified or waived, a document from another deal or
+// tenant. Works after the deal closes — a post-close item can still be supplied, and the close gate (closing-proof, canProceedToClosingPrep)
+// still holds any blocking row in review. Ledgered (law 5: compliance.evidence.submit), compare-and-set on the row's status, counted.
+const EVIDENCE_NOTE_MIN_CHARS = 20
+
+export async function submitComplianceEvidence(params: {
+  checkId: string
+  transactionId: string
+  /** A document already in THIS deal's file. `source` "deal_upload" (default) = the deal page's uploads (transaction_documents);
+   *  "deal_file" = the scanned deal-file document (documents) the closing checks read. */
+  documentId?: string | null
+  source?: "deal_upload" | "deal_file"
+  /** What the evidence shows, in the submitter's words (at least 20 characters when no document is attached). */
+  note?: string | null
+}): Promise<{ success: boolean; error?: string; status?: "pass" | "needs_review"; verifiedByRule?: boolean; message?: string }> {
+  if (!isValidUUID(params.checkId)) return { success: false, error: "Invalid check ID" }
+  if (!isValidUUID(params.transactionId)) return { success: false, error: "Invalid transaction ID" }
+  if (params.documentId && !isValidUUID(params.documentId)) return { success: false, error: "That document could not be found on this deal." }
+  const note = String(params.note ?? "").trim()
+  if (!params.documentId && note.length < EVIDENCE_NOTE_MIN_CHARS) {
+    return { success: false, error: `Attach a document from this deal, or describe the evidence in at least ${EVIDENCE_NOTE_MIN_CHARS} characters.` }
+  }
+
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { success: false, error: "Not authenticated" }
+  const brokerageId = ctx.brokerageId
+  const userId = ctx.userId
+  const desk = await complianceDesk(ctx, params.transactionId)
+  if (!desk.ok) return { success: false, error: desk.error }
+
+  const supabase = createServiceClient()
+  const { data: check, error: checkErr } = await supabase
+    .from("transaction_compliance_log")
+    .select("id, check_type, check_label, status, is_blocking")
+    .eq("id", params.checkId).eq("transaction_id", params.transactionId).eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (checkErr) return { success: false, error: "The compliance check could not be read right now — nothing was changed. Try again in a moment." }
+  if (!check) return { success: false, error: "Compliance check not found" }
+  const row = check as { id: string; check_type: string | null; check_label: string | null; status: string | null; is_blocking: boolean | null }
+  const label = String(row.check_label ?? "this item")
+  const { isComputedComplianceCheck, decideEvidenceAutoVerify } = await import("@/lib/transactions/closing-compliance-core")
+  if (isComputedComplianceCheck(String(row.check_type ?? ""))) {
+    return { success: false, error: `"${label}" is checked from the deal's documents — upload the corrected or executed document to the deal and it re-checks on its own.` }
+  }
+  if (row.status === STATUS_PASS || row.status === STATUS_WAIVED) {
+    return { success: false, error: `"${label}" is already ${row.status === STATUS_PASS ? "verified" : "waived"} — there is nothing to submit.` }
+  }
+
+  // The evidence document must already be in THIS deal's file, in this tenant (never another deal's or another tenant's).
+  const rd = await import("@/lib/compliance/required-documents")
+  let documentFact: Parameters<typeof decideEvidenceAutoVerify>[0]["document"] = null
+  let documentWords: string | null = null
+  if (params.documentId) {
+    if ((params.source ?? "deal_upload") === "deal_file") {
+      const { data: doc, error: docErr } = await supabase.from("documents")
+        .select("id, transaction_id, classification, classification_confidence, status, signature_completeness, metadata")
+        .eq("id", params.documentId).eq("brokerage_id", brokerageId).maybeSingle()
+      if (docErr) return { success: false, error: "The document could not be read right now — nothing was changed. Try again in a moment." }
+      const d = doc as { transaction_id?: string | null; classification?: string | null; classification_confidence?: string | null; status?: string | null; signature_completeness?: unknown; metadata?: unknown } | null
+      if (!d || d.transaction_id !== params.transactionId) return { success: false, error: "That document is not in this deal's file." }
+      documentFact = {
+        classification: d.classification ?? null, classificationConfidence: d.classification_confidence ?? null, status: d.status ?? null,
+        superseded: rd.isSupersededDocument(d.metadata), signatureBearing: rd.classificationCarriesSignatures(d.classification ?? null),
+        signatureCompleteness: d.signature_completeness ?? null,
+      }
+      documentWords = rd.documentClassificationLabel(d.classification ?? null)
+    } else {
+      const { data: up, error: upErr } = await supabase.from("transaction_documents")
+        .select("id, transaction_id, doc_label, doc_type, status")
+        .eq("id", params.documentId).eq("brokerage_id", brokerageId).maybeSingle()
+      if (upErr) return { success: false, error: "The document could not be read right now — nothing was changed. Try again in a moment." }
+      const u = up as { transaction_id?: string | null; doc_label?: string | null; doc_type?: string | null; status?: string | null } | null
+      if (!u || u.transaction_id !== params.transactionId) return { success: false, error: "That document is not in this deal's file." }
+      if (u.status === "rejected" || u.status === "missing" || u.status === "requested") return { success: false, error: "That document was not uploaded yet, or was rejected — attach the document itself." }
+      documentWords = String(u.doc_label ?? "").trim() || "a deal upload"
+    }
+  }
+
+  // The deterministic verifier — or, failing it, a reviewer. Never the submitter's own say-so.
+  const auto = decideEvidenceAutoVerify({ checkType: String(row.check_type ?? ""), document: documentFact })
+  const stamp = new Date().toISOString()
+  const evidenceWords = [documentWords ? `document: ${documentWords}` : null, note ? `note: ${note}` : null].filter(Boolean).join("; ")
+  const toStatus: "pass" | "needs_review" = auto.verified ? STATUS_PASS : STATUS_NEEDS_REVIEW
+  const patch: Record<string, unknown> = {
+    status: toStatus, checked_by: userId, checked_at: stamp, updated_at: stamp,
+    resolution_notes: (auto.verified ? `Verified by rule (${auto.reason}). Evidence submitted — ${evidenceWords}` : `Evidence submitted for review — ${evidenceWords}`).slice(0, 2000),
+  }
+  if (auto.verified) { patch.resolved_by = null; patch.resolved_at = stamp } else { patch.resolved_by = null; patch.resolved_at = null }
+
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const wrote = await withActionLedger<{ updated: number; error: string | null }>(
+    {
+      brokerageId,
+      action: "compliance.evidence.submit",
+      actor: { type: "user", userId, agentId: ctx.agentId ?? null },
+      subject: { type: "transaction", id: params.transactionId, ref: String(row.check_type ?? params.checkId) },
+      reasonCode: "HUMAN_REQUESTED",
+      reasonDetail: `evidence for "${label}" — ${auto.verified ? "verified by rule" : "sent for review"}`.slice(0, 500),
+      riskClass: "LEGAL",
+      systemSource: "compliance_evidence",
+      idempotencyKey: `compliance-evidence:${brokerageId}:${params.checkId}:${userId}:${String(row.status)}->${toStatus}:${stamp.slice(0, 16)}`,
+      detail: {
+        check_id: params.checkId, check_type: row.check_type, check_label: row.check_label, from: row.status, to: toStatus, blocking: row.is_blocking === true,
+        user_type: ctx.userType, document_id: params.documentId ?? null, document_source: params.documentId ? (params.source ?? "deal_upload") : null,
+        note: note || null, verified_by_rule: auto.verified, rule_reason: auto.reason,
+      },
+    },
+    async () => {
+      // Compare-and-set on the status the submitter saw (a concurrent review is never overwritten), counted (CLAUDE.md §3).
+      const q = supabase.from("transaction_compliance_log").update(patch)
+        .eq("id", params.checkId).eq("transaction_id", params.transactionId).eq("brokerage_id", brokerageId)
+      const { data, error } = await (row.status === null ? q.is("status", null) : q.eq("status", row.status)).select("id")
+      return { updated: (data ?? []).length, error: error ? "The evidence could not be saved right now — nothing was changed. Try again in a moment." : null }
+    },
+    {
+      settle: (r) => r.error ? { status: "failed", outcome: "refused", error: r.error } : r.updated === 1 ? { status: "executed", outcome: toStatus } : { status: "failed", outcome: "no_row", error: "the check changed before the evidence was saved" },
+      replay: (claim) => ({ updated: 0, error: claim.kind === "refused" ? "The evidence could not be recorded, so nothing was changed. Try again in a moment." : "This evidence was just submitted — refresh to see it." }),
+    },
+  )
+  if (wrote.error) return { success: false, error: wrote.error }
+  if (wrote.updated === 0) return { success: false, error: `"${label}" changed while you were submitting — refresh and try again.` }
+
+  await sentinelWrite(supabase, supabase.from("transaction_timeline").insert({
+    transaction_id: params.transactionId,
+    brokerage_id: brokerageId,
+    activity_type: EVIDENCE_SUBMITTED_ACTIVITY,
+    description: auto.verified ? `Evidence for "${label}" verified by rule` : `Evidence for "${label}" submitted for review`,
+    performed_by: userId,
+    metadata: { check_id: params.checkId, check_type: row.check_type, previous_status: row.status, new_status: toStatus, document_id: params.documentId ?? null, verified_by_rule: auto.verified },
+    created_at: stamp,
+  }), { table: "transaction_timeline", flow: "transaction_timeline_write", reason: "timeline echo of evidence already written (counted above) — the submitter record the reviewer rule reads" })
+
+  revalidatePath(`/dashboard/transactions/${params.transactionId}`)
+  revalidatePath("/dashboard/compliance")
+  return {
+    success: true, status: toStatus, verifiedByRule: auto.verified,
+    message: auto.verified ? `"${label}" is verified — the attached document proves it.` : `"${label}" is with a reviewer now — the compliance officer or a broker who is not on the deal verifies it.`,
+  }
 }
