@@ -285,6 +285,31 @@ async function main() {
     !WIDE_CLEAR("<PageContextAssistant role={primaryRole} userId={id} />", 'launcher === "floating"', "launcher-slot-2 z-40 flex", '<FloatingVoiceFAB placement="header" />'))
   check("D POSITIVE (round-QZ screen loop) nothing floats over a wide screen inside the shell: the shell mounts the assistant with launcher=\"header\" (its own launcher renders only for \"floating\" — the portals), the mic floats below lg only and the header carries it at lg and up",
     WIDE_CLEAR(shell, ai, mic, hdr))
+  // Round-QZ screen loop (QZ01): the public tenant website was captured landing on /login at every width. The proxy let it
+  // through ('open'); the CLIENT shell kept its own seven-entry bypass list and pushed every signed-out visitor it did not
+  // name to /login — the home-value funnel, the listing landing, the forms, the video landing, the unsubscribe page too.
+  // The shell now asks the ONE public list (app/constants/auth.ts isVisitorPagePath), and serves a signed-out visitor any
+  // page the proxy serves signed out (classifyProxyPath 'public' — /listings/<uuid> keeps the shell for a signed-in seat).
+  const VISITOR_SHELL = (s: string) => /\|\|\s*isVisitorPagePath\(pathname\)/.test(s) && /classifyProxyPath\(pathname\)\s*===\s*'public'/.test(s)
+    && /&&\s*!signedOutReadable\b/.test(s) && /if\s*\(\s*!user\s*&&\s*signedOutReadable\s*\)\s*\{\s*return\s*<>\{children\}<\/>/.test(s)
+  check("D NEGATIVE POSITIVE CONTROL: the visitor finder refuses the pass-1 shell (its own bypass list, every other signed-out visitor pushed to /login)",
+    !VISITOR_SHELL("const shouldBypass = bypassRoutes.some(route => pathname.startsWith(route))\nconst needsAuth = !isLoading && !user && !userContext && !shouldBypass && !pathname.startsWith('/login')\nif (!user) { return <Spinner /> }"))
+  check("D POSITIVE (round-QZ screen loop) a visitor's page is never framed by the staff shell nor sent to /login: the shell bypasses isVisitorPagePath and renders any page the proxy serves signed out for a visitor with no session",
+    VISITOR_SHELL(shell))
+  const AUTHC = await load("app/constants/auth.ts")
+  if (typeof AUTHC.isVisitorPagePath === "function" && typeof AUTHC.classifyProxyPath === "function") {
+    const listingDetail = "/listings/0b6f1c2e-1111-4222-8333-444455556666"
+    const visitor = ["/site/larkhaven-realty", "/team/harbor-team", "/p/jordan-ellis", "/blog/first-home", "/recruiting/larkhaven-realty", "/home-value/jordan-ellis",
+      "/listing/12-harbor-way", "/forms/seller-intake", "/v/spring-reel", "/showings/feedback", "/unsubscribe", "/unsubscribe/abc123", "/privacy/request",
+      "/widget/chat", "/embed/abc", "/buyer-intake/tok", "/documents/shared/tok", "/own-plan/tok", "/vendor-invite/tok", "/legal", "/trust", "/pricing"]
+    const staff = ["/dashboard", "/dashboard/admin", "/past-clients", "/properties", "/vendor/dashboard", "/video-assistant", "/teams", "/settings/website", "/api/public/lead", listingDetail]
+    check("D POSITIVE every visitor page sampled is a visitor page (the tenant, team and agent sites, the blog, the funnels, the unsubscribe and privacy pages, the iframes, the token links)",
+      visitor.every((p) => AUTHC.isVisitorPagePath(p)), visitor.filter((p) => !AUTHC.isVisitorPagePath(p)))
+    check("D NEGATIVE no staff page, no API door and not the dual-use /listings/<uuid> page is a visitor page ('/p' never claims /past-clients or /properties, '/v' never /vendor)",
+      staff.every((p) => !AUTHC.isVisitorPagePath(p)), staff.filter((p) => AUTHC.isVisitorPagePath(p)))
+    check("D POSITIVE /listings/<uuid> stays readable signed out (the proxy's own verdict, which the shell's signedOutReadable reads)",
+      AUTHC.classifyProxyPath(listingDetail) === "public" && AUTHC.classifyProxyPath("/listings/new") === "protected")
+  } else check("D visitor-page helpers load", false, absent(`app/constants/auth.ts ${AUTHC.__err ?? "isVisitorPagePath missing"}`))
   // the header's AI button (and the voice long-press) — the shell used to flip a boolean no panel read
   const SC = await load("app/components/layout/shell-context.tsx")
   const fired = (act: (shellValue: any) => void): string[] => {

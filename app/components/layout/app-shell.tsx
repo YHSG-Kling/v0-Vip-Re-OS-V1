@@ -9,6 +9,7 @@ import { Sidebar } from './sidebar'
 import { Header } from './header'
 import { MobileBottomNav } from './mobile-bottom-nav'
 import { getNavigationForRole, resolvePrimaryRole, scopeNavigation, withoutRefusedCommandCenter, OFFICE_ACCESS_HREF, type NavScope } from '@/app/config/navigation-config'
+import { classifyProxyPath, isVisitorPagePath } from '@/app/constants/auth'
 import { Loader2, X } from 'lucide-react'
 import { PageContextAssistant } from '@/app/components/shared/page-context-assistant'
 import { CommandPalette } from '@/app/components/command-palette'
@@ -71,7 +72,13 @@ export function AppShell({ children }: AppShellProps) {
 
   // Routes that have their own layout - bypass AppShell completely
   const bypassRoutes = ['/auth', '/login', '/signup', '/portal', '/settings', '/open-house', '/qr']
-  const shouldBypass = bypassRoutes.some(route => pathname.startsWith(route))
+  // A VISITOR'S PAGE is never framed by the staff shell and never sends a signed-out visitor to /login — the ONE public
+  // list (app/constants/auth.ts isVisitorPagePath; wave 159 round QZ, gate QZ01: the public tenant website was captured
+  // landing on /login at every width, and so did every public page this list above did not happen to name).
+  const shouldBypass = bypassRoutes.some(route => pathname.startsWith(route)) || isVisitorPagePath(pathname)
+  // /listings/<uuid> is readable signed out (the proxy's own verdict) but is also the staff listing page: a signed-in seat
+  // keeps the shell, a signed-out visitor gets the page itself — never a spinner and a push to /login.
+  const signedOutReadable = classifyProxyPath(pathname) === 'public'
 
   // 8-second timeout: if still loading after 8s, surface an actionable error
   // instead of spinning forever.
@@ -126,7 +133,7 @@ export function AppShell({ children }: AppShellProps) {
   }, [user?.id])
 
   // Handle redirect in useEffect to avoid setState during render
-  const needsAuth = !isLoading && !user && !userContext && !shouldBypass && !pathname.startsWith('/login')
+  const needsAuth = !isLoading && !user && !userContext && !shouldBypass && !signedOutReadable && !pathname.startsWith('/login')
 
   useEffect(() => {
     if (needsAuth) {
@@ -167,6 +174,10 @@ export function AppShell({ children }: AppShellProps) {
 
   // If no user session — the useEffect above will redirect to /login.
   // Render a brief spinner while that redirect fires rather than blank screen.
+  // A page the proxy serves signed out (signedOutReadable) is not redirected: the visitor gets the page itself.
+  if (!user && signedOutReadable) {
+    return <>{children}</>
+  }
   if (!user) {
     return (
       <div className="flex items-center justify-center h-screen bg-background">
