@@ -261,7 +261,7 @@ export function CommandCenterClient({
                       <span className="text-xs text-muted-foreground">{pluralize(handledBy(line.manager) ?? 0, "recorded action")}</span>
                     )}
                     {line.reaped_24h > 0 && (
-                      <Badge className="bg-amber-600 text-white" title="Stuck items the manager's reaper caught & escalated">
+                      <Badge className="bg-amber-700 text-white" title="Stuck items the manager's reaper caught & escalated">
                         {line.reaped_24h} caught
                       </Badge>
                     )}
@@ -615,7 +615,7 @@ export function CommandCenterClient({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium truncate">{a.name}</span>
-                        <Badge className={risky ? "bg-red-600 text-white" : a.tier === "watch" ? "bg-amber-500 text-white" : "bg-slate-900 text-white"}>{labelOf(RETENTION_TIER_LABEL, a.tier)}</Badge>
+                        <Badge className={risky ? "bg-red-600 text-white" : a.tier === "watch" ? "bg-amber-700 text-white" : "bg-slate-900 text-white"}>{labelOf(RETENTION_TIER_LABEL, a.tier)}</Badge>
                         {a.trend && a.trend !== "stable" && (
                           <span className={"text-[11px] font-medium " + (a.trend === "declining" ? "text-red-700" : "text-green-700")}>
                             {a.trend === "declining" ? "▼ declining" : "▲ improving"}
@@ -674,7 +674,7 @@ export function CommandCenterClient({
               {data.skillBoard.agents.map((a) => (
                 <Card key={a.agentId} className={"p-3 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 " + (a.worst === "stale" ? "border-amber-200" : "")}>
                   <span className="text-sm font-medium break-words">{a.name}</span>
-                  <Badge className={"justify-self-end " + (a.worst === "stale" ? "bg-amber-600 text-white" : a.worst === "untested" ? "bg-slate-500 text-white" : "bg-slate-900 text-white")}>{a.worst === "untested" ? "unproven" : a.worst}</Badge>
+                  <Badge className={"justify-self-end " + (a.worst === "stale" ? "bg-amber-700 text-white" : a.worst === "untested" ? "bg-slate-500 text-white" : "bg-slate-900 text-white")}>{a.worst === "untested" ? "unproven" : a.worst}</Badge>
                   <span className="col-span-2 text-xs text-muted-foreground break-words">{a.areas.join(" · ")}</span>
                 </Card>
               ))}

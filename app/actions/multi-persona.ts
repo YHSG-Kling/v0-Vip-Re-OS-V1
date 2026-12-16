@@ -1004,9 +1004,9 @@ export async function getTeamDashboard(teamId: string) {
   // newer membership still counted here under the old team, and the team they moved to did not show them. A refused roster read
   // throws, never an empty team. The rows themselves are then read by id, tenant-pinned.
   const { resolveTenantAgentTeams } = await import("@/lib/kernel/resolve-user-team")
-  const roster = await resolveTenantAgentTeams(svc as never, auth.brokerageId)
-  if (!roster.ok) throw new Error("The team's agents could not be read right now.")
-  const rosterIds = roster.agents.filter((a) => a.teamId === teamId).map((a) => a.agentId)
+  const teamAgents = await resolveTenantAgentTeams(svc as never, auth.brokerageId)
+  if (!teamAgents.ok) throw new Error("The team's agents could not be read right now.")
+  const rosterIds = teamAgents.agents.filter((a) => a.teamId === teamId).map((a) => a.agentId)
   const { data: teamMembers, error: membersErr } = rosterIds.length > 0
     ? await svc
         .from("agents")

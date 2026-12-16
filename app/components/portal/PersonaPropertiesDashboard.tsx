@@ -1060,7 +1060,7 @@ export default function PersonaPropertiesDashboard({
           )}
 
           {investmentMetrics && (
-            <div className={`absolute top-3 left-3 rounded-full px-3 py-1 shadow-md flex items-center gap-1 ${investmentMetrics.meetsTarget ? 'bg-green-500 text-white' : 'bg-amber-500 text-white'}`}>
+            <div className={`absolute top-3 left-3 rounded-full px-3 py-1 shadow-md flex items-center gap-1 ${investmentMetrics.meetsTarget ? 'bg-green-700 text-white' : 'bg-amber-700 text-white'}`}>
               <TrendingUp className="w-4 h-4" />
               <span className="font-bold text-sm">{investmentMetrics.capRate}% Cap</span>
             </div>

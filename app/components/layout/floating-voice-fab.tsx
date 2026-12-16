@@ -136,7 +136,7 @@ export function FloatingVoiceFAB({ placement = "floating" }: { placement?: Voice
         title="Tap to talk · Long-press for typed chat"
         data-voice-launcher="header"
         className={`hidden lg:inline-flex h-10 w-10 items-center justify-center rounded-md select-none touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-          voiceOverlayOpen ? "bg-red-500 text-white hover:bg-red-600" : "text-foreground hover:bg-muted"}`}
+          voiceOverlayOpen ? "bg-red-600 text-white hover:bg-red-700" : "text-foreground hover:bg-muted"}`}
       >
         {voiceOverlayOpen ? <Mic className="h-5 w-5" aria-hidden="true" /> : <MicOff className="h-5 w-5" aria-hidden="true" />}
       </button>

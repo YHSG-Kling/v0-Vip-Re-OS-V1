@@ -30,7 +30,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
-import { PUBLIC_ROUTES, PROTECTED_ROUTES } from "../app/constants/auth"
+import { PUBLIC_ROUTES, PROTECTED_ROUTES, publicRouteMatches, classifyProxyPath } from "../app/constants/auth"
 import { stripComments } from "./strip-comments"
 import { walkTs } from "./runtime-roots"
 
@@ -197,7 +197,9 @@ function testRoute(appFiles: string[], libFiles: string[]): string | null {
  * to /login if the middleware never lets the request through.
  */
 function middlewareVerdict(pathname: string, pub: readonly string[], prot: readonly string[]): "public" | "protected" | "open" {
-  if (pub.some((r) => pathname.startsWith(r))) return "public"
+  // A PUBLIC entry matches its own path and its children, never a sibling that shares the spelling ('/p' ≠ '/portal') —
+  // the proxy's own matcher, not a copy (classifyProxyPath in app/constants/auth.ts runs publicRouteMatches).
+  if (pub.some((r) => publicRouteMatches(pathname, r))) return "public"
   if (prot.some((r) => pathname.startsWith(r))) return "protected"
   return "open"
 }
@@ -208,6 +210,8 @@ function testMiddlewareReachability(derived: string) {
   // POSITIVE CONTROLS on the verdict function, against the real live lists.
   check("POSITIVE CONTROL: a normal /portal child reads as PROTECTED",
     middlewareVerdict("/portal/some-contact-id/journey", PUBLIC_ROUTES, PROTECTED_ROUTES) === "protected")
+  check("POSITIVE CONTROL: the model agrees with classifyProxyPath (the one decision proxy.ts runs) on every path judged here",
+    ["/portal/some-contact-id/journey", "/portal/some-contact-id", "/portal/login", "/p/some-agent"].every((x) => middlewareVerdict(x, PUBLIC_ROUTES, PROTECTED_ROUTES) === classifyProxyPath(x)))
   check("POSITIVE CONTROL: an allowlisted /portal child reads as PUBLIC",
     middlewareVerdict("/portal/login", PUBLIC_ROUTES, PROTECTED_ROUTES) === "public")
 
