@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/server"
+import { createServiceClient } from "@/lib/supabase/service"
+import { readListingPrivateTerms } from "@/lib/auth/agent-work-oversight"
 import { redirect } from "next/navigation"
 import { OffersManagerClient } from "./offers-manager-client"
 import MultiOfferMatrixCard from "./components/multi-offer-matrix-card"
@@ -25,8 +27,9 @@ export default async function OffersPage({
     supabase
       .from("listings")
       // go_live_date feeds computeDaysOnMarket below — the canonical DOM
-      // source per lib/listings/compute-dom.ts (never listing_date).
-      .select("id, address, city, state, list_price, status, brokerage_id, agent_id, hoa_dues, commission_rate, go_live_date")
+      // source per lib/listings/compute-dom.ts (never listing_date). commission_rate is a PRIVATE TERM (OWNER SQL m1388,
+      // R2E-04): it is read below through the read door, never on this session client.
+      .select("id, address, city, state, list_price, status, brokerage_id, agent_id, hoa_dues, go_live_date")
       .eq("id", listingId)
       .single(),
     supabase
@@ -138,11 +141,19 @@ export default async function OffersPage({
     .limit(1)
     .maybeSingle()
 
+  // The listing's own commission term, on the service client behind the ONE reach rule (lib/auth/agent-work-oversight.ts
+  // readListingPrivateTerms — the session's seat and tenant, never the URL's). A seat it withholds from gets no listing-side rate:
+  // the agreement on file still decides, and no figure is guessed.
+  const privateTerms = agentRow?.brokerage_id
+    ? await readListingPrivateTerms(createServiceClient(), { userId: user.id, brokerageId: agentRow.brokerage_id }, [listing.id])
+    : null
+  const listingCommissionRatePercent = privateTerms && privateTerms.ok ? privateTerms.terms.get(listing.id)?.commission_rate ?? null : null
+
   // The seller pays BOTH sides, so a listing-side-only rate understates the
   // commission and overstates the net — on the screen where they pick an offer.
   const agreed = resolveAgreedCommission({
     agreement,
-    listingCommissionRatePercent: (listing as any).commission_rate ?? null,
+    listingCommissionRatePercent,
     referencePrice: listing.list_price != null ? Number(listing.list_price) : null,
   })
 

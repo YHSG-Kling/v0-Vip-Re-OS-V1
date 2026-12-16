@@ -449,13 +449,27 @@ async function checkShowingsEnabled(
   supabase: SupabaseClient,
   listingId: string
 ): Promise<ReadinessCheckResult> {
-  const { data: listing } = await supabase
+  // THE GATE: the caller's own client reads the listing (its row security decides who may run this check at all).
+  const { data: listing, error } = await supabase
     .from("listings")
-    .select("showing_instructions, status")
+    .select("id, brokerage_id, status")
     .eq("id", listingId)
     .single()
-  
-  const showingsEnabled = listing?.showing_instructions !== null && listing?.status === "active"
+  if (error || !listing) {
+    return { check: "showings_enabled", passed: false, reason: "The listing could not be read — showings are not confirmed." }
+  }
+  // showing_instructions is a PRIVATE TERM of the listing (OWNER SQL m1388, R2E-04): its PRESENCE is read through the one system
+  // reader on the service path (lib/auth/agent-work-oversight.ts readListingPrivateTermsAsSystem), pinned to the listing and tenant
+  // the gate above returned, and only that yes / no leaves this function — never the text. A refused read is not "no
+  // instructions": it fails the check in words (fail closed).
+  const { readListingPrivateTermsAsSystem } = await import("@/lib/auth/agent-work-oversight")
+  const svc = (await import("@/lib/supabase/service")).createServiceClient()
+  const term = await readListingPrivateTermsAsSystem(svc, String(listing.brokerage_id ?? ""), [listing.id])
+  if (!term.ok) {
+    return { check: "showings_enabled", passed: false, reason: "Showing instructions could not be read — showings are not confirmed." }
+  }
+
+  const showingsEnabled = term.terms.get(listing.id)?.showing_instructions != null && listing.status === "active"
   
   return {
     check: "showings_enabled",

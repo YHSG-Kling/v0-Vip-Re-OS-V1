@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/server"
+import { createServiceClient } from "@/lib/supabase/service"
+import { readListingPrivateTerms } from "@/lib/auth/agent-work-oversight"
 import { notFound } from "next/navigation"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import {
@@ -38,12 +40,18 @@ export default async function ShowingsPage({ params }: Props) {
 
   const { data: listing } = await supabase
     .from("listings")
-    .select("id, address, city, state, agent_id, lifecycle_stage, showing_instructions")
+    .select("id, address, city, state, agent_id, lifecycle_stage")
     .eq("id", listingId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
 
   if (!listing) notFound()
+
+  // showing_instructions is a PRIVATE TERM of the listing (OWNER SQL m1388, R2E-04): read through the ONE reach rule on the
+  // service client, after the session gate above (lib/auth/agent-work-oversight.ts readListingPrivateTerms). Withheld or
+  // unreadable reads as null — the page names no instructions it may not show.
+  const privateTerms = await readListingPrivateTerms(createServiceClient(), { userId: user.id, brokerageId }, [listing.id])
+  const showingInstructions = privateTerms.ok ? privateTerms.terms.get(listing.id)?.showing_instructions ?? null : null
 
   // Resolve agent ID - use listing's agent_id or resolve from current user
   const agentUserId = listing.agent_id ?? await resolveAgentId(supabase, user.id)
@@ -115,7 +123,7 @@ export default async function ShowingsPage({ params }: Props) {
       <SellerSentimentPanel listingId={listingId} />
 
       <ShowingsClient
-      listing={listing}
+      listing={{ ...listing, showing_instructions: showingInstructions }}
       brokerageId={brokerageId}
       agentUserId={agentUserId}
       mode={mode}

@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 
@@ -228,7 +228,7 @@ export async function getVendorRecommendations(params: {
     if (params.propertyId && isValidUUID(params.propertyId)) {
       const { data } = await supabase
         .from("listings")
-        .select("*")
+        .select(LISTING_PUBLIC_COLUMNS)
         .eq("id", params.propertyId)
         .single()
       propertyData = data

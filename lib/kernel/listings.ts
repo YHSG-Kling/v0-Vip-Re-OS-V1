@@ -19,7 +19,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID, validateProperty } from "@/lib/validations"
-import { canonicalPropertyType, PROPERTY_TYPES } from "@/lib/constants"
+import { canonicalPropertyType, PROPERTY_TYPES, LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 // NOTE: `queueContactEnrichment` is imported DYNAMICALLY at its call site below,
 // not statically at module scope. lib/enrichment/contact-enrichment-core.ts is
 // `server-only` (it holds the service client and the paid PeopleData/OSINT
@@ -260,7 +260,7 @@ export async function createListingRecord(
         status:            "draft",
         lifecycle_stage:   "LISTING_AGREEMENT_INITIATED",
       })
-      .select()
+      .select(LISTING_PUBLIC_COLUMNS)
       .single()
 
     if (error) return { success: false, error: error.message }
@@ -422,7 +422,7 @@ export async function loadListingWorkspace(input: {
       supabase
         .from("listings")
         .select(`
-          *,
+          ${LISTING_PUBLIC_COLUMNS},
           seller:seller_contact_id(id, first_name, last_name, email, phone),
           agent:agent_id(id, brokerage_id)
         `)
@@ -531,7 +531,7 @@ export async function saveListingDraft(input: {
       .from("listings")
       .update({ ...safeUpdates, updated_at: new Date().toISOString() })
       .eq("id", input.listingId)
-      .select()
+      .select(LISTING_PUBLIC_COLUMNS)
       .single()
 
     if (error) return { success: false, error: error.message }
@@ -712,7 +712,7 @@ export async function launchListing(input: {
         updated_at:      new Date().toISOString(),
       })
       .eq("id", input.listingId)
-      .select()
+      .select(LISTING_PUBLIC_COLUMNS)
       .single()
 
     if (error) return { success: false, error: error.message }

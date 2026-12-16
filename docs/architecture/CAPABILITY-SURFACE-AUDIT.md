@@ -126,11 +126,11 @@ None — every level the ruling names reaches every domain it should, on a real 
 
 ## Classification — every unfinished / not-configured / not-available sentence (ruling 9, lane 147H)
 
-Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that say 'not available yet'. Every exposed function works, gives an honest configuration message, or leaves the advertised launch surface."* Population: every line of STRIPPED source in `app/**` carrying the honest-state phrase family (and every "not available yet" line in `lib/**`) — 194 sentences (49 on screens, 145 server refusals a screen relays). Each sits in exactly one class, **derived from code** for 130 (an env var the runtime reads, a fail-closed tenant guard, a connection / provider probe, a migration stamp) and from the published allow-list (`CLASSIFIED_SURFACES`) for 64. A missing credential is configuration, never an engineering failure.
+Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that say 'not available yet'. Every exposed function works, gives an honest configuration message, or leaves the advertised launch surface."* Population: every line of STRIPPED source in `app/**` carrying the honest-state phrase family (and every "not available yet" line in `lib/**`) — 192 sentences (49 on screens, 143 server refusals a screen relays). Each sits in exactly one class, **derived from code** for 130 (an env var the runtime reads, a fail-closed tenant guard, a connection / provider probe, a migration stamp) and from the published allow-list (`CLASSIFIED_SURFACES`) for 62. A missing credential is configuration, never an engineering failure.
 
 | class | sentences |
 |---|---|
-| implemented-missing-owner-config | 192 |
+| implemented-missing-owner-config | 190 |
 | present-but-unwired | 0 |
 | incomplete-code | 0 |
 | missing-reader/writer/evidence | 0 |
@@ -202,7 +202,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/portal-stream.ts` | 489 | server | not configured | implemented-missing-owner-config | code | platform env CRON_SECRET, NEXT_PUBLIC_APP_URL, VERCEL_URL | kept: honest configuration copy (derived) |
 | `app/actions/privacy/data-subject-requests.ts` | 177 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/revenue-protection.ts` | 230 | server | not configured | implemented-missing-owner-config | code | platform env CRON_SECRET, NEXT_PUBLIC_APP_URL, VERCEL_URL | kept: honest configuration copy (derived) |
-| `app/actions/seller-showings.ts` | 120, 241, 293, 346 | server | not configured | implemented-missing-owner-config | allow-list | ShowingTime credentials are a brokerage connection | kept: honest refusal |
+| `app/actions/seller-showings.ts` | 62, 71 | server | not configured | implemented-missing-owner-config | allow-list | ShowingTime credentials are a brokerage connection | kept: honest refusal |
 | `app/actions/sponsor-conversion.ts` | 103, 168 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/superadmin/brokerage-management.ts` | 748 | server | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (skipped) | kept: honest refusal |
 | `app/actions/superadmin/plan-catalog.ts` | 171, 382 | server | not configured | implemented-missing-owner-config | code | platform env STRIPE_SECRET_KEY | kept: honest configuration copy (derived) |
@@ -235,12 +235,12 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/api/did/generate-video/route.ts` | 77 | server | isn't available yet | implemented-missing-owner-config | code | tenant / provider connection probe (didConfigured) | kept: honest configuration copy (derived) |
 | `app/api/elevenlabs/voice-clone/route.ts` | 57 | server | not configured | implemented-missing-owner-config | code | platform env ELEVENLABS_API_KEY | kept: honest configuration copy (derived) |
 | `app/api/embed/session/route.ts` | 449, 450 | server | not configured | implemented-missing-owner-config | code | platform env NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
-| `app/api/integrations/oauth/[provider]/route.ts` | 232, 556 | server | not configured | implemented-missing-owner-config | allow-list | secret storage (SECRETS_ENCRYPTION_KEY) or the provider's OAuth client id/secret (platform env per catalog entry) is unset | kept: the redirect says nothing was stored |
+| `app/api/integrations/oauth/[provider]/route.ts` | 232, 571 | server | not configured | implemented-missing-owner-config | allow-list | secret storage (SECRETS_ENCRYPTION_KEY) or the provider's OAuth client id/secret (platform env per catalog entry) is unset | kept: the redirect says nothing was stored |
 | `app/api/live-agent/simli-turn/route.ts` | 134 | server | not configured | implemented-missing-owner-config | code | platform env DID_CUSTOM_LLM_KEY, NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
 | `app/api/platform/live-agent/session/route.ts` | 75 | server | not configured | implemented-missing-owner-config | code | platform env DID_ALLOWED_ORIGINS, NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
 | `app/api/showings/showingtime-webhook/route.ts` | 64 | server | not configured | implemented-missing-owner-config | code | platform env SHOWINGTIME_WEBHOOK_SECRET | kept: honest configuration copy (derived) |
 | `app/api/sms/inbound-optout/route.ts` | 91 | server | not configured | implemented-missing-owner-config | allow-list | no Twilio auth token resolves for the receiving number (tenant / platform Twilio connection), so the signature cannot be verified — refused 503, fail closed | kept: fail-closed webhook |
-| `app/api/social/oauth/[platform]/route.ts` | 175, 190, 427, 428 | server | not configured | implemented-missing-owner-config | allow-list | secret storage or the platform's OAuth client (config.clientIdEnv / clientSecretEnv — the line names them for platform staff) is unset | kept: names the variables on the platform-scope path |
+| `app/api/social/oauth/[platform]/route.ts` | 175, 190, 447, 448 | server | not configured | implemented-missing-owner-config | allow-list | secret storage or the platform's OAuth client (config.clientIdEnv / clientSecretEnv — the line names them for platform staff) is unset | kept: names the variables on the platform-scope path |
 | `app/api/voice/recording/[callId]/route.ts` | 167 | server | not configured | implemented-missing-owner-config | allow-list | the brokerage's Twilio connection is absent, so a recording cannot be fetched | kept: honest refusal |
 | `app/api/voice/twilio/inbound/route.ts` | 70 | server | isn't configured | implemented-missing-owner-config | code | platform env TWILIO_PHONE_NUMBER | kept: fail-closed |
 | `app/api/voice/twilio/inbound/route.ts` | 87 | server | isn't configured | implemented-missing-owner-config | allow-list | the dialled number is not mapped to a tenant (phone settings) — the caller hears a polite hang-up | kept: fail-closed |

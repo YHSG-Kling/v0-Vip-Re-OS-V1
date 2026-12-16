@@ -50,7 +50,7 @@
  * than being folded into "no CMA".
  * ─────────────────────────────────────────────────────────────────────────────
  */
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
 import { createVideoProject } from "@/app/actions/video/create-video-project"
@@ -123,7 +123,7 @@ export async function assemblePresentation(input: PresentationInput): Promise<Pr
     // Get listing and contact data for personalization
     const { data: listing } = await supabase
       .from("listings")
-      .select("*")
+      .select(LISTING_PUBLIC_COLUMNS)
       .eq("id", input.listingId)
       .single()
 
@@ -355,7 +355,7 @@ async function generatePresentationVideo(params: {
     const supabase = await createClient()
     const { data: listing } = await supabase
       .from("listings")
-      .select("*")
+      .select(LISTING_PUBLIC_COLUMNS)
       .eq("id", params.listingId)
       .single()
 

@@ -21,9 +21,10 @@
  * `GRANT UPDATE (...)` lists inside the Wave 159 reach packets — the one place the census rule reads them from.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import ts from "typescript"
 import { blankComments, blankStrings, stringLiterals, stripComments } from "./strip-comments"
+import { SCHEMA_FK_MAP } from "./schema-fk-map"
 
 export const MIG_DIR = "supabase/migrations"
 export const HEADER = "-- OWNER SQL PACKET — NOT APPLIED — Wave 159"
@@ -493,6 +494,8 @@ export function clientBindings(code: string): Map<string, ClientClass> {
     const c = factory(m[2])
     if (c) out.set(m[1], c)
   }
+  // The dynamic-import spelling of the service factory (wave 159 round QZ, lane QR): `const svc = (await import("@/lib/supabase/service")).createServiceClient()`.
+  for (const m of code.matchAll(/(?:const|let)\s+(\w+)\s*(?::[^=]+)?=\s*\(\s*await\s+import\s*\(\s*["'][^"']*supabase\/service["']\s*\)\s*\)\s*\.\s*createServiceClient\s*\(\s*\)/g)) out.set(m[1], "service")
   for (const m of code.matchAll(/(?:const|let)\s+\{\s*db\s*(?::\s*(\w+))?\s*\}\s*=\s*await\s+(?:resolveWriteContext|actingWriteContext)\s*\(/g)) out.set(m[1] ?? "db", "session")
   for (const [name, from] of imports) if (/supabase\/client#supabase$/.test(from)) out.set(name, "session")
   return out
@@ -571,19 +574,201 @@ export type RestrictedRead = {
   how: "direct" | "embed"
   /** star = `*` or an empty select; named = a restricted column is in the list; returning-star / returning-named = the same on a
    *  write that asks for its row back; filter = a restricted column in a filter or an order; dynamic = a column list the scan
-   *  cannot read (a variable) — counted, never guessed. */
+   *  cannot read (an expression, or a constant it cannot resolve) — counted, never guessed. */
   shape: "star" | "named" | "returning-star" | "returning-named" | "filter" | "dynamic"
 }
 
+// ── WHAT A SELECT ASKS FOR (wave 159 round QZ, lane QR — R2E-04). The census reads the column list a call actually sends: a string
+// literal; a template literal whose every `${NAME}` is a string constant; or a bare NAME that is one. A NAME resolves to a `const`
+// of THIS file, or — given the tree root — to an `export const` of the module it is imported from (`@/…` or relative, one
+// re-export hop). Anything else (an expression, a parameter, an unresolved name) is `null`: DYNAMIC, counted, never guessed. Before
+// this, a template literal was read as its raw text, so `${COLS}` inside `listings(…)` was silently "no restricted column".
+const firstArgOf = (args: string): string => {
+  let depth = 0, quote: string | null = null
+  for (let i = 0; i < args.length; i++) {
+    const c = args[i]
+    if (quote) { if (c === "\\") { i++; continue } if (c === quote) quote = null; continue }
+    if (c === '"' || c === "'" || c === "`") { quote = c; continue }
+    if (c === "(" || c === "[" || c === "{") depth++
+    else if (c === ")" || c === "]" || c === "}") depth--
+    else if (c === "," && depth === 0) return args.slice(0, i)
+  }
+  return args
+}
+/** The operands of a top-level `+` (outside quotes, templates and brackets); one element when there is none. */
+const splitTopPlus = (expr: string): string[] => {
+  const out: string[] = []
+  let depth = 0, quote: string | null = null, from = 0
+  for (let i = 0; i < expr.length; i++) {
+    const c = expr[i]
+    if (quote) { if (c === "\\") { i++; continue } if (c === quote) quote = null; continue }
+    if (c === '"' || c === "'" || c === "`") { quote = c; continue }
+    if (c === "(" || c === "[" || c === "{") depth++
+    else if (c === ")" || c === "]" || c === "}") depth--
+    else if (c === "+" && depth === 0) { out.push(expr.slice(from, i).trim()); from = i + 1 }
+  }
+  out.push(expr.slice(from).trim())
+  return out
+}
+const CONST_NAME = /^[A-Za-z_$][\w$]*$/
+const moduleCode = new Map<string, string>()
+const resolveModule = (root: string, fromFile: string, spec: string): string | null => {
+  const base = spec.startsWith("@/") ? spec.slice(2) : spec.startsWith(".") ? join(dirname(fromFile), spec) : null
+  if (base === null) return null
+  for (const c of [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`, base]) {
+    const p = join(root, c)
+    if (existsSync(p) && !statSync(p).isDirectory()) return c
+  }
+  return null
+}
+/** The string a `const NAME = "…" | '…' | `…`` holds in this code (comments blanked, strings kept), following an import of NAME to
+ *  its module's `export const` when `root` is given. null = not a resolvable string constant. */
+export function resolveConstText(name: string, code: string, file: string, root?: string, depth = 0): string | null {
+  if (depth > 4 || !CONST_NAME.test(name)) return null
+  const decl = new RegExp(`\\bconst\\s+${name.replace(/\$/g, "\\$")}\\s*(?::\\s*string\\s*)?=\\s*(["'\`])`, "g")
+  const found = new Set<string>()
+  let unresolved = false
+  for (const m of code.matchAll(decl)) {
+    const q = m[1], open = m.index! + m[0].length - 1
+    let end = open + 1
+    while (end < code.length && code[end] !== q) end += code[end] === "\\" ? 2 : 1
+    const lit = code.slice(open, end + 1)
+    const text = resolveSelectText(lit, code, file, root, depth + 1)
+    if (text === null) unresolved = true
+    else found.add(text)
+  }
+  if (found.size === 1 && !unresolved) return [...found][0]
+  if (found.size > 1 || unresolved) return null
+  if (!root) return null
+  for (const m of code.matchAll(/(?:import|export)\s*(?:type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/g)) {
+    for (const part of m[1].split(",")) {
+      const [orig, alias] = part.trim().split(/\s+as\s+/).map((x) => x.trim())
+      if (!orig || (alias ?? orig) !== name) continue
+      const target = resolveModule(root, file, m[2])
+      if (!target) return null
+      const key = join(root, target)
+      if (!moduleCode.has(key)) moduleCode.set(key, blankComments(readFileSync(key, "utf8")))
+      return resolveConstText(orig, moduleCode.get(key)!, target, root, depth + 1)
+    }
+  }
+  return null
+}
+/** The column list a select call's argument text sends, or null (dynamic). "" = an empty select (every column). */
+export function resolveSelectText(args: string, code: string, file: string, root?: string, depth = 0): string | null {
+  const a = firstArgOf(args).trim()
+  if (a === "") return ""
+  // `"a, b, " + "c"` (and constants in the same chain): every top-level `+` operand resolved, or the whole is dynamic.
+  const parts = splitTopPlus(a)
+  if (parts.length > 1) {
+    const texts = parts.map((p) => resolveSelectText(p, code, file, root, depth + 1))
+    return texts.some((t) => t === null) ? null : texts.join("")
+  }
+  const str = /^(["'])([\s\S]*)\1$/.exec(a)
+  if (str && !new RegExp(`(?<!\\\\)${str[1]}`).test(str[2])) return str[2]
+  const tpl = /^`([\s\S]*)`$/.exec(a)
+  if (tpl && !/`/.test(tpl[1])) {
+    let failed = false
+    const text = tpl[1].replace(/\$\{\s*([^}]*?)\s*\}/g, (_m, expr: string) => {
+      const v = resolveSelectText(expr, code, file, root, depth + 1)
+      if (v === null) failed = true
+      return v ?? ""
+    })
+    return failed ? null : text
+  }
+  if (CONST_NAME.test(a)) return resolveConstText(a, code, file, root, depth)
+  // lib/security/credential-projection.ts publicCredentialSelect("<literal>", CREDENTIAL_STORES.x): it sends the literal when the
+  // literal IS the store's canonical non-secret projection, else that canonical projection — never a secret column either way.
+  // The literal is spelled at the call site precisely so a scanner can read it (its own header says so).
+  const projection = /^publicCredentialSelect\s*\(([\s\S]*)\)$/.exec(a)
+  if (projection) return resolveSelectText(projection[1], code, file, root, depth + 1)
+  // `NAME.join(", ")` over a `const NAME = ["a", "b"] (as const)` of string literals, in this file or imported.
+  const joinCall = /^([A-Za-z_$][\w$]*)\s*\.\s*join\s*\(\s*(["'])([^"']*)\2\s*\)$/.exec(a)
+  if (joinCall) {
+    const items = resolveConstArray(joinCall[1], code, file, root, depth + 1)
+    return items === null ? null : items.join(joinCall[3])
+  }
+  return null
+}
+/** The strings a `const NAME = ["a", "b"]` (optionally `as const`) holds, following one import as resolveConstText does. */
+function resolveConstArray(name: string, code: string, file: string, root?: string, depth = 0): string[] | null {
+  if (depth > 4 || !CONST_NAME.test(name)) return null
+  const decls = [...code.matchAll(new RegExp(`\\bconst\\s+${name.replace(/\$/g, "\\$")}\\s*(?::[^=]+)?=\\s*\\[([^\\]]*)\\]`, "g"))]
+  if (decls.length === 1) {
+    const body = decls[0][1]
+    const items = [...body.matchAll(/(["'])([^"']*)\1/g)].map((m) => m[2])
+    return body.replace(/(["'])[^"']*\1/g, "").replace(/[\s,]/g, "") === "" ? items : null
+  }
+  if (decls.length > 1 || !root) return null
+  for (const m of code.matchAll(/(?:import|export)\s*(?:type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/g)) {
+    for (const part of m[1].split(",")) {
+      const [orig, alias] = part.trim().split(/\s+as\s+/).map((x) => x.trim())
+      if (!orig || (alias ?? orig) !== name) continue
+      const target = resolveModule(root, file, m[2])
+      if (!target) return null
+      const key = join(root, target)
+      if (!moduleCode.has(key)) moduleCode.set(key, blankComments(readFileSync(key, "utf8")))
+      return resolveConstArray(orig, moduleCode.get(key)!, target, root, depth + 1)
+    }
+  }
+  return null
+}
+
+/** The FK column names, on any table, that point AT `table` (scripts/schema-fk-map.ts) — a file naming none of them and not the
+ *  table cannot embed it. */
+const fkInto = new Map<string, string[]>()
+export const fkColumnsInto = (table: string): string[] => {
+  let cols = fkInto.get(table)
+  if (!cols) {
+    cols = [...new Set(Object.values(SCHEMA_FK_MAP).flatMap((m) => Object.entries(m).filter(([, t]) => t === table).map(([c]) => c)))]
+    fkInto.set(table, cols)
+  }
+  return cols
+}
+
+/** Split a select list at its top-level commas. */
+const topItems = (list: string): string[] => {
+  const out: string[] = []
+  let depth = 0, from = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === "(") depth++
+    else if (list[i] === ")") depth = Math.max(0, depth - 1)
+    else if (list[i] === "," && depth === 0) { out.push(list.slice(from, i)); from = i + 1 }
+  }
+  out.push(list.slice(from))
+  return out
+}
+/** Every embed in a select list, at any depth, with the TABLE it reaches. PostgREST names an embed by a table (`listings(…)`,
+ *  `property:listings!hint(…)`) or by a foreign-key COLUMN of its parent (`listing_id(…)`, `listing:listing_id(…)`), so the
+ *  relation is read the way scripts/schema-drift-guard.ts classifyEmbedRelation reads it: the parent's FK column first
+ *  (scripts/schema-fk-map.ts), else the name as a table. A parent the scan cannot name (a `.from(<expression>)`) resolves table
+ *  names only — a column-named embed under it is a published blind spot. */
+export function embedsOf(list: string, parent: string | null, depth = 0): Array<{ table: string; inner: string; parent: string | null; via: "table" | "fk-column" }> {
+  const out: Array<{ table: string; inner: string; parent: string | null; via: "table" | "fk-column" }> = []
+  if (depth > 8) return out
+  for (const item of topItems(list)) {
+    const m = /^\s*(?:\.\.\.\s*)?(?:[\w$]+\s*:\s*)?([\w$]+)\s*(?:!\s*[\w$]+\s*)*\(/.exec(item)
+    if (!m) continue
+    const open = m[0].length - 1
+    const inner = item.slice(open + 1, balancedEnd(item, open, "(", ")") - 1)
+    const viaFk = parent ? SCHEMA_FK_MAP[parent]?.[m[1]] : undefined
+    const table = viaFk ?? m[1]
+    out.push({ table, inner, parent, via: viaFk ? "fk-column" : "table" })
+    out.push(...embedsOf(inner, table, depth + 1))
+  }
+  return out
+}
+
 /** Every chain in this source that would be REFUSED once SELECT on `restricted` is taken from the end-user roles of `table`,
- *  classed by client. A SERVICE chain is unaffected (service_role keeps its grant) and is returned too, so a caller can count it. */
-export function restrictedReadsIn(file: string, src: string, table: string, restricted: string[]): RestrictedRead[] {
-  if (!src.includes(table)) return []
+ *  classed by client. A SERVICE chain is unaffected (service_role keeps its grant) and is returned too, so a caller can count it.
+ *  `root` (the tree) lets a column list held in an imported constant be read; without it such a list is DYNAMIC. */
+export function restrictedReadsIn(file: string, src: string, table: string, restricted: string[], root?: string): RestrictedRead[] {
+  if (!src.includes(table) && !fkColumnsInto(table).some((c) => src.includes(c))) return []
   const code = blankComments(src)
   const masked = blankStrings(src)
   const chains = chainsOf(code, masked)
   const bindings = clientBindings(code)
   const named = (s: string) => restricted.some((c) => word(c).test(s))
+  const isStar = (list: string) => list.trim() === "" || /(^|[\s,"'`])\*/.test(outerOf(list))
   const out: RestrictedRead[] = []
   const callsOf = (own: string, ownCode: string, verb: string): string[] => {
     const args: string[] = []
@@ -601,15 +786,22 @@ export function restrictedReadsIn(file: string, src: string, table: string, rest
     const { client, receiver } = clientOfChain(code, bindings, ch.start)
     const line = lineAt(code, ch.start)
     const push = (how: RestrictedRead["how"], shape: RestrictedRead["shape"]) => out.push({ file, line, client, receiver, parent: ch.table, how, shape })
-    if (ch.table === table) {
-      for (const sel of selects) {
-        const top = outerOf(sel)
-        // A column list held in a variable (an identifier, not a string) cannot be read here.
-        const literal = /["'`]/.test(sel) || sel.trim() === ""
-        if (!literal) { push("direct", "dynamic"); continue }
-        if (sel.trim() === "" || /(^|[\s,"'`])\*/.test(top)) push("direct", writes ? "returning-star" : "star")
-        else if (named(top)) push("direct", writes ? "returning-named" : "named")
+    for (const raw of selects) {
+      const list = resolveSelectText(raw, code, file, root)
+      if (ch.table === table) {
+        if (list === null) { push("direct", "dynamic"); continue }
+        if (isStar(list)) push("direct", writes ? "returning-star" : "star")
+        else if (named(outerOf(list))) push("direct", writes ? "returning-named" : "named")
       }
+      // An embed of the restricted table inside ANY chain's select list, at any depth, by table name or by FK column.
+      if (list === null) { if (ch.table !== table && /listing/i.test(raw)) push("embed", "dynamic"); continue }
+      for (const e of embedsOf(list, ch.table)) {
+        if (e.table !== table) continue
+        if (isStar(e.inner)) push("embed", "star")
+        else if (named(outerOf(e.inner))) push("embed", "named")
+      }
+    }
+    if (ch.table === table) {
       // A restricted column in a filter or an order needs SELECT on it too: read what is left once every select / write payload is cut.
       let rest = ownCode
       for (const v of own.matchAll(/\.\s*(?:select|insert|update|upsert)\s*(?:<[^>]*>)?\s*\(/g)) {
@@ -619,16 +811,517 @@ export function restrictedReadsIn(file: string, src: string, table: string, rest
       }
       if (named(rest)) push("direct", "filter")
     }
-    // An embed of the restricted table inside ANY chain's select list: `listings(*)`, `property:listings(a, b)`, `listings!fk(*)`.
-    for (const sel of selects) {
-      for (const m of sel.matchAll(new RegExp(`(?:^|[\\s,(\`"'])(?:\\w+\\s*:\\s*)?${table}\\s*(?:!\\s*\\w+\\s*)*\\(`, "g"))) {
-        const open = m.index! + m[0].length - 1
-        const inner = sel.slice(open + 1, balancedEnd(sel, open, "(", ")") - 1)
-        const top = outerOf(inner)
-        if (inner.trim() === "" || /(^|[\s,"'`])\*/.test(top)) push("embed", "star")
-        else if (named(top)) push("embed", "named")
-      }
+  }
+  return out
+}
+
+/** A PostgREST upsert of a table whose column SELECT is narrowed (owner packet m1369). An upsert is `INSERT … ON CONFLICT DO UPDATE
+ *  SET col = EXCLUDED.col` for every payload key, and reading EXCLUDED of a column needs SELECT on it, so a signed-in upsert whose
+ *  payload names a restricted column is refused WHOLE (42501) — the write-side reach of a column REVOKE. A plain INSERT or UPDATE
+ *  SET needs no SELECT on the column and is not counted. A payload that is not an object literal is counted with `columns: null`
+ *  (DYNAMIC — never guessed). SERVICE chains are returned too, so a caller can count them. */
+export type RestrictedUpsert = { file: string; line: number; client: ClientClass; receiver: string; table: string; columns: string[] | null }
+export function restrictedUpsertsIn(file: string, src: string, table: string, restricted: string[]): RestrictedUpsert[] {
+  if (!src.includes(table)) return []
+  const code = blankComments(src), masked = blankStrings(src)
+  const chains = chainsOf(code, masked), bindings = clientBindings(code)
+  const out: RestrictedUpsert[] = []
+  for (const ch of chains) {
+    if (ch.table !== table) continue
+    const own = ownText(masked, ch, chains), ownCode = ownText(code, ch, chains)
+    for (const v of own.matchAll(/\.\s*upsert\s*(?:<[^>]*>)?\s*\(/g)) {
+      const open = v.index! + v[0].length - 1
+      const payload = firstArgOf(ownCode.slice(open + 1, balancedEnd(own, open, "(", ")") - 1)).trim()
+      const { client, receiver } = clientOfChain(code, bindings, ch.start)
+      const literal = /^\[?\s*\{/.test(payload)
+      const hit = restricted.filter((c) => new RegExp(`(?:\\b${c}["']?\\s*:|[{,]\\s*${c}\\s*[,}])`).test(payload))
+      if (!literal || hit.length) out.push({ file, line: lineAt(code, ch.start), client, receiver, table, columns: literal ? hit : null })
     }
   }
   return out
 }
+
+/** The secret columns of each table a column-narrowing packet covers: the snapshot's columns minus the packet's
+ *  `GRANT SELECT (<cols>) ON TABLE public.<t>` list (owner packet m1369's shape). Read from EXECUTABLE SQL only. */
+export function narrowedColumnsOf(sql: string, snap: Map<string, Set<string>>): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  for (const m of executable(sql).matchAll(/GRANT\s+SELECT\s*\(([^)]*)\)\s*ON\s+TABLE\s+public\.(\w+)/g)) {
+    const granted = new Set(m[1].split(",").map((x) => x.trim()).filter(Boolean))
+    out.set(m[2], [...(snap.get(m[2]) ?? [])].filter((c) => !granted.has(c)).sort())
+  }
+  return out
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// WAVE 159 round QZ, lane QR — THE CLIENT A PARAMETER HOLDS. clientOfChain reads a receiver's binding IN ITS OWN FILE, so a chain on
+// a client passed in (`async function f(db: Db) { db.from(…) }`) is `unresolved`, and until now its verdict was written by hand in
+// the packet's table and never re-derived. This follows the receiver through the syntax tree to every place a value can come from:
+// a factory call (createServiceClient → service; lib/supabase/server|client createClient → session), a local `const`/`let`, `a ?? b`,
+// `c ? a : b`, a property of an object literal, a parameter — and through a parameter to EVERY call site of its function, in this
+// file and in every file that imports it (statically, by `await import()` destructuring, or by `(await import(…)).name`), including a
+// function held in an object map (`const MAP = { k: fn }` … `const f = MAP[k]; f(…)`, or `MAP["k"] = async (…) => …`) and one held
+// in a local (`const reader = deps.x ?? fn; reader(…)`). A use it cannot follow (a function passed as an argument, a class method,
+// a map handed elsewhere) is ESCAPED and counted as unresolved with its location — never guessed. Parsing only; no type-check.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+export type TraceClass = "service" | "session" | "unresolved" | "absent"
+export type ClientTrace = { classes: Set<TraceClass>; evidence: string[] }
+type FnNode = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration
+type Use = { call: ts.CallExpression } | { escape: string }
+
+/** The session-context factories whose `.db` / `.supabase` is the caller's own (RLS-bound) client. */
+const SESSION_CONTEXTS = new Set(["resolveWriteContext", "actingWriteContext", "resolveActingContext"])
+const classOfFactory = (spec: string, name: string): TraceClass | null => {
+  if (/(^|\/)supabase\/service$/.test(spec) && /^(createServiceClient|createAdminClient)$/.test(name)) return "service"
+  if (/(^|\/)supabase\/(server|client)$/.test(spec) && /^(createClient|createServerClient|createBrowserClient)$/.test(name)) return "session"
+  if (spec === "@supabase/ssr" && /^create(Server|Browser)Client$/.test(name)) return "session"
+  return null
+}
+const one = (c: TraceClass, why: string): ClientTrace => ({ classes: new Set([c]), evidence: [`${why} → ${c}`] })
+const merge = (...ts_: ClientTrace[]): ClientTrace => ({ classes: new Set(ts_.flatMap((t) => [...t.classes])), evidence: [...new Set(ts_.flatMap((t) => t.evidence))] })
+const EMPTY = (): ClientTrace => ({ classes: new Set(), evidence: [] })
+
+export function makeClientTracer(root: string, files: string[]) {
+  const sfs = new Map<string, ts.SourceFile>()
+  const fileOf = new Map<ts.SourceFile, string>()
+  const texts = new Map<string, string>()
+  const textOf = (f: string) => { let t = texts.get(f); if (t === undefined) { t = existsSync(join(root, f)) ? readFileSync(join(root, f), "utf8") : ""; texts.set(f, t) } return t }
+  const sfOf = (f: string): ts.SourceFile => {
+    let sf = sfs.get(f)
+    if (!sf) {
+      sf = ts.createSourceFile(f, textOf(f), ts.ScriptTarget.Latest, true, /\.[jt]sx$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+      sfs.set(f, sf); fileOf.set(sf, f)
+    }
+    return sf
+  }
+  const fileOfNode = (n: ts.Node) => fileOf.get(n.getSourceFile()) ?? n.getSourceFile().fileName
+  const at = (n: ts.Node) => `${fileOfNode(n)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`
+  const short = (n: ts.Node) => n.getText().replace(/\s+/g, " ").slice(0, 80)
+  const unwrap = (n: ts.Node): ts.Node => {
+    while (ts.isParenthesizedExpression(n) || ts.isAwaitExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isTypeAssertionExpression(n) || ts.isSatisfiesExpression(n)) n = n.expression
+    return n
+  }
+  const resolveSpec = (fromFile: string, spec: string): string | null => resolveModule(root, fromFile, spec)
+  const importSpecOf = (n: ts.Node): string | null => {
+    const u = unwrap(n)
+    return ts.isCallExpression(u) && u.expression.kind === ts.SyntaxKind.ImportKeyword && u.arguments[0] && ts.isStringLiteralLike(u.arguments[0]) ? u.arguments[0].text : null
+  }
+  const isFnLike = (n: ts.Node): n is FnNode => ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n)
+
+  // ── BINDINGS ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  type Binding =
+    | { kind: "var"; decl: ts.VariableDeclaration; scope: ts.Node }
+    | { kind: "param"; fn: FnNode; index: number; path: string[]; rootInit?: ts.Expression; leafInit?: ts.Expression }
+    | { kind: "destructure"; source: ts.Expression; path: string[] }
+    | { kind: "import"; spec: string; name: string }
+    | { kind: "fn"; fn: FnNode }
+  /** The path from a binding pattern's root to `name` (property names, outermost first), or null. */
+  const pathIn = (pat: ts.BindingName, name: string): { path: string[]; init?: ts.Expression } | null => {
+    if (ts.isIdentifier(pat)) return pat.text === name ? { path: [] } : null
+    if (!ts.isObjectBindingPattern(pat)) return null
+    for (const el of pat.elements) {
+      const key = el.propertyName && (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName)) ? el.propertyName.text : ts.isIdentifier(el.name) ? el.name.text : null
+      if (ts.isIdentifier(el.name)) { if (el.name.text === name && key && !el.dotDotDotToken) return { path: [key], init: el.initializer } ; continue }
+      const inner = pathIn(el.name, name)
+      if (inner && key) return { path: [key, ...inner.path], init: inner.init }
+    }
+    return null
+  }
+  const bindingOf = (id: ts.Identifier): Binding | null => {
+    const name = id.text
+    for (let a: ts.Node | undefined = id.parent; a; a = a.parent) {
+      if (isFnLike(a)) {
+        for (let i = 0; i < a.parameters.length; i++) {
+          const p = a.parameters[i]
+          const hit = pathIn(p.name, name)
+          if (hit) return { kind: "param", fn: a, index: i, path: hit.path, rootInit: p.initializer, leafInit: hit.path.length ? hit.init : undefined }
+        }
+      }
+      const stmts: readonly ts.Statement[] | undefined = ts.isBlock(a) || ts.isSourceFile(a) || ts.isModuleBlock(a) || ts.isCaseClause(a) || ts.isDefaultClause(a) ? a.statements : undefined
+      if (!stmts) continue
+      for (const st of stmts) {
+        if (ts.isFunctionDeclaration(st) && st.name?.text === name) return { kind: "fn", fn: st }
+        if (ts.isVariableStatement(st)) {
+          for (const d of st.declarationList.declarations) {
+            if (ts.isIdentifier(d.name) && d.name.text === name) return { kind: "var", decl: d, scope: a }
+            const hit = !ts.isIdentifier(d.name) ? pathIn(d.name, name) : null
+            if (hit && d.initializer) return { kind: "destructure", source: d.initializer, path: hit.path }
+          }
+        }
+        if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier) && st.importClause?.namedBindings && ts.isNamedImports(st.importClause.namedBindings)) {
+          for (const el of st.importClause.namedBindings.elements) if (el.name.text === name) return { kind: "import", spec: st.moduleSpecifier.text, name: (el.propertyName ?? el.name).text }
+        }
+      }
+    }
+    return null
+  }
+  /** Every assignment `name = expr` to a `let` inside its declaring scope. */
+  const assignmentsTo = (scope: ts.Node, name: string): ts.Expression[] => {
+    const out: ts.Expression[] = []
+    const visit = (n: ts.Node) => {
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && n.left.text === name) out.push(n.right)
+      ts.forEachChild(n, visit)
+    }
+    visit(scope)
+    return out
+  }
+
+  // ── WHAT AN EXPRESSION HOLDS ────────────────────────────────────────────────────────────────────────────────────────────────
+  const memo = new Map<string, ClientTrace>()
+  const inProgress = new Set<string>()
+  const factoryCall = (call: ts.CallExpression): ClientTrace | null => {
+    const callee = unwrap(call.expression)
+    if (ts.isPropertyAccessExpression(callee)) {
+      const spec = importSpecOf(callee.expression)
+      if (spec) { const c = classOfFactory(spec, callee.name.text); return c ? one(c, `${at(call)} ${short(call)}`) : null }
+      return null
+    }
+    if (!ts.isIdentifier(callee)) return null
+    const b = bindingOf(callee)
+    if (b?.kind === "import") { const c = classOfFactory(b.spec, b.name); return c ? one(c, `${at(call)} ${callee.text}() from ${b.spec}`) : null }
+    if (b?.kind === "destructure" && b.path.length === 1) {
+      const spec = importSpecOf(b.source)
+      if (spec) { const c = classOfFactory(spec, b.path[0]); return c ? one(c, `${at(call)} ${callee.text}() from await import("${spec}")`) : null }
+    }
+    if (!b && callee.text === "createServiceClient") return one("service", `${at(call)} createServiceClient()`)
+    return null
+  }
+  /** The function a callee names: a local function / arrow const, or one a static import names in its module. */
+  const functionOfCallee = (callee: ts.Node): FnNode | null => {
+    const c = unwrap(callee)
+    if (!ts.isIdentifier(c)) return null
+    const b = bindingOf(c)
+    if (b?.kind === "fn") return b.fn
+    if (b?.kind === "var" && b.decl.initializer) { const i = unwrap(b.decl.initializer); return ts.isArrowFunction(i) || ts.isFunctionExpression(i) ? i : null }
+    if (b?.kind === "import") {
+      const target = resolveSpec(fileOfNode(c), b.spec)
+      if (!target) return null
+      for (const st of sfOf(target).statements) {
+        if (ts.isFunctionDeclaration(st) && st.name?.text === b.name) return st
+        if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) {
+          if (ts.isIdentifier(d.name) && d.name.text === b.name && d.initializer) { const i = unwrap(d.initializer); if (ts.isArrowFunction(i) || ts.isFunctionExpression(i)) return i }
+        }
+      }
+    }
+    return null
+  }
+  /** What a call RETURNS at `path`: every `return` of the callee (not of a function nested in it). A returned object literal that
+   *  lacks the member is another branch of a discriminated result the caller narrows on (`if (!g.ok) return`), so it adds no
+   *  source; when NO return carries the member the result is unresolved. */
+  const followCall = (call: ts.CallExpression, path: string[], depth: number): ClientTrace | null => {
+    const fn = functionOfCallee(call.expression)
+    if (!fn || !fn.body) return null
+    const rets: ts.Expression[] = []
+    if (!ts.isBlock(fn.body)) rets.push(fn.body)
+    else {
+      const visit = (n: ts.Node) => { if (isFnLike(n) || ts.isClassLike(n)) return; if (ts.isReturnStatement(n) && n.expression) rets.push(n.expression); ts.forEachChild(n, visit) }
+      ts.forEachChild(fn.body, visit)
+    }
+    const parts = rets.map((r) => {
+      const u = unwrap(r)
+      if (path.length && ts.isObjectLiteralExpression(u) && !u.properties.some((p) => ts.isSpreadAssignment(p) || (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === path[0]))) return EMPTY()
+      return classifyPath(r, path, depth + 1)
+    })
+    const out = merge(...parts)
+    return out.classes.size ? out : one("unresolved", `${at(call)} ${short(call)} returns no ${path.length ? "." + path.join(".") : "client"} the tracer can see`)
+  }
+  const classify = (node: ts.Node, depth: number): ClientTrace => {
+    if (depth > 80) return one("unresolved", `${at(node)} ${short(node)} (too many hops)`)
+    const n = unwrap(node)
+    if (ts.isIdentifier(n)) {
+      if (n.text === "undefined") return one("absent", `${at(n)} undefined`)
+      return classifyPath(n, [], depth + 1)
+    }
+    if (ts.isCallExpression(n)) return factoryCall(n) ?? followCall(n, [], depth + 1) ?? one("unresolved", `${at(n)} ${short(n)} (a call the tracer does not follow)`)
+    if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || n.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+      const l = classify(n.left, depth + 1)
+      if (!l.classes.has("absent")) return l
+      const rest = { classes: new Set([...l.classes].filter((c) => c !== "absent")), evidence: l.evidence }
+      return merge(rest, classify(n.right, depth + 1))
+    }
+    if (ts.isConditionalExpression(n)) return merge(classify(n.whenTrue, depth + 1), classify(n.whenFalse, depth + 1))
+    if (ts.isPropertyAccessExpression(n)) return classifyPath(n.expression, [n.name.text], depth + 1)
+    if (n.kind === ts.SyntaxKind.NullKeyword) return one("absent", `${at(n)} null`)
+    return one("unresolved", `${at(n)} ${short(n)} (an expression the tracer does not follow)`)
+  }
+  /** What `expr.path[0].path[1]…` holds. */
+  const classifyPath = (expr: ts.Node, path: string[], depth: number): ClientTrace => {
+    if (depth > 80) return one("unresolved", `${at(expr)} ${short(expr)} (too many hops)`)
+    const e = unwrap(expr)
+    if (path.length === 0 && !ts.isIdentifier(e)) return classify(e, depth + 1)
+    if (ts.isObjectLiteralExpression(e)) {
+      const [head, ...rest] = path
+      let spread = false
+      for (const p of e.properties) {
+        if (ts.isSpreadAssignment(p)) { spread = true; continue }
+        const key = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null
+        if (key !== head) continue
+        if (ts.isPropertyAssignment(p)) return classifyPath(p.initializer, rest, depth + 1)
+        if (ts.isShorthandPropertyAssignment(p)) return classifyPath(p.name, rest, depth + 1)
+        return one("unresolved", `${at(p)} ${short(p)} (a member the tracer does not follow)`)
+      }
+      return spread ? one("unresolved", `${at(e)} ${short(e)} (a spread may carry .${head})`) : one("absent", `${at(e)} no .${head} in ${short(e)}`)
+    }
+    if (ts.isCallExpression(e) && path.length > 0) {
+      const callee = unwrap(e.expression)
+      if (ts.isIdentifier(callee) && SESSION_CONTEXTS.has(callee.text) && (path[0] === "db" || path[0] === "supabase")) return one("session", `${at(e)} ${callee.text}().${path[0]}`)
+      const followed = followCall(e, path, depth + 1)
+      if (followed) return followed
+      return one("unresolved", `${at(e)} ${short(e)}.${path.join(".")} (a call result the tracer does not follow)`)
+    }
+    if (ts.isPropertyAccessExpression(e)) return classifyPath(e.expression, [e.name.text, ...path], depth + 1)
+    // A member of `null`: that branch throws rather than reads (`gate ? { svc } : null` — the caller narrows on it), so it adds no source.
+    const nothing = e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === "undefined")
+    if (nothing) return path.length ? EMPTY() : one("absent", `${at(e)} ${short(e)}`)
+    if (ts.isConditionalExpression(e)) return merge(classifyPath(e.whenTrue, path, depth + 1), classifyPath(e.whenFalse, path, depth + 1))
+    if (!ts.isIdentifier(e)) return one("unresolved", `${at(e)} ${short(e)}${path.length ? "." + path.join(".") : ""}`)
+    const b = bindingOf(e)
+    if (!b) return one("unresolved", `${at(e)} ${e.text} (no binding found)`)
+    if (b.kind === "import") return one("unresolved", `${at(e)} ${e.text} imported from ${b.spec}`)
+    if (b.kind === "fn") return one("unresolved", `${at(e)} ${e.text} is a function, not a client`)
+    if (b.kind === "destructure") return classifyPath(b.source, [...b.path, ...path], depth + 1)
+    if (b.kind === "var") {
+      const inits = [b.decl.initializer, ...((b.decl.parent.flags & ts.NodeFlags.Let) ? assignmentsTo(b.scope, e.text) : [])].filter((x): x is ts.Expression => !!x)
+      if (inits.length === 0) return one("unresolved", `${at(b.decl)} ${e.text} is never given a value the tracer can see`)
+      return merge(...inits.map((i) => classifyPath(i, path, depth + 1)))
+    }
+    return traceParam(b.fn, b.index, [...b.path, ...path], { root: b.rootInit, leaf: path.length === 0 ? b.leafInit : undefined }, depth + 1)
+  }
+
+  // ── A PARAMETER: EVERY CALL SITE OF ITS FUNCTION ───────────────────────────────────────────────────────────────────────────
+  /** `init.root` is the parameter's own default (`deps = {}`), read at `path`; `init.leaf` is a destructured element's default
+   *  (`{ svc = createServiceClient() }`), the value AT the path when the argument does not carry it. */
+  const traceParam = (fn: FnNode, index: number, path: string[], init: { root?: ts.Expression; leaf?: ts.Expression }, depth: number): ClientTrace => {
+    const key = `${fileOfNode(fn)}:${fn.pos}:${index}:${path.join(".")}`
+    const hit = memo.get(key)
+    if (hit) return hit
+    if (inProgress.has(key)) return EMPTY() // a cycle adds no source of its own
+    inProgress.add(key)
+    const parts: ClientTrace[] = []
+    const uses = usesOfFn(fn)
+    for (const u of uses) {
+      if ("escape" in u) { parts.push(one("unresolved", u.escape)); continue }
+      const args = u.call.arguments
+      if (args.slice(0, index + 1).some((a) => ts.isSpreadElement(a))) { parts.push(one("unresolved", `${at(u.call)} a spread argument`)); continue }
+      const arg = args[index]
+      const missing = one("absent", `${at(u.call)} ${short(u.call.expression)}(…) passes no argument ${index + 1}${path.length ? "." + path.join(".") : ""}`)
+      let t = arg ? (path.length ? classifyPath(arg, path, depth + 1) : classify(arg, depth + 1)) : init.root ? classifyPath(init.root, path, depth + 1) : missing
+      if (t.classes.has("absent") && init.leaf) {
+        t = merge({ classes: new Set([...t.classes].filter((c) => c !== "absent")), evidence: t.evidence }, classify(init.leaf, depth + 1))
+      }
+      parts.push(t)
+    }
+    if (uses.length === 0) parts.push(one("unresolved", `${at(fn)} no call site of this function was found in the tree`))
+    const out = merge(...parts)
+    inProgress.delete(key)
+    memo.set(key, out)
+    return out
+  }
+
+  // ── WHERE A FUNCTION VALUE GOES ────────────────────────────────────────────────────────────────────────────────────────────
+  const isNamePosition = (id: ts.Identifier) => {
+    const p = id.parent
+    return (ts.isPropertyAccessExpression(p) && p.name === id) || (ts.isPropertyAssignment(p) && p.name === id) || (ts.isMethodDeclaration(p) && p.name === id)
+      || (ts.isPropertySignature(p) && p.name === id) || (ts.isPropertyDeclaration(p) && p.name === id) || ts.isImportSpecifier(p) || ts.isImportClause(p)
+      || ts.isExportSpecifier(p) || (ts.isBindingElement(p) && (p.propertyName === id || p.name === id)) || (ts.isVariableDeclaration(p) && p.name === id)
+      || (ts.isFunctionDeclaration(p) && p.name === id) || (ts.isParameter(p) && p.name === id) || ts.isTypeReferenceNode(p) || ts.isQualifiedName(p) || ts.isTypeQueryNode(p)
+  }
+  const identifiersNamed = (scope: ts.Node, name: string): ts.Identifier[] => {
+    const out: ts.Identifier[] = []
+    // A type holds no runtime reference (`typeof import("…").name`, `ReturnType<typeof name>`): not descended into.
+    const visit = (n: ts.Node) => { if (ts.isTypeNode(n)) return; if (ts.isIdentifier(n) && n.text === name && !isNamePosition(n)) out.push(n); ts.forEachChild(n, visit) }
+    visit(scope)
+    return out
+  }
+  const exportedNameRefs = new Map<string, ts.Expression[]>()
+  /** Every expression in the tree that refers to `name` declared at module level of `file` — same file, static importers,
+   *  `await import()` destructuring, `(await import(…)).name`, and one `export { name } from` hop. */
+  const refsOfModuleName = (file: string, name: string, seen = new Set<string>()): ts.Expression[] => {
+    const key = `${file}#${name}`
+    if (exportedNameRefs.has(key)) return exportedNameRefs.get(key)!
+    if (seen.has(key)) return []
+    seen.add(key)
+    const out: ts.Expression[] = [...identifiersNamed(sfOf(file), name)]
+    for (const f of files) {
+      if (f === file || !textOf(f).includes(name)) continue
+      const sf = sfOf(f)
+      const visit = (n: ts.Node) => {
+        if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && resolveSpec(f, n.moduleSpecifier.text) === file && n.importClause?.namedBindings && ts.isNamedImports(n.importClause.namedBindings)) {
+          for (const el of n.importClause.namedBindings.elements) if ((el.propertyName ?? el.name).text === name) out.push(...identifiersNamed(sf, el.name.text))
+        }
+        if (ts.isExportDeclaration(n) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier) && resolveSpec(f, n.moduleSpecifier.text) === file && n.exportClause && ts.isNamedExports(n.exportClause)) {
+          for (const el of n.exportClause.elements) if ((el.propertyName ?? el.name).text === name) out.push(...refsOfModuleName(f, el.name.text, seen))
+        }
+        if (ts.isVariableDeclaration(n) && n.initializer && ts.isObjectBindingPattern(n.name)) {
+          const spec = importSpecOf(n.initializer)
+          if (spec && resolveSpec(f, spec) === file) {
+            const hit = n.name.elements.find((el) => ((el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName : el.name) as ts.Identifier).text === name)
+            if (hit && ts.isIdentifier(hit.name)) {
+              let scope: ts.Node = n
+              while (scope.parent && !isFnLike(scope) && !ts.isSourceFile(scope)) scope = scope.parent
+              out.push(...identifiersNamed(scope, hit.name.text))
+            }
+          }
+        }
+        if (ts.isPropertyAccessExpression(n) && n.name.text === name) {
+          const spec = importSpecOf(n.expression)
+          if (spec && resolveSpec(f, spec) === file) out.push(n)
+        }
+        // A NAMESPACE: `const door = await import("…")` or `import * as door from "…"`, then `door.name`.
+        const nsName = ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (() => { const sp = importSpecOf(n.initializer!); return sp && resolveSpec(f, sp) === file })() ? n.name
+          : ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && resolveSpec(f, n.moduleSpecifier.text) === file && n.importClause?.namedBindings && ts.isNamespaceImport(n.importClause.namedBindings) ? n.importClause.namedBindings.name : null
+        if (nsName) {
+          let scope: ts.Node = n
+          while (scope.parent && !isFnLike(scope) && !ts.isSourceFile(scope)) scope = scope.parent
+          for (const id of identifiersNamed(scope, nsName.text)) if (ts.isPropertyAccessExpression(id.parent) && id.parent.expression === id && id.parent.name.text === name) out.push(id.parent)
+        }
+        ts.forEachChild(n, visit)
+      }
+      visit(sf)
+    }
+    exportedNameRefs.set(key, out)
+    return out
+  }
+  /** References of a binding declared by `decl` (a local or module-level variable / function). */
+  const refsOfDeclared = (declName: ts.Identifier): ts.Expression[] => {
+    let scope: ts.Node = declName.parent
+    while (scope.parent && !ts.isSourceFile(scope) && !isFnLike(scope) && !ts.isBlock(scope)) scope = scope.parent
+    if (ts.isVariableDeclaration(declName.parent) || ts.isFunctionDeclaration(declName.parent)) {
+      // a declaration directly in a block or function body: its scope is that block; at module level: the module and its importers
+      let s: ts.Node = declName.parent
+      while (s.parent && !ts.isBlock(s) && !ts.isSourceFile(s)) s = s.parent
+      if (ts.isSourceFile(s)) return refsOfModuleName(fileOfNode(s), declName.text)
+      return identifiersNamed(s, declName.text)
+    }
+    return identifiersNamed(scope, declName.text)
+  }
+  /** A map read with a key held in a parameter of an accessor (`const dep = (deps, k) => deps[k] ?? DEFAULTS[k]`): only the
+   *  accessor's calls passing THIS key (or a key the scan cannot read) carry the member. */
+  type KeyFilter = { fn: FnNode; index: number; key: string }
+  const usesOfValue = (ref: ts.Expression, depth = 0, filter?: KeyFilter): Use[] => {
+    if (depth > 16) return [{ escape: `${at(ref)} ${short(ref)} (too many hops)` }]
+    let cur: ts.Node = ref
+    let p = cur.parent
+    while (p && (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isNonNullExpression(p) || ts.isSatisfiesExpression(p))) { cur = p; p = p.parent }
+    if (!p) return []
+    if (ts.isCallExpression(p) && p.expression === cur) return [{ call: p }]
+    // RETURNED from a function: the value goes wherever that function's CALL RESULTS go.
+    const returnedFrom = ts.isArrowFunction(p) && p.body === cur ? p : ts.isReturnStatement(p) ? (() => { let a: ts.Node | undefined = p.parent; while (a && !isFnLike(a)) a = a.parent; return a as FnNode | undefined })() : undefined
+    if (returnedFrom) {
+      return usesOfFn(returnedFrom).flatMap((u) => {
+        if ("escape" in u) return [u]
+        if (filter && filter.fn === returnedFrom) { const a = u.call.arguments[filter.index]; if (a && ts.isStringLiteralLike(a) && a.text !== filter.key) return [] }
+        return usesOfValue(u.call, depth + 1)
+      })
+    }
+    if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.right === cur) {
+      const slot = mapSlotOf(p.left)
+      return slot ? usesOfMapBinding(slot.map, slot.key, depth + 1) : [{ escape: `${at(p)} assigned to ${short(p.left)}` }]
+    }
+    if (ts.isCallExpression(p)) return [{ escape: `${at(p)} passed as an argument to ${short(p.expression)}` }]
+    if (ts.isPrefixUnaryExpression(p) || ts.isTypeOfExpression(p) || ts.isIfStatement(p) || ts.isExportSpecifier(p) || ts.isExportAssignment(p)) return []
+    if (ts.isConditionalExpression(p) && p.condition === cur) return []
+    if (ts.isBinaryExpression(p)) {
+      const op = p.operatorToken.kind
+      if ([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(op)) return []
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken && p.left === cur) return []
+      if (op === ts.SyntaxKind.EqualsToken && p.left === cur) return [] // a write into the slot, not a use of the value
+      if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) return usesOfValue(p, depth + 1, filter)
+    }
+    if (ts.isConditionalExpression(p)) return usesOfValue(p, depth + 1, filter)
+    if (ts.isVariableDeclaration(p) && p.initializer === cur && ts.isIdentifier(p.name)) return refsOfDeclared(p.name).flatMap((r) => usesOfValue(r, depth + 1))
+    if ((ts.isPropertyAssignment(p) && p.initializer === cur) || ts.isShorthandPropertyAssignment(p)) {
+      const key = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null
+      return key ? usesOfMember(p.parent as ts.ObjectLiteralExpression, key, depth + 1) : [{ escape: `${at(p)} a computed member` }]
+    }
+    return [{ escape: `${at(p)} ${short(p)} (a use the tracer does not follow)` }]
+  }
+  /** `MAP[k]` / `MAP.k` on the left of an assignment: the map's declared name and the key (null when the key is computed). */
+  const mapSlotOf = (l: ts.Node): { map: ts.Identifier; key: string | null } | null => {
+    if (!ts.isElementAccessExpression(l) && !ts.isPropertyAccessExpression(l)) return null
+    const base = unwrap(l.expression)
+    const b = ts.isIdentifier(base) ? bindingOf(base) : null
+    if (b?.kind !== "var" || !ts.isIdentifier(b.decl.name)) return null
+    const key = ts.isElementAccessExpression(l) ? (ts.isStringLiteralLike(l.argumentExpression) ? l.argumentExpression.text : null) : l.name.text
+    return { map: b.decl.name, key }
+  }
+  /** Uses of member `key` (null = any member) of a map: through every reference of the object's binding, `MAP[k]` / `MAP.key`.
+   *  `Object.keys(MAP)` reads only the keys and calls nothing. */
+  const usesOfMapBinding = (mapName: ts.Identifier, key: string | null, depth: number): Use[] => {
+    const out: Use[] = []
+    for (const r of refsOfDeclared(mapName)) {
+      let cur: ts.Node = r
+      while (cur.parent && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent) || ts.isNonNullExpression(cur.parent))) cur = cur.parent
+      const p = cur.parent
+      if (ts.isElementAccessExpression(p) && p.expression === cur) {
+        const k = p.argumentExpression
+        if (key !== null && ts.isStringLiteralLike(k) && k.text !== key) continue
+        if (ts.isBinaryExpression(p.parent) && p.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.parent.left === p) continue
+        const kb = key !== null && ts.isIdentifier(k) ? bindingOf(k) : null
+        out.push(...usesOfValue(p, depth + 1, kb?.kind === "param" && kb.path.length === 0 && key !== null ? { fn: kb.fn, index: kb.index, key } : undefined))
+      } else if (ts.isPropertyAccessExpression(p) && p.expression === cur) {
+        if (key !== null && p.name.text !== key) continue
+        if (ts.isBinaryExpression(p.parent) && p.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.parent.left === p) continue
+        out.push(...usesOfValue(p, depth + 1))
+      } else if (ts.isTypeOfExpression(p) || ts.isTypeQueryNode(p)) continue
+      else if (ts.isCallExpression(p) && p.arguments.includes(cur as ts.Expression) && /^Object\.keys$/.test(p.expression.getText())) continue
+      else out.push({ escape: `${at(r)} the map ${mapName.text} is used whole (${short(p)})` })
+    }
+    return out
+  }
+  const usesOfMember = (obj: ts.ObjectLiteralExpression, key: string, depth: number): Use[] => {
+    let cur: ts.Node = obj
+    while (cur.parent && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent) || ts.isSatisfiesExpression(cur.parent))) cur = cur.parent
+    const p = cur.parent
+    if (ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return usesOfMapBinding(p.name, key, depth)
+    return [{ escape: `${at(obj)} a member of an object literal that is not a named map` }]
+  }
+  const usesOfFnCache = new Map<FnNode, Use[]>()
+  const usesOfFn = (fn: FnNode): Use[] => {
+    const hit = usesOfFnCache.get(fn)
+    if (hit) return hit
+    let out: Use[]
+    if (ts.isFunctionDeclaration(fn) && fn.name) out = refsOfDeclared(fn.name).flatMap((r) => usesOfValue(r))
+    else if (ts.isMethodDeclaration(fn)) {
+      const key = ts.isIdentifier(fn.name) || ts.isStringLiteral(fn.name) ? fn.name.text : null
+      out = ts.isObjectLiteralExpression(fn.parent) && key ? usesOfMember(fn.parent, key, 0) : [{ escape: `${at(fn)} a class method` }]
+    } else {
+      let cur: ts.Node = fn
+      while (cur.parent && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent) || ts.isSatisfiesExpression(cur.parent))) cur = cur.parent
+      const p = cur.parent
+      if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.right === cur) {
+        const slot = mapSlotOf(p.left)
+        out = slot ? usesOfMapBinding(slot.map, slot.key, 0) : [{ escape: `${at(p)} assigned to ${short(p.left)}` }]
+      } else out = usesOfValue(cur as ts.Expression)
+    }
+    usesOfFnCache.set(fn, out)
+    return out
+  }
+
+  /** The client the receiver of the `.from("<table>")` chain on `line` of `file` holds. */
+  const traceSite = (file: string, line: number, table: string | null): ClientTrace & { receiver: string } => {
+    const sf = sfOf(file)
+    let found: ts.PropertyAccessExpression | null = null
+    const visit = (n: ts.Node) => {
+      if (found) return
+      if (ts.isPropertyAccessExpression(n) && n.name.text === "from" && ts.isCallExpression(n.parent) && n.parent.expression === n
+        && sf.getLineAndCharacterOfPosition(n.name.getStart()).line + 1 === line) {
+        const a0 = n.parent.arguments[0]
+        if (!table || (a0 && ts.isStringLiteralLike(a0) && a0.text.replace(/^public\./, "") === table)) { found = n; return }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+    if (!found) return { ...one("unresolved", `${file}:${line} no .from("${table}") on this line`), receiver: "?" }
+    const recv = (found as ts.PropertyAccessExpression).expression
+    return { ...classify(recv, 0), receiver: short(recv) }
+  }
+  return { traceSite, classify, sfOf }
+}
+
+/**
+ * The verdict of a trace: SERVICE only when at least one source is the service client and every other source is ABSENT (a null /
+ * undefined receiver — `.from` on it throws, or the path is guarded, so it never issues a signed-in read). Any session source is
+ * SESSION; anything the tracer could not follow, or a receiver that is only ever absent, is UNRESOLVED.
+ */
+export const traceVerdict = (t: ClientTrace): "service" | "session" | "unresolved" =>
+  t.classes.has("session") ? "session" : t.classes.has("service") && [...t.classes].every((c) => c === "service" || c === "absent") ? "service" : "unresolved"

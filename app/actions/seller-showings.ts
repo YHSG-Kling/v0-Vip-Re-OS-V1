@@ -47,6 +47,31 @@ async function showingListingReach(
   return reach.ok ? { ok: true } : { ok: false, error: `${reach.error} Showings are worked by the listing's agent, their team lead or the office's broker.` }
 }
 
+/**
+ * WAVE 159 (lane QR — owner packet m1369). THE SHOWINGTIME CREDENTIAL, READ AFTER THE GATE ON THE SERVICE CLIENT. The four
+ * ShowingTime doors below used to read `platform_credentials.api_key` on the signed-in client; m1369 takes that column's SELECT away
+ * from `authenticated`, so that read would be refused whole (42501) and every door would answer "not configured". The row is read on
+ * the service client, pinned to the SESSION tenant (`brokerage_id` — the same predicate the table's row security gave a staff seat,
+ * so no seat reaches a credential it could not read before), only after the caller's listing reach passed. A refused read refuses
+ * (fail closed); the key is decrypted here for the provider call and never returned to a browser. Not exported (a "use server" export is public).
+ */
+async function showingTimeCredential(
+  brokerageId: string,
+  credentialId: string | null | undefined,
+): Promise<{ ok: true; cred: { token: string; api_url: string | null; account_id: string | null } } | { ok: false; error: string }> {
+  if (!brokerageId || !credentialId || !isValidUUID(credentialId)) return { ok: false, error: "ShowingTime credentials not configured" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data, error } = await svc
+    .from("platform_credentials").select("api_key, api_url, account_id, brokerage_id")
+    .eq("id", credentialId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The ShowingTime connection could not be read — nothing was sent." }
+  const row = data as { api_key?: string | null; api_url?: string | null; account_id?: string | null } | null
+  const token = row?.api_key ? decryptSecret(row.api_key) : null // decrypted to nothing is no key: never a "Bearer null" call
+  if (!token) return { ok: false, error: "ShowingTime credentials not configured" }
+  return { ok: true, cred: { token, api_url: row?.api_url ?? null, account_id: row?.account_id ?? null } }
+}
+
 // ─── ROUTING: detect ShowingTime config ──────────────────────────────────────
 
 export async function resolveShowingMode(params: {
@@ -110,22 +135,15 @@ export async function syncShowingTimeShowings(params: {
   }
   { const reach = await showingListingReach(auth, params.listingId, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
 
-  // Verify credential belongs to caller's brokerage too
-  const { data: cred } = await supabase
-    .from("platform_credentials")
-    .select("api_key, api_url, account_id, brokerage_id")
-    .eq("id", params.credentialId)
-    .single()
-
-  if (!cred?.api_key) return { success: false, error: "ShowingTime credentials not configured" }
-  if (cred.brokerage_id && cred.brokerage_id !== auth.brokerageId) {
-    return { success: false, error: "Forbidden" }
-  }
+  // The credential, on the service client pinned to the caller's brokerage (showingTimeCredential — owner packet m1369).
+  const credRead = await showingTimeCredential(auth.brokerageId, params.credentialId)
+  if (!credRead.ok) return { success: false, error: credRead.error }
+  const cred = credRead.cred
 
   const baseUrl = cred.api_url || "https://api.showingtime.com/v1"
   const resp = await callConnector<{ showings?: any[] }>({
     connector: "showingtime", baseUrl, path: "/showings", method: "GET",
-    query: { listing_id: params.listingId }, auth: { style: "bearer", token: decryptSecret(cred.api_key) as string },
+    query: { listing_id: params.listingId }, auth: { style: "bearer", token: cred.token },
   })
 
   if (!resp.ok) return { success: false, error: `ShowingTime API error: ${resp.status}` }
@@ -232,16 +250,6 @@ export async function showingTimeConfirm(params: { showingId: string; credential
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = await createClient()
-  const { data: cred } = await supabase
-    .from("platform_credentials")
-    .select("api_key, api_url, brokerage_id")
-    .eq("id", params.credentialId)
-    .single()
-
-  if (!cred?.api_key) return { success: false, error: "ShowingTime credentials not configured" }
-  if (cred.brokerage_id && cred.brokerage_id !== auth.brokerageId) {
-    return { success: false, error: "Forbidden" }
-  }
 
   // Verify showing belongs to caller's brokerage via listing
   const { data: showing } = await supabase
@@ -256,11 +264,15 @@ export async function showingTimeConfirm(params: { showingId: string; credential
   if (showingBrokerageId !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  // The credential, after the reach, on the service client pinned to the caller's brokerage (showingTimeCredential — m1369).
+  const credRead = await showingTimeCredential(auth.brokerageId, params.credentialId)
+  if (!credRead.ok) return { success: false, error: credRead.error }
+  const cred = credRead.cred
 
   const baseUrl = cred.api_url || "https://api.showingtime.com/v1"
   const resp = await callConnector({
     connector: "showingtime", baseUrl, path: `/showings/${showing.showingtime_id}/confirm`, method: "POST",
-    auth: { style: "bearer", token: decryptSecret(cred.api_key) as string }, body: {},
+    auth: { style: "bearer", token: cred.token }, body: {},
   })
 
   if (!resp.ok) return { success: false, error: `ShowingTime confirm failed: ${resp.status}` }
@@ -284,16 +296,6 @@ export async function showingTimeReschedule(params: {
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = await createClient()
-  const { data: cred } = await supabase
-    .from("platform_credentials")
-    .select("api_key, api_url, brokerage_id")
-    .eq("id", params.credentialId)
-    .single()
-
-  if (!cred?.api_key) return { success: false, error: "ShowingTime credentials not configured" }
-  if (cred.brokerage_id && cred.brokerage_id !== auth.brokerageId) {
-    return { success: false, error: "Forbidden" }
-  }
 
   const { data: showing } = await supabase
     .from("showings")
@@ -307,11 +309,15 @@ export async function showingTimeReschedule(params: {
   if (showingBrokerageId !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  // The credential, after the reach, on the service client pinned to the caller's brokerage (showingTimeCredential — m1369).
+  const credRead = await showingTimeCredential(auth.brokerageId, params.credentialId)
+  if (!credRead.ok) return { success: false, error: credRead.error }
+  const cred = credRead.cred
 
   const baseUrl = cred.api_url || "https://api.showingtime.com/v1"
   const resp = await callConnector({
     connector: "showingtime", baseUrl, path: `/showings/${showing.showingtime_id}/reschedule`, method: "POST",
-    auth: { style: "bearer", token: decryptSecret(cred.api_key) as string },
+    auth: { style: "bearer", token: cred.token },
     body: { proposed_times: params.proposedTimes, reason: params.reason },
   })
 
@@ -337,16 +343,6 @@ export async function showingTimeDecline(params: {
   if (!params.reason?.trim()) return { success: false, error: "Decline reason is required" }
 
   const supabase = await createClient()
-  const { data: cred } = await supabase
-    .from("platform_credentials")
-    .select("api_key, api_url, brokerage_id")
-    .eq("id", params.credentialId)
-    .single()
-
-  if (!cred?.api_key) return { success: false, error: "ShowingTime credentials not configured" }
-  if (cred.brokerage_id && cred.brokerage_id !== auth.brokerageId) {
-    return { success: false, error: "Forbidden" }
-  }
 
   const { data: showing } = await supabase
     .from("showings")
@@ -360,11 +356,15 @@ export async function showingTimeDecline(params: {
   if (showingBrokerageId !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  // The credential, after the reach, on the service client pinned to the caller's brokerage (showingTimeCredential — m1369).
+  const credRead = await showingTimeCredential(auth.brokerageId, params.credentialId)
+  if (!credRead.ok) return { success: false, error: credRead.error }
+  const cred = credRead.cred
 
   const baseUrl = cred.api_url || "https://api.showingtime.com/v1"
   const resp = await callConnector({
     connector: "showingtime", baseUrl, path: `/showings/${showing.showingtime_id}/decline`, method: "POST",
-    auth: { style: "bearer", token: decryptSecret(cred.api_key) as string }, body: { reason: params.reason },
+    auth: { style: "bearer", token: cred.token }, body: { reason: params.reason },
   })
 
   if (!resp.ok) return { success: false, error: `ShowingTime decline failed: ${resp.status}` }

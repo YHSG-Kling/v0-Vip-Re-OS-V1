@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { LIFETIME_CUSTOMER_SEGMENT } from "@/lib/contact-types"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
@@ -427,7 +427,7 @@ export async function generateAIDirectMail(params: DirectMailParams): Promise<Di
       supabase.from("agents").select("brokerage_id, users(first_name, last_name, phone, email)").eq("id", params.agentId).maybeSingle(),
       supabase.from("brand_voice_profile").select("*").eq("agent_id", params.agentId).maybeSingle(),
       params.propertyId
-        ? supabase.from("listings").select("*").eq("id", params.propertyId).single()
+        ? supabase.from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", params.propertyId).single()
         : Promise.resolve({ data: null }),
     ])
 

@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveUserIdToAgentRecord } from "@/lib/kernel/agent-identity-resolver"
@@ -768,7 +768,7 @@ export async function aiSendShowingConfirmation(showingId: string) {
       .from("showings")
       .select(`
         *,
-        listings(*),
+        listings(${LISTING_PUBLIC_COLUMNS}),
         contacts(*),
         agents(users(first_name, last_name, phone, email))
       `)
@@ -957,7 +957,7 @@ export async function aiCollectShowingFeedback(showingId: string) {
       .from("showings")
       .select(`
         *,
-        listings(*),
+        listings(${LISTING_PUBLIC_COLUMNS}),
         contacts(*)
       `)
       .eq("id", showingId)
@@ -1057,7 +1057,7 @@ export async function aiAnalyzeShowingFeedback(feedbackId: string) {
       .from("showing_feedback_requests")
       .select(`
         *,
-        showings(*, listings(*), contacts(*), showing_feedback(*))
+        showings(*, listings(${LISTING_PUBLIC_COLUMNS}), contacts(*), showing_feedback(*))
       `)
       .eq("id", feedbackId)
       .single()

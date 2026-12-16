@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { bookedGenerateObject } from "@/lib/ai/generate"
 import { resolveModel } from "@/lib/ai/resolve-model"
@@ -237,7 +237,7 @@ export async function analyzeNeighborhood(params: {
     // Get listings in the area
     const { data: areaListings } = await supabase
       .from("listings")
-      .select("*")
+      .select(LISTING_PUBLIC_COLUMNS)
       // tenant anchor (scope burn-down): area sample limited to the caller's brokerage
       .eq("brokerage_id", auth.brokerageId)
       .ilike("city", `%${params.city}%`)

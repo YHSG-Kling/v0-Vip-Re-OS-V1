@@ -33,6 +33,8 @@
 
 import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { createServiceClient } from "@/lib/supabase/service"
+import { readListingPrivateTerms } from "@/lib/auth/agent-work-oversight"
 import { latestByContact } from "@/lib/lifetime-customer-npv/current"
 import { daysBetween as dateDaysBetween } from "@/lib/format/dates"
 import { clamp as mathClamp } from "@/lib/format/math"
@@ -357,21 +359,29 @@ async function fetchListingHealthActions(
   if (rows.length === 0) return []
 
   const listingIds = rows.map((r) => r.listing_id).filter(Boolean) as string[]
-  // The agent's own listings in this tenant only: the listing's ENTERED commission rate prices the item.
+  // The agent's own listings in this tenant only: the listing's ENTERED commission rate prices the item. The rate is a PRIVATE
+  // TERM (OWNER SQL m1388, R2E-04): the caller's client reads the public facts, and the rate comes through the ONE reach rule on
+  // the service client (lib/auth/agent-work-oversight.ts readListingPrivateTerms — own listing, crossed through agents.user_id).
+  // A withheld or unreadable rate is no rate: the ladder below falls to the agent's history, else no dollars and the words.
   const { data: listings } = await supabase
     .from("listings")
-    .select("id, address, list_price, commission_rate")
+    .select("id, address, list_price")
     .in("id", listingIds)
     .eq("agent_id", input.agentsId)
     .eq("brokerage_id", input.brokerageId)
+  const ownListingIds = ((listings ?? []) as Array<{ id: string }>).map((l) => l.id)
+  const privateTerms = ownListingIds.length
+    ? await readListingPrivateTerms(createServiceClient(), { userId: input.agentUserId, brokerageId: input.brokerageId }, ownListingIds)
+    : null
+  const rateOf = (id: string): number | null => (privateTerms && privateTerms.ok ? privateTerms.terms.get(id)?.commission_rate ?? null : null)
   // TOMBSTONE (wave 159, lane 159C follow-up 3): the "listing-side GCI proxy" was list_price × 0.025 — a rate nobody
   // entered. Now THE LADDER: the listing's entered commission_rate (a percent) × list price, else the agent's own
   // recorded history, else no dollars and the words (lib/finance/commission-leak-policy.ts impactFigure).
   const listingInfo = new Map<string, { address: string | null; priced: ReturnType<typeof ladder> }>()
-  for (const l of (listings ?? []) as Array<{ id: string; address: string | null; list_price: number | null; commission_rate: number | null }>) {
+  for (const l of (listings ?? []) as Array<{ id: string; address: string | null; list_price: number | null }>) {
     listingInfo.set(l.id, {
       address: l.address,
-      priced:  ladder({ commission_percent: l.commission_rate, price: l.list_price }, input.history),
+      priced:  ladder({ commission_percent: rateOf(l.id), price: l.list_price }, input.history),
     })
   }
 

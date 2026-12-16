@@ -78,8 +78,15 @@ export async function resolveIsaCallingReadiness(
 
     // 2. Tenant Twilio credentials, resolved exactly as the executor resolves
     //    them so the two can never disagree.
+    //    WAVE 159 (lane QR — owner packet m1369): every caller passes the
+    //    signed-in client, and m1369 takes platform_credentials.access_token away
+    //    from it — the read would be refused and every working brokerage would be
+    //    told "no Twilio". The creds are read on the service client, gated by step
+    //    1: only a caller whose own client could read this tenant's active number
+    //    gets here, and only a yes/no leaves this function (never a credential).
     const { resolveTenantTwilioCreds } = await import("./twilio-tenancy")
-    const creds = await resolveTenantTwilioCreds(svc as any, brokerageId)
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const creds = await resolveTenantTwilioCreds(createServiceClient(), brokerageId)
     if (!creds) return ready("no_twilio")
 
     return ready(null)

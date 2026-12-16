@@ -16,7 +16,7 @@
 import { revalidatePath } from "next/cache"
 import type { MlsVerification } from "@/lib/listings/mls-verification"
 import { createClient } from "@/lib/supabase/server"
-import { LISTING_STATUSES, isListingStatus } from "@/lib/constants"
+import { LISTING_STATUSES, isListingStatus, LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { isManuallySettableListingStatus } from "@/lib/listings/listing-status-sync"
 import { decideStatusOverride, statusOverrideDetail, type StatusEvidence } from "@/lib/kernel/status-override"
 import {
@@ -1042,7 +1042,7 @@ export async function updateListingStatus(
           .eq("id", listingId)
           // tenant anchor (scope burn-down)
           .eq("brokerage_id", callerRow.brokerage_id)
-          .select()
+          .select(LISTING_PUBLIC_COLUMNS)
           .single()
         return { data, error: error ? { message: error.message } : null }
       },

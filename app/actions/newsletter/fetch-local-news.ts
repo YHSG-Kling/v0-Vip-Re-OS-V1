@@ -18,7 +18,7 @@ export async function fetchLocalNews(zipCodes: string[], limit: number = 10) {
 
   const { data: userData } = await supabase
     .from('users')
-    .select('brokerage_id')
+    .select('brokerage_id, user_type')
     .eq('id', user.id)
     .single()
 
@@ -26,7 +26,14 @@ export async function fetchLocalNews(zipCodes: string[], limit: number = 10) {
 
   // Tenant key first, licensed platform key as fallback. No key at all →
   // the pool still works (honest degradation, no hard error at page load).
-  const apiKey = await resolveNewsApiAiKey(supabase, userData.brokerage_id)
+  // WAVE 159 (lane QR — owner packet m1369): integration_credentials.api_key is no longer readable on the signed-in client, and
+  // a refused read here fell through to the PLATFORM key in silence. The tenant's key is read on the service client after the
+  // gate row security applied (tenant from the session, a staff seat — lib/auth/crm-contact-staff.ts); any other seat is offered
+  // the platform key only, exactly what the row-secured read gave it before.
+  const { isCrmContactStaff } = await import('@/lib/auth/crm-contact-staff')
+  const { createServiceClient } = await import('@/lib/supabase/service')
+  const tenantKeyReader = isCrmContactStaff((userData as { user_type?: string | null }).user_type) ? createServiceClient() : null
+  const apiKey = await resolveNewsApiAiKey(tenantKeyReader, userData.brokerage_id)
 
   // Fetch existing local content
   const { data: existingContent, error: fetchError } = await supabase

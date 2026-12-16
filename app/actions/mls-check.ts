@@ -19,7 +19,9 @@
  */
 
 import { createClient } from "@/lib/supabase/server"
+import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity"
+import { readListingPrivateTerms } from "@/lib/auth/agent-work-oversight"
 import {
   checkMlsRules,
   type MlsRuleCheckResult,
@@ -46,12 +48,11 @@ export async function runMlsRuleCheck(
   // to pass overrides), the columns this page already renders — public_remarks,
   // property_type, year_built — exist on the live listings table (the lifecycle
   // page selects them), so the fair-housing and remarks-length rules run
-  // against the real copy the MLS would see.
+  // against the real copy the MLS would see. showing_instructions is one of the listing's PRIVATE TERMS (OWNER SQL m1388, R2E-04):
+  // the session client reads the public facts only, and the term comes through the read door below, after this gate.
   const { data: listing, error: listingErr } = await supabase
     .from("listings")
-    .select(
-      "id, brokerage_id, list_price, bedrooms, bathrooms, sqft, year_built, property_type, public_remarks, showing_instructions",
-    )
+    .select("id, brokerage_id, list_price, bedrooms, bathrooms, sqft, year_built, property_type, public_remarks")
     .eq("id", listingId)
     .maybeSingle()
 
@@ -76,6 +77,16 @@ export async function runMlsRuleCheck(
     return { ok: false, error: `Photo count read was refused: ${photoErr.message}` }
   }
 
+  // The private term, on the service client behind the ONE reach rule (lib/auth/agent-work-oversight.ts readListingPrivateTerms;
+  // the viewer is the SESSION's). A seat that may not read it is refused in words — never checked against a blank that the
+  // showing-instructions rule would report as "missing" on a listing that has them.
+  const terms = await readListingPrivateTerms(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId }, [listing.id])
+  if (!terms.ok) return { ok: false, error: terms.error }
+  const privateTerms = terms.terms.get(listing.id)
+  if (!privateTerms) {
+    return { ok: false, error: "This listing's showing instructions are private to its agent, their team lead, the office's broker, compliance and an assigned coordinator — one of them can run the MLS check." }
+  }
+
   const result = checkMlsRules({
     // No per-board MLS code is stored on listings — the per-MLS registry rules
     // (NWMLS/BRIGHT) only run when a board code is known. Universal + common
@@ -95,7 +106,7 @@ export async function runMlsRuleCheck(
     schoolDistrict: null,
     showsSchoolNames: /\bschool\b/i.test((listing as { public_remarks?: string | null }).public_remarks ?? ""),
     lockboxType: null,
-    showingInstructions: listing.showing_instructions,
+    showingInstructions: privateTerms.showing_instructions,
   })
 
   return { ok: true, result, checkedAt: new Date().toISOString() }

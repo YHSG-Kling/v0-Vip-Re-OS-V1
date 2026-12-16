@@ -1,5 +1,5 @@
 'use server'
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { isValidUUID } from '@/lib/validations'
@@ -72,7 +72,7 @@ export async function generateListingVideo(params: {
       // wrong problem, on the read that also carries this video's tenant.
       const { data: transaction, error: transactionError } = await supabase
         .from('transactions')
-        .select('*, listings(*)')
+        .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
         .eq('id', params.transactionId)
         .single()
 
@@ -83,7 +83,7 @@ export async function generateListingVideo(params: {
     } else if (params.propertyId && isValidUUID(params.propertyId)) {
       const { data, error: listingError } = await supabase
         .from('listings')
-        .select('*')
+        .select(LISTING_PUBLIC_COLUMNS)
         .eq('id', params.propertyId)
         .single()
       if (listingError) {

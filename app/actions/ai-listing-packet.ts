@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { bestEffort } from "@/lib/db/best-effort"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -860,7 +860,7 @@ export async function regeneratePacketDocument(params: {
   try {
     const { data: packet } = await supabase
       .from("listing_packet_jobs")
-      .select("*, listings:listing_id(*)")
+      .select(`*, listings:listing_id(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.packetId)
       .single()
 
