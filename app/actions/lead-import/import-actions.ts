@@ -179,7 +179,9 @@ async function processImportRows(params: {
         mailing_city: str(mapped.mailing_city),
         mailing_state: str(mapped.mailing_state),
         mailing_zip: str(mapped.mailing_zip),
-        contact_type: enumValues.contact_type ?? null,
+        // m1361 (lane CT): a RELAY ('sphere' / 'referral_partner' / 'vendor' — normalizeRowEnums' `relayed`) is not a contact_type;
+        // captureContact reads it through classifyContactType — a contacts.tags TAG with type NULL, or the vendor refusal.
+        contact_type: enumValues.contact_type ?? enums.relayed.contact_type ?? null,
         // The persona the imported TYPE cell named ("Investor", "PCS", "Relocation"…) — a persona, never a type (OC-14).
         contact_persona: classifyContactType(str(mapped.contact_type)).persona,
         lead_temperature: enumValues.lead_temperature ?? null,

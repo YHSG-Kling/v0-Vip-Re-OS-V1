@@ -166,7 +166,7 @@ async function conductDueFollowUpMoments(
       }
 
       const { data: contact, error: contactError } = await svc.from("contacts")
-        .select("id, first_name, last_name, email, phone, preferred_channel, tcpa_consent, email_opt_out, email_unsubscribed, sms_opt_out, sms_unsubscribed, dnc_status, ai_outreach_paused, qualification_summary, last_contacted_at, contact_type, contact_persona, agent_id, buyer_stage, video_opt_out")
+        .select("id, first_name, last_name, email, phone, preferred_channel, tcpa_consent, email_opt_out, email_unsubscribed, sms_opt_out, sms_unsubscribed, dnc_status, ai_outreach_paused, qualification_summary, last_contacted_at, contact_type, contact_persona, agent_id, buyer_stage, video_opt_out, tags")
         .eq("id", row.contact_id).eq("brokerage_id", row.brokerage_id).maybeSingle()
       if (contactError) { out.errors.push(`row ${row.id}: contact read refused: ${contactError.message}`); continue }
       if (!contact) { out.errors.push(`row ${row.id}: contact not in this brokerage`); continue }

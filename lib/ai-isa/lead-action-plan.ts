@@ -2004,7 +2004,7 @@ export interface NextBestExperienceInput {
   subject: "lead" | "contact"
   /** OPPORTUNITY + BEHAVIOR(intent) + MEMORY + FATIGUE(touch window) — loadContactNbaContext's context. */
   nba: NextBestActionContext
-  person: { contactType: string | null; persona: string | null; hasAssignedAgent: boolean; stage?: string | null }
+  person: { contactType: string | null; persona: string | null; hasAssignedAgent: boolean; stage?: string | null; tags?: readonly string[] | null }
   behavior: { touchpoints7d: number; lastTouchpointChannel: string | null; portalEducationViews: number }
   transaction: { id: string; stage: string | null; status: string | null; nextMilestone: { name: string; type: string | null; targetDate: string | null; clientVisible: boolean } | null } | null
   education: { open: number; completed: number; nextModule: { id: string; title: string | null; milestoneKey: string | null } | null } | null
@@ -2131,12 +2131,12 @@ export function planNextBestExperience(input: NextBestExperienceInput): NextBest
   // unless another slice argues for a DIFFERENT kind of experience.
   if (input.behavior.touchpoints7d >= 3) add("communication", -30, `${input.behavior.touchpoints7d} campaign touchpoints in 7d — another message is the wrong experience`, "behavior")
 
-  // PERSON — who they are to us.
+  // PERSON — who they are to us. m1361: the lifetime test reads the ROSTER — lifetime_customer by type OR the 'sphere' TAG (person.tags).
   // WAVE 108: the LIFETIME test reads the contact-type survivor (LIFETIME_CONTACT_TYPES via
   // isLifetimeRelationshipType — tolerant of the retired 'lifetime' / 'past_client' spellings). The
   // literal pair that stood here matched only RETIRED spellings, so a canonical 'lifetime_customer'
   // never reached its memory video. The video is ROUTED THROUGH sphere_of_influence (see lifetimeVia).
-  if (isLifetimeRelationshipType(type)) add("video", 45, `${type} — a lifetime contact: a memory / anniversary moment the Sphere Manager owns, not a nurture message`, "person")
+  if (isLifetimeRelationshipType(type, input.person.tags)) add("video", 45, `${type || "tag sphere"} — a lifetime contact: a memory / anniversary moment the Sphere Manager owns, not a nurture message`, "person")
   if (!input.person.hasAssignedAgent && input.subject === "contact") add("agent_intervention", 20, "no assigned agent — an experience needs an owner", "person")
 
   // MEMORY — what they told us (current facts only).
@@ -2164,7 +2164,7 @@ export function planNextBestExperience(input: NextBestExperienceInput): NextBest
 
   const order = (k: ExperienceKind) => EXPERIENCE_KINDS.indexOf(k)
   const ranked: RankedExperience[] = [...cand.entries()]
-    .map(([kind, c]) => ({ kind, score: c.score, reasons: c.reasons, manager: EXPERIENCE_EXECUTORS[kind].manager, capability: EXPERIENCE_EXECUTORS[kind].capability, dueAt: c.dueAt, ...(kind === "video" && isLifetimeRelationshipType(type) ? { via: LIFETIME_EXPERIENCE_OWNER } : {}) }))
+    .map(([kind, c]) => ({ kind, score: c.score, reasons: c.reasons, manager: EXPERIENCE_EXECUTORS[kind].manager, capability: EXPERIENCE_EXECUTORS[kind].capability, dueAt: c.dueAt, ...(kind === "video" && isLifetimeRelationshipType(type, input.person.tags) ? { via: LIFETIME_EXPERIENCE_OWNER } : {}) }))
     .sort((a, b) => b.score - a.score || order(a.kind) - order(b.kind))
   // Precedence that is not a score (see the doc comment).
   const forced: ExperienceKind | null = input.policy.complianceHardFlag ? "agent_intervention"
@@ -2213,11 +2213,11 @@ export interface ExperienceContactRow extends ContactNbaRow {
   contact_persona?: string | null
   agent_id?: string | null
   buyer_stage?: string | null
-  video_opt_out?: boolean | null
+  video_opt_out?: boolean | null; tags?: readonly string[] | null // m1361: the 'sphere' relationship is a TAG
 }
 
 /** The contact columns the loader needs (the enroller reads them itself; engage-contact already holds them). */
-export const EXPERIENCE_CONTACT_COLUMNS = "id, ai_outreach_paused, qualification_summary, last_contacted_at, contact_type, contact_persona, agent_id, buyer_stage, video_opt_out"
+export const EXPERIENCE_CONTACT_COLUMNS = "id, ai_outreach_paused, qualification_summary, last_contacted_at, contact_type, contact_persona, agent_id, buyer_stage, video_opt_out, tags"
 
 export async function loadNextBestExperienceInputs(
   supabase: any,
@@ -2318,7 +2318,7 @@ export async function loadNextBestExperienceInputs(
     ok: true,
     input: {
       now, subject: "contact", nba: nbaRes.context,
-      person: { contactType: contact.contact_type ?? null, persona: contact.contact_persona ?? null, hasAssignedAgent: !!contact.agent_id, stage: contact.buyer_stage ?? null },
+      person: { contactType: contact.contact_type ?? null, persona: contact.contact_persona ?? null, hasAssignedAgent: !!contact.agent_id, stage: contact.buyer_stage ?? null, tags: Array.isArray(contact.tags) ? contact.tags : null },
       behavior: { touchpoints7d, lastTouchpointChannel, portalEducationViews },
       transaction, education, fatigue: { riskLevel },
       policy: { complianceHardFlag: args.complianceHardFlag === true, allowedChannels, autoSendAllowed, videoAllowed: contact.video_opt_out !== true },

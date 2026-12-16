@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 194 · `registry-only` 0 · `proof-unregistered` 0 — of 1611 rows, over 5526 source files.
+Classes: `loop-complete` 754 · `read-surface` 434 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 194 · `registry-only` 0 · `proof-unregistered` 0 — of 1612 rows, over 5526 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 118 domains
 
@@ -751,7 +751,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `office_chat_and_kb_recall` | guard-only | — | — | — | — | — | — | — | — | `test:knowledge-lead-wiring` |
 | `spend_lead_and_portal_doors_use_the_one_gate` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-f3` |
 
-## Data Steward (`data_steward`) — 543 domains
+## Data Steward (`data_steward`) — 544 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -787,6 +787,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `connector_gateway_never_throws` | loop-complete | cron `api/cron/health-check` (+1) | R | `connector-gateway.ts` +4 | api_response_logs | 4 reader(s) | — | ✓ | — | `test:connector-gateway` |
 | `consented_intake` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `contact-capture.ts` +6 | ad_manager_actions, ai_isa_activities, ai_video_projects +15 | 985 reader(s) | ✓ | — | ✓ | `test:consented-intake` |
 | `consult_outcome_resolver` | loop-complete | action `actions/listings-kernel.ts` (+1) | G | `consensus-memory.ts` +2 | manager_signals | 61 reader(s) | ✓ | — | — | `test:consult-outcome-resolver` |
+| `contact_type_four_values_ct` | loop-complete | cron `api/cron/lead-action-plan` (+1) | EG | `followup-policy.ts` +4 | notifications | 86 reader(s) | ✓ | — | ✓ | `test:wave159-ct` |
 | `contract_terms_storage_orphans` | loop-complete | cron `api/cron/storage-orphan-sweep` (+1) | — | `orphan-sweeper.ts` +3 | activities, offers, storage_orphaned_objects +2 | 495 reader(s) | ✓ | ✓ | — | `test:contract-terms-storage-orphans` |
 | `credential_migration` | loop-complete | action `actions/superadmin/secret-migration.ts` | — | `secret-migration.ts` +6 | superadmin_audit_log | 9 reader(s) | ✓ | ✓ | — | `test:credential-migration` |
 | `crm_boundaries` | loop-complete | action `actions/lead-import/crm-pull-actions.ts` | — | `crm-pull-actions.ts` +6 | agent_api_credentials, brokerage_integrations, lead_imports +1 | 62 reader(s) | ✓ | ✓ | — | `test:crm-boundaries` |
@@ -802,7 +803,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `decision_replay_and_experiments` | loop-complete | action `actions/flight-recorder.ts` | AEG | `flight-recorder.ts` +9 | agent_outcome_evaluations, campaign_sequence_steps | 14 reader(s) | ✓ | — | ✓ | `test:replay-harness` |
 | `demo_login_hard_gate` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1042 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `domain_api_contracts` | loop-complete | action `actions/tenant-webhooks.ts` | GR | `tenant-webhooks.ts` +5 | agent_credentials, tenant_webhook_subscriptions | 5 reader(s) | ✓ | — | ✓ | `test:domain-api` |
-| `e2e_flows` | loop-complete | cron `api/cron/publish-social-posts` | AEGPR | `route.ts` +41 | activities, ad_manager_actions, agent_client_messages +38 | 1167 reader(s) | ✓ | ✓ | ✓ | `test:e2e-flows` |
+| `e2e_flows` | loop-complete | cron `api/cron/publish-social-posts` | AEGPR | `route.ts` +42 | activities, ad_manager_actions, agent_client_messages +38 | 1167 reader(s) | ✓ | ✓ | ✓ | `test:e2e-flows` |
 | `early_opportunity_plays` | loop-complete | cron `api/cron/lead-scraping` (+1) | EGR | `contact-second-window.ts` +11 | cron_execution_logs, lead_deduplication_log, lead_enrichment_queue +5 | 253 reader(s) | ✓ | ✓ | ✓ | `test:early-opportunity-plays` |
 | `egress_send_guard` | loop-complete | cron `api/cron/approval-push` (+1) | ADR | `dispatch.ts` +1 | leads | 183 reader(s) | — | ✓ | ✓ | `test:egress-send-guard` |
 | `enrichment_fact_watcher` | loop-complete | cron `api/cron/enrichment-processor` (+1) | — | `lifetime-change-action.ts` +4 | contacts, lifetime_customer_touchpoints, signal_reactivations | 613 reader(s) | — | — | ✓ | `test:lifetime-signals` |
@@ -995,13 +996,13 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `data_guard` | read-surface | action `actions/ai-agent-goals.ts` (+2) | — | `index.ts` | — | — | — | — | — | `test:data-guard` |
 | `decision_receipts` | read-surface | route `api/agent-assistant/tool-call` (+2) | — | `decision-receipts.ts` | — | — | — | — | — | `test:decision-receipts` |
 | `deconflict_channel` | read-surface | cron `api/cron/ads-manager-sweep` (+2) | — | `buyer-stage.ts` +2 | — | — | — | — | — | `test:deconflict-channel` |
-| `dedup_merge` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
+| `dedup_merge` | read-surface | cron `api/cron/lifetime-npv-forecast-rollup` (+1) | — | `contact-types.ts` +2 | — | — | — | — | — | `test:data-steward` |
 | `delivery_format` | read-surface | action `actions/academy.ts` (+1) | — | `delivery-format.ts` | — | — | — | — | — | `test:delivery-format` |
 | `direct_mail_identity_class` | read-surface | action `actions/ai-direct-mail.ts` | A | `ai-direct-mail.ts` +2 | — | — | — | — | — | `test:direct-mail-identity-class` |
 | `dispatcher_load` | read-surface | cron `lib/kernel/cron-dispatch.ts` | — | `cron-dispatch.ts` | — | — | — | — | — | `test:dispatcher-load` |
 | `dry_run_cockpit` | read-surface | action `actions/steer-my-day.ts` (+3) | — | `dry-run-cockpit.ts` | — | — | — | — | — | `test:dry-run-cockpit` |
 | `egress_scope` | read-surface | action `actions/exception-center.ts` (+1) | A | `navigation-config.ts` +1 | — | — | — | — | — | `test:egress-scope` |
-| `enrichment_conservation` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
+| `enrichment_conservation` | read-surface | cron `api/cron/lifetime-npv-forecast-rollup` (+1) | — | `contact-types.ts` +2 | — | — | — | — | — | `test:data-steward` |
 | `enrichment_retry` | read-surface | cron `api/cron/enrichment-processor` (+2) | — | `enrichment-retry.ts` | — | — | — | ✓ | — | `test:enrichment-retry` |
 | `entity_types` | read-surface | cron `api/cron/compliance-monitoring` (+1) | — | `resolve-user-role.ts` +2 | — | — | — | — | — | `test:entity-types` |
 | `external_feed_tenant` | read-surface | webhook `api/webhooks/inbound-mail` (+1) | — | `unambiguous-tenant.ts` | — | — | — | — | — | `test:external-feed-tenant` |
@@ -1016,8 +1017,8 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `identity_fallback` | read-surface | cron `api/cron/newsletter-video-render` (+1) | — | `agent-identity.ts` | — | — | — | — | — | `test:identity-fallback` |
 | `idx_tenant_credential` | read-surface | action `actions/ai-predictions.ts` (+1) | — | `scope.ts` +1 | — | — | — | — | — | `test:idx-tenant-credential` |
 | `import_budget_headroom_round_qz` | read-surface | page `academy` (+1) | — | `providers.tsx` +1 | — | — | — | — | — | `test:wave159-qb` |
-| `import_field_mapping` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
-| `import_value_normalization` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
+| `import_field_mapping` | read-surface | cron `api/cron/lifetime-npv-forecast-rollup` (+1) | — | `contact-types.ts` +2 | — | — | — | — | — | `test:data-steward` |
+| `import_value_normalization` | read-surface | cron `api/cron/lifetime-npv-forecast-rollup` (+1) | — | `contact-types.ts` +2 | — | — | — | — | — | `test:data-steward` |
 | `inert_argument_sweep` | read-surface | action `actions/ai-agent-onboarding.ts` (+2) | R | `validator.ts` | — | — | — | — | — | `test:inert-arguments` |
 | `intent_campaign` | read-surface | cron `api/cron/intent-campaign` (+1) | — | `intent-campaign.ts` | — | — | — | — | — | `test:intent-campaign` |
 | `journey_audit` | read-surface | cron `api/cron/publish-newsletters` (+1) | — | `enrichment-retry.ts` +3 | — | — | — | ✓ | — | `test:journey-audit` |
@@ -1034,7 +1035,7 @@ Classes: `loop-complete` 753 · `read-surface` 434 · `partial` 229 · `writes-u
 | `lib_use_server_census` | read-surface | action `actions/ai-isa/evaluate-lead-qualification.ts` | — | `evaluate-lead-qualification.ts` +1 | — | — | — | — | — | `test:lib-use-server-census` |
 | `lifetime_persona` | read-surface | cron `api/cron/lifetime-npv-forecast-rollup` (+1) | — | `contact-reel-situation.ts` +1 | — | — | — | — | — | `test:lifetime-persona` |
 | `lifetime_segment` | read-surface | action `actions/portal-lifetime.ts` (+1) | — | `lifetime-segment.ts` | — | — | — | — | — | `test:lifetime-segment` |
-| `lossless_promotion` | read-surface | action `actions/lead-import/import-actions.ts` (+1) | — | `field-steward.ts` +1 | — | — | — | — | — | `test:data-steward` |
+| `lossless_promotion` | read-surface | cron `api/cron/lifetime-npv-forecast-rollup` (+1) | — | `contact-types.ts` +2 | — | — | — | — | — | `test:data-steward` |
 | `lossless_property_specs` | read-surface | cron `api/cron/investor-offmarket-refresh` (+2) | — | `investor-offmarket-match.ts` +1 | — | — | — | — | — | `test:property-specs` |
 | `mailing_address_cass_gate` | read-surface | action `actions/contact-quick-actions.ts` (+1) | — | `mailing-cass-gate.ts` | — | — | — | — | — | `test:mailing-cass` |
 | `manager_boundaries` | read-surface | cron `lib/kernel/cron-dispatch.ts` | P | `approval-sources.ts` +1 | — | — | — | — | — | `test:manager-ownership` |

@@ -23,7 +23,7 @@
  * sent to anyone; what actually goes to a client is decided by the follow-up arbiter (lib/ai-isa/followup-arbiter.ts).
  */
 import { createServiceClient } from "@/lib/supabase/service"
-import { LIFETIME_CONTACT_TYPES } from "@/lib/contact-types"
+import { LIFETIME_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
 import { loadFollowupPolicy, type FollowupPolicy } from "@/lib/ai-isa/followup-policy"
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -149,14 +149,18 @@ export async function rankSphereActions(
     })
   }
 
-  // GONE QUIET (lifetime/past clients silent past the policy's window)
+  // GONE QUIET (lifetime/past clients silent past the policy's window). THE LIFETIME ROSTER — lifetime_customer by type,
+  // or tagged 'sphere' (lib/contact-types.ts LIFETIME_ROSTER): this is the "work my sphere" list, and since m1361 (wave 159,
+  // lane CT) the sphere is a TAG, so a type-only filter would never surface a quiet sphere contact again.
   const quietCutoff = new Date(Date.now() - W.goneQuietDays * 86_400_000).toISOString()
-  const { data: quiet } = await scope(
+  const { data: quiet, error: quietErr } = await scope(
     svc.from("contacts").select("id, first_name, last_name, last_contacted_at")
       .eq("brokerage_id", input.brokerageId)
-      .in("contact_type", [...LIFETIME_CONTACT_TYPES])
+      .or(contactRosterOrFilter(LIFETIME_ROSTER))
       .lt("last_contacted_at", quietCutoff) as any,
   ).limit(30)
+  // CLAUDE.md §3 — a refused read is said; the list still ranks the signals it could read.
+  if (quietErr) console.error("[sphere/next-best-actions] gone-quiet roster read refused:", (quietErr as { message?: string }).message)
   for (const c of ((quiet ?? []) as any[])) {
     const d = days(c.last_contacted_at)
     consider({

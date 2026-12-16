@@ -6,7 +6,7 @@ import { z } from "zod"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { revalidatePath } from "next/cache"
-import { SPHERE_CONTACT_TYPES } from "@/lib/contact-types"
+import { SPHERE_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_sphere_management")
@@ -65,7 +65,7 @@ export async function aiScoreSphereEngagement(params: { agentId: string }) {
     //    constraint, the same way line 437 already named the referrals embed.
     //
     // This sphere score has therefore never been computed from real data.
-    const { data: contacts } = await supabase
+    const { data: contacts, error: contactsError } = await supabase
       .from("contacts")
       .select(`
         *,
@@ -73,10 +73,14 @@ export async function aiScoreSphereEngagement(params: { agentId: string }) {
         transactions!transactions_contact_id_fkey(id, status, close_date)
       `)
       .eq("agent_id", params.agentId)
-      .in("contact_type", [...SPHERE_CONTACT_TYPES])
+      // THE SPHERE (wave 159, lane CT — m1361): lifetime_customer by TYPE, or tagged 'sphere' / 'referral_partner'. The live
+      // CHECK admits neither relationship as a contact_type since m1361 — lib/contact-types.ts SPHERE_ROSTER.
+      .or(contactRosterOrFilter(SPHERE_ROSTER))
       .order("updated_at", { ascending: false })
       .limit(SPHERE_SCORE_MAX_CONTACTS)
 
+    // CLAUDE.md §3 — supabase-js RESOLVES a refused read; unread, it scored "nobody in the sphere".
+    if (contactsError) return { success: false, error: `Could not read the sphere: ${contactsError.message}` }
     if (!contacts || contacts.length === 0) {
       return { success: true, data: [] }
     }
@@ -420,7 +424,7 @@ export async function aiSegmentSphere(params: { agentId: string }) {
   const supabase = await createClient()
 
   try {
-    const { data: contacts } = await supabase
+    const { data: contacts, error: contactsError } = await supabase
       .from("contacts")
       .select(`
         *,
@@ -428,8 +432,11 @@ export async function aiSegmentSphere(params: { agentId: string }) {
         referrals:referrals!referrer_contact_id(id)
       `)
       .eq("agent_id", params.agentId)
-      .in("contact_type", [...SPHERE_CONTACT_TYPES])
+      // THE SPHERE (wave 159, lane CT — m1361) — lib/contact-types.ts SPHERE_ROSTER: lifetime_customer, or tagged sphere / referral_partner.
+      .or(contactRosterOrFilter(SPHERE_ROSTER))
 
+    // CLAUDE.md §3 — a refused read is an error, never "no segments".
+    if (contactsError) return { success: false, error: `Could not read the sphere: ${contactsError.message}` }
     if (!contacts || contacts.length === 0) {
       return { success: true, data: { segments: [] } }
     }

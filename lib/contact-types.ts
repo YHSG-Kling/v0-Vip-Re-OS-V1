@@ -14,22 +14,23 @@
 // ladder is raw lead → lead → contact (raw_scraped_leads → leads → contacts), so `lead` is a TABLE, never a contact's type.
 //
 // THE CANONICAL INTENT FIELD is `contacts.contact_type` restricted to CONTACT_INTENTS (and `leads.lead_type` on the lead row,
-// read through `normalizeContactIntent`). `contact_type` also carries RELATIONSHIP classes that are NOT intent
-// (lifetime_customer, sphere, vendor, referral_partner, other) — kept, because they answer "who is this person to us", which
-// intent does not. A contact whose intent is not yet known has contact_type NULL ("we have not learned it"), never a made-up
-// label. The situation itself (first-time buyer, probate, relocation …) is the PERSONA (contacts.contact_persona).
+// read through `normalizeContactIntent`). `contact_type` also carries ONE RELATIONSHIP class that is NOT intent —
+// lifetime_customer — kept, because it answers "who is this person to us", which intent does not. (Until m1361 it carried
+// four more: sphere, vendor, referral_partner, other — see the m1361 tombstone in CONTACT_TYPES below for where each went.)
+// A contact whose intent is not yet known has contact_type NULL ("we have not learned it"), never a made-up label. The
+// situation itself (first-time buyer, probate, relocation …) is the PERSONA (contacts.contact_persona).
 //
 // TOMBSTONE (149A, m935): 'lead' and 'prospect' leave CONTACT_TYPES and the live CHECK. No survivor VALUE — each one stood for
 // "intent unknown" (→ NULL) on a tenant contact; the platform-prospect concept already lives in `platform_prospects`
 // (lib/platform/**). Backfill in m935: a linked lead's buyer/seller/both lead_type, else NULL.
 //
-// ── WHAT THE DATABASE ADMITS (project hrvaqgvukzxfskkcrwbt; before m935 — m935 drops 'lead' and 'prospect') ──
+// ── WHAT THE DATABASE ADMITS (project hrvaqgvukzxfskkcrwbt; m1361, APPLIED 2026-12-16) ──
 //
-//   contacts_contact_type_check CHECK (contact_type = ANY (ARRAY[
-//     'lead','prospect','lifetime_customer','sphere','vendor',
-//     'referral_partner','buyer','seller','both','other']))
+//   contacts_contact_type_check CHECK ((contact_type IS NULL) OR (contact_type = ANY (ARRAY[
+//     'buyer','seller','both','lifetime_customer'])))
 //
-// (ELEVEN values at m563; 'investor' left in m593; 'lead' / 'prospect' leave in m935 → EIGHT.) m563 removed the twelfth, 'client', on the OWNER RULING:
+// (ELEVEN values at m563; 'investor' left in m593; 'lead' / 'prospect' left in m935 → EIGHT; m1361 removed 'sphere',
+// 'vendor', 'referral_partner' and 'other' → FOUR, the owner's OC-14 ruling.) m563 removed the twelfth, 'client', on the OWNER RULING:
 // "client isn't a type". That ruling REVERSES what m539 and this file built two
 // waves earlier — m539 deliberately KEPT 'client' while collapsing the lifetime
 // spellings, and 'client' was the first member of both rosters below. It is
@@ -67,7 +68,7 @@
 // Type-only: the kernel persona registry (erased at build — this file stays pure and dependency-free at runtime).
 import type { Persona } from "@/lib/kernel/types"
 
-/** Every contact_type the live `contacts_contact_type_check` admits (m935: the three intents + five relationship classes). */
+/** Every contact_type the live `contacts_contact_type_check` admits (m1361: the three intents + lifetime_customer — the owner's four). */
 export const CONTACT_TYPES = [
   // TOMBSTONE (wave 149, lane 149A — owner ruling 3, m935): 'lead' and 'prospect' stood here. A lead is a TABLE on the
   // acquisition ladder (leads), not a contact's type; a prospect is a PLATFORM person (platform_prospects). Neither is an
@@ -77,9 +78,18 @@ export const CONTACT_TYPES = [
   // header — so it is not re-pointed anywhere; the representation fact it
   // half-carried survives on contacts.status / contacts.lifecycle_state.
   "lifetime_customer",
-  "sphere",
-  "vendor",
-  "referral_partner",
+  // TOMBSTONE (wave 159, lane CT — owner ruling OC-14, m1361 APPLIED 2026-12-16): 'sphere', 'vendor', 'referral_partner'
+  // and 'other' stood here. The live CHECK no longer admits them, so a writer naming one is now a COMPILE error here and a
+  // 23514 there. None maps onto a TYPE — each has its survivor elsewhere (m1361 backfilled every row the same way):
+  //   'sphere' / 'referral_partner' → contact_type NULL + the TAG of the same spelling on contacts.tags, which is what
+  //       classifyContactType (below) reads a legacy spelling as and what captureContact writes; a reader that means the
+  //       sphere selects LIFETIME_ROSTER / SPHERE_ROSTER below (lifetime_customer by type OR the tag), never the type.
+  //   'vendor' → not a consumer contact at all (OC-16): classifyContactType's `notAConsumerContact: "vendor"`, which
+  //       captureContact refuses; a vendor lives under Vendors (vendors.category). m1361 tagged any legacy row
+  //       'vendor_review' for a person to move.
+  //   'other' → no survivor VALUE: it named nothing. NULL ("Type not set", CONTACT_TYPE_NOT_SET_LABEL) is the honest value.
+  // RETIRED_CONTACT_TYPES deliberately gains none of the four: that table maps a spelling onto a TYPE, and m1361 maps
+  // these onto no type. Reading stays tolerant through classifyContactType; only storing narrowed.
   // TOMBSTONE (§1/§6): 'investor' stood here and was RETIRED by m593 on the
   // owner ruling "investor is a persona and not a contact type". SURVIVOR for
   // the situation: contacts.contact_persona = 'investor' (m589); the SIDE a
@@ -88,7 +98,6 @@ export const CONTACT_TYPES = [
   "buyer",
   "seller",
   "both",
-  "other",
 ] as const
 
 export type ContactType = (typeof CONTACT_TYPES)[number]
@@ -97,8 +106,13 @@ export type ContactType = (typeof CONTACT_TYPES)[number]
 export const CONTACT_INTENTS = ["buyer", "seller", "both"] as const satisfies readonly ContactType[]
 export type ContactIntent = (typeof CONTACT_INTENTS)[number]
 
-/** The contact_type values that are a RELATIONSHIP class, not an intent (who the person is to us). */
-export const RELATIONSHIP_CONTACT_TYPES = ["lifetime_customer", "sphere", "vendor", "referral_partner", "other"] as const satisfies readonly ContactType[]
+/**
+ * The contact_type values that are a RELATIONSHIP class, not an intent (who the person is to us). ONE since m1361 —
+ * lifetime_customer; the four that stood beside it (sphere, vendor, referral_partner, other) left the column (see the
+ * tombstone in CONTACT_TYPES). Kept as a list, not collapsed onto LIFETIME_CUSTOMER_TYPE, because it is the second half
+ * of a PARTITION the vocabulary guards hold: CONTACT_TYPES = CONTACT_INTENTS + RELATIONSHIP_CONTACT_TYPES, exactly.
+ */
+export const RELATIONSHIP_CONTACT_TYPES = ["lifetime_customer"] as const satisfies readonly ContactType[]
 
 /**
  * The ONE intent reader for every spelling a writer has used ("buying" / "selling" on the lead desk, "buyer and seller" in an
@@ -231,31 +245,105 @@ export function isLifetimeCustomerType(contactType: string | null | undefined): 
  * seller 1, with ZERO rows on 'client' and zero on 'sphere' — so the roster
  * resolves to the same one row it did before. The change is real in code and
  * nil in data today; it will not stay nil once tenants have volume.
+ *
+ * ── m1361 MOVED 'sphere' OFF THE TYPE AND ONTO THE TAG (wave 159, lane CT) ──
+ * The live CHECK now admits four values and 'sphere' is not one of them, so this TYPE
+ * list is lifetime_customer alone. The sphere did not leave the roster — it moved
+ * columns: a sphere contact is contact_type NULL + contacts.tags ∋ 'sphere' (what
+ * captureContact writes and what m1361 backfilled). The ROSTER is therefore TWO
+ * halves, LIFETIME_ROSTER below (this list + LIFETIME_RELATIONSHIP_TAGS), and a
+ * reader that means the relationship book selects THE ROSTER
+ * (`.or(contactRosterOrFilter(LIFETIME_ROSTER))`, `isOnContactRoster`), never this
+ * list alone. A reader that means PAST CLIENTS ONLY (people we closed with — the
+ * ads "Your past clients" audience, lib/ads/audience-source-rules.ts) keeps this
+ * list alone. The row predicate `isLifetimeRelationshipType` reads the ROSTER
+ * (type, or the 'sphere' tag) — it kept its pre-m1361 meaning.
  */
 export const LIFETIME_CONTACT_TYPES = [
   "lifetime_customer",
-  "sphere",
-] as const
+] as const satisfies readonly ContactType[]
 
 /**
- * The post-close roster PLUS the referral partners who sit beside it. Used by the
- * sphere/gifting/referral surfaces, which address the whole relationship book
- * rather than only people who closed a deal with us.
- *
- * Four members → three, for the same m563 reason as the roster above.
+ * The TYPE half of the sphere/gifting/referral roster (SPHERE_ROSTER below), which
+ * addresses the whole relationship book rather than only people who closed a deal
+ * with us. Four members → three at m563; three → one at m1361, when 'sphere' and
+ * 'referral_partner' moved off contact_type onto contacts.tags (SPHERE_RELATIONSHIP_TAGS).
+ * Same TYPE membership as LIFETIME_CONTACT_TYPES today; the two rosters differ in
+ * their TAG half — the referral partners ride the sphere roster, not the lifetime one.
  */
 export const SPHERE_CONTACT_TYPES = [
   "lifetime_customer",
-  "sphere",
-  "referral_partner",
-] as const
+] as const satisfies readonly ContactType[]
 
-const LIFETIME_TYPE_SET = new Set<string>(LIFETIME_CONTACT_TYPES)
+/**
+ * m1361 — the contacts.tags spellings that put a contact on the LIFETIME roster beside
+ * lifetime_customer: the 'sphere' that was this roster's second TYPE until m1361. The
+ * spelling is the one classifyContactType reads the legacy type as (RELATIONSHIP_TAG_SPELLINGS)
+ * and captureContact writes — the vocabulary guard holds the two together.
+ */
+export const LIFETIME_RELATIONSHIP_TAGS = ["sphere"] as const
 
-/** PURE — is this contact an established, post-close relationship? Tolerant of retired spellings. */
-export function isLifetimeRelationshipType(contactType: string | null | undefined): boolean {
-  const c = canonicalContactType(contactType)
-  return c !== null && LIFETIME_TYPE_SET.has(c)
+/** m1361 — the contacts.tags spellings on the SPHERE roster: the sphere and the referral partners beside it. */
+export const SPHERE_RELATIONSHIP_TAGS = ["sphere", "referral_partner"] as const
+
+/** A relationship roster: a contact is on it when its TYPE is one of `types` OR its tags name one of `tags`. */
+export interface ContactRoster {
+  readonly types: readonly ContactType[]
+  readonly tags: readonly string[]
+}
+
+/** THE LIFETIME ROSTER — lifetime_customer by type, or tagged 'sphere'. (Before m1361: contact_type ∈ {lifetime_customer, sphere}.) */
+export const LIFETIME_ROSTER: ContactRoster = Object.freeze({ types: LIFETIME_CONTACT_TYPES, tags: LIFETIME_RELATIONSHIP_TAGS })
+
+/** THE SPHERE ROSTER — lifetime_customer by type, or tagged 'sphere' / 'referral_partner'. (Before m1361: contact_type ∈ {lifetime_customer, sphere, referral_partner}.) */
+export const SPHERE_ROSTER: ContactRoster = Object.freeze({ types: SPHERE_CONTACT_TYPES, tags: SPHERE_RELATIONSHIP_TAGS })
+
+/**
+ * PURE — the PostgREST `.or()` TERMS that select a roster: `contact_type.in.(…)` for the type half and ONE
+ * `tags.cs.{tag}` (array contains) per tag for the tag half. One tag per term on purpose: a comma inside `{…}` is part
+ * of the value to PostgREST, but a hand-split grammar (a proof's fake, a log reader) would cut there — one element per
+ * term has no comma to mis-split, and ANY of the terms matching is exactly "the tags overlap the roster's tags".
+ * Readers that add their own terms (the referral radar's nurture_status arm) spread these; the rest use
+ * `contactRosterOrFilter`. The tenant predicate stays a separate `.eq("brokerage_id", …)` beside it — an `.or()` is ANDed
+ * with every other filter on the query, never a replacement for one.
+ */
+export function contactRosterOrTerms(roster: ContactRoster): string[] {
+  return [
+    ...(roster.types.length ? [`contact_type.in.(${roster.types.join(",")})`] : []),
+    ...roster.tags.map((t) => `tags.cs.{${t}}`),
+  ]
+}
+
+/** PURE — the whole `.or()` filter string for a roster (see contactRosterOrTerms). */
+export function contactRosterOrFilter(roster: ContactRoster): string {
+  return contactRosterOrTerms(roster).join(",")
+}
+
+/**
+ * PURE — the ROW form of the same roster: is this contact on it? Type half through canonicalContactType (tolerant of the
+ * retired lifetime spellings); tag half from contacts.tags AND from the tag a legacy relationship TYPE spelling reads as
+ * (classifyContactType — an imported or pre-m1361 'sphere' / 'referral_partner' row still lands on the roster it was on).
+ */
+export function isOnContactRoster(
+  roster: ContactRoster,
+  contact: { contact_type?: string | null; tags?: readonly string[] | null },
+): boolean {
+  const t = canonicalContactType(contact.contact_type)
+  if (t !== null && (roster.types as readonly string[]).includes(t)) return true
+  const tags = [...(Array.isArray(contact.tags) ? contact.tags : []), ...classifyContactType(contact.contact_type).tags]
+  return tags.some((x) => roster.tags.includes(x))
+}
+
+/**
+ * PURE — is this contact an established relationship — on the LIFETIME ROSTER? Tolerant of retired spellings. Before m1361
+ * this asked `contact_type ∈ {lifetime_customer, sphere}`; since m1361 the sphere is a TAG, so it reads the roster's two
+ * halves (isOnContactRoster): lifetime_customer by TYPE, or the 'sphere' TAG — from `tags` when the caller holds the row's
+ * tags, and from the tag a legacy 'sphere' TYPE spelling reads as (classifyContactType: an import, a fixture, a pre-m1361
+ * export). No legacy spelling is mapped onto a TYPE here: 'sphere' stays a tag, and canonicalContactType('sphere') stays null.
+ * A caller that passes no `tags` sees a stored tag-only sphere contact as NOT lifetime — pass the row's tags to see it.
+ */
+export function isLifetimeRelationshipType(contactType: string | null | undefined, tags?: readonly string[] | null): boolean {
+  return isOnContactRoster(LIFETIME_ROSTER, { contact_type: contactType, tags })
 }
 
 /**
@@ -279,13 +367,15 @@ export function isBuyerSideContactType(contactType: string | null | undefined): 
 // personas/tags/signals/intent, not contact types." A Vendor is a vendor and a recruit is an agent-recruiting record —
 // neither is a consumer Contact (OC-16).
 //
-// THE SPLIT THIS SECTION ENFORCES, beside the CHECK-mirroring roster above (CONTACT_TYPES still says what the live column
-// ADMITS — eight values, LIVE READ 2026-12-07T17:49Z — so a tolerant reader can still read an old row):
+// THE SPLIT THIS SECTION ENFORCES, beside the CHECK-mirroring roster above. Since m1361 (APPLIED 2026-12-16 — the owner's
+// backfill + CHECK tightening, supabase/migrations/m1361-contact-type-is-one-of-four.sql) CONTACT_TYPES, the live CHECK and
+// CONTACT_TYPE_CHOICES are the SAME four values; they stay two names because they answer two questions (what the column
+// admits / what the owner's ruling lets a writer produce), and the vocabulary guard fails the moment they disagree:
 //   • WRITERS and FILTERS offer only CONTACT_TYPE_CHOICES (the four). `writableContactType` is the one gate.
 //   • READERS pass any stored or imported spelling through `classifyContactType` — the ONE mapping onto (one of the four,
-//     or "not set") + persona + tags, so an old 'sphere' / 'vendor' / 'referral_partner' / 'other' row DISPLAYS correctly
-//     without being silently rewritten. The backfill + CHECK tightening is OWNER SQL
-//     (supabase/migrations/m1361-contact-type-is-one-of-four.sql, NOT APPLIED); this code works before and after it.
+//     or "not set") + persona + tags, so a legacy 'sphere' / 'vendor' / 'referral_partner' / 'other' spelling (an import,
+//     an external feed, a pre-m1361 export) DISPLAYS correctly without being silently rewritten. Reading stays tolerant;
+//     only storing narrowed.
 //   • `notAConsumerContact` names the two classes that are never a consumer Contact (vendor, recruit): the capture
 //     chokepoint (lib/contact-pipeline/contact-capture.ts captureContact) refuses to create one.
 // The persona values are the KERNEL persona registry (lib/kernel/types.ts `Persona`); this section only maps legacy TYPE

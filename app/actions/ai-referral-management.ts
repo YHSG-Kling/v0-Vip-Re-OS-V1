@@ -13,7 +13,7 @@ import { z } from "zod"
 // ledger's tenant has one provenance in this module, not two.
 // (159F6 swapped every call to getStaffAgentContext below; the bare getAgentContext import it left
 // behind is removed — survivor: lib/auth/require-caller.ts::getStaffAgentContext.)
-import { SPHERE_CONTACT_TYPES } from "@/lib/contact-types"
+import { SPHERE_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
@@ -70,7 +70,9 @@ export async function identifyReferralOpportunities(agentId: string) {
         referrals!referrals_referrer_contact_id_fkey(id)
       `)
       .eq("agent_id", agentId)
-      .in("contact_type", [...SPHERE_CONTACT_TYPES])
+      // THE SPHERE (wave 159, lane CT — m1361): lifetime_customer by TYPE, or tagged 'sphere' / 'referral_partner' — the
+      // referral book, which since m1361 lives half on contacts.tags (lib/contact-types.ts SPHERE_ROSTER).
+      .or(contactRosterOrFilter(SPHERE_ROSTER))
       .order("last_contacted_at", { ascending: false })
       .limit(100)
 

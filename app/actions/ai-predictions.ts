@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/server"
 // below). SURVIVOR for that call: the affected-row count on the update itself.
 import { generateAIJSON } from "@/lib/ai"
 import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure" // the MODULE, not the barrel (proxy-graph budget, wave 150)
-import { LIFETIME_CONTACT_TYPES } from "@/lib/contact-types"
+import { LIFETIME_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
 import { resolveLeadVisibilityForSession } from "@/lib/auth/lead-visibility"
 import { authorizeForAgent } from "@/lib/auth/require-caller"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
@@ -3961,7 +3961,10 @@ export async function mineSphereOfInfluence(agentId: string) {
     // WAS a fifth inline copy of the post-close roster, naming `past_client` and
     // `lifetime` — two values m539 retired, so two of its five members matched nothing.
     // Survivor: lib/contact-types.ts:LIFETIME_CONTACT_TYPES.
-    .in("contact_type", [...LIFETIME_CONTACT_TYPES])
+    // WAVE 159 (lane CT — m1361): the SPHERE miner means the relationship book, not only past clients, and since m1361
+    // the sphere is a TAG (contacts.tags ∋ 'sphere'), not a contact_type — so it reads THE LIFETIME ROSTER: lifetime_customer
+    // by type, or tagged 'sphere' (lib/contact-types.ts LIFETIME_ROSTER). The type list alone would have dropped every sphere contact.
+    .or(contactRosterOrFilter(LIFETIME_ROSTER))
 
   if (pastClientsError) {
     console.error("[ai-predictions] mineSphereOfInfluence: past-client sweep refused:", pastClientsError.message)

@@ -556,8 +556,10 @@ function main() {
   check("no canonical persona is ALSO a contact_type value (the two axes do not overlap)",
     CAMPAIGN_PERSONAS.every((p) => !contactTypeVocabulary.has(p)),
     CAMPAIGN_PERSONAS.filter((p) => contactTypeVocabulary.has(p)).join(",") || "no overlap")
+  // m1361 (wave 159, lane CT): the second specimen was 'sphere' until m1361 took it out of contact_type (it is a TAG now) —
+  // a control pinned to it would go red because the vocabulary work finished. Same shape: two values the axis really holds.
   check("POSITIVE CONTROL — that overlap scanner recognises a contact type when it sees one",
-    contactTypeVocabulary.has("lifetime_customer") && contactTypeVocabulary.has("sphere"))
+    contactTypeVocabulary.has("lifetime_customer") && contactTypeVocabulary.has("seller") && !contactTypeVocabulary.has("sphere"))
 
   // The verdict per member, printed rather than asserted where the answer is a
   // judgement call. A judgement asserted as a pass is how a review becomes a
