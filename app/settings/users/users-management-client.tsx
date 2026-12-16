@@ -397,7 +397,7 @@ interface BusinessAdminInvite {
   storableUserTypes?: readonly string[] | null
 }
 
-export function BusinessAdminHub({ ledger, billing, board, tenantName, notCountedIds = [], invite, children }: {
+export function BusinessAdminHub({ ledger, billing, board, viewerId, tenantName, notCountedIds = [], invite, children }: {
   ledger: SeatLedgerView; billing: BillingAdminView; board: ResponsibilityBoard; viewerId: string
   /** brokerages.name, read by the server page — the hero names the tenant even when billing is not this viewer's to read. */
   tenantName?: string | null
@@ -414,7 +414,29 @@ export function BusinessAdminHub({ ledger, billing, board, tenantName, notCounte
   const L = ledger.ledger
   const payerName = billing.payerName ?? tenantName ?? "this account"
   const limit = billing.ok ? billing.seatLimit : null
-  const over = L && limit !== null && L.revenueSeats > limit
+  // WAVE 159 round QZ (lane FQ5 — settings-users-teamlead): a SCOPED viewer (a team lead, an office head) sees their own people
+  // and the BROKERAGE's plan. The page put the team's "Revenue seats 3" beside the plan's "9 (custom)" with nothing saying which
+  // was which. Now every brokerage-wide figure is labelled as the brokerage's, and the scope is named from the same resolver
+  // that narrowed the rows and the assignment editor (getResponsibilityBoardAction → resolveViewerHierarchy): the offices and
+  // teams it returns are the viewer's. Nothing here decides a role; the doors already did.
+  const scoped = ledger.scope === "scoped"
+  const scopeNames = board.ok && !board.aggregate ? [...board.offices.map((o) => o.name), ...board.teams.map((t) => t.name)] : []
+  const ownTeam = L?.rows.find((r) => r.userId === viewerId)?.teamId ?? null
+  const scopeLabel = scopeNames.length > 0
+    ? scopeNames.join(" and ")
+    : ownTeam && ledger.teamNames[ownTeam] ? ledger.teamNames[ownTeam] : null
+  const leadsTeamsOnly = board.ok && !board.aggregate && board.offices.length === 0 && board.teams.length > 0
+  // The brokerage's revenue seats in use — the SAME meter the plan card prints (getBillingAdminAction seatsInUse, from
+  // resolveSeatUsage), and the seat ledger's own copy of it when billing is not this viewer's to read. One source per number.
+  const planSeatsInUse = billing.ok && billing.seatsInUse !== null ? billing.seatsInUse : L?.usage?.ok ? L.usage.seatCount : null
+  // A seat count against the plan's limit means something for the WHOLE account only; a team's 3 is not "3 of 10".
+  const over = !scoped && L && limit !== null && L.revenueSeats > limit
+  // Office structure (Offices, Office billing, Lead routing) is for whoever reaches an office: the whole-tenant view, or an
+  // office the resolver says this viewer leads. A team lead's page is their team.
+  const officeReach = ledger.scope === "tenant" || (board.ok && (board.aggregate || board.offices.length > 0))
+  const planTitle = scoped ? `${payerName}'s plan` : "Subscription and seats"
+  const invoicesTitle = scoped ? `${payerName}'s invoices` : "Invoices"
+  const structureTitle = officeReach ? "Offices, teams and routing" : "Teams and desks"
   const run = (fn: () => Promise<{ ok?: boolean; success?: boolean; error?: string }>, done: string) => start(async () => {
     const r = await fn()
     const ok = r.ok === true || r.success === true
@@ -428,7 +450,7 @@ export function BusinessAdminHub({ ledger, billing, board, tenantName, notCounte
   // A workspace with nobody but its owner and one producer: the first job is to invite people, so it is said first.
   const sparse = !!summary && ledger.scope === "tenant" && summary.members <= 2
   const inviteButton = invite ? (
-    <InviteUserButton callerRole={invite.callerRole} brokerageId={invite.brokerageId} tier={invite.tier} storableUserTypes={invite.storableUserTypes} label="Invite someone" />
+    <InviteUserButton callerRole={invite.callerRole} brokerageId={invite.brokerageId} tier={invite.tier} storableUserTypes={invite.storableUserTypes} label="Invite someone" className="bg-blue-600 hover:bg-blue-700 text-white" />
   ) : null
 
   return (
@@ -436,16 +458,20 @@ export function BusinessAdminHub({ ledger, billing, board, tenantName, notCounte
       <header className="rounded-xl bg-vip-midnight px-5 py-5 text-vip-porcelain sm:px-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne">Settings{tenantName ? ` · ${tenantName}` : ""}</p>
+            <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne" data-testid="hub-eyebrow">
+              {scoped && scopeLabel ? `Settings · ${scopeLabel}${tenantName ? ` (${tenantName})` : ""}` : `Settings${tenantName ? ` · ${tenantName}` : ""}`}
+            </p>
             <h1 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">Business administration</h1>
-            <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80">
-              People, roles, seats and billing for {payerName}. {ledger.scope === "scoped" ? "You see the offices and teams you lead." : "You see everyone in this account."}
+            <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80" data-testid="hub-subtitle">
+              {scoped
+                ? `People and seats on ${scopeLabel ?? "the offices and teams you lead"}${leadsTeamsOnly && scopeNames.length === 1 ? ", the team you lead" : ""}.${billing.ok ? ` The plan and invoices below are ${payerName}'s.` : ""}`
+                : `People, roles, seats${billing.ok ? " and billing" : ""} for ${payerName}. You see everyone in this account.`}
             </p>
           </div>
           {inviteButton && <div className="shrink-0">{inviteButton}</div>}
         </div>
         <nav aria-label="Business administration sections" className="mt-4 flex flex-wrap gap-2 text-xs">
-          {[["people", "People and seats"], ["assignments", "Roles and assignments"], ["subscription", "Subscription and seats"], ["invoices", "Invoices"], ["structure", "Offices, teams and routing"]].map(([id, label]) => (
+          {[["people", "People and seats"], ["assignments", "Roles and assignments"], ["subscription", planTitle], ["invoices", invoicesTitle], ["structure", structureTitle]].map(([id, label]) => (
             <a key={id} href={`#${id}`} className="rounded-full border border-vip-blue px-3 py-1 text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-champagne">{label}</a>
           ))}
         </nav>
@@ -465,8 +491,10 @@ export function BusinessAdminHub({ ledger, billing, board, tenantName, notCounte
 
       {ledger.ok && L && summary ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-label="Seats at a glance">
-          <Stat label="Revenue seats" value={limit !== null ? `${L.revenueSeats} of ${limit}` : String(L.revenueSeats)} tone={over ? "caution" : undefined}
-            note={`${L.revenueActive} active · ${L.revenueInvited} invited and holding a seat. Each person counts once.`} />
+          <Stat label={scoped ? "Revenue seats here" : "Revenue seats"} value={!scoped && limit !== null ? `${L.revenueSeats} of ${limit}` : String(L.revenueSeats)} tone={over ? "caution" : undefined}
+            note={scoped
+              ? `${L.revenueActive} active · ${L.revenueInvited} invited. ${planSeatsInUse !== null ? `${payerName}'s plan has ${planSeatsInUse} in use in all.` : "Each person counts once."}`
+              : `${L.revenueActive} active · ${L.revenueInvited} invited and holding a seat. Each person counts once.`} />
           <Stat label="Sponsored seats" value={String(L.sponsoredSeats)} note={`Paid by ${payerName} for its agents · ${L.accountHolderSeats} account holder seat${L.accountHolderSeats === 1 ? "" : "s"}.`} />
           <Stat label="Staff" value={String(L.staffSeats)} note="Admins, coordinators, compliance and ISA staff are never billed." />
           <Stat label="Partners and clients" value={String(summary.partners + summary.clients)} note={`${pluralize(summary.partners, "partner")} (vendors) and ${pluralize(summary.clients, "client")} with portal access. Neither uses a seat.`} />
@@ -494,12 +522,22 @@ export function BusinessAdminHub({ ledger, billing, board, tenantName, notCounte
             {board.roles.map((r) => <ResponsibilityCard key={r.role} role={r} board={board} pending={pending} run={run} />)}
           </div>
         )}
+        {board.ok && !board.aggregate && (
+          <p className="text-xs text-muted-foreground" data-testid="assignments-scope-note">
+            {`Counts are of everyone in ${payerName} who holds each role; ${board.offices.length + board.teams.length > 0 ? `you assign them to cover ${scopeLabel ?? "the offices and teams you lead"}` : "assignments here are made by your broker or a brokerage admin"}.`}
+          </p>
+        )}
       </section>
 
       <section aria-labelledby="subscription" className="space-y-4">
-        <SectionHeading id="subscription" title="Subscription and seats">
+        <SectionHeading id="subscription" title={planTitle}>
           <a href="/settings/billing" className="text-sm font-medium text-vip-blue underline-offset-2 hover:underline">Plans, usage and payment method</a>
         </SectionHeading>
+        {scoped && billing.ok && L && (
+          <p className="text-sm text-muted-foreground" data-testid="plan-scope-line">
+            {`This is ${payerName}'s plan, not your ${leadsTeamsOnly ? "team's" : "offices'"} own${planSeatsInUse !== null ? ` — ${scopeLabel ?? "your people"} use${scopeLabel && !scopeLabel.includes(" and ") ? "s" : ""} ${L.revenueSeats} of its ${planSeatsInUse} revenue seats in use` : ""}.`}
+          </p>
+        )}
         {!billing.ok ? (
           <p className="rounded-md border border-vip-sand bg-white p-4 text-sm text-muted-foreground">{billing.error ?? "Billing is managed by this account's owner or billing admin."}</p>
         ) : (
@@ -537,7 +575,7 @@ export function BusinessAdminHub({ ledger, billing, board, tenantName, notCounte
       </section>
 
       <section aria-labelledby="invoices" className="space-y-3">
-        <SectionHeading id="invoices" title="Invoices" />
+        <SectionHeading id="invoices" title={invoicesTitle} />
         {!billing.ok ? <p className="text-sm text-muted-foreground">Invoices are shown to this account's owner or billing admin.</p> : billing.invoices.length === 0 ? (
           <p className="rounded-md border border-vip-sand bg-white p-4 text-sm text-muted-foreground">No invoices yet — your first one is issued when your plan renews.</p>
         ) : (
@@ -555,17 +593,17 @@ export function BusinessAdminHub({ ledger, billing, board, tenantName, notCounte
       </section>
 
       <section aria-labelledby="structure" className="space-y-3">
-        <SectionHeading id="structure" title="Offices, teams and routing" />
+        <SectionHeading id="structure" title={structureTitle} />
         <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {[
-            ["/dashboard/settings/offices", "Offices", "Place people in an office and name each office's head."],
-            ["/dashboard/settings/teams", "Teams", "Team rosters and each team's lead."],
-            ["/dashboard/settings/territories", "Territories", "The areas each office and agent covers."],
-            ["/dashboard/admin/assignment-rules", "Lead routing", "How new leads reach the right person."],
-            ["/dashboard/settings/team/tc", "Transaction coordinator desk", "Coordinators, their capacity and their deals."],
-            ["/dashboard/admin/billing", "Office billing", "Each office's seats and the vendors it sponsors."],
-            ["/settings/phone", "Website and telephone", "Each office's, team's and agent's website, number and domain — what is live, pending or on hold, and who does the next step."],
-          ].map(([href, title, note]) => (
+          {([
+            ["/dashboard/settings/offices", "Offices", "Place people in an office and name each office's head.", "office"],
+            ["/dashboard/settings/teams", "Teams", "Team rosters and each team's lead.", "any"],
+            ["/dashboard/settings/territories", "Territories", "The areas each office and agent covers.", "any"],
+            ["/dashboard/admin/assignment-rules", "Lead routing", "How new leads reach the right person.", "office"],
+            ["/dashboard/settings/team/tc", "Transaction coordinator desk", "Coordinators, their capacity and their deals.", "any"],
+            ["/dashboard/admin/billing", "Office billing", "Each office's seats and the vendors it sponsors.", "office"],
+            ["/settings/phone", "Website and telephone", "Each office's, team's and agent's website, number and domain — what is live, pending or on hold, and who does the next step.", "any"],
+          ] as const).filter(([, , , reach]) => reach === "any" || officeReach).map(([href, title, note]) => (
             <li key={href}><a href={href} className="block h-full rounded-lg border border-vip-sand bg-white p-4 hover:border-vip-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"><span className="font-medium text-vip-midnight">{title}</span><span className="mt-1 block text-xs text-muted-foreground">{note}</span></a></li>
           ))}
         </ul>
@@ -598,11 +636,18 @@ function ResponsibilityCard({ role, board, pending, run }: { role: Responsibilit
   const label = role.role === "isa" ? "Human ISA" : userTypeLabel(role.role)
   const lower = role.role === "isa" ? "human ISA" : label.toLowerCase()
   const people = role.eligible.length
+  // WAVE 159 round QZ (lane FQ5): `eligible` is everyone in the BROKERAGE who holds the role (a scoped viewer may assign any of
+  // them to cover their team), so for a scoped viewer the count says "in the brokerage" — beside a team roster, a bare "1 person
+  // holds this role" read as a member of the team. And the assign form is offered only where the authority resolver that built
+  // this board (resolveViewerHierarchy, the same rule assignResponsibilityAction's scopeRefusal applies) admits somewhere to
+  // assign: the whole brokerage, or an office or team in the viewer's scope. No role is named here.
+  const inBrokerage = board.aggregate ? "" : " in the brokerage"
+  const canAssignSomewhere = board.aggregate || board.offices.length > 0 || board.teams.length > 0
   return (
     <div className="space-y-3 rounded-lg border border-vip-sand bg-white p-4">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="font-medium text-vip-midnight">{label}</h3>
-        <span className="text-xs text-muted-foreground">{people} {people === 1 ? "person holds" : "people hold"} this role</span>
+        <span className="text-xs text-muted-foreground">{`${people} ${people === 1 ? "person holds" : "people hold"} this role${inBrokerage}`}</span>
       </div>
       {role.holders.length === 0 ? <p className="text-xs text-muted-foreground">No office or team has a {lower} assigned yet.</p> : (
         <ul className="divide-y divide-vip-sand text-sm">
@@ -615,7 +660,9 @@ function ResponsibilityCard({ role, board, pending, run }: { role: Responsibilit
           ))}
         </ul>
       )}
-      {people === 0 ? <p className="text-xs text-muted-foreground">{role.role === "isa" ? "Nobody here is a human ISA. The AI ISA works every lead on its own and needs no assignment." : "Nobody holds this role yet — invite one with Invite someone at the top of this page, or change a person's role in People and seats."}</p> : (
+      {people === 0 ? <p className="text-xs text-muted-foreground">{role.role === "isa" ? "Nobody here is a human ISA. The AI ISA works every lead on its own and needs no assignment." : "Nobody holds this role yet — invite one with Invite someone at the top of this page, or change a person's role in People and seats."}</p> : !canAssignSomewhere ? (
+        <p className="text-xs text-muted-foreground">{`Your broker or a brokerage admin assigns who covers ${lower} work.`}</p>
+      ) : (
         <form className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-6" onSubmit={(e) => {
           e.preventDefault()
           const [scope, id] = where.split(":")

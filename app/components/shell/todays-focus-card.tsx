@@ -103,6 +103,17 @@ function outcomeLensFor(p: Pick<BriefPriority, "id" | "lens" | "manager">): Outc
   return p.manager ? "ai_can_do" : "today"
 }
 
+/** The one sentence a brief with nothing under ANY of the five questions shows in their place (owner, wave 159 round QZ: "if
+ *  there is nothing new, then dont show those sections" — the compliance home rendered five uppercase headings, each over a
+ *  "Nothing…/No…" line, about 260 px of filler). A brief with something under even one question keeps all five, each saying
+ *  in words when it has nothing (§F of scripts/wave158-k-guard.ts). */
+export const OUTCOME_LENSES_QUIET = "Nothing new in today's brief — nothing is due today, waiting on your decision, stuck or overdue."
+
+/** PURE — true when no priority and no lens metric lands under any of the five questions. */
+export function briefHasNoOutcomes(brief: Pick<UserTypeBrief, "priorities" | "metrics">): boolean {
+  return sortBriefIntoOutcomes(brief).every((s) => s.priorities.length === 0 && s.metrics.length === 0)
+}
+
 /** PURE — the brief sorted under the five questions, in the fixed order above. Metrics marked `value` answer the last.
  * @proofSeam scripts/wave158-k-guard.ts calls sortBriefIntoOutcomes directly on fixture inputs; production caller in this file: TodaysFocusCard. */
 export function sortBriefIntoOutcomes(brief: Pick<UserTypeBrief, "priorities" | "metrics">): Array<{ lens: OutcomeLens; question: string; none: string; priorities: BriefPriority[]; metrics: BriefMetric[] }> {
@@ -258,7 +269,11 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
           </article>
         )}
 
-        {/* The five outcome questions — every one answered, in the same order on every home dashboard. */}
+        {/* The five outcome questions — every one answered, in the same order on every home dashboard; a brief with nothing
+            under any of them says so once instead of five times. */}
+        {briefHasNoOutcomes(brief) ? (
+          <p className="text-sm text-muted-foreground" data-testid="outcome-lenses-quiet">{OUTCOME_LENSES_QUIET}</p>
+        ) : (
         <div className="space-y-3" data-testid="outcome-lenses">
           {sortBriefIntoOutcomes(brief).map((section) => (
             <section key={section.lens} aria-label={section.question} data-outcome-lens={section.lens} className="space-y-2">
@@ -340,6 +355,7 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
             </section>
           ))}
         </div>
+        )}
 
         {/* Metrics strip */}
         {brief.metrics.some((m) => m.lens !== "value") && (

@@ -305,13 +305,14 @@ export default async function AdminUsersPage() {
   )
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-6xl">
+    // pb-24: the floating assistant launcher sits bottom-right; the last row's Edit must stay clear of it (lane FQ5).
+    <div className="p-4 pb-24 sm:p-6 sm:pb-24 space-y-6 max-w-6xl">
       {/* Header — whose people these are, how many, and how many seats they hold */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           {brokerageName && <p className="text-sm font-medium text-muted-foreground">{brokerageName}</p>}
           <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Users className="w-6 h-6 text-blue-600" aria-hidden />
+            <Users className="w-6 h-6 text-primary" aria-hidden />
             User Management
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
@@ -359,11 +360,14 @@ export default async function AdminUsersPage() {
             </p>
             {coordinatorGaps.map((u) => (
               <div key={`tc-${u.id}`} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                {/* One string, not "{name} can&apos;t …": a JSX text run that holds an entity lost its leading space in the
+                    production build and the banner read "Lena Brandtcan't" (wave 159 round QZ, lane FQ5). The fix for a
+                    missing coordinator profile is the most urgent thing here, so its button is the primary one. */}
                 <p className="text-sm text-amber-800">
-                  {fullName(u)} can&apos;t open the coordinator workspace yet — the coordinator profile is missing.
+                  {`${fullName(u)} can't open the coordinator workspace yet — the coordinator profile is missing.`}
                 </p>
-                <Button asChild size="sm" variant="outline" className="shrink-0 bg-white">
-                  <Link href={COORDINATOR_SETUP_HREF}>Set up coordinator profile</Link>
+                <Button asChild size="sm" className="shrink-0">
+                  <Link href={COORDINATOR_SETUP_HREF} aria-label={`Set up a coordinator profile for ${fullName(u)}`}>Set up coordinator profile</Link>
                 </Button>
               </div>
             ))}
@@ -399,7 +403,8 @@ export default async function AdminUsersPage() {
               </h2>
               <p className="text-xs text-muted-foreground">{GROUP_NOTE[group]}</p>
             </div>
-            <Card>
+            {/* py-0 gap-0: the Card's own vertical padding left ~30px of dead space above the first row (lane FQ5). */}
+            <Card className="py-0 gap-0 overflow-hidden">
               <ul className="divide-y">
                 {rows.map((u) => {
                   const missing = isDomainRecordMissing(u)
@@ -407,7 +412,9 @@ export default async function AdminUsersPage() {
                   const seat = seatChip(u)
                   const place = placeOf(u)
                   return (
-                    <li key={u.id} className={`flex flex-col gap-2 px-4 py-3 md:flex-row md:items-center md:gap-4 ${missing ? "bg-amber-50/40" : ""}`}>
+                    // Below md the row stacks; Edit is pinned to the row's top-right so it sits in the same place on every
+                    // row instead of wrapping onto its own line after the chips (lane FQ5).
+                    <li key={u.id} className={`relative flex flex-col gap-2 px-4 py-3 pr-16 md:pr-4 md:flex-row md:items-center md:gap-4 ${missing ? "bg-amber-50/40" : ""}`}>
                       <div className="min-w-0 md:flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <p className="font-medium break-words">{name}</p>
@@ -448,7 +455,9 @@ export default async function AdminUsersPage() {
                     {isAgentRecordMissing(u) && (
                           <CreateAgentRecordButton userId={u.id} userName={name} />
                         )}
-                        <EditUserButton userId={u.id} userName={name} />
+                        <span className="absolute right-2 top-2 md:static">
+                          <EditUserButton userId={u.id} userName={name} />
+                        </span>
                       </div>
                     </li>
                   )
@@ -463,13 +472,14 @@ export default async function AdminUsersPage() {
         <Card className="border-dashed">
           <CardContent className="p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3 min-w-0">
-              <UserPlus className="h-5 w-5 text-blue-600 mt-0.5 shrink-0" aria-hidden />
+              <UserPlus className="h-5 w-5 text-primary mt-0.5 shrink-0" aria-hidden />
               <div>
                 <p className="font-medium">Build your team</p>
+                {/* One string — "{helpers} so approvals …" lost the space before "so" in the production build ("officerso"). */}
                 <p className="text-sm text-muted-foreground">
-                  {openSeats !== null ? `You have ${pluralize(openSeats, "open seat")}. ` : ""}
-                  Invite {missingHelpers.length > 1 ? `${missingHelpers.slice(0, -1).join(", ")} or ${missingHelpers[missingHelpers.length - 1]}` : missingHelpers[0]} so
-                  approvals and closings don&apos;t all wait on you. Coordinators and compliance officers don&apos;t use a seat.
+                  {`${openSeats !== null ? `You have ${pluralize(openSeats, "open seat")}. ` : ""}Invite ${
+                    missingHelpers.length > 1 ? `${missingHelpers.slice(0, -1).join(", ")} or ${missingHelpers[missingHelpers.length - 1]}` : missingHelpers[0]
+                  } so approvals and closings don't all wait on you. Coordinators and compliance officers don't use a seat.`}
                 </p>
               </div>
             </div>

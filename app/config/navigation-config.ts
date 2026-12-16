@@ -522,6 +522,10 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
         icon: 'Settings',
         children: [
           { id: 'general', label: 'General', href: '/dashboard/settings/general' },
+          // WAVE 159 round QZ, lane FQ5 (the review: User Management's header read "Workspace" with no breadcrumb — the page was
+          // in no menu, so the shell had no words for it). The people roster where an owner invites, edits and finishes a
+          // coordinator's setup; the header now reads "User Management" under Brokerage Settings.
+          { id: 'user-management', label: 'User Management', href: '/dashboard/admin/users' },
           { id: 'branding', label: 'Branding', href: '/dashboard/settings/branding' },
           // Owner's ruling: "command strip is fine but you should still be able to find
           // it on navigation." The Prohibited Words panel shipped reachable only from the
@@ -637,6 +641,8 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
       // per-agent detail route IS linked (revenue-protection-rollup-widget), so
       // the index was the one surface with no way in.
       { id: 'agent-roster', label: 'Agent Roster', href: '/dashboard/admin/agents', icon: 'Users' },
+      // Lane FQ5: User Management was in no menu, so its header read "Workspace" (same entry as the broker's settings group).
+      { id: 'user-management', label: 'User Management', href: '/dashboard/admin/users', icon: 'Users' },
       // Orphan-route sweep: onboarding-step editor was unreachable from any nav.
       { id: 'onboarding-steps', label: 'Onboarding Steps', href: '/dashboard/admin/onboarding-steps', icon: 'ListChecks' },
       { id: 'education', label: 'Education Content', href: '/dashboard/admin/education', icon: 'GraduationCap' },
@@ -901,7 +907,8 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
 
   compliance_officer: {
     sidebarItems: [
-      { id: 'dashboard', label: 'Compliance Command', href: '/dashboard/compliance', icon: 'LayoutGrid' },
+      // Lane FQ5: the header title (this label) read "Compliance Command" over the page's h1 "Compliance Command Center".
+      { id: 'dashboard', label: 'Compliance Command Center', href: '/dashboard/compliance', icon: 'LayoutGrid' },
       { id: 'violations', label: 'Violations', href: '/compliance/violations', icon: 'AlertTriangle', badgeKey: 'compliance_violations' },
       { id: 'audits', label: 'Audit Logs', href: '/compliance/audits', icon: 'Eye' },
       { id: 'policies', label: 'Policies', href: '/compliance/policies', icon: 'FileText' },
@@ -946,7 +953,14 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
   tc: {
     sidebarItems: [
       { id: 'dashboard', label: 'Coordinator Command', href: '/dashboard/coordinator', icon: 'LayoutGrid' },
-      { id: 'deals', label: 'Active Deals', href: '/transaction/deals', icon: 'Handshake', badgeKey: 'active_deals' },
+      // WAVE 159 round QZ, lane FQ5 (the review: "the copy calls the destination 'Transactions', the sidebar says 'Active Deals'
+      // and the mobile tab says 'Deals': three names for one place"). ONE name, "Deals", and ONE place: the deals list the
+      // coordinator home's "Open your deals" opens (/dashboard/transactions, scoped to the deals assigned to this seat). The old
+      // /transaction/deals href only redirected to /approvals — the decisions queue, which now has its own item below.
+      { id: 'deals', label: 'Deals', href: '/dashboard/transactions', icon: 'Handshake', badgeKey: 'active_deals' },
+      // The decisions queue, as every other seat's menu carries it: the shared header reads this item for its "Decisions" link
+      // (shellPageContext) — the coordinator gets the SAME header, not a copy of it.
+      { id: 'approvals', label: 'Approvals', href: '/approvals', icon: 'CheckSquare', badgeKey: 'pending_approvals' },
       { id: 'checklists', label: 'Checklists', href: '/transaction/checklists', icon: 'CheckSquare' },
       { id: 'documents', label: 'Documents', href: '/transaction/documents', icon: 'Folder' },
       { id: 'vendors', label: 'Vendor Coordination', href: '/transaction/vendors', icon: 'Users' },
@@ -968,7 +982,7 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
     ],
     mobileBottomNav: [
       { id: 'dashboard', label: 'Dashboard', href: '/dashboard/coordinator', icon: 'LayoutGrid' },
-      { id: 'deals', label: 'Deals', href: '/transaction/deals', icon: 'Handshake' },
+      { id: 'deals', label: 'Deals', href: '/dashboard/transactions', icon: 'Handshake' },
       { id: 'checklists', label: 'Checklists', href: '/transaction/checklists', icon: 'CheckSquare' },
       { id: 'vendors', label: 'Vendors', href: '/transaction/vendors', icon: 'Users' },
       { id: 'more', label: 'More', href: '/dashboard/coordinator', icon: 'Menu' },
@@ -1669,6 +1683,9 @@ export function navScopeChip(
   if (held.has('team_lead') && named) return { label: named, detail: `You lead ${named}; you see your team’s work.`, state: 'known' }
   if (held.has('agent')) return { label: 'Your own work', detail: 'You see your own clients and deals.', state: 'known' }
   if (held.has('isa')) return { label: 'Lead desk', detail: 'You see the leads routed to the lead desk.', state: 'known' }
+  // A transaction coordinator works the deals assigned to them (OC-5, resolveAssignedWork) — never the brokerage's. Wave 159
+  // round QZ, lane FQ5: the coordinator's header had no chip at all, unlike every other seat's.
+  if (held.has('tc')) return { label: 'Your assigned deals', detail: 'You see the deals assigned to you as their coordinator.', state: 'known' }
   return null
 }
 

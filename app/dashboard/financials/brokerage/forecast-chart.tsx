@@ -11,6 +11,7 @@ import {
   ResponsiveContainer,
 } from "recharts"
 import { axisCompactDollars, usd } from "@/lib/format/money"
+import { monthTick } from "@/lib/finance/brokerage-books-figures"
 
 interface ForecastChartProps {
   data: Array<{
@@ -27,11 +28,12 @@ export function ForecastChart({ data }: ForecastChartProps) {
   const formatCurrency = axisCompactDollars
   const formatTooltipCurrency = usd
 
+  // A "YYYY-MM" key is a calendar month, not an instant: `new Date("2026-12")` is midnight UTC, which a viewer west of
+  // Greenwich read as "Nov 26" (wave 159 QZ, lane FQ5). monthTick parses the month itself.
   const chartData = data.map(item => {
-    const month = new Date(item.forecast_month).toLocaleDateString("en-US", {
-      month: "short",
-      year: "2-digit",
-    })
+    const month = /^\d{4}-\d{2}$/.test(item.forecast_month)
+      ? monthTick(item.forecast_month)
+      : new Date(item.forecast_month).toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" })
     return {
       month,
       projected: item.projected_revenue || 0,
@@ -64,10 +66,12 @@ export function ForecastChart({ data }: ForecastChartProps) {
             tickLine={false}
             axisLine={false}
           />
+          {/* Recharts hands the formatter each series' NAME ("Projected" / "Closed"), not its dataKey — the old test against
+              "projected" never matched, so both rows read "Actual" (wave 159 QZ, lane FQ5). The name is printed as given. */}
           <Tooltip
             formatter={((value: number, name: string) => [
               formatTooltipCurrency(value),
-              name === "projected" ? "Projected" : "Actual",
+              name,
             ]) as any}
             contentStyle={{
               backgroundColor: "hsl(var(--background))",
@@ -84,7 +88,7 @@ export function ForecastChart({ data }: ForecastChartProps) {
           />
           <Bar
             dataKey="actual"
-            name="Actual"
+            name="Closed"
             fill="#3b82f6"
             radius={[4, 4, 0, 0]}
           />

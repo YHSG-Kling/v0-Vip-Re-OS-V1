@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
+import { toCanonicalRole } from "@/lib/security/types"
 
 /**
  * GET /api/dashboard/badge-counts
@@ -179,6 +180,33 @@ export async function GET() {
       return rows.length === 1 ? String(rows[0].name ?? "").trim() || null : null
     })()
 
+    // A TRANSACTION COORDINATOR'S counts are of the work ASSIGNED to them (OC-5: resolveAssignedWork, the one meaning of
+    // "assigned" their Deals list, their home and their approvals queue already read) — never the brokerage's. Wave 159
+    // round QZ, lane FQ5: the coordinator's sidebar said "5 active deals" (every open deal in the tenant) while their home
+    // and their Deals list, both scoped to their assignments, showed none. A refused read logs and counts nothing.
+    const isCoordinator = toCanonicalRole(userType) === "tc"
+    const coordinatorDeals = async (): Promise<{ count: number | null; error?: { message: string } | null }> => {
+      const [{ resolveAssignedWork }, { createServiceClient }] = await Promise.all([
+        import("@/lib/auth/agent-work-oversight"),
+        import("@/lib/supabase/service"),
+      ])
+      const svc = createServiceClient()
+      const a = await resolveAssignedWork(svc as never, { userId: user.id, brokerageId, userType })
+      if (!a.ok) return { count: 0, error: { message: a.error } }
+      if (a.scope.dealIds.length === 0) return { count: 0 }
+      return svc
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("brokerage_id", brokerageId)
+        .in("id", a.scope.dealIds)
+        .in("status", [...TRANSACTION_STATUSES_OPEN])
+    }
+    const coordinatorApprovals = async (): Promise<{ count: number | null; error?: { message: string } | null }> => {
+      const { pendingApprovalsForViewer } = await import("@/lib/kernel/approval-queue-aggregator")
+      const r = await pendingApprovalsForViewer({ userId: user.id, brokerageId, userType })
+      return r.ok ? { count: r.items.length } : { count: 0, error: { message: r.error } }
+    }
+
     // Run all count queries in parallel
     const [
       notificationsResult,
@@ -198,12 +226,14 @@ export async function GET() {
         .eq("user_id", user.id)
         .eq("is_read", false),
 
-      // Pending approvals for this brokerage
-      supabase
-        .from("approval_items")
-        .select("id", { count: "exact", head: true })
-        .eq("brokerage_id", brokerageId)
-        .eq("status", "pending"),
+      // Pending approvals for this brokerage (a coordinator: the queue scoped to their assigned work, as /approvals shows it)
+      isCoordinator
+        ? coordinatorApprovals()
+        : supabase
+            .from("approval_items")
+            .select("id", { count: "exact", head: true })
+            .eq("brokerage_id", brokerageId)
+            .eq("status", "pending"),
 
       // Open compliance flags (unresolved) for this brokerage
       supabase
@@ -214,8 +244,10 @@ export async function GET() {
         // "open" nor "pending" exists, so this badge count was always 0.
         .in("status", ["flagged"]),
 
-      // Active deals (transactions coordinator — TC/broker/admin only)
-      ["tc", "broker", "admin", "team_lead"].includes(userType)
+      // Active deals (transactions coordinator — TC/broker/admin only). A coordinator counts the deals assigned to them.
+      isCoordinator
+        ? coordinatorDeals()
+        : ["broker", "admin", "team_lead"].includes(userType)
         ? supabase
             .from("transactions")
             .select("id", { count: "exact", head: true })
@@ -271,6 +303,10 @@ export async function GET() {
     // null — which `?? 0` then renders as "no unread notifications". The response
     // contract is deliberately unchanged (this route never fails navigation), but
     // the refusal is no longer silent.
+    for (const [what, r] of [["coordinator approvals", approvalsResult], ["coordinator deals", dealsResult]] as const) {
+      const e = (r as { error?: { message: string } | null }).error
+      if (isCoordinator && e) console.error(`[badge-counts] ${what} count refused:`, e.message)
+    }
     if ((notificationsResult as { error?: { message: string } | null }).error) {
       console.error(
         "[badge-counts] unread notifications count refused:",
