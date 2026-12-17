@@ -147,8 +147,10 @@ export function contactTypeForContact(contactType: string | null | undefined, ta
 export function contactTypeForSource(
   source: CampaignKeyedSource,
   contactType: string | null | undefined,
+  tags?: readonly string[] | null,
 ): CampaignContactType {
-  const resolved = contactTypeForContact(contactType)
+  // tags: a capture that MERGES into a returning contact reads its row back — a tag-only sphere contact (m1361) stays lifetime.
+  const resolved = contactTypeForContact(contactType, tags)
   if (source === CONTACT_SOURCE_HOME_VALUE && resolved === "buyer") return "seller"
   return resolved
 }

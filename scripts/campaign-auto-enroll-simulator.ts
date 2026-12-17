@@ -217,6 +217,16 @@ console.log("\n── the enroller ──")
     journey: { consult: async () => ({ proceed: true, experience: "communication", reason: "proof seam" }) },
   })
   check("enrols on the canonicalised source", r.enrolled && r.sequenceId === "seq-1")
+  // Review of 8ff653bff: a lead magnet MERGES into a returning contact. A sphere contact (m1361: type NULL + the 'sphere' TAG) keeps
+  // the lifetime sequence when its row's tags are handed over; without them the same person is enrolled in a buyer drip.
+  const lifeSeqs = [{ id: "buyer-drip", contact_type: "buyer", persona: null }, { id: "lifetime", contact_type: "lifetime_customer", persona: null }]
+  const proceed = { consult: async () => ({ proceed: true as const, experience: "communication" as const, reason: "proof seam" }) }
+  const sph = fakeDb({ campaign_sequences: [lifeSeqs], sequence_enrollments: [[]] })
+  const rs = await autoEnrollContact(sph.db, { brokerageId: "b1", contactId: "c1", source: "lead_magnet", contactType: null, contactTags: ["sphere"], now: new Date("2026-07-29T00:00:00.000Z"), journey: proceed as never })
+  check("a returning SPHERE contact (type NULL + tag) capturing a lead magnet keeps the lifetime sequence", rs.enrolled && rs.sequenceId === "lifetime")
+  const nos = fakeDb({ campaign_sequences: [lifeSeqs], sequence_enrollments: [[]] })
+  const rn = await autoEnrollContact(nos.db, { brokerageId: "b1", contactId: "c1", source: "lead_magnet", contactType: null, now: new Date("2026-07-29T00:00:00.000Z"), journey: proceed as never })
+  check("CONTROL — the same capture with no tags is a buyer drip (the gap the tags close)", rn.enrolled && rn.sequenceId === "buyer-drip")
   // …and the control for the seam itself: the DEFAULT consult (no injection) refuses on this
   // fixture, stated — never a silent enrol (CLAUDE.md §4 fail closed).
   const g = fakeDb({ campaign_sequences: [seq], sequence_enrollments: [[]] })
