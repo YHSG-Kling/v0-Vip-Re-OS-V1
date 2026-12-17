@@ -377,7 +377,11 @@ console.log("\n═══ 10. OUR ElevenLabs clones resolve, because we send OUR 
     JSON.parse(h["x-api-key-external"]).elevenlabs === "el_test_key")
   ok("no key → NO header, so we fall back to D-ID's own voices honestly rather\n    than sending an empty credential",
     Object.keys(externalKeyHeader("")).length === 0)
-  ok("the D-ID client actually sends it", code("lib/did/index.ts").includes("headers: externalKeyHeader()"))
+  // Wave 157 (lane 157G): sent when the SPEECH ROUTE is the external-key route (an owned, licensed clone) and never on
+  // D-ID's integrated catalogue voices — the key consumes OUR ElevenLabs quota, a second billed account
+  // (lib/did/speech-route.ts chooseSpeechRoute; driven in scripts/wave157-g-guard.ts W157-17 / W157-18).
+  ok("the D-ID client actually sends it — on the route that chose it",
+    code("lib/did/index.ts").includes("headers: speech.sendExternalKey ? externalKeyHeader() : {}"))
 }
 
 console.log("\n═══ 11. Both crons refuse on a TERMINAL provider error ═══")

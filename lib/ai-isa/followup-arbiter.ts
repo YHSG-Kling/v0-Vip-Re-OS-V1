@@ -21,7 +21,7 @@
 //                            wait, HOW LONG. It cannot name an option that is not on the menu, a channel that is not
 //                            permitted, or a wait outside the policy's bounds; anything invalid keeps the planner's own
 //                            verdict (source "deterministic", reason stated) — so a model outage degrades to the old
-//                            behaviour, never to an unchecked send.
+//                            behavior, never to an unchecked send.
 //   EVIDENCE                 every decision carries its rationale, the fact keys it used, its confidence and its source;
 //                            the callers write it onto the action ledger (recordAndExecuteExperience → detail.arbitration;
 //                            recordArbitration for the cadence). Spend is booked by generateObjectRouted
@@ -38,7 +38,7 @@
 // OWNER RULINGS 11-13: "The arbiter's channel space is missing DIRECT MAIL (and must consider voice call, voice drop where lawful,
 // AI avatar/personalized video, social, ads, portal, human task, other registered channels) … Never conflate a creative format
 // with a delivery channel. Follow-up timing is dynamic (… → ACT NOW / WAIT / EDUCATE / NOTIFY HUMAN / CHANGE CHANNEL).
-// Explicit exceptions: speed-to-lead and the ONE fixed send." and "If a customer's life changes or online intent behaviour shows
+// Explicit exceptions: speed-to-lead and the ONE fixed send." and "If a customer's life changes or online intent behavior shows
 // they are thinking of moving, possibly refinancing … that TRIGGERS an action … through a governed evaluation and next-best action."
 //
 // WHAT WAS MEASURED AT 967a4866 (the defect this section fixes):
@@ -90,7 +90,7 @@ import { channelCarriesVideo, type CampaignChannelKey } from "@/lib/campaigns/ch
 import { routeMailFormat } from "@/lib/direct-mail/piece-type"
 import { CHANNEL_PROVIDER_MATRIX } from "@/lib/providers/channel-provider-matrix"
 import { canonicalPartyFor } from "@/lib/contact-promotion/lead-domain-boundary"
-import { LEAD_ALLOWED_CHANNELS } from "./lead-channel-policy"
+import { LEAD_ALLOWED_CHANNELS, leadStageChannelRefusal } from "./lead-channel-policy"
 import {
   LIFE_EVENT_TYPES, LIFE_EVENT_VOCAB, canonicalLifeEventType, lifeEventVocabEntry,
   type LifeEventType, type LifeEventEngagementMode, type LifeEventSensitivity,
@@ -187,6 +187,8 @@ interface ChannelConsent {
   email_unsubscribed?: boolean | null
   phone?: string | null
   tcpa_consent?: boolean | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) — attached by the loader; absent → no text / call. */
+  phone_consent_evidence?: { sms?: boolean; voice?: boolean } | null
   sms_opt_out?: boolean | null
   phone_opt_out?: boolean | null
   call_stop_flag?: boolean | null
@@ -245,6 +247,7 @@ const tierOf = (usd: number | null | undefined): SpendTier => (usd === undefined
  * available or not, is shown to the model and written to the ledger with its reasons. Module-private (like every arbiter step):
  * scripts/intent-driven-followup-guard.ts drives every arm THROUGH arbitrateAndRecordExperience with seeded rows + seams.
  */
+const NO_PHONE_EVIDENCE = "flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing"
 function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] {
   const c = input.consent
   const granted = grantedBySettings(input.tenantAllowed)
@@ -254,6 +257,9 @@ function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] 
     if (c.tcpa_consent !== true) refuse(channel === "voice_drop"
       ? "no recorded TCPA consent — a ringless voicemail is a call under the TCPA (FCC declaratory ruling, Nov 2022), so it needs the same prior express consent"
       : "no recorded TCPA consent for an AI / autodialed call (an AI-generated voice is an 'artificial voice' under the TCPA — FCC declaratory ruling, Feb 2024)")
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing; the evidence-backed answer the loader
+    // attaches (phoneConsentEvidenceFor) must say yes. Absent → refused (fail closed).
+    else if (c.phone_consent_evidence?.voice !== true) refuse(NO_PHONE_EVIDENCE)
     if (c.phone_opt_out) refuse("opted out of calls")
     if (c.call_stop_flag) refuse("asked us to stop calling (call_stop_flag)")
     if (c.dnc_status) refuse("on a do-not-call list")
@@ -271,6 +277,7 @@ function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] 
       case "sms":
         if (!c.phone) refuse("no phone number on file")
         if (c.tcpa_consent !== true) refuse("no recorded TCPA consent for texts")
+        else if (c.phone_consent_evidence?.sms !== true) refuse(NO_PHONE_EVIDENCE)
         if (c.sms_opt_out) refuse("opted out of texts")
         if (c.dnc_status) refuse("on a do-not-call list")
         break
@@ -347,7 +354,7 @@ const KIND_FORMAT: Readonly<Partial<Record<ExperienceKind, ArbiterFormat>>> = Ob
  *  path both send email / SMS today). A caller that can deliver more passes its own list (CONTACT_ENGAGEMENT_DELIVERABLE). */
 const DEFAULT_COMMUNICATION_DELIVERABLE: readonly ArbiterChannel[] = ["email", "sms"]
 /** Every channel app/actions/ai-isa/engage-contact.ts dispatchContactChannel can deliver for a contact (email / sms / direct mail /
- *  AI call / voice drop) — the list that caller passes once it honours the arbiter's channel (wave 144 Outside-lane note). */
+ *  AI call / voice drop) — the list that caller passes once it honors the arbiter's channel (wave 144 Outside-lane note). */
 export const CONTACT_ENGAGEMENT_DELIVERABLE: readonly ArbiterChannel[] = Object.freeze(["email", "sms", "phone", "voice_drop", "direct_mail"])
 
 /** The ArbiterChannel → the TouchChannel spelling engage-contact's dispatcher uses (lib/ai-isa/next-best-touch.ts). */
@@ -443,7 +450,7 @@ function planWithLifeChangeSignals(
   signals: readonly LifeChangeSignal[],
   /** WAVE 150 (lane 150QTV, applying lane 150JNAD's C37 input shape — owner ruling R2: "intent / readiness is NOT derived from
    *  contact_type"). The segments are the MOVING MOMENT's (lib/intent/moving-moments.ts — the person's words, authorized observed
-   *  behaviour, verified property events and market context), never contacts.contact_type. Null / empty = unknown. */
+   *  behavior, verified property events and market context), never contacts.contact_type. Null / empty = unknown. */
   person: { segments: readonly string[] | null },
   /** The planner's OWN tables (lib/ai-isa/lead-action-plan.ts EXPERIENCE_EXECUTORS + EXPERIENCE_KINDS) — never a second copy. */
   planner: { executors: Readonly<Record<ExperienceKind, { manager: RankedExperience["manager"]; capability: RankedExperience["capability"] }>>; kinds: readonly ExperienceKind[] },
@@ -574,7 +581,7 @@ export type HelpfulAction = (typeof HELPFUL_ACTIONS)[number]
 export interface HelpfulActionFrame {
   options: Record<HelpfulAction, { eligible: boolean; why: string }>
   weighed: { channelConsent: string; relationshipFatigue: string; timeSinceLastResponse: string; statedPreference: string; messageSuitability: string; humanApproval: string }
-  /** The person stated how they want to be reached (channel / time / language / format / frequency) — honoured first. */
+  /** The person stated how they want to be reached (channel / time / language / format / frequency) — honored first. */
   preferencesStated: boolean
   /** `person_stated` only when they told us how often; otherwise the ARBITER decides the timing from the evidence — no default cadence. */
   cadence: "arbiter_decides" | "person_stated"
@@ -646,13 +653,13 @@ export interface ArbiterDecision {
   /** Why the planner's verdict stood instead of a model choice (locked / disabled / budget / invalid / outage). */
   fallbackReason: string | null
   menu: string[]
-  /** Wave 148 (148F, ruling 17): the life-event guard every downstream writer honours — the mode chosen, the canonical event (or
+  /** Wave 148 (148F, ruling 17): the life-event guard every downstream writer honors — the mode chosen, the canonical event (or
    *  null), the words a draft may never contain and the tone. Present only when the decisive signal was a life event. */
   lifeEvent?: LifeEventDecisionGuard
   /** WAVE 150 (lane 150QTV, C38 — lane 150JNAD Outside-lane 1): the screened briefs the WRITER receives for the chosen option —
    *  the opportunity mode's brief and the chosen readiness play's brief, side by side. Present only when a movement reading
    *  shaped the decision and an eligible brief exists. Never the evidence itself. */
-  writerBrief?: { mode: string | null; modeBrief: string | null; play: string | null; playBrief: string | null }
+  writerBrief?: { mode: string | null; modeBrief: string | null; play: string | null; playBrief: string | null; recommended?: { play: string; artifact: string | null; cadence: string; handoff: "agent" | null; why: string[] } | null }
   /** WAVE 153 (lane 153F): how long the decision took, measured (wall clock, ms) — the model's answer, or the moment its latency
    *  budget expired. Absent when no model was asked (a lock, the fast path, a single option). Evidence, never a target. */
   latencyMs?: number | null
@@ -740,7 +747,7 @@ interface ChannelContext {
 /**
  * PURE. The channels an experience may ride for THIS person. With readiness: the kind's channels that every check cleared
  * (and, for a communication the CALLER delivers, that the caller can deliver). Without readiness (an unreadable person row —
- * published as a blind spot): the tenant's settings alone, exactly the pre-144 behaviour minus the dead spellings.
+ * published as a blind spot): the tenant's settings alone, exactly the pre-144 behavior minus the dead spellings.
  */
 function channelsForKind(kind: ExperienceKind, ctx: ChannelContext): ArbiterChannel[] {
   const deliverable = new Set(ctx.deliverable ?? DEFAULT_COMMUNICATION_DELIVERABLE)
@@ -809,7 +816,7 @@ export function decisiveLifeChangeSignal(signals: readonly LifeChangeSignal[]): 
   return best
 }
 
-/** Wave 148 (148F): whether the tenant has EXPLICITLY granted the AI ISA autonomy (the same grant the inbound responder honours —
+/** Wave 148 (148F): whether the tenant has EXPLICITLY granted the AI ISA autonomy (the same grant the inbound responder honors —
  *  lib/managers/autonomy-gate.ts posture `autonomous` + the authority ladder + no halt). Unreadable = not granted (fail closed). */
 export interface LifeEventAuthority { allowed: boolean; reason: string | null }
 
@@ -880,7 +887,7 @@ export const ARBITER_SYSTEM = [
   "Prefer being useful over selling. Prefer waiting over pestering. Route to a human when the situation needs judgment (a complaint, distress, a complicated question, a high-stakes moment).",
   "Never invent facts, never mention prices, commissions or costs, and never reason from any personal characteristic — only from the evidence keys supplied.",
   "evidence.relationship.type is what the person TOLD US they are doing (buyer, seller, both) — a relationship label, never a readiness signal. Readiness comes only from their own words, what they did, verified property events and market context; when that evidence is thin or mixed, waiting or one kind question is the honest answer.",
-  "evidence.preferences are the person's OWN words about how to reach them — honour them first: their channel, their time, their language, their format. contact_frequency 'fewer' or 'pause' means they asked us to slow down: prefer WAIT unless they asked a question. A barrier (financing, a lease, selling first, cost, timing) means care before pace — explain or ask one kind question, never push. explanation_style 'plain_language' or 'step_by_step' means short, plain, one step at a time. A scenario_choice is the path they chose; respect it.",
+  "evidence.preferences are the person's OWN words about how to reach them — honor them first: their channel, their time, their language, their format. contact_frequency 'fewer' or 'pause' means they asked us to slow down: prefer WAIT unless they asked a question. A barrier (financing, a lease, selling first, cost, timing) means care before pace — explain or ask one kind question, never push. explanation_style 'plain_language' or 'step_by_step' means short, plain, one step at a time. A scenario_choice is the path they chose; respect it.",
   "A channel marked unavailable because the provider said the last message on it did not arrive (bounced, undelivered, returned) is not offered — choose another permitted way to reach them, or a person.",
   "Your choice is one of five stances: ACT NOW (a useful touch on the best permitted channel), WAIT (a bounded hold), EDUCATE (a lesson), NOTIFY HUMAN (a task for the agent), or CHANGE CHANNEL (a touch on a different permitted channel than the last one).",
   "A channel is HOW a message travels (email, text, call, voice drop, mail, the portal, a task for a person); a video is a FORMAT that rides email, text or the portal — never name it as a channel. Consider every channel in `channels` with its reasons; choose only one marked available.",
@@ -932,7 +939,7 @@ export const ARBITER_LIFE_EVENT_SYSTEM = [
   "WHAT 'WARM' MEANS HERE. Lead with usefulness and choice, never urgency. No congratulations, no condolences used as an opener, no 'I noticed', no 'heard about', no valuation nudge, no 'now is a great time'. The person must never be able to infer that we know about the event. Consider timing: a fresh, painful event usually calls for quiet monitoring; an older or upbeat one (a new job) may welcome gentle, useful help. Frequency matters: if they were touched recently, prefer quiet monitoring.",
   "AUTONOMY AND EVIDENCE. Automated help appears on the menu only when the evidence is grounded with a CONFIRMED identity AND the tenant explicitly granted the AI ISA autonomy; when evidence.lifeEvent.automatedHelpOffered is false, choose between quiet monitoring and a person — and do not choose a person merely because the topic is sensitive.",
   "ESCALATION RULE (choose agent_intervention). Signs of distress, danger, grief expressed TO US, a dispute or a legal matter; contradictory or confusing evidence; a person who asked to speak to someone; a relationship where the agent clearly knows them personally and a human note is what a friend would send; anything you are unsure a machine should touch. Estate-solicitation and outreach rules vary by state — when in doubt about the law, a person.",
-  "COMPLIANCE BOUNDARY. Never reason from race, colour, religion, sex, disability, familial status, national origin, marital status or age, and never let a protected trait or its proxy (a marriage, a baby, a retirement) steer a housing offer — a household change never selects homes or neighbourhoods. Consent, opt-out, do-not-contact, quiet hours and fatigue are enforced around you and cannot be changed. Fair-housing copy screening applies to public marketing; your decision rests only on the evidence keys supplied.",
+  "COMPLIANCE BOUNDARY. Never reason from race, color, religion, sex, disability, familial status, national origin, marital status or age, and never let a protected trait or its proxy (a marriage, a baby, a retirement) steer a housing offer — a household change never selects homes or neighbourhoods. Consent, opt-out, do-not-contact, quiet hours and fatigue are enforced around you and cannot be changed. Fair-housing copy screening applies to public marketing; your decision rests only on the evidence keys supplied.",
   "OUTPUT CONTRACT. Reply with JSON only: {\"optionId\": one menu id, \"channel\": one of that option's channels or null, \"format\": null, \"waitHours\": hours to hold when optionId is 'wait' (within the bounds given) else null, \"rationale\": 1-3 plain sentences a broker would accept, written WITHOUT naming the event, \"evidence\": [the top-level evidence keys you relied on, e.g. \"lifeEvent\", \"signals\", \"history\"], \"confidence\": 0..1}.",
 ].join("\n")
 
@@ -1140,6 +1147,12 @@ export function lateResultDisposition(i: {
   if (o.humanEngagedAt && after(o.humanEngagedAt)) return { disposition: "stale_human_owns", reason: "a person on the team answered after the fallback — the AI does not compete" }
   if (i.fallbackAnswered || after(o.lastOutboundAt)) return { disposition: "stale_answered", reason: "the person was already answered (the fallback or a newer reply) — the late result would be a duplicate" }
   if (after(o.lastInboundAt)) return { disposition: "stale_newer_inbound", reason: "they wrote again after the fallback — that newer message gets its own fresh evaluation" }
+  // WAVE 159 (lane 159J, gate G159-20 — "a pending obligation cannot disappear just because the model returned no action"). The
+  // fallback's send FAILED and nobody has answered them: the obligation is still owed whatever the late model said. Before this, a
+  // late answer that named no usable option settled the obligation as stale_refused — the person stayed unanswered and nothing
+  // redrove it, while ANY usable late answer (even one agreeing with the failed fallback) re-arbitrated. The re-arbitration never
+  // executes the late answer; it is a fresh evaluation on the newest transcript, once per inbound (its own cycle).
+  if (!i.lateOptionId && i.fallbackDispatchFailed) return { disposition: "re_arbitrate", reason: "the fallback's send did not go, nobody has answered them, and the late model offered no usable action — the obligation still stands: a fresh evaluation on the newest transcript (consent, ownership and the at-most-once send key re-checked)" }
   if (!i.lateOptionId) return { disposition: "stale_refused", reason: "the late answer would have been refused by the closed menu's validator" }
   if (i.lateOptionId === i.fallbackOptionId && !i.fallbackDispatchFailed) return { disposition: "stale_same_as_fallback", reason: "the late answer agrees with the fallback that already ran" }
   return { disposition: "re_arbitrate", reason: i.fallbackDispatchFailed ? `the fallback's send did not go and nobody has answered them — a fresh evaluation on the newest transcript (consent, ownership and the at-most-once send key re-checked)` : `nobody has answered them and the late judgment (${i.lateOptionId}) differs from the fallback (${i.fallbackOptionId}) — a fresh evaluation on the newest transcript` }
@@ -1201,7 +1214,7 @@ function buildArbiterPrompt(a: { facts: ArbiterFacts; menu: ArbiterOption[]; pol
 
 type ArbiterValidation = { ok: true; decision: Omit<ArbiterDecision, "source" | "fallbackReason" | "menu" | "stance"> } | { ok: false; why: string }
 
-/** PURE. The model's reply → a decision the platform will honour, or the reason it will not. (Module-private: scripts/intent-driven-followup-guard.ts drives every refusal THROUGH arbitrateAndRecordExperience.) */
+/** PURE. The model's reply → a decision the platform will honor, or the reason it will not. (Module-private: scripts/intent-driven-followup-guard.ts drives every refusal THROUGH arbitrateAndRecordExperience.) */
 function validateArbiterReply(raw: ArbiterRaw | null | undefined, menu: ArbiterOption[], facts: ArbiterFacts, policy: FollowupPolicy): ArbiterValidation {
   if (!raw || typeof raw !== "object") return { ok: false, why: "no reply" }
   const opt = menu.find((o) => o.id === raw.optionId)
@@ -1475,8 +1488,13 @@ async function arbitrateExperiencePlan(
   // moving-moments screen them at their source); nothing here composes words.
   if (facts.opportunity && a.opportunity) {
     const mode = a.opportunity.menu.options.find((o) => o.experience === decision.kind && o.status !== "not_eligible") ?? null
-    const play = mode ? a.opportunity.plays?.options.find((p) => p.mode === mode.mode && p.status !== "not_eligible" && !!p.brief) ?? null : null
-    if (mode?.brief || play?.brief) decision.writerBrief = { mode: mode?.mode ?? null, modeBrief: mode?.brief ?? null, play: play?.play ?? null, playBrief: play?.brief ?? null }
+    // WAVE 159 (ZD2, RA03): the play THIS person's context points to (moving-moments recommendReadinessPlay) is preferred when it
+    // rides the chosen mode — so two people on the same mode get the help that fits each (a right-sizing plan vs a first-home
+    // roadmap), each with its them-first why. Otherwise the first eligible play of the mode, as before.
+    const rec = a.opportunity.plays?.recommended ?? null
+    const recOpt = mode && rec ? a.opportunity.plays?.options.find((p) => p.play === rec.play && p.mode === mode.mode && p.status !== "not_eligible" && !!p.brief) ?? null : null
+    const play = recOpt ?? (mode ? a.opportunity.plays?.options.find((p) => p.mode === mode.mode && p.status !== "not_eligible" && !!p.brief) ?? null : null)
+    if (mode?.brief || play?.brief) decision.writerBrief = { mode: mode?.mode ?? null, modeBrief: mode?.brief ?? null, play: play?.play ?? null, playBrief: recOpt && rec?.brief ? rec.brief : play?.brief ?? null, recommended: recOpt && rec ? { play: rec.play, artifact: rec.artifact, cadence: rec.cadence, handoff: rec.handoff, why: rec.why } : null }
   }
   if (decision.kind === a.plan.chosen.kind && decision.waitHours === null) return { plan: a.plan, decision, frame }
   let found: RankedExperience | undefined = a.plan.ranked.find((r) => r.kind === decision.kind)
@@ -1513,7 +1531,7 @@ export function arbitrationLedgerDetail(d: ArbiterDecision, policyRef: string | 
     ...(extra.blindSpots && extra.blindSpots.length > 0 ? { channel_blind_spots: [...extra.blindSpots] } : {}),
     // Wave 148 (148F, ruling 17 — LAW 5): the life-event mode chosen and the rules of the words, for every downstream writer and audit.
     // Wave 150 (C38): which mode / play the writer was briefed with (names only — the briefs are screened copy guidance).
-    ...(d.writerBrief ? { writer_brief: { mode: d.writerBrief.mode, play: d.writerBrief.play } } : {}),
+    ...(d.writerBrief ? { writer_brief: { mode: d.writerBrief.mode, play: d.writerBrief.play, ...(d.writerBrief.recommended ? { recommended: { play: d.writerBrief.recommended.play, artifact: d.writerBrief.recommended.artifact, cadence: d.writerBrief.recommended.cadence, handoff: d.writerBrief.recommended.handoff, why: d.writerBrief.recommended.why.slice(0, 8) } } : {}) } } : {}),
     ...(d.lifeEvent ? { life_event: { mode: d.lifeEvent.mode, canonical: d.lifeEvent.canonical, sensitivity: d.lifeEvent.sensitivity, automated_help_offered: d.lifeEvent.automatedHelpOffered, never_mention: d.lifeEvent.neverMention, tone: d.lifeEvent.tone } } : {}),
   }
 }
@@ -1742,7 +1760,8 @@ export async function lawfulChannelsForContact(svc: { from: (t: string) => any }
   const { data: contact, error } = await svc.from("contacts").select(READINESS_CONTACT_COLUMNS).eq("id", a.contactId).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (error) return { ok: false, reason: `contact consent read refused: ${error.message}` }
   if (!contact) return { ok: false, reason: "contact not in this brokerage" }
-  const checks = evaluateChannelReadiness({ consent: contact as ChannelConsent, tenantAllowed: EVERY_SETTINGS_GRANT, saturated: null, providers: null, unitCostUsd: {}, audienceMatch: false, deliveryFailures: null })
+  const phone_consent_evidence = await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId: a.brokerageId, contactId: a.contactId, phone: (contact as ChannelConsent).phone ?? null })
+  const checks = evaluateChannelReadiness({ consent: { ...(contact as ChannelConsent), phone_consent_evidence }, tenantAllowed: EVERY_SETTINGS_GRANT, saturated: null, providers: null, unitCostUsd: {}, audienceMatch: false, deliveryFailures: null })
   const lawful = new Set<ArbiterChannel>(checks.filter((c) => c.available).map((c) => c.channel))
   const refusals: Record<string, string[]> = {}
   for (const c of checks) if (!c.available) refusals[c.channel] = c.reasons.filter((r) => !r.startsWith("caveat:")).slice(0, 3)
@@ -2219,7 +2238,7 @@ async function loadChannelReadiness(
   svc: { from: (t: string) => any },
   a: { brokerageId: string; contactId: string; tenantAllowed: readonly string[] },
   deps: {
-    providers?: (svc: unknown, brokerageId: string) => Promise<{ rows: Array<{ provider: string; category: string; ready: boolean }> }>
+    providers?: (svc: unknown, brokerageId: string) => Promise<{ rows: Array<{ provider: string; category: string; ready: boolean; state?: string }> }>
     budget?: (brokerageId: string) => Promise<{ allowed?: boolean; reason?: string; remainingBudget: number | null }>
     prices?: () => Promise<Partial<Record<ArbiterChannel, number | null>>>
   } = {},
@@ -2261,7 +2280,17 @@ async function loadChannelReadiness(
       for (const [ch, rule] of Object.entries(CHANNEL_PROVIDER_MATRIX) as Array<[ArbiterChannel, ChannelProviderRule]>) {
         if (!(rule.categories?.length || rule.providers?.length)) continue
         const rows = r.rows.filter((row) => (rule.categories ?? []).includes(row.category) || (rule.providers ?? []).includes(row.provider))
-        providers[ch] = rows.some((row) => row.ready) ? "ready" : "not_ready"
+        // WAVE 157 (integration of lane 157L) — DISPLAY TRUTH IS NOT A SEND VERDICT. A credential the tenant SAVED that no
+        // provider check has confirmed reads `saved_unverified` on every screen ("Waiting for confirmation", never Connected)
+        // and its readiness row is not ready. That is not evidence the lane is down: integration_credentials has no
+        // verification column, so such a row can never be confirmed, and before wave 157 it carried the send. Dropping the
+        // channel here would silently turn every automated follow-up for that tenant into a wait. The channel stays
+        // ATTEMPTABLE — this is a pre-check, the dispatcher's provider gate decides and the provider's answer to the real
+        // send is the confirmation — and the fact is published as a blind spot, never as "ready".
+        const confirmed = rows.some((row) => row.ready)
+        const savedOnly = !confirmed && rows.some((row) => row.state === "saved_unverified")
+        providers[ch] = confirmed || savedOnly ? "ready" : "not_ready"
+        if (savedOnly) tenantSpots.push(`provider: ${ch} rides a credential that is saved but not yet confirmed by its provider — the dispatcher's provider gate decides`)
       }
     } catch (e) {
       tenantSpots.push(`provider: the readiness scan could not run (${e instanceof Error ? e.message : String(e)}) — the dispatcher's provider gate decides`)
@@ -2302,7 +2331,8 @@ async function loadChannelReadiness(
   else deliveryFailures = deliveryFailuresFrom((dr.data ?? []) as Array<{ channel: string | null; verdict: string | null; provider_status: string | null }>)
 
   const checks = evaluateChannelReadiness({
-    consent: contact as ChannelConsent, tenantAllowed: a.tenantAllowed,
+    // Wave 159 (159E1): the evidence-backed phone answer, not the flag alone (addendum §J).
+    consent: { ...(contact as ChannelConsent), phone_consent_evidence: await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId: a.brokerageId, contactId: a.contactId, phone: (contact as ChannelConsent).phone ?? null }) }, tenantAllowed: a.tenantAllowed,
     saturated, providers, unitCostUsd, budgetRemainingUsd, sendsBlocked, audienceMatch: false, deliveryFailures,
   })
   return { ok: true, checks, blindSpots }
@@ -2405,7 +2435,7 @@ interface ArbiterOpportunityInput {
     probability: { rate: number; validated: number } | null
   } | null
   /** WAVE 150 (C38 — lib/intent/moving-moments.ts readinessPlays): the plays the policy left open, each with its screened brief. */
-  plays?: { options: ReadonlyArray<{ play: string; mode: string; status: string; why: string; brief: string | null }>; floor: string; holdout: boolean } | null
+  plays?: { options: ReadonlyArray<{ play: string; mode: string; status: string; why: string; brief: string | null }>; floor: string; holdout: boolean; recommended?: { play: string; artifact: string | null; brief: string | null; cadence: string; handoff: "agent" | null; why: string[] } | null } | null
 }
 type MovementSignalConsumer = (svc: { from: (t: string) => any }, a: { brokerageId: string; contactId: string; now: Date; sinceIso: string; autonomy?: "autonomous" | "supervised" | "unknown"; paidResearchAffordable?: boolean | null }) =>
   Promise<LifeChangeSignal[] | { signals: LifeChangeSignal[]; blindSpot?: string | null; helpers?: ReadonlyArray<ArbiterMovementHelper> | null; opportunity?: ArbiterOpportunityInput | null }>
@@ -2583,12 +2613,13 @@ export async function respondToLifeChangeSignal(
     } else subjectClass = "contact"
     let contactType: string | null = null
     if (subject.type === "contact") {
-      const { data, error } = await svc.from("contacts").select("id, contact_type").eq("id", subject.id).eq("brokerage_id", input.brokerageId).maybeSingle()
+      const { data, error } = await svc.from("contacts").select("id, contact_type, tags").eq("id", subject.id).eq("brokerage_id", input.brokerageId).maybeSingle()
       if (error) return refused(`contact read refused: ${error.message}`)
       if (!data) return refused("contact not in this brokerage")
       contactType = (data as { contact_type?: string | null }).contact_type ?? null
       const { isLifetimeRelationshipType } = await import("@/lib/contact-types")
-      subjectClass = isLifetimeRelationshipType(contactType) ? "lifetime" : "contact"
+      // Since m1361 the sphere is a TAG: the row's tags go with its type, or a tag-only sphere contact read as an ordinary one.
+      subjectClass = isLifetimeRelationshipType(contactType, (data as { tags?: string[] | null }).tags ?? null) ? "lifetime" : "contact"
     }
 
     const day = now.toISOString().slice(0, 10)
@@ -3209,7 +3240,7 @@ export function evidenceFires(evidence: ProviderEvidence): FollowOnTrigger[] {
   }
 }
 
-/** PURE. A provider / ledger status word → the evidence vocabulary, WITHOUT upgrading it. Unrecognised → `unknown`. */
+/** PURE. A provider / ledger status word → the evidence vocabulary, WITHOUT upgrading it. Unrecognized → `unknown`. */
 export function normalizeProviderEvidence(raw: string | null | undefined): ProviderEvidence {
   const s = String(raw ?? "").trim().toLowerCase()
   if (["accepted", "queued", "sent", "submitted", "processed", "executed"].includes(s)) return "accepted"
@@ -3427,15 +3458,22 @@ export async function persistNextActionFollowOn(svc: { from: (t: string) => any 
  */
 export async function supersedeFollowOnsForPerson(
   svc: { from: (t: string) => any },
-  a: { brokerageId: string; subject: { type: "contact" | "lead"; id: string }; reason: "recipient_replied" | "opt_out_all" | "opt_out_channel"; channel?: string | null; now: Date; eventRef?: string | null },
+  a: { brokerageId: string; subject: { type: "contact" | "lead"; id: string }; reason: "recipient_replied" | "opt_out_all" | "opt_out_channel" | "evidence_withdrawn"; channel?: string | null; now: Date; eventRef?: string | null
+    /** WAVE 158 (158B): with reason `evidence_withdrawn` — the evidence / signal ids a dispute, correction or source revocation
+     *  withdrew (lib/intent/movement-signals.ts withdrawEvidenceDerivedSignals). Only a pending touch whose source event names one
+     *  of them is cancelled; an unrelated touch for the same person is left alone. */
+    evidenceIds?: readonly string[] },
   deps: { routeToAgent?: typeof routeToAgent } = {},
 ): Promise<{ consumed: number; cancelled: number; notified: number; errors: string[] }> {
   const out = { consumed: 0, cancelled: 0, notified: 0, errors: [] as string[] }
   try {
+    // WAVE 158 (158B): a withdrawal with no evidence named cancels nothing (fail closed — never "every touch for this person").
+    const withdrawn = new Set((a.evidenceIds ?? []).filter((x) => typeof x === "string" && x))
+    if (a.reason === "evidence_withdrawn" && withdrawn.size === 0) { out.errors.push("evidence_withdrawn names no evidence — nothing cancelled"); return out }
     // THE DECISION for an opt-out: the canonical suppression check confirms it on the person's own flags and the platform list
     // before anything is cancelled (an event that was reversed, or that names nobody suppressed, cancels nothing). A reply needs
     // no gate: the inbound message IS the evidence. A refused check cancels nothing here — every send still meets the same gate.
-    if (a.reason !== "recipient_replied" && a.subject.type === "contact") {
+    if (a.reason !== "recipient_replied" && a.reason !== "evidence_withdrawn" && a.subject.type === "contact") {
       const { checkSuppression } = await import("@/lib/kernel/compliance/check-suppression")
       const ch = a.reason === "opt_out_all" ? "email" : canonicalArbiterChannel(a.channel ?? "")
       const supChannel = ch === "email" || ch === "sms" || ch === "phone" ? ch : ch === "direct_mail" ? "mail" : null
@@ -3463,6 +3501,9 @@ export async function supersedeFollowOnsForPerson(
         else { status = "cancelled"; why = "superseded: the recipient replied — the live conversation owns the next step and this stale scheduled item is cancelled" }
       } else if (a.reason === "opt_out_all") {
         status = "cancelled"; why = "superseded: the recipient opted out of every channel — every schedule ends"
+      } else if (a.reason === "evidence_withdrawn") {
+        const refs = [p.source_event?.id, p.source_event?.causal_parent, p.evidence_ref, p.signal_id].filter((x): x is string => typeof x === "string")
+        if (refs.some((x) => withdrawn.has(x))) { status = "cancelled"; why = "superseded: the evidence this touch rested on was disputed, corrected or its source revoked — the derived signal is withdrawn" }
       } else if (isNext && channel && Array.isArray(p.eligibility?.channels) && (p.eligibility.channels as string[]).includes(channel)) {
         status = "cancelled"; why = `superseded: the recipient opted out of ${channel}`
       }
@@ -3550,4 +3591,130 @@ export async function holdCampaignSends(
     out.errors.push(e instanceof Error ? e.message : String(e))
   }
   return out
+}
+
+// ══ WAVE 159 ROUND Z (lane ZD3 phase 2): THE ONE INBOX PROPOSES A LEAD THREAD'S NEXT ACTION — IT NEVER TAKES IT ══════════════════
+//
+// A lead thread in the one inbox (lib/kernel/communications.ts loadUniversalInbox) now carries its verified outcome (the same rule
+// as a contact thread — lib/kernel/completion-tracking.ts inboxThreadOutcome). This is the arbiter's say on WHAT SHOULD HAPPEN
+// NEXT on that thread, through the arbiter's own next-action contract: the candidates are stated, the deterministic gates screen
+// them (screenNextActionCandidates — consent on the lead roster, LEAD_ALLOWED_CHANNELS / leadStageChannelRefusal; channel
+// availability; who owns the conversation), and the record is the contract's (resolveNextActionRecord). It is a PROPOSAL:
+// decidedBy "deterministic", no model call (an inbox read must not spend a decision per thread per page load), no ledger row,
+// no follow-on task, no send. A person acts on it, or the ISA's own planned touch does — never this function. PURE.
+
+export interface LeadThreadProposalInput {
+  brokerageId: string
+  lead: {
+    id: string
+    /** A usable email on file (not bounced / opted out is judged below from the opt-out facts). */
+    hasEmail: boolean
+    mailingVerified: boolean
+    emailOptOut: boolean
+    directMailOptOut: boolean
+    dnc: boolean
+    /** leads.ai_outreach_paused — a person took the conversation over. */
+    outreachPaused: boolean
+    /** leads.agent_id is set (an agent already holds the person). */
+    assigned: boolean
+  }
+  /** THE assignment gate's verdict (lib/lead-assignment/rule-matcher.ts evaluateAssignmentEligibility), computed by the caller. */
+  handoff: { eligible: boolean; why: string }
+  /** The thread's outcome from the shared rule (status + the label a person reads). */
+  outcome: { status: string; label: string; stage?: string | null }
+  /** The lead's own inbound timestamps on this thread (for WHEN — derivePersonTiming). */
+  inboundAts: readonly string[]
+  lastInbound: { at: string; channel: string } | null
+  sendWindow: { startHour: number; endHour: number }
+  now: Date
+}
+
+export interface LeadThreadProposal {
+  /** Always true: the inbox proposes, a person (or the ISA's own planned touch) acts. */
+  proposalOnly: true
+  /** What is proposed, in words ("Reply by email"). */
+  action: string
+  why: string[]
+  when: string
+  /** The options the gates refused or the decision did not choose, each with its reason — in words. */
+  notChosen: Array<{ option: string; why: string }>
+  /** Who decides: the deterministic gates and the outcome — never a model on an inbox read. */
+  decidedBy: "deterministic"
+  record: NextActionRecord
+}
+
+const LEAD_PROPOSAL_WORDS: Record<string, string> = {
+  reply_email: "Reply by email",
+  reply_mail: "Reply by mailed letter",
+  reply_text: "Reply by text message",
+  call: "Call them",
+  hand_to_agent: "Hand to an agent through the brokerage's assignment",
+  lead_desk_review: "A person on the lead desk reviews this thread",
+  wait: "Wait — nothing is owed on this thread",
+}
+
+/** PURE. The arbiter's proposal for ONE lead thread. Never acts, never throws. */
+export function proposeLeadThreadNextAction(i: LeadThreadProposalInput): LeadThreadProposal {
+  const words = (id: string) => LEAD_PROPOSAL_WORDS[id] ?? "Review this thread"
+  const reply = (id: string, channel: ArbiterChannel, format: ArbiterFormat): NextActionCandidate => ({
+    id, verb: "send", channels: [channel], manager: "ai_isa", supporting: [], externalDeliveries: 1,
+    artifact: { format, ref: null, readiness: "composed_at_send", playableVia: [channel], why: "written at the one send door, where the brand-voice and compliance gates compose it" },
+    why: [i.lastInbound ? `the lead wrote on ${i.lastInbound.at.slice(0, 10)} and is owed an answer` : "the thread is owed an answer"],
+  })
+  const human = (id: string, verb: NextActionVerb, why: string): NextActionCandidate => ({ id, verb, channels: ["human_task"], artifact: null, manager: "ai_isa", supporting: [], externalDeliveries: 0, why: [why] })
+  const candidates: NextActionCandidate[] = [
+    human("hand_to_agent", "notify_agent", "the lead showed positive intent or was qualified — the brokerage's assignment hands the person to an agent"),
+    reply("reply_email", "email", "written_message"),
+    reply("reply_mail", "direct_mail", "printed_letter"),
+    reply("reply_text", "sms", "written_message"),
+    reply("call", "phone", "live_call"),
+    human("lead_desk_review", "escalate", "a person on the lead desk takes the thread"),
+  ]
+  const gates: NextActionGate[] = [
+    { gate: "tenant_scope", ok: true, why: "the lead and the thread are in this brokerage" },
+    // Consent on the LEAD roster: a lead consented to nothing beyond email and mail (CLAUDE.md §5; lib/ai-isa/lead-channel-policy.ts).
+    ...(["sms", "phone"] as ArbiterChannel[]).map((channel): NextActionGate => ({ gate: "consent", ok: leadStageChannelRefusal(channel) === null, why: "a lead has not consented to texts or calls — only email and mail until they become a contact", channel })),
+    { gate: "consent", ok: !(i.lead.dnc || i.lead.emailOptOut), why: i.lead.dnc ? "the lead is on do-not-contact" : "the lead opted out of email", channel: "email" },
+    { gate: "consent", ok: !(i.lead.dnc || i.lead.directMailOptOut), why: i.lead.dnc ? "the lead is on do-not-contact" : "the lead opted out of mail", channel: "direct_mail" },
+    { gate: "channel_available", ok: i.lead.hasEmail, why: "no email address on file", channel: "email" },
+    { gate: "channel_available", ok: i.lead.mailingVerified, why: "no verified mailing address on file", channel: "direct_mail" },
+    { gate: "conversation_owner", ok: !i.lead.outreachPaused, why: "automated outreach is paused on this lead — a person owns the conversation", candidate: "reply_email" },
+    { gate: "conversation_owner", ok: !i.lead.outreachPaused, why: "automated outreach is paused on this lead — a person owns the conversation", candidate: "reply_mail" },
+    { gate: "review", ok: i.handoff.eligible && !i.lead.assigned, why: i.lead.assigned ? "an agent already holds this person" : `not ready for an agent yet — ${i.handoff.why}`, candidate: "hand_to_agent" },
+  ]
+  const { eligible, refused } = screenNextActionCandidates(candidates, gates)
+  const isEligible = (id: string) => eligible.find((c) => c.id === id) ?? null
+  const status = i.outcome.status
+  let chosen: NextActionCandidate | null = null
+  let held: { waitHours: number | null; rationale: string } | null = null
+  let basis: string
+  if (status === "unknown") {
+    basis = "whether this thread was answered could not be checked, so nothing is proposed on it"
+  } else if (status === "verified" || status === "no_inbound" || status === "withdrawn") {
+    held = { waitHours: null, rationale: `${i.outcome.label}: nothing is owed on this thread, so the next touch is the nurture plan's, not a reply` }
+    basis = held.rationale
+  } else if ((status === "open" || status === "overdue") && i.outcome.stage === "awaiting_human") {
+    chosen = isEligible("lead_desk_review")
+    basis = status === "overdue" ? "the thread is with a person and is overdue — the proposal is that they decide now, not an automated reply" : "the thread is already with a person — the proposal is that they decide, not an automated reply"
+  } else {
+    // An answer is owed (open, overdue, or a message nobody recorded an obligation for). A lead ready for an agent goes to the
+    // brokerage's assignment first; otherwise the first lawful reply; otherwise a person — never silence on a waiting lead.
+    chosen = isEligible("hand_to_agent") ?? isEligible("reply_email") ?? isEligible("reply_mail") ?? isEligible("lead_desk_review")
+    basis = status === "overdue" ? "the answer is overdue" : status === "untracked" ? "a message came in and no answer was recorded for it" : "the lead is waiting for an answer"
+  }
+  const timing = derivePersonTiming({ statedTime: null, timeZone: null, inboundAts: i.inboundAts, now: i.now, sendWindow: i.sendWindow })
+  const record = resolveNextActionRecord({
+    event: { type: "inbox.lead_thread.read", eventId: null, version: null, at: i.now.toISOString(), sourceEvidence: `thread outcome: ${i.outcome.label}`, causalParent: null, brokerageId: i.brokerageId, recipient: { type: "lead", id: i.lead.id }, objective: "the lead's message is answered by the right party on a lawful channel" },
+    owner: { manager: "ai_isa", responsibleSeat: null, conversationOwner: i.lead.outreachPaused ? { owner: "human", why: "automated outreach is paused on this lead" } : { owner: "ai", why: "the AI ISA works the brokerage's leads" }, supporting: [] },
+    candidates, gates, refused, chosen, held, decidedBy: "deterministic", timing,
+    next: { kind: "no_follow_on", reason: "a proposal schedules nothing — whoever acts on it opens its own obligation" },
+  })
+  const refusedWords = (why: string[]) => why.map((w) => w.replace(/^[a-z_]+: (not verified — )?/, "")).join("; ")
+  const notChosen = [
+    ...record.refused.map((r) => ({ option: words(r.id), why: refusedWords(r.why) })),
+    ...record.deferred.map((d) => ({ option: words(d.id), why: chosen ? `${words(chosen.id)} comes first` : held ? "nothing is owed on this thread" : "nothing was proposed" })),
+  ]
+  const action = chosen ? words(chosen.id) : held ? words("wait") : "Nothing proposed"
+  const when = !chosen ? "—" : chosen.externalDeliveries === 0 ? "now — a person decides" : timing.basis === "evidence_now" ? "now, inside the legal send window (no time zone on file to do better)" : timing.reason
+  return { proposalOnly: true, action, why: [basis, ...(chosen?.why ?? [])], when, notChosen, decidedBy: "deterministic", record }
 }

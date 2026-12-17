@@ -20,7 +20,9 @@ export interface TenantNumberContext {
 
 /** Resolve which tenant owns one of OUR numbers (digits-matched). */
 export async function resolveTenantByOwnNumber(svc: any, phone: string | null | undefined): Promise<TenantNumberContext | null> {
-  const digits = (phone ?? "").replace(/\D/g, "")
+  // R2C-12 rest (159X3): the ONE stored spelling (lib/ads/connectors/pii.ts normalizePhoneE164), as every writer stores it.
+  const { normalizePhoneE164 } = await import("@/lib/ads/connectors/pii")
+  const digits = normalizePhoneE164(phone)
   if (!digits) return null
   const { data: num } = await svc.from("tenant_phone_numbers")
     .select("brokerage_id, agent_user_id")

@@ -46,13 +46,17 @@ async function main() {
   check("email BLOCKED via opt_out_channels", !canDispatchToContact({ opt_out_channels: ["email"] }, "email").allowed)
   // SMS — TCPA consent required AND no suppression.
   check("sms BLOCKED without TCPA consent", !canDispatchToContact({ tcpa_consent: false }, "sms").allowed)
-  check("sms allowed with consent + clean", canDispatchToContact({ tcpa_consent: true }, "sms").allowed)
+  // Wave 159 (159E1, owner addendum §J): "consent" is the flag AND the evidence-backed answer the loader attaches — the flag
+  // alone authorizes nothing.
+  check("sms allowed with consent + clean", canDispatchToContact({ tcpa_consent: true, phone_consent_evidence: { sms: true, voice: true } }, "sms").allowed)
+  check("sms BLOCKED with the tcpa_consent flag alone (no consent record behind it)", !canDispatchToContact({ tcpa_consent: true }, "sms").allowed)
   check("sms BLOCKED on DNC even with consent", !canDispatchToContact({ tcpa_consent: true, dnc_status: true }, "sms").allowed)
   check("sms BLOCKED after STOP/unsubscribe", !canDispatchToContact({ tcpa_consent: true, sms_unsubscribed: true }, "sms").allowed)
   check("sms BLOCKED when sms opted out", !canDispatchToContact({ tcpa_consent: true, sms_opt_out: true }, "sms").allowed)
   // Voice — same TCPA posture.
   check("voice BLOCKED without consent", !canDispatchToContact({ tcpa_consent: false }, "voice_drop").allowed)
-  check("voice allowed with consent + clean", canDispatchToContact({ tcpa_consent: true }, "voice_drop").allowed)
+  check("voice allowed with consent + clean", canDispatchToContact({ tcpa_consent: true, phone_consent_evidence: { sms: true, voice: true } }, "voice_drop").allowed)
+  check("voice BLOCKED with the tcpa_consent flag alone (no consent record behind it)", !canDispatchToContact({ tcpa_consent: true }, "voice_drop").allowed)
   check("voice BLOCKED on DNC", !canDispatchToContact({ tcpa_consent: true, dnc_status: true }, "voice_drop").allowed)
   check("voice BLOCKED on phone opt-out", !canDispatchToContact({ tcpa_consent: true, phone_opt_out: true }, "voice_drop").allowed)
   // Every block carries a human-readable reason.

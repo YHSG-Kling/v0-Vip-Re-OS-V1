@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/server"
+import { createServiceClient } from "@/lib/supabase/service"
+import { readListingPrivateTerms } from "@/lib/auth/agent-work-oversight"
 import { notFound } from "next/navigation"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import {
@@ -12,9 +14,7 @@ import { getAIShowingInsights } from "@/app/actions/ai-showing-management"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import ShowingsClient from "./showings-client"
 import { SellerSentimentPanel } from "./seller-sentiment-panel"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Eye } from "lucide-react"
-import Link from "next/link"
+import { ShowingIntelligenceCard } from "./showings-client" // MOVED from ./showing-intelligence-card.tsx (wave 159 QZ lane FK, import budget)
 
 interface Props {
   params: Promise<{ id: string }>
@@ -38,19 +38,29 @@ export default async function ShowingsPage({ params }: Props) {
 
   const { data: listing } = await supabase
     .from("listings")
-    .select("id, address, city, state, agent_id, lifecycle_stage, showing_instructions")
+    .select("id, address, city, state, agent_id, lifecycle_stage")
     .eq("id", listingId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
 
   if (!listing) notFound()
 
+  // showing_instructions is a PRIVATE TERM of the listing (OWNER SQL m1388, R2E-04): read through the ONE reach rule on the
+  // service client, after the session gate above (lib/auth/agent-work-oversight.ts readListingPrivateTerms). Withheld or
+  // unreadable reads as null — the page names no instructions it may not show.
+  const privateTerms = await readListingPrivateTerms(createServiceClient(), { userId: user.id, brokerageId }, [listing.id])
+  const showingInstructions = privateTerms.ok ? privateTerms.terms.get(listing.id)?.showing_instructions ?? null : null
+
   // Resolve agent ID - use listing's agent_id or resolve from current user
   const agentUserId = listing.agent_id ?? await resolveAgentId(supabase, user.id)
   if (!agentUserId) notFound()
 
-  // Resolve agentId for insights
+  // Resolve agentId for insights. WAVE 159 round QZ (lane FE, measured on the running app): this card was fed the SIGNED-IN
+  // agent's whole book for 30 days on a single-listing page. It reads THIS listing's showings now — under the listing's own
+  // agent (the action's one reach rule decides whether this seat may read that agent's book; a refusal renders as
+  // "unavailable", never as "nothing yet") and scoped by listing_id inside the session tenant.
   const { agentId } = await getAgentContext()
+  const insightsAgentId = listing.agent_id ?? agentId ?? ""
   const thirtyDaysAgo = new Date(Date.now() - 30*24*60*60*1000).toISOString().split('T')[0]
   const today = new Date().toISOString().split('T')[0]
 
@@ -60,62 +70,14 @@ export default async function ShowingsPage({ params }: Props) {
     getListingShowings(listingId),
     getShowingAnalytics(listingId),
     getShowingFeedbackCards(listingId),
-    getAIShowingInsights(agentId ?? "", { start: thirtyDaysAgo, end: today }),
+    getAIShowingInsights(insightsAgentId, { start: thirtyDaysAgo, end: today }, { listingId }),
   ])
 
-  const insights = insightsResult.success ? (insightsResult as any).insights || null : null
-
+  // Both AI cards render INSIDE ShowingsClient's padded layout, below the title (they sat above it, flush to the screen edges
+  // — wave 159 round QZ, lane FE). The card states a failed read as a failure (ShowingIntelligenceCard, showings-client.tsx).
   return (
-    <>
-      <Card className="mb-4">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center gap-2">
-            <Eye className="h-4 w-4 text-indigo-600" />
-            Showing Intelligence
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {insights ? (
-            <div className="space-y-2 text-xs">
-              {insights.positivePatterns?.length > 0 && (
-                <div>
-                  <p className="font-medium text-green-700">Buyers consistently love:</p>
-                  {insights.positivePatterns.slice(0,3).map((p:string,i:number) => (
-                    <p key={i} className="text-muted-foreground">+ {p}</p>
-                  ))}
-                </div>
-              )}
-              {insights.objectionPatterns?.length > 0 && (
-                <div>
-                  <p className="font-medium text-amber-700">Common concerns:</p>
-                  {insights.objectionPatterns.slice(0,3).map((p:string,i:number) => (
-                    <p key={i} className="text-muted-foreground">! {p}</p>
-                  ))}
-                </div>
-              )}
-              {insights.pricingSignal && (
-                <div>
-                  <p className="font-medium text-blue-700">Pricing signal:</p>
-                  <p className="text-muted-foreground">{insights.pricingSignal}</p>
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              Intelligence builds as showing feedback comes in.
-              <Link href={`/showings`} className="text-blue-600 ml-1 hover:underline">View showings</Link>
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* On-demand seller sentiment. The action behind it re-checks the
-          caller's brokerage against the listing's; this page has already done
-          the same, but the gate lives in the action, not here. */}
-      <SellerSentimentPanel listingId={listingId} />
-
-      <ShowingsClient
-      listing={listing}
+    <ShowingsClient
+      listing={{ ...listing, showing_instructions: showingInstructions }}
       brokerageId={brokerageId}
       agentUserId={agentUserId}
       mode={mode}
@@ -123,7 +85,15 @@ export default async function ShowingsPage({ params }: Props) {
       initialShowings={showings.showings ?? []}
       analytics={analytics}
       feedbackCards={feedbackCards}
+      intelligence={
+        <>
+          <ShowingIntelligenceCard result={insightsResult} listingId={listingId} windowDays={30} />
+          {/* On-demand seller sentiment. The action behind it re-checks the
+              caller's brokerage against the listing's; this page has already done
+              the same, but the gate lives in the action, not here. */}
+          <SellerSentimentPanel listingId={listingId} />
+        </>
+      }
     />
-    </>
   )
 }

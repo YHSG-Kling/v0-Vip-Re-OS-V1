@@ -38,10 +38,21 @@ function testPlan() {
 
   check("one row per canonical section", plan.length === SECTION_SEQUENCE.length)
   check("section_order is 0..N ascending", plan.every((s, i) => s.section_order === i))
-  check("scheduled_for strictly increasing", plan.every((s, i) => i === 0 || s.scheduled_for > plan[i - 1].scheduled_for))
+  // WAVE 159 (round Y, lane Y1B — G159-N05, owner 2026-12-09: "one chapter about every other day, −7, −5, −3, −1"). These two
+  // assertions read "every section scheduled, strictly increasing" — the cadence that sent a seven-day booking a part every twelve
+  // hours. The RULE now held, no weaker: the scheduled rows (the chapter messages) are strictly increasing AND on distinct
+  // alternate days (≥ 2 days apart — never two in a day); every other row is carried INSIDE a scheduled chapter (named on the
+  // row) — so every section still reaches the seller and nothing is dropped; every row stays price_withheld.
+  const sched7 = plan.filter((s) => s.status === "scheduled")
+  check("scheduled_for strictly increasing — the chapter messages, on alternate days (≥ 2 days apart, one a day)",
+    sched7.length >= 3 && sched7.every((s, i) => i === 0 || Date.parse(s.scheduled_for) - Date.parse(sched7[i - 1].scheduled_for) >= 2 * 86_400_000 - 2 * 3_600_000),
+    sched7.map((s) => s.scheduled_for).join(", "))
   check("first section scheduled after now", new Date(plan[0].scheduled_for).getTime() > now.getTime())
   check("last section lands before appt minus buffer", new Date(plan[plan.length - 1].scheduled_for).getTime() <= appt.getTime() - 12 * 3_600_000 + 1000)
-  check("every section is price_withheld + scheduled", plan.every((s) => s.price_withheld === true && s.status === "scheduled"))
+  const leadOf7 = new Map(sched7.map((s) => [s.section_key, ((s.body as any)?.plan?.chapter?.covers ?? []) as string[]]))
+  check("every section is price_withheld + scheduled, or carried inside a scheduled chapter that names it (none dropped)",
+    plan.every((s) => s.price_withheld === true && (s.status === "scheduled"
+      || (s.status === "pending" && (s.body as any)?.plan?.state === "carried_in_chapter" && (leadOf7.get((s.body as any)?.plan?.chapter?.lead_key) ?? []).includes(s.section_key)))))
   check("CMA section is mixed in", plan.some((s) => s.section_key === "cma"))
   check("CMA section carries the price-withheld note + market narrative", (() => {
     const cma = plan.find((s) => s.section_key === "cma")!
@@ -49,9 +60,32 @@ function testPlan() {
   })())
   check("NO section leaks a suggested price (compliance)", plan.every((s) => findSuggestedPriceLeaks(s.body).length === 0))
 
-  // Appointment too soon → immediate drip (no negative scheduling).
+  // WAVE 157 (lane 157M.1) — THE RULE, NOT THE OLD WAYPOINT. This check used to read "appt within buffer → all sections
+  // drip immediately" and asserted that seven sections landing on `now` was EXPECTED — the confirmed defect the owner
+  // ruled out ("never auto-send every section on the booking timestamp"). The rule now asserted: the scheduled touches
+  // fit the runway at the minimum spacing, at most ONE lands on the booking instant, the rest are kept 'pending' (never
+  // sent), and NO appointment still means every part due now for the delivery arbiter (the wave-150 survivor).
+  const dueNow = (p: ReturnType<typeof planPresentationSections>) => p.filter((s) => s.status === "scheduled" && Math.abs(new Date(s.scheduled_for).getTime() - now.getTime()) < 1000).length
   const soon = planPresentationSections({ presentationId: "p2", brokerageId: "b1", appointmentAt: new Date(now.getTime() + 2 * 3_600_000), now })
-  check("appt within buffer → all sections drip immediately", soon.every((s) => Math.abs(new Date(s.scheduled_for).getTime() - now.getTime()) < 1000))
+  check("appt within buffer → at most ONE touch on the booking instant (never all seven)", dueNow(soon) <= 1, `${dueNow(soon)} due now`)
+  check("appt within buffer → the touches the runway cannot carry are kept 'pending', not sent", soon.filter((s) => s.status === "pending").length === SECTION_SEQUENCE.length - 1)
+  const threeDays = planPresentationSections({ presentationId: "p3", brokerageId: "b1", contactId: "c1", appointmentAt: new Date(now.getTime() + 3 * 86_400_000), now })
+  const sched3 = threeDays.filter((s) => s.status === "scheduled").map((s) => new Date(s.scheduled_for).getTime()).sort((a, b) => a - b)
+  check("3-day appointment → a condensed subset (fewer than seven scheduled)", sched3.length > 0 && sched3.length < SECTION_SEQUENCE.length, `${sched3.length} scheduled`)
+  check("3-day appointment → scheduled touches are ≥ 12 h apart and none at the booking instant", sched3.every((t, i) => (i === 0 ? t - now.getTime() : t - sched3[i - 1]) >= 12 * 3_600_000 - 1000))
+  check("3-day appointment → every scheduled touch lands before appt minus buffer", sched3.every((t) => t <= now.getTime() + 3 * 86_400_000 - 12 * 3_600_000 + 1000))
+  // WAVE 159 (Y1B — G159-N06): a short runway no longer DROPS sections ("not_in_runway"); it sends fewer, LONGER chapters that
+  // carry the rest. Held to more than before: every pending row says why on the row (the chapter that carries it, or why none
+  // can), and with a three-day runway every section is carried by a chapter that is actually scheduled.
+  const leads3 = new Map(threeDays.filter((s) => s.status === "scheduled").map((s) => [s.section_key, ((s.body as any)?.plan?.chapter?.covers ?? []) as string[]]))
+  check("3-day appointment → a held section says why on the row", threeDays.filter((s) => s.status === "pending").every((s) => {
+    const p = (s.body as any)?.plan
+    return typeof p?.reason === "string" && p.reason.length > 0 && (p.state === "not_in_runway" || (p.state === "carried_in_chapter" && (leads3.get(p.chapter?.lead_key) ?? []).includes(s.section_key)))
+  }))
+  check("3-day appointment → the WHOLE deck is carried (every section scheduled or inside a scheduled chapter)",
+    SECTION_SEQUENCE.every((x) => [...leads3.values()].some((c) => c.includes(x.key))), [...leads3.values()].map((c) => c.join("+")).join(" | "))
+  const noAppt = planPresentationSections({ presentationId: "p4", brokerageId: "b1", appointmentAt: null, now })
+  check("NO appointment → every section due now for the delivery arbiter (no invented 7-day cadence)", noAppt.every((s) => s.status === "scheduled" && Math.abs(new Date(s.scheduled_for).getTime() - now.getTime()) < 1000))
 
   // Every section carries a channel, and the drip's whole point is that the
   // channel is HONORED — a row that says 'email'/'both' must produce an email.
@@ -67,7 +101,7 @@ function testChapterReelPlan() {
   // The chapters listing-appt-prep actually emits (DEFAULT_CHAPTERS).
   const reels = [
     { videoId: "v-cred", title: "Why I'm the Right Agent for You", focus: "credibility",      chapterIndex: 0 },
-    { videoId: "v-price", title: "How I'll Price Your Home",       focus: "pricing_strategy", chapterIndex: 1 },
+    { videoId: "v-prep", title: "Getting Your Home Ready",        focus: "seller_prep",      chapterIndex: 1 }, // WAVE 158 (158E): price rationale left the presell
     { videoId: "v-mktg", title: "My Marketing Plan",               focus: "marketing",        chapterIndex: 2 },
     { videoId: "v-exp",  title: "What to Expect at Our Appointment", focus: "expectations",   chapterIndex: 3 },
   ]
@@ -208,8 +242,13 @@ async function testLive() {
       .select("section_key, section_order, status, price_withheld, scheduled_for, body")
       .eq("presentation_id", presId!).order("section_order")
     const list = rows ?? []
-    check("all sections persisted + scheduled + price_withheld", list.length === SECTION_SEQUENCE.length && list.every((r: any) => r.status === "scheduled" && r.price_withheld === true))
-    check("sections scheduled in order", list.every((r: any, i: number) => i === 0 || r.scheduled_for >= (list[i - 1] as any).scheduled_for))
+    // WAVE 159 (Y1B — G159-N05/N06): a five-day booking is short notice — fewer, longer chapters. Every section is persisted
+    // price_withheld and is EITHER a scheduled chapter message OR carried inside one (never dropped); the chapters go in order.
+    const leadsLive = new Map(list.filter((r: any) => r.status === "scheduled").map((r: any) => [r.section_key, (r.body?.plan?.chapter?.covers ?? []) as string[]]))
+    check("all sections persisted + price_withheld + scheduled or carried inside a scheduled chapter", list.length === SECTION_SEQUENCE.length && list.every((r: any) => r.price_withheld === true
+      && (r.status === "scheduled" || (r.status === "pending" && r.body?.plan?.state === "carried_in_chapter" && (leadsLive.get(r.body?.plan?.chapter?.lead_key) ?? []).includes(r.section_key)))))
+    const schedLive = list.filter((r: any) => r.status === "scheduled")
+    check("sections scheduled in order", schedLive.every((r: any, i: number) => i === 0 || r.scheduled_for >= (schedLive[i - 1] as any).scheduled_for))
     check("CMA section present + market-only (no price leak)", (() => {
       const cma = list.find((r: any) => r.section_key === "cma") as any
       return cma && cma.body?.market_only === true && findSuggestedPriceLeaks(cma.body).length === 0
@@ -233,7 +272,7 @@ async function testLive() {
     check("due section advanced scheduled → delivered + stamped", (deliveredRow as any)?.status === "delivered" && !!(deliveredRow as any)?.delivered_at)
     const { count: stillScheduled } = await svc.from("presentation_sections")
       .select("id", { count: "exact", head: true }).eq("presentation_id", presId!).eq("status", "scheduled")
-    check("future sections stay scheduled (only due ones deliver)", (stillScheduled ?? 0) === SECTION_SEQUENCE.length - 1)
+    check("future sections stay scheduled (only due ones deliver)", (stillScheduled ?? 0) === schedLive.length - 1)
   } finally {
     // Cascade: deleting the presentation removes its sections (FK on delete cascade).
     if (presId) { try { await svc.from("listing_presentations").delete().eq("id", presId) } catch { /* noop */ } }

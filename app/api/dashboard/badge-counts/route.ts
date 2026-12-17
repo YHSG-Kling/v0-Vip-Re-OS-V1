@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
+import { resolvePlatformRoleIdentity } from "@/lib/platform/platform-staff-roster"
 
 /**
  * GET /api/dashboard/badge-counts
@@ -60,7 +61,7 @@ export async function GET() {
     // compares against exactly this, and `NULL = <uuid>` is NULL, never true.
     const { data: userData, error: userLookupError } = await supabase
       .from("users")
-      .select("id, brokerage_id, user_type")
+      .select("id, brokerage_id, user_type, platform_role")
       .eq("id", user.id)
       .maybeSingle()
     if (userLookupError) {
@@ -70,8 +71,46 @@ export async function GET() {
     const brokerageId = userData?.brokerage_id ?? null
     const userType: string = userData?.user_type ?? "agent"
 
+    // WHETHER THE COMMAND CENTER ADMITS THIS SEAT (wave 159 round QZ, lane FC — the reviewer saw an agent's menu offer "AI
+    // Command Center" as an active link to a page that refuses them). The verdict is the page's own entry rule, asked through
+    // lib/kernel/command-center-entry.ts (never a second list), from the SESSION's ids. null = it could not be answered, and
+    // the shell then hides the link (fail closed) rather than offering a door that may not open.
+    const commandCenterPromise = (async (): Promise<boolean | null> => {
+      if (userLookupError || !userData) return null
+      try {
+        const [{ resolveCommandCenterEntry }, { createServiceClient }] = await Promise.all([
+          import("@/lib/kernel/command-center-entry"),
+          import("@/lib/supabase/service"),
+        ])
+        const entry = await resolveCommandCenterEntry(
+          createServiceClient(),
+          { userId: user.id, userType, platformRole: (userData as { platform_role?: string | null }).platform_role ?? null, brokerageId },
+          { quick: true },
+        )
+        return entry.mayEnter
+      } catch (e) {
+        console.error("[badge-counts] command center entry unreadable:", e instanceof Error ? e.message : e)
+        return null
+      }
+    })()
+
+    // PLATFORM STAFF (wave 159 round QZ, lane FQ7 — the review: a support staffer got an agent's menu and a "Your own work" chip
+    // on a page listing every tenant). Staff are recognised by users.platform_role, never user_type (CLAUDE.md §4), read here
+    // from the SESSION's own row through the one resolver the server gates use (resolvePlatformRoleIdentity — it refuses the
+    // ai_isa_system service seat). A refused users read resolves no role: the person keeps their seat's own menu (fail closed —
+    // no platform page is offered on a guess). The shell serves the platform menu for this scope (navigation-config.ts
+    // platformNavScope / scopeNavigation); every platform page keeps its own capability gate.
+    const platformRole = userLookupError || !userData
+      ? null
+      : resolvePlatformRoleIdentity(userType, (userData as { platform_role?: string | null }).platform_role ?? null)
+    const withPlatform = async (tenant: unknown): Promise<unknown> => {
+      if (!platformRole) return tenant
+      const { platformNavScope } = await import("@/app/config/navigation-config")
+      return platformNavScope(platformRole, !!brokerageId, (tenant ?? null) as Parameters<typeof platformNavScope>[2])
+    }
+
     if (!brokerageId) {
-      // New user with no brokerage — all counts are zero
+      // New user with no brokerage — all counts are zero (platform staff included: their menu still comes from nav_scope)
       return NextResponse.json({
         unread_notifications: 0,
         pending_approvals: 0,
@@ -81,8 +120,102 @@ export async function GET() {
         vendor_pending_jobs: 0,
         lender_pipeline_count: 0,
         title_open_orders: 0,
+        nav_scope: await withPlatform(null),
+        tenant_name: null,
+        tenant_logo_url: null,
+        portal_persona: null,
+        scope_name: null,
+        command_center: await commandCenterPromise,
       })
     }
+
+    // THE OFFICE SCOPE the shell narrows the one navigation by (wave 158, lane 158K — owner: "owners should be tenant wide
+    // and brokers should be per location"). Only a tenant roster admin has anything to narrow; their scope is the C34
+    // hierarchy (lib/kernel/resolve-user-office.ts resolveViewerHierarchy) from the SESSION's ids — never a parameter.
+    // A refused read is `unknown` (the all-office items stay hidden, and the shell says why), never "tenant".
+    const navScopePromise = (async (): Promise<{ nav: unknown; kind: string | null; locationIds: string[]; teamIds: string[] }> => {
+      const [{ TENANT_ADMIN_USER_TYPES }, { navScopeFromHierarchy }] = await Promise.all([
+        import("@/lib/auth/resolve-user-role"),
+        import("@/app/config/navigation-config"),
+      ])
+      // The roster the record gates narrow (lane 158A): TENANT_ADMIN_USER_TYPES minus team_lead (a team lead's scope IS their
+      // team) minus compliance_officer (tenant-wide reviewer, the documented exception) — named subtraction, never a copy.
+      const narrowable = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
+      if (!narrowable.has(userType)) return { nav: null, kind: null, locationIds: [], teamIds: [] }
+      try {
+        const [{ resolveViewerHierarchy }, { createServiceClient }] = await Promise.all([
+          import("@/lib/kernel/resolve-user-office"),
+          import("@/lib/supabase/service"),
+        ])
+        const h = await resolveViewerHierarchy(createServiceClient() as never, { userId: user.id, brokerageId })
+        if (!h.ok) console.error("[badge-counts] office scope refused:", h.error)
+        return {
+          nav: navScopeFromHierarchy(h.ok ? { ok: true, scope: h.scope } : { ok: false }),
+          kind: h.ok ? h.scope.kind : null,
+          locationIds: h.ok ? h.scope.locationIds : [],
+          teamIds: h.ok ? h.scope.teamIds : [],
+        }
+      } catch (e) {
+        console.error("[badge-counts] office scope unreadable:", e instanceof Error ? e.message : e)
+        return { nav: navScopeFromHierarchy({ ok: false }), kind: null, locationIds: [], teamIds: [] }
+      }
+    })()
+
+    // WHOSE WORKSPACE THIS IS (wave 159 round QZ, lane FC — the reviewer found the brokerage's name nowhere on screen, and the
+    // office or team a narrowed seat sees only as a count). Every id is the SESSION's: the tenant is the caller's own
+    // users.brokerage_id, the office/team ids are the hierarchy resolved above from the caller's own id. Each read goes
+    // through the caller's own RLS client and its `{ error }` is read; a refused or empty read is null and the shell falls
+    // back to the words it showed before (a name is a label, never a grant — nothing is gated on it).
+    // The same read carries the tenant's logo for the rail's brand tile (the reviewer saw the product's "R" on every tenant's
+    // rail, wave 159 round QZ screen loop). Only an https URL or a same-origin path is handed on — anything else is null and
+    // the tile shows the tenant's initials instead.
+    const tenantPromise = (async (): Promise<{ name: string | null; logoUrl: string | null }> => {
+      const { data, error } = await supabase.from("brokerages").select("name, logo_url").eq("id", brokerageId).maybeSingle()
+      if (error) { console.error("[badge-counts] tenant name read refused:", error.message); return { name: null, logoUrl: null } }
+      const row = data as { name?: string | null; logo_url?: string | null } | null
+      const name = String(row?.name ?? "").trim()
+      const logo = String(row?.logo_url ?? "").trim()
+      return { name: name || null, logoUrl: /^https:\/\/|^\/(?!\/)/.test(logo) ? logo : null }
+    })()
+    const tenantNamePromise = tenantPromise.then((t) => t.name)
+    // WHICH PORTAL a vendor seat works in (wave 159 round QZ screen loop — the reviewer saw a lender's rail and bottom nav hold
+    // the photographer vendor menu). A lender and a title company are VENDOR CATEGORIES, not user types (CLAUDE.md §4): the seat
+    // is users.user_type='vendor' and the category comes from the one user → vendor resolver (lib/kernel/lender-linkage.ts
+    // vendorSeatsForUser, isLenderVendorCategory / isTitleVendorCategory), read for the SESSION's own id and tenant. Only when
+    // every seat this person holds in the session's tenant is a lender (or every one is title) does the menu become that
+    // portal's; a mixed or unread answer is null and the vendor menu stays. A menu is a label, never a grant — every lender and
+    // title page gates on lib/kernel/portal-auth.ts itself.
+    const portalPersonaPromise = (async (): Promise<"lender" | "title" | null> => {
+      if (userType !== "vendor") return null
+      try {
+        const { vendorSeatsForUser, isLenderVendorCategory, isTitleVendorCategory } = await import("@/lib/kernel/lender-linkage")
+        const seats = (await vendorSeatsForUser(supabase, user.id)).filter((seat) => seat.brokerageId === brokerageId)
+        if (!seats.length) return null
+        if (seats.every((seat) => isLenderVendorCategory(seat.category))) return "lender"
+        if (seats.every((seat) => isTitleVendorCategory(seat.category))) return "title"
+        return null
+      } catch (e) {
+        console.error("[badge-counts] vendor portal persona unreadable:", e instanceof Error ? e.message : e)
+        return null
+      }
+    })()
+    const scopeNamePromise = (async (): Promise<string | null> => {
+      const { kind, locationIds, teamIds } = await navScopePromise
+      // One office or one team only: a list of names is the notice's job, the header has room for one.
+      if (kind === "offices" && locationIds.length === 1) {
+        const { data, error } = await supabase.from("locations").select("name").eq("brokerage_id", brokerageId).eq("id", locationIds[0]).maybeSingle()
+        if (error) { console.error("[badge-counts] office name read refused:", error.message); return null }
+        return String((data as { name?: string | null } | null)?.name ?? "").trim() || null
+      }
+      let q = supabase.from("teams").select("name").eq("brokerage_id", brokerageId).is("deleted_at", null)
+      if (kind === "teams" && teamIds.length === 1) q = q.eq("id", teamIds[0])
+      else if (userType === "team_lead") q = q.eq("team_lead_id", user.id) // teams.team_lead_id is users.id (the session's)
+      else return null
+      const { data, error } = await q.limit(2)
+      if (error) { console.error("[badge-counts] team name read refused:", error.message); return null }
+      const rows = (data ?? []) as Array<{ name?: string | null }>
+      return rows.length === 1 ? String(rows[0].name ?? "").trim() || null : null
+    })()
 
     // Run all count queries in parallel
     const [
@@ -192,6 +325,12 @@ export async function GET() {
       lender_pipeline_count: lenderPipelineResult.count ?? 0,
       title_open_orders: titleOrdersResult.count ?? 0,
       isa_queue_count: isaQueueResult.count ?? 0,
+      nav_scope: await withPlatform((await navScopePromise).nav),
+      tenant_name: await tenantNamePromise,
+      tenant_logo_url: (await tenantPromise).logoUrl,
+      portal_persona: await portalPersonaPromise,
+      scope_name: await scopeNamePromise,
+      command_center: await commandCenterPromise,
     })
   } catch (error) {
     console.error("[badge-counts] Error:", error)
@@ -205,6 +344,14 @@ export async function GET() {
         vendor_pending_jobs: 0,
         lender_pipeline_count: 0,
         title_open_orders: 0,
+        // Fail closed for the all-office nav items without a sentence the reader cannot act on.
+        nav_scope: { kind: "unknown", narrowed: true, silent: true },
+        tenant_name: null,
+        tenant_logo_url: null,
+        portal_persona: null,
+        scope_name: null,
+        // Unknown — the shell hides the Command Center link (fail closed).
+        command_center: null,
       },
       { status: 200 } // Return zeros on error — never fail navigation
     )

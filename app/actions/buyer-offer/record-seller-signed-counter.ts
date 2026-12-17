@@ -31,7 +31,7 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requireCaller }        from "@/lib/auth/require-caller"
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { isValidUUID }          from "@/lib/validations"
 import { OFFER_EVENT }          from "@/lib/buyer-offer/offer-lifecycle"
 import { notifyComplianceFlag } from "@/lib/notifications/notify-helpers"
@@ -83,7 +83,7 @@ export async function recordSellerSignedCounter(
   // closing date, contingencies) on ANY tenant's offer id, attributed to a BODY-supplied user,
   // with the service client and no session gate. Gate first; the actor is the SESSION's user
   // (params.raiserUserId is ignored) and the offer read is pinned to the session's brokerage.
-  const caller = await requireCaller()
+  const caller = await requireStaffCaller()
   if (!caller.ok) return { success: false, error: caller.error }
   const raiserUserId = caller.userId
 

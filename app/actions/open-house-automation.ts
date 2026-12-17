@@ -1,5 +1,6 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { bestEffort } from "@/lib/db/best-effort"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
@@ -237,7 +238,7 @@ export async function optimizeOpenHouseTiming(params: { propertyId: string; agen
   const supabase = await createClient()
 
   try {
-    const { data: property } = await supabase.from("listings").select("*").eq("id", params.propertyId).eq("brokerage_id", timingBrokerageId).maybeSingle()
+    const { data: property } = await supabase.from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", params.propertyId).eq("brokerage_id", timingBrokerageId).maybeSingle()
     if (!property) {
       return { success: false, error: "Property not found" }
     }
@@ -348,7 +349,7 @@ async function calculateMatchScore(contactId: string, propertyId: string): Promi
   try {
     const { data: contact } = await supabase.from("contacts").select("*").eq("id", contactId).maybeSingle()
 
-    const { data: property } = await supabase.from("listings").select("*").eq("id", propertyId).maybeSingle()
+    const { data: property } = await supabase.from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", propertyId).maybeSingle()
 
     if (!contact || !property) return 0
 
@@ -416,7 +417,7 @@ export async function generatePersonalizedInvite(params: { contactId: string; ev
 
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.eventId)
       .maybeSingle()
 
@@ -448,7 +449,7 @@ export async function generatePersonalizedInvite(params: { contactId: string; ev
 
 YOU OWN: the wording of one invitation (email subject + body, and a short text message).
 FACTS YOU MAY RELY ON: only the RECIPIENT, PROPERTY, MATCH and OPEN HOUSE facts in the message. A value shown as "not specified" is UNKNOWN — never fill it in, never guess a feature, price, school, commute or neighbourhood claim the facts do not state.
-COMPLIANCE (Fair Housing Act §3604(c) — this is public marketing copy): describe the HOME and the person's stated criteria only. Never mention or imply race, colour, religion, sex, disability, familial status, national origin, age or life stage, marital status, a life event, or who a home or area is "perfect for"; no school-quality claims (name a district only if the facts give it); no "exclusive"/"private community" wording that implies who is welcome.
+COMPLIANCE (Fair Housing Act §3604(c) — this is public marketing copy): describe the HOME and the person's stated criteria only. Never mention or imply race, color, religion, sex, disability, familial status, national origin, age or life stage, marital status, a life event, or who a home or area is "perfect for"; no school-quality claims (name a district only if the facts give it); no "exclusive"/"private community" wording that implies who is welcome.
 VOICE: warm, specific, conversational; no "great opportunity", no "don't miss out"; gentle, honest — if the match is weak, say plainly why it may still be worth a look.
 ESCALATE: if the facts are too thin to write something honest and specific, set "needs_human": true and explain in "reasoning" instead of padding.
 OUTPUT: JSON only — {"email_subject": string, "email_body": string, "sms_message": string (≤ 300 chars, include the date), "reasoning": string, "needs_human": boolean}.`
@@ -545,6 +546,9 @@ export async function sendOpenHouseInvitations(params: { eventId: string; contac
     return { success: false, error: "Invalid event ID" }
   }
 
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
   const results = []
 
@@ -861,7 +865,7 @@ export async function predictAttendance(eventId: string) {
   try {
     const { data: event, error: eventError } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", eventId)
       .eq("brokerage_id", forecastTenant)
       .maybeSingle()
@@ -1180,7 +1184,7 @@ export async function getOpenHouseEvents(agentId: string) {
 
   const { data, error } = await supabase
     .from("open_house_events")
-    .select("*, property:listings(*), analytics:open_house_analytics(*)")
+    .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS}), analytics:open_house_analytics(*)`)
     .eq("agent_id", agentId)
     .order("event_date", { ascending: false })
 
@@ -1215,12 +1219,15 @@ export async function fetchWeatherForEvent(eventId: string) {
     return { error: "Invalid event ID" }
   }
 
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { error: seat.error }
   const supabase = await createClient()
 
   try {
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", eventId)
       .maybeSingle()
 
@@ -1450,6 +1457,9 @@ export async function sendFeedbackRequestToAttendee(attendeeId: string) {
     return { success: false, error: "Invalid attendee ID" }
   }
 
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
 
   try {
@@ -1461,7 +1471,7 @@ export async function sendFeedbackRequestToAttendee(attendeeId: string) {
 
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", attendee.event_id)
       .maybeSingle()
 
@@ -1649,7 +1659,7 @@ export async function monitorCompetingEvents(eventId: string) {
   try {
     const { data: event } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", eventId)
       .eq("brokerage_id", competitionTenant)
       .maybeSingle()
@@ -1661,7 +1671,7 @@ export async function monitorCompetingEvents(eventId: string) {
     // Query for other open houses in the area on same date
     const { data: competingEvents } = await supabase
       .from("open_house_events")
-      .select("*, property:listings(*)")
+      .select(`*, property:listings(${LISTING_PUBLIC_COLUMNS})`)
       // tenant anchor (scope burn-down): competition scan stays inside the event's brokerage
       .eq("brokerage_id", event.brokerage_id)
       .eq("event_date", event.event_date)
@@ -1721,7 +1731,7 @@ function parseTime(timeStr: string): number {
 // app/actions/seller-open-house.ts:661 checkInAttendee — the kiosk check-in the event-day tab calls: event-derived
 // brokerage, refuses a completed / cancelled event, REQUIRES TCPA consent, dedupes on (event, email), records the
 // consent on contact_consent_events and emits OPEN_HOUSE_ATTENDEE_CAPTURED. This twin had no importer. Its only
-// behaviours the survivor lacks were not merged, on purpose: it DEFAULTED tcpa_consent to true when optInFollowUp was
+// behaviors the survivor lacks were not merged, on purpose: it DEFAULTED tcpa_consent to true when optInFollowUp was
 // omitted (consent without an affirmative act — the survivor refuses that), and it stamped an interest level at
 // sign-in, which the survivor deliberately leaves NULL ("at sign-in we have not assessed them yet"; the follow-up
 // path scores interest). mapInterestLevelText stays — recordVisitor above still uses it.

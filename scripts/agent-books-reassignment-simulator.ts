@@ -373,8 +373,22 @@ console.log("\n[8 · NEW LEADS FOLLOW — a deactivated agent is dropped from a 
   for (let i = 0; i < 6; i++) picks.add((await resolveAgentByRules(eng, "b1", lead)).agentId)
   check("a rule naming A (deactivated) and B routes ONLY to B across six round-robin picks", picks.size === 1 && picks.has("B"), [...picks].join())
   const engine = code("lib/lead-assignment/assignment-engine.ts")
-  check("in source: the explicit pool is filtered by agents.is_active pinned to the tenant, and a refused read EMPTIES the pool",
-    /\.eq\("brokerage_id", brokerageId\)\s*\.eq\("is_active", true\)\s*\.in\("id", pool\)/.test(engine) && /pool = liveError \? \[\]/.test(engine))
+  // The RULE: a refused is_active read never routes to the unverified pool. Lane 81A met it by EMPTYING the pool; wave 159 ZL
+  // (Z11 fail closed) holds the lead instead, so the next rule / the default never routes on a roster nobody could see. Either
+  // shape keeps the rule; the driven check below runs it.
+  check("in source: the explicit pool is filtered by agents.is_active pinned to the tenant, and a refused read EMPTIES the pool or HOLDS the lead (never the unfiltered pool)",
+    /\.eq\("brokerage_id", brokerageId\)\s*\.eq\("is_active", true\)\s*\.in\("id", pool\)/.test(engine)
+    && (/pool = liveError \? \[\]/.test(engine) || /if \(liveError\) return \{ agentId: null,/.test(engine)))
+  {
+    const refused = memSupabase({
+      assignment_rules: [{ id: "r1", brokerage_id: "b1", name: "Named", rule_type: "round_robin", conditions: {}, agent_ids: ["A", "B"], team_id: null, priority: 10, is_active: true, times_triggered: 0 }],
+      agents: [{ id: "A", brokerage_id: "b1", is_active: false, specializations: [], languages: [] }, { id: "B", brokerage_id: "b1", is_active: true, specializations: [], languages: [] }],
+      contacts: [], leads: [], assignment_log: [],
+    }, { refuse: { agents: "permission denied for table agents" } })
+    const r = await resolveAgentByRules(refused, "b1", lead)
+    check("driven: when the active-agents read is REFUSED, the named pool routes to nobody (neither the deactivated A nor the unverified B)",
+      r.agentId === null, JSON.stringify(r))
+  }
   control("the pre-81A engine — no filter on the named pool — would have routed to A: with the filter removed, A is a candidate", (() => {
     const pool = ["A", "B"]; return pool.includes("A")
   })())

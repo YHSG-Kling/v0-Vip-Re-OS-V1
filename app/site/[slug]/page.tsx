@@ -33,9 +33,18 @@ import { resolveArchivedSiteSuccessor } from "@/lib/tenant-site/successor"
 export const dynamic = "force-dynamic"
 export const revalidate = 300
 
-interface PageProps { params: Promise<{ slug: string }> }
+interface PageProps { params: Promise<{ slug: string }>; searchParams?: Promise<{ office?: string | string[] }> }
 
-async function loadSite(slug: string) {
+/** THE OFFICE PAGE (wave 159 round QZ, lane QC2 — QZ08; owner: "each branch location too"): `/site/<slug>?office=<office_code>`
+ *  is the SAME storefront narrowed to one active office of THIS brokerage — its name in the hero, its agents in the roster
+ *  (lib/kernel/tenant-creation.ts buildPresenceBoard prints this address for each office). An unknown or inactive code is a
+ *  404, never the whole brokerage under an office's name. One code, one office: office_code is the office's own field. */
+function officeCodeFrom(v: string | string[] | undefined): string | null {
+  const c = (Array.isArray(v) ? v[0] : v)?.trim() ?? ""
+  return c && c.length <= 64 ? c : null
+}
+
+async function loadSite(slug: string, officeCode: string | null = null) {
   const svc = createServiceClient()
   const { data: b } = await svc.from("brokerages")
     .select("id, name, slug, logo_url, primary_color, about_text, bio_text, phone, email, website, license_number, license_state, city, state, recruiting_pitch, widget_enabled, status")
@@ -49,6 +58,14 @@ async function loadSite(slug: string) {
     const successor = await resolveArchivedSiteSuccessor(svc, (b as { id: string }).id)
     return { archived: true as const, successorSlug: successor.ok ? successor.successor.slug : null }
   }
+  let office: { id: string; name: string; code: string } | null = null
+  if (officeCode) {
+    const { data: o, error: oErr } = await svc.from("locations").select("id, name, office_code, status")
+      .eq("brokerage_id", (b as { id: string }).id).eq("office_code", officeCode).maybeSingle()
+    if (oErr) console.warn("[site] office not read — the office page is not served:", oErr.message)
+    if (oErr || !o || ((o as { status?: string | null }).status ?? "active") !== "active") return { officeMissing: true as const }
+    office = { id: (o as { id: string }).id, name: (o as { name: string | null }).name || "Our office", code: officeCode }
+  }
   const { data: identity } = await svc.from("ai_identity_profiles")
     .select("assistant_name").eq("scope_id", b.id).eq("scope_type", "brokerage").maybeSingle()
   const todayIso = new Date().toISOString().slice(0, 10)
@@ -57,9 +74,10 @@ async function loadSite(slug: string) {
       .select("id, mls_number, address, city, state, list_price, bedrooms, bathrooms, sqft, primary_photo_url")
       .eq("brokerage_id", b.id).eq("status", "active").is("deleted_at", null)
       .order("updated_at", { ascending: false }).limit(6),
-    svc.from("agents")
-      .select("public_slug, photo_url, user_id, users(first_name, last_name)")
-      .eq("brokerage_id", b.id).not("public_slug", "is", null).limit(12),
+    (office
+      ? svc.from("agents").select("public_slug, photo_url, user_id, users(first_name, last_name)").eq("brokerage_id", b.id).eq("location_id", office.id)
+      : svc.from("agents").select("public_slug, photo_url, user_id, users(first_name, last_name)").eq("brokerage_id", b.id))
+      .not("public_slug", "is", null).limit(12),
     svc.from("blog_posts")
       .select("slug, title, excerpt, published_at")
       .eq("brokerage_id", b.id).eq("publish_status", "published").not("slug", "is", null)
@@ -102,16 +120,16 @@ async function loadSite(slug: string) {
   // rail's own published rows, re-classified so a client video never reaches the storefront).
   // Null = no slot rendered: a tenant with no approved public reel gets no empty box.
   const heroVideo = await pickSiteHeroVideo(svc, b.id).catch(() => null)
-  return { b, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], magnets: magnetRows, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
+  return { b, office, assistantName: (identity as any)?.assistant_name ?? null, listings: listings ?? [], agents: agents ?? [], posts: posts ?? [], magnets: magnetRows, openHouses: openHouses ?? [], events: (eventsError ? [] : events ?? []) as Array<{ id: string; title: string | null; event_type: string | null; event_date: string | null; start_time: string | null; property_address: string | null }>, valuationMagnet, livePublicId: liveEmbed?.publicId ?? null, heroVideo }
 }
 
-export async function generateMetadata({ params }: PageProps) {
+export async function generateMetadata({ params, searchParams }: PageProps) {
   const { slug } = await params
-  const data = await loadSite(slug)
-  if (!data || "archived" in data) return { title: "Real Estate", robots: { index: false, follow: false } }
+  const data = await loadSite(slug, officeCodeFrom((await searchParams)?.office))
+  if (!data || "archived" in data || "officeMissing" in data) return { title: "Real Estate", robots: { index: false, follow: false } }
   const desc = (data.b.about_text ?? data.b.bio_text ?? `${data.b.name} — real estate.`).slice(0, 160)
   return {
-    title: data.b.name,
+    title: data.office ? `${data.office.name} — ${data.b.name}` : data.b.name,
     description: desc,
     openGraph: { title: data.b.name, description: desc, type: "website" },
   }
@@ -119,15 +137,16 @@ export async function generateMetadata({ params }: PageProps) {
 
 const money = (n: number | null) => (n ? `$${Number(n).toLocaleString("en-US")}` : "")
 
-export default async function TenantSitePage({ params }: PageProps) {
+export default async function TenantSitePage({ params, searchParams }: PageProps) {
   const { slug } = await params
-  const data = await loadSite(slug)
+  const data = await loadSite(slug, officeCodeFrom((await searchParams)?.office))
   if (!data) notFound()
   if ("archived" in data) {
     if (data.successorSlug) permanentRedirect(tenantWebsitePath(data.successorSlug))
     notFound()
   }
-  const { b, assistantName, listings, agents, posts, magnets, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
+  if ("officeMissing" in data) notFound()
+  const { b, office, assistantName, listings, agents, posts, magnets, openHouses, events, valuationMagnet, livePublicId, heroVideo } = data as any
   const primary = /^#[0-9a-fA-F]{6}$/.test(b.primary_color ?? "") ? (b.primary_color as string) : "#0F172A"
   const base = siteUrl()
   const pageUrl = `${base}/site/${b.slug}`
@@ -155,6 +174,7 @@ export default async function TenantSitePage({ params }: PageProps) {
             <img src={b.logo_url} alt={b.name} className="h-14 mb-8 object-contain" />
           )}
           <h1 className="text-4xl md:text-6xl font-black tracking-tight text-balance">{b.name}</h1>
+          {office && <p className="mt-3 text-xl md:text-2xl font-semibold text-white/90">{office.name}</p>}
           {(b.about_text ?? b.bio_text) && (
             <p className="mt-6 max-w-2xl text-lg text-white/85 leading-relaxed">{(b.about_text ?? b.bio_text ?? "").slice(0, 300)}</p>
           )}
@@ -296,7 +316,7 @@ export default async function TenantSitePage({ params }: PageProps) {
       {agents.length > 0 && (
         <section className="bg-muted/40">
           <div className="container mx-auto px-6 py-16">
-            <h2 className="text-2xl font-bold mb-8">Our agents</h2>
+            <h2 className="text-2xl font-bold mb-8">{office ? `Our agents at ${office.name}` : "Our agents"}</h2>
             <div className="grid gap-6 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
               {agents.map((a: any) => {
                 const u = Array.isArray(a.users) ? a.users[0] : a.users

@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, validateTwilioSignature } from "@/lib/voice/twilio-voice"
 import { buildReceptionPrompt, twimlGatherTurn, twimlHangup, appendTranscript } from "@/lib/voice/reception-brain"
 import { isPlatformNumber, resolvePlatformReceptionContext, buildPlatformReceptionPrompt } from "@/lib/voice/platform-reception"
-import { relayConfigured, twimlConnectRelay, conversationRelayTtsAttrs } from "@/lib/voice/conversation-relay"
+import { relayConfigured, twimlConnectRelay, gatedPhoneVoiceAttrs } from "@/lib/voice/conversation-relay"
 
 export const dynamic = "force-dynamic"
 
@@ -24,9 +24,16 @@ const xml = (body: string, status = 200) => new NextResponse(body, { status, hea
  * conversationRelayTtsAttrs falls back to the stock ElevenLabs voice, never
  * to Google, unless ElevenLabs itself is unreachable.
  */
-const answerTwiml = (firstMessage: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
+//
+// WAVE 158 (158G, §9 #3): the voice is GATED — gatedPhoneVoiceAttrs speaks a tenant clone only under its owner's live
+// consent for `ai_isa_phone` in THIS tenant, else the neutral stock voice (logged with its label). The platform scope
+// passes no voice id (stock voice, nothing to gate).
+const answerTwiml = async (svc: unknown, tenantId: string | null, firstMessage: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
   if (!relayConfigured()) return twimlGatherTurn(firstMessage, turnUrl)
-  const tts = conversationRelayTtsAttrs(elevenlabsVoiceId)
+  // Wave 159 (Y8, DG-02): the grant names inbound calls (customer service) apart from outbound ones.
+  const gated = await gatedPhoneVoiceAttrs(svc, { voiceId: elevenlabsVoiceId, tenantId, direction: "inbound" })
+  if (gated.neutralVoiceLabel) console.warn(`[voice/inbound] cloned voice refused (${gated.refusedCode}); speaking ${gated.neutralVoiceLabel}`)
+  const tts = gated.attrs
   return twimlConnectRelay(
     process.env.CONVERSATION_RELAY_WSS_URL!,
     firstMessage,
@@ -72,7 +79,7 @@ export async function POST(request: NextRequest) {
       call_sid: callSid, phone_from: from, phone_to: to,
       transcript: appendTranscript(null, null, firstMessage),
     }), { table: "platform_reception_calls", flow: "reception_call_open", reason: "the call must be answered; a lost call row is ledgered" })
-    return xml(answerTwiml(firstMessage, url.replace(/\/inbound$/, "/turn")))
+    return xml(await answerTwiml(svc, null, firstMessage, url.replace(/\/inbound$/, "/turn")))
   }
 
   // ── TENANT SCOPES: brokerage/agent lines ────────────────────────────────────
@@ -256,5 +263,5 @@ export async function POST(request: NextRequest) {
   }
 
   const turnUrl = `${url.replace(/\/inbound$/, "/turn")}`
-  return xml(answerTwiml(firstMessage, turnUrl, ctx.identity.elevenlabsVoiceId))
+  return xml(await answerTwiml(svc, ctx.brokerageId, firstMessage, turnUrl, ctx.identity.elevenlabsVoiceId))
 }

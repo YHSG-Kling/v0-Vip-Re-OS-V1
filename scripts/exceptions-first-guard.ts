@@ -75,7 +75,7 @@ async function main() {
   console.log("\nA. counts carry their denominator; a refused count is said")
   const a = counted(12421, 40)
   const v = composeExceptionsFirst({ scope: "brokerage", activity: a, readings: Object.fromEntries(EXCEPTION_CATEGORY_ORDER.map((k) => [k, { status: "published", items: [] }])) as any })
-  check("A1 headline leads with the counted activity and the exception count", v.headline.startsWith("12,421 activities occurred since your last visit. You need to care about 0."), v.headline)
+  check("A1 headline leads with the counted activity and the exception count", v.headline.startsWith("12,421 actions ran since your last visit. Nothing needs you."), v.headline)
   check("A2 the denominator is published beside the number", v.activity.status === "counted" && v.activity.denominator.includes("agent_action_ledger"))
   const refusedCount: ActivityCount = { status: "refused", reason: "permission denied", windowStart: "x", windowEnd: "y", windowSource: "default_24h", denominator: "agent_action_ledger rows" }
   const h = exceptionsHeadline(refusedCount, 3, [])

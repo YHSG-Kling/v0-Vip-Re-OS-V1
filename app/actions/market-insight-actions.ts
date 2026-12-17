@@ -12,6 +12,7 @@ import {
 } from "@/lib/intelligence/market-insight-generator"
 import { bookedGenerateObject } from "@/lib/ai/generate"
 import { z } from "zod"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("market_insight_actions")
@@ -31,7 +32,8 @@ export async function addMarketSource(params: {
   state?: string
   zipCode?: string
 }) {
-  const { brokerageId, agentId } = await getAgentContext()
+  const { brokerageId, agentId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Market insights are a brokerage staff tool. Sign in with a staff account.") // wave 159 (159F6): staff seat, before any read, write or model call
   const supabase = await createClient()
 
   const { data, error } = await supabase
@@ -67,7 +69,8 @@ export async function addMarketSource(params: {
 // ─── Refresh Market Data ─────────────────────────────────────────────────────
 
 export async function refreshMarketDataAction(marketArea: string) {
-  const { brokerageId } = await getAgentContext()
+  const { brokerageId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Market insights are a brokerage staff tool. Sign in with a staff account.") // wave 159 (159F6): staff seat, before any read, write or model call
   const supabase = await createClient()
 
   // Get source info
@@ -95,7 +98,8 @@ export async function generateInsightAction(
   marketArea: string,
   forceRegenerate = false
 ) {
-  const { brokerageId, agentId } = await getAgentContext()
+  const { brokerageId, agentId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Market insights are a brokerage staff tool. Sign in with a staff account.") // wave 159 (159F6): staff seat, before any read, write or model call
   const supabase = await createClient()
 
   // Get source info for zipCode
@@ -161,7 +165,8 @@ export async function generateMarketUpdateEmail(
   marketArea: string,
   contactIds: string[]
 ) {
-  const { brokerageId, agentId } = await getAgentContext()
+  const { brokerageId, agentId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Market insights are a brokerage staff tool. Sign in with a staff account.") // wave 159 (159F6): staff seat, before any read, write or model call
   const supabase = await createClient()
 
   // Get insight

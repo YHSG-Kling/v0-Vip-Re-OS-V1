@@ -9,7 +9,10 @@ import Link from "next/link"
 interface ComplianceCommandStripProps {
   pendingApprovalsCount: number
   criticalViolations: number
-  complianceRate: number
+  /** null = nothing was reviewed in the window, so there is no rate (never a vacuous 100%). */
+  complianceRate: number | null
+  /** How many communications the rate was computed over — said beside an unmeasured rate. */
+  totalCommunications?: number
   blockingIssues: number
 }
 
@@ -17,6 +20,7 @@ export function ComplianceCommandStrip({
   pendingApprovalsCount,
   criticalViolations,
   complianceRate,
+  totalCommunications = 0,
   blockingIssues,
 }: ComplianceCommandStripProps) {
   // Determine highest priority issue
@@ -51,6 +55,17 @@ export function ComplianceCommandStrip({
         icon: Shield,
       }
     }
+    // Nobody checked is not "checked and fine" (CLAUDE.md §4): with no communication reviewed there is no rate to report.
+    if (complianceRate === null) {
+      return {
+        urgency: "unmeasured" as const,
+        title: "Nothing checked yet this month",
+        reason: `${totalCommunications} communications reviewed in the last 30 days, so there is no compliance rate to report. Nothing is waiting on you.`,
+        action: "Open the review queue",
+        href: "#pending",
+        icon: Shield,
+      }
+    }
     return {
       urgency: "low" as const,
       title: "All Compliance Checks Passing",
@@ -68,6 +83,7 @@ export function ComplianceCommandStrip({
     high: "border-orange-500/50 bg-orange-500/5",
     medium: "border-yellow-500/50 bg-yellow-500/5",
     low: "border-green-500/50 bg-green-500/5",
+    unmeasured: "border-slate-300 bg-slate-50",
   }
 
   const urgencyBadgeStyles = {
@@ -75,6 +91,12 @@ export function ComplianceCommandStrip({
     high: "bg-orange-700 text-white",
     medium: "bg-yellow-500 text-yellow-950",
     low: "bg-green-700 text-white",
+    unmeasured: "bg-slate-600 text-white",
+  }
+  const BADGE_WORD = { critical: "Critical", high: "High Priority", medium: "Needs Attention", low: "All Clear", unmeasured: "Not measured" }
+  const ICON_TONE = {
+    critical: "bg-destructive/10 text-destructive", high: "bg-orange-500/10 text-orange-600", medium: "bg-yellow-500/10 text-yellow-700",
+    low: "bg-green-500/10 text-green-600", unmeasured: "bg-slate-200 text-slate-700",
   }
 
   const Icon = priority.icon
@@ -82,25 +104,24 @@ export function ComplianceCommandStrip({
   return (
     <Card className={`border-2 ${urgencyStyles[priority.urgency]}`}>
       <CardContent className="p-4">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className={`rounded-full p-3 ${priority.urgency === "critical" ? "bg-destructive/10" : priority.urgency === "high" ? "bg-orange-500/10" : priority.urgency === "medium" ? "bg-yellow-500/10" : "bg-green-500/10"}`}>
-              <Icon className={`h-6 w-6 ${priority.urgency === "critical" ? "text-destructive" : priority.urgency === "high" ? "text-orange-600" : priority.urgency === "medium" ? "text-yellow-700" : "text-green-600"}`} />
+        {/* Below sm the button drops under the text instead of pushing past the card edge. */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <div className="flex items-start gap-3 sm:items-center sm:gap-4 min-w-0">
+            <div className={`shrink-0 rounded-full p-3 ${ICON_TONE[priority.urgency]}`}>
+              <Icon className="h-6 w-6" aria-hidden />
             </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Badge className={urgencyBadgeStyles[priority.urgency]}>
-                  {priority.urgency === "critical" ? "Critical" : priority.urgency === "high" ? "High Priority" : priority.urgency === "medium" ? "Needs Attention" : "All Clear"}
-                </Badge>
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <Badge className={urgencyBadgeStyles[priority.urgency]}>{BADGE_WORD[priority.urgency]}</Badge>
                 <span className="font-semibold text-foreground">{priority.title}</span>
               </div>
               <p className="text-sm text-muted-foreground">{priority.reason}</p>
             </div>
           </div>
-          <Button asChild variant={priority.urgency === "critical" ? "destructive" : priority.urgency === "high" ? "default" : "outline"}>
+          <Button asChild className="w-full sm:w-auto shrink-0" variant={priority.urgency === "critical" ? "destructive" : priority.urgency === "high" ? "default" : "outline"}>
             <Link href={priority.href}>
               {priority.action}
-              <ChevronRight className="ml-1 h-4 w-4" />
+              <ChevronRight className="ml-1 h-4 w-4" aria-hidden />
             </Link>
           </Button>
         </div>

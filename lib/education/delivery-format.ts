@@ -42,6 +42,65 @@ export function channelsForFormat(fmt: EducationFormat): string[] {
   return fmt === "video" ? ["video"] : ["article"]
 }
 
+/**
+ * PURE: the Academy's resource type for a module — the old academy_content `type` the /academy page counts ("sop" = SOPs &
+ * Guides, "loom_link" = Video Training, "case_study" = Scripts & Templates) — read from the channels the writers above
+ * produce. The inverse of app/actions/academy.ts getAcademyContent's own type filter (loom_link → video, the rest →
+ * article). Wave 159 round QZ, lane FL: getAcademyContent returned channels[0] raw ("article" / "video"), a vocabulary the
+ * page's three category counts never match, so every category read "Course being prepared" over published modules
+ * (CLAUDE.md §6). A legacy value already in the old vocabulary passes through; no writer produces "case_study".
+ */
+export function academyResourceType(channels: readonly string[] | null | undefined): string {
+  const first = (channels ?? [])[0]
+  if (first === "video") return "loom_link"
+  if (first === undefined || first === null || first === "article") return "sop"
+  return first
+}
+
+/** Every EducationFormat as a value. A Record over the union, so a format added to lib/kernel/types.ts that is missing here
+ *  fails the type check instead of silently leaving its Academy category out of isAuthoredAcademyType below. */
+const EVERY_EDUCATION_FORMAT: Record<EducationFormat, true> = { video: true, guide: true, checklist: true, quiz: true }
+
+/**
+ * PURE: can a WRITER fill this Academy resource type? Derived from the writers' own channel rule (channelsForFormat over every
+ * format, read back through academyResourceType), never listed by hand. Wave 159 round QZ, lane FP2 (review C P2-1): the
+ * /academy "Scripts & Templates" card counted "case_study", which no writer produces, and told the agent a course was "being
+ * prepared … once a manager publishes it" — a promise nothing could keep. A type no writer fills is not "being prepared".
+ */
+export function isAuthoredAcademyType(type: string | null | undefined): boolean {
+  return (Object.keys(EVERY_EDUCATION_FORMAT) as EducationFormat[]).some((f) => academyResourceType(channelsForFormat(f)) === type)
+}
+
+/** PURE: the word a learner reads for an Academy resource type (the meta line under a resource's title), in the same vocabulary
+ *  as academyResourceType above: "sop" is a guide, "loom_link" a video, "case_study" a script. */
+export function academyResourceTypeWord(type: string | null | undefined): string {
+  if (type === "loom_link" || type === "video") return "Video"
+  if (type === "case_study") return "Script"
+  if (type === "sop" || type === "article") return "Guide"
+  return "Resource"
+}
+
+/**
+ * PURE: WHO a learner is told wrote an Academy resource (wave 159 round QZ, lane FQ6). The /academy list printed
+ * `created_by_name || "System"`, a field getAcademyContent never returned, so every resource read "by System", which is not an
+ * author. In order: the authoring person's name (learning_modules.authored_by → users); else, for a module the brokerage owns
+ * (learning_modules.brokerage_id set), the brokerage's own name, or "Your brokerage" when the name was not read; else the
+ * platform's shared library. Never an invented person.
+ */
+export function academyAuthorLine(input: { authorName?: string | null; brokerageScoped?: boolean | null; tenantName?: string | null }): string {
+  const person = String(input.authorName ?? "").trim()
+  if (person) return person
+  if (input.brokerageScoped) return String(input.tenantName ?? "").trim() || "Your brokerage"
+  return "Platform library"
+}
+
+/** PURE: an image address the Academy may draw (a course cover, the tenant's logo): an https URL or a same-origin path, else
+ *  null — the same rule the rail's brand tile applies to brokerages.logo_url (app/api/dashboard/badge-counts/route.ts). */
+export function academyImageSrc(url: string | null | undefined): string | null {
+  const u = String(url ?? "").trim()
+  return /^https:\/\/|^\/(?!\/)/.test(u) ? u : null
+}
+
 /** PURE: is this a video-format module (the explainer-render pipeline consumes these). */
 export function isVideoFormat(fmt: EducationFormat | null | undefined): boolean {
   return fmt === "video"

@@ -34,6 +34,8 @@ interface ShowingActivityStripProps {
   total: number
   avgRating: number | null
   contactId: string
+  /** The rating read was REFUSED: say so, never "N/A" (which reads as "no ratings yet"). */
+  ratingUnavailable?: boolean
 }
 
 export function ShowingActivityStrip({
@@ -41,6 +43,7 @@ export function ShowingActivityStrip({
   total,
   avgRating,
   contactId,
+  ratingUnavailable = false,
 }: ShowingActivityStripProps) {
   return (
     <div className="grid grid-cols-3 gap-4">
@@ -58,7 +61,7 @@ export function ShowingActivityStrip({
       <StatCard
         icon={Star}
         label="Avg. Rating"
-        value={avgRating !== null ? avgRating.toFixed(1) : "N/A"}
+        value={ratingUnavailable ? "Unavailable" : avgRating !== null ? avgRating.toFixed(1) : "N/A"}
         suffix={avgRating !== null ? "/5" : ""}
       />
     </div>

@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { usd2Grouped } from "@/lib/format/money"
 import { agoOrNever } from "@/lib/format/dates"

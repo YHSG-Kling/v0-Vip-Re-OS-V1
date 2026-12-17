@@ -48,7 +48,7 @@ import { computeArtifactKey, type FinishInputs } from "./composition-cache"
 import { finishVoiceoverUrl, stagesSpeech, stagesVoiceover } from "./content-contract"
 import { shouldApplyBookends, stitchedIntroCategory, outputExtension, outputContentType } from "./render-decision"
 import { MUSIC_DUCK_VOLUME_PCT, appliedBookendSeconds } from "@/lib/video/realism-profile"
-import { cinemaMusicFades } from "@/lib/video/cinema-finish"
+import { cinemaMusicFades } from "./music-filter-graph" // wave 159 (159P): the audio master's file — no longer the Remotion-side finish layer
 
 export interface RenderIntent {
   brokerageId:     string
@@ -400,12 +400,13 @@ export async function finalizeCoordinatedRender(
   // Vercel Blob stays as the fallback so a storage hiccup never loses a
   // finished render. ───
   try {
-    const { hostRenderedMedia, renderHostBucketFor, RENDER_MEDIA_BUCKET } = await import("./media-host")
+    const { hostRenderedMedia, renderHostBucketFor, renderHostBucketForPresentation, RENDER_MEDIA_BUCKET } = await import("./media-host")
     const path = `compositions/${intent.brokerageId}/${composition.composition_id}/${renderId}.${outputExtension(composition.duration_frames)}`
     // WAVE 146 (146Z): the composite of a project addressed to ONE contact (the personal welcome video's
     // assembled cut) is hosted PRIVATE. The project is read tenant-pinned; an unreadable project FAILS the
     // render through the one failure path below rather than hosting a possibly-personal cut publicly.
-    let hostBucket = RENDER_MEDIA_BUCKET
+    // WAVE 159 (159D, acceptance 43): the meeting CMA reel of a listing presentation (comparable addresses and prices) is PRIVATE.
+    let hostBucket = renderHostBucketForPresentation(intent.entityType, composition.composition_id, RENDER_MEDIA_BUCKET)
     if (intent.entityType === "video_project" && intent.entityId) {
       const { data: proj, error: projErr } = await svc.from("ai_video_projects")
         .select("contact_id").eq("id", intent.entityId).eq("brokerage_id", intent.brokerageId).maybeSingle()

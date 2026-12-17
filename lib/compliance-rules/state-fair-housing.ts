@@ -121,14 +121,11 @@ export { formatStateFairHousingAdvisory } from "./state-fair-housing-format"
  * which extra classes apply). Returns null when brokerage has no state.
  */
 export async function resolveBrokerageState(brokerageId: string): Promise<string | null> {
+  // WAVE 157 (lane 157R.1, ruling D03): the ONE canonical reader (account record canonical, settings candidates flagged) —
+  // this used to read brokerages.state on its own, the third spelling of "the brokerage's state". Never throws.
   try {
-    const svc = createServiceClient()
-    const { data } = await svc
-      .from("brokerages")
-      .select("state")
-      .eq("id", brokerageId)
-      .maybeSingle()
-    return (data?.state as string | null)?.toUpperCase() ?? null
+    const { readCanonicalBrokerageState } = await import("@/lib/brokerage/get-brokerage-settings")
+    return (await readCanonicalBrokerageState(brokerageId, { client: createServiceClient() })).state
   } catch {
     return null
   }

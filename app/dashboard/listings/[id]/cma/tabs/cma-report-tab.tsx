@@ -272,10 +272,13 @@ export function CMAReportTab({ listing, data }: Props) {
             <div className="grid sm:grid-cols-2 gap-2">
               {propertyUpgrades.map((u) => (
                 <div key={u.id} className="flex justify-between text-sm border border-border rounded px-3 py-2">
-                  <span className="text-foreground">{u.upgrade_description}</span>
+                  <span className="text-foreground">
+                    {u.upgrade_description}
+                    {u.source ? <span className="block text-muted-foreground text-xs">{u.source}</span> : null}
+                  </span>
                   <span className="text-muted-foreground text-xs">
-                    {u.estimated_cost ? `$${Number(u.estimated_cost).toLocaleString()}` : ""}
-                    {u.roi_estimate ? ` · ${u.roi_estimate}% ROI` : ""}
+                    {u.estimated_cost ? `$${Number(u.estimated_cost).toLocaleString()} (seller-stated)` : ""}
+                    {u.completed_on ? `${u.estimated_cost ? " · " : ""}${u.completed_on}` : ""}
                   </span>
                 </div>
               ))}

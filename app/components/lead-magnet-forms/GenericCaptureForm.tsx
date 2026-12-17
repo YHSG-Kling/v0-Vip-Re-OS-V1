@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
 // C15 (wave 148, lane 148B): the ONE consent component — this form no longer renders its own consent checkbox.
 import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
+import { PHONE_FIELD_KEY, formHasPhoneField, phoneFieldProblem } from "@/lib/kernel/compliance/consent-component"
 import {
   Select,
   SelectContent,
@@ -56,7 +57,7 @@ interface Props {
 export function GenericCaptureForm({
   formId,
   brokerageId,
-  fields,
+  fields: configuredFields,
   source = "landing_page",
   headline,
   subheadline,
@@ -67,6 +68,11 @@ export function GenericCaptureForm({
   attribution = null,
   onSubmitted,
 }: Props) {
+  // WAVE 159 (159E1) — owner: "phone should be collected on all forms." A magnet form whose schema asks for no phone number
+  // gets an OPTIONAL one (submitted as `phone`, the key the door reads). It is never consent: the note inside ConsentBoxes says so.
+  const fields: FormField[] = formHasPhoneField(configuredFields)
+    ? configuredFields
+    : [...configuredFields, { name: PHONE_FIELD_KEY, label: "Phone (optional)", type: "tel", required: false, placeholder: "305 555 0123" }]
   const [isPending, startTransition] = useTransition()
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -90,6 +96,10 @@ export function GenericCaptureForm({
       }
       if (field.type === "email" && values[field.name] && !values[field.name].includes("@")) {
         return `${field.label} must be a valid email address`
+      }
+      if (field.type === "tel") {
+        const phoneProblem = phoneFieldProblem(values[field.name])
+        if (phoneProblem) return phoneProblem
       }
     }
     if (!consent.serviceGiven) return "Please tick the first consent box (the service follow-up) so we can send what you asked for"
@@ -198,6 +208,7 @@ export function GenericCaptureForm({
               onChange={(e) => setValue(field.name, e.target.value)}
               placeholder={field.placeholder}
               required={field.required}
+              {...(field.type === "tel" ? { autoComplete: "tel", inputMode: "tel" as const } : {})}
             />
           )}
         </div>

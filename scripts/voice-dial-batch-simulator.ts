@@ -43,7 +43,10 @@ async function main() {
   console.log("══════════════════════════════════════════════════")
 
   console.log("\n[Layer 1 · eligibleForIsaCall]")
-  const ok = { tcpa_consent: true, isa_reengage_allowed: true, dnc_status: false, phone_opt_out: false, call_stop_flag: false, phone: "+15555550100" }
+  // RE-POINTED (wave 159, lane 159E1 — review R2D-01): this fixture pinned the flag alone as "fully consented". The flag alone
+  // authorizes no AI call any more — eligibleForIsaCall needs a consent record whose scope covers an artificial-voice call
+  // (phone_consent_evidence.voice). The fully consented contact now carries that evidence; the flag-alone case is a NEGATIVE below.
+  const ok = { tcpa_consent: true, isa_reengage_allowed: true, dnc_status: false, phone_opt_out: false, call_stop_flag: false, phone: "+15555550100", phone_consent_evidence: { voice: true } }
   check("fully consented contact is callable", eligibleForIsaCall(ok).allowed)
   check("no TCPA consent → blocked", !eligibleForIsaCall({ ...ok, tcpa_consent: false }).allowed)
   check("ISA re-engage not permitted → blocked", !eligibleForIsaCall({ ...ok, isa_reengage_allowed: false }).allowed)
@@ -51,6 +54,8 @@ async function main() {
   check("phone opt-out → blocked", !eligibleForIsaCall({ ...ok, phone_opt_out: true }).allowed)
   check("call-stop flag → blocked", !eligibleForIsaCall({ ...ok, call_stop_flag: true }).allowed)
   check("no phone → blocked", !eligibleForIsaCall({ ...ok, phone: null }).allowed)
+  check("flag alone (no consent record covering an AI call) → blocked", !eligibleForIsaCall({ ...ok, phone_consent_evidence: null }).allowed)
+  check("evidence that does not cover voice (texts only) → blocked", !eligibleForIsaCall({ ...ok, phone_consent_evidence: { voice: false } }).allowed)
 
   const hasCreds = !!process.env.SUPABASE_SERVICE_ROLE_KEY &&
     !!(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL)

@@ -11,7 +11,7 @@
 import { incrementFeatureUsage } from "@/lib/kernel/0.1-feature-access"
 import { mayUseFeature } from "@/lib/billing/billing-access"
 import { createClient } from "@/lib/supabase/server"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   loadAudienceDefinitions,
   syncAudience as kernelSyncAudience,
@@ -43,7 +43,7 @@ import type {
 async function resolveAdsActor(): Promise<
   { ok: true; ctx: AdsActorContext } | { ok: false; error: string }
 > {
-  const session = await getAgentContext()
+  const session = await getStaffAgentContext()
   if (!session.isAuthenticated) {
     return { ok: false, error: "Not authenticated" }
   }

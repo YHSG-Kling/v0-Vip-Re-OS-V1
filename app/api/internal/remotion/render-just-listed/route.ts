@@ -93,7 +93,7 @@ import { usdOrEmpty } from "@/lib/format/money"
 import path from "node:path"
 import fs from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { DELIVERY_RENDER_OPTIONS } from "@/lib/video/cinema-finish"
+import { DELIVERY_RENDER_OPTIONS } from "@/lib/video/stitch-graph" // wave 159 (159P): the delivery spec's survivor, beside the stitch's own conform/encode
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 
 export const dynamic = "force-dynamic"
@@ -734,6 +734,7 @@ async function renderVoiceover(args: {
     narration:   args.script,
     voiceId,
     renderKey:   `listing-promo-${args.promoId}`,
+    voiceUse:    "marketing_reels", // wave 158 (158G): the cloned-voice gate's use
   })
   if (!voiceover) throw new Error("Voiceover clip missing — prepareReelVoiceover returned no clip (budget gate, synthesis, or hosting)")
   return { url: voiceover.url, alignment: voiceover.alignment, durationSeconds: voiceover.durationSeconds ?? null }

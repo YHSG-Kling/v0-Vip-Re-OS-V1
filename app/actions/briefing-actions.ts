@@ -11,6 +11,8 @@ import {
   type UserTypeBrief,
 } from "@/lib/intelligence/user-type-briefs"
 import { createClient } from "@/lib/supabase/server"
+import { TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Helper to validate UUID is not null/undefined/"null"/"undefined"
 function isValidUUID(id: any): id is string {
@@ -79,7 +81,7 @@ export async function generateBriefing(
   error?: string
 }> {
   try {
-    const context = await getAgentContext()
+    const context = await getStaffAgentContext()
     if (!context?.agentId || !isValidUUID(context.agentId)) {
       return { briefing: null, error: "Agent context not available" }
     }
@@ -135,7 +137,7 @@ export async function getUserTypeBrief(input?: {
 
 export async function markBriefingViewed(): Promise<{ success: boolean; error?: string }> {
   try {
-    const context = await getAgentContext()
+    const context = await getStaffAgentContext()
     if (!context?.agentId) {
       return { success: false, error: "Agent context not available" }
     }
@@ -287,10 +289,15 @@ export async function getActiveTransactions(): Promise<{
         purchase_price,
         close_date,
         health_score,
-        contact_id
+        contact_id,
+        status,
+        estimated_close_date
       `)
       .eq("agent_id", agentId)
-      .not("stage", "in", '("closed","cancelled")')
+      // WAVE 159 (lane FB): THE ONE ACTIVE-DEAL DEFINITION — a deal in escrow (TRANSACTION_STATUSES_IN_ESCROW, the set the
+      // "Active Deals" tile counts). `.not("stage", "in", '("closed","cancelled")')` let every closed deal through: stages are
+      // stored UPPERCASE ("CLOSED"), so Deal Intelligence listed closed deals as active.
+      .in("status", [...TRANSACTION_STATUSES_IN_ESCROW])
       .order("close_date", { ascending: true })
       .limit(10)
 
@@ -356,12 +363,13 @@ export async function getPipelineSummary(): Promise<{
     const { agentId } = context
     const supabase = await createClient()
 
-    // Use a count query for accurate total — never capped by .limit()
+    // Use a count query for accurate total — never capped by .limit(). WAVE 159 (lane FB): the same ONE active-deal
+    // definition as getActiveTransactions above (in escrow) — the stage filter counted CLOSED deals as active.
     const { count: totalActive, error: countError } = await supabase
       .from("transactions")
       .select("*", { count: "exact", head: true })
       .eq("agent_id", agentId)
-      .not("stage", "in", '("closed","cancelled")')
+      .in("status", [...TRANSACTION_STATUSES_IN_ESCROW])
 
     if (countError) {
       return { activeCount: 0, approachingClose: null, error: countError.message }
@@ -376,7 +384,7 @@ export async function getPipelineSummary(): Promise<{
       .from("transactions")
       .select("id, property_address, close_date, stage")
       .eq("agent_id", agentId)
-      .not("stage", "in", '("closed","cancelled")')
+      .in("status", [...TRANSACTION_STATUSES_IN_ESCROW])
       .not("close_date", "is", null)
       .gte("close_date", today)
       .lte("close_date", twoWeeksOut.toISOString().split("T")[0])

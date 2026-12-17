@@ -88,8 +88,11 @@ console.log("\n[every offered step has an adapter that can actually run it]")
   const reg = src("lib/workflow/adapters/index.ts")
   const registered = new Set([...reg.matchAll(/channel:\s*"([\w]+)"/g)].map((m) => m[1]))
   // Adapters defined in their own files declare `channel:` there instead.
+  // wave 159 (159P): "wait" and "condition" left this list — wait.ts and condition.ts were one no-op adapter written twice and
+  // were merged into lib/workflow/adapters/index.ts, whose `channel: "wait"` / `channel: "condition"` registrations `reg`
+  // above already reads. The rule is unchanged: the check below still requires both channels to be found registered.
   for (const f of [
-    "email", "sms", "voice-drop", "wait", "condition", "direct-mail", "video", "ai-image",
+    "email", "sms", "voice-drop", "direct-mail", "video", "ai-image",
     "social-post", "newsletter", "assign-task", "draft-document", "schedule-showing",
     "schedule-tour", "avm-cma", "ad-campaign", "listing-landing-page", "send-for-esign",
     "send-gift", "segment-ops",

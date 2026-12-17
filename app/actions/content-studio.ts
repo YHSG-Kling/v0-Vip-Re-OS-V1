@@ -3,8 +3,8 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { parseAIJsonResponse } from "@/lib/ai/parse-json-response"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Most actions in this file used to trust caller-supplied userId/userRole.
 // Now: every action derives identity from the session via getAgentContext.
@@ -12,7 +12,7 @@ async function requireCaller(): Promise<
   | { ok: true; userId: string; brokerageId: string; userType: string }
   | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { ok: false, error: "Unauthorized" }
   }

@@ -7,7 +7,8 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { KernelEvent, processKernelEvent } from "@/lib/kernel"
+import { KernelEvent } from "@/lib/kernel/events"
+import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { mayUseFeature } from "@/lib/billing/billing-access"
 
 // ─── Types ───────────────────────────────────────────────────────────────────

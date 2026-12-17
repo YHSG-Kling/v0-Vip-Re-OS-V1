@@ -290,10 +290,13 @@ const C = id(31), L = id(32), O = id(33), T = id(34), I = id(35), I2 = id(36), S
 const DRIVERS: Driver[] = [
   { module: A + "ai-offer-creation.ts", seed: () => ({}), run: (m) => m.aiCalculateEscalation({ listPrice: 500000, initialOffer: 480000, maxBudget: 520000, estimatedCompetition: "high", marketTrend: "stable" }),
     fail: { model: true }, expect: { action: "offer.escalation.generate", subjectType: "ai_tool_usage", subjectId: null, risk: "LOW_RISK_WRITE" }, ran: modelRan },
-  { module: A + "transactions.ts", seed: () => ({ transaction_milestones: [{ id: id(1), transaction_id: id(2), status: "pending" }] }),
+  { module: A + "transactions.ts", seed: () => ({ transaction_milestones: [{ id: id(1), brokerage_id: B, transaction_id: id(2), status: "pending" }], transactions: [{ id: id(2), brokerage_id: B, agent_id: AG }] }),
     // wave 155, lane 155R28: the uncalled updateMilestone door was retired; setMilestoneClientVisibility (the deal page's toggle) is
     // the module's export that reaches the same service receipt (lib/application/transactions.ts updateMilestone).
-    run: (m) => m.setMilestoneClientVisibility(id(1), true), fail: { refuse: { transaction_milestones: "permission denied (stub)" } },
+    // wave 159, lane A2: updateMilestone asks the deal desk about the milestone's deal BEFORE the ledger (dealDeskWriteContext), so
+    // the seed carries the deal, and the failure is a refused WRITE (the update names a column the stub reports absent) — a
+    // table-wide refusal now stops at the gate's read, before any reservation, which is the rule (no receipt for an unread row).
+    run: (m) => m.setMilestoneClientVisibility(id(1), true), fail: { missingColumns: { transaction_milestones: ["is_client_visible"] } },
     expect: { action: "transaction.milestone.update", subjectType: "transaction_milestone", subjectId: id(1), risk: "LOW_RISK_WRITE" }, ran: (svc) => svc.writes.filter((w) => w.table === "transaction_milestones").length },
   { module: A + "ai-identity.ts", seed: () => ({}), run: (m) => m.generateIdentityPreview({ assistantName: "Ava", personaLabel: "assistant", tone: "warm", formalityLevel: "semi_formal" }),
     fail: { model: true }, expect: { action: "assistant.identity_preview.generate", subjectType: "ai_tool_usage", subjectId: null, risk: "LOW_RISK_WRITE" }, ran: modelRan },
@@ -319,7 +322,9 @@ const DRIVERS: Driver[] = [
   { module: A + "dotloop-integration.ts", seed: () => ({ document_folders: [] }), run: (m) => m.createDocumentFolder({ folderName: "Closing docs", folderType: "transaction" }),
     fail: { refuse: { document_folders: "permission denied (stub)" } }, expect: { action: "document.folder.create", subjectType: "transaction", subjectId: null, risk: "LOW_RISK_WRITE" }, ran: rowsOf("document_folders") },
   { module: A + "offer-intents.ts", seed: () => ({ offer_intents: [{ id: I, brokerage_id: B, agent_id: AG, status: "requested" }, { id: I2, brokerage_id: B, agent_id: AG, status: "requested" }] }),
-    run: (m) => m.dismissOfferIntent(I), fail: { run: (m) => m.acknowledgeOfferIntent(id(404)) },
+    // wave 159, lane A2: a roster seat's reach over the request's buyer agent is asked on the request row BEFORE the ledger, so an
+    // unknown id is refused before any reservation; the failed WRITE is now an update naming a column the stub reports absent.
+    run: (m) => m.dismissOfferIntent(I), fail: { missingColumns: { offer_intents: ["updated_at"] } },
     expect: { action: "offer.intent.transition", subjectType: "offer_intent", subjectId: I, risk: "LOW_RISK_WRITE" }, ran: writesTo("offer_intents") },
   { module: A + "ai-property-matching.ts", seed: () => ({ contacts: [{ id: C, brokerage_id: B }], listings: [{ id: L, brokerage_id: B }], property_feedback: [] }),
     run: (m) => m.learnFromBuyerFeedback({ contactId: C, propertyId: L, feedback: "loved" }), fail: { refuse: { property_feedback: "permission denied (stub)" } },

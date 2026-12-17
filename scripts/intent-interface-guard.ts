@@ -223,9 +223,20 @@ async function main() {
   const execBody = liveSrc.slice(liveSrc.indexOf("export async function executeIntent"))
   const iAuth = execBody.indexOf("authority_check.allowed"), iMissing = execBody.indexOf("i.missing.length > 0"), iConfirm = execBody.indexOf("!ctx.confirmed"), iSvc = execBody.indexOf("createServiceClient()")
   check("4e the gate order is the kernel lane's: authority → missing → confirmation → only then a client", iAuth > 0 && iAuth < iMissing && iMissing < iConfirm && iConfirm < iSvc)
+  // WAVE 159 QZ (lane QX): this read `actions.length === 3` and three `withActionLedger<` — a WAYPOINT (CLAUDE.md §2) that went
+  // false the moment the contextual-creation executor and its undo (QZ22) were ledgered too. The RULE is unchanged and is now
+  // derived: EVERY `withActionLedger<` call after executeIntent carries an `action:` that is a literal domain.entity.action name or
+  // a CREATION_ACTIONS entry / its `.assistant_undo` (each value checked here), and the three original domain names still stand.
+  const ledgerCalls = (execBody.match(/withActionLedger</g) ?? []).length
+  const callSites = execBody.split(/withActionLedger</).slice(1).map((after) => after.slice(0, 600).match(/action:\s*("([^"]+)"|CREATION_ACTIONS\[key\]|undoActionOf\(row\.action\))/))
   const actions = [...execBody.matchAll(/action:\s*"([^"]+)"/g)].map((m) => m[1])
-  check(`4f every consequential domain executor is ledgered with a domain.entity.action name (${actions.join(", ")})`,
-    actions.length === 3 && actions.every((a) => /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(a)) && (execBody.match(/withActionLedger</g) ?? []).length === 3)
+  const creationNames = Object.values(live.CREATION_ACTIONS as Record<string, string>)
+  const DOMAIN_NAME = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/
+  check(`4f every consequential domain executor is ledgered with a domain.entity.action name (${ledgerCalls} ledgered call sites: ${actions.join(", ")}, + ${creationNames.length} creation names and their undo)`,
+    ledgerCalls >= 3 && callSites.every((m) => m !== null) && actions.every((a) => DOMAIN_NAME.test(a))
+    && creationNames.length > 0 && creationNames.every((a) => DOMAIN_NAME.test(a) && DOMAIN_NAME.test(a.replace(/\.[a-z_]+$/, ".assistant_undo")))
+    && ["marketing.listing_ad.draft", "marketing.blog_post.draft", "open_house.event.schedule"].every((a) => actions.includes(a)),
+    callSites.map((m, k) => (m ? "" : `call ${k + 1} has no action`)).filter(Boolean).join(","))
   check("4g the model assist is the ROUTED, tenant-booked lane (generateObjectRouted, intent_classification, the session tenant)",
     /generateObjectRouted\(\{[\s\S]{0,120}feature: "intent_classification",\s*brokerageId: input\.tenant\.brokerageId/.test(liveSrc))
   check("4h the confident rules route is never swapped by the model (it may only fill details)", /rulesStand && checked\.routeKey !== result\.capability/.test(liveSrc))
@@ -405,7 +416,7 @@ async function main() {
   // ── 8 · THE PROMPT STANDARD ───────────────────────────────────────────────
   console.log("\n── 8 · the one prompt ──")
   const prompt = intentSystemPrompt({ brandName: "Oak & Main Realty", role: "agent", screen: "ads", modality: "voice" })
-  const SECTIONS = ["ROLE AND MANDATE", "THE PERSON", "WHAT YOU MAY RELY ON", "WHAT YOU MUST NEVER INVENT", "THE DECISION YOU OWN", "CATALOGUE", "COMPLIANCE BOUNDARY", "ESCALATION", "OUTPUT CONTRACT"]
+  const SECTIONS = ["ROLE AND MANDATE", "THE PERSON", "WHAT YOU MAY RELY ON", "WHAT YOU MUST NEVER INVENT", "THE DECISION YOU OWN", "CATALOG", "COMPLIANCE BOUNDARY", "ESCALATION", "OUTPUT CONTRACT"]
   check("8a the prompt carries every section of the owner's standard", SECTIONS.every((s) => prompt.includes(s)), SECTIONS.filter((s) => !prompt.includes(s)).join(","))
   check("8b it names the tenant's brand, the screen, the modality and lists EVERY route", prompt.includes("Oak & Main Realty") && prompt.includes("Ads") && /SPOKEN/.test(prompt) && intentCatalogue().every((r) => prompt.includes(`- ${r.key}:`)))
   check("8c fair housing is scoped to WORDING + the platform's housing rules on AD AUDIENCES (any persona) — buyer criteria are captured as said",

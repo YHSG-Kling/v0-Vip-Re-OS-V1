@@ -10,7 +10,7 @@
  * text too, so the UI shows the brief even when TTS is unavailable.
  */
 
-import { resolveWriteContextForTenant } from "@/lib/platform/acting-context"
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { synthesizeSpeech, audioBufferToDataUrl } from "@/lib/voice/elevenlabs-tts"
 import { resolveSelfVoice } from "@/lib/voice/voice-resolver"
 import { elevenLabsModelForLane, withNaturalPauses } from "@/lib/video/realism-profile"
@@ -31,7 +31,7 @@ export interface StandupAudioResult {
 }
 
 export async function generateStandupAudio(opts: { regenerate?: boolean } = {}): Promise<StandupAudioResult> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -63,6 +63,7 @@ export async function generateStandupAudio(opts: { regenerate?: boolean } = {}):
     voiceSettings: { stability: 0.55, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true },
     brokerageId,
     idempotencyKey: scriptKey,
+    voiceUse: "standalone_tts", speakerUserId: userId, // wave 158 (158G): the cloned-voice gate's use + speaker
   })
 
   if (result.errorCode === "replay_unavailable") {

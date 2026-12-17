@@ -15,6 +15,8 @@ interface ListingActivityCardProps {
   photoCount: number
   isPublished: boolean
   launchDate: string | null
+  /** The showings read was REFUSED: the counts are unknown, so they say so instead of "0 showings". */
+  showingsUnavailable?: boolean
 }
 
 export function ListingActivityCard({
@@ -26,6 +28,7 @@ export function ListingActivityCard({
   photoCount,
   isPublished,
   launchDate,
+  showingsUnavailable = false,
 }: ListingActivityCardProps) {
   const statusConfig: Record<string, { label: string; color: string }> = {
     active: { label: "Active", color: "bg-green-100 text-green-800" },
@@ -74,7 +77,7 @@ export function ListingActivityCard({
               <TrendingUp className="h-4 w-4 text-emerald-600" />
               <span className="text-xs text-muted-foreground">This Week</span>
             </div>
-            <p className="text-xl font-semibold">{showingsThisWeek} showings</p>
+            <p className="text-xl font-semibold">{showingsUnavailable ? "Unavailable" : `${showingsThisWeek} showings`}</p>
           </div>
         </div>
 
@@ -90,10 +93,17 @@ export function ListingActivityCard({
         </div>
 
         {/* Summary */}
-        <p className="text-sm text-muted-foreground">
-          Your listing has had <span className="font-medium text-foreground">{totalShowings} total showings</span> and{" "}
-          <span className="font-medium text-foreground">{totalViews.toLocaleString()} online views</span>.
-        </p>
+        {showingsUnavailable ? (
+          <p role="status" className="text-sm text-amber-700">
+            We couldn&apos;t load your showing count just now. Nothing was changed — reload the page to try again. Your listing has had{" "}
+            <span className="font-medium text-foreground">{totalViews.toLocaleString()} online views</span>.
+          </p>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Your listing has had <span className="font-medium text-foreground">{totalShowings} total showings</span> and{" "}
+            <span className="font-medium text-foreground">{totalViews.toLocaleString()} online views</span>.
+          </p>
+        )}
 
         {/* CTA */}
         <Button variant="outline" size="sm" asChild className="w-full">

@@ -52,7 +52,12 @@ import { requireAuth } from "@/lib/kernel/api-auth"
 import { KernelEvent } from "@/lib/kernel/events"
 import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
 import { revalidatePath } from "next/cache"
-import { CDA_APPROVE_ROLES, canApproveCda, canBrokerSignCda, canSendCdaToTitle } from "@/lib/transactions/cda-signing-policy"
+import {
+  CDA_APPROVE_ROLES, canApproveCda, canBrokerSignCda, canSendCdaToTitle,
+  CDA_APPROVE_EVIDENCE_ACTION, CDA_BROKER_SIGN_EVIDENCE_ACTION, CDA_PAYEE_DISTRIBUTION_TYPES,
+  cdaTermsOf, cdaPayeeSnapshot, reconcileCdaPayees, verifyCdaApprovalEvidence, verifyCdaReleaseEvidence, verifyCdaSignatureEvidence,
+  type CdaEvidenceReason, type CdaEvidenceRow, type CdaPayeeReconciliation,
+} from "@/lib/transactions/cda-signing-policy"
 import {
   PRELIMINARY_STATEMENT_DOC_TYPES,
   nextPreliminaryStatementVersion,
@@ -64,6 +69,7 @@ import {
   comparePreliminaryStatementFigures,
   describePreliminaryDiscrepancies,
   cdaDeliveryRoute,
+  confirmTitleRecipient,
   deliveryIdempotency,
   loadEffectiveCdaModes,
   type PreliminaryDiscrepancy,
@@ -72,6 +78,7 @@ import {
 import { buildCdaContractVerdict, buildCdaFeeDeduction, expectedGrossFromTerms, sumOutstandingAgentFees, type CdaDiscrepancy, type CdaFeeDeduction } from "@/lib/commission/cda-discrepancy"
 import { bestEffort } from "@/lib/db/best-effort"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { escapeHtmlFull } from "@/lib/format/html"
 
 // ONE ROSTER (wave 142, lane 142C): the seats that may APPROVE a CDA are the seats that may send it
 // back, override, close the file and review the preliminary statement —
@@ -236,7 +243,17 @@ async function loadCdaContractVerdict(
   const cdaAgentRecordId = cda.agent_id ?? null
   if (!cdaAgentRecordId) return null
 
-  const [{ data: txn }, { data: profile }, { data: cap }, { data: feeCharges }] = await Promise.all([
+  // THE CAP POSITION (wave 159, lane 159A1 — review finding R2A-02): this read was agent_cap_tracking alone — cap_paid_to_date ≥
+  // cap_amount made the expected split 100%, so a counter the agent (or their team lead) wrote over REST let a CDA paying the
+  // brokerage's share to the agent pass the contract check. It is now the position DERIVED from what finance posted
+  // (lib/commission/cap-resolver.ts deriveCapPosition — the same derivation the commission kernel records on), read with the
+  // service client AFTER the caller's gate (submit: the agent's own CDA; approve: canApproveCda), pinned to the CDA's tenant
+  // and agent. Unreadable → a BLOCKER (the CDA cannot be approved on an unknown cap); a counter that disagrees → a warning
+  // naming both numbers.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { deriveCapPosition } = await import("@/lib/commission/cap-resolver")
+  const capAsOf = new Date().toISOString().slice(0, 10)
+  const [{ data: txn }, { data: profile }, capRead, { data: feeCharges }] = await Promise.all([
     supabase.from("transactions")
       .select("estimated_commission, purchase_price, commission_percentage")
       .eq("id", cda.transaction_id).maybeSingle(),
@@ -244,10 +261,7 @@ async function loadCdaContractVerdict(
       .select("split_percent, cap_amount")
       .eq("agent_id", cdaAgentRecordId).eq("is_active", true)
       .order("effective_date", { ascending: false }).limit(1).maybeSingle(),
-    supabase.from("agent_cap_tracking")
-      .select("cap_amount, cap_paid_to_date")
-      .eq("agent_id", cdaAgentRecordId).eq("brokerage_id", cda.brokerage_id)
-      .order("cap_paid_to_date", { ascending: false }).limit(1).maybeSingle(),
+    deriveCapPosition(createServiceClient() as never, { brokerageId: cda.brokerage_id, agentId: cdaAgentRecordId, asOf: capAsOf }),
     // OUTSTANDING FEES — unpaid charges the agent owes the brokerage, to be deducted in the CDA.
     supabase.from("agent_fee_charges")
       .select("amount, status, paid_at")
@@ -265,19 +279,31 @@ async function loadCdaContractVerdict(
   // expected post-fee net, so there's nothing to gate on here.
   if (contractSplit == null || !Number.isFinite(contractSplit)) return null
 
-  const capAmount = Number((cap as { cap_amount?: number } | null)?.cap_amount ?? (profile as { cap_amount?: number } | null)?.cap_amount ?? 0)
-  const capPaid = Number((cap as { cap_paid_to_date?: number } | null)?.cap_paid_to_date ?? 0)
-  const capReached = capAmount > 0 && capPaid >= capAmount
+  // Capped only on the POSTED records against the recorded terms — never the counter alone.
+  const capReached = capRead.ok ? capRead.position.capReached : false
   const effectiveSplit = capReached ? 100 : contractSplit
 
   // Commission verdict is split-only. Outstanding tech/desk fees are a SEPARATE deduction line
   // (returned alongside), never folded into the split discrepancy.
-  const verdict = buildCdaContractVerdict({
+  const built = buildCdaContractVerdict({
     computedGross: Number(cda.gross_commission ?? 0),
     computedAgentNet: Number(cda.agent_net ?? 0),
     expectedGross: expectedGrossFromTerms((txn ?? {}) as Record<string, number | null>),
     contractSplitPct: effectiveSplit,
   })
+  const asFigure = (v: number | string | null) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+  const capFindings: CdaDiscrepancy[] = !capRead.ok
+    ? [{ field: "cap_position_unverifiable", expected: 0, actual: 0, deltaPct: 0, severity: "blocker" }]
+    : capRead.position.discrepancies.map((d): CdaDiscrepancy => {
+        const expected = asFigure(d.recorded), actual = asFigure(d.stored)
+        return { field: `cap_${d.kind}_disagrees_with_posted_commissions`, expected, actual, deltaPct: expected ? Math.round((Math.abs(actual - expected) / expected) * 10000) / 100 : 0, severity: "warning" }
+      })
+  if (!capRead.ok) console.error(`[cda-portal] cap position unverifiable for CDA on ${cda.transaction_id}: ${capRead.error}`)
+  const verdict = capFindings.length === 0 ? built : {
+    ...built,
+    discrepancies: [...built.discrepancies, ...capFindings],
+    passed: built.passed && !capFindings.some((d) => d.severity === "blocker"),
+  }
 
   // ── THE FEES BECOME A DEDUCTION LINE, NOT JUST A TOTAL (§1 wire, wave 26) ──
   // sumOutstandingAgentFees has been wired since the fee rail landed, and the
@@ -483,14 +509,23 @@ export async function notifyAgentOfPreliminaryCdAction(input: {
   // Existing code above notified the AGENT. Spec calls for cross-portal
   // fan-out so TC + buyer/seller portals also see the CD landed.
 
-  // Resolve TC for this transaction (if assigned) and notify them too.
-  const { data: txnFull } = await supabase
+  // Resolve the deal's coordinator(s) (if assigned) and notify them too.
+  // transactions.coordinator_id FKs transaction_coordinators.id — it is NOT a users.id and must never be written as
+  // notifications.user_id (it was, so the heads-up could never land). The person is crossed through the ONE coordinator
+  // crossing — lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds: tenant-pinned, ACTIVE rows only, the deal's own
+  // column and its transaction_assignments rows. A crossing that cannot be read sends no heads-up and says so.
+  const { data: txnFull, error: txnFullErr } = await supabase
     .from("transactions")
-    .select("coordinator_id, buyer_contact_id, seller_contact_id, contact_id")
+    .select("buyer_contact_id, seller_contact_id, contact_id")
     .eq("id", input.transactionId)
+    .eq("brokerage_id", txn.brokerage_id)
     .maybeSingle()
-  const tcUserId = (txnFull as any)?.coordinator_id ?? null
-  if (tcUserId) {
+  if (txnFullErr) console.error(`[cda-portal] the deal's contacts could not be read for the CDA task and fan-out: ${txnFullErr.message}`)
+  const { createServiceClient: coordinatorReadClient } = await import("@/lib/supabase/service")
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const dealCoordinators = await resolveDealCoordinatorUserIds(coordinatorReadClient(), txn.brokerage_id, [input.transactionId])
+  if (!dealCoordinators.ok) console.error(`[cda-portal] the deal's coordinator could not be resolved — no TC heads-up sent: ${dealCoordinators.error}`)
+  for (const tcUserId of dealCoordinators.ok ? dealCoordinators.userIdsByDeal.get(input.transactionId) ?? [] : []) {
     await bestEffort(supabase.from("notifications").insert({
       user_id:      tcUserId,
       brokerage_id: txn.brokerage_id,
@@ -934,7 +969,7 @@ export async function approveCdaAction(input: { cdaId: string }) {
   const { data: cda } = await supabase
     .from("closing_disclosure_agreement")
     .select(
-      "id, transaction_id, brokerage_id, agent_id, status, agent_signed_off_at, revision_number, signature_check_passed, manual_override_by, gross_commission, agent_net, field_values",
+      "id, transaction_id, brokerage_id, agent_id, status, agent_signed_off_at, revision_number, signature_check_passed, manual_override_by, gross_commission, agent_net, brokerage_net, field_values",
     )
     .eq("id", input.cdaId)
     .maybeSingle()
@@ -943,8 +978,11 @@ export async function approveCdaAction(input: { cdaId: string }) {
   }
   // WAVE 155 (lane 155R8, D 152) — THE ONE DECISION RECORD AT THE CDA-RELEASE SINK: the pure sink rule decides before every gate
   // below; the approval runs inside ledgerToolCall (claim → gates + update → settle on ONE row; detail.governance names the gates).
+  // WAVE 159 (lane 159A2, R2A-13): the row also records the TERMS approved (detail.approved_terms — revision + money in cents). It is
+  // the approver's evidence the release door re-derives approval from: settled 'executed' only when every gate passed, written on
+  // the service client to a table the deal's agent cannot write — unlike the CDA row's own status / compliance_approved_* columns.
   const { ledgerToolCall, governanceRecord } = await import("@/lib/kernel/action-ledger"); const cdaGates = ["canApproveCda (compliance role + submitted + agent e-signed)", "dealCdaMode", "cdaFigureGate", "signature / contract checks (or logged manual override)", "freshClosingFileGate"]
-  return ledgerToolCall({ brokerageId: auth.brokerageId, action: "closing.cda.approve", channel: "cda_sink", actor: { type: "user", userId: auth.userId, agentId: auth.agentId }, subject: { type: "closing_disclosure_agreement", id: cda.id }, riskClass: "FINANCIAL", systemSource: "cda", reasonCode: "HUMAN_REQUESTED", trustClass: "authorized_human", approvalBasis: "policy_permitted", dependencies: [{ type: "closing_disclosure_agreement", id: cda.id, version: cda.revision_number ?? null }], detail: { governance: governanceRecord({ plane: "closing", verdict: "pass", scope: { brokerageId: auth.brokerageId, userId: auth.userId }, actor: { type: "user", id: auth.userId }, entity: { type: "closing_disclosure_agreement", id: cda.id, version: cda.revision_number ?? null }, objective: "closing.cda.approve", policyConstraints: ["sink rule (D 152): closing / CDA release", ...cdaGates], rationale: "compliance approval of a disbursement authorization (the session's own click)", trustClass: "authorized_human", approvalBasis: "policy_permitted" }) } }, async () => {
+  return ledgerToolCall({ brokerageId: auth.brokerageId, action: "closing.cda.approve", channel: "cda_sink", actor: { type: "user", userId: auth.userId, agentId: auth.agentId }, subject: { type: "closing_disclosure_agreement", id: cda.id }, riskClass: "FINANCIAL", systemSource: "cda", reasonCode: "HUMAN_REQUESTED", trustClass: "authorized_human", approvalBasis: "policy_permitted", dependencies: [{ type: "closing_disclosure_agreement", id: cda.id, version: cda.revision_number ?? null }], detail: { approved_terms: cdaTermsOf(cda), governance: governanceRecord({ plane: "closing", verdict: "pass", scope: { brokerageId: auth.brokerageId, userId: auth.userId }, actor: { type: "user", id: auth.userId }, entity: { type: "closing_disclosure_agreement", id: cda.id, version: cda.revision_number ?? null }, objective: "closing.cda.approve", policyConstraints: ["sink rule (D 152): closing / CDA release", ...cdaGates], rationale: "compliance approval of a disbursement authorization (the session's own click)", trustClass: "authorized_human", approvalBasis: "policy_permitted" }) } }, async () => {
   // Platform-membership guard — in-app compliance approval only applies when the brokerage is on the
   // platform. For a solo agent whose brokerage is external, there's no in-app compliance officer; the
   // CDA is approved/signed through their external form platform.
@@ -1101,21 +1139,36 @@ export async function brokerSignCdaAction(input: { cdaId: string }) {
 
   const { data: cda } = await supabase
     .from("closing_disclosure_agreement")
-    .select("id, transaction_id, brokerage_id, status, broker_approved_at, revision_number, generated_pdf_url, field_values")
+    .select("id, transaction_id, brokerage_id, agent_id, status, broker_approved_at, revision_number, generated_pdf_url, field_values, gross_commission, agent_net, brokerage_net")
     .eq("id", input.cdaId)
     .maybeSingle()
   if (!cda || cda.brokerage_id !== auth.brokerageId) {
     return { success: false as const, error: "not_found" }
   }
+  // WAVE 159 (lane 159A2, R2A-13 / R2A-15): THE SIGNATURE IS THE SIGNING DOOR'S RECORD, NOT THE ROW'S DATE. broker_approved_at is a
+  // column the deal's agent can write, so "already signed" is decided from this door's own ledger row (closing.cda.broker_sign,
+  // executed, by someone who is not the deal's agent) for the CDA's terms AND payee lines as they stand now. A date with no such
+  // record — or one for other figures or payees — is not a signature: the broker signs below as if unsigned, and the new row names
+  // what was signed (detail.signed_terms: the terms in cents + every referral / team payee line). The release door sends only that.
+  const signTerms = cdaTermsOf(cda)
+  const signRecord = await readCdaReleaseEvidence(cda)
+  if (!signRecord.ok) return { success: false as const, error: signRecord.error }
+  const signPayeeRead = await readCdaPayeeRows(cda)
+  if (!signPayeeRead.ok) return { success: false as const, error: signPayeeRead.error }
+  const signPayees = cdaPayeeSnapshot(signPayeeRead.rows)
+  const onRecord = cda.broker_approved_at ? verifyCdaSignatureEvidence({ rows: signRecord.rows, dealAgentUserId: signRecord.dealAgentUserId, current: signTerms }) : null
+  if (onRecord?.ok && reconcileCdaPayees(onRecord.signedPayees, signPayees).ok) return { success: true as const } // idempotent — signed, on the record, for exactly this
   // Platform-membership guard — in-app broker signature only applies when the brokerage is on the
   // platform. For a solo agent whose brokerage is external, the broker signs through their external
-  // form platform, not here.
-  if (!cda.broker_approved_at && (await loadCdaDispositionRoute(supabase, cda.brokerage_id)) === "external_form_platform") {
-    return { success: false as const, error: "handled_via_external_form_platform" }
+  // form platform, not here (their signed copy comes back through returnExternallySignedCdaAction).
+  if ((await loadCdaDispositionRoute(supabase, cda.brokerage_id)) === "external_form_platform") {
+    return cda.broker_approved_at ? { success: true as const } : { success: false as const, error: "handled_via_external_form_platform" }
   }
-  // Shared state-machine gate (role + approved status + not-already-signed).
-  const verdict = canBrokerSignCda({ status: cda.status, brokerSigned: !!cda.broker_approved_at, role: auth.userType })
-  if (cda.broker_approved_at) return { success: true as const } // idempotent
+  const unrecordedSignature = !!cda.broker_approved_at
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const act = async () => {
+  // Shared state-machine gate (role + approved status). A date with no signing record is not a signature (above): brokerSigned false.
+  const verdict = canBrokerSignCda({ status: cda.status, brokerSigned: false, role: auth.userType })
   if (!verdict.ok) return { success: false as const, error: verdict.error }
   // WAVE 153 (lane 153D): the broker's signature finalizes the commission — it is given on the closing file as it stands NOW.
   const signFileGate = await freshClosingFileGate(cda.transaction_id, cda.brokerage_id)
@@ -1204,6 +1257,10 @@ export async function brokerSignCdaAction(input: { cdaId: string }) {
   revalidatePath(`/dashboard/transactions/${cda.transaction_id}`)
   revalidatePath(`/dashboard/compliance`)
   return { success: true as const, signMode: esign.mode, provider: esign.provider }
+  }
+  // LAW 5 + R2A-13: the signature leaves ONE receipt (settled 'executed' only when it was recorded) naming the signer and WHAT was
+  // signed — the release door re-derives the broker's signature from this row, never from broker_approved_at.
+  return (await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "closing.cda.broker_sign", actor: { type: "user", userId: auth.userId }, subject: { type: "closing_disclosure_agreement", id: cda.id }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { signed_terms: { terms: signTerms, payees: signPayees }, replaces_unrecorded_signature: unrecordedSignature } }, act)) as Awaited<ReturnType<typeof act>> | { success: false; error: string }
 }
 
 // ─── 4b. Compliance sends back with changes ──────────────────────────────────
@@ -1517,8 +1574,12 @@ export async function manualOverrideCdaAction(input: { cdaId: string; reason: st
   const auth = await requireAuth(supabase)
   if (!auth.ok) return { success: false as const, error: "unauthenticated" }; const cdaDesk = await cdaDeskGate(auth, { cdaId: input?.cdaId }); if (!cdaDesk.ok) return { success: false as const, error: "not_on_deal_desk: only the deal's team, its coordinator, compliance and the broker can act on this CDA" } // wave 156 (156D): the deal desk for THIS deal, fail closed
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
-  if (!COMPLIANCE_ROLES.has(auth.userType)) {
-    return { success: false as const, error: "forbidden" }
+  // OI-Q-1 (resolved 2026-12-11 from the owner's standing rulings): overriding the MONEY GATE keeps the books, and the compliance
+  // officer READS the books and never keeps them (m467; CLAUDE.md §4 — BROKERAGE_FINANCE_ADMIN_USER_TYPES is the roster minus
+  // team_lead and compliance_officer). The officer still approves CDAs (CDA_APPROVE_ROLES); only the override is the finance tier's.
+  const { BROKERAGE_FINANCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (!BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(auth.userType)) {
+    return { success: false as const, error: "forbidden: only the brokerage's finance admins may override the money gate (compliance reviews, it never keeps the books)" }
   }
   const reason = (input.reason ?? "").trim()
   if (reason.length < 10) {
@@ -1560,17 +1621,125 @@ export async function manualOverrideCdaAction(input: { cdaId: string; reason: st
 }
 
 // ─── Send approved CDA to title / closing attorney ────────────────────────
+//
+// WAVE 159 (lane 159A2, review finding R2A-01, P0). This door e-mailed a broker-signed disbursement authorization to an address the
+// CALLER supplied, under the caller's subject, with the caller's raw HTML ABOVE the figures, from the platform's closings address —
+// and any seat on the deal desk could call it (the deal's agent, its coordinator, a team lead). The wire-fraud shape: the real
+// closer's address with "updated wiring instructions" in the message; or any address, to disclose the brokerage's net and every
+// payee. Extended (no new subsystem):
+//   WHO        releasing the authorization is the BROKERAGE's act: the roster that may approve or broker-sign a CDA
+//              (lib/transactions/cda-signing-policy.ts canSendCdaToTitle carries the role) with reach over the deal's OFFICE
+//              (decideDealDesk admitting the seat AS A SEAT — never only as an agent on the deal or the lead of its team).
+//   RECIPIENT  the deal's own record: resolveTitlePortalUser for 'portal', resolveTitleEmail (the deal's Title & Escrow details)
+//              for every other method. A body address is a CONFIRMATION only (confirmTitleRecipient) — it must equal the record.
+//              A re-send goes to the recorded recipient; a new closer is recorded first through the Title & Escrow door.
+//   CONTENT    the subject is the door's (the standard subject + the property address); the sender's note is plain text, escaped,
+//              capped, BELOW the authorization in a block naming its sender and saying it is not part of the authorization; every
+//              figure line is escaped; the standing payment-instructions notice (DRAFT wording, counsel pending) rides every e-mail.
+//   EVIDENCE   one ledger row per decided attempt (finance.cda.send_to_title): who sent, their roster basis, the recipient and
+//              where it came from, the document version — and a refusal's reason.
+// WAVE 159 (lane 159A2, review findings R2A-13 / R2A-15, P0): the door trusted columns and rows the deal's own agent can write
+// directly through the database API (the CDA row's status / broker_approved_at / money columns; any commission_distributions row).
+//   APPROVAL   re-derived from the approving and signing doors' own ledger rows (closing.cda.approve / closing.cda.broker_sign,
+//              executed, not by the deal's agent, for the CDA's terms NOW) — lib/transactions/cda-signing-policy.ts.
+//   PAYEES     only the payee lines the broker signed (the signing row records them); a row added, changed or gone since holds
+//              the send. The database half (m1380, m1382) is OWNER-HELD.
+
+/** The sender's note to the closing agent: plain text, at most this many characters (wave 159, R2A-01). */
+const CDA_RELEASE_NOTE_MAX = 1000
+/**
+ * DRAFT — OWNER-HELD LEGAL COPY, PENDING COUNSEL (wave 159, lane 159A2, R2A-01). NOT approved wording: it is on the owner sheet for
+ * counsel, and every release records `standing_notice: "draft_pending_counsel"` so the version that went out is known when counsel
+ * rules. Rendered after the authorization and before any note, so a note can never sit above it.
+ */
+const CDA_PAYMENT_INSTRUCTIONS_NOTICE_DRAFT =
+  "Our brokerage never changes payment or wiring instructions by e-mail. If any message asks you to change how or where these funds are paid — even one that appears to come from us — do not act on it: call our brokerage at a phone number you already know (never one given in an e-mail) and verify before you disburse."
+const CDA_RELEASE_ROSTER_REFUSAL =
+  "Only the brokerage's compliance officer, a broker or an admin can release a disbursement authorization to the closing agent — the deal's agent, coordinator and team lead cannot. Ask one of them to send it."
+
+/**
+ * WAVE 159 (lane 159A2, R2A-13 / R2A-15) — what approval and the broker's signature are re-derived from: the deal agent's USER id
+ * (closing_disclosure_agreement.agent_id is agents-class since m366; agents.user_id crosses it — CLAUDE.md §3) so evidence naming the
+ * deal's own agent is refused, and the approving / signing doors' EXECUTED agent_action_ledger rows for THIS CDA (RLS admits
+ * authenticated to SELECT only; lib/kernel/action-ledger.ts writes them on the service client with action names fixed in code). Read
+ * on the service client AFTER the caller's tenant gate, pinned to the CDA's tenant (= the session's). A refused read is a refusal.
+ */
+async function readCdaReleaseEvidence(cda: { id: string; brokerage_id: string; agent_id?: string | null }): Promise<{ ok: true; dealAgentUserId: string | null; rows: CdaEvidenceRow[] } | { ok: false; error: string }> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  let dealAgentUserId: string | null = null
+  if (cda.agent_id) {
+    const { data: agentRow, error: agentErr } = await svc.from("agents").select("user_id").eq("id", cda.agent_id).eq("brokerage_id", cda.brokerage_id).maybeSingle()
+    if (agentErr) return { ok: false, error: `The deal's agent could not be read, so the brokerage's approval record could not be checked — nothing was done (${agentErr.message}). Try again shortly.` }
+    dealAgentUserId = (agentRow as { user_id?: string | null } | null)?.user_id ?? null
+  }
+  const { data: rows, error: rowsErr } = await svc
+    .from("agent_action_ledger")
+    .select("id, action, status, actor_type, actor_user_id, created_at, detail")
+    .eq("brokerage_id", cda.brokerage_id)
+    .eq("subject_type", "closing_disclosure_agreement")
+    .eq("subject_id", cda.id)
+    .in("action", [CDA_APPROVE_EVIDENCE_ACTION, CDA_BROKER_SIGN_EVIDENCE_ACTION])
+    .eq("status", "executed")
+  if (rowsErr) return { ok: false, error: `The brokerage's approval record could not be read, so nothing was done (${rowsErr.message}). Try again shortly.` }
+  return { ok: true, dealAgentUserId, rows: (rows ?? []) as CdaEvidenceRow[] }
+}
+
+/**
+ * The deal's referral / team payee rows (WAVE 143 lane 143C; WAVE 144 lane 144D select("*") so the outside-partner payee —
+ * referral_partner_id, m850 — is read without naming a column a pre-m850 database lacks). Service client, pinned to the CDA's
+ * tenant after the caller's gate; a REFUSED read stops the caller — an authorization that silently omits a payee is not sent, and a
+ * signature that silently omits one is not recorded.
+ */
+async function readCdaPayeeRows(cda: { transaction_id: string; brokerage_id: string }): Promise<{ ok: true; rows: Array<Record<string, unknown>> } | { ok: false; error: string }> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { data: payeeRows, error: payeeErr } = await createServiceClient()
+    .from("commission_distributions")
+    .select("*")
+    .eq("transaction_id", cda.transaction_id)
+    .eq("brokerage_id", cda.brokerage_id)
+    .in("distribution_type", [...CDA_PAYEE_DISTRIBUTION_TYPES])
+  if (payeeErr) return { ok: false, error: `cda_payees_read_refused:${payeeErr.message}` }
+  return { ok: true, rows: (payeeRows ?? []) as Array<Record<string, unknown>> }
+}
+
+/** The refusal, in words, when approval or the broker's signature is not on the brokerage's record (wave 159, R2A-13). */
+function cdaEvidenceRefusal(reason: CdaEvidenceReason): string {
+  switch (reason) {
+    case "approval_evidence_absent":
+      return "Nothing was sent: this CDA shows as approved, but the brokerage's record holds no compliance approval of it. The approved status on the CDA alone is not evidence — the deal's agent can write that column. It has to be approved in the compliance review, and then signed by the broker, before it can go to the closing agent."
+    case "approval_by_deal_agent":
+      return "Nothing was sent: the only approval on the brokerage's record for this CDA was given by the deal's own agent, and an agent cannot approve their own disbursement. A compliance officer or broker has to approve it."
+    case "approval_terms_differ":
+      return "Nothing was sent: the figures on this CDA (gross, agent net, brokerage net or its revision) are not the ones compliance approved. Send it back for changes so it is approved, and signed by the broker, on the figures it states."
+    case "signature_evidence_absent":
+      return "Nothing was sent: this CDA shows a broker signature date, but the brokerage's record holds no broker signing of it. The date on the CDA alone is not a signature — ask the broker to sign it."
+    case "signature_by_deal_agent":
+      return "Nothing was sent: the only broker signature on the brokerage's record for this CDA was applied by the deal's own agent. A broker has to sign it."
+    case "signature_terms_differ":
+      return "Nothing was sent: the figures on this CDA are not the ones the broker signed. Ask the broker to review it and sign it again (after it is re-approved, if the figures changed)."
+  }
+}
+
+/** The hold, in words, when the payee lines are not exactly the ones the broker signed (wave 159, R2A-15). */
+function cdaPayeeHold(rec: Extract<CdaPayeeReconciliation, { ok: false }>): string {
+  const what = rec.reason === "payee_not_signed"
+    ? "a payee line was added that the broker never signed"
+    : rec.reason === "payee_changed" ? "a payee line changed after the broker signed" : "a payee line the broker signed is no longer on the deal"
+  // The distribution ids ride the ledger row (approver_record.distribution_ids), not the sentence a person reads.
+  return `The send is held and nothing was sent: ${what} (${rec.ids.length === 1 ? "one payee line" : `${rec.ids.length} payee lines`}). The authorization names only the payees the broker signed — ask the broker to review the payees and sign again.`
+}
 
 export async function sendCdaToTitleAction(input: {
   cdaId:           string
-  /** Required for method 'email'; ignored for 'portal' (the title company's portal account is the recipient). */
+  /** A CONFIRMATION, never the recipient (wave 159, R2A-01): when given it must equal the closing agent's address recorded on the deal
+   *  (trim, case-insensitive) or nothing is sent. The e-mail always goes to the recorded address. */
   recipientEmail?: string
-  recipientName?:  string
   /** 'portal' = the title company on the Deal Team (the title VENDOR assigned to this transaction, and a person seated on it) — wave 142; vendor rail since 155T3. */
   method?:         "email" | "portal" | "docusign" | "dotloop" | "manual"
-  subject?:        string
+  /** The sender's note — PLAIN TEXT (escaped), at most 1,000 characters, shown BELOW the authorization as the sender's own note. */
   message?:        string
-  /** A delivery already recorded is never repeated on retry; an explicit re-send needs a reason (≥ 5 chars). */
+  /** A delivery already recorded is never repeated on retry; an explicit re-send needs a reason (≥ 5 chars) and goes to the recorded recipient. */
   resend?:         boolean
   resendReason?:   string
 }) {
@@ -1578,61 +1747,155 @@ export async function sendCdaToTitleAction(input: {
   const auth = await requireAuth(supabase)
   if (!auth.ok) return { success: false as const, error: "unauthenticated" }; const cdaDesk = await cdaDeskGate(auth, { cdaId: input?.cdaId }); if (!cdaDesk.ok) return { success: false as const, error: "not_on_deal_desk: only the deal's team, its coordinator, compliance and the broker can act on this CDA" } // wave 156 (156D): the deal desk for THIS deal, fail closed
 
-  // THE MONEY COLUMNS RIDE ALONG (wave 26). This SELECT used to stop at the
-  // status columns, so the send below had nothing to say and said nothing —
-  // see the body composition note further down.
-  const { data: cda, error: cdaReadErr } = await supabase
-    .from("closing_disclosure_agreement")
-    .select("id, transaction_id, brokerage_id, status, broker_approved_at, gross_commission, agent_net, brokerage_net, sent_to_title_at, sent_to_title_recipient, generated_pdf_url, field_values")
-    .eq("id", input.cdaId)
-    .maybeSingle()
-  // A refused read is not "no such CDA" — supabase-js resolves refusals, and
-  // reporting one as not_found would send the agent looking for a missing row.
-  if (cdaReadErr) {
-    console.error("[cda-portal] CDA read refused in sendCdaToTitleAction:", cdaReadErr.message)
-    return { success: false as const, error: `cda_read_refused:${cdaReadErr.message}` }
-  }
-  if (!cda || cda.brokerage_id !== auth.brokerageId) {
-    return { success: false as const, error: "not_found" }
-  }
-  // The signed CDA may only go to title AFTER the broker has signed it (agent
-  // signed before submit → compliance approved → broker signed → then sent).
-  const sendVerdict = canSendCdaToTitle({ status: cda.status, brokerSigned: !!cda.broker_approved_at })
-  if (!sendVerdict.ok) return { success: false as const, error: sendVerdict.error }
-  // WAVE 153 (lane 153D): NO CDA RELEASE unless the brokerage's required documents are in the file and the settlement comparison
-  // passes NOW (the broker's signature above is the other half). A retry of a delivery already recorded is refused below either way.
-  const releaseFileGate = await freshClosingFileGate(cda.transaction_id, cda.brokerage_id)
-  if (!releaseFileGate.ok) return { success: false as const, error: releaseFileGate.error }
+  const method = input?.method ?? "email"
+  // LAW 5 — the facts of THIS release, gathered as the door decides and written on its one ledger row below (a refusal included).
+  const releaseEvidence: Record<string, unknown> = { sender_user_id: auth.userId, roster_basis: auth.userType, method, resend: input?.resend === true }
 
-  // ── NEVER DUPLICATE A DELIVERY ON RETRY (wave 142, lane 142C) ───────────────
-  // A recorded delivery (sent_to_title_at) is the record; a retry of the same send is refused by
-  // name with the prior recipient and time. An explicit re-send (a bounced address, a new closer)
-  // needs a reason and is recorded as such on the delivery activity.
-  const method = input.method ?? "email"
-  const idem = deliveryIdempotency({
-    sentToTitleAt: (cda as { sent_to_title_at?: string | null }).sent_to_title_at ?? null,
-    sentRecipient: (cda as { sent_to_title_recipient?: string | null }).sent_to_title_recipient ?? null,
-    recipient: input.recipientEmail ?? "portal",
-    resend: input.resend,
-    resendReason: input.resendReason ?? null,
-  })
-  if (!idem.ok) {
-    return { success: false as const, error: `${idem.error}: delivered to ${(cda as { sent_to_title_recipient?: string | null }).sent_to_title_recipient ?? "title"} at ${(cda as { sent_to_title_at?: string | null }).sent_to_title_at} — pass resend with a reason to send again` }
-  }
-
-  // ── THE ROUTE (wave 142): title on the Deal Team → the portal inbox; outside → the verified email.
-  let portalUser: { userId: string; email: string | null; company: string | null } | null = null
-  if (method === "portal") {
-    portalUser = await resolveTitlePortalUser(supabase, cda.transaction_id, cda.brokerage_id)
-    const route = cdaDeliveryRoute({ titlePortalUserId: portalUser?.userId ?? null, requested: "portal" })
-    if (route.route !== "portal") return { success: false as const, error: route.reason }
-    if (!(cda as { generated_pdf_url?: string | null }).generated_pdf_url) {
-      return { success: false as const, error: "no_signed_cda_pdf: generate the filled CDA PDF before delivering it to the title portal" }
+  const decided = await (async () => {
+    // THE MONEY COLUMNS RIDE ALONG (wave 26). This SELECT used to stop at the
+    // status columns, so the send below had nothing to say and said nothing —
+    // see the body composition note further down.
+    const { data: cda, error: cdaReadErr } = await supabase
+      .from("closing_disclosure_agreement")
+      .select("id, transaction_id, brokerage_id, agent_id, status, broker_approved_at, gross_commission, agent_net, brokerage_net, sent_to_title_at, sent_to_title_recipient, generated_pdf_url, generated_pdf_at, revision_number, calculation_version, field_values")
+      .eq("id", input.cdaId)
+      .maybeSingle()
+    // A refused read is not "no such CDA" — supabase-js resolves refusals, and
+    // reporting one as not_found would send the agent looking for a missing row.
+    if (cdaReadErr) {
+      console.error("[cda-portal] CDA read refused in sendCdaToTitleAction:", cdaReadErr.message)
+      return { ok: false as const, error: `cda_read_refused:${cdaReadErr.message}` }
     }
-  } else if (method === "email") {
-    const route = cdaDeliveryRoute({ titleEmail: input.recipientEmail ?? null, requested: "email" })
-    if (route.route !== "email") return { success: false as const, error: route.reason }
-  }
+    if (!cda || cda.brokerage_id !== auth.brokerageId || cda.transaction_id !== cdaDesk.transactionId) {
+      return { ok: false as const, error: "not_found" }
+    }
+    releaseEvidence.document_version = { revision_number: cda.revision_number ?? null, calculation_version: cda.calculation_version ?? null, generated_pdf_at: cda.generated_pdf_at ?? null, broker_signed_at: cda.broker_approved_at ?? null }
+    // WHO (wave 159, R2A-01): the signed CDA may only go to title AFTER the broker has signed it (agent signed before submit →
+    // compliance approved → broker signed → then sent), and only by the roster that may approve or broker-sign it.
+    const sendVerdict = canSendCdaToTitle({ status: cda.status, brokerSigned: !!cda.broker_approved_at, role: auth.userType })
+    if (!sendVerdict.ok) return { ok: false as const, error: sendVerdict.error === "forbidden_release_roster" ? CDA_RELEASE_ROSTER_REFUSAL : String(sendVerdict.error) }
+    // ...with reach over the deal's OFFICE: the deal desk must admit this seat AS A SEAT (lane 159A0's office-aware reach —
+    // owner tenant-wide, a broker per office, compliance tenant-wide). A broker of another office who is merely an agent on the
+    // deal, or who leads its agent's team, passed the desk gate above but does not release the brokerage's money instruction.
+    const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+    const reach = await decideDealDesk({ userId: auth.userId, role: auth.userType, brokerageId: auth.brokerageId, transactionId: cdaDesk.transactionId })
+    if (!reach.allowed) return { ok: false as const, error: reach.reason }
+    // WAVE 159 (lane 159X2, X2-05): the compliance officer's tenant-wide reach now answers via "compliance_review" (it was "seat");
+    // the CDA release roster above (canSendCdaToTitle) still names them, so their release is unchanged here — OWNER QUESTION.
+    if (reach.via !== "seat" && reach.via !== "compliance_review") {
+      return { ok: false as const, error: "This deal belongs to an office outside your assignment. Its disbursement authorization is released by a broker or compliance officer who oversees that office — being on the deal yourself does not stand in for that." }
+    }
+    releaseEvidence.reach = "office_seat"
+    // WAVE 153 (lane 153D): NO CDA RELEASE unless the brokerage's required documents are in the file and the settlement comparison
+    // passes NOW (the broker's signature above is the other half). A retry of a delivery already recorded is refused below either way.
+    const releaseFileGate = await freshClosingFileGate(cda.transaction_id, cda.brokerage_id)
+    if (!releaseFileGate.ok) return { ok: false as const, error: releaseFileGate.error }
+
+    // ── THE APPROVER'S RECORD, NOT THE ROW'S SAY-SO (wave 159, R2A-13 / R2A-15) ──────────────────────────────────────────────────
+    // The row's status / broker_approved_at / money columns are writable by the deal's own agent, and commission_distributions by any
+    // tenant staff seat — so approval and the broker's signature are re-derived from the approving and signing doors' own ledger
+    // rows (agent-unwritable), for the CDA's figures as they stand NOW; and the payee lines must be exactly the ones the broker
+    // signed. Anything else is refused, or held, in words — before a recipient is even resolved, so nothing can be sent.
+    const record = await readCdaReleaseEvidence(cda)
+    if (!record.ok) return { ok: false as const, error: record.error }
+    const releaseTerms = cdaTermsOf(cda)
+    const verified = verifyCdaReleaseEvidence({ rows: record.rows, dealAgentUserId: record.dealAgentUserId, current: releaseTerms })
+    if (!verified.ok) {
+      releaseEvidence.approver_record = { verdict: verified.reason, terms: releaseTerms }
+      return { ok: false as const, error: cdaEvidenceRefusal(verified.reason) }
+    }
+    const payeeRead = await readCdaPayeeRows(cda)
+    if (!payeeRead.ok) return { ok: false as const, error: payeeRead.error }
+    const payeeCheck = reconcileCdaPayees(verified.signedPayees, cdaPayeeSnapshot(payeeRead.rows))
+    if (!payeeCheck.ok) {
+      releaseEvidence.approver_record = { verdict: payeeCheck.reason, distribution_ids: payeeCheck.ids, signature_ledger_id: verified.signatureRowId }
+      return { ok: false as const, error: cdaPayeeHold(payeeCheck) }
+    }
+    releaseEvidence.approver_record = { verdict: "verified", approved_by: verified.approvedBy, signed_by: verified.signedBy, signature_ledger_id: verified.signatureRowId, terms: releaseTerms }
+
+    // ── THE RECIPIENT IS THE DEAL'S RECORD, NEVER THE REQUEST (wave 159, R2A-01) ──────────────────────────────────────────────
+    // 'portal' → the title vendor on the Deal Team; every other method → the deal's Title & Escrow details. A body address is only
+    // a confirmation of that record. "A new closer" is a change to the record, made first through its own door.
+    let portalUser: { userId: string; email: string | null; company: string | null } | null = null
+    let recordedEmail: string | null = null
+    let recordedName: string | null = null
+    if (method === "portal") {
+      portalUser = await resolveTitlePortalUser(supabase, cda.transaction_id, cda.brokerage_id)
+      const route = cdaDeliveryRoute({ titlePortalUserId: portalUser?.userId ?? null, requested: "portal" })
+      if (route.route !== "portal") return { ok: false as const, error: route.reason }
+      if (!(cda as { generated_pdf_url?: string | null }).generated_pdf_url) {
+        return { ok: false as const, error: "no_signed_cda_pdf: generate the filled CDA PDF before delivering it to the title portal" }
+      }
+      recordedEmail = portalUser?.email ?? null
+      recordedName = portalUser?.company ?? null
+      releaseEvidence.recipient_source = "title_vendor_on_deal_team"
+      releaseEvidence.title_user_id = portalUser?.userId ?? null
+    } else {
+      const onRecord = await resolveTitleEmail(cda.transaction_id, cda.brokerage_id)
+      if (!onRecord.ok) return { ok: false as const, error: `The deal's Title & Escrow details could not be read, so nothing was sent (${onRecord.error}). Try again shortly.` }
+      recordedEmail = onRecord.email
+      recordedName = onRecord.name
+      releaseEvidence.recipient_source = onRecord.field ? `transaction_title_escrow.${onRecord.field}` : "transaction_title_escrow"
+      releaseEvidence.title_record_updated_at = onRecord.updatedAt
+    }
+    const confirmed = confirmTitleRecipient({ recorded: recordedEmail, supplied: input?.recipientEmail ?? null })
+    if (!confirmed.ok) {
+      return { ok: false as const, error: method === "portal"
+        ? "The address you entered is not the title company's address recorded for this deal's team, so nothing was sent. The authorization goes only to the title company on the deal team as its vendor record names it."
+        : "The address you entered is not the closing agent's e-mail recorded on this deal, so nothing was sent. The authorization goes only to the address in the deal's Title & Escrow details (the title officer's, else the title company's, else the escrow officer's) — if the closer has changed, update that record first, then send." }
+    }
+    if (method !== "portal") {
+      // THE ROUTE (wave 142): outside the Deal Team → the title e-mail RECORDED on the deal (no address the caller typed).
+      const route = cdaDeliveryRoute({ titleEmail: recordedEmail, requested: "email" })
+      if (route.route !== "email") {
+        return { ok: false as const, error: "No valid closing agent e-mail is recorded on this deal's Title & Escrow details, so nothing was sent. Add the title officer's (or title company's) e-mail to that record, then send." }
+      }
+    }
+    releaseEvidence.recipient = method === "portal" ? `portal:${portalUser?.userId ?? ""}` : (recordedEmail ?? "").trim()
+    releaseEvidence.recipient_confirmed_by_sender = !!(input?.recipientEmail ?? "").trim()
+
+    // CONTENT: the note is the sender's plain text, capped (refused, never silently cut — they are the sender's words).
+    const note = typeof input?.message === "string" ? input.message.trim() : ""
+    if (note.length > CDA_RELEASE_NOTE_MAX) {
+      return { ok: false as const, error: `The note to the closing agent is limited to 1,000 characters (this one has ${note.length}). Shorten it and send again.` }
+    }
+    releaseEvidence.note_chars = note.length
+
+    // ── NEVER DUPLICATE A DELIVERY ON RETRY (wave 142, lane 142C) ───────────────
+    // A recorded delivery (sent_to_title_at) is the record; a retry of the same send is refused by
+    // name with the prior recipient and time. An explicit re-send (a bounced address, a corrected record)
+    // needs a reason, goes to the RECORDED recipient, and is recorded as such on the delivery activity.
+    const idem = deliveryIdempotency({
+      sentToTitleAt: (cda as { sent_to_title_at?: string | null }).sent_to_title_at ?? null,
+      sentRecipient: (cda as { sent_to_title_recipient?: string | null }).sent_to_title_recipient ?? null,
+      recipient: String(releaseEvidence.recipient),
+      resend: input?.resend,
+      resendReason: input?.resendReason ?? null,
+    })
+    if (!idem.ok) {
+      return { ok: false as const, error: `${idem.error}: delivered to ${(cda as { sent_to_title_recipient?: string | null }).sent_to_title_recipient ?? "title"} at ${(cda as { sent_to_title_at?: string | null }).sent_to_title_at} — pass resend with a reason to send again` }
+    }
+
+    // The sender (named on the note) and the property (named in the subject), read in the session's tenant after the gates.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    const [senderRead, dealRead] = await Promise.all([
+      svc.from("users").select("first_name, last_name").eq("id", auth.userId).eq("brokerage_id", auth.brokerageId).maybeSingle(),
+      svc.from("transactions").select("property_address").eq("id", cdaDesk.transactionId).eq("brokerage_id", auth.brokerageId).maybeSingle(),
+    ])
+    if (senderRead.error || dealRead.error) {
+      return { ok: false as const, error: `The sender or the deal could not be read, so nothing was sent (${(senderRead.error ?? dealRead.error)?.message}). Try again shortly.` }
+    }
+    const sender = senderRead.data as { first_name?: string | null; last_name?: string | null } | null
+    const senderName = [sender?.first_name, sender?.last_name].filter(Boolean).join(" ").trim() || "the brokerage"
+    const propertyAddress = String((dealRead.data as { property_address?: string | null } | null)?.property_address ?? "").replace(/[\r\n]+/g, " ").trim()
+    return { ok: true as const, cda, portalUser, recordedEmail: (recordedEmail ?? "").trim(), recordedName, note, senderName, propertyAddress, idem, payeeRows: payeeRead.rows }
+  })()
+
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const act = async () => {
+  if (!decided.ok) return { success: false as const, error: decided.error }
+  const { cda, portalUser, recordedEmail, recordedName, note, senderName, propertyAddress, idem, payeeRows } = decided
 
   // ── THE AUTHORIZATION NOW CARRIES THE DISBURSEMENT (§1 merge, wave 26) ─────
   // The subject line has always said "Approved Commission Disbursement
@@ -1660,20 +1923,12 @@ export async function sendCdaToTitleAction(input: {
   if (figuresKnown) {
     // WAVE 143 (lane 143C): "CDA payouts include referrals." The authorization names EVERY payee the deal funds - the
     // referral fee(s) and the team share ride the live commission_distributions (voided rows excluded, corrections
-    // netted). The tenant gate above (cda.brokerage_id === the session's brokerage) has run, so the service read is
-    // pinned to it; a REFUSED read stops the send - an authorization that silently omits a payee is not sent.
+    // netted), read by readCdaPayeeRows (tenant-pinned; a REFUSED read stops the send). WAVE 159 (R2A-15): these rows are the
+    // ones the decision above already RECONCILED to the payee lines the broker signed — any seat on the tenant's staff can
+    // insert a distribution, so a row the broker never signed holds the send rather than becoming a payee.
     const { createServiceClient } = await import("@/lib/supabase/service")
     const { cdaPayeesFromDistributions } = await import("@/lib/transactions/cda-payees")
     const svc = createServiceClient()
-    // WAVE 144 (lane 144D): select("*") so the outside-partner payee (referral_partner_id, m850) is read once applied
-    // without naming a column that does not exist before it (a 42703 would refuse the whole send).
-    const { data: payeeRows, error: payeeErr } = await svc
-      .from("commission_distributions")
-      .select("*")
-      .eq("transaction_id", cda.transaction_id)
-      .eq("brokerage_id", cda.brokerage_id)
-      .in("distribution_type", ["referral", "team_member"])
-    if (payeeErr) return { success: false as const, error: `cda_payees_read_refused:${payeeErr.message}` }
     const payeePartnerIds = Array.from(new Set(((payeeRows ?? []) as Array<{ referral_partner_id?: string | null }>).map((r) => r.referral_partner_id).filter((x): x is string => !!x)))
     const nameByPartnerId = new Map<string, string>()
     if (payeePartnerIds.length > 0) {
@@ -1718,15 +1973,21 @@ export async function sendCdaToTitleAction(input: {
       referralPayouts: payees.referralPayouts,
       teamShare:       payees.teamShare,
     })
+    // Every line is ESCAPED (wave 159, R2A-01): a payee name is record text (a referral partner's company name, an agent's name).
     disbursementHtml =
       `<p>Our brokerage's compliance review of this commission disbursement is complete and APPROVED. `
       + `Please disburse at closing as follows:</p><ul>`
-      + lines.map((l) => `<li>${l}</li>`).join("")
+      + lines.map((l) => `<li>${escapeHtmlFull(l)}</li>`).join("")
       + `</ul>`
   }
 
-  // TRACKED STATUS (wave 142): what the provider / the portal said happened, recorded beside the send.
-  let deliveryEvidence: Record<string, unknown> = { method, resend: idem.resend, resend_reason: idem.resend ? (input.resendReason ?? null) : null }
+  // TRACKED STATUS (wave 142): what the provider / the portal said happened, recorded beside the send — with who released it, on
+  // what basis, and where its recipient came from (wave 159, R2A-01).
+  let deliveryEvidence: Record<string, unknown> = {
+    method, resend: idem.resend, resend_reason: idem.resend ? (input.resendReason ?? null) : null,
+    sender_user_id: auth.userId, roster_basis: auth.userType, recipient_source: releaseEvidence.recipient_source ?? null,
+    document_version: releaseEvidence.document_version ?? null, standing_notice: "draft_pending_counsel", note_chars: note.length,
+  }
   // ── A SWALLOWED SEND IS NOT A DELIVERY (wave 26) ──────────────────────────
   // This used to be `try { await dispatchEmail(...) } catch {}` with the result
   // discarded, and then stamped sent_to_title_at unconditionally below. A send
@@ -1742,15 +2003,24 @@ export async function sendCdaToTitleAction(input: {
     let emailErr: string | null = null
     try {
       const { dispatchEmail } = await import("@/lib/providers/dispatch")
+      // THE BODY (wave 159, R2A-01): the authorization FIRST, then the standing notice, then — only below both, in a block that
+      // names its sender and says it is not part of the authorization — the sender's note, escaped. Nothing the caller typed is
+      // markup, and nothing the caller typed sits above the figures.
+      const noteBlock = note
+        ? `<div style="margin-top:20px;padding-top:12px;border-top:1px solid #d1d5db">`
+          + `<p style="margin:0 0 6px;font-size:13px;color:#4b5563"><strong>A note from ${escapeHtmlFull(senderName)} (${escapeHtmlFull(auth.userType.replace(/_/g, " "))}) — it is not part of the disbursement authorization above and cannot change it.</strong></p>`
+          + `<p style="margin:0;white-space:pre-wrap">${escapeHtmlFull(note)}</p></div>`
+        : ""
       const sendResult = await dispatchEmail({
         brokerageId:   cda.brokerage_id,
         systemSource:  "cda",
         from:          "closings@platform.com",
-        to:            input.recipientEmail as string,
-        subject:       input.subject ?? "Approved Commission Disbursement Authorization",
-        html:          (input.message ?? "")
-                       + disbursementHtml
-                       + `<p>The approved CDA for this transaction is ready for the closing.</p>`,
+        to:            recordedEmail,
+        subject:       `Approved Commission Disbursement Authorization${propertyAddress ? ` — ${propertyAddress}` : ""}`,
+        html:          disbursementHtml
+                       + `<p>The approved CDA for this transaction is ready for the closing.</p>`
+                       + `<p style="margin-top:16px;font-size:13px"><strong>${escapeHtmlFull(CDA_PAYMENT_INSTRUCTIONS_NOTICE_DRAFT)}</strong></p>`
+                       + noteBlock,
       })
       // dispatchEmail reports failure in its RESULT rather than throwing — a
       // compliance/autonomy/fair-housing hold comes back as { success: false }.
@@ -1814,11 +2084,12 @@ export async function sendCdaToTitleAction(input: {
   }
 
   const sentNow = new Date().toISOString()
+  // THE RECORDED RECIPIENT — the deal's record (its name and address), never a name or address the request carried.
   const recipient = method === "portal" && portalUser
     ? `portal:${portalUser.email ?? portalUser.company ?? portalUser.userId}`
-    : input.recipientName
-      ? `${input.recipientName} <${input.recipientEmail}>`
-      : (input.recipientEmail as string)
+    : recordedName
+      ? `${recordedName} <${recordedEmail}>`
+      : recordedEmail
   const priorSendValues = ((cda as { field_values?: Record<string, unknown> | null }).field_values ?? {}) as Record<string, unknown>
 
   // THE RECORD OF THE SEND. This write used to also set status:"delivered" — a value the
@@ -1870,13 +2141,15 @@ export async function sendCdaToTitleAction(input: {
   // `activities:` entry), so this value cannot be refused by the vocabulary.
   // Best-effort: the delivery already happened and is already recorded above, so
   // a refused activity must not undo it — but it is LOGGED, never swallowed.
+  // Wave 159 (R2A-01): it also names who released it, their roster basis, where the recipient came from, the document version,
+  // and the sender's note exactly as sent (the brokerage's own outgoing words — kept with the record of what title was told).
   const { error: deliveredActivityErr } = await supabase.from("activities").insert({
     brokerage_id:   cda.brokerage_id,
     transaction_id: cda.transaction_id,
     entity_type:    "transaction",
     activity_type:  "cda_delivered_to_title",
     title:          "CDA delivered to the closing agent",
-    description:    `Approved disbursement authorization sent to ${recipient}.`,
+    description:    `Approved disbursement authorization sent to ${recipient} by ${senderName}.`,
     notes:          JSON.stringify({
       cda_id: cda.id,
       recipient,
@@ -1884,6 +2157,7 @@ export async function sendCdaToTitleAction(input: {
       grossCommission: figuresKnown ? grossCommission : null,
       figuresIncluded: figuresKnown,
       delivery: deliveryEvidence,
+      sender_note: note || null,
     }),
     status:         "completed",
     completed_at:   sentNow,
@@ -1899,6 +2173,8 @@ export async function sendCdaToTitleAction(input: {
   revalidatePath(`/dashboard/transactions/${cda.transaction_id}`)
   revalidatePath(`/dashboard/compliance`)
   return { success: true as const, sentAt: sentNow, recipient, method }
+  }
+  return (await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "finance.cda.send_to_title", actor: { type: "user", userId: auth.userId }, subject: { type: "closing_disclosure_agreement", id: input.cdaId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", channel: method, detail: decided.ok ? releaseEvidence : { ...releaseEvidence, refusal: decided.error } }, act)) as Awaited<ReturnType<typeof act>> | { success: false; error: string }
 }
 
 // ─── Non-CDA path — agent's payout preference ─────────────────────────────
@@ -2049,6 +2325,17 @@ export async function uploadFinalCdAction(input: {
   const supabase = await createClient()
   const auth = await requireAuth(supabase)
   if (!auth.ok) return { success: false as const, error: "unauthenticated" }; const cdaDesk = await cdaDeskGate(auth, { cdaId: input?.cdaId }); if (!cdaDesk.ok) return { success: false as const, error: "not_on_deal_desk: only the deal's team, its coordinator, compliance and the broker can act on this CDA" } // wave 156 (156D): the deal desk for THIS deal, fail closed
+
+  // WAVE 157 (157J — conflict (d)): a different final statement on an APPROVED CDA holds its payouts until re-confirmed — judged
+  // BEFORE this attach overwrites which statement the CDA reads (tenant + deal from the document row; after the desk gate).
+  {
+    const { holdCdaForStatementDocument } = await import("@/lib/commission/cda-correction")
+    const { createServiceClient: svcFor } = await import("@/lib/supabase/service")
+    // WAVE 159 (lane 159A0b, §7.1 item 2): the body's documentId is read ONLY inside the session tenant and the deal the desk
+    // admitted — another tenant's statement can no longer hold that tenant's payouts from here.
+    const held = await holdCdaForStatementDocument(svcFor() as never, { documentId: input.documentId, source: "cda_final_statement_attach", actedBy: auth.userId, scope: { brokerageId: auth.brokerageId, transactionId: cdaDesk.transactionId } })
+    if (!held.ok) return { success: false as const, error: `statement_hold_unverified: ${held.error} — nothing was attached` }
+  }
 
   const { data: cdaRow, error: finalErr } = await supabase
     .from("closing_disclosure_agreement")
@@ -2220,28 +2507,53 @@ async function resolveTitlePortalUser(
   return { userId: userIds[0], email: found.vendor.email, company: found.vendor.name }
 }
 
-/** The verified title email outside the platform (transaction_title_escrow), or null. */
-async function resolveTitleEmail(supabase: SupabaseClient, transactionId: string): Promise<{ email: string | null; name: string | null }> {
-  const { data, error } = await supabase
+/**
+ * The closing agent's e-mail RECORDED on the deal (its Title & Escrow details, transaction_title_escrow): the title officer's, else
+ * the title company's, else the escrow officer's — with the name recorded beside THAT address and which column it came from. Nobody
+ * verifies this address; it is what the deal's team entered on the Title & Escrow card (app/actions/transactions.ts addTitleEscrow /
+ * updateTitleEscrow, each ledgered), so it is called "recorded", never "verified" (wave 159, R2A-01 — a label must not claim a check
+ * that did not run). Read on the service client AFTER the caller's gates, pinned to the session's tenant AND the deal (it used to
+ * read by transaction_id alone on the caller's client). A refused read is a refusal, never "no address" (fail closed).
+ */
+async function resolveTitleEmail(transactionId: string, brokerageId: string): Promise<{ ok: true; email: string | null; name: string | null; field: string | null; updatedAt: string | null } | { ok: false; error: string }> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { data, error } = await createServiceClient()
     .from("transaction_title_escrow")
-    .select("title_officer_email, title_company_email, escrow_officer_email, title_officer_name, escrow_officer_name")
+    .select("title_officer_email, title_company_email, escrow_officer_email, title_officer_name, title_company_name, escrow_officer_name, updated_at")
     .eq("transaction_id", transactionId)
+    .eq("brokerage_id", brokerageId)
     .maybeSingle()
-  if (error) { console.error("[cda-portal] transaction_title_escrow read refused:", error.message); return { email: null, name: null } }
+  if (error) { console.error("[cda-portal] transaction_title_escrow read refused:", error.message); return { ok: false, error: error.message } }
   const t = data as Record<string, string | null> | null
-  return { email: t?.title_officer_email ?? t?.title_company_email ?? t?.escrow_officer_email ?? null, name: t?.title_officer_name ?? t?.escrow_officer_name ?? null }
+  const pick = ([["title_officer_email", "title_officer_name"], ["title_company_email", "title_company_name"], ["escrow_officer_email", "escrow_officer_name"]] as const)
+    .find(([e]) => !!(t?.[e] ?? "").trim())
+  return { ok: true, email: pick ? (t?.[pick[0]] ?? "").trim() : null, name: pick ? ((t?.[pick[1]] ?? "").trim() || null) : null, field: pick ? pick[0] : null, updatedAt: t?.updated_at ?? null }
 }
 
-/** The actors who review the statement: the assigned agent, the TC, or a compliance/broker seat. */
+/**
+ * The actors who review the statement: the assigned agent, the deal's coordinator, or a compliance/broker seat.
+ *
+ * THE COORDINATOR: transactions.coordinator_id FKs transaction_coordinators.id, so it can never equal a users.id — the test this
+ * replaced (`coordinator_id === auth.userId`) admitted no coordinator, ever. The deal's coordinators are read through the ONE
+ * coordinator crossing (lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds — the session's tenant, ACTIVE rows only,
+ * the deal's column and its transaction_assignments rows: the same assignment the deal desk in front of this gate admits on).
+ * FAIL CLOSED: a crossing that cannot be read admits nobody.
+ */
 async function canReviewPreliminaryStatement(
-  supabase: SupabaseClient,
-  auth: { userId: string; agentId: string | null; userType: string },
+  auth: { userId: string; agentId: string | null; userType: string; brokerageId: string },
   cda: { transaction_id: string; agent_id: string | null },
 ): Promise<boolean> {
   if (COMPLIANCE_ROLES.has(auth.userType)) return true
   if (auth.agentId && auth.agentId === cda.agent_id) return true
-  const { data: txn } = await supabase.from("transactions").select("coordinator_id").eq("id", cda.transaction_id).maybeSingle()
-  return !!(txn as { coordinator_id?: string | null } | null)?.coordinator_id && (txn as { coordinator_id?: string | null }).coordinator_id === auth.userId
+  if (!auth.userId || !auth.brokerageId || !cda.transaction_id) return false
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const coordinators = await resolveDealCoordinatorUserIds(createServiceClient(), auth.brokerageId, [cda.transaction_id])
+  if (!coordinators.ok) {
+    console.error(`[cda-portal] the deal's coordinator could not be resolved — statement review refused: ${coordinators.error}`)
+    return false
+  }
+  return (coordinators.userIdsByDeal.get(cda.transaction_id) ?? []).includes(auth.userId)
 }
 
 /**
@@ -2253,7 +2565,7 @@ async function canReviewPreliminaryStatement(
  * The discrepancies are either DOCUMENTED by the human (items) or IDENTIFIED deterministically from the
  * figures the human read off the statement (statementFigures vs the transaction's terms + the CDA's
  * waterfall — comparePreliminaryStatementFigures; no model, nothing invented). The request reaches title
- * through the title portal when title is on the deal team, else the verified title email; the review
+ * through the title portal when title is on the deal team, else the title email recorded on the deal; the review
  * state becomes correction_requested, which BLOCKS approval (cdaFigureGate) until the revised statement
  * arrives (notifyAgentOfPreliminaryCdAction re-opens the review as pending_review).
  */
@@ -2271,13 +2583,25 @@ export async function requestPreliminaryCdCorrectionAction(input: {
 
   const { data: cda, error: cdaErr } = await supabase
     .from("closing_disclosure_agreement")
-    .select("id, transaction_id, brokerage_id, agent_id, status, revision_number, field_values, gross_commission, agent_net, brokerage_net")
+    .select("id, transaction_id, brokerage_id, agent_id, status, broker_approved_at, revision_number, field_values, gross_commission, agent_net, brokerage_net")
     .eq("id", input.cdaId)
     .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
   if (cdaErr) return { success: false as const, error: `cda_read_refused:${cdaErr.message}` }
   if (!cda) return { success: false as const, error: "not_found" }
-  if (!(await canReviewPreliminaryStatement(supabase, auth, cda))) return { success: false as const, error: "forbidden" }
+  if (!(await canReviewPreliminaryStatement(auth, cda))) return { success: false as const, error: "forbidden" }
+  // WAVE 159 (lane 159A2, R2A-13 — the release's rule on this door too): a CDA that SAYS it is approved or broker-signed must carry the
+  // approver's record for the figures it states NOW, or this request — which tells title the brokerage's expected commission figures —
+  // is not sent. Before approval nothing is claimed, and the e-mail says the figures are the draft authorization's, not an instruction.
+  const claimsSigned = !!(cda as { broker_approved_at?: string | null }).broker_approved_at
+  const claimsApproved = cda.status === "approved" || claimsSigned
+  if (claimsApproved) {
+    const record = await readCdaReleaseEvidence(cda)
+    if (!record.ok) return { success: false as const, error: record.error }
+    const check = { rows: record.rows, dealAgentUserId: record.dealAgentUserId, current: cdaTermsOf(cda) }
+    const verified = claimsSigned ? verifyCdaReleaseEvidence(check) : verifyCdaApprovalEvidence(check)
+    if (!verified.ok) return { success: false as const, error: cdaEvidenceRefusal(verified.reason) }
+  }
 
   const priorValues = ((cda as { field_values?: Record<string, unknown> | null }).field_values ?? {}) as Record<string, unknown>
   const review = preliminaryReviewOf(priorValues)
@@ -2286,10 +2610,10 @@ export async function requestPreliminaryCdCorrectionAction(input: {
   // IDENTIFY — deterministic: the statement's figures vs the executed contract + the waterfall.
   const { data: txn } = await supabase
     .from("transactions")
-    .select("purchase_price, closing_cost_contribution, property_address, agent_id, coordinator_id")
+    .select("purchase_price, closing_cost_contribution, property_address, agent_id")
     .eq("id", cda.transaction_id)
     .maybeSingle()
-  const t = txn as { purchase_price?: number | null; closing_cost_contribution?: number | null; property_address?: string | null; agent_id?: string | null; coordinator_id?: string | null } | null
+  const t = txn as { purchase_price?: number | null; closing_cost_contribution?: number | null; property_address?: string | null; agent_id?: string | null } | null
   // Wave 143 (lane 143C → lane 143A seam): the EXPECTED price / credits come from the authoritative terms record —
   // an executed counter supersedes the original (lib/offers/governing-terms.ts); the transaction row is the fallback.
   let govPrice: number | null = null
@@ -2324,11 +2648,17 @@ export async function requestPreliminaryCdCorrectionAction(input: {
   const items = [...documented, ...identified.discrepancies.filter((d) => !documented.some((x) => x.field === d.field))]
   if (items.length === 0) return { success: false as const, error: "no_discrepancy_documented", unverifiable: identified.unverifiable }
 
-  // DELIVER the correction request to title — portal inbox when on the deal team, else the verified email.
+  // The reviewer's note is PLAIN TEXT (wave 159, R2A-01): escaped in the e-mail below, capped here (refused, never silently cut).
+  const correctionNote = typeof input.message === "string" ? input.message.trim() : ""
+  if (correctionNote.length > CDA_RELEASE_NOTE_MAX) return { success: false as const, error: `The note to the title company is limited to 1,000 characters (this one has ${correctionNote.length}). Shorten it and send again.` }
+
+  // DELIVER the correction request to title — portal inbox when on the deal team, else the title e-mail recorded on the deal.
   const now = new Date().toISOString()
   const lines = describePreliminaryDiscrepancies(items)
   const portalUser = await resolveTitlePortalUser(supabase, cda.transaction_id, cda.brokerage_id)
-  const titleEmail = portalUser ? { email: null, name: null } : await resolveTitleEmail(supabase, cda.transaction_id)
+  const titleRead = portalUser ? null : await resolveTitleEmail(cda.transaction_id, cda.brokerage_id)
+  if (titleRead && !titleRead.ok) return { success: false as const, error: `The deal's Title & Escrow details could not be read, so the correction request was not sent (${titleRead.error}). Try again shortly.` }
+  const titleEmail = { email: titleRead?.ok ? titleRead.email : null }
   const route = cdaDeliveryRoute({ titlePortalUserId: portalUser?.userId ?? null, titleEmail: titleEmail.email })
   let delivery: { route: "portal" | "email" | "none"; recipient: string | null; message_id: string | null; at: string } = { route: "none", recipient: null, message_id: null, at: now }
   const subject = `Correction requested on the preliminary settlement statement${t?.property_address ? ` — ${t.property_address}` : ""}`
@@ -2338,7 +2668,8 @@ export async function requestPreliminaryCdCorrectionAction(input: {
       brokerage_id: cda.brokerage_id,
       type: "preliminary_cd_correction_requested",
       title: subject,
-      body: `${input.message?.trim() ? `${input.message.trim()} ` : ""}${lines.join(" ")}`.slice(0, 480),
+      // A bell body is PLAIN TEXT rendered as text (never markup), so the note is not entity-escaped here — only in the e-mail.
+      body: `${correctionNote ? `${correctionNote} ` : ""}${lines.join(" ")}`.slice(0, 480),
       entity_type: "transaction",
       entity_id: cda.transaction_id,
       priority: "high",
@@ -2355,7 +2686,12 @@ export async function requestPreliminaryCdCorrectionAction(input: {
         from: "closings@platform.com",
         to: titleEmail.email,
         subject,
-        html: `<p>${input.message?.trim() ? input.message.trim() : "Our review of the preliminary settlement statement against the executed contract found figures that do not agree. Please issue a corrected statement:"}</p><ul>${lines.map((l) => `<li>${l}</li>`).join("")}</ul><p>Reply with the revised official statement; the brokerage's disbursement authorization is held until it arrives.</p>`,
+        // ESCAPED (wave 159, R2A-01): the note was raw caller HTML inside <p>, and a documented item's `field` is caller text
+        // that describePreliminaryDiscrepancies prints into its line — both are plain text now.
+        html: `<p>${escapeHtmlFull(correctionNote || "Our review of the preliminary settlement statement against the executed contract found figures that do not agree. Please issue a corrected statement:")}</p><ul>${lines.map((l) => `<li>${escapeHtmlFull(l)}</li>`).join("")}</ul><p>Reply with the revised official statement; the brokerage's disbursement authorization is held until it arrives.</p>`
+          // WAVE 159 (R2A-13): the commission figures above come from the deal's disbursement authorization — say whether the brokerage
+          // has approved them, so a correction request is never read as an instruction to disburse.
+          + `<p>${claimsApproved ? "The commission figures above are the ones the brokerage approved." : "The commission figures above are from the deal's draft disbursement authorization, which the brokerage has not yet approved."} This is a request to correct the statement, not an instruction to disburse funds.</p>`,
       })
       if ((sendResult as { success?: boolean } | null)?.success !== true) {
         return { success: false as const, error: `delivery_failed:${(sendResult as { error?: string } | null)?.error ?? "provider reported failure"}` }
@@ -2368,7 +2704,7 @@ export async function requestPreliminaryCdCorrectionAction(input: {
   // route 'none': no title recipient is known — the request is RECORDED (approval blocked) and the
   // caller is told to deliver it by hand; the correction state does not depend on a send.
 
-  const nextReview = reviewOnCorrectionRequested(review, { items, by: auth.userId, at: now, delivery, note: input.message ?? null })
+  const nextReview = reviewOnCorrectionRequested(review, { items, by: auth.userId, at: now, delivery, note: correctionNote || null })
   const { data: saved, error: saveErr } = await supabase
     .from("closing_disclosure_agreement")
     .update({ field_values: { ...priorValues, preliminary_statement: nextReview }, updated_at: now })
@@ -2434,7 +2770,7 @@ export async function confirmPreliminaryCdReviewAction(input: { cdaId: string; n
     .maybeSingle()
   if (cdaErr) return { success: false as const, error: `cda_read_refused:${cdaErr.message}` }
   if (!cda) return { success: false as const, error: "not_found" }
-  if (!(await canReviewPreliminaryStatement(supabase, auth, cda))) return { success: false as const, error: "forbidden" }
+  if (!(await canReviewPreliminaryStatement(auth, cda))) return { success: false as const, error: "forbidden" }
 
   const priorValues = ((cda as { field_values?: Record<string, unknown> | null }).field_values ?? {}) as Record<string, unknown>
   const review = preliminaryReviewOf(priorValues)
@@ -2605,4 +2941,19 @@ async function cdaDeskGate(auth: { userId: string; userType: string; brokerageId
   } catch {
     return { ok: false }
   }
+}
+
+/**
+ * WAVE 157 (157J — conflict (d)): the finance admin / compliance RE-CONFIRMS the CDA against the newer settlement statement that held
+ * the deal's payouts. Tenant and actor from the SESSION; the authority (finance roster or compliance) is re-read from the seat inside
+ * reconfirmCdaAgainstStatement; nothing in the body sets tenant, amount or payee.
+ */
+export async function reconfirmCdaAgainstStatementAction(input: { transactionId: string; documentId: string; note?: string | null }): Promise<{ success: boolean; error?: string; released?: boolean }> {
+  const supabase = await createClient()
+  const auth = await requireAuth(supabase)
+  if (!auth.ok) return { success: false, error: "unauthenticated" }; const cdaDesk = await cdaDeskGate(auth, { transactionId: input?.transactionId }); if (!cdaDesk.ok) return { success: false, error: "not_on_deal_desk: only the deal's team, its coordinator, compliance and the broker can act on this CDA" } // wave 156 (156D): the deal desk for THIS deal, fail closed
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { reconfirmCdaAgainstStatement } = await import("@/lib/commission/cda-correction")
+  const r = await reconfirmCdaAgainstStatement(createServiceClient() as never, { brokerageId: auth.brokerageId, transactionId: cdaDesk.transactionId, documentId: String(input?.documentId ?? ""), actorUserId: auth.userId, note: input?.note ?? null })
+  return r.ok ? { success: true, released: r.released } : { success: false, error: r.error }
 }

@@ -1,20 +1,23 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { createContext, useContext, useMemo, useRef, useState, useTransition, type Dispatch, type ReactNode, type SetStateAction } from "react"
 import { ScopeSwitcher } from "./scope-switcher"
+import type { DecisionRailAuthority } from "./exceptions-first-panel"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { approveAgentAction, rejectAgentAction } from "@/app/actions/command-center"
+import { approveAgentAction, rejectAgentAction, listHeldSendPageAction, recordMachineGrantAction, revokeMachineGrantAction, setDecisionCoverageAction } from "@/app/actions/command-center"
 import { generateStandupAudio } from "@/app/actions/standup-audio"
 import { getManagerSessionDetail } from "@/app/actions/admin/manager-evals"
 import type { CommandCenterData, CommandCenterAction, CommandCenterSession, ManagerSessionDetail } from "@/lib/kernel/command-center"
 import { MANAGERS } from "@/lib/kernel/manager-registry"
+import { plainLabel, CHANNEL_LABEL, PRIORITY_LABEL, SEVERITY_LABEL } from "@/app/components/layout/plain-label"
 import { ManagerTalkFeed } from "./manager-talk-feed"
 import { ManagerActivityFeed } from "./manager-activity-feed"
 import { CommandBar } from "./command-bar"
 import { TwinScenarioPanel } from "./twin-scenario-panel"
 import { NetworkBenchmarksCard } from "./network-benchmarks-card"
+import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
 
 const SESSION_BADGE: Record<string, string> = {
   running:    "bg-green-100 text-green-800",
@@ -22,22 +25,8 @@ const SESSION_BADGE: Record<string, string> = {
   terminated: "bg-slate-100 text-slate-700",
   error:      "bg-red-100 text-red-800",
 }
-const QUEUE_BADGE: Record<string, string> = {
-  marketing:   "bg-purple-100 text-purple-800",
-  asset:       "bg-orange-100 text-orange-800",
-  social:      "bg-sky-100 text-sky-800",
-  newsletter:  "bg-emerald-100 text-emerald-800",
-  direct_mail: "bg-amber-100 text-amber-900",
-  ads:           "bg-rose-100 text-rose-800",
-  ad_creative:   "bg-pink-100 text-pink-800",
-  client_message:"bg-indigo-100 text-indigo-800",
-  predictive_listing:"bg-teal-100 text-teal-800",
-  transaction_task:  "bg-red-100 text-red-800",
-  transaction_smart_task: "bg-red-50 text-red-700",
-  agent_followup:    "bg-cyan-100 text-cyan-800",
-  blog:              "bg-lime-100 text-lime-800",
-  podcast:           "bg-fuchsia-100 text-fuchsia-800", held_send: "bg-yellow-100 text-yellow-900",
-}
+// WAVE 159 (round Z, lane ZC): QUEUE_BADGE (a colour chip per queue) retired with the old approval row — the decision card names
+// the queue in words (QUEUE_LABEL below) and carries colour only for urgency (DecisionCard `status`).
 const QUEUE_LABEL: Record<string, string> = {
   marketing:     "Marketing Agent",
   asset:         "Asset Manager",
@@ -54,6 +43,25 @@ const QUEUE_LABEL: Record<string, string> = {
   blog:              "Blog Post",
   podcast:           "Podcast", held_send: "Held message",
 }
+// WAVE 159 (159K1, COPY-AUDIT): English for every stored value this screen shows — never the key itself.
+/** The brokerage twin's workforce classes (lib/kernel twin workforce.totals), in display order. */
+const WORKFORCE_CLASS_LABEL = {
+  strong_listing: "strong listing agents", strong_buyer: "strong buyer agents", investor: "investor specialists",
+  bilingual: "bilingual agents", luxury_specialist: "luxury agents", overwhelmed: "overwhelmed",
+  underutilized: "with room for more work", in_development: "still developing",
+} as const
+const RETENTION_TIER_LABEL: Record<string, string> = { flight_risk: "Flight risk", at_risk: "At risk", watch: "Watch", healthy: "Healthy", stable: "Stable", engaged: "Engaged" }
+const SESSION_STATUS_LABEL: Record<string, string> = { running: "Running", idle: "Idle", terminated: "Ended", error: "Error", completed: "Completed", failed: "Failed", pending: "Waiting" }
+const CRON_STATUS_LABEL: Record<string, string> = { success: "Succeeded", succeeded: "Succeeded", completed: "Completed", failed: "Failed", error: "Failed", timeout: "Timed out", running: "Running", skipped: "Skipped", never_run: "Not run yet", unknown: "Not recorded" }
+const MESSAGE_STATUS_LABEL: Record<string, string> = { pending: "Waiting", queued: "Queued", sent: "Sent", delivered: "Delivered", failed: "Failed", draft: "Draft", approved: "Approved", rejected: "Declined", held: "Held", scheduled: "Scheduled", read: "Read", bounced: "Bounced" }
+const CURRICULUM_CATEGORY_LABEL: Record<string, string> = { lead_generation: "Lead generation", listing: "Listings", listings: "Listings", buyer: "Buyers", buyers: "Buyers", negotiation: "Negotiation", compliance: "Compliance", fair_housing: "Fair housing", contracts: "Contracts", marketing: "Marketing", technology: "Technology", mindset: "Mindset", finance: "Finance", prospecting: "Prospecting", follow_up: "Follow-up", objection_handling: "Handling objections" }
+const ENTITY_LABEL: Record<string, string> = { contact: "Contact", listing: "Listing", transaction: "Transaction", lead: "Lead", agent: "Agent", team: "Team", brokerage: "Brokerage", campaign: "Campaign", open_house: "Open house", offer: "Offer", document: "Document", video: "Video", task: "Task", mission: "Mission" }
+const AUDIENCE_LABEL: Record<string, string> = { client: "Client", seller: "Seller", buyer: "Buyer", lender: "Lender", vendor: "Vendor", agent: "Agent", title: "Title company", coop_agent: "Other side's agent", lead: "Lead" }
+const TASK_CATEGORY_LABEL: Record<string, string> = { inspection: "Inspection", appraisal: "Appraisal", financing: "Financing", title: "Title", closing: "Closing", contract: "Contract", disclosure: "Disclosures", documents: "Documents", compliance: "Compliance", communication: "Communication", marketing: "Marketing", general: "General" }
+const PROPOSED_BY_LABEL: Record<string, string> = { ai_isa: "the AI ISA", ai: "the AI team", agent: "an agent", system: "the system", cron: "a scheduled job", manager: "an AI manager", broker: "the broker", user: "a person", unknown_origin: "an unknown source" }
+/** A stored value through its label map (the shell's one display vocabulary, app/components/layout/plain-label.ts). */
+const labelOf = plainLabel
+
 // Manager display labels come from the canonical registry (single source of truth) —
 // no hand-kept map to drift from MANAGERS.
 function managerLabelForKind(kind: string | null): string {
@@ -72,8 +80,43 @@ function timeAgo(iso: string | null): string {
   return `${Math.floor(h / 24)}d ago`
 }
 
+/** The board's ONE section-heading style (wave 159 round QZ, lane FA — the reviewer: "one heading style"): the panel's editorial
+ *  serif title, never a second weight-and-size per section. */
+const CC_H2 = "font-display text-title font-normal text-vip-ink"
+
+/** One manager on duty: the pending work it is accountable for (managerBreakdown) and the state of its live sessions. */
+interface ManagerOnDuty { key: string; label: string; pending: number; breached: number; running: number; idle: number; errored: number }
+
+/**
+ * PURE — THE ONE ROSTER behind the summary tiles AND the "Managers on duty" section (wave 159 round QZ, lane FA — the reviewer
+ * read "0 running · 0 idle · 0 errored" in the tiles beside "Managers on duty" listing managers with work, and "2 supervised"
+ * beside them: three readings of "the managers" from three places). A manager is ON DUTY when it is accountable for pending
+ * work (lib/kernel/command-center.ts managerBreakdown) or has a session that has not ended (data.sessions — the same rows the
+ * Running / Idle / Errored counts are taken from). The tiles count THIS list; the section lists it. A session whose kind is not a
+ * registered manager is kept under "Other AI sessions", never dropped.
+ */
+function managersOnDuty(input: { breakdown: ReadonlyArray<{ key: string; label: string; count: number; breached: number }>; sessions: ReadonlyArray<Pick<CommandCenterSession, "agentKind" | "status">> }): ManagerOnDuty[] {
+  const roster = new Map<string, ManagerOnDuty>()
+  const row = (key: string, label: string) => {
+    const r = roster.get(key) ?? { key, label, pending: 0, breached: 0, running: 0, idle: 0, errored: 0 }
+    roster.set(key, r)
+    return r
+  }
+  for (const m of input.breakdown) { const r = row(m.key, m.label); r.pending += m.count; r.breached += m.breached }
+  for (const s of input.sessions) {
+    if (s.status !== "running" && s.status !== "idle" && s.status !== "error") continue
+    const key = s.agentKind && s.agentKind in MANAGERS ? s.agentKind : "other"
+    const r = row(key, key === "other" ? "Other AI sessions" : managerLabelForKind(key))
+    if (s.status === "running") r.running += 1
+    else if (s.status === "idle") r.idle += 1
+    else r.errored += 1
+  }
+  return [...roster.values()].filter((r) => r.pending > 0 || r.running + r.idle + r.errored > 0)
+    .sort((a, b) => b.pending - a.pending || b.running - a.running || a.label.localeCompare(b.label))
+}
+
 export function CommandCenterClient({
-  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all",
+  data, scope, scopeLabel, canSwitch = false, scopeOptions = [], currentView = "all", handled = null,
 }: {
   data: CommandCenterData
   scope: "platform" | "brokerage"
@@ -81,11 +124,24 @@ export function CommandCenterClient({
   canSwitch?: boolean
   scopeOptions?: import("./scope-switcher").ScopeOption[]
   currentView?: string
+  /** What ran without a person, and over which window — exceptions-first-panel.tsx handledAutomaticallyFor, computed on the
+   *  server from the SAME ledger count the page's headline reads. The standup and the "What the managers did" feed print this,
+   *  never a count of their own (lane FA). Null: the count is unavailable, and they say so. */
+  handled?: { count: number; when: string } | null
 }) {
-  const [actions, setActions] = useState<CommandCenterAction[]>(data.pendingActions)
-  const [summary, setSummary] = useState(data.summary)
+  // WAVE 159 (round Z, lane ZC): the decisions live in the decision rail (DecisionRail below); this board reads the SAME queue
+  // through DecisionQueueContext, so its "Pending approvals" count falls the moment the rail resolves an item.
+  const queue = useContext(DecisionQueueContext)
+  const summary = queue?.live ? { ...data.summary, pendingApprovals: queue.actions.length } : data.summary
+  const onDuty = managersOnDuty({ breakdown: data.managerBreakdown, sessions: data.sessions })
+  // The ledger's own per-manager count for the SAME window (lib/kernel/exceptions-first.ts handledAutomatically.buckets) — what
+  // each standup card says it did; only when the count itself is known.
+  const handledBy = (key: string): number | null => (handled ? (data.exceptionsFirst?.handledAutomatically.buckets.find((b) => b.key === key)?.count ?? 0) : null)
+  const handledLine = handled ? `${pluralize(handled.count, "action")} ${handled.when}` : "count unavailable"
+  // The week's one ask (lib/intelligence/manager-weekly-exec-plan.ts) — marked on its own ranked move below, never a second card.
+  const oneAsk = data.weeklyExecPlan ? data.weeklyExecPlan.oneAsk : null
 
-  // Standup card → jump to that manager's first item in the approval queue below.
+  // Standup card → jump to that manager's first item in the decision rail (DecisionRail, data-manager on each card).
   function scrollToManagerQueue(managerKey: string) {
     const el = document.querySelector(`[data-manager="${managerKey}"]`)
     if (el) {
@@ -95,24 +151,18 @@ export function CommandCenterClient({
     }
   }
 
-  function onResolved(actionId: string) {
-    setActions((prev) => {
-      const next = prev.filter((a) => a.id !== actionId)
-      setSummary((s) => ({ ...s, pendingApprovals: next.length }))
-      return next
-    })
-  }
-
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <header className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Agent Command Center</h1>
+      {/* Stacks on a phone (lane FA: at 360 / 390 the heading was squeezed beside the Viewing select, which was cut off). */}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). */}
+          <h2 className={CC_H2}>Managers and approvals</h2>
           <p className="text-sm text-muted-foreground">
-            {scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — live manager sessions + action approvals
+            {scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers&apos; live work and the approvals waiting on you
           </p>
-          <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-block text-xs text-cyan-700 underline hover:text-cyan-900">
-            ⚖️ Compliance Ledger — every outbound disposition →
+          <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-flex min-h-touch items-center text-sm text-primary underline underline-offset-2">
+            Compliance ledger: every message that went out, and why
           </a>
         </div>
         {scopeLabel && (
@@ -120,11 +170,11 @@ export function CommandCenterClient({
         )}
       </header>
 
-      {/* Summary */}
+      {/* Summary — the tiles count the ONE roster the "Managers on duty" section lists (managersOnDuty, lane FA). */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <Stat label="Running" value={summary.activeSessions} accent="text-green-700" />
-        <Stat label="Idle" value={summary.idleSessions} accent="text-amber-700" />
-        <Stat label="Errored" value={summary.erroredSessions} accent="text-red-700" />
+        <Stat label="Managers on duty" value={onDuty.length} accent="text-vip-ink" hint="With work waiting or a live session" />
+        <Stat label="Running now" value={summary.activeSessions} accent="text-green-700" hint={`${pluralize(summary.idleSessions, "idle session")}`} />
+        <Stat label="Errored" value={summary.erroredSessions} accent="text-red-700" hint="Sessions that stopped on an error" />
         <Stat label="Pending approvals" value={summary.pendingApprovals} accent="text-blue-700" />
         <Stat label="SLA breached" value={summary.breachedApprovals} accent={summary.breachedApprovals > 0 ? "text-red-700" : "text-slate-500"} />
       </div>
@@ -135,7 +185,7 @@ export function CommandCenterClient({
       {(data.clientDecisions ?? []).length > 0 && (
         <section className="rounded-lg border-2 border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 p-4 space-y-3">
           <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-semibold">🤝 Client decisions awaiting you</h2>
+            <h2 className={CC_H2}>Client decisions awaiting you</h2>
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {data.decisionVelocity?.medianHours != null && (
                 <span className="rounded-full border border-emerald-300 bg-emerald-100/60 dark:bg-emerald-900/30 px-2 py-0.5 font-medium text-emerald-800 dark:text-emerald-200">
@@ -181,17 +231,22 @@ export function CommandCenterClient({
       {data.standup.length > 0 && (
         <details className="space-y-2" open={!data.exceptionsFirst}>
           <summary className="cursor-pointer text-sm text-muted-foreground">
-            Handled automatically — {data.standup.reduce((s, l) => s + l.activity_24h, 0)} manager action{data.standup.reduce((s, l) => s + l.activity_24h, 0) === 1 ? "" : "s"} in 24h across {data.standup.length} manager{data.standup.length === 1 ? "" : "s"}
+            Handled automatically — {handledLine} · {pluralize(data.standup.length, "manager")} reporting
           </summary>
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-semibold">Manager standup — last 24 hours</h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h2 className={CC_H2}>Manager standup</h2>
             <div className="flex items-center gap-3">
               <StandupAudioButton />
               <span className="text-xs text-muted-foreground">
-                {data.standup.reduce((s, l) => s + l.needs_human, 0)} item{data.standup.reduce((s, l) => s + l.needs_human, 0) === 1 ? "" : "s"} need you
+                {(() => { const n = data.standup.reduce((s, l) => s + l.needs_human, 0); return `${pluralize(n, "item")} ${n === 1 ? "needs" : "need"} you` })()}
               </span>
             </div>
           </div>
+          <p className="text-xs text-muted-foreground">
+            {handled
+              ? `Each card says what its manager's area shows today. The count beside it is that manager's share of the ${pluralize(handled.count, "action")} recorded ${handled.when}, the same count the top of the page reads.`
+              : "Each card says what its manager's area shows today. How many actions were recorded could not be counted in this view."}
+          </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {data.standup.map((line) => (
               <Card
@@ -202,10 +257,12 @@ export function CommandCenterClient({
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <Badge className="bg-slate-900 text-white">{line.label}</Badge>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">{line.activity_24h} action{line.activity_24h === 1 ? "" : "s"}/24h</span>
+                    {handledBy(line.manager) !== null && (
+                      <span className="text-xs text-muted-foreground">{pluralize(handledBy(line.manager) ?? 0, "recorded action")}</span>
+                    )}
                     {line.reaped_24h > 0 && (
-                      <Badge className="bg-amber-600 text-white" title="Stuck items the manager's reaper caught & escalated">
-                        🪤 {line.reaped_24h} caught
+                      <Badge className="bg-amber-700 text-white" title="Stuck items the manager's reaper caught & escalated">
+                        {line.reaped_24h} caught
                       </Badge>
                     )}
                     {line.needs_human > 0 && (
@@ -220,7 +277,7 @@ export function CommandCenterClient({
                     onClick={() => scrollToManagerQueue(line.manager)}
                     className="mt-2 text-xs font-medium text-blue-700 hover:underline"
                   >
-                    Review {line.label}&apos;s {line.needs_human} item{line.needs_human === 1 ? "" : "s"} ↓
+                    Review {line.label}&apos;s {pluralize(line.needs_human, "item")} ↓
                   </button>
                 )}
               </Card>
@@ -261,15 +318,90 @@ export function CommandCenterClient({
       {/* What the managers did — the completed-work ledger: the third manager story
           (alongside the pending queue + the talking feed). One chronological,
           manager-attributed timeline composed from the per-manager stores. */}
-      <ManagerActivityFeed activity={data.managerActivity ?? []} />
+      <ManagerActivityFeed activity={data.managerActivity ?? []} handled={handled} />
 
+      {/* THE AI EXECUTIVE STANDUP — the weekly ROI-ranked org plan synthesized across every manager,
+          with the single human ask up top. The executive layer above the per-manager P&L. */}
+      {data.weeklyExecPlan && data.weeklyExecPlan.moves.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-baseline justify-between gap-3 flex-wrap">
+            <h2 className={CC_H2}>AI Executive Standup — your week, ranked by impact</h2>
+            {data.weeklyExecPlan.totalKnownImpactCents > 0 && (
+              <span className="text-sm font-semibold text-green-700">
+                ~${Math.round(data.weeklyExecPlan.totalKnownImpactCents / 100).toLocaleString()} in play
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground">{data.weeklyExecPlan.headline}</p>
+
+          {/* The one ask IS one of the ranked moves (lib/intelligence/manager-weekly-exec-plan.ts: the first move that needs a
+              person) — marked in place, never printed twice (lane FA: the reviewer read it as a card AND as move 1). */}
+          <div className="space-y-2">
+            {data.weeklyExecPlan.moves.map((mv) => {
+              const band = mv.impactBand === "high" ? "text-red-700 bg-red-50" : mv.impactBand === "medium" ? "text-amber-700 bg-amber-50" : "text-slate-600 bg-slate-50"
+              const dollars = mv.estimatedImpactCents ? `$${Math.round(mv.estimatedImpactCents / 100).toLocaleString()}` : mv.impactBand
+              const isAsk = !!oneAsk && oneAsk.rank === mv.rank && oneAsk.kind === mv.kind
+              return (
+                <Card key={`${mv.kind}-${mv.rank}-${mv.entityId ?? mv.manager}`} className={"p-3" + (isAsk ? " border-l-4 border-l-indigo-500 bg-indigo-50/50" : "")}>
+                  <div className="flex items-start gap-3">
+                    <span className="w-7 h-7 shrink-0 rounded-full bg-slate-900 text-white text-sm font-bold flex items-center justify-center">{mv.rank}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold">{mv.title}</span>
+                        <Badge className="bg-slate-100 text-slate-700">{mv.managerLabel}</Badge>
+                        {isAsk ? <Badge className="bg-indigo-600 text-white">The one ask</Badge> : mv.needsHuman && <Badge className="bg-indigo-100 text-indigo-800">needs you</Badge>}
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1">{mv.why}</p>
+                    </div>
+                    <span className={"shrink-0 text-xs font-semibold px-2 py-1 rounded " + band} title={`Impact band: ${mv.impactBand}`}>{dollars}</span>
+                  </div>
+                </Card>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Managers on duty — the SAME roster the "Managers on duty" tile counts (managersOnDuty): every pending activity is owned
+          by an accountable manager, and a manager with a live session is on duty too. */}
+      {onDuty.length > 0 && (
+        <section className="space-y-2" aria-labelledby="managers-on-duty-heading">
+          <h2 id="managers-on-duty-heading" className={CC_H2}>Managers on duty</h2>
+          <div className="flex flex-wrap gap-2">
+            {onDuty.map((m) => (
+              <Card key={m.key} className="px-3 py-2 flex flex-wrap items-center gap-2" title={(MANAGERS as Record<string, { domain?: string }>)[m.key]?.domain ?? ""} data-on-duty={m.key}>
+                <Badge className="bg-slate-900 text-white">{m.label}</Badge>
+                <span className="text-sm font-semibold">{m.pending}</span>
+                <span className="text-xs text-muted-foreground">pending</span>
+                {m.breached > 0 && <Badge className="bg-red-100 text-red-800">{m.breached} breached</Badge>}
+                {m.running + m.idle + m.errored > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    {[m.running ? `${m.running} running` : null, m.idle ? `${m.idle} idle` : null, m.errored ? `${m.errored} errored` : null].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* MORE INSIGHT (wave 159 round QZ, lane FA — the reviewer: the page ran on for screens of analytics below the work). The
+          board's analytic sections — what the AI team delivered and earned, the twin, the ledgers, benchmarks, people health,
+          skills, revenue share, the curriculum, the weekly P&L, the heartbeat and the manager sessions — sit under ONE collapsed
+          disclosure. Every one is still rendered and reachable; nothing was deleted. */}
+      <details id="more-insight" className="rounded-panel border border-border bg-card p-4 shadow-panel sm:p-5">
+        <summary className="cursor-pointer rounded-md font-display text-title font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          More insight
+          <span className="ml-2 font-sans text-sm text-muted-foreground">earnings, people, skills, the weekly P&amp;L and the managers&apos; sessions</span>
+        </summary>
+        <div className="mt-5 space-y-6">
       {/* Unified governed-deliverables rail — every loop's gate proposals in one glance.
           The proof-of-system view: N AI deliverables this week, every one human-approved
           before it shipped. */}
       {data.deliverables && data.deliverables.totals.total > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Governed deliverables — last 7 days</h2>
+            <h2 className={CC_H2}>Governed deliverables — last 7 days</h2>
             <span className="text-xs text-muted-foreground">across all manager loops</span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -301,7 +433,7 @@ export function CommandCenterClient({
       {data.roiLedger && data.roiLedger.headline && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">What your AI team earned</h2>
+            <h2 className={CC_H2}>What your AI team earned</h2>
             <span className="text-xs text-muted-foreground">last {data.roiLedger.periodDays} days · from the ledgers</span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -338,15 +470,15 @@ export function CommandCenterClient({
       {data.brokerageTwin?.workforce && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Brokerage twin — workforce</h2>
+            <h2 className={CC_H2}>Brokerage twin — workforce</h2>
             <span className="text-xs text-muted-foreground">as of {data.brokerageTwin.at.slice(0, 16).replace("T", " ")} · thresholds from {data.brokerageTwin.workforce.thresholdsSource === "policy" ? "tenant policy" : "platform defaults"}</span>
           </div>
           <Card className="p-4 space-y-2">
             <div className="text-sm">
               {data.brokerageTwin.workforce.agents.length} agent{data.brokerageTwin.workforce.agents.length === 1 ? "" : "s"} profiled —{" "}
-              {(["strong_listing", "strong_buyer", "investor", "bilingual", "luxury_specialist", "overwhelmed", "underutilized", "in_development"] as const)
+              {(Object.keys(WORKFORCE_CLASS_LABEL) as Array<keyof typeof WORKFORCE_CLASS_LABEL>)
                 .filter((k) => (data.brokerageTwin!.workforce.totals[k] ?? 0) > 0)
-                .map((k) => `${data.brokerageTwin!.workforce.totals[k]} ${k.replace("_specialist", "").replace(/_/g, " ")}`)
+                .map((k) => `${data.brokerageTwin!.workforce.totals[k]} ${WORKFORCE_CLASS_LABEL[k]}`)
                 .join(" · ") || "no classification met its threshold yet"}
             </div>
             {data.brokerageTwin.workforce.territories.filter((t) => t.trend === "up").length > 0 && (
@@ -354,8 +486,12 @@ export function CommandCenterClient({
                 Seller demand rising: {data.brokerageTwin.workforce.territories.filter((t) => t.trend === "up").map((t) => `${t.territory} (${t.sellerContactsPrev30d}→${t.sellerContacts30d} seller leads, ${t.agentsWithHeadroom} serving with headroom${t.luxuryShare30d >= 0.3 ? `, ${Math.round(t.luxuryShare30d * 100)}% luxury` : ""})`).join("; ")} — recruiting needs are held on the Missions card until you approve them.
               </div>
             )}
+            {/* The twin's blind spots are stored identifiers (a ledger action, a loader name, a withheld slice) — said here as ONE plain
+                sentence; the identifiers ride only in the tooltip, for support (lane FA — the reviewer read the raw names). */}
             {data.brokerageTwin.blindSpots.length > 0 && (
-              <div className="text-xs text-muted-foreground">Blind spots: {data.brokerageTwin.blindSpots.slice(0, 3).join(" · ")}{data.brokerageTwin.blindSpots.length > 3 ? ` · +${data.brokerageTwin.blindSpots.length - 3}` : ""}</div>
+              <div className="text-xs text-muted-foreground" title={data.brokerageTwin.blindSpots.join("\n")}>
+                {`Some of what feeds this picture is not recorded yet (${pluralize(data.brokerageTwin.blindSpots.length, "gap")}), so a classification can miss an agent it should include. Hover for the details support needs.`}
+              </div>
             )}
             {/* Wave 107D — the what-if engine on this twin (app/actions/twin-scenario.ts; simulation only). */}
             <TwinScenarioPanel territories={data.brokerageTwin.workforce.territories.map((t) => t.territory)} />
@@ -369,7 +505,7 @@ export function CommandCenterClient({
       {data.economicGraph && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Ledger truth — contribution margin</h2>
+            <h2 className={CC_H2}>Ledger truth — contribution margin</h2>
             <span className="text-xs text-muted-foreground">since {data.economicGraph.since.slice(0, 10)} · {data.economicGraph.closings} closings · from the ledgers{data.economicGraph.measured ? "" : " · a read was refused (floor)"}</span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -402,7 +538,7 @@ export function CommandCenterClient({
       {data.roiLedger?.ledgerAttribution && data.roiLedger.ledgerAttribution.outcomes > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold">What produced the revenue</h2>
+            <h2 className={CC_H2}>What produced the revenue</h2>
             <span className="text-xs text-muted-foreground">
               {data.roiLedger.ledgerAttribution.credited} of {data.roiLedger.ledgerAttribution.outcomes} outcomes credited to a preceding action · last {data.roiLedger.periodDays} days
             </span>
@@ -439,7 +575,7 @@ export function CommandCenterClient({
       {data.retentionBoard && data.retentionBoard.scored > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Agent retention board — flight risk</h2>
+            <h2 className={CC_H2}>Agent retention board — flight risk</h2>
             <span className="text-xs text-muted-foreground">
               {data.retentionBoard.scored} scored{data.retentionBoard.asOf ? ` · as of ${data.retentionBoard.asOf}` : ""}
             </span>
@@ -479,7 +615,7 @@ export function CommandCenterClient({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium truncate">{a.name}</span>
-                        <Badge className={risky ? "bg-red-600 text-white" : a.tier === "watch" ? "bg-amber-500 text-white" : "bg-slate-900 text-white"}>{a.tier.replace(/_/g, " ")}</Badge>
+                        <Badge className={risky ? "bg-red-600 text-white" : a.tier === "watch" ? "bg-amber-700 text-white" : "bg-slate-900 text-white"}>{labelOf(RETENTION_TIER_LABEL, a.tier)}</Badge>
                         {a.trend && a.trend !== "stable" && (
                           <span className={"text-[11px] font-medium " + (a.trend === "declining" ? "text-red-700" : "text-green-700")}>
                             {a.trend === "declining" ? "▼ declining" : "▲ improving"}
@@ -522,8 +658,8 @@ export function CommandCenterClient({
       {data.skillBoard && data.skillBoard.scored > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Skill freshness — keep the team sharp</h2>
-            <span className="text-xs text-muted-foreground">{data.skillBoard.scored} agents</span>
+            <h2 className={CC_H2}>Skill freshness — keep the team sharp</h2>
+            <span className="text-xs text-muted-foreground">{pluralize(data.skillBoard.scored, "agent")}</span>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <Card className={"p-4 " + (data.skillBoard.needRefresh > 0 ? "border-amber-300 bg-amber-50/40" : "")}>
@@ -536,12 +672,10 @@ export function CommandCenterClient({
           {data.skillBoard.agents.length > 0 && (
             <div className="space-y-1.5">
               {data.skillBoard.agents.map((a) => (
-                <Card key={a.agentId} className={"p-3 flex items-center justify-between gap-3 " + (a.worst === "stale" ? "border-amber-200" : "")}>
-                  <span className="text-sm font-medium truncate">{a.name}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs text-muted-foreground truncate max-w-[16rem]">{a.areas.join(" · ")}</span>
-                    <Badge className={a.worst === "stale" ? "bg-amber-600 text-white" : a.worst === "untested" ? "bg-slate-500 text-white" : "bg-slate-900 text-white"}>{a.worst === "untested" ? "unproven" : a.worst}</Badge>
-                  </div>
+                <Card key={a.agentId} className={"p-3 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 " + (a.worst === "stale" ? "border-amber-200" : "")}>
+                  <span className="text-sm font-medium break-words">{a.name}</span>
+                  <Badge className={"justify-self-end " + (a.worst === "stale" ? "bg-amber-700 text-white" : a.worst === "untested" ? "bg-slate-500 text-white" : "bg-slate-900 text-white")}>{a.worst === "untested" ? "unproven" : a.worst}</Badge>
+                  <span className="col-span-2 text-xs text-muted-foreground break-words">{a.areas.join(" · ")}</span>
                 </Card>
               ))}
             </div>
@@ -553,14 +687,14 @@ export function CommandCenterClient({
               <div className="flex items-baseline justify-between">
                 <span className="text-sm font-medium">Competency gaps</span>
                 <span className="text-xs text-muted-foreground">
-                  {data.skillBoard.competency.withGaps} of {data.skillBoard.competency.scored} agents
+                  {data.skillBoard.competency.withGaps} of {pluralize(data.skillBoard.competency.scored, "agent")}
                   {data.skillBoard.competency.topGap ? ` · most common: ${data.skillBoard.competency.topGap}` : ""}
                 </span>
               </div>
               {data.skillBoard.competency.agents.map((a) => (
-                <div key={a.agentId} className="flex items-center justify-between gap-3 text-xs">
-                  <span className="font-medium truncate">{a.name}{a.overall != null ? ` · ${a.overall}/100` : ""}</span>
-                  <span className="text-muted-foreground truncate max-w-[22rem]">{a.gaps.join(" · ")}</span>
+                <div key={a.agentId} className="flex flex-col gap-0.5 text-xs sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                  <span className="font-medium break-words">{a.name}{a.overall != null ? ` · ${a.overall}/100` : ""}</span>
+                  <span className="text-muted-foreground break-words sm:text-right">{a.gaps.join(" · ")}</span>
                 </div>
               ))}
             </Card>
@@ -573,7 +707,7 @@ export function CommandCenterClient({
       {data.revenueShareBoard && (data.revenueShareBoard.totalShared > 0 || data.revenueShareBoard.activeRelationships > 0) && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">Revenue share — the recruiting growth engine</h2>
+            <h2 className={CC_H2}>Revenue share — the recruiting growth engine</h2>
             <span className="text-xs text-muted-foreground">trailing 12 months</span>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -603,7 +737,7 @@ export function CommandCenterClient({
       {data.curriculumBoard && data.curriculumBoard.pending > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-semibold">AI-authored curriculum — pending review</h2>
+            <h2 className={CC_H2}>AI-authored curriculum — pending review</h2>
             <span className="text-xs text-muted-foreground">{data.curriculumBoard.pending} draft{data.curriculumBoard.pending === 1 ? "" : "s"} from real knowledge gaps</span>
           </div>
           <div className="space-y-1.5">
@@ -612,7 +746,7 @@ export function CommandCenterClient({
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium truncate">{d.title}</span>
                   <div className="flex items-center gap-2 shrink-0">
-                    {d.category && <Badge className="bg-slate-900 text-white">{d.category.replace(/_/g, " ")}</Badge>}
+                    {d.category && <Badge className="bg-slate-900 text-white">{labelOf(CURRICULUM_CATEGORY_LABEL, d.category)}</Badge>}
                     <span className="text-xs text-muted-foreground">{d.lessonCount} lesson{d.lessonCount === 1 ? "" : "s"} · {d.quizCount} quiz</span>
                   </div>
                 </div>
@@ -623,61 +757,11 @@ export function CommandCenterClient({
         </section>
       )}
 
-      {/* THE AI EXECUTIVE STANDUP — the weekly ROI-ranked org plan synthesized across every manager,
-          with the single human ask up top. The executive layer above the per-manager P&L. */}
-      {data.weeklyExecPlan && data.weeklyExecPlan.moves.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-baseline justify-between gap-3 flex-wrap">
-            <h2 className="text-lg font-semibold">🎯 AI Executive Standup — your week, ranked by impact</h2>
-            {data.weeklyExecPlan.totalKnownImpactCents > 0 && (
-              <span className="text-sm font-semibold text-green-700">
-                ~${Math.round(data.weeklyExecPlan.totalKnownImpactCents / 100).toLocaleString()} in play
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">{data.weeklyExecPlan.headline}</p>
-
-          {data.weeklyExecPlan.oneAsk && (
-            <Card className="p-4 border-l-4 border-l-indigo-500 bg-indigo-50/50">
-              <div className="flex items-center gap-2 mb-1">
-                <Badge className="bg-indigo-600 text-white">The one ask</Badge>
-                <Badge className="bg-slate-900 text-white">{data.weeklyExecPlan.oneAsk.managerLabel}</Badge>
-              </div>
-              <p className="text-sm font-semibold text-foreground">{data.weeklyExecPlan.oneAsk.title}</p>
-              <p className="text-xs text-muted-foreground mt-1">{data.weeklyExecPlan.oneAsk.why}</p>
-            </Card>
-          )}
-
-          <div className="space-y-2">
-            {data.weeklyExecPlan.moves.map((mv) => {
-              const band = mv.impactBand === "high" ? "text-red-700 bg-red-50" : mv.impactBand === "medium" ? "text-amber-700 bg-amber-50" : "text-slate-600 bg-slate-50"
-              const dollars = mv.estimatedImpactCents ? `$${Math.round(mv.estimatedImpactCents / 100).toLocaleString()}` : mv.impactBand
-              return (
-                <Card key={`${mv.kind}-${mv.rank}-${mv.entityId ?? mv.manager}`} className="p-3">
-                  <div className="flex items-start gap-3">
-                    <span className="w-7 h-7 shrink-0 rounded-full bg-slate-900 text-white text-sm font-bold flex items-center justify-center">{mv.rank}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-semibold">{mv.title}</span>
-                        <Badge className="bg-slate-100 text-slate-700">{mv.managerLabel}</Badge>
-                        {mv.needsHuman && <Badge className="bg-indigo-100 text-indigo-800">needs you</Badge>}
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-1">{mv.why}</p>
-                    </div>
-                    <span className={"shrink-0 text-xs font-semibold px-2 py-1 rounded " + band} title={`Impact band: ${mv.impactBand}`}>{dollars}</span>
-                  </div>
-                </Card>
-              )
-            })}
-          </div>
-        </section>
-      )}
-
       {/* Manager Weekly P&L — the outcome layer: what each manager PRODUCED this week
           vs the prior week. Proves the AI workforce moves the business, not just acts. */}
       {data.weeklyPnl.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-lg font-semibold">Manager weekly P&amp;L — production vs last week</h2>
+          <h2 className={CC_H2}>Manager weekly P&amp;L — production vs last week</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {data.weeklyPnl.map((card) => (
               <Card key={card.manager} className="p-4" title={MANAGERS[card.manager]?.domain ?? ""}>
@@ -719,35 +803,18 @@ export function CommandCenterClient({
         </section>
       )}
 
-      {/* Managers on duty — every pending activity is owned by an accountable manager */}
-      {data.managerBreakdown.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-lg font-semibold">Managers on duty</h2>
-          <div className="flex flex-wrap gap-2">
-            {data.managerBreakdown.map((m) => (
-              <Card key={m.key} className="px-3 py-2 flex items-center gap-2" title={MANAGERS[m.key]?.domain ?? ""}>
-                <Badge className="bg-slate-900 text-white">{m.label}</Badge>
-                <span className="text-sm font-semibold">{m.count}</span>
-                <span className="text-xs text-muted-foreground">pending</span>
-                {m.breached > 0 && <Badge className="bg-red-100 text-red-800">{m.breached} breached</Badge>}
-              </Card>
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* Heartbeat — every scheduled loop that ran is owned by an accountable manager
           (resolveCronManager). The cron owner had no product reader before this. */}
       {(data.cronOwners ?? []).length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-lg font-semibold">Heartbeat — who runs each loop</h2>
+          <h2 className={CC_H2}>Heartbeat — who runs each loop</h2>
           <div className="flex flex-wrap gap-2">
             {data.cronOwners.map((c) => (
               <Card key={c.cronPath} className="px-3 py-2 flex items-center gap-2" title={`${c.cronPath} · ${MANAGERS[c.managerKey]?.domain ?? ""}`}>
                 <Badge className="bg-slate-900 text-white">{c.managerLabel}</Badge>
                 <span className="text-sm">{c.cronName}</span>
                 <Badge className={c.status === "failed" ? "bg-red-100 text-red-800" : c.status === "running" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}>
-                  {c.status ?? "unknown"}
+                  {labelOf(CRON_STATUS_LABEL, c.status ?? "unknown")}
                 </Badge>
                 {c.startedAt && (
                   <span className="text-xs text-muted-foreground">{new Date(c.startedAt).toLocaleString()}</span>
@@ -758,33 +825,27 @@ export function CommandCenterClient({
         </section>
       )}
 
-      {/* Approval queue */}
-      <section id="approval-queue" className="space-y-3">
-        <h2 className="text-lg font-semibold">Approval queue</h2>
-        {actions.length === 0 ? (
-          <Card className="p-6 text-sm text-muted-foreground">No actions awaiting approval.</Card>
-        ) : (
-          actions.map((a) => (
-            <div key={a.id} data-manager={a.managerKey}>
-              <ActionRow action={a} onResolved={onResolved} />
-            </div>
-          ))
-        )}
-      </section>
+      {/* WAVE 159 (round Z, lane ZC) — TOMBSTONE: the approval queue that stood here MOVED, whole, to the decision rail —
+          DecisionRail in this file (section id="approval-queue"), which page.tsx mounts in the exceptions-first panel's rail
+          slot so the decisions sit beside the work. Same door (approveAgentAction / rejectAgentAction), same held-message
+          totals and paging, same per-queue previews; the card now also says why, how fresh, who owns it and by when. */}
 
       {/* Sessions — with the status filter + per-session drill-down merged from
           the retired /api/admin/agents/sessions route (§1.1): last-message
           preview on the row, and a click opens the rubric-evaluation drawer. */}
       <SessionsSection sessions={data.sessions} />
+        </div>
+      </details>
     </div>
   )
 }
 
-function Stat({ label, value, accent }: { label: string; value: number; accent: string }) {
+function Stat({ label, value, accent, hint }: { label: string; value: number; accent: string; hint?: string }) {
   return (
     <Card className="p-4">
       <div className={`text-3xl font-bold ${accent}`}>{value}</div>
       <div className="text-xs uppercase tracking-wide text-muted-foreground mt-1">{label}</div>
+      {hint ? <div className="mt-1 text-xs text-muted-foreground">{hint}</div> : null}
     </Card>
   )
 }
@@ -803,7 +864,7 @@ function SessionsSection({ sessions }: { sessions: CommandCenterSession[] }) {
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h2 className="text-lg font-semibold">Manager sessions</h2>
+        <h2 className={CC_H2}>Manager sessions</h2>
         <div className="flex flex-wrap gap-1.5">
           {SESSION_FILTERS.map((f) => (
             <button
@@ -863,7 +924,7 @@ function SessionRow({ session }: { session: CommandCenterSession }) {
         <div className="min-w-0">
           <div className="font-medium">{managerLabelForKind(session.agentKind)}</div>
           <div className="text-xs text-muted-foreground">
-            {session.entityType} · {session.entityId.slice(0, 8)}… · last event {timeAgo(session.lastEventAt)}
+            {labelOf(ENTITY_LABEL, session.entityType, "Record")} · last event {timeAgo(session.lastEventAt)}
           </div>
           {session.lastAgentMessage && (
             <p className="mt-1 text-xs text-muted-foreground line-clamp-2">
@@ -872,7 +933,7 @@ function SessionRow({ session }: { session: CommandCenterSession }) {
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <Badge className={SESSION_BADGE[session.status] ?? "bg-slate-100 text-slate-700"}>{session.status}</Badge>
+          <Badge className={SESSION_BADGE[session.status] ?? "bg-slate-100 text-slate-700"}>{labelOf(SESSION_STATUS_LABEL, session.status)}</Badge>
           <span className="text-xs text-muted-foreground">{open ? "▲" : "▼"}</span>
         </div>
       </button>
@@ -885,7 +946,7 @@ function SessionRow({ session }: { session: CommandCenterSession }) {
             <>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 {detail.model && <span>model: <span className="font-medium text-foreground">{detail.model}</span></span>}
-                {detail.agentKind && <span>kind: {detail.agentKind}</span>}
+                {detail.agentKind && <span>manager: {managerLabelForKind(detail.agentKind)}</span>}
                 {detail.anthropicAgentId && <span>agent: {detail.anthropicAgentId.slice(0, 18)}…</span>}
                 {detail.stopReason && <span>stop reason: {detail.stopReason}</span>}
                 {detail.endedAt && <span>ended {timeAgo(detail.endedAt)}</span>}
@@ -934,9 +995,9 @@ function SessionRow({ session }: { session: CommandCenterSession }) {
                     {detail.clientMessages.map((m) => (
                       <li key={m.id} className="rounded border bg-background p-2 text-xs">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Badge className="bg-slate-100 text-slate-700">{m.status ?? "proposed"}</Badge>
+                          <Badge className="bg-slate-100 text-slate-700">{labelOf(MESSAGE_STATUS_LABEL, m.status ?? "proposed")}</Badge>
                           <span className="text-muted-foreground">
-                            {m.audience ?? "client"} · {m.channel ?? "portal"}
+                            {labelOf(AUDIENCE_LABEL, m.audience ?? "client")} · {labelOf(CHANNEL_LABEL, m.channel ?? "portal")}
                           </span>
                           {m.proposedAt && <span className="text-muted-foreground">{timeAgo(m.proposedAt)}</span>}
                         </div>
@@ -1139,7 +1200,7 @@ function PredictiveTouchPreview({ input }: { input: Record<string, unknown> }) {
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Review before it reaches the homeowner</span>
-        <Badge className="bg-teal-100 text-teal-800">{String(input.channel ?? "outreach")} · PLS {String(input.pls_score ?? "?")}</Badge>
+        <Badge className="bg-teal-100 text-teal-800">{labelOf(CHANNEL_LABEL, typeof input.channel === "string" ? input.channel : null, "Outreach")} · likely-to-sell score {String(input.pls_score ?? "not scored")}</Badge>
       </div>
       {!!subject && <div className="text-sm font-medium">{subject}</div>}
       {!!body ? <p className="text-sm whitespace-pre-wrap">{body}</p> : <p className="text-xs text-muted-foreground italic">Message is AI-drafted at send time; approving queues it (compliance-checked before it goes out).</p>}
@@ -1152,7 +1213,7 @@ function TransactionTaskPreview({ input }: { input: Record<string, unknown> }) {
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>At-risk on a transaction</span>
-        {!!input.severity && <Badge className="bg-red-100 text-red-800">{String(input.severity)}</Badge>}
+        {!!input.severity && <Badge className="bg-red-100 text-red-800">{labelOf(SEVERITY_LABEL, String(input.severity))}</Badge>}
       </div>
       {!!input.headline && <div className="text-sm font-medium">{String(input.headline)}</div>}
       {!!input.detail && <p className="text-sm whitespace-pre-wrap">{String(input.detail)}</p>}
@@ -1170,7 +1231,7 @@ function FollowupPreview({ input }: { input: Record<string, unknown> }) {
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Scheduled follow-up</span>
-        {!!input.priority && <Badge className="bg-cyan-100 text-cyan-800">{String(input.priority)}</Badge>}
+        {!!input.priority && <Badge className="bg-cyan-100 text-cyan-800">{labelOf(PRIORITY_LABEL, String(input.priority))}</Badge>}
       </div>
       {!!input.title && <div className="text-sm font-medium">{String(input.title)}</div>}
       {!!input.description && <p className="text-sm whitespace-pre-wrap">{String(input.description)}</p>}
@@ -1184,13 +1245,13 @@ function SmartTaskPreview({ input }: { input: Record<string, unknown> }) {
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Open deal to-do</span>
-        {!!input.priority && <Badge className="bg-red-50 text-red-700">{String(input.priority)}</Badge>}
+        {!!input.priority && <Badge className="bg-red-50 text-red-700">{labelOf(PRIORITY_LABEL, String(input.priority))}</Badge>}
         {!!input.ai_generated && <Badge className="bg-purple-100 text-purple-800">AI-suggested</Badge>}
       </div>
       {!!input.title && <div className="text-sm font-medium">{String(input.title)}</div>}
       {!!input.description && <p className="text-sm whitespace-pre-wrap">{String(input.description)}</p>}
       <div className="text-[11px] text-muted-foreground">
-        {!!input.category && <>{String(input.category)} · </>}
+        {!!input.category && <>{labelOf(TASK_CATEGORY_LABEL, String(input.category))} · </>}
         {!!input.assigned_to && <>Assigned: {String(input.assigned_to)} · </>}
         {!!input.due_date && <>Due {new Date(String(input.due_date)).toLocaleDateString()}</>}
       </div>
@@ -1224,14 +1285,360 @@ function PodcastPreview({ input }: { input: Record<string, unknown> }) {
   )
 }
 
-function ActionRow({ action, onResolved }: { action: CommandCenterAction; onResolved: (id: string) => void }) {
+// ─── The decision rail (wave 159 round Z, lane ZC — DIRECTIVE §2A / §12.1; gates Z01, Z02, Z22) ─────────────────────────────
+// The arbiter's pending decisions as cards that say WHY (the manager's stated reason, labelled as its reasoning and never as a
+// checked fact), how fresh the proposal is, the manager's own confidence when it gave one, the next step, who owns it and by
+// when — and, only for a seat the decision door admits, Approve / Edit / Reject. The buttons call the ONE existing door
+// (app/actions/command-center.ts approveAgentAction / rejectAgentAction); this file adds no door. Who may decide is computed
+// server-side (exceptions-first-panel.tsx decisionRailFor, the door's own roster), so a seat the door refuses is never handed a
+// button: review seats read the cards, platform staff read totals and act through audited act-as.
+
+/** `held` — approved, but the step did not go ahead (the door answered "skipped": the item was no longer waiting, or what it acts
+ *  on was gone), so nothing went out. It leaves the queue like a decision, and never reads as a plain "Approved". */
+type DecisionVerdict = "approved" | "edited" | "rejected" | "held"
+type DecidedEntry = { id: string; title: string; verdict: DecisionVerdict; note?: string | null }
+interface DecisionQueue {
+  actions: CommandCenterAction[]
+  setActions: Dispatch<SetStateAction<CommandCenterAction[]>>
+  /** The rail's count drives the board's "Pending approvals" stat — false for platform staff, whose rail holds no items. */
+  live: boolean
+  decided: DecidedEntry[]
+  record: (entry: DecidedEntry) => void
+}
+const DecisionQueueContext = createContext<DecisionQueue | null>(null)
+
+/** The ONE queue state the rail and the board share (the board's stat reads it; the rail resolves into it). */
+export function DecisionQueueProvider({ initial, live = true, children }: { initial: CommandCenterAction[]; live?: boolean; children: ReactNode }) {
+  const [actions, setActions] = useState<CommandCenterAction[]>(initial)
+  const [decided, setDecided] = useState<DecisionQueue["decided"]>([])
+  const value = useMemo<DecisionQueue>(() => ({
+    actions, setActions, live, decided,
+    record: (entry) => setDecided((cur) => [entry, ...cur.filter((d) => d.id !== entry.id)].slice(0, 5)),
+  }), [actions, live, decided])
+  return <DecisionQueueContext.Provider value={value}>{children}</DecisionQueueContext.Provider>
+}
+
+const RAIL_FIRST = 3
+const RAIL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+const CONTENT_QUEUE_KEYS = new Set(["marketing", "asset", "ads", "social", "newsletter", "direct_mail", "ad_creative"])
+const VERDICT_WORDS: Record<DecisionVerdict, string> = { approved: "Approved", edited: "Edited and approved", rejected: "Rejected", held: "Approved — did not go ahead" }
+const VERDICT_CHIP: Record<DecisionVerdict, string> = { approved: "bg-vip-success text-white", edited: "bg-vip-success text-white", rejected: "bg-vip-sand text-vip-ink", held: "bg-vip-caution text-white" }
+
+const textOf = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
+
+function hoursWords(h: number): string {
+  const x = Math.max(0, h)
+  if (x < 1) return "under an hour"
+  if (x < 48) { const r = Math.round(x); return `${r} hour${r === 1 ? "" : "s"}` }
+  return `${Math.round(x / 24)} days`
+}
+
+const capFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+
+/** A door's or an executor's reason, in plain words: the raw tokens the decision paths answer with ("Action already approved",
+ *  "not found", "row not in proposed/approved state", "… or tenant mismatch") become sentences, and no id or snake_case reaches
+ *  the page. A reason that is already a sentence passes through. */
+function plainReason(raw: string | null): string | null {
+  if (!raw) return null
+  const t = raw.trim()
+  if (/^action already \w+$|not in (?:proposed|pending)|proposed\/approved state|already actioned|already released/i.test(t)) return "Someone already decided this item, so it is no longer waiting."
+  if (/^(?:action )?not found$/i.test(t)) return "This item is no longer in your queue."
+  if (/tenant mismatch/i.test(t)) return "What it acts on is not in your brokerage."
+  if (/^(?:action )?outside your brokerage$/i.test(t)) return "This item is not in your brokerage."
+  if (/^unknown queue$/i.test(t)) return "This kind of item cannot be decided here."
+  if (/^not authenticated$/i.test(t)) return "Your session has ended — sign in again."
+  if (/^(?:forbidden|unauthorized|not authorized to approve agent actions)$/i.test(t)) return "Your seat may not decide this item."
+  const s = t
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "an item")
+    .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (m) => m.replace(/_/g, " "))
+  return capFirst(/[.!?]$/.test(s) ? s : `${s}.`)
+}
+
+type DecisionOutcome =
+  | { kind: "done"; verdict: DecisionVerdict; note: string | null }
+  | { kind: "refused" | "failed"; message: string }
+/**
+ * PURE — what one decision's answer from the door MEANS, worded by its status (round Z review, finding C3). The reason is read
+ * where each path puts it — `error` (gates, reach, content, held sends) or `result.error` / `result.reason` (the client-message
+ * send and the scoped executors) — so a refusal never renders as the generic failure, and an approve the executor answered
+ * "skipped" (ok, but nothing went ahead) never renders as "Approved":
+ *   · done    — the door decided it; `held` when an approve did not go ahead (it leaves the queue, with the reason);
+ *   · failed  — status "failed": the step ran and did not finish, so nothing went out;
+ *   · refused — anything else not ok: a gate, a reach rule or a stale item refused it, so nothing was decided.
+ * @proofSeam test:wave159-zrc (wave 159 round Z review repair) drives decisionOutcomeOf directly on fixture inputs; its production caller is in this file. */
+export function decisionOutcomeOf(kind: "approve" | "reject", res: { ok?: boolean; status?: unknown; error?: unknown; result?: unknown }, edited: boolean): DecisionOutcome {
+  const r = res.result && typeof res.result === "object" ? (res.result as Record<string, unknown>) : {}
+  const reason = plainReason(textOf(res.error) ?? textOf(r.error) ?? textOf(r.reason))
+  if (kind === "approve" && res.status === "skipped") return { kind: "done", verdict: "held", note: reason ?? "It was no longer waiting, so nothing went out." }
+  if (res.ok) return { kind: "done", verdict: kind === "reject" ? "rejected" : edited ? "edited" : "approved", note: null }
+  const then = reason ? ` ${reason}` : ""
+  if (res.status === "failed") return { kind: "failed", message: `${kind === "approve" ? "The approval ran but did not finish, so nothing went out." : "The rejection did not finish, so the item is still waiting."}${then}` }
+  return { kind: "refused", message: `${kind === "approve" ? "Refused — nothing was approved or sent." : "Refused — the item was not rejected and is still waiting."}${then}` }
+}
+
+/** The loader's clock for this item (proposedAt + the age it measured) — deterministic, so a server render and the browser
+ *  agree, and nothing here reads the wall clock. */
+function loaderNowMs(a: CommandCenterAction): number | null {
+  const p = a.proposedAt ? Date.parse(a.proposedAt) : NaN
+  return Number.isFinite(p) ? p + a.ageHours * 3_600_000 : null
+}
+
+/** By when, in words: a held message's review window, a release's first-touch deadline, else the approval target (24 hours,
+ *  lib/kernel/approval-sla.ts). */
+function deadlineOf(a: CommandCenterAction, expiredHold: boolean): { text: string; late: boolean } {
+  if (expiredHold) return { text: "Window closed; not sent", late: true }
+  const iso = a.queue === "held_send" ? textOf(a.actionInput.expires_at)
+    : a.actionType === "approve_prelisting_delivery" ? (textOf(a.actionInput.release_deadline_at) ?? textOf(a.actionInput.appointment_at)) : null
+  const now = loaderNowMs(a)
+  if (iso && now !== null && Number.isFinite(Date.parse(iso))) {
+    const left = (Date.parse(iso) - now) / 3_600_000
+    return left <= 0 ? { text: capFirst(`${hoursWords(-left)} overdue`), late: true } : { text: `Due in ${hoursWords(left)}`, late: left <= 24 }
+  }
+  const left = 24 - a.ageHours
+  return left <= 0 ? { text: capFirst(`${hoursWords(-left)} overdue`), late: true } : { text: `Due in ${hoursWords(left)}`, late: a.slaLevel !== "ok" }
+}
+
+function freshnessOf(a: CommandCenterAction): string {
+  if (!a.proposedAt) return "Proposal time not recorded"
+  return a.ageHours > 72 ? `Proposed ${hoursWords(a.ageHours)} ago; recheck the facts` : `Proposed ${hoursWords(a.ageHours)} ago`
+}
+
+/** The manager's OWN confidence, only when it stated one — never a number this screen made up. */
+function confidenceOf(input: Record<string, unknown>): string {
+  const raw = input.confidence
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : NaN
+  if (!Number.isFinite(n) || n < 0) return "Not scored"
+  const pct = n <= 1 ? Math.round(n * 100) : Math.round(n)
+  return pct <= 100 ? `${pct}%, the manager's own estimate` : "Not scored"
+}
+
+function nextStepOf(a: CommandCenterAction, expiredHold: boolean): string {
+  if (expiredHold) return "It was not sent. Re-drafting puts it back for approval against the conversation as it stands; dismissing closes it."
+  if (a.actionType === "approve_prelisting_delivery") return a.actionInput.audience === "buyer" ? "Release sends the consultation deck to the buyer. Rejection keeps it back." : "Release sends the presentation to the seller. Rejection keeps it back."
+  switch (a.queue) {
+    case "client_message": return `Approval sends it to the ${labelOf(AUDIENCE_LABEL, textOf(a.actionInput.audience), "client").toLowerCase()} by ${labelOf(CHANNEL_LABEL, textOf(a.actionInput.channel), "Client portal").toLowerCase()}. Rejection stops it.`
+    case "held_send": return "Approval sends it exactly as written. Rejection stops it."
+    case "transaction_task": return "Resolving records the risk as handled. Dismissing closes it without action."
+    case "transaction_smart_task": return "Done marks the deal to-do complete. Cancel withdraws it."
+    case "agent_followup": return "Done records the follow-up. Skip drops it."
+    case "predictive_listing": return "Approval queues the outreach to this likely seller. Rejection drops it."
+    case "blog": return "Approval publishes it to your website. Rejection keeps it unpublished."
+    case "podcast": return "Approval distributes the episode. Rejection holds it back."
+    default: return CONTENT_QUEUE_KEYS.has(a.queue) ? "Approval lets it go out. Rejection stops it." : "Approval lets it go ahead. Rejection stops it."
+  }
+}
+
+function rejectVerbOf(a: CommandCenterAction, expiredHold: boolean): string {
+  if (expiredHold || a.queue === "transaction_task") return "Dismiss"
+  if (a.queue === "transaction_smart_task") return "Cancel"
+  if (a.queue === "agent_followup") return "Skip"
+  return "Reject"
+}
+
+function approveVerbOf(a: CommandCenterAction, expiredHold: boolean, edited: boolean): string {
+  if (a.compliance?.status === "blocked") return "Blocked"
+  if (expiredHold) return "Re-draft"
+  if (a.actionType === "approve_prelisting_delivery") return "Release"
+  if (a.queue === "client_message") return edited ? "Send my edit" : "Approve & send"
+  if (a.queue === "transaction_task") return "Resolve"
+  if (a.queue === "transaction_smart_task" || a.queue === "agent_followup") return "Done"
+  if (a.queue === "predictive_listing") return "Approve & queue"
+  if (a.queue === "blog") return "Approve & publish"
+  if (a.queue === "podcast") return "Approve & distribute"
+  return "Approve"
+}
+
+function titleOf(a: CommandCenterAction): string {
+  // approve_prelisting_delivery is ONE action type serving two audiences — the proposer's `audience` key decides the words; a row
+  // without the key (proposed before it existed) reads as the seller wording, the pre-existing behaviour.
+  if (a.actionType === "approve_prelisting_delivery") return a.actionInput.audience === "buyer" ? "Release buyer-consultation deck" : "Release pre-listing presentation"
+  const channel = labelOf(CHANNEL_LABEL, textOf(a.actionInput.channel), "message").toLowerCase()
+  switch (a.queue) {
+    case "client_message": return `Send the ${labelOf(AUDIENCE_LABEL, textOf(a.actionInput.audience), "client").toLowerCase()} an update`
+    case "held_send": return a.status === "expired" || a.status === "due_to_expire" ? `Re-draft an expired ${channel}` : `Release a held ${channel}`
+    case "transaction_task": return textOf(a.actionInput.headline) ?? "Resolve an at-risk deal"
+    case "transaction_smart_task": return textOf(a.actionInput.title) ?? "Finish a deal to-do"
+    case "agent_followup": return textOf(a.actionInput.title) ?? "Make a scheduled follow-up"
+    case "predictive_listing": return "Reach out to a likely seller"
+    case "social": return "Publish a social post"
+    case "blog": return textOf(a.actionInput.title) ?? "Publish a blog post"
+    case "podcast": return textOf(a.actionInput.title) ?? "Distribute a podcast episode"
+    default: return labelOf({}, a.actionType)
+  }
+}
+
+export function DecisionRail({ authority, heldSendTotals = null, autoHandled = null, initial = [] }: {
+  authority: DecisionRailAuthority
+  heldSendTotals?: CommandCenterData["heldSendTotals"] | null
+  /** What ran WITHOUT a person under the tenant's rules, and over which window (exceptions-first-panel.tsx
+   *  handledAutomaticallyFor) — the auto-approved status. Null when the count could not be read: said, never shown as zero. */
+  autoHandled?: { count: number; when: string } | null
+  /** Used only when no DecisionQueueProvider is above (a standalone render). */
+  initial?: CommandCenterAction[]
+}) {
+  const shared = useContext(DecisionQueueContext)
+  const [ownActions, setOwnActions] = useState<CommandCenterAction[]>(initial)
+  const [ownDecided, setOwnDecided] = useState<DecisionQueue["decided"]>([])
+  const actions = shared ? shared.actions : ownActions
+  const setActions = shared ? shared.setActions : setOwnActions
+  const decided = shared ? shared.decided : ownDecided
+  const [announce, setAnnounce] = useState("")
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const canDecide = authority.mode === "decide" && authority.canDecide
+  // Review seats and platform staff are handed COUNTS (decisionRailFor), never a card: the rail holds only what this viewer
+  // may act on.
+  const totals = canDecide ? null : authority.totals
+  const platform = authority.mode === "platform"
+  const waiting = totals ? totals.waiting : actions.length
+  const overdue = totals ? totals.overdue : actions.filter((a) => a.slaLevel === "breached").length
+  // The rail opens on the most urgent few (the loader already orders by urgency) so the page stays scannable on a phone; the
+  // rest are one press away — never hidden from the count above.
+  const [showAll, setShowAll] = useState(false)
+  const visible = showAll ? actions : actions.slice(0, RAIL_FIRST)
+
+  function onResolved(a: CommandCenterAction, verdict: DecisionVerdict, note: string | null = null) {
+    const title = titleOf(a)
+    const left = actions.filter((x) => x.id !== a.id).length
+    setActions((cur) => cur.filter((x) => x.id !== a.id))
+    if (shared) shared.record({ id: a.id, title, verdict, note })
+    else setOwnDecided((cur) => [{ id: a.id, title, verdict, note }, ...cur].slice(0, 5))
+    setAnnounce(`${VERDICT_WORDS[verdict]}: ${title}.${note ? ` ${note}` : ""} ${left === 0 ? "Nothing else is waiting." : `${left} still waiting.`}`)
+    // The card that held focus is gone — focus returns to the rail's heading so a keyboard user is not dropped onto the page.
+    headingRef.current?.focus()
+  }
+
+  return (
+    <section id="approval-queue" aria-labelledby="decision-rail-heading" className="overflow-hidden rounded-3xl border border-border bg-card shadow-panel">
+      <header className="border-b border-border px-5 pb-4 pt-5">
+        <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-brand-cyan">
+          <span aria-hidden="true" className="h-px w-6 bg-vip-champagne" />
+          {platform ? "Across every tenant" : canDecide ? "Your decisions" : "In your scope"}
+        </p>
+        <div className="mt-1 flex items-end justify-between gap-3">
+          <h2 id="decision-rail-heading" ref={headingRef} tabIndex={-1} className="rounded-md font-display text-feature font-normal text-vip-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {platform ? "Decisions waiting" : canDecide ? "Decisions for you" : "Waiting on a broker"}
+          </h2>
+          <p aria-hidden="true" className="font-display text-figure tabular-nums text-vip-ink">{waiting}</p>
+        </div>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{authority.line}</p>
+        {!platform ? (
+          <ul aria-label="Decision status" className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
+            <li className="rounded-full bg-vip-sand px-3 py-1 text-vip-ink">{canDecide ? "Waiting on you" : "Waiting on a broker"}: {waiting}</li>
+            <li className={overdue > 0 ? "rounded-full bg-destructive px-3 py-1 text-destructive-foreground" : "rounded-full bg-vip-sand px-3 py-1 text-vip-ink"}>Overdue: {overdue}</li>
+            <li className="rounded-full border border-vip-success px-3 py-1 text-success">{autoHandled ? `Handled automatically ${autoHandled.when}: ${autoHandled.count.toLocaleString("en-US")}` : "Handled automatically: count unavailable"}</li>
+          </ul>
+        ) : null}
+      </header>
+      <p role="status" aria-live="polite" className="sr-only">{announce}</p>
+
+      {!canDecide ? (
+        <div className="px-5 py-5">
+          {platform ? (
+            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border">
+              <div className="bg-card p-4"><dt className="min-h-[2.5em] text-xs leading-tight text-muted-foreground">Waiting in tenants</dt><dd className="mt-1 font-display text-figure text-vip-ink">{waiting}</dd></div>
+              <div className="bg-card p-4"><dt className="min-h-[2.5em] text-xs leading-tight text-muted-foreground">Past the response target</dt><dd className="mt-1 font-display text-figure text-vip-ink">{overdue}</dd></div>
+            </dl>
+          ) : null}
+          {totals && totals.byManager.length > 0 ? (
+            <>
+              <h3 className={`${platform ? "mt-5" : ""} text-sm font-semibold text-foreground`}>Waiting, by manager</h3>
+              <ul className="mt-2 divide-y divide-border text-sm">
+                {totals.byManager.map((m) => (
+                  <li key={m.label} className="flex items-center justify-between gap-3 py-2"><span className="text-foreground">{m.label}</span><span className="tabular-nums text-foreground">{m.count}</span></li>
+                ))}
+              </ul>
+              {!platform ? <p className="mt-4 text-sm leading-relaxed text-muted-foreground">The drafts stay with the people who decide them, so none is sent to your screen. Each one opens from its own page, with its reason, for a broker or the brokerage owner.</p> : null}
+            </>
+          ) : platform ? <p className="mt-4 text-sm text-muted-foreground">No tenant has a decision waiting.</p> : (
+            <div className="rounded-2xl border border-dashed border-border bg-background px-5 py-6">
+              <p className="font-display text-title text-vip-ink">Nothing in your scope is waiting on a broker</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                When a manager drafts something for your part of the brokerage that needs a broker's decision, it is counted here.
+                {autoHandled && autoHandled.count > 0 ? ` ${autoHandled.count.toLocaleString("en-US")} ${autoHandled.count === 1 ? "item was" : "items were"} handled automatically under your rules ${autoHandled.when}.` : ""}
+              </p>
+            </div>
+          )}
+          {authority.actAsHref ? (
+            <a href={authority.actAsHref} className={`mt-5 inline-flex min-h-touch items-center rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground transition-transform duration-200 ease-premium hover:-translate-y-px ${RAIL_FOCUS}`}>
+              Open Brokerages to act as a tenant
+            </a>
+          ) : null}
+        </div>
+      ) : (
+        <div className="space-y-3 px-3 py-4 sm:px-4">
+          {/* WAVE 157 (157R.2 round 2, D08): the held-message queue is state-defined — every held message is listed until it is
+              resolved, however old. The totals are the whole queue; the rail shows the first page and loads the rest on request. */}
+          <HeldSendTotalsLine totals={heldSendTotals} shown={actions.filter((a) => a.queue === "held_send").length}
+            onMore={(more) => setActions((cur) => [...cur, ...more.filter((m) => !cur.some((c) => c.id === m.id))])} />
+          {actions.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-border bg-background px-5 py-6">
+              <p className="font-display text-title text-vip-ink">Nothing is waiting for your decision</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                When a manager drafts something that needs a person (a client message, a release, a deal task) it lands here first, with its reason.
+                {autoHandled && autoHandled.count > 0 ? ` ${autoHandled.count.toLocaleString("en-US")} ${autoHandled.count === 1 ? "item was" : "items were"} handled automatically under your rules ${autoHandled.when}.` : ""}
+              </p>
+            </div>
+          ) : (
+            <>
+              <ol className="space-y-3">
+                {visible.map((a) => (
+                  <li key={a.id} data-manager={a.managerKey}>
+                    <DecisionCard action={a} canDecide={canDecide} onResolved={onResolved} />
+                  </li>
+                ))}
+              </ol>
+              {actions.length > RAIL_FIRST ? (
+                <button type="button" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}
+                  className={`flex min-h-touch w-full items-center justify-center rounded-full border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors duration-200 ease-premium hover:border-vip-champagne ${RAIL_FOCUS}`}>
+                  {showAll ? `Show the first ${RAIL_FIRST} only` : `Show all ${actions.length} decisions (${actions.length - RAIL_FIRST} more)`}
+                </button>
+              ) : null}
+            </>
+          )}
+          {decided.length > 0 ? (
+            <div className="rounded-2xl bg-background px-4 py-3">
+              <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Decided just now</h3>
+              <ul className="mt-2 space-y-1.5 text-sm">
+                {decided.map((d) => (
+                  <li key={d.id} className="flex items-start justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block truncate text-foreground">{d.title}</span>
+                      {d.note ? <span className="block text-xs text-muted-foreground">{d.note}</span> : null}
+                    </span>
+                    <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${VERDICT_CHIP[d.verdict]}`}>{VERDICT_WORDS[d.verdict]}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** One decision — the approval-queue row (formerly ActionRow), rebuilt as a decision card. Same door, same previews. */
+function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenterAction; canDecide: boolean; onResolved: (a: CommandCenterAction, verdict: DecisionVerdict, note?: string | null) => void }) {
   const [pending, startTransition] = useTransition()
+  const [running, setRunning] = useState<"approve" | "reject" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const isClientMsg = action.queue === "client_message"
-  const [editedBody, setEditedBody] = useState<string>(isClientMsg ? String(action.actionInput.body ?? "") : "")
+  // WAVE 157 (157R.2, D08): an EXPIRED held message is never sent — its two buttons re-draft (optionally edited) or dismiss it.
+  const isExpiredHold = action.queue === "held_send" && (action.status === "expired" || action.status === "due_to_expire")
+  const editable = isClientMsg || isExpiredHold // the door takes an edited body for these two, and only these
+  const original = editable ? String(action.actionInput.body ?? "") : ""
+  const [editedBody, setEditedBody] = useState<string>(original)
+  const [editing, setEditing] = useState(false)
+  const [wholeMessage, setWholeMessage] = useState(false)
+  const longMessage = isClientMsg && (original.length > 240 || original.split("\n").length > 5)
+  const edited = editable && editedBody !== original
+  const blocked = action.compliance?.status === "blocked"
+  const deadline = deadlineOf(action, isExpiredHold)
+  const title = titleOf(action)
+  const cardId = `decision-${action.id}`
 
-  // The session that PROPOSED this action — an approver can open the reasoning
-  // transcript behind the proposal instead of approving a rationale blind.
+  // The session that PROPOSED this action — an approver can open the reasoning transcript behind the proposal instead of
+  // approving a rationale blind.
   const [sessionOpen, setSessionOpen] = useState(false)
   const [sessionLoading, setSessionLoading] = useState(false)
   const [sessionDetail, setSessionDetail] = useState<ManagerSessionDetail | null>(null)
@@ -1255,128 +1662,157 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
     }
   }
 
-  // Display label for the action type (AdActionPreview precedent: a per-type label
-  // map). approve_prelisting_delivery is ONE action type serving two audiences —
-  // the label reads the proposer's `audience` key from action_input, never
-  // action.queue. A row without the key (proposed before the key existed) falls
-  // through to the seller wording, the pre-existing behaviour — no migration.
-  const actionTypeLabel =
-    action.actionType === "approve_prelisting_delivery"
-      ? (action.actionInput.audience === "buyer" ? "Release buyer-consultation deck" : "Release pre-listing presentation")
-      : action.actionType.replace(/_/g, " ")
-
   function run(kind: "approve" | "reject") {
     setError(null)
+    setRunning(kind)
     startTransition(async () => {
       const res = kind === "approve"
-        ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg ? { editedBody } : {}) })
-        : await rejectAgentAction({ queue: action.queue, actionId: action.id })
-      if (res.ok) onResolved(action.id)
-      else setError(res.error ?? "Action failed")
+        ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg || isExpiredHold ? { editedBody } : {}), ...(action.authority?.revision ? { revision: action.authority.revision } : {}) })
+        : await rejectAgentAction({ queue: action.queue, actionId: action.id, ...(action.authority?.revision ? { revision: action.authority.revision } : {}) })
+      setRunning(null)
+      const out = decisionOutcomeOf(kind, res, edited)
+      if (out.kind === "done") onResolved(action, out.verdict, out.note)
+      else setError(out.message)
     })
   }
 
+  const status = isExpiredHold ? { text: "Not sent", cls: "bg-vip-caution text-white", edge: "bg-vip-caution" }
+    : action.slaLevel === "breached" ? { text: "Overdue", cls: "bg-destructive text-destructive-foreground", edge: "bg-destructive" }
+    : action.slaLevel === "due" ? { text: "Due soon", cls: "bg-vip-caution text-white", edge: "bg-vip-caution" }
+    : { text: canDecide ? "Waiting on you" : "Waiting on a broker", cls: "bg-vip-sand text-vip-ink", edge: "bg-vip-blue" }
+
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-4">
+    <article aria-labelledby={`${cardId}-title`} aria-busy={pending} className="relative overflow-hidden rounded-2xl border border-border bg-card p-4 pl-5 shadow-sm transition-shadow duration-200 ease-premium hover:shadow-panel sm:p-5 sm:pl-6">
+      <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${status.edge}`} />
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge className="bg-slate-900 text-white" title="The Claude manager accountable for this activity">
-              {action.managerLabel}
-            </Badge>
-            <Badge className={QUEUE_BADGE[action.queue] ?? "bg-slate-100 text-slate-700"}>
-              {QUEUE_LABEL[action.queue] ?? action.queue}
-            </Badge>
-            <span className="font-medium">{actionTypeLabel}</span>
-            {action.slaLevel === "breached" && (
-              <Badge className="bg-red-100 text-red-800">SLA breached · {Math.round(action.ageHours)}h</Badge>
-            )}
-            {action.slaLevel === "due" && (
-              <Badge className="bg-amber-100 text-amber-800">SLA due · {Math.round(action.ageHours)}h</Badge>
-            )}
-            {action.compliance && (
-              <Badge
-                className={
-                  action.compliance.status === "blocked" ? "bg-red-100 text-red-800"
-                  : action.compliance.status === "advisory" ? "bg-amber-100 text-amber-800"
-                  : "bg-green-100 text-green-800"
-                }
-                title={action.compliance.findings.join(" • ") || "Consent verified, no Fair Housing language"}
-              >
-                ⚖️ Compliance Officer: {action.compliance.status === "blocked" ? "Blocked" : action.compliance.status === "advisory" ? "Advisory" : "Cleared"}
-              </Badge>
-            )}
-          </div>
-          {action.rationale && <p className="text-sm text-muted-foreground mt-1">{action.rationale}</p>}
-          {action.compliance && action.compliance.findings.length > 0 && (
-            <ul className="mt-1 space-y-0.5">
-              {action.compliance.findings.map((f, i) => (
-                <li key={i} className={`text-xs ${action.compliance!.status === "blocked" ? "text-red-700" : "text-amber-700"}`}>⚖️ {f}</li>
-              ))}
-            </ul>
-          )}
-          {action.managedAgentSessionId && (
-            <div className="mt-1">
-              <button
-                type="button"
-                onClick={toggleSession}
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                {sessionOpen ? "Hide session ▲" : "View proposing session ▼"}
-              </button>
-              {sessionOpen && (
-                <div className="mt-1 rounded-md border bg-muted/30 p-2 text-xs">
-                  {sessionLoading && <p className="text-muted-foreground">Loading session detail…</p>}
-                  {sessionError && <p className="text-red-600">Could not load this session: {sessionError}</p>}
-                  {sessionDetail && (
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-                        {sessionDetail.model && <span>model: <span className="font-medium text-foreground">{sessionDetail.model}</span></span>}
-                        {sessionDetail.agentKind && <span>kind: {sessionDetail.agentKind}</span>}
-                        {sessionDetail.stopReason && <span>stop reason: {sessionDetail.stopReason}</span>}
-                      </div>
-                      {sessionDetail.lastAgentMessage && (
-                        <p className="whitespace-pre-wrap max-h-32 overflow-auto">{sessionDetail.lastAgentMessage}</p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {action.actionType === "approve_prelisting_delivery" && <DeliveryPreview input={action.actionInput} />}
-          {action.queue === "social" && <SocialPreview input={action.actionInput} />}
-          {action.queue === "newsletter" && <NewsletterPreview input={action.actionInput} />}
-          {action.queue === "direct_mail" && <DirectMailPreview input={action.actionInput} />}
-          {action.queue === "ads" && <AdActionPreview input={action.actionInput} actionType={action.actionType} />}
-          {action.queue === "ad_creative" && <AdCreativePreview input={action.actionInput} />}
-          {action.queue === "predictive_listing" && <PredictiveTouchPreview input={action.actionInput} />}
-          {action.queue === "transaction_task" && <TransactionTaskPreview input={action.actionInput} />}
-          {action.queue === "transaction_smart_task" && <SmartTaskPreview input={action.actionInput} />}
-          {action.queue === "agent_followup" && <FollowupPreview input={action.actionInput} />}
-          {action.queue === "blog" && <BlogPreview input={action.actionInput} />}
-          {action.queue === "podcast" && <PodcastPreview input={action.actionInput} />}{action.queue === "held_send" && <HeldSendPreview input={action.actionInput} />}
-          {isClientMsg && (
-            <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                <span>Review/edit before it reaches the {String(action.actionInput.audience ?? "client")}</span>
-                <Badge className="bg-indigo-100 text-indigo-800">{String(action.actionInput.audience ?? "client")}</Badge>
-                <Badge className="bg-slate-100 text-slate-700">via {String(action.actionInput.channel ?? "portal").replace("_", " ")}</Badge>
-              </div>
-              {!!action.actionInput.subject && <div className="text-sm font-medium">{String(action.actionInput.subject)}</div>}
-              <textarea className="w-full text-sm rounded border p-2 min-h-[120px] bg-white" value={editedBody} onChange={(e) => setEditedBody(e.target.value)} />
-              {!!action.actionInput.briefing && <div className="text-[11px] text-muted-foreground">Agent note: {String(action.actionInput.briefing)}</div>}
-            </div>
-          )}
-          <div className="text-xs text-muted-foreground mt-1">proposed {timeAgo(action.proposedAt)}</div>
-          {error && <p className="text-xs text-red-600 mt-1">{error}</p>}
+          <p className="text-xs text-muted-foreground"><span className="font-semibold uppercase tracking-[0.14em] text-brand-cyan">{action.managerLabel}</span><span aria-hidden="true"> · </span><span className="sr-only">, </span>{labelOf(QUEUE_LABEL, action.queue)}</p>
+          <h3 id={`${cardId}-title`} className="mt-1.5 font-display text-title font-normal leading-snug text-vip-ink">{title}</h3>
         </div>
-        <div className="flex gap-2 shrink-0">
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => run("reject")}>{action.queue === "transaction_task" ? "Dismiss" : action.queue === "transaction_smart_task" ? "Cancel" : action.queue === "agent_followup" ? "Skip" : "Reject"}</Button>
-          <Button size="sm" disabled={pending || action.compliance?.status === "blocked"} title={action.compliance?.status === "blocked" ? "Compliance Officer blocked this — the recipient withdrew or revoked this channel" : undefined} onClick={() => run("approve")}>{pending ? "…" : action.compliance?.status === "blocked" ? "Blocked" : action.actionType === "approve_prelisting_delivery" ? "Release" : isClientMsg ? "Approve & Send" : action.queue === "transaction_task" ? "Resolve" : action.queue === "transaction_smart_task" ? "Done" : action.queue === "agent_followup" ? "Done" : action.queue === "predictive_listing" ? "Approve & Queue" : action.queue === "blog" ? "Approve & Publish" : action.queue === "podcast" ? "Approve & Distribute" : "Approve"}</Button>
-        </div>
+        <span className={`mt-0.5 shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${status.cls}`}>{status.text}</span>
       </div>
-    </Card>
+
+      <figure className="mt-3 rounded-xl bg-vip-sand/70 px-3.5 py-3">
+        <figcaption className="text-xs font-semibold uppercase tracking-[0.12em] text-vip-ink">Why, in the manager&apos;s words</figcaption>
+        <blockquote className="mt-1 text-sm leading-relaxed text-vip-ink">{action.rationale ?? "The manager gave no reason in words. Read the draft before you decide."}</blockquote>
+        <p className="mt-1.5 text-xs text-vip-ink">Its reasoning, not a checked fact.</p>
+      </figure>
+
+      <p className="mt-3 text-sm text-foreground"><span className="font-semibold">Next step: </span>{nextStepOf(action, isExpiredHold)}</p>
+
+      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
+        <div><dt className="text-xs text-muted-foreground">Deadline</dt><dd className={deadline.late ? "font-medium text-destructive" : "text-foreground"}>{deadline.text}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Source freshness</dt><dd className="text-foreground">{freshnessOf(action)}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Confidence</dt><dd className="text-foreground">{confidenceOf(action.actionInput)}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Owner</dt><dd className="text-foreground">{action.authority ? `${action.authority.ownerName}'s work; ${action.managerLabel} drafted it` : `${action.managerLabel} drafted it; ${canDecide ? "you decide" : "a broker decides"}`}</dd></div>
+      </dl>
+      {action.authority ? (
+        <div className="mt-3 rounded-xl border border-border px-3.5 py-3 text-sm">
+          <p className="text-foreground"><span className="font-semibold">Why you: </span>{action.authority.whyYou.replace(/^You may decide this: (.)/, (_m, c: string) => c.toUpperCase())}</p>
+          <p className="mt-1 text-muted-foreground"><span className="font-semibold text-foreground">Routed to: </span>{action.authority.routedTo ?? "Nobody in scope is available — it is escalated."}</p>
+          <p className="mt-1 text-muted-foreground"><span className="font-semibold text-foreground">Also may decide: </span>{action.authority.alternates.length ? action.authority.alternates.join(", ") : "Nobody else in scope."}</p>
+        </div>
+      ) : null}
+
+      {action.compliance ? (
+        <div className="mt-3 text-sm">
+          <p className={action.compliance.status === "blocked" ? "font-medium text-destructive" : action.compliance.status === "advisory" ? "font-medium text-warning" : "font-medium text-success"}>
+            Compliance check: {action.compliance.status === "blocked" ? "blocked" : action.compliance.status === "advisory" ? "advisory" : "cleared, consent verified"}
+          </p>
+          {action.compliance.findings.length > 0 ? (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-foreground">
+              {action.compliance.findings.map((f, i) => <li key={i}>{f}</li>)}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
+      {action.managedAgentSessionId ? (
+        <div className="mt-2">
+          <button type="button" onClick={toggleSession} aria-expanded={sessionOpen} className={`inline-flex min-h-touch items-center rounded-md text-xs font-medium text-primary underline-offset-4 hover:underline ${RAIL_FOCUS}`}>
+            {sessionOpen ? "Hide the manager's working notes" : "Read the manager's working notes"}
+          </button>
+          {sessionOpen ? (
+            <div className="mt-1 rounded-xl border border-border bg-background p-3 text-xs">
+              {sessionLoading ? <p className="text-muted-foreground">Loading the working notes…</p> : null}
+              {sessionError ? <p className="text-destructive">Could not load the working notes: {sessionError}</p> : null}
+              {sessionDetail ? (
+                <div className="space-y-1">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+                    {sessionDetail.agentKind ? <span>Manager: {managerLabelForKind(sessionDetail.agentKind)}</span> : null}
+                    {sessionDetail.stopReason ? <span>Ended: {labelOf({}, sessionDetail.stopReason).toLowerCase()}</span> : null}
+                  </div>
+                  {sessionDetail.lastAgentMessage ? <p className="max-h-32 overflow-auto whitespace-pre-wrap text-foreground">{sessionDetail.lastAgentMessage}</p> : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {action.actionType === "approve_prelisting_delivery" && <DeliveryPreview input={action.actionInput} />}
+      {action.queue === "social" && <SocialPreview input={action.actionInput} />}
+      {action.queue === "newsletter" && <NewsletterPreview input={action.actionInput} />}
+      {action.queue === "direct_mail" && <DirectMailPreview input={action.actionInput} />}
+      {action.queue === "ads" && <AdActionPreview input={action.actionInput} actionType={action.actionType} />}
+      {action.queue === "ad_creative" && <AdCreativePreview input={action.actionInput} />}
+      {action.queue === "predictive_listing" && <PredictiveTouchPreview input={action.actionInput} />}
+      {action.queue === "transaction_task" && <TransactionTaskPreview input={action.actionInput} />}
+      {action.queue === "transaction_smart_task" && <SmartTaskPreview input={action.actionInput} />}
+      {action.queue === "agent_followup" && <FollowupPreview input={action.actionInput} />}
+      {action.queue === "blog" && <BlogPreview input={action.actionInput} />}
+      {action.queue === "podcast" && <PodcastPreview input={action.actionInput} />}
+      {action.queue === "held_send" && <HeldSendPreview input={action.actionInput} expired={isExpiredHold} editing={canDecide && editing} editedBody={editedBody} onEdit={setEditedBody} textareaId={`${cardId}-body`} />}
+      {isClientMsg ? (
+        <div className="mt-3 space-y-2 rounded-xl border border-border bg-background p-3">
+          <p className="text-xs font-medium text-muted-foreground">
+            The message to the {labelOf(AUDIENCE_LABEL, textOf(action.actionInput.audience), "client").toLowerCase()}, by {labelOf(CHANNEL_LABEL, textOf(action.actionInput.channel), "Client portal").toLowerCase()}
+          </p>
+          {textOf(action.actionInput.subject) ? <p className="text-sm font-medium text-foreground">{String(action.actionInput.subject)}</p> : null}
+          {canDecide && editing ? (
+            <>
+              <label htmlFor={`${cardId}-body`} className="block text-xs font-medium text-foreground">Edit the message before it is sent</label>
+              <textarea id={`${cardId}-body`} className="min-h-[8rem] w-full rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={editedBody} onChange={(e) => setEditedBody(e.target.value)} />
+            </>
+          ) : (
+            <>
+              <p id={`${cardId}-message`} className={`whitespace-pre-wrap text-sm text-foreground ${longMessage && !wholeMessage ? "line-clamp-4" : ""}`}>{editedBody}</p>
+              {longMessage ? (
+                <button type="button" onClick={() => setWholeMessage((v) => !v)} aria-expanded={wholeMessage} aria-controls={`${cardId}-message`} className={`inline-flex min-h-touch items-center rounded-md text-xs font-medium text-primary underline underline-offset-4 ${RAIL_FOCUS}`}>
+                  {wholeMessage ? "Show less" : "Read the whole message"}
+                </button>
+              ) : null}
+            </>
+          )}
+          {textOf(action.actionInput.briefing) ? <p className="text-xs text-muted-foreground">Note for the agent: {String(action.actionInput.briefing)}</p> : null}
+        </div>
+      ) : null}
+      {edited ? <p className="mt-2 text-xs font-medium text-foreground">Edited — your version is what will be sent.</p> : null}
+
+      <div className="mt-4 border-t border-border pt-3">
+        {canDecide ? (
+          <>
+            {blocked ? <p className="mb-2 text-xs text-destructive">Approval is blocked by the compliance check: the recipient withdrew consent or revoked this channel. You can still reject it.</p> : null}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <Button className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending || blocked} onClick={() => run("approve")}>
+                {running === "approve" ? "Recording…" : approveVerbOf(action, isExpiredHold, edited)}
+              </Button>
+              {editable ? (
+                <Button variant="outline" className={`min-h-touch rounded-full px-4 sm:px-5 ${RAIL_FOCUS}`} disabled={pending} aria-expanded={editing} aria-controls={editing ? `${cardId}-body` : undefined} onClick={() => setEditing((v) => !v)}>
+                  {editing ? "Done editing" : "Edit"}
+                </Button>
+              ) : null}
+              <Button variant="ghost" className={`min-h-touch rounded-full px-3 text-foreground sm:px-4 ${RAIL_FOCUS}`} disabled={pending} onClick={() => run("reject")}>
+                {running === "reject" ? "Recording…" : rejectVerbOf(action, isExpiredHold)}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground">Review only. Your seat can read this item; a broker or the brokerage owner approves or rejects it.</p>
+        )}
+        {error ? <p role="alert" className="mt-2 text-sm text-destructive">{error}</p> : null}
+      </div>
+    </article>
   )
 }
 
@@ -1426,17 +1862,241 @@ function StandupAudioButton() {
 
 // WAVE 156 (lane 156M, round 3) — a send the send gate HELD for a person (lib/kernel/command-center.ts loadHeldSendActions). Approve
 // releases it carrying this approval; if the conversation moved on or the approval lapsed, the door's refusal sentence shows in the row.
-function HeldSendPreview({ input }: { input: Record<string, unknown> }) {
+// WAVE 157 (157R.2, D08 / W157-32): every held message shows its review window; an EXPIRED one says it was not sent and offers the
+// repair path — re-draft (edit below) and re-queue it for approval against the conversation as it stands now, or dismiss it.
+// WAVE 159 (round Z, lane ZC): the re-draft box opens from the card's Edit button (a seat the door admits), so a reviewer reads
+// the expired message and only a decider edits it.
+function HeldSendPreview({ input, expired, editing, editedBody, onEdit, textareaId }: { input: Record<string, unknown>; expired: boolean; editing: boolean; editedBody: string; onEdit: (v: string) => void; textareaId: string }) {
+  const expiresAt = typeof input.expires_at === "string" ? input.expires_at : null
+  const windowDays = typeof input.review_window_days === "number" ? input.review_window_days : null
   return (
-    <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        <span>Held before sending — approve to send it as written</span>
-        <Badge className="bg-slate-100 text-slate-700">via {String(input.channel ?? "message")}</Badge>
+    <div className={`mt-3 rounded-md border p-3 space-y-2 ${expired ? "border-amber-300 bg-amber-50" : "bg-muted/30"}`}>
+      <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground flex-wrap">
+        <span>{expired ? "Expired unreviewed — NOT sent. Re-draft it against the current conversation, or dismiss it" : "Held before sending — approve to send it as written"}</span>
+        <Badge className="bg-slate-100 text-slate-700">via {labelOf(CHANNEL_LABEL, typeof input.channel === "string" ? input.channel : null, "message")}</Badge>
         {!!input.to && <Badge className="bg-slate-100 text-slate-700">to {String(input.to)}</Badge>}
+        {expiresAt && <Badge className={expired ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}>{expired ? "expired" : "expires"} {expiresAt.slice(0, 10)}{windowDays ? ` · ${windowDays}-day window` : ""}</Badge>}
       </div>
       {!!input.subject && <div className="text-sm font-medium">{String(input.subject)}</div>}
-      <p className="text-sm whitespace-pre-wrap">{String(input.body ?? "")}</p>
-      <div className="text-[11px] text-muted-foreground">Proposed by: {String(input.proposed_by ?? "unknown origin").replace(/_/g, " ")}</div>
+      {expired && editing
+        ? <textarea id={textareaId} className="w-full text-sm rounded border p-2 min-h-[100px] bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={editedBody} onChange={(e) => onEdit(e.target.value)} aria-label="Re-draft the message before re-queuing it" />
+        : <p className="text-sm whitespace-pre-wrap">{expired ? editedBody : String(input.body ?? "")}</p>}
+      <div className="text-[11px] text-muted-foreground">Proposed by: {labelOf(PROPOSED_BY_LABEL, typeof input.proposed_by === "string" ? input.proposed_by : null, "an unknown source")}{input.repairs ? " · re-drafted from an expired message" : ""}</div>
     </div>
+  )
+}
+
+// WAVE 157 (157R.2 round 2, D08): the whole held-message queue's totals, and "load more" for the pages after the first.
+function HeldSendTotalsLine({ totals, shown, onMore }: { totals: CommandCenterData["heldSendTotals"] | null; shown: number; onMore: (items: CommandCenterAction[]) => void }) {
+  const [pending, startTransition] = useTransition()
+  const [err, setErr] = useState<string | null>(null)
+  if (!totals) return null
+  if ("unreadable" in totals) return <p className="text-sm text-red-700">Held messages could not be read right now — none are hidden; reload to try again.</p>
+  if (totals.listed === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+      <span>Held messages: {totals.listed} ({totals.held} awaiting approval · {totals.dueToExpire} past their review window, awaiting expiry · {totals.expired} expired, awaiting re-draft or dismissal) — showing {shown}.</span>
+      {shown < totals.listed && (
+        <Button size="sm" variant="outline" disabled={pending} onClick={() => startTransition(async () => {
+          setErr(null)
+          const r = await listHeldSendPageAction({ offset: shown, limit: 50 })
+          if (r.ok) onMore(r.items as CommandCenterAction[]); else setErr(r.error)
+        })}>{pending ? "…" : "Load more held messages"}</Button>
+      )}
+      {err && <span className="text-red-600">{err}</span>}
+    </div>
+  )
+}
+
+// ═══ WAVE 159 round QZ (lane QA) — THE CONTROLS THAT RECORD WHAT THE DECISION RULE READS ═══════════════════════════════════════
+// (directive §2 / §13: "backup, durable escalation"; "AI ISA acts under explicit, scoped policy grants as a machine actor"). Two
+// forms, each a call to its one server door in app/actions/command-center.ts — person and tenant come from the session there,
+// never from this form:
+//   · Your availability — an away window and up to two backups (setDecisionCoverageAction). While you are away, a decision you
+//     would take goes to your backup when the backup's own seat covers it, else to the next available person in scope.
+//   · What the AI ISA may send on its own — a standing grant's kinds of routine message, channels, clients, daily cap and end;
+//     and revoking one with a reason (recordMachineGrantAction / revokeMachineGrantAction). Shown only to a seat the server says
+//     may sign one (lib/kernel/approval-authority.ts loadAuthorityControls); the door re-checks.
+// Every choice is a plain-English label; a person's id is a form value only, never shown. Each door revalidates the page, so a
+// saved change re-renders from the server. Lives in this module (not its own file) so the page's import graph does not grow.
+
+export interface AuthorityControlsProps {
+  me: { awayFrom: string | null; awayUntil: string | null; backupUserIds: string[]; competencies: string[] }
+  backupChoices: ReadonlyArray<{ userId: string; name: string; seatWords: string }>
+  maySignGrants: boolean
+  grants: ReadonlyArray<{ id: string; purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; expiresAt: string; inForce: boolean; revoked: boolean }>
+  purposeChoices: ReadonlyArray<{ key: string; label: string }>
+  /** The one-click standing policy for routine AI ISA messages (lib/kernel/approval-authority.ts ROUTINE_AI_ISA_GRANT) — the class
+   *  only; the click records it through recordMachineGrantAction like any grant. */
+  routineGrant?: { purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; days: number } | null
+  /** A grant in force already covers the AI ISA's own messages to clients. */
+  routineCovered?: boolean
+}
+
+const AC_CHANNELS: ReadonlyArray<{ key: string; label: string }> = [{ key: "email", label: "Email" }, { key: "sms", label: "Text message" }, { key: "portal", label: "Client portal" }]
+const AC_AUDIENCES: ReadonlyArray<{ key: string; label: string }> = [{ key: "buyer", label: "Buyer clients" }, { key: "seller", label: "Seller clients" }]
+const AC_FIELD = "min-h-touch w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+const AC_BUTTON = "inline-flex min-h-touch items-center justify-center rounded-full px-5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+
+function acDay(iso: string | null): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })
+}
+/** The date input's value for a stored instant, in the viewer's own calendar. */
+function acDateValue(iso: string | null): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ""
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+}
+const acLabelOf = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => list.find((x) => x.key === k)?.label ?? "another kind"
+/** Choice labels inside a sentence: lower-cased first letter ("Deal updates" → "deal updates"), joined "a, b and c". */
+function acWords(list: ReadonlyArray<{ key: string; label: string }>, keys: readonly string[]): string {
+  const w = keys.map((k) => { const l = acLabelOf(list, k); return l.charAt(0).toLowerCase() + l.slice(1) })
+  return w.length <= 1 ? (w[0] ?? "") : `${w.slice(0, -1).join(", ")} and ${w[w.length - 1]}`
+}
+const AC_GROUP = "flex flex-wrap gap-x-4 gap-y-1 text-sm"
+const AC_GROUP_LEGEND = "mb-1 text-xs font-medium text-muted-foreground"
+
+export function AuthorityControls({ me, backupChoices, maySignGrants, grants, purposeChoices, routineGrant = null, routineCovered = false }: AuthorityControlsProps) {
+  const [pending, start] = useTransition()
+  const [from, setFrom] = useState(acDateValue(me.awayFrom))
+  const [until, setUntil] = useState(acDateValue(me.awayUntil))
+  const [backup1, setBackup1] = useState(me.backupUserIds[0] ?? "")
+  const [backup2, setBackup2] = useState(me.backupUserIds[1] ?? "")
+  const [coverageMsg, setCoverageMsg] = useState<string | null>(null)
+  const [purposes, setPurposes] = useState<string[]>([])
+  const [channels, setChannels] = useState<string[]>(["email"])
+  const [audiences, setAudiences] = useState<string[]>(["buyer", "seller"])
+  // The new-grant form starts at the SAME numbers the one-click offer names (routineGrant — lib/kernel/approval-authority.ts
+  // ROUTINE_AI_ISA_GRANT, "up to 50 a day, for 90 days"); it used to start at 20 and 30 (lane FA). A seat that may sign always
+  // receives the offer's class; the fallback is the smallest value the door accepts, never a third number.
+  const [cap, setCap] = useState(routineGrant?.maxPerDay ?? 1)
+  const [days, setDays] = useState(routineGrant?.days ?? 1)
+  const [grantMsg, setGrantMsg] = useState<string | null>(null)
+  const [revokeWhy, setRevokeWhy] = useState<Record<string, string>>({})
+  const nameOf = (uid: string) => backupChoices.find((b) => b.userId === uid)?.name ?? "someone no longer listed"
+  const toggle = (list: string[], set: (v: string[]) => void, k: string) => set(list.includes(k) ? list.filter((x) => x !== k) : [...list, k])
+
+  function saveCoverage(clear: boolean) {
+    setCoverageMsg(null)
+    start(async () => {
+      const r = await setDecisionCoverageAction({
+        awayFrom: clear || !from ? null : new Date(`${from}T00:00:00`).toISOString(),
+        awayUntil: clear || !until ? null : new Date(`${until}T23:59:59`).toISOString(),
+        backupUserIds: [backup1, backup2].filter(Boolean),
+        // Kept as recorded — this form does not edit them, and the door replaces the whole record.
+        competencies: me.competencies,
+      })
+      if (r.ok) { if (clear) { setFrom(""); setUntil("") } setCoverageMsg(clear ? "Saved — you are available again." : "Saved.") }
+      else setCoverageMsg(r.error)
+    })
+  }
+  function recordGrant() {
+    setGrantMsg(null)
+    start(async () => {
+      const now = new Date()
+      const r = await recordMachineGrantAction({ purposes, channels, audiences, maxPerDay: cap, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + days * 86_400_000).toISOString() })
+      if (r.ok) { setGrantMsg("Recorded. The AI ISA still checks consent, quiet hours and the daily cap on every message."); setPurposes([]) }
+      else setGrantMsg(r.error)
+    })
+  }
+  // ONE CLICK (wave 159 round QZ, lane QA): the routine class the server offers, recorded by THIS person through the same door —
+  // signed, scoped, with an end and a ledger receipt. Never recorded without the click; the AI ISA's on/off switch is not a grant.
+  function recordRoutine() {
+    if (!routineGrant) return
+    setGrantMsg(null)
+    start(async () => {
+      const now = new Date()
+      const r = await recordMachineGrantAction({ purposes: [...routineGrant.purposes], channels: [...routineGrant.channels], audiences: [...routineGrant.audiences], maxPerDay: routineGrant.maxPerDay, effectiveFrom: now.toISOString(), expiresAt: new Date(now.getTime() + routineGrant.days * 86_400_000).toISOString() })
+      setGrantMsg(r.ok ? "Recorded. Routine AI ISA messages now go out under it; consent, quiet hours and unsubscribes are still checked on every one." : r.error)
+    })
+  }
+  function revoke(id: string) {
+    setGrantMsg(null)
+    start(async () => {
+      const r = await revokeMachineGrantAction(id, revokeWhy[id] ?? "")
+      if (r.ok) { setGrantMsg("Revoked. The AI ISA releases nothing more under it.") }
+      else setGrantMsg(r.error)
+    })
+  }
+
+  const onRecord = me.awayUntil ? `On record: away${me.awayFrom ? ` from ${acDay(me.awayFrom)}` : ""} until ${acDay(me.awayUntil)}` : "On record: available"
+  const backupsOnRecord = me.backupUserIds.length ? `; backups ${me.backupUserIds.map(nameOf).join(" and ")}` : "; no backup named"
+  return (
+    <section aria-labelledby="authority-controls-heading" className="rounded-3xl border border-border bg-card p-5 shadow-panel">
+      <h2 id="authority-controls-heading" className="font-display text-feature font-normal text-vip-ink">Your availability and <span className="whitespace-nowrap">stand-ins</span></h2>
+      <p className="mt-1 text-sm text-muted-foreground">While you are away, a decision that would come to you goes to your backup if their own seat covers it — otherwise to the next available person who may decide it. A backup never gains access they do not already have.</p>
+      <p className="mt-2 text-sm text-foreground">{onRecord}{backupsOnRecord}.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="text-sm text-foreground">Away from<input type="date" className={`${AC_FIELD} mt-1`} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="text-sm text-foreground">Away until (through the end of that day)<input type="date" className={`${AC_FIELD} mt-1`} value={until} onChange={(e) => setUntil(e.target.value)} /></label>
+        {[[backup1, setBackup1, "First backup"], [backup2, setBackup2, "Second backup"]].map(([v, set, label]) => (
+          <label key={label as string} className="text-sm text-foreground">{label as string}
+            <select className={`${AC_FIELD} mt-1`} value={v as string} onChange={(e) => (set as (x: string) => void)(e.target.value)}>
+              <option value="">No one</option>
+              {backupChoices.map((b) => <option key={b.userId} value={b.userId}>{b.name} · {b.seatWords}</option>)}
+            </select>
+          </label>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" disabled={pending} onClick={() => saveCoverage(false)} className={`${AC_BUTTON} bg-primary text-primary-foreground`}>Save availability</button>
+        {me.awayUntil ? <button type="button" disabled={pending} onClick={() => saveCoverage(true)} className={`${AC_BUTTON} border border-border text-foreground`}>I am back</button> : null}
+      </div>
+      {coverageMsg ? <p role="status" className="mt-2 text-sm text-foreground">{coverageMsg}</p> : null}
+
+      {maySignGrants ? (
+        <div className="mt-6 border-t border-border pt-5">
+          <h3 className="text-base font-semibold text-foreground">What the AI ISA may send on its own</h3>
+          <p className="mt-1 text-sm text-muted-foreground">A standing grant lets the AI ISA release a routine message to a client without a person, only for the kinds, channels and clients you choose, up to a daily cap, until it ends or you revoke it. Every message is still checked for consent, quiet hours and format, and it is recorded as the AI ISA&apos;s act — never as a person&apos;s approval.</p>
+          {routineGrant ? (
+            <div className="mt-3 rounded-2xl border border-border bg-vip-sand/40 px-4 py-3" data-routine-grant={routineCovered ? "covered" : "offered"}>
+              <p className="text-sm text-foreground">{routineCovered ? "A standing grant in force already covers the AI ISA's own messages to clients." : "The AI ISA's own messages to clients are held for a person until a standing grant covers them."}</p>
+              {!routineCovered ? (
+                <>
+                  <p className="mt-1 text-xs text-muted-foreground">One click records it in your name: {acWords(AC_CHANNELS, routineGrant.channels)}, to {acWords(AC_AUDIENCES, routineGrant.audiences)}, up to {routineGrant.maxPerDay} a day, for {routineGrant.days} days. You can revoke it below at any time.</p>
+                  <button type="button" disabled={pending} onClick={recordRoutine} className={`${AC_BUTTON} mt-2 bg-primary text-primary-foreground`}>Grant a standing policy for routine AI ISA messages</button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          {grants.length ? (
+            <ul className="mt-3 divide-y divide-border rounded-2xl border border-border">
+              {grants.map((g) => (
+                <li key={g.id} className="flex flex-col gap-2 px-4 py-3">
+                  <p className="text-sm text-foreground">
+                    <span className="font-medium">{g.revoked ? "Revoked" : g.inForce ? "In force" : "Not in force"}</span> — {acWords(purposeChoices, g.purposes)}, by {acWords(AC_CHANNELS, g.channels)}, to {acWords(AC_AUDIENCES, g.audiences)}, up to {g.maxPerDay} a day, until {acDay(g.expiresAt)}.
+                  </p>
+                  {!g.revoked ? (
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <label className="sr-only" htmlFor={`revoke-${g.id}`}>Why revoke it</label>
+                      <input id={`revoke-${g.id}`} className={AC_FIELD} placeholder="Why revoke it (required)" value={revokeWhy[g.id] ?? ""} onChange={(e) => setRevokeWhy((m) => ({ ...m, [g.id]: e.target.value }))} />
+                      <button type="button" disabled={pending || !(revokeWhy[g.id] ?? "").trim()} onClick={() => revoke(g.id)} className={`${AC_BUTTON} shrink-0 border border-border text-foreground`}>Revoke</button>
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-3 text-sm text-muted-foreground">No standing grant is on record, so the AI ISA releases nothing on its own.</p>}
+          <fieldset className="mt-4 space-y-3">
+            <legend className="text-sm font-semibold text-foreground">Record a new grant</legend>
+            {([["What it may send", purposeChoices, purposes, setPurposes], ["How", AC_CHANNELS, channels, setChannels], ["To which clients", AC_AUDIENCES, audiences, setAudiences]] as const).map(([legend, choices, picked, set]) => (
+              <fieldset key={legend}>
+                <legend className={AC_GROUP_LEGEND}>{legend}</legend>
+                <div className={AC_GROUP}>{choices.map((c) => <label key={c.key} className="inline-flex min-h-touch items-center gap-2"><input type="checkbox" checked={picked.includes(c.key)} onChange={() => toggle([...picked], set, c.key)} />{c.label}</label>)}</div>
+              </fieldset>
+            ))}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm text-foreground">Most messages a day (1 to 200)<input type="number" min={1} max={200} className={`${AC_FIELD} mt-1`} value={cap} onChange={(e) => setCap(Number(e.target.value))} /></label>
+              <label className="text-sm text-foreground">Lasts this many days (1 to 180)<input type="number" min={1} max={180} className={`${AC_FIELD} mt-1`} value={days} onChange={(e) => setDays(Number(e.target.value))} /></label>
+            </div>
+            <button type="button" disabled={pending || !purposes.length || !channels.length || !audiences.length} onClick={recordGrant} className={`${AC_BUTTON} bg-primary text-primary-foreground`}>Record grant</button>
+          </fieldset>
+          {grantMsg ? <p role="status" className="mt-2 text-sm text-foreground">{grantMsg}</p> : null}
+        </div>
+      ) : null}
+    </section>
   )
 }

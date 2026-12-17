@@ -35,6 +35,7 @@ import {
   generateTeamPerformanceReportAction,
   generateAgentPerformanceReportAction,
 } from "@/app/actions/reporting-kernel"
+import { closedWithoutCommissionNote } from "@/lib/finance/commission-leak-policy"
 
 type ReportPeriod = "month" | "quarter" | "ytd"
 
@@ -519,7 +520,10 @@ export function ReportsClient({
                       </div>
                       <div className="text-right text-sm font-medium">
                         ${(topSource.revenue ?? topSource.totalRevenue ?? 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}
-                        <div className="text-xs text-muted-foreground font-normal">influenced revenue</div>
+                        <div className="text-xs text-muted-foreground font-normal">recorded commission</div>
+                        {closedWithoutCommissionNote(topSource.closed_without_commission) && (
+                          <div className="text-xs text-amber-700 font-normal max-w-[16rem]">{closedWithoutCommissionNote(topSource.closed_without_commission)}</div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -592,6 +596,9 @@ export function ReportsClient({
                         <div className="text-sm text-muted-foreground">
                           {source.roi_multiple ? `${source.roi_multiple}x ROI` : (source.transaction_count ?? 0) + " transactions"}
                         </div>
+                        {closedWithoutCommissionNote(source.closed_without_commission) && (
+                          <div className="text-xs text-amber-700 max-w-[16rem]">{closedWithoutCommissionNote(source.closed_without_commission)}</div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -805,10 +812,13 @@ export function ReportsClient({
                     </Card>
                     <Card className="border-0 bg-muted/50">
                       <CardContent className="pt-6">
-                        <p className="text-sm text-muted-foreground">Closed YTD Value</p>
+                        <p className="text-sm text-muted-foreground">Closed YTD Commission (recorded)</p>
                         <div className="text-2xl font-bold">
                           ${Number(pipelineData.closedYTDValue ?? 0).toLocaleString()}
                         </div>
+                        {closedWithoutCommissionNote(pipelineData.closedYTDWithoutCommission) && (
+                          <p className="text-xs text-amber-700 mt-1">{closedWithoutCommissionNote(pipelineData.closedYTDWithoutCommission)}</p>
+                        )}
                       </CardContent>
                     </Card>
                   </div>

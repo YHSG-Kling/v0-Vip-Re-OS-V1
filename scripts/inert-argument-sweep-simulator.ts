@@ -169,7 +169,7 @@ for (const s of tenantSites) {
 // contact's memory". Its holder moved: app/actions/ai-auto-response.ts generateAIResponse was retired onto the reply coach (tombstone
 // there), so the rule is now read where the drafting runs — the door's session gate, and the core handing that tenant to the memory read.
 t("the AI reply drafter still resolves the tenant from the SESSION before asking for memory",
-  /requireCallerTenant\(params\.brokerageId\)/.test(code("app/actions/ai-reply-coach.ts")) &&
+  /require(?:Staff)?CallerTenant\(params\.brokerageId\)/.test(code("app/actions/ai-reply-coach.ts")) &&
   /loadContactMemoryForPrompt\(\{\s*contactId:\s*contact\.id,\s*brokerageId:\s*params\.brokerageId/.test(code("lib/ai-reply-coach/reply-draft-core.ts")) &&
   !/export async function generateAIResponse\b/.test(code("app/actions/ai-auto-response.ts")))
 t("calculateDealHealth still HANDS scoreCompliance the tenant (the wire, not just the filter)",

@@ -21,6 +21,7 @@ import { EarningsTrendChart } from "./earnings-trend-chart"
 import { FinancialCommandStrip, type FinancialPriority } from "@/app/dashboard/financials/components/os/financial-command-strip"
 import { ProfitabilityRadar } from "@/app/dashboard/financials/components/os/profitability-radar"
 import { FinancialActionStack, type FinancialAction } from "@/app/dashboard/financials/components/os/financial-action-stack"
+import { SettlementResponsibilityCard } from "@/app/dashboard/financials/components/settlement-responsibility-card"
 import { ProfitLossReportPanel } from "@/app/dashboard/financials/components/os/profit-loss-report-panel"
 
 
@@ -648,6 +649,8 @@ export default async function AgentFinancialsPage() {
           period="ytd"
         />
         
+        {/* WAVE 157 (lane 157F, D15): what is owed, who must pay, the status — scoped to this viewer by the server action. */}
+        <SettlementResponsibilityCard title="Your commission — who pays you" />
         <FinancialActionStack actions={financialActions} />
       </div>
 

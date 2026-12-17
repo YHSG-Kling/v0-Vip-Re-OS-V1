@@ -278,7 +278,7 @@ export default async function MobileVoicePage({
             <h2 className="text-sm font-medium">Recent Calls</h2>
             <Link
               href="/dashboard/voice"
-              className="text-xs text-primary min-h-[44px] flex items-center"
+              className="text-xs text-primary min-h-touch flex items-center"
             >
               View All
             </Link>

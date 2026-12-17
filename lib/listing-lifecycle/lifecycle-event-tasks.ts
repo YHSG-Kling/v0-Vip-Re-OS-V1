@@ -35,7 +35,7 @@
  */
 import "server-only"
 
-export type LifecycleTaskResult = { success: boolean; inserted?: number; error?: string }
+type LifecycleTaskResult = { success: boolean; inserted?: number; error?: string }
 
 /** The listing's own agent is the honest assignee (tasks.assigned_to_agent_id FKs
  *  agents(id); listings.agent_id is agents-class). Tenant-pinned. */
@@ -139,12 +139,9 @@ export function priceReductionTasks(svc: any, brokerageId: string, payload: Reco
 // high-priority notice on arrival, with the price and terms) and app/actions/offers/present-to-seller.ts:265
 // KernelEvent.OFFER_RECEIVED (the release to the seller, with the staff bell).
 
-/** transaction.contingency_cleared — routed, but OWNER-HELD and DORMANT: nothing produces the moment (lane 155R24). */
-export function contingencyClearedTasks(svc: any, brokerageId: string, payload: Record<string, any>) {
-  return seedListingTasks(svc, brokerageId, payload, [
-    { title: `${payload?.contingency_type ?? "A"} contingency cleared - update transaction status`, dueDays: 0, priority: "high" },
-  ])
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 2): contingencyClearedTasks (the dormant "transaction.contingency_cleared"
+// task) lived here; nothing ever emitted its event. SURVIVOR for the contingency deadlines: lib/transactions/deadline-monitor.ts:126
+// raiseMilestoneOverdue (and the warning thresholds at :16) — see the tombstone in lib/orchestrator/internal.ts EVENT_HANDLERS.
 
 // TOMBSTONE (wave 155, lane 155R24 — CLAUDE.md §1): closingApproachingTasks (walkthrough / closing disclosure / wire-instruction
 // tasks on "transaction.close_approaching") lived here — nothing emits the event. SURVIVORS: lib/transactions/closing-orchestration.ts
@@ -156,45 +153,7 @@ export function contingencyClearedTasks(svc: any, brokerageId: string, payload: 
 // lib/reputation/review-ask.ts askForReviewAtClose — one ask per client, on the one platform with a real link in the tenant's
 // reputation policy, after the tenant's delay; it pins the tenant on every read (the gate this handler carried).
 
-/**
- * transaction.closing_soon — routed, but OWNER-HELD and DORMANT (lane 155R24): a closing gift is spend, and nothing emits the
- * event; no producer is invented before the owner rules. One closing gift a week before the
- * listing's estimated close. closing_gifts.agent_id is carried as the listing's
- * agents.id (listings.agent_id is agents-class; not re-labelled as a user).
- */
-export async function scheduleClosingGiftForListing(
-  svc: any,
-  brokerageId: string,
-  listingId: string | null | undefined,
-): Promise<LifecycleTaskResult> {
-  if (!brokerageId) return { success: false, error: "No brokerageId — a closing gift is never scheduled untenanted" }
-  if (!listingId) return { success: false, error: "No listingId on the transaction.closing_soon payload — scheduleClosingGift needs one (payload key: listing_id)" }
-  const { data: listing, error: listingError } = await svc
-    .from("listings")
-    .select("estimated_close_date, seller_contact_id, agent_id")
-    .eq("id", listingId)
-    .eq("brokerage_id", brokerageId)
-    .maybeSingle()
-  // A refused read is not "no close date" (§3).
-  if (listingError) return { success: false, error: `Listing read refused: ${listingError.message}` }
-  if (!listing) return { success: false, error: `Listing ${listingId} is not in brokerage ${brokerageId}` }
-  if (!listing.estimated_close_date) {
-    return { success: false, error: "Listing has no estimated close date — no gift scheduled" }
-  }
-
-  const closeDate = new Date(listing.estimated_close_date)
-  const orderDate = new Date(closeDate.getTime() - 7 * 24 * 60 * 60 * 1000)
-  const { data, error: giftError } = await svc.from("closing_gifts").insert({
-    brokerage_id: brokerageId,
-    listing_id: listingId,
-    contact_id: listing.seller_contact_id,
-    agent_id: listing.agent_id,
-    gift_description: "Closing gift basket",
-    price_cents: 7500,
-    order_date: orderDate.toISOString(),
-    delivery_date: closeDate.toISOString(),
-    status: "scheduled",
-  }).select("id").maybeSingle()
-  if (giftError || !data) return { success: false, error: `closing_gifts insert refused: ${giftError?.message ?? "no row returned"}` }
-  return { success: true, inserted: 1 }
-}
+// TOMBSTONE (wave 157, lane 157N — CLAUDE.md §1 case 2, owner D25 / D30): scheduleClosingGiftForListing lived here — the dormant
+// transaction.closing_soon reaction that inserted a closing_gifts row (a hard-coded $75 basket, order date close − 7 days) with no
+// policy, approval or receipt. Its only caller was the retired lib/orchestrator/internal.ts consumer. SURVIVOR:
+// lib/gifting/closing-gift-handoff.ts:244 onFinalWalkthroughScheduled → lib/gifting/closing-gift-handoff.ts:343 requestPolicyGiftOrder.

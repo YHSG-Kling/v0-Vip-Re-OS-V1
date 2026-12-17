@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -597,7 +597,7 @@ export async function runCompleteOfferWorkflow(params: {
     // Get listing details
     const { data: listing } = await supabase
       .from("listings")
-      .select("*")
+      .select(LISTING_PUBLIC_COLUMNS)
       .eq("id", params.listingId)
       .single()
 

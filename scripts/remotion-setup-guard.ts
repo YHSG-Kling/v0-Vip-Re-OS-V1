@@ -1566,7 +1566,7 @@ console.log("\n═══ 7. NARRATION IS CAPPED AT GENERATION, per composition �
    *  and never a claim about input_props: the props column is printed from the
    *  scan, and the assertion below refuses any note that contradicts it. */
   const NO_PRODUCER_NOTE: Record<string, string> = {
-    CMAReel:                   "enqueueCmaReelRender takes voiceoverUrl; its only live caller (section-render.ts:179) passes null",
+    CMAReel:                   "enqueueCmaReelRender takes voiceoverUrl; its only live caller (section-render.ts renderMeetingCmaReelForPresentation, the meeting's priced reel) passes null",
     AgentTalkingHeadReel:      "buildIntroCompositionRequest sets no voiceover_url — the D-ID avatar track carries its own audio",
     JustListedReelSquare:      "the Director's PAID cut; the organic render path routes just_listed to JustListedReel",
     PhotoWalkthroughReel:      "the Director commissions the visual (photo_walkthrough → kenBurnsPlan); the photos ARE the video, so no script is sized",

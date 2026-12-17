@@ -32,6 +32,7 @@ import { recordPolicyDecision } from "./policy-decisions"
 import { loadGrantsFor } from "./autonomy-ratchet"
 import { withActionLedger } from "@/lib/kernel/action-ledger"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope } from "@/lib/auth/agent-work-oversight"
 import { BOOKS_WRITE_COPY } from "@/lib/finance/expense-rollup"
 import {
   RECEIPT_FIELDS, POSTED_EXPENSE_FIELD_KEY, FINANCIAL_DOCUMENT_KINDS,
@@ -229,6 +230,16 @@ async function loadReceiptDocument(svc: Svc, actor: ReceiptActor, documentId: st
   // WHO MAY SEE / ACT: the uploader, or an account admin who keeps the brokerage's books.
   if (metadata.uploaded_by !== actor.userId && !isBrokerageFinanceAdmin({ user_type: actor.userType })) {
     return { ok: false, reason: "That receipt belongs to someone else's books." }
+  }
+  // WAVE 159 (lane 159A1 — reach audit rows lib/documents/receipt-intake.ts loadReceiptDocument / approveReceipt /
+  // rejectReceipt / loadReceiptReview, Q33): "an account admin who keeps the books" was a list of user types, not a reach — an
+  // office-1 broker opened, approved and rejected office-2 agents' receipts by id. Someone else's receipt is now opened only
+  // when its uploader is inside the seat's reach (lane 159A0's one rule, the users.id form: the tenant owner tenant-wide, an
+  // office broker their offices). A receipt with no recorded uploader is judged as work with no owner (tenant-wide seats only).
+  if (metadata.uploaded_by !== actor.userId) {
+    const owner = typeof metadata.uploaded_by === "string" ? metadata.uploaded_by : null
+    const reach = await assertOverseesAgentWork(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType }, owner, "receipt")
+    if (!reach.ok) return { ok: false, reason: reach.error }
   }
   return { ok: true, doc: { id: String((data as any).id), status: String((data as any).status), metadata, content: ((data as any).content as string | null) ?? null, summary: ((data as any).summary as string | null) ?? null, transaction_id: ((data as any).transaction_id as string | null) ?? null } }
 }
@@ -681,12 +692,26 @@ export async function listReceiptReviews(svc: Svc, input: { actor: ReceiptActor;
   const { actor } = input
   let q = svc.from("documents").select("id, created_at, summary, status, metadata")
     .eq("brokerage_id", actor.brokerageId).eq("document_type", RECEIPT_DOCUMENT_TYPE).eq("status", "review")
-  if (!isBrokerageFinanceAdmin({ user_type: actor.userType })) q = q.eq("metadata->>uploaded_by", actor.userId)
-  const { data, error } = await q.order("created_at", { ascending: false }).limit(input.limit ?? 25)
+  const finance = isBrokerageFinanceAdmin({ user_type: actor.userType })
+  if (!finance) q = q.eq("metadata->>uploaded_by", actor.userId)
+  // WAVE 159 (lane 159A1, Q33): a finance seat's queue is its REACH of the tenant's receipts (the tenant owner every office's,
+  // an office broker their offices' — lane 159A0's list scope, by the uploader's users.id), never every receipt by user type.
+  // The scope is applied before the page limit, so an office broker's page is a page of theirs, not the tenant's page thinned.
+  let scope: Extract<Awaited<ReturnType<typeof resolveAgentWorkListScope>>, { ok: true }>["scope"] | null = null
+  if (finance) {
+    const reach = await resolveAgentWorkListScope(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType })
+    if (!reach.ok) return { ok: false as const, error: "Receipts waiting for review could not be loaded right now." }
+    scope = reach.scope
+  }
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(finance ? 500 : input.limit ?? 25)
   if (error) return { ok: false as const, error: "Receipts waiting for review could not be loaded right now." }
+  const visible = ((data ?? []) as Array<Record<string, any>>)
+    .filter((d) => !scope || d.metadata?.uploaded_by === actor.userId
+      || agentWorkInListScope(scope, { brokerageId: actor.brokerageId, userId: typeof d.metadata?.uploaded_by === "string" ? d.metadata.uploaded_by : null }))
+    .slice(0, input.limit ?? 25)
   return {
     ok: true as const,
-    rows: ((data ?? []) as Array<Record<string, any>>).map((d) => ({
+    rows: visible.map((d) => ({
       documentId: String(d.id), createdAt: String(d.created_at ?? ""), summary: (d.summary as string | null) ?? null,
       state: String(d.metadata?.receipt_review?.state ?? "held"), kindLabel: financialKindLabel(d.metadata?.receipt_review?.kind ?? null),
       fileName: (d.metadata?.file_name as string | null) ?? null,

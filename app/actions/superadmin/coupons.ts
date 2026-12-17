@@ -25,7 +25,7 @@
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { isStripeConfigured } from "@/lib/billing/stripe-subscription-ops"
 import { toPlanTier } from "@/lib/billing/plan-tier"
 import {

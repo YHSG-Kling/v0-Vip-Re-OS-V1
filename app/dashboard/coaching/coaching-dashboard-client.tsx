@@ -1,7 +1,7 @@
 "use client"
 
 import { bestEffort } from "@/lib/db/best-effort"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -34,6 +34,10 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { generateWeeklyCoachingReport } from "@/app/actions/coaching"
+import { respondToCoachingMomentAction } from "@/app/actions/onboarding/mentor-session"
+import type { MomentPlan as MomentCard, TeamMomentRow } from "@/lib/kernel/agent-coaching"
+import { BUYER_STAGE_LABELS, isBuyerStage } from "@/lib/contacts/buyer-stage"
+import { WORDS_ONLY, plainLabel } from "@/app/components/layout/plain-label"
 import { createClient } from "@/lib/supabase/client"
 import { aiCoachGoalProgress } from "@/app/actions/ai-agent-goals"
 import { getAgentCoachingInsights } from "@/app/actions/ai-predictions"
@@ -42,7 +46,7 @@ import { createTask } from "@/app/actions/tasks"
 
 interface WeeklyReport {
   id: string
-  overall_score: number
+  overall_score: number | null; score_basis?: string // the score's basis in words (lib/kernel/agent-coaching.ts)
   headline: string
   wins: string[]
   gaps: string[]
@@ -50,6 +54,11 @@ interface WeeklyReport {
   recommended_actions: string[]
   deal_focus: string
   created_at: string
+  /** Why the top recommendation beat the runner-up, and its evidence (lib/kernel/agent-coaching.ts — wave 159 ZD3). */
+  why_this_focus?: string | null
+  focus_evidence?: string[]
+  /** When last week's focus did not move: how the next approach was picked, and the agent's own record behind it. */
+  next_plan?: { basis: "learned" | "untried" | "standard" | "ask"; label: string; evidence: string[] } | null
 }
 
 interface BuyerCoachingItem {
@@ -120,7 +129,16 @@ interface CoachingDashboardClientProps {
   interventions: Intervention[]
   suggestions: Suggestion[]
   callCoachingTips: CallCoachingTip[]
+  /** Teachable moments for this agent (wave 159 Y4) — the plan shape lib/kernel/agent-coaching.ts returns. */
+  moments: MomentCard[]
+  /** WAVE 159 round QZ (lane QE, QZ20): the coaching of the agents on the teams this person LEADS (null = they lead no team). */
+  teamMoments?: { rows: TeamMomentRow[]; error: string | null } | null
 }
+
+/** Person-facing words for a team member's moment (never the stored value). */
+const TEAM_MOMENT_STATE: Record<TeamMomentRow["state"], string> = { shown: "New", viewed: "Seen", accepted: "Accepted", ignored: "Set aside", completed: "Course passed" }
+const TEAM_MOMENT_LEAD: Record<TeamMomentRow["lead"], string> = { mentor: "Their mentor leads", course: "A course leads", template: "A proven template leads", ask: "Nothing fits yet: they were asked what would help" }
+const TEAM_PENDING_COURSE: Record<NonNullable<TeamMomentRow["pendingCourse"]>["state"], string> = { waiting_review: "is waiting for a reviewer", approved: "was approved and opens for them on their next visit", declined: "was declined by a reviewer", unknown: "could not be checked just now" }
 
 // Score dial SVG component
 function ScoreDial({ score }: { score: number }) {
@@ -131,18 +149,15 @@ function ScoreDial({ score }: { score: number }) {
     score >= 80 ? "#22c55e" : score >= 60 ? "#f59e0b" : score >= 40 ? "#f97316" : "#ef4444"
 
   return (
-    <div className="relative mx-auto h-36 w-36">
-      <svg className="h-full w-full -rotate-90" viewBox="0 0 140 140">
-        {/* Background circle */}
+    <div className="relative mx-auto h-36 w-36" role="img" aria-label={`Weekly coaching score: ${score} out of 100`}>
+      <svg className="h-full w-full -rotate-90" viewBox="0 0 140 140" aria-hidden="true">
         <circle
-          cx="70"
-          cy="70"
+          cx="70" cy="70"
           r={radius}
           fill="none"
           stroke="#e5e7eb"
           strokeWidth="12"
         />
-        {/* Progress circle */}
         <circle
           cx="70"
           cy="70"
@@ -158,7 +173,7 @@ function ScoreDial({ score }: { score: number }) {
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span className="text-3xl font-bold text-foreground">{score}</span>
-        <span className="text-xs text-muted-foreground">Score</span>
+        <span className="text-xs text-muted-foreground">out of 100</span>
       </div>
     </div>
   )
@@ -217,7 +232,8 @@ function StageCoachingCard({
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
           <CardTitle className="text-base font-medium">{name}</CardTitle>
-          <Badge className={stageBadgeColor}>{stage.replace(/_/g, " ")}</Badge>
+          {/* The stage in the ladder's own words (lib/contacts/buyer-stage.ts), never the stored key in capitals. */}
+          <Badge className={stageBadgeColor}>{type === "buyer" && isBuyerStage(stage) ? BUYER_STAGE_LABELS[stage] : plainLabel(WORDS_ONLY, stage)}</Badge>
         </div>
         <CardDescription>{coaching.coaching_headline}</CardDescription>
       </CardHeader>
@@ -340,8 +356,24 @@ export function CoachingDashboardClient({
   interventions,
   suggestions,
   callCoachingTips,
-}: CoachingDashboardClientProps) {
+  moments, buyerCoachingUnread = 0, buyerListUnread = false, teamMoments = null,
+}: CoachingDashboardClientProps & BuyerReadState) {
   const router = useRouter()
+  const [localMoments, setLocalMoments] = useState<MomentCard[]>(moments)
+  const [momentBusy, setMomentBusy] = useState<string | null>(null)
+  // A moment on screen is VIEWED (first link of the feedback loop). Viewing is recorded, never rewarded.
+  useEffect(() => {
+    for (const m of moments) if (m.state === "shown") void respondToCoachingMomentAction(m.momentId, "viewed")
+  }, [moments])
+  async function respondToMoment(id: string, event: "accepted" | "ignored") {
+    setMomentBusy(id)
+    try {
+      const r = await respondToCoachingMomentAction(id, event)
+      if (!r.ok) { toast.error(r.error); return }
+      setLocalMoments((cur) => cur.map((m) => (m.momentId === id ? { ...m, state: r.state as MomentCard["state"], course: m.course ? { ...m.course, enrolled: r.enrolled || m.course.enrolled } : null } : m)))
+      toast.success(event === "accepted" ? "Added to your plan." : "Set aside.")
+    } finally { setMomentBusy(null) }
+  }
   const [isGenerating, setIsGenerating] = useState(false)
   const [localInterventions, setLocalInterventions] = useState(interventions)
   const [localSuggestions, setLocalSuggestions] = useState(suggestions)
@@ -449,18 +481,18 @@ export function CoachingDashboardClient({
       }
 
       setLocalSuggestions((prev) => prev.filter((s) => s.id !== id))
-      toast.success(action === "executed" ? "Action executed" : "Suggestion dismissed")
+      toast.success(action === "executed" ? "Marked done" : "Suggestion dismissed")
     } finally {
       setExecutingId(null)
     }
   }
 
   return (
-    <div className="min-h-screen bg-background p-6">
+    <div className="bg-background p-4 sm:p-6">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-foreground">Strategic Coaching</h1>
+        <h1 className="text-2xl font-bold text-foreground">Training & Coaching</h1>
         <p className="text-muted-foreground">
-          AI-powered insights and playbooks to improve your performance
+          What to work on next from your own recent work, the courses and templates that teach it, and a playbook for each client by stage
         </p>
       </div>
 
@@ -476,10 +508,82 @@ export function CoachingDashboardClient({
           performance renders on /dashboard/voice-intelligence. Deleted rather than left
           blank — see the report; do not re-add without a loader. */}
 
+      {/* WAVE 159 (Y4, addendum §2B): the teachable moments the OS saw for YOU — why the help fits, your next step, your
+          assigned mentor, the Academy course + quiz and a proven template. Accepting enrolls you and asks your mentor for a
+          check-in (no client details travel with it); showing a moment earns nothing — only a passed quiz completes. */}
+      {localMoments.length > 0 && (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Trophy className="h-5 w-5 text-amber-600" />Coaching for you right now</CardTitle>
+            <CardDescription>Spotted from your own recent work. Your choice — nothing is assigned until you accept.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {localMoments.map((m) => (
+              <div key={m.momentId} className="rounded-lg border p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium">{m.label}</p>
+                  <Badge variant="outline">{m.state === "completed" ? "Completed" : m.state === "accepted" ? "Accepted" : m.state === "ignored" ? "Set aside" : "New"}</Badge>
+                </div>
+                <ul className="list-disc pl-5 text-sm text-muted-foreground">{m.why.map((w) => <li key={w}>{w}</li>)}</ul>
+                <p className="text-sm"><span className="font-medium">Next step:</span> {m.nextAction}</p>
+                {/* WAVE 159 round Z (lane ZD3, Z21): which help leads and why (mentor → course → template → ask), and the evidence. */}
+                {m.leadReason && <p className="text-sm"><span className="font-medium">Start with:</span> {m.leadReason}</p>}
+                {m.ask && <p className="text-sm rounded bg-muted p-2">{m.ask}</p>}
+                {(m.evidence?.length ?? 0) > 0 && <ul className="list-disc pl-5 text-xs text-muted-foreground">{m.evidence.map((e) => <li key={e}>{e}</li>)}</ul>}
+                {m.outcome && <p className="text-xs text-muted-foreground"><span className="font-medium">Result:</span> {m.outcome}</p>}
+                {m.course && <p className="text-sm"><Link className="underline" href={m.course.link}>{m.course.title}</Link> — {m.course.completion}{m.course.enrolled ? " You are enrolled." : ""}</p>}
+                {m.mentor && <p className="text-sm">Your mentor: <Link className="underline" href={m.mentor.link}>{m.mentor.name}</Link></p>}
+                {m.template && <p className="text-sm">Proven template: {m.template.name} (rated {m.template.rating.toFixed(1)}, used {m.template.uses} times)</p>}
+                {/* WAVE 159 round QZ (lane QE, QZ19): no course fit, so the managers wrote one; it is held for a reviewer and this
+                    says where it stands (waiting, approved, declined), never a draft id. A course measured as not helping is said once,
+                    in "Start with" (coachingHelpLadder's reason carries the count), not again here. */}
+                {m.pendingCourse && <p role="status" className="rounded border border-dashed p-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">Course on the way:</span> {m.pendingCourse.sentence}</p>}
+                {(m.state === "shown" || m.state === "viewed") && (
+                  <div className="flex gap-2 pt-1">
+                    <Button size="sm" disabled={momentBusy === m.momentId} onClick={() => respondToMoment(m.momentId, "accepted")}>Accept{m.course ? " and enroll" : ""}</Button>
+                    <Button size="sm" variant="outline" disabled={momentBusy === m.momentId} onClick={() => respondToMoment(m.momentId, "ignored")}>Not now</Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* WAVE 159 round QZ (lane QE, QZ20): a team lead steps in — each team member's topic, which help leads, the course and its
+          progress, a course waiting for a reviewer, the measured result. No client detail is read or shown. */}
+      {teamMoments && (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Users className="h-5 w-5 text-vip-marine" />Your team&apos;s coaching</CardTitle>
+            <CardDescription>What the agents on your team are working on, so you can step in. Topics and progress only, never a client&apos;s details.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm">To step in, talk it through with them (their details are on <Link className="underline" href="/dashboard/team">My Team</Link>) or point them to a course in the <Link className="underline" href="/academy">Academy</Link>. A course waiting for a reviewer is decided on <Link className="underline" href="/dashboard/admin/learning-modules/approvals">Learning Module Approvals</Link>.</p>
+            {teamMoments.error ? (
+              <p role="status" className="rounded-lg border border-vip-caution/40 bg-vip-caution/10 px-3 py-2 text-sm text-foreground">{teamMoments.error}</p>
+            ) : teamMoments.rows.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No coaching is open for your team right now.</p>
+            ) : teamMoments.rows.map((r) => (
+              <div key={r.momentId} className="space-y-1 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-medium">{r.agentName}: {r.label}</p>
+                  <Badge variant="outline">{TEAM_MOMENT_STATE[r.state]}</Badge>
+                </div>
+                <p className="text-sm text-muted-foreground">{TEAM_MOMENT_LEAD[r.lead]}{r.lead === "mentor" && r.mentorName ? ` (${r.mentorName})` : ""}.</p>
+                {r.course && <p className="text-sm"><Link className="underline" href={r.course.link}>{r.course.title}</Link>{r.course.completed ? ": passed" : r.course.enrolled ? ": enrolled, not passed yet" : ": not started"}</p>}
+                {r.pendingCourse && <p className="text-xs text-muted-foreground">The course written for this, &ldquo;{r.pendingCourse.title}&rdquo;, {TEAM_PENDING_COURSE[r.pendingCourse.state]}.</p>}
+                {r.outcome && <p className="text-xs text-muted-foreground"><span className="font-medium">Result:</span> {r.outcome}</p>}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
         {/* LEFT — Weekly Report Card (1/4 width) */}
         <div className="lg:col-span-1">
-          <Card className="sticky top-6">
+          <Card className="lg:sticky lg:top-6">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Trophy className="h-5 w-5 text-amber-600" />
@@ -489,16 +593,19 @@ export function CoachingDashboardClient({
             <CardContent className="space-y-4">
               {weeklyReport ? (
                 <>
-                  <ScoreDial score={weeklyReport.overall_score} />
+                  {/* No activity is NO score (lib/kernel/agent-coaching.ts coachingScore → null); a score says what it measures. */}
+                  {weeklyReport.overall_score != null && (<>
+                    <ScoreDial score={weeklyReport.overall_score} />
+                    {weeklyReport.score_basis && <p className="text-center text-xs text-muted-foreground">{weeklyReport.score_basis}</p>}</>)}
                   <p className="text-center text-sm font-medium text-foreground">
                     {weeklyReport.headline}
                   </p>
 
-                  {/* Wins */}
-                  <div>
+                  {/* Wins — an empty week shows no heading rather than a heading over nothing. */}
+                  {(weeklyReport.wins?.length ?? 0) > 0 && <div>
                     <h4 className="mb-2 flex items-center gap-1 text-sm font-medium text-green-700">
                       <CheckCircle2 className="h-4 w-4" />
-                      This Week's Wins
+                      What&apos;s working{/* not "This Week's Wins": the wins (agent-coaching strengths) are 90-day, year-to-date and current measures, not a week's — wave 159 QZ, FQ6 */}
                     </h4>
                     <ul className="space-y-1">
                       {weeklyReport.wins.map((win, i) => (
@@ -507,10 +614,10 @@ export function CoachingDashboardClient({
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </div>}
 
-                  {/* Gaps */}
-                  <div>
+                  {/* Gaps — like Wins, no heading over nothing; the focused gap is the Top Recommendation below, said once. */}
+                  {(weeklyReport.gaps?.length ?? 0) > 0 && <div>
                     <h4 className="mb-2 flex items-center gap-1 text-sm font-medium text-amber-700">
                       <AlertTriangle className="h-4 w-4" />
                       Areas to Improve
@@ -522,7 +629,7 @@ export function CoachingDashboardClient({
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </div>}
 
                   {/* Top Recommendation */}
                   <div className="rounded-lg bg-primary/10 p-3">
@@ -531,12 +638,32 @@ export function CoachingDashboardClient({
                       Top Recommendation
                     </h4>
                     <p className="text-sm text-foreground">{weeklyReport.top_recommendation}</p>
+                    {weeklyReport.why_this_focus && (
+                      <p className="mt-2 text-xs text-muted-foreground">Why this one: {weeklyReport.why_this_focus}</p>
+                    )}
+                    {(weeklyReport.focus_evidence?.length ?? 0) > 0 && (
+                      <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                        {weeklyReport.focus_evidence!.map((e, i) => (<li key={i}>{e}</li>))}
+                      </ul>
+                    )}
+                    {weeklyReport.next_plan && (
+                      <div className={`mt-2 border-l-2 pl-2 ${weeklyReport.next_plan.basis === "learned" ? "border-emerald-500" : "border-amber-500"}`}>
+                        <p className="text-xs font-medium text-foreground">Next approach: {weeklyReport.next_plan.label}</p>
+                        {weeklyReport.next_plan.evidence.length > 0 && (
+                          <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                            {weeklyReport.next_plan.evidence.map((e, i) => (<li key={i}>{e}</li>))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Deal Focus */}
-                  <div className="text-sm text-muted-foreground">
-                    <span className="font-medium">Deal Focus:</span> {weeklyReport.deal_focus}
-                  </div>
+                  {/* Deal Focus — shown only when it says something the top recommendation above does not. */}
+                  {weeklyReport.deal_focus && weeklyReport.deal_focus !== weeklyReport.top_recommendation && (
+                    <div className="text-sm text-muted-foreground">
+                      <span className="font-medium">Deal Focus:</span> {weeklyReport.deal_focus}
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
                     <span className="flex items-center gap-1">
@@ -554,7 +681,7 @@ export function CoachingDashboardClient({
               <Button
                 onClick={handleGenerateReport}
                 disabled={isGenerating}
-                className="w-full"
+                className="h-auto min-h-9 w-full whitespace-normal"
                 variant="outline"
               >
                 {isGenerating ? (
@@ -573,7 +700,8 @@ export function CoachingDashboardClient({
           </Card>
         </div>
 
-        {/* CENTER — Stage Playbooks (2/4 width) */}
+        {/* CENTER — Stage Playbooks (2/4 width). No inner max-height scroll on any tab or side card (wave 159 round QZ, lane FQ6):
+            the 600/300 px boxes clipped the third suggestion, a "Mark done" button and the second buyer playbook at 1280/1440. */}
         <div className="lg:col-span-2">
           <Card>
             <CardHeader>
@@ -584,7 +712,7 @@ export function CoachingDashboardClient({
             </CardHeader>
             <CardContent>
               <Tabs defaultValue="buyers">
-                <TabsList className="mb-4 w-full grid grid-cols-4">
+                <TabsList className="mb-4 grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4">
                   <TabsTrigger value="buyers" className="text-xs gap-1">
                     <Users className="h-3.5 w-3.5" />
                     Buyers ({buyerCoaching.length})
@@ -607,12 +735,29 @@ export function CoachingDashboardClient({
                   </TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="buyers" className="max-h-[600px] overflow-y-auto">
+                <TabsContent value="buyers">
+                  {buyerListUnread || buyerCoachingUnread > 0 ? (
+                    <p role="status" className="mb-3 flex items-start gap-2 rounded-lg border border-vip-caution/40 bg-vip-caution/10 px-3 py-2 text-sm text-foreground">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-vip-caution" aria-hidden="true" />
+                      <span>{buyerListUnread
+                        ? "Your buyers could not be read just now, so no buyer coaching is shown. Refresh in a moment."
+                        : `${buyerCoachingUnread} buyer${buyerCoachingUnread === 1 ? "" : "s"} could not be read just now — their coaching card${buyerCoachingUnread === 1 ? " is" : "s are"} not shown.`}</span>
+                    </p>
+                  ) : null}
                   {buyerCoaching.length === 0 ? (
-                    <div className="py-12 text-center">
-                      <Users className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
-                      <p className="text-muted-foreground">No active buyers in pipeline</p>
-                    </div>
+                    buyerListUnread || buyerCoachingUnread > 0 ? null : (
+                      <div className="py-12 text-center">
+                        <Users className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
+                        <p className="text-muted-foreground">No active buyers in pipeline</p>
+                        {/* A first step, not a dead end (wave 159 FB): the contact form opens on the Buyer type. */}
+                        <Button asChild size="sm" variant="outline" className="mt-4">
+                          <Link href="/crm/contacts/new">
+                            <Users className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                            Add a buyer
+                          </Link>
+                        </Button>
+                      </div>
+                    )
                   ) : (
                     buyerCoaching.map((item) => (
                       <StageCoachingCard
@@ -627,7 +772,7 @@ export function CoachingDashboardClient({
                   )}
                 </TabsContent>
 
-                <TabsContent value="sellers" className="max-h-[600px] overflow-y-auto">
+                <TabsContent value="sellers">
                   {sellerCoaching.length === 0 ? (
                     <div className="py-12 text-center">
                       <Home className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
@@ -648,7 +793,7 @@ export function CoachingDashboardClient({
                 </TabsContent>
 
                 {/* Goal Coaching Tab */}
-                <TabsContent value="goals" className="max-h-[600px] overflow-y-auto space-y-4">
+                <TabsContent value="goals" className="space-y-4">
                   {goalCoachingLoading ? (
                     <div className="flex items-center gap-2 py-8 justify-center text-muted-foreground text-sm">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -757,7 +902,7 @@ export function CoachingDashboardClient({
                 </TabsContent>
 
                 {/* AI Insights Tab */}
-                <TabsContent value="insights" className="max-h-[600px] overflow-y-auto space-y-4">
+                <TabsContent value="insights" className="space-y-4">
                   {aiInsightsLoading ? (
                     <div className="flex items-center gap-2 py-8 justify-center text-muted-foreground text-sm">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -842,7 +987,7 @@ export function CoachingDashboardClient({
                 Interventions ({localInterventions.length})
               </CardTitle>
             </CardHeader>
-            <CardContent className="max-h-[300px] space-y-3 overflow-y-auto">
+            <CardContent className="space-y-3">
               {localInterventions.length === 0 ? (
                 <p className="py-4 text-center text-sm text-muted-foreground">
                   No active interventions
@@ -887,7 +1032,7 @@ export function CoachingDashboardClient({
             </CardContent>
           </Card>
 
-          {/* Call behaviour — the aggregate pattern across this week's analysed
+          {/* Call behavior — the aggregate pattern across this week's analyzed
               calls (them-first score, talk/listen ratio). Sourced from
               getCoachingTips; the per-call insight list lives on
               /dashboard/voice/isa and is deliberately not duplicated here. */}
@@ -896,17 +1041,18 @@ export function CoachingDashboardClient({
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Gauge className="h-5 w-5 text-sky-600" />
-                  Call Behaviour ({callCoachingTips.length})
+                  Call Behavior ({callCoachingTips.length})
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Patterns across the calls analysed in the last 7 days
+                  Patterns across the calls analyzed in the last 7 days
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 {callCoachingTips.map((tip, i) => (
                   <div key={`${tip.category}-${i}`} className="rounded-lg border bg-card p-3">
-                    <div className="mb-1 flex items-start justify-between gap-2">
-                      <Badge variant="outline" className="capitalize">{tip.category}</Badge>
+                    <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
+                      {/* WAVE 159 round Z (lane ZP, running app): the stored insight_type ("objection_handling") showed as "Objection_handling" */}
+                      <Badge variant="outline" className="max-w-full whitespace-normal text-left capitalize">{String(tip.category ?? "").replace(/_/g, " ")}</Badge>
                       <Badge
                         variant="outline"
                         className={tip.priority === "high"
@@ -932,7 +1078,7 @@ export function CoachingDashboardClient({
                 Suggestions ({localSuggestions.length})
               </CardTitle>
             </CardHeader>
-            <CardContent className="max-h-[300px] space-y-3 overflow-y-auto">
+            <CardContent className="space-y-3">
               {localSuggestions.length === 0 ? (
                 <p className="py-4 text-center text-sm text-muted-foreground">
                   No pending suggestions
@@ -943,9 +1089,10 @@ export function CoachingDashboardClient({
                     key={suggestion.id}
                     className="rounded-lg border bg-card p-3"
                   >
-                    <div className="mb-2 flex items-start justify-between">
-                      <p className="text-sm font-medium text-foreground">{suggestion.title}</p>
-                      <Badge variant="secondary">P{suggestion.priority}</Badge>
+                    <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                      <p className="min-w-0 break-words text-sm font-medium text-foreground">{suggestion.title}</p>
+                      {/* WAVE 159 round Z (lane ZP, running app): priority is the word the CHECK admits (low | medium | high); "P{priority}" printed "Phigh" */}
+                      {suggestion.priority ? <Badge variant="secondary" className="capitalize">{String(suggestion.priority).replace(/_/g, " ")}</Badge> : null}
                     </div>
                     <p className="mb-3 text-xs text-muted-foreground">{suggestion.description}</p>
                     <div className="flex gap-2">
@@ -959,7 +1106,7 @@ export function CoachingDashboardClient({
                         {executingId === suggestion.id ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
                         ) : (
-                          "Execute"
+                          "Mark done"
                         )}
                       </Button>
                       <Button
@@ -981,3 +1128,9 @@ export function CoachingDashboardClient({
     </div>
   )
 }
+
+/** What the coaching page could NOT read about this agent's buyers (round Z review, C6) — declared here, after the component, so
+ *  the props above keep their lines: `buyerCoachingUnread` is how many buyer cards the coaching door refused, a COUNT only (no name,
+ *  no id), so the tab says some buyers could not be read instead of leaving them off silently or calling the pipeline empty;
+ *  `buyerListUnread` is true when the buyer list itself was refused, and the tab then says so — never "No active buyers". */
+type BuyerReadState = { buyerCoachingUnread?: number; buyerListUnread?: boolean }

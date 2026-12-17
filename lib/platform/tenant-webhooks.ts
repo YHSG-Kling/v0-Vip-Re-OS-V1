@@ -36,6 +36,10 @@ import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 
 import { createServiceClient } from "@/lib/supabase/service"
+// WAVE 159 (159I, owner OC-27): the delivery's User-Agent names the COMPANY by its one spelling, never the retired "VIP-RE-OS".
+// Renamed while no receiver could depend on it — LIVE READ 2026-12-07: tenant_webhook_subscriptions holds 0 rows. Authenticity
+// is the X-Webhook-Signature HMAC, never this header.
+import { PLATFORM_CONTROLLER_NAME } from "@/lib/kernel/compliance/consent-component"
 import {
   MAX_DELIVERY_ATTEMPTS,
   WEBHOOK_AUTO_DISABLE_CONSECUTIVE_DEAD,
@@ -94,7 +98,7 @@ export async function postSignedWebhook(params: {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "User-Agent": "VIP-RE-OS-Webhooks/1.0",
+        "User-Agent": `${PLATFORM_CONTROLLER_NAME}-Webhooks/1.0`,
         "X-Webhook-Signature": signature,
         "X-Webhook-Event": params.event,
         "X-Webhook-Delivery": params.deliveryId,

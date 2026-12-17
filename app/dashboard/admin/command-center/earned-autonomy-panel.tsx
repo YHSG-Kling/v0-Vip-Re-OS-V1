@@ -16,14 +16,18 @@ import { Button } from "@/components/ui/button"
 import { ShieldCheck, Loader2, Undo2 } from "lucide-react"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { revokeAutonomyGrantAction, type EarnedGrant } from "@/app/actions/document-kernel-review"
+import { plainLabel } from "@/app/components/layout/plain-label"
 
+// WAVE 159 (159K1): the part after the colon is a stored key (a platform, a deadline type) — said in words via the shell's one
+// display vocabulary (plainLabel), never with its underscores swapped for spaces.
+const words = (key: string | undefined) => plainLabel({}, key, "this").toLowerCase()
 function describeShape(shape: string): string {
-  if (shape.startsWith("social_post:")) return `Publish ${shape.split(":")[1]?.replace(/_/g, " ")} social posts on schedule`
+  if (shape.startsWith("social_post:")) return `Publish ${words(shape.split(":")[1])} social posts on schedule`
   if (shape.startsWith("newsletter:")) return "Send AI newsletters on schedule"
   if (shape.startsWith("blog:")) return "Publish AI blog posts on schedule"
-  if (shape.startsWith("deadline_correction:")) return `Correct the ${shape.split(":")[1]?.replace(/_/g, " ")} deadline from scanned documents`
-  if (shape.startsWith("deadline_propose:")) return `Track the ${shape.split(":")[1]?.replace(/_/g, " ")} deadline from scanned documents`
-  return shape.replace(/_/g, " ")
+  if (shape.startsWith("deadline_correction:")) return `Correct the ${words(shape.split(":")[1])} deadline from scanned documents`
+  if (shape.startsWith("deadline_propose:")) return `Track the ${words(shape.split(":")[1])} deadline from scanned documents`
+  return plainLabel({}, shape.replace(/:/g, " "))
 }
 
 export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[] }) {

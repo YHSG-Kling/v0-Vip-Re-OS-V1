@@ -246,7 +246,7 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
   //
   // "Never block on failure" was the intent; dropping the result was the
   // implementation. supabase-js resolves a rejected insert, so a failed write to
-  // the OPT-OUT audit record — the row proving the OS honoured a consumer's
+  // the OPT-OUT audit record — the row proving the OS honored a consumer's
   // request to be left alone — produced no error, no log, and no row. bestEffort
   // keeps it non-blocking AND makes the failure visible, which is what
   // "tolerated" is supposed to mean.
@@ -275,7 +275,7 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
       table: "compliance_events",
       flow: "opt_out_audit",
       brokerageId,
-      reason: "opt-out compliance audit row — the suppression itself is written above and error-checked; this is the proof-of-honouring echo, and it must never block a consumer's request to be left alone",
+      reason: "opt-out compliance audit row — the suppression itself is written above and error-checked; this is the proof-of-honoring echo, and it must never block a consumer's request to be left alone",
     },
   )
 

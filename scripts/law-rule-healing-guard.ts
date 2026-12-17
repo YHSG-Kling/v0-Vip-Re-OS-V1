@@ -140,7 +140,8 @@ async function main() {
   const census = stripComments(src("scripts/location-literal-census-guard.ts"))
   check("B5 both modules sit in the location-literal census (test:location-literal-census holds them to zero)", MODS.every((m) => census.includes(`"${m}"`)))
   const heal = stripComments(src("lib/kernel/law-rule-healing.ts"))
-  check("B6 the loader reads the tenant's own state, active territories and license states", /from\("brokerages"\)\.select\("state"\)/.test(heal) && /from\("farm_territories"\)\.select\("state"\)/.test(heal) && /from\("agent_licenses"\)\.select\("license_state"\)/.test(heal))
+  // WAVE 157 (157R.1, ruling D03): the tenant's own state now comes through the ONE canonical reader, on the pass's client.
+  check("B6 the loader reads the tenant's own state, active territories and license states", /readCanonicalBrokerageState\(brokerageId, \{ client: svc \}\)/.test(heal) && /from\("farm_territories"\)\.select\("state"\)/.test(heal) && /from\("agent_licenses"\)\.select\("license_state"\)/.test(heal))
 
   console.log("\nC. gap + staleness detection")
   const now = new Date("2026-10-07T12:00:00Z")

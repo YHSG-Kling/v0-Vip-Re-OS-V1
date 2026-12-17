@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { assignLeadToAgent } from "@/app/actions/leads"
+import { resumeAiIsaForSubject } from "@/app/actions/contacts/update-channel-controls"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -123,13 +124,13 @@ export function StaleLeadQueue({ brokerageId }: StaleLeadQueueProps) {
   async function handleAutopilot(lead: StaleLead) {
     if (!lead.contact_id) return
     setAutopiloting(lead.id)
-    const { error } = await supabase
-      .from("contacts")
-      .update({ isa_reengage_allowed: true })
-      .eq("id", lead.contact_id)
+    // TOMBSTONE (wave 159, lane 159F3, A0-FU-2): a BROWSER-client `contacts.update({ isa_reengage_allowed: true })` stood here.
+    // Survivor: app/actions/contacts/update-channel-controls.ts resumeAiIsaForSubject — the Lead Desk over this lead, write reach
+    // over its contact, rows counted, a receipt.
+    const resumed = await resumeAiIsaForSubject({ subject: "lead", id: lead.id })
     setAutopiloting(null)
-    if (error) {
-      toast({ title: "Autopilot failed", description: error.message, variant: "destructive" })
+    if (!resumed.success) {
+      toast({ title: "Autopilot failed", description: resumed.error ?? "Nothing was changed.", variant: "destructive" })
     } else {
       setAiActiveIds((prev) => new Set(prev).add(lead.id))
       toast({ title: "AI Autopilot enabled", description: "AI-ISA will begin re-engaging this lead." })

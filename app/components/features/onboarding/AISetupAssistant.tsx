@@ -63,7 +63,9 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
 
   return (
     <>
-      {/* Collapsed State - Floating Button */}
+      {/* Collapsed State - Floating Button. THE LAUNCHER DOCK (app/globals.css, wave 159 round QZ lane FC): slot 3, on the
+          assistant's baseline to the left of the assistant and the voice mic — it sat at the assistant's own corner, on top
+          of it, and over the phone's bottom navigation. */}
       <AnimatePresence>
         {!isOpen && (
           <motion.button
@@ -72,7 +74,8 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
             exit={{ scale: 0, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 25 }}
             onClick={() => setIsOpen(true)}
-            className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-full bg-[#1e3a5f] text-white px-4 py-3 shadow-lg hover:bg-[#2a4a73] transition-colors"
+            data-floating-launcher=""
+            className="launcher-slot-3 z-50 flex items-center gap-2 rounded-full bg-primary text-white px-4 py-3 shadow-lg hover:bg-primary/90 transition-colors"
           >
             <Bot className="w-5 h-5" />
             <span className="text-sm font-medium">Setup Help</span>
@@ -88,10 +91,10 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 600, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className="fixed bottom-6 right-6 z-50 w-[380px] h-[520px] flex flex-col bg-background border border-border rounded-2xl shadow-2xl overflow-hidden"
+            className="launcher-slot-1 z-[10000] w-[380px] h-[520px] max-w-[calc(100vw_-_2rem)] max-h-[calc(100dvh_-_var(--launcher-base)_-_1rem)] flex flex-col bg-background border border-border rounded-2xl shadow-2xl overflow-hidden"
           >
             {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-[#1e3a5f] text-white">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-primary text-white">
               <div className="flex items-center gap-2">
                 <Bot className="w-5 h-5" />
                 <span className="font-semibold text-sm">Setup Assistant</span>
@@ -109,8 +112,8 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
               <div className="space-y-4">
                 {messages.length === 0 && (
                   <div className="text-center py-8 px-4">
-                    <div className="w-12 h-12 rounded-full bg-[#1e3a5f]/10 flex items-center justify-center mx-auto mb-3">
-                      <MessageCircle className="w-6 h-6 text-[#1e3a5f]" />
+                    <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-3">
+                      <MessageCircle className="w-6 h-6 text-primary" />
                     </div>
                     <p className="text-sm text-muted-foreground">
                       Hi! I'm here to help you get set up. Ask me anything about the platform.
@@ -127,7 +130,7 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
                     )}
                   >
                     {message.role === 'assistant' && (
-                      <div className="w-7 h-7 rounded-full bg-[#1e3a5f] flex items-center justify-center mr-2 flex-shrink-0 mt-0.5">
+                      <div className="w-7 h-7 rounded-full bg-primary flex items-center justify-center mr-2 flex-shrink-0 mt-0.5">
                         <Bot className="w-4 h-4 text-white" />
                       </div>
                     )}
@@ -135,7 +138,7 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
                       className={cn(
                         'max-w-[75%] px-3 py-2 rounded-2xl text-sm',
                         message.role === 'user'
-                          ? 'bg-[#1e3a5f] text-white rounded-br-md'
+                          ? 'bg-primary text-white rounded-br-md'
                           : 'bg-white border border-border text-foreground rounded-bl-md shadow-sm'
                       )}
                     >
@@ -147,7 +150,7 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
                 {/* Typing Indicator */}
                 {isLoading && (
                   <div className="flex justify-start">
-                    <div className="w-7 h-7 rounded-full bg-[#1e3a5f] flex items-center justify-center mr-2 flex-shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-primary flex items-center justify-center mr-2 flex-shrink-0">
                       <Bot className="w-4 h-4 text-white" />
                     </div>
                     <div className="bg-white border border-border px-4 py-3 rounded-2xl rounded-bl-md shadow-sm">
@@ -180,7 +183,7 @@ export function AISetupAssistant({ brokerageId, agentId }: AISetupAssistantProps
                   type="submit"
                   size="icon"
                   aria-label="Send" disabled={isLoading || !inputValue.trim()}
-                  className="h-9 w-9 rounded-xl bg-[#1e3a5f] hover:bg-[#2a4a73] flex-shrink-0"
+                  className="h-9 w-9 rounded-xl bg-primary hover:bg-primary/90 flex-shrink-0"
                 >
                   <Send className="w-4 h-4" />
                 </Button>

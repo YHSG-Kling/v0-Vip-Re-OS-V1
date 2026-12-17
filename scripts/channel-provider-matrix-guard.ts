@@ -172,8 +172,12 @@ async function main() {
       check(`${a.key}: its campaign platforms are admitted by the live ad_campaigns CHECK`, a.campaignPlatforms.every((p) => campaignVocab.includes(p)), a.campaignPlatforms.join(","))
     }
     // A tenant connection lights the row (the reason vibe / openai_ads / google_ads are now USER-CONNECTED vendors).
-    const conn = await readinessWith({ platform_credentials: [{ platform: "vibe" }, { platform: "openai_ads" }, { platform: "google_ads" }] })
+    // Wave 157 (lane 157L): a CONFIRMED tenant connection is the row the OAuth callback / the connection test writes
+    // (test_status 'pass'); a row saved with its check still 'pending' is a configured string and must not read connected.
+    const conn = await readinessWith({ platform_credentials: [{ platform: "vibe", test_status: "pass" }, { platform: "openai_ads", test_status: "pass" }, { platform: "google_ads", test_status: "pass" }] })
     for (const p of ["vibe", "openai_ads", "google_ads"]) check(`a tenant '${p}' credential reads live_connected`, conn.rows.find((r) => r.provider === p)?.state === "live_connected")
+    const pending = await readinessWith({ platform_credentials: [{ platform: "vibe", test_status: "pending" }, { platform: "openai_ads", test_status: null }, { platform: "google_ads", test_status: "pending" }] })
+    check("NEGATIVE (wave 157): a tenant credential SAVED but not confirmed (test_status pending / never run) never reads live_connected", ["vibe", "openai_ads", "google_ads"].every((p) => pending.rows.find((r) => r.provider === p)?.state === "saved_unverified"))
     check("POSITIVE CONTROL: with no credential the same rows are needs_connection (tenant-actionable), never ready", ["vibe", "openai_ads", "google_ads"].every((p) => ROWS.get(p)?.state === "needs_connection"))
 
     // verified ⟹ credential storable in the LIVE CHECK (files are not the database) ∧ OAuth writer = connector reader ∧ an egress.
@@ -231,7 +235,7 @@ async function main() {
       ad_campaigns: o.campaign ? [o.campaign] : [], agent_action_ledger: [],
     }, { uuidIds: true, refuse: o.refuse })
     const stage = (db: ReturnType<typeof world>, over: Record<string, unknown> = {}) =>
-      stageCtvCampaign({ brokerageId: B1, agentUserId: U1, topicId: TOPIC, assetId: VID, dailyBudgetCents: 2500, targeting: { zips: ["33602"] }, client: db as never, ...over } as never)
+      stageCtvCampaign({ brokerageId: B1, agentUserId: U1, topicId: TOPIC, assetId: VID, dailyBudgetCents: 2500, targeting: { cities: ["Tampa"] }, client: db as never, ...over } as never)
 
     {
       const db = world()
@@ -264,11 +268,14 @@ async function main() {
     }
     {
       const db = world()
-      const r = await stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { zips: ["33602"] }, client: db as never })
+      const r = await stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { cities: ["Tampa"] }, client: db as never })
       check("no topic = the pre-145 listing / video path, unchanged (stages, no topic stamped)", r.success && !(db.tables.ad_campaigns[0]?.targeting_config as Record<string, unknown>)?.topic_id, r.success ? "" : r.error)
     }
     // LAUNCH re-reads the approval at the authoritative write (both launch doors share ensureCtvBroadcastReady).
-    const staged = { id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", zips: ["33602"], video_project_id: VID, topic_id: TOPIC, creative_video_url: video.video_url } }
+    // The staged row is targeted by CITY — the only shape a spot staged since 159F5 can carry. A row still holding `zips` is
+    // the legacy shape the same gate now refuses first (R2D-06; driven in wave159-f5 ADS-6), which would stop these two
+    // checks before they reach the topic, so they would no longer be testing the approval at all.
+    const staged = { id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", cities: ["Tampa"], video_project_id: VID, topic_id: TOPIC, creative_video_url: video.video_url } }
     {
       const db = world({ approvals: [approval({ reviewed_at: "2026-10-20T00:00:00Z" }), approval({ status: "rejected", reviewed_at: "2026-10-26T13:00:00Z" })], campaign: staged })
       const g = await ensureCtvBroadcastReady({ campaignId: CAMP, brokerageId: B1, client: db as never })

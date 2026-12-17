@@ -60,7 +60,7 @@ export const realNeighborScraper: NeighborScraper = async (params) => {
   // excluded by its own house number — the seller is never their own neighbour.
   const near = neighborStreetQuery(params.listingAddress, params.city, params.state)
   if (!near) return []
-  const res = await searchProperties(near, { take: params.maxResults + 1 }).catch(() => ({ matches: [] as any[] }))
+  const res = await searchProperties(near, { take: params.maxResults + 1, use: "motivated_seller_list" /* wave 157 (157K): a farm list — list building, UNIQUE */ }).catch(() => ({ matches: [] as any[] }))
   const ownKey = String(params.listingAddress ?? "").split(",")[0].trim().toLowerCase().replace(/\s+/g, " ")
   const out: NeighborCandidate[] = []
   for (const p of (res.matches ?? []).slice(0, params.maxResults + 1)) {

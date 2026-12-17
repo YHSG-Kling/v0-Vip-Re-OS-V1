@@ -95,7 +95,7 @@ const REQUIRED_FIELDS: Array<keyof BBAIntake> = [
 const FIELD_QUESTIONS: Partial<Record<keyof BBAIntake, string>> = {
   buyerLegalName:       "Buyer's legal full name as on their driver's license?",
   agreementType:        "Is this an exclusive agreement, non-exclusive, showing-only, or open?",
-  commissionPercentage: "What's the commission percentage you're charging — typically 2.5% or 3%?",
+  commissionPercentage: "What's the commission percentage you agreed with your client?", // wave 157 (D02): no suggested rate
   commissionFlatAmount: "Or if it's a flat fee instead of a percentage, what's the dollar amount?",
   commissionPayer:      "Who pays the buyer's broker commission — seller, buyer, split, or either party?",
   commissionNotes:      "Any commission notes — concessions, gaps, or special terms?",

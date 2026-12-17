@@ -784,25 +784,25 @@ export type ProhibitedPhraseRow = {
 //
 // So a stored 'critical' row pushed through unmapped lands in `issues` but is
 // invisible to that filter, and `passed` comes back TRUE with a Fair Housing
-// violation sitting in the list. Seeding the catalogue (m450) without this
+// violation sitting in the list. Seeding the catalog (m450) without this
 // mapping would have fixed nothing — the scan would find the phrase and still
 // clear the content.
 //
 // 'critical' is the CHECK's severest value and is what m450 stores for the 17
-// phrases the authored catalogue marked "blocking", so it maps to blocking
+// phrases the authored catalog marked "blocking", so it maps to blocking
 // here. Anything else passes through unchanged.
 export const DB_SEVERITY_TO_ISSUE_GRADE: Record<string, string> = { critical: "blocking" }
 
 /**
  * The prohibited-phrase scan, as a pure function over rows the caller has
  * already read. Extracted from scanContentComplianceService so the Fair Housing
- * gate can be exercised against the REAL seeded catalogue without a session —
+ * gate can be exercised against the REAL seeded catalog without a session —
  * see scripts/fair-housing-phrase-gate-simulator.ts. The service calls this; the
  * two do not carry separate copies of the logic.
  *
  * A malformed stored pattern throws out of `new RegExp` and aborts the whole
  * scan. That is deliberate and is left as-is: a scan that cannot compile its own
- * catalogue must fail loudly, not skip the phrase and report the content clean.
+ * catalog must fail loudly, not skip the phrase and report the content clean.
  */
 export function scanForProhibitedPhrases(phrases: ProhibitedPhraseRow[], contentBody: string) {
   const found: any[] = []
@@ -834,7 +834,7 @@ export async function scanContentComplianceService(content: {
   const issues: any[] = []
   const warnings: any[] = []
 
-  // A COMPLIANCE SCAN THAT COULD NOT READ ITS CATALOGUE IS NOT A CLEAN SCAN.
+  // A COMPLIANCE SCAN THAT COULD NOT READ ITS CATALOG IS NOT A CLEAN SCAN.
   //
   // supabase-js RESOLVES a failed query: without destructuring `error`, a
   // permission denial arrives here as `data: null` and the loop below reads it
@@ -857,7 +857,7 @@ export async function scanContentComplianceService(content: {
     // fair_housing violation could sit below a them_first nitpick. Restored here,
     // with `phrase` as a deterministic tiebreak so the same content always
     // produces the same report. NOTE: no .eq("brokerage_id", …) — m454 unions the
-    // federal catalogue with this tenant's own words through RLS, and a filter
+    // federal catalog with this tenant's own words through RLS, and a filter
     // here would hide all 25 federal phrases (NULL = <uuid> is never true).
     .eq("is_active", true)
     .order("category", { ascending: true })
@@ -865,14 +865,14 @@ export async function scanContentComplianceService(content: {
 
   if (phrasesError) {
     throw new Error(
-      `Compliance scan could not read the prohibited-phrase catalogue: ${phrasesError.message}. ` +
-        "Refusing to report content as compliant against a catalogue that was never read.",
+      `Compliance scan could not read the prohibited-phrase catalog: ${phrasesError.message}. ` +
+        "Refusing to report content as compliant against a catalog that was never read.",
     )
   }
   if (!prohibitedPhrases || prohibitedPhrases.length === 0) {
     throw new Error(
-      "Compliance scan aborted: the prohibited-phrase catalogue holds no active phrases, so the " +
-        "Fair Housing scan would pass every piece of content. Apply the phrase-catalogue migration " +
+      "Compliance scan aborted: the prohibited-phrase catalog holds no active phrases, so the " +
+        "Fair Housing scan would pass every piece of content. Apply the phrase-catalog migration " +
         "(supabase/migrations/m450-*) before scanning content.",
     )
   }
@@ -917,9 +917,9 @@ export async function scanContentComplianceService(content: {
 
   // ── TENANT IDENTITY DISCLOSURES — brokerage name + license number ──────────
   //
-  // These two are required disclosures, but they are NOT catalogue rows and
+  // These two are required disclosures, but they are NOT catalog rows and
   // never could be. `required_disclosures` is checked with a LITERAL substring
-  // test (`contentBody.includes(disclosure_text)`), and the authored catalogue
+  // test (`contentBody.includes(disclosure_text)`), and the authored catalog
   // carried two rows whose "text" was a LABEL, not a disclosure:
   //
   //   brokerage_name  → "Brokerage Name Required"
@@ -1257,7 +1257,9 @@ export async function getApprovedContentLibraryService(filters?: {
 
   let query = supabase
     .from("approved_content_library")
-    .select("*, activities(*)")
+    // approved_content_library has no foreign key to activities (its FKs: brokerages, users), so the former `activities(*)`
+    // embed was refused whole (PGRST200) and the error branch below answered [] for everyone.
+    .select("*")
     .eq("is_active", true)
 
   if (filters?.category) {

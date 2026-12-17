@@ -38,6 +38,7 @@ import { createTenantCore, planTenantOffices } from "@/lib/kernel/tenant-creatio
 import { validateFunnelCoupon } from "@/lib/platform/trial-funnel"
 import { headers } from "next/headers"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import { SELF_SERVE_TRIAL_DAYS } from "@/lib/platform/public-tiers"
 
 export type CanonicalTier = "solo_agent" | "team" | "brokerage" | "multi_location"
 
@@ -135,9 +136,16 @@ export interface SignupBrokerageResult {
   /** Coupon outcome — honest per-part reporting (only set when couponCode was given). */
   couponApplied?: { code: string; summary: string }
   couponError?:   string
+  /** Wave 159 (lane 159L resumed): true when no account was created because the subscriber documents are not yet approved by
+   *  counsel where a binding version is required (production). */
+  legalHeld?: boolean
+  /** Wave 159 (lane 159L resumed): the signer's document receipts linked to the new user and tenant — how many, whether they are
+   *  binding (never, until counsel approves the exact words) and which required documents had no receipt. */
+  legalReceipt?: { documents: number; binding: boolean; missing: string[] }
 }
 
-const TRIAL_DAYS = 14
+// The ONE trial length (lib/platform/public-tiers.ts) — the sign-up's renewal sentence states the same number.
+const TRIAL_DAYS = SELF_SERVE_TRIAL_DAYS
 
 function isValidEmail(e: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
@@ -229,6 +237,16 @@ export async function signupBrokerageAction(
     const officePlan = planTenantOffices("brokerage", input.brokerageName.trim(), headOffice)
     if (!officePlan.ok) return { ok: false, error: officePlan.error }
   }
+  // WAVE 159 (lane 159L resumed) — THE LEGAL GATE, before any write that creates an account. Where a binding version is required
+  // (production), no account is created on documents counsel has not approved, or for a signer with no receipt for every required
+  // document's current version and fingerprint (read here, server-side — never the browser's word). Elsewhere it never refuses:
+  // the receipts are linked below, labeled not binding. The sales-assisted door above creates nothing, so it is not gated.
+  const { loadLegalDocumentState, readLegalReceipts, decideSubscriberLegalGate, planSignupClickwrap, legalReceiptVersionKey } = await import("@/lib/legal/subscription-agreement")
+  const legalState = await loadLegalDocumentState(service)
+  const legalDocs = legalState.ok ? planSignupClickwrap(legalState).groups.flatMap((g) => g.documents) : []
+  const legalReceipts = await readLegalReceipts(service, input.adminEmail, legalDocs)
+  const legalGate = decideSubscriberLegalGate({ state: legalState, receipts: legalReceipts, tier: plan.tier })
+  if (!legalGate.proceed) return { ok: false, error: legalGate.error, legalHeld: legalGate.held }
   const created = await createTenantCore(service, {
     brokerageName: input.brokerageName.trim(),
     adminEmail: input.adminEmail,
@@ -253,6 +271,19 @@ export async function signupBrokerageAction(
   const brokerage = { id: created.brokerageId }
   const newUser = { id: created.userId }
   const trialEndsAt = new Date(created.trialEndsAt ?? Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000)
+
+  // The receipts the signer left before the account existed (platform_tos_acceptances, keyed by email) are LINKED to the new user
+  // and tenant by one platform evidence row — no second acceptance store, no rewrite of a receipt. Written only when there is a
+  // receipt to link; reported on the result either way.
+  const linkedReceipts = legalDocs.filter((d) => legalReceipts.get(legalReceiptVersionKey(d)) === d.sha256)
+  const legalReceipt = { documents: linkedReceipts.length, binding: legalGate.binding, missing: legalGate.missing }
+  if (linkedReceipts.length) {
+    const { recordPlatformEvidence } = await import("@/lib/platform/staff-action-gate")
+    await recordPlatformEvidence({
+      actorUserId: newUser.id, actorEmail: "public:platform-tos-acceptance", action: "platform_legal.receipts_linked", targetType: "brokerage", targetId: brokerage.id,
+      details: { user_id: newUser.id, brokerage_id: brokerage.id, binding: legalGate.binding, documents: linkedReceipts.map((d) => ({ key: d.key, document_id: d.documentId, version: d.versionLabel, sha256: d.sha256 })) },
+    })
+  }
 
   // PAID: the browser is redirected to the checkout, and the SAME checkout is
   // emailed as the safety net (a blocked redirect, a closed tab) through the
@@ -496,5 +527,6 @@ export async function signupBrokerageAction(
     snapshotError,
     couponApplied,
     couponError,
+    legalReceipt,
   }
 }

@@ -10,6 +10,7 @@
 // Pure aggregation over real columns — no model narration; feeds off the Owner's Report.
 
 import { createServiceClient } from "@/lib/supabase/service"
+import { foldOwnCommission } from "@/lib/finance/commission-leak-policy"
 
 export interface AgentScorecard {
   agentId: string
@@ -103,15 +104,17 @@ export async function generateAgentScorecards(
     .eq("brokerage_id", params.brokerageId)
     .in("agent_id", agentIds)
     .limit(10000)
-  const prod = new Map<string, { gci: number; closings: number }>()
+  // WAVE 159 (lane FB): production is THE ONE FOLD the agent home's money tiles read (lib/finance/commission-leak-policy.ts
+  // foldOwnCommission): the canonical CLOSED column (closed + funded) since `since`, the RECORDED commission only. This summed
+  // `Number(commission_amount ?? 0)` over status === "closed" alone, so a funded deal was missing and Coaching's "GCI
+  // year-to-date" could not match the home's "YTD Gross" for the same agent.
+  const rowsByAgent = new Map<string, Array<{ status: string | null; close_date: string | null; commission_amount: unknown }>>()
   const health = new Map<string, number[]>()
   for (const t of (txns ?? []) as Array<{ agent_id: string | null; status: string | null; commission_amount: number | null; close_date: string | null; health_score: number | null }>) {
     if (!t.agent_id) continue
-    if (t.status === "closed" && t.close_date && t.close_date >= since) {
-      const p = prod.get(t.agent_id) ?? { gci: 0, closings: 0 }
-      p.gci += Number(t.commission_amount ?? 0); p.closings += 1
-      prod.set(t.agent_id, p)
-    }
+    const own = rowsByAgent.get(t.agent_id) ?? []
+    own.push({ status: t.status, close_date: t.close_date, commission_amount: t.commission_amount })
+    rowsByAgent.set(t.agent_id, own)
     if (t.status && ["active", "under_contract", "closing"].includes(t.status) && t.health_score != null) {
       const h = health.get(t.agent_id) ?? []
       h.push(Number(t.health_score)); health.set(t.agent_id, h)
@@ -178,7 +181,9 @@ export async function generateAgentScorecards(
   }
 
   const cards: AgentScorecard[] = agents.map((a) => {
-    const p = prod.get(a.id) ?? { gci: 0, closings: 0 }
+    const own = foldOwnCommission(rowsByAgent.get(a.id) ?? [], since)
+    // ytdGci stays a number on the card (leadership tables sum and sort it): the RECORDED sum; an unrecorded closing adds 0.
+    const p = { gci: own.ytdGross ?? 0, closings: own.ytdClosings }
     const edu = (a.user_id && eduByUser.get(a.user_id)) || { assigned: 0, completed: 0 }
     const rr = roiByAgent.get(a.id) ?? { roiPct: null, net: null }
     const graph = graphEdges && agentGraphCounts && a.user_id ? graphBlock(agentGraphCounts(graphEdges, a.user_id)) : null

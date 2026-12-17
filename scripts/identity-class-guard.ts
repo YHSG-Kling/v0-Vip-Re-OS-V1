@@ -846,9 +846,17 @@ console.log("\n═══ 3d. The CDA: four defects, one class confusion ══�
   // be created at all, on the commission-approval workflow) stays closed.
   ok("the CDA row is created with the agent's AGENTS id, matching every other\n    agents-class table this workflow touches",
     /agent_id: agent\.id,/.test(cda) && !/agent_id: agent\.user_id,/.test(cda))
+  // The RULE, not the waypoint: the split, the cap and the outstanding fees are each read with the AGENTS-class id. The cap
+  // read moved from a `.eq("agent_id", …)` table read to the cap DERIVATION (lib/finance cap position, `agentId: …`) when the
+  // waiver started to require posted records — the count of one spelling was pinned, so the guard went red on a change that
+  // kept the rule. Both spellings count; a users-class id in either is caught by the control below.
+  const cdaReadsAgentsClass = (src: string): boolean =>
+    /const cdaAgentRecordId = /.test(src) &&
+    (src.match(/\.eq\("agent_id", cdaAgentRecordId\)/g) ?? []).length + (src.match(/\bagentId: cdaAgentRecordId\b/g) ?? []).length === 3
   ok("...the commission verdict resolves users→agents before reading split, cap\n    and outstanding fees — all three read EMPTY, so the agent's net was\n    computed from a zero split and an untouched cap",
-    /const cdaAgentRecordId = /.test(cda) &&
-    (cda.match(/\.eq\("agent_id", cdaAgentRecordId\)/g) ?? []).length === 3)
+    cdaReadsAgentsClass(cda))
+  ok("(control) the split/cap/fees finder still sees a users id handed to the cap derivation",
+    !cdaReadsAgentsClass(cda.replace(/\bagentId: cdaAgentRecordId\b/, "agentId: auth.userId")))
   // FLIPPED BY m366: both sides are agents-class now, so the comparison the
   // ORIGINAL code made (auth.agentId vs cda.agent_id) is finally the right one.
   ok("...the submit gate compares agents id to agents id, so the assigned agent\n    is the one who can submit",

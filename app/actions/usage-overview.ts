@@ -76,6 +76,13 @@ export async function loadUsageOverview(): Promise<{
   if (!isAdminOrBroker({ user_type: ctx.userType })) return { ok: false, error: "Forbidden" }
 
   const supabase = createServiceClient()
+  // WAVE 159 (lane 159A4): the TOP CONSUMERS name agents — a team lead or an office broker saw every agent of the tenant ranked
+  // by usage. The list is now the ONE list scope's (lib/auth/agent-work-oversight.ts): narrower than the tenant, only the
+  // agents it holds are named. Resolved before any read; unreadable → refused. (The plan meters themselves stay tenant-level.)
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(supabase, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  const consumerScope = listed.scope
   const now = new Date()
   // Canonical UTC period — lib/usage/period.ts (#190).
   const { periodStartIso: _ps, periodEndIso: _pe } = currentUsagePeriod(now)
@@ -187,7 +194,7 @@ export async function loadUsageOverview(): Promise<{
   })
 
   // 3. Top 5 consumers across the new media metrics this month
-  const { data: events } = await supabase
+  const { data: events, error: eventsErr } = await supabase
     .from("usage_events")
     .select("agent_id, metric, quantity")
     .eq("brokerage_id", ctx.brokerageId)
@@ -197,10 +204,11 @@ export async function loadUsageOverview(): Promise<{
       "live_avatar_minutes", "live_avatar_sessions", "tts_characters",
       "voice_clones_created", "avatars_created", "ai_voice_minutes",
     ])
+  if (eventsErr) return { ok: false, error: "Usage could not be read right now." }
 
-  // Aggregate per (agent_id, metric)
+  // Aggregate per (agent_id, metric) — only the agents the caller's list scope holds (tenant-wide: every row, unattributed too).
   const agg = new Map<string, { agentId: string | null; metric: string; total: number }>()
-  for (const e of events ?? []) {
+  for (const e of (events ?? []).filter((x) => consumerScope.kind === "tenant" || (!!x.agent_id && agentWorkInListScope(consumerScope, { agentId: x.agent_id })))) {
     const key = `${e.agent_id ?? "—"}|${e.metric}`
     const cur = agg.get(key)
     if (cur) cur.total += Number(e.quantity ?? 0)

@@ -398,13 +398,13 @@ export async function getSearchProperties(searchId: string) {
   if (!COLLAB_SEARCH_AVAILABLE) return []
   const supabase = await createClient()
 
+  // property_consensus and property_family_ratings carry NO foreign key to collaborative_search_properties (their FKs reach
+  // collaborative_searches / members), so the embeds were refused whole (PGRST200) and this answered [] for every search.
+  // They join on the shared home's row id (property_id = collaborative_search_properties.id, see rateProperty), so read the
+  // three sets and attach them under the SAME keys the dashboard already reads.
   const { data, error } = await supabase
     .from("collaborative_search_properties")
-    .select(`
-      *,
-      property_consensus(*),
-      property_family_ratings(*)
-    `)
+    .select("*")
     .eq("collaborative_search_id", searchId)
     .eq("status", "active")
     .order("added_at", { ascending: false })
@@ -413,8 +413,22 @@ export async function getSearchProperties(searchId: string) {
     console.error("[v0] Error fetching search properties:", error)
     return []
   }
-
-  return data || []
+  const homes = data || []
+  if (homes.length === 0) return []
+  const homeIds = homes.map((h: { id: string }) => h.id)
+  const [consensusRes, ratingsRes] = await Promise.all([
+    supabase.from("property_consensus").select("*").eq("collaborative_search_id", searchId).in("property_id", homeIds),
+    supabase.from("property_family_ratings").select("*").eq("collaborative_search_id", searchId).in("property_id", homeIds),
+  ])
+  if (consensusRes.error || ratingsRes.error) {
+    console.error("[v0] Error fetching search property votes:", consensusRes.error ?? ratingsRes.error)
+    return []
+  }
+  return homes.map((h: { id: string }) => ({
+    ...h,
+    property_consensus: (consensusRes.data ?? []).filter((c: { property_id: string }) => c.property_id === h.id),
+    property_family_ratings: (ratingsRes.data ?? []).filter((r: { property_id: string }) => r.property_id === h.id),
+  }))
 }
 
 // ==================== RATINGS & VOTING ====================
@@ -491,12 +505,11 @@ export async function getConsensus(searchId: string) {
   if (!COLLAB_SEARCH_AVAILABLE) return []
   const supabase = await createClient()
 
+  // property_consensus has no foreign key to collaborative_search_properties (PGRST200 on the former embed, which answered []
+  // for every search); the join is property_id = the shared home's row id, so read both and attach the home under the same key.
   const { data, error } = await supabase
     .from("property_consensus")
-    .select(`
-      *,
-      collaborative_search_properties(property_data)
-    `)
+    .select("*")
     .eq("collaborative_search_id", searchId)
     .order("avg_rating", { ascending: false })
 
@@ -504,8 +517,20 @@ export async function getConsensus(searchId: string) {
     console.error("[v0] Error fetching consensus:", error)
     return []
   }
-
-  return data || []
+  const rows = data || []
+  if (rows.length === 0) return []
+  const { data: homes, error: homesError } = await supabase
+    .from("collaborative_search_properties")
+    .select("id, property_data")
+    .eq("collaborative_search_id", searchId)
+  if (homesError) {
+    console.error("[v0] Error fetching consensus homes:", homesError)
+    return []
+  }
+  return rows.map((c: { property_id: string }) => ({
+    ...c,
+    collaborative_search_properties: (homes ?? []).filter((h: { id: string }) => h.id === c.property_id).map((h: { property_data: unknown }) => ({ property_data: h.property_data })),
+  }))
 }
 
 export async function markAsFinalist(searchId: string, propertyId: string, isFinalist: boolean) {

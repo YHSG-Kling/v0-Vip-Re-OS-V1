@@ -12,16 +12,20 @@ export const metadata = {
 
 const VALID_TABS = [
   "ad-os", "overview", "campaigns", "assets", "calendar",
-  "newsletters", "registry", "qr", "mail", "blog",
+  "newsletters", "qr", "mail", "blog",
   "podcast", "omnichannel", "ops", "lab", "command",
 ] as const
+// Wave 159 (159K2): a retired tab's old link lands on the tab that absorbed it. The Registry tab was merged into the Command
+// Center ("Link to a campaign"), so a bookmarked ?tab=registry opens the Command tab instead of falling back to the overview.
+const RETIRED_TABS: Partial<Record<string, (typeof VALID_TABS)[number]>> = { registry: "command" }
 
 function normalizeTab(raw: string | string[] | undefined): string {
   const candidate = Array.isArray(raw) ? raw[0] : raw
   if (typeof candidate === "string" && (VALID_TABS as readonly string[]).includes(candidate)) {
     return candidate
   }
-  return "overview"
+  const absorbedBy = typeof candidate === "string" && Object.prototype.hasOwnProperty.call(RETIRED_TABS, candidate) ? RETIRED_TABS[candidate] : undefined
+  return absorbedBy ?? "overview"
 }
 
 // `?campaign=<uuid>` is MINTED by the ops panel on this very page
@@ -35,13 +39,26 @@ function normalizeCampaignId(raw: string | string[] | undefined): string | null 
   return typeof candidate === "string" && UUID_RE.test(candidate) ? candidate : null
 }
 
+// `?design=gallery&for=<purpose>&listing=<uuid>` (wave 159 round QZ, lane QT — owner: "template gallery should be used in the
+// app"): a listing page, a contact, the brand kit, the Academy or the command palette opens the Design Studio's gallery here,
+// on the Command tab where the studio lives. Only the SHAPE is checked here (a short lowercase purpose word and a uuid); the
+// editor reads the purpose against the gallery's own vocabulary (design-document readDesignGalleryRequest) and the store reads
+// the listing through the actor's listing scope — a listing outside it is refused by name, never previewed or bound.
+function normalizeGalleryRequest(params: { design?: string | string[]; for?: string | string[]; listing?: string | string[] }): { purpose: string | null; listingId: string | null } | null {
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
+  if (one(params.design) !== "gallery") return null
+  const purpose = one(params.for), listing = one(params.listing)
+  return { purpose: typeof purpose === "string" && /^[a-z_]{1,32}$/.test(purpose) ? purpose : null, listingId: typeof listing === "string" && UUID_RE.test(listing) ? listing : null }
+}
+
 export default async function MarketingStudioPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string | string[]; campaign?: string | string[] }>
+  searchParams: Promise<{ tab?: string | string[]; campaign?: string | string[]; design?: string | string[]; for?: string | string[]; listing?: string | string[] }>
 }) {
   const params = await searchParams
   const initialCampaignId = normalizeCampaignId(params.campaign)
+  const initialGallery = initialCampaignId ? null : normalizeGalleryRequest(params)
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect("/login")
@@ -74,8 +91,9 @@ export default async function MarketingStudioPage({
           userRole={userRow?.user_type ?? "agent"}
           // A campaign deep-link lands on the campaigns tab whatever ?tab= says —
           // the dialog it opens lives there.
-          initialTab={initialCampaignId ? "campaigns" : normalizeTab(params.tab)}
+          initialTab={initialCampaignId ? "campaigns" : initialGallery ? "command" : normalizeTab(params.tab)}
           initialCampaignId={initialCampaignId}
+          initialGallery={initialGallery}
         />
       </Suspense>
       {/* Wave 144 (lane 144H, owner ruling 18): the platform's rights notice is DISPLAYED where creative is made. */}

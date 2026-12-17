@@ -360,12 +360,17 @@ export async function submitVideoGenerationJob(
     }
     const { evaluateVideoRenderHold, stampProjectComplianceHold, holdErrorMessage } =
       await import("@/lib/video/video-render-hold")
+    // Owner packet m1580 (wave 159 round QZ, lane SQ-RS): no signed-in role reads on_camera_releases, so the release check reads
+    // through the service client — after the session gate above (a signed-in actor, and a project the SESSION client could read,
+    // so `brokerageId` is the session's own tenant), pinned to that tenant and this project.
+    const { createServiceClient: releaseReaderFor } = await import("@/lib/supabase/service")
     const hold = await evaluateVideoRenderHold({
       supabase,
       actor: { userId: actorUserId, brokerageId },
       script: input.scriptText ?? "",
       projectId: input.projectId,
       title: "Held video script (render blocked)",
+      releaseReader: releaseReaderFor(),
     })
     if (hold.hold) {
       const stamped = await stampProjectComplianceHold(supabase, input.projectId, hold)

@@ -66,6 +66,26 @@ async function sessionGate(): Promise<{ userId: string; brokerageId: string; use
   return { userId: auth.user.id, brokerageId: ctx.brokerageId, userType: ctx.userType }
 }
 
+/**
+ * WHICH TERRITORIES THIS SEAT ADMINISTERS (wave 159, lane 159A4 — Q33: "routing / territory config: tenant-level for the
+ * authorized admin, team-specific where delegated"). requireBrokerageAdmin admits the whole roster, so a team lead of team A
+ * read, planned and approved spend on team B's territory by id. A territory names its owner (lead_scraping_markets.agent_id,
+ * else team_id); the ONE list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope / agentWorkInListScope)
+ * judges it — a territory naming neither is tenant config, the tenant-wide seat's alone. Writes need canWrite (the
+ * compliance officer reads, never plans or spends). Fail closed: a scope that cannot be read refuses the door.
+ */
+async function territoryScope(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string; userType: string }) {
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) throw new Error(listed.error)
+  return listed.scope
+}
+async function territoryInScope(scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope, t: { agent_id?: string | null; team_id?: string | null }, mode: "read" | "write"): Promise<boolean> {
+  if (mode === "write" && !scope.canWrite) return false
+  const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  return agentWorkInListScope(scope, { agentId: t.agent_id ?? null, teamId: t.team_id ?? null })
+}
+
 function toStored(r: Record<string, any>): StoredAcquisitionPlan {
   return {
     id: r.id, territoryId: r.territory_id ?? null, territoryLabel: r.territory_label ?? null, status: r.status,
@@ -80,16 +100,22 @@ export async function getAcquisitionPlanView(): Promise<AcquisitionPlanView> {
   try {
     const ctx = await sessionGate()
     const svc = createServiceClient()
+    const scope = await territoryScope(svc, ctx)
     const [terr, plans] = await Promise.all([
-      svc.from("lead_scraping_markets").select("id, name, city, state, monthly_budget_usd").eq("brokerage_id", ctx.brokerageId).eq("is_active", true).limit(50),
+      svc.from("lead_scraping_markets").select("id, name, city, state, monthly_budget_usd, agent_id, team_id").eq("brokerage_id", ctx.brokerageId).eq("is_active", true).limit(50),
       svc.from("acquisition_plans").select("*").eq("brokerage_id", ctx.brokerageId).order("created_at", { ascending: false }).limit(20),
     ])
     if (terr.error) return { territories: [], plans: [], mayApprove: false, error: `Territories could not be read: ${terr.error.message}` }
     if (plans.error) return { territories: [], plans: [], mayApprove: false, error: `Acquisition plans could not be read: ${plans.error.message}` }
+    // Only the territories this seat administers, and only the plans for those (a plan with no territory is tenant config).
+    const mine: any[] = []
+    for (const t of (terr.data ?? []) as any[]) if (await territoryInScope(scope, t, "read")) mine.push(t)
+    const mineIds = new Set(mine.map((t) => t.id))
+    const visiblePlans = ((plans.data ?? []) as any[]).filter((p) => p.territory_id ? mineIds.has(p.territory_id) : scope.kind === "tenant")
     return {
-      territories: (terr.data ?? []).map((t: any) => ({ id: t.id, label: t.name || [t.city, t.state].filter(Boolean).join(", ") || "Territory", monthlyBudgetUsd: t.monthly_budget_usd ?? null })),
-      plans: (plans.data ?? []).map(toStored),
-      mayApprove: TENANT_COMMERCE_ADMIN_USER_TYPES.has(ctx.userType.toLowerCase()),
+      territories: mine.map((t: any) => ({ id: t.id, label: t.name || [t.city, t.state].filter(Boolean).join(", ") || "Territory", monthlyBudgetUsd: t.monthly_budget_usd ?? null })),
+      plans: visiblePlans.map(toStored),
+      mayApprove: scope.canWrite && TENANT_COMMERCE_ADMIN_USER_TYPES.has(ctx.userType.toLowerCase()),
       error: null,
     }
   } catch (e) {
@@ -124,9 +150,11 @@ export async function proposeAcquisitionPlan(input: { territoryId: string; budge
     const svc = createServiceClient()
     // Tenant-pinned: a territory id from the browser is only a NAME for one of THIS tenant's rows.
     const { data: terr, error: terrErr } = await svc.from("lead_scraping_markets")
-      .select("id, name, city, state, enabled_sources, zip_codes").eq("id", input.territoryId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      .select("id, name, city, state, enabled_sources, zip_codes, agent_id, team_id").eq("id", input.territoryId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
     if (terrErr) return { success: false, error: `Territory could not be read: ${terrErr.message}` }
     if (!terr) return { success: false, error: "That territory is not one of yours" }
+    // Reach before the territory's history is read (wave 159, lane 159A4): only a territory this seat administers.
+    if (!(await territoryInScope(await territoryScope(svc, ctx), terr as any, "write"))) return { success: false, error: "That territory belongs to a team or office you do not manage." }
 
     const since = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString()
     const { data: rows, error: histErr } = await svc.from("raw_scraped_leads")
@@ -225,9 +253,20 @@ export async function approveAcquisitionPlan(input: { planId: string; sources: s
     const sources = Array.isArray(input?.sources) ? input.sources.filter((s) => typeof s === "string").slice(0, 50) : []
     if (sources.length === 0) return { success: false, error: "Pick at least one line to approve" }
     const svc = createServiceClient()
-    const { data: row, error: readErr } = await svc.from("acquisition_plans").select("id, status, lines").eq("id", input.planId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    const { data: row, error: readErr } = await svc.from("acquisition_plans").select("id, status, lines, territory_id").eq("id", input.planId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
     if (readErr) return { success: false, error: `The plan could not be read: ${readErr.message}` }
     if (!row) return { success: false, error: "That plan is not one of yours" }
+    // Reach before anything is approved (wave 159, lane 159A4): the plan's territory must be one this seat administers; a
+    // plan with no territory is tenant config.
+    const scope = await territoryScope(svc, ctx)
+    let territory: { agent_id?: string | null; team_id?: string | null } = {}
+    if ((row as any).territory_id) {
+      const { data: t, error: tErr } = await svc.from("lead_scraping_markets").select("agent_id, team_id").eq("id", (row as any).territory_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (tErr) return { success: false, error: `The plan's territory could not be read: ${tErr.message}` }
+      if (!t) return { success: false, error: "That plan's territory is not one of yours" }
+      territory = t as any
+    }
+    if (!(await territoryInScope(scope, territory, "write"))) return { success: false, error: "That plan is for a territory of a team or office you do not manage." }
     if ((row as any).status !== "proposed") return { success: false, error: `This plan is ${(row as any).status} — propose a fresh one` }
     const verdict = approvePlanLines((row as any).lines ?? [], sources, { userId: ctx.userId, mayCommitSpend: TENANT_COMMERCE_ADMIN_USER_TYPES.has(ctx.userType.toLowerCase()) })
     if (!verdict.ok) return { success: false, error: `Not approved — ${verdict.reason}` }

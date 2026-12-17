@@ -42,10 +42,13 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     .eq("contact_id", contactId)
     .order("created_at", { ascending: false })
 
-  // Fetch offers
+  // Fetch offers — THE BUYER'S OWN COLUMNS ONLY. WAVE 159 round Z (lane ZP, measured on the running app): this read was
+  // `select("*")`, and the whole row went to the browser in the page payload — the offer row also carries the SELLER's side
+  // (seller_net_estimate, seller_presentation_note, the seller's response documents), so the seller's figures reached the
+  // buyer's browser on every load. Rendered nowhere, but sent. The projection now names only what a buyer may see.
   const { data: offers } = await supabase
     .from("offers")
-    .select("*")
+    .select("id, listing_id, property_address, offer_price, offer_type, status, submitted_at, response_deadline, closing_date, created_at")
     .eq("contact_id", contactId)
     .order("created_at", { ascending: false })
 
@@ -217,6 +220,8 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     ? await getRecommendedProperties({ contactId, limit: 6 }).catch(() => ({ success: false, properties: [] }))
     : { success: false, properties: [] }
   const recommendedProperties = recommendedResult.properties ?? []
+  // The persona's order and its ONE next step (lib/portal/persona-config.ts planPersonaRecommendations, wave 159 ZD3 P11).
+  const recommendationPlan = ("plan" in recommendedResult ? recommendedResult.plan : null) ?? null
 
   // Buyer's cached AI property matches (property_matches upserts). Resolved via
   // the unified property-facts resolver so external-MLS matches surface too.
@@ -235,6 +240,13 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
 
   return (
     <>
+      {/* WAVE 159 round QZ (lane FE, measured on the running app): the Properties page had no heading of its own — it opened
+          on "Your top matches" and its only h1-sized title, "Property Search", sat three cards down. Every other portal page
+          names itself (My Tours, Your Offers, Home Search); this one now does too, and the dashboard's title is an h2. */}
+      <header className="max-w-6xl mx-auto px-4" data-portal-page-heading="">
+        <h1 className="text-3xl font-bold">Properties</h1>
+        <p className="text-muted-foreground mt-1">Homes picked for you, the homes you saved, and your showings in one place.</p>
+      </header>
       {topMatches.length > 0 && (
         <div className="max-w-6xl mx-auto px-4 pt-6">
           <TopMatchesPanel contactId={contactId} matches={topMatches} />
@@ -249,7 +261,12 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
         contact={contact}
       customFields={customFields}
       persona={persona}
-      personaConfig={personaConfig}
+      // WAVE 159 round Z (lane ZP, measured on the running app): the WHOLE PersonaConfig used to cross here, and it 500ed this
+      // page for every buyer — it carries LucideIcon components (icon, quickActions, tabs…), and a component cannot be passed
+      // into a "use client" component ("Functions cannot be passed directly to Client Components … render: function House").
+      // Only plain strings cross now. The dashboard reads propertySearchTitle / propertySearchDescription, keys PersonaConfig
+      // has never had, so its header shows its own "Property Search" default either way (listed for the integrator).
+      personaConfig={{ id: personaConfig.id, label: personaConfig.label, title: personaConfig.title }}
       savedProperties={savedProperties || []}
       showings={showings}
       offers={offers || []}
@@ -258,6 +275,7 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
       contactId={contactId}
       comingSoonListings={comingSoonAlertResults || []}
       recommendedProperties={recommendedProperties}
+      recommendationPlan={recommendationPlan}
       portalView={portalLayouts.primary}
       buyerSmartSearches={buyerSmartSearches}
       buyerInferredPrefs={buyerInferredPrefs}

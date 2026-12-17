@@ -39,6 +39,7 @@ import {
   type SourceFamily,
   type SourceDrilldownResult,
 } from "@/app/actions/source-analytics"
+import { closedWithoutCommissionNote } from "@/lib/finance/commission-leak-policy"
 
 // ─────────────────────────────────────────────────────────────────────────────
 interface Props {
@@ -101,13 +102,15 @@ function FunnelRow({ label, count, percent }: { label: string; count: number; pe
   )
 }
 
-function TimelineChart({ data }: { data: Array<{ month: string; contacts: number; leads: number; transactions: number; revenue: number }> }) {
+function TimelineChart({ data }: { data: SourceDrilldownResult["timeline"] }) {
   if (data.length === 0) {
     return <p className="text-sm text-muted-foreground py-4 text-center">No timeline data available</p>
   }
   const maxContacts = Math.max(...data.map(d => d.contacts), 1)
+  const uncounted = closedWithoutCommissionNote(data.slice(-12).reduce((n, d) => n + (d.closed_without_commission ?? 0), 0))
   return (
     <div className="space-y-2">
+      {uncounted && <p className="text-xs text-amber-700">{uncounted}</p>}
       {data.slice(-12).map(d => (
         <div key={d.month} className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground w-16 shrink-0">{d.month}</span>
@@ -246,11 +249,14 @@ export function SourceDetailClient({ sourceName, sourceFamily, brokerageId, scop
         <StatCard label="Appointments" value={s.appointment_count.toLocaleString()} icon={Calendar} color="text-purple-600" />
         <StatCard label="Transactions" value={s.transaction_count.toLocaleString()} icon={Target} color="text-amber-700" />
         <StatCard label="Closed" value={s.closed_count.toLocaleString()} icon={UserCheck} color="text-emerald-700" />
-        <StatCard label="Revenue" value={`$${(s.revenue_attributed / 1000).toFixed(0)}k`} icon={DollarSign} color="text-emerald-700" />
+        <StatCard label="Revenue (recorded commission)" value={`$${(s.revenue_attributed / 1000).toFixed(0)}k`} icon={DollarSign} color="text-emerald-700" />
         <StatCard label="ROI" value={s.roi_multiple > 0 ? `${s.roi_multiple}x` : "—"} icon={TrendingUp} color="text-emerald-700" />
         <StatCard label="Close Rate" value={`${s.close_rate}%`} icon={BarChart3} color="text-primary" />
         <StatCard label="Cost/Contact" value={s.cost_per_contact > 0 ? `$${s.cost_per_contact.toFixed(0)}` : "—"} icon={Clock} color="text-muted-foreground" />
       </div>
+      {closedWithoutCommissionNote(s.closed_without_commission) && (
+        <p className="text-sm text-amber-700">Revenue: {closedWithoutCommissionNote(s.closed_without_commission)}</p>
+      )}
 
       <Tabs defaultValue="funnel">
         <TabsList>
@@ -475,6 +481,9 @@ export function SourceDetailClient({ sourceName, sourceFamily, brokerageId, scop
                         <TableCell>{a.transaction_count}</TableCell>
                         <TableCell className="text-emerald-700">
                           {a.revenue > 0 ? `$${(a.revenue / 1000).toFixed(0)}k` : "—"}
+                          {closedWithoutCommissionNote(a.closed_without_commission) && (
+                            <p className="text-xs text-amber-700 max-w-[14rem]">{closedWithoutCommissionNote(a.closed_without_commission)}</p>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}

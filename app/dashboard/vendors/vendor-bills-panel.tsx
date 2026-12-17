@@ -33,7 +33,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Receipt, Loader2 } from "lucide-react"
-import { markInvoicePaid } from "@/app/actions/vendor-payments"
+import { markInvoicePaid, submitVendorInvoice } from "@/app/actions/vendor-payments"
 
 export interface VendorBillInvoice {
   id: string
@@ -97,6 +97,24 @@ export function VendorBillsPanel({
         return
       }
       setMessage("Bill marked paid — the vendor's available balance has been credited.")
+      router.refresh()
+    })
+  }
+
+  // D26 (wave 157, lane 157O.3): a DRAFT bill (recorded but not yet submitted) is submitted through the gated door
+  // (leadership only for a brokerage bill; draft only; one receipt) before it can be paid. Refusals are shown verbatim.
+  function handleSubmitDraft(invoiceId: string) {
+    setMessage(null)
+    setError(null)
+    setPayingId(invoiceId)
+    startTransition(async () => {
+      const res = await submitVendorInvoice(invoiceId)
+      setPayingId(null)
+      if (!res.success) {
+        setError(res.error ?? "The draft bill was not submitted")
+        return
+      }
+      setMessage("Bill submitted — it is now awaiting payment.")
       router.refresh()
     })
   }
@@ -167,10 +185,15 @@ export function VendorBillsPanel({
                         ))}
                       </SelectContent>
                     </Select>
+                    {inv.status === "draft" && (
+                      <Button size="sm" variant="outline" onClick={() => handleSubmitDraft(inv.id)} disabled={isPending}>
+                        {isPending && payingId === inv.id ? <Loader2 className="h-4 w-4 animate-spin" /> : "Submit"}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       onClick={() => handleMarkPaid(inv.id)}
-                      disabled={isPending}
+                      disabled={isPending || inv.status === "draft"}
                     >
                       {isPending && payingId === inv.id ? (
                         <Loader2 className="h-4 w-4 animate-spin" />

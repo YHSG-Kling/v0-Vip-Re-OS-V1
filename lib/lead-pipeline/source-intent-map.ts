@@ -1513,3 +1513,19 @@ export function recordMatchesTerritory(
   // Partial geography — state-only or city-only: pass through
   return true
 }
+
+/**
+ * R2C-14 rest (wave 159, lane 159X3) — THE TERRITORY SPEND GATE, as one function. The scraping cron refuses a territory whose
+ * month's spend has reached its budget before any provider pull (app/api/cron/lead-scraping/route.ts STEP 3: `spend_this_month >=
+ * (monthly_budget_usd ?? 100)`); the two dry-run doors (app/api/admin/scrape-test/route.ts, app/actions/admin/run-scrape-test.ts)
+ * made one paid pull per call with no gate at all. They now ask this, with the cron's own rule and default. PURE: the refusal in
+ * plain words, or null when the territory still has budget. A spend or budget that is not a number refuses (fail closed).
+ */
+export function scrapeTerritoryBudgetRefusal(market: { name?: string | null; monthly_budget_usd?: number | string | null; spend_this_month?: number | string | null }): string | null {
+  const budget: number = market.monthly_budget_usd === null || market.monthly_budget_usd === undefined ? 100 : Number(market.monthly_budget_usd)
+  const spent: number = market.spend_this_month === null || market.spend_this_month === undefined ? 0 : Number(market.spend_this_month)
+  const label: string = market.name ?? "This territory"
+  if (!Number.isFinite(budget) || !Number.isFinite(spent)) return `${label}'s budget could not be read, so no paid preview was run.`
+  if (spent >= budget) return `${label} has used its monthly scraping budget, so no paid preview was run. A platform admin can raise the budget, or wait for the month to reset.`
+  return null
+}

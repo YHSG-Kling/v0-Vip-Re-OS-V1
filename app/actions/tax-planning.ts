@@ -20,7 +20,6 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { revalidatePath } from "next/cache"
 import {
   buildTaxPlan,
@@ -36,6 +35,7 @@ import {
   type RecordedTaxEntry,
 } from "@/lib/finance/tax-planning"
 import { resolveTaxAssistanceEnabled, TAX_ASSISTANCE_DISABLED_ERROR } from "@/lib/finance/tax-assistance"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -57,7 +57,7 @@ async function ctx() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
-  const { agentId, brokerageId } = await getAgentContext()
+  const { agentId, brokerageId } = await getStaffAgentContext()
   if (!agentId || !brokerageId) return null
   return { userId: user.id, agentId, brokerageId }
 }

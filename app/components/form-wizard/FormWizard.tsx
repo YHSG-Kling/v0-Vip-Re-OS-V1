@@ -101,7 +101,7 @@ interface EsignHandoff { mode: "iframe" | "popup"; urls: Array<{ label: string; 
 function openProviderPopup(url: string) {
   const w = Math.min(1200, window.screen.availWidth - 80)
   const h = Math.min(900, window.screen.availHeight - 80)
-  const win = window.open(url, "vipreos_provider", `popup=yes,width=${w},height=${h},left=40,top=40`)
+  const win = window.open(url, "provider_popup", `popup=yes,width=${w},height=${h},left=40,top=40`)
   if (win) { try { win.opener = null } catch { /* cross-origin — already detached */ } }
   else window.open(url, "_blank", "noopener")
 }
@@ -109,12 +109,12 @@ function openProviderPopup(url: string) {
 /**
  * Who SHARED a "My Forms" entry with this agent — their brokerage, their own team, or themselves (wave 144, owner ruling 3: form
  * packets are the brokerage's and the team's, never the platform's). TOMBSTONE: the `platform` scope (wave 143, a packet the
- * platform handed every subscriber directly) is gone — a VIPAgents catalogue packet reaches an agent only after the brokerage adds
+ * platform handed every subscriber directly) is gone — a VIPAgents catalog packet reaches an agent only after the brokerage adds
  * it to its own library, and then it is a `brokerage` or `team` entry whose `origin` says where it came from. Survivor:
  * lib/forms/tenant-form-packets.ts listFormPacketsForActor via app/api/form-wizard/form-packets/route.ts.
  */
 type LibraryScope = "brokerage" | "team" | "agent"
-/** Where a shared entry came from: the brokerage's / team's own upload, the VIPAgents catalogue (added by the brokerage), or a loose file. */
+/** Where a shared entry came from: the brokerage's / team's own upload, the VIPAgents catalog (added by the brokerage), or a loose file. */
 type LibraryOrigin = "library" | "platform_catalogue" | "file"
 type LibraryEntry = { name: string; url: string; scope: LibraryScope; path: string; origin?: LibraryOrigin }
 
@@ -537,7 +537,7 @@ export function FormWizard({ mode: initialMode, contact, brokerageId, agentUserI
     )
     // THE BROKERAGE'S AND THE TEAM'S PACKETS — their own library (lib/forms/tenant-form-packets.ts), for THIS deal's state and
     // purpose, each with the path the same fill action takes (lib/forms/form-path-scope.ts admits a registered packet only while
-    // its library row is active, in license and shared with this agent). A catalogue packet the brokerage added carries
+    // its library row is active, in license and shared with this agent). A catalog packet the brokerage added carries
     // origin "platform_catalogue". A refusal is shown as the absence of the shared group, never as an error that blocks the
     // agent's own forms.
     try {
@@ -1433,7 +1433,9 @@ function Step2Forms({ mode, state, update, myForms, agentUserId, onUploaded, pro
     setUploading(true)
     try {
       const supabase = createClient()
-      const storagePath = `agents/${agentUserId}/uploads/${Date.now()}-${file.name.replace(/[^\w.\-]/g, "_")}`
+      // A run of dots becomes one (round QZ, SQ-ST review P2): m1570's brokerage-forms rule refuses any name
+      // holding `..`, and this sanitizer kept dots, so "Offer...pdf" was refused at the bucket.
+      const storagePath = `agents/${agentUserId}/uploads/${Date.now()}-${file.name.replace(/[^\w.\-]/g, "_").replace(/\.{2,}/g, ".")}`
       const { error: upErr } = await supabase.storage.from(FORM_PACKET_BUCKET).upload(storagePath, file, { upsert: false })
       if (upErr) { setUploadError(upErr.message); return }
       // FAIL CLOSED — a form the agent just uploaded gets a TIME-LIMITED signed
@@ -1584,9 +1586,9 @@ function Step2Forms({ mode, state, update, myForms, agentUserId, onUploaded, pro
                       {f.scope}
                     </Badge>
                     {f.origin === "platform_catalogue" && (
-                      <Badge variant="secondary" className="flex items-center gap-1 text-xs shrink-0" title="Added to your brokerage's library from the VIPAgents form catalogue">
+                      <Badge variant="secondary" className="flex items-center gap-1 text-xs shrink-0" title="Added to your brokerage's library from the VIPAgents form catalog">
                         <ShieldCheck className="h-3 w-3" />
-                        catalogue
+                        catalog
                       </Badge>
                     )}
                     {packetRowIdOf(f.path) && <FormReadButton packetId={packetRowIdOf(f.path) as string} formName={f.name} onApply={(values) => update("fieldValues", { ...(state.fieldValues ?? {}), [f.path]: values })} current={state.fieldValues?.[f.path] ?? {}} />}

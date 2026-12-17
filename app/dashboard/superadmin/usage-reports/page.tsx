@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { Badge } from "@/components/ui/badge"
 import { loadUsageReportRows } from "./usage-report-data"

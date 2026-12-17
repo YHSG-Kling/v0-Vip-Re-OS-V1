@@ -52,7 +52,7 @@ import { voiceTools, VOICE_TOOL_MANAGER } from "../lib/voice/tool-registry"
 import { TEAM_COMMAND_MANAGER } from "../lib/kernel/ai-teammates"
 import { MANAGER_SKILLS } from "../lib/kernel/skill-registry"
 import { parseTeamCommandText } from "../lib/voice/parse-team-command"
-import { BROKER_COMMANDS } from "../lib/voice/team-command-names"
+import { BROKER_COMMANDS, TEAM_QUERY_COMMANDS } from "../lib/voice/team-command-names"
 import { speakableToolNames } from "../lib/voice/command-coverage"
 
 let pass = 0, fail = 0
@@ -329,14 +329,33 @@ console.log("\n[the whole team, 24/7 — the assistant's reach matrix (wave 138E
   const tc = code("lib/voice/team-commands.ts")
   const caseBody = (name: string) => { const i = tc.indexOf(`case "${name}":`); return i < 0 ? "" : tc.slice(i, tc.indexOf("case \"", i + 10) > 0 ? tc.indexOf("case \"", i + 10) : tc.length) }
   const gated = (name: string, kernelCall: RegExp) => { const b = caseBody(name); const g = b.indexOf("tenantAdminRefusal("); const k = b.search(kernelCall); return g >= 0 && k > g }
-  check("RM12 manager_status / broker_objective / run_skill each gate the tenant-admin roster BEFORE their kernel call (pendingDelegationsFor · submitBrokerObjective · runSkill)",
-    gated("manager_status", /pendingDelegationsFor\(/) && gated("broker_objective", /submitBrokerObjective\(/) && gated("run_skill", /runSkill\(/))
+  // REPLACED (wave 159, lane 159A0b — owner ruling OC-8). RM12 pinned manager_status to the tenant-admin roster, the default
+  // the owner reversed: the board is open to owners (tenant), office brokers (their office), team leads (their team) and every
+  // voice seat, each CUT to their reach. The rule now stated: broker_objective / run_skill still gate the roster before their
+  // kernel call; manager_status resolves the speaker's reach (speakerReach) BEFORE it reads the board (pendingDelegationsFor),
+  // refuses a seat that oversees no one, and cuts a scoped reader's items (boardSubjectJudge) — never the roster gate.
+  const reachOrdered = (b: string) => { const r = b.indexOf("speakerReach("); const n = b.indexOf('reach.scope.kind === "none"'); const k = b.search(/pendingDelegationsFor\(/); const j = b.indexOf("boardSubjectJudge("); return r >= 0 && n > r && k > n && j > k && !b.includes("tenantAdminRefusal(") }
+  check("RM12 broker_objective / run_skill gate the tenant-admin roster BEFORE their kernel call; manager_status resolves the speaker's REACH before pendingDelegationsFor, refuses no-reach, and cuts to reach (boardSubjectJudge) — no roster gate (OC-8)",
+    gated("broker_objective", /submitBrokerObjective\(/) && gated("run_skill", /runSkill\(/) && reachOrdered(caseBody("manager_status")))
+  {
+    // POSITIVE CONTROL: the reach-order finder recognises the reversed default (a roster gate) and a reach read AFTER the board.
+    const live = caseBody("manager_status")
+    const withRoster = live.replace("const { speakerReach }", "const refusedRole = await tenantAdminRefusal(ctx, svc, \"x\", \"read\")\n const { speakerReach }")
+    const readFirst = "const p0 = await pendingDelegationsFor(ctx.brokerageId, {}, svc)\n" + live
+    check("RM12 (POSITIVE CONTROL) the finder goes red on a roster gate re-added, and on the board read before the reach (control: the live case passes)",
+      reachOrdered(live) && !reachOrdered(withRoster) && !reachOrdered(readFirst))
+  }
   check("RM13 the gate is the ONE roster (resolveTenantAdmin) and fails closed on an unreadable role", /async function tenantAdminRefusal[\s\S]{0,700}if \(error \|\| !me\) return[\s\S]{0,400}resolveTenantAdmin\([\s\S]{0,300}if \(!r\.ok\) return/.test(tc))
   check("RM14 run_skill refuses by the assistant rule BEFORE runSkill (assistantSkillRefusal → runSkill)", (() => { const b = caseBody("run_skill"); const a = b.indexOf("assistantSkillRefusal("); return a > 0 && b.indexOf("runSkill(", a) > a })())
   const reach = code("lib/voice-admin/assistant-reach.ts")
   check("RM15 the matrix module is PURE: no table read, no fetch, no provider (never LLM → SQL)", !/\.from\(|fetch\(|createServiceClient|createClient/.test(reach))
-  check("RM16 every new door is WIRED: registry rows (authority admin), the broker-lane set, the tool-call route, the coverage map",
-    ["manager_status", "broker_objective", "run_skill"].every((t) => voiceTools[t]?.authority === "admin" && BROKER_COMMANDS.has(t) && new RegExp(`case "${t}":`).test(code("app/api/agent-assistant/tool-call/route.ts")) && speakableToolNames().includes(t)))
+  // REPLACED (wave 159, lane 159A0b — owner ruling OC-8). RM16 pinned manager_status as authority "admin" in BROKER_COMMANDS.
+  // The rule now stated: the two doors that COMMIT the brokerage stay admin + broker-lane; the board (a scoped READ) is
+  // authority "any_authenticated" in the team-QUERY set and NOT in the broker set — all three still wired route + coverage.
+  const wired = (t: string) => new RegExp(`case "${t}":`).test(code("app/api/agent-assistant/tool-call/route.ts")) && speakableToolNames().includes(t)
+  check("RM16 every new door is WIRED (route + coverage map): broker_objective / run_skill are authority admin in the broker lane; manager_status is any_authenticated in the team-query lane, not the broker lane (OC-8)",
+    ["broker_objective", "run_skill"].every((t) => voiceTools[t]?.authority === "admin" && BROKER_COMMANDS.has(t) && wired(t)) &&
+    voiceTools.manager_status?.authority === "any_authenticated" && TEAM_QUERY_COMMANDS.has("manager_status") && !BROKER_COMMANDS.has("manager_status") && wired("manager_status"))
   {
     const withRefusal = composeManagerStatus("ads_manager", [], [], ["ads: permission denied"])
     const clean = composeManagerStatus("ads_manager", [], [], [])

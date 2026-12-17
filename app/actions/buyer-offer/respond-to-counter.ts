@@ -4,7 +4,8 @@ import { createClient } from "@/lib/supabase/server"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
-import { checkCompliancePassed, syncOfferStatus } from "@/lib/buyer-offer"
+import { checkCompliancePassed } from "@/lib/buyer-offer/compliance-gate"
+import { syncOfferStatus } from "@/lib/buyer-offer/status-sync"
 import { OFFER_EVENT, OFFER_AUDIT_EVENT } from "@/lib/buyer-offer/offer-lifecycle"
 
 interface RespondToCounterParams {

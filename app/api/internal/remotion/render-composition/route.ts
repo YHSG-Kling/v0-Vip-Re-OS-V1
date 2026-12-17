@@ -61,7 +61,7 @@ import { selectComposition, renderMedia, renderStill } from "@remotion/renderer"
 import path from "node:path"
 import fs from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { DELIVERY_RENDER_OPTIONS } from "@/lib/video/cinema-finish"
+import { DELIVERY_RENDER_OPTIONS } from "@/lib/video/stitch-graph" // wave 159 (159P): the delivery spec's survivor, beside the stitch's own conform/encode
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -183,6 +183,26 @@ export async function POST(req: NextRequest) {
         render_id: row.id, composition_id: row.composition_id,
         missing: missingContent,
         detail: describeMissingContent(row.composition_id, missingContent),
+      }, { status: 200 })
+    }
+
+    // 2d. THE VOICE AT THE DOOR (wave 159, 159V) — a narration staged in an agent's cloned voice is re-asked
+    //     NOW, not trusted from when it was synthesized: consent withdrawn, expired, a use never granted, an
+    //     agent deactivated or moved to another tenant, or a clone belonging to another agent → this render
+    //     does not happen. lib/video/reel-voiceover.ts stagedVoiceoverRefusal is the one rule (the ONE gate,
+    //     lib/did/speech-route.ts gateClonedVoice). A gate that could not RUN fails the row (retried by the
+    //     requeue), never renders on an unanswered question.
+    const { stagedVoiceoverRefusal } = await import("@/lib/video/reel-voiceover")
+    const voiceRefusal = await stagedVoiceoverRefusal(svc, row)
+    if (voiceRefusal) {
+      await recordRenderCompleted({
+        renderId: row.id, compositionId: row.composition_id,
+        status: voiceRefusal.terminal ? "cancelled" : "failed",
+        errorMessage: voiceRefusal.reason,
+      })
+      return NextResponse.json({
+        skipped: voiceRefusal.terminal ? "voice_consent_refused" : "voice_consent_unchecked",
+        render_id: row.id, detail: voiceRefusal.reason,
       }, { status: 200 })
     }
 
@@ -495,6 +515,19 @@ async function runPostRenderCoordination(
       .eq("id", row.entity_id).eq("media_type", "video").select("id")
     if (error) console.error("[render-composition] platform draft video_url attach refused:", error.message)
     else if (!attached?.length) console.error("[render-composition] platform draft video_url attach matched no row:", row.entity_id)
+    return
+  }
+  // A listing-presentation chapter's finished 16:9 master queues its 9:16 version (wave 159 round QZ, lane QV — the producer is
+  // lib/listing-presentation/section-render.ts queueVerticalChapterVersion: idempotent, re-screens the seller's figures, never
+  // narrates again). A refusal is said; it never fails the master.
+  if (row.entity_type === "listing_presentation" && row.entity_id && outputUrl) {
+    try {
+      const { queueVerticalChapterVersion } = await import("@/lib/listing-presentation/section-render")
+      const v = await queueVerticalChapterVersion(svc, { brokerageId: row.brokerage_id, renderId: row.id })
+      if (!v.queued && !v.already) console.warn(`[render-composition] vertical chapter for ${row.id} not queued — ${v.reason}`)
+    } catch (e) {
+      console.error("[render-composition] vertical chapter producer failed:", (e as Error).message)
+    }
     return
   }
   if (row.entity_type !== "video_project" || !row.entity_id) return

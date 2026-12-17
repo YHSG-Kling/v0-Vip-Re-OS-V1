@@ -2,7 +2,7 @@
 
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -12,6 +12,13 @@ import { Mail, Lock, Loader2, KeyRound } from 'lucide-react'
 import { checkSsoDomainAction } from '@/app/actions/tenant-sso'
 import { loginUser } from '@/app/actions/auth'
 import { MAGIC_LINK_MESSAGE_COPY, toMagicLinkMessage, ACTIVATION_COPY } from '@/app/types/auth'
+// WAVE 159 (159I, owner OC-27): the product's ONE configurable name (its neutral default here — a client page), never a retired one.
+import { DEFAULT_PRODUCT_BRAND } from '@/lib/platform/product-brand'
+
+/** The one sentence for a refused SSO sign-in (wave 159, lane Y7B) — read by the ?sso=refused rail below. */
+const SSO_REFUSED_COPY =
+  'Single sign-on could not sign you in. Your workspace has not proven it owns this e-mail domain, or the proof needs renewing. ' +
+  'Sign in with your password or a magic link, and ask your workspace administrator to check the single sign-on settings.'
 
 function LoginContent() {
   const [email, setEmail] = useState('')
@@ -67,6 +74,15 @@ function LoginContent() {
     } else if (searchParams.get('activation') === 'cancelled') {
       setError(ACTIVATION_COPY.cancelled)
     }
+
+    // ── THE ?sso=refused RAIL (wave 159, lane Y7B) ──────────────────────────
+    // app/auth/callback/route.ts ends an SSO session whose domain is not proven
+    // for that identity provider (or whose proof lapsed) and lands here. Fixed
+    // copy; nothing from the query string is echoed, and no reason is given
+    // that would tell a stranger which domains are connected.
+    if (searchParams.get('sso') === 'refused') {
+      setError(SSO_REFUSED_COPY)
+    }
   }, [searchParams])
 
   // Cheap availability probe on email blur — the server action returns ONLY
@@ -89,8 +105,15 @@ function LoginContent() {
   }
 
   const handleSsoLogin = async () => {
-    const domain = email.trim().toLowerCase().split('@')[1]
-    if (!domain) return
+    // The EXACT domain the server checked, in its ASCII (punycode) form — the
+    // spelling the connection was proven and registered under.
+    let domain = ''
+    try {
+      domain = new URL(`http://${email.trim().split('@').pop() ?? ''}`).hostname.replace(/\.$/, '')
+    } catch {
+      domain = ''
+    }
+    if (!domain || !ssoAvailable) return
     setSsoLoading(true)
     setError(null)
     try {
@@ -100,7 +123,7 @@ function LoginContent() {
         options: { redirectTo: `${window.location.origin}/auth/callback` },
       })
       if (error) {
-        setError(error.message)
+        setError('SSO sign-in could not start — try password sign-in instead')
         setSsoLoading(false)
         return
       }
@@ -225,15 +248,10 @@ function LoginContent() {
   if (!mounted) {
     return (
       <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <CardTitle className="text-2xl font-bold text-gray-900">VIP Agents AI</CardTitle>
-          <CardDescription className="text-gray-600">
-            Real Estate Operating System
-          </CardDescription>
-        </CardHeader>
+        <LoginCardHeader />
         <CardContent>
           <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
+            <Loader2 className="h-6 w-6 animate-spin text-blue-600" aria-label="Loading" />
           </div>
         </CardContent>
       </Card>
@@ -242,17 +260,12 @@ function LoginContent() {
 
   return (
     <Card className="w-full max-w-md">
-      <CardHeader className="text-center">
-        <CardTitle className="text-2xl font-bold text-gray-900">VIP Agents AI</CardTitle>
-        <CardDescription className="text-gray-600">
-          Real Estate Operating System
-        </CardDescription>
-      </CardHeader>
+      <LoginCardHeader />
       <CardContent>
         <Tabs defaultValue="password" className="w-full">
           <TabsList className="grid w-full grid-cols-2 mb-6">
-            <TabsTrigger value="password">Email &amp; Password</TabsTrigger>
-            <TabsTrigger value="magic">Magic Link</TabsTrigger>
+            <TabsTrigger value="password">Email &amp; password</TabsTrigger>
+            <TabsTrigger value="magic">Magic link</TabsTrigger>
           </TabsList>
 
           <TabsContent value="password">
@@ -302,10 +315,10 @@ function LoginContent() {
                 {isLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Signing in...
+                    Signing in…
                   </>
                 ) : (
-                  'Sign In'
+                  'Sign in'
                 )}
               </Button>
 
@@ -375,17 +388,39 @@ function LoginContent() {
                 {isLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Sending link...
+                    Sending link…
                   </>
                 ) : (
-                  'Send Magic Link'
+                  'Send magic link'
                 )}
               </Button>
             </form>
           </TabsContent>
         </Tabs>
+        {/* The newcomer's way in (wave 159 round QZ, lane FC — the review found none): there is no self-serve staff sign-up; a
+            seat is an invitation from the brokerage. */}
+        <p data-login-newcomer="" className="mt-6 text-center text-sm text-muted-foreground">No account? Ask your brokerage admin for an invite.</p>
+        {/* WAVE 158 (158J): the notice at collection on the staff sign-in (both tabs collect an email). */}
+        <p className="mt-4 text-center text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="account_login">Privacy notice and requests</a></p>
       </CardContent>
     </Card>
+  )
+}
+
+/**
+ * The card's heading — one component for all three states (the pre-mount placeholder, the form, the Suspense fallback), so
+ * they cannot drift. Wave 159 round QZ (lane FC — the review: no heading at all, the product's name over a subtitle that said
+ * the same thing again, "Sign In" in title case): the product's mark and its ONE configurable name
+ * (lib/platform/product-brand.ts) appear once, inside the page's one <h1>, which says what the page is for.
+ */
+function LoginCardHeader() {
+  return (
+    <CardHeader className="justify-items-center gap-3 text-center">
+      <span aria-hidden="true" className="grid h-10 w-10 place-items-center rounded-xl bg-brand-cyan text-lg font-bold text-primary-foreground">
+        {DEFAULT_PRODUCT_BRAND.name.charAt(0)}
+      </span>
+      <h1 className="text-2xl font-bold text-gray-900">Sign in to {DEFAULT_PRODUCT_BRAND.name}</h1>
+    </CardHeader>
   )
 }
 
@@ -394,10 +429,7 @@ export default function LoginPage() {
     <div className="min-h-screen bg-white flex items-center justify-center px-4">
       <Suspense fallback={
         <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <CardTitle className="text-2xl font-bold text-gray-900">VIP Agents AI</CardTitle>
-            <CardDescription className="text-gray-600">Loading...</CardDescription>
-          </CardHeader>
+          <LoginCardHeader />
         </Card>
       }>
         <LoginContent />

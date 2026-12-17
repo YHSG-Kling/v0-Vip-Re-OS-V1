@@ -23,7 +23,7 @@ import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveActorNames } from "@/lib/kernel/actor-attribution"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { isEmailOnSuppressionList } from "@/lib/platform/suppression-list"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import {

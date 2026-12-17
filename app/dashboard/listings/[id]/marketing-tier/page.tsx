@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { notFound, redirect } from "next/navigation"
 import { MarketingTierClient } from "./marketing-tier-client"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
-import { resolvePlatformRole } from "@/lib/platform/require-capability"
+import { resolvePlatformRole } from "@/lib/auth/platform-guard"
 import { getMarketingPackageStatus } from "@/app/actions/marketing-package-automation"
 import {
   getTierForListing,

@@ -26,7 +26,7 @@
 // SESSION actor (tenant from the session, never a body field — CLAUDE.md §4), read every { error }, count every write that
 // must match (a write that matches nothing also resolves — CLAUDE.md §3), and leave LAW-5 evidence through withActionLedger.
 
-import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin, booksReachUserType } from "@/lib/auth/resolve-user-role"
 
 // ─── Vocabulary (mirrors the live contract_signatures_contract_type_check members it uses — CLAUDE.md §6) ────────────
 
@@ -218,6 +218,19 @@ export interface AgreementActor {
 
 const financeAdmin = (a: AgreementActor) => isBrokerageFinanceAdmin({ user_type: a.userType, is_tenant_principal: a.isTenantPrincipal })
 
+/**
+ * WAVE 159 (lane 159A1 — reach audit §7.2, report Q33 "owners tenant wide, brokers per location"): the finance roster says WHO
+ * records what an executed agreement states; this says WHOSE. The agreement's agent (agents.id, read off the tenant-pinned row)
+ * must be inside the seat's reach — lane 159A0's rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork), the seat judged
+ * through booksReachUserType. An office broker of a multi-office tenant records their offices' agents' agreements, the owner
+ * every office's. A refused read refuses (fail closed). Exported for the referral and terms writers of the same family.
+ */
+export async function assertAgreementAgentReach(db: Db, actor: AgreementActor, agentId: string | null | undefined, what: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOverseesAgentWork(db as never, { userId: actor.userId, brokerageId: actor.brokerageId, userType: booksReachUserType(actor) }, { agentId: agentId ?? null }, what)
+  return r.ok ? { ok: true } : { ok: false, error: `forbidden: ${r.error}` }
+}
+
 /** A missing m858 column — reported by name rather than as a generic failure (fail closed: nothing is written). */
 function m858Missing(message: string | undefined): boolean {
   return /effective_date_recorded|amends_contract_signature_id|start_date_source|start_date|agreement_signature_id|\beffective_date\b/.test(String(message ?? "")) &&
@@ -278,6 +291,8 @@ export async function recordAgreementEffectiveDate(
   if (!isAgentAgreementType(row.contract_type)) return { ok: false, error: "not_an_agent_agreement" }
   if (!isExecutedAgreement(row)) return { ok: false, error: "not_executed: record the effective date of a FULLY SIGNED agreement only" }
   if (calendarDay(row.effective_date)) return { ok: false, error: `already_recorded: this agreement's effective date is ${row.effective_date} — an executed change is recorded as an amendment` }
+  const reach = await assertAgreementAgentReach(db, actor, row.agent_id, "agreement")
+  if (!reach.ok) return reach
 
   let updated: AgentAgreementRow | null = null
   const now = new Date().toISOString()
@@ -336,6 +351,8 @@ export async function recordAgentAgreementAmendment(
   if (!base) return { ok: false, error: "agreement_not_found" }
   if (!isAgentAgreementType(base.contract_type)) return { ok: false, error: "not_an_agent_agreement" }
   if (!isExecutedAgreement(base)) return { ok: false, error: "not_executed: only an executed agreement can be amended" }
+  const reach = await assertAgreementAgentReach(db, actor, base.agent_id, "agreement")
+  if (!reach.ok) return reach
 
   let inserted: AgentAgreementRow | null = null
   const res = await ledgered(
@@ -393,6 +410,8 @@ export async function setAgentStartDateFromAgreement(
   const { data: agent, error: agentErr } = await db.from("agents").select("*").eq("id", input.agentId).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (agentErr) return { ok: false, error: `agent_read_refused: ${agentErr.message}` }
   if (!agent) return { ok: false, error: "agent_not_found" }
+  const reach = await assertAgreementAgentReach(db, actor, (agent as { id: string }).id, "agent")
+  if (!reach.ok) return reach
   const cur = await readAgreement(db, actor.brokerageId, input.contractSignatureId)
   if (!cur.ok) return cur
   const v = validateStartDateSource({ id: (agent as { id: string }).id, brokerage_id: (agent as { brokerage_id: string | null }).brokerage_id }, cur.row)

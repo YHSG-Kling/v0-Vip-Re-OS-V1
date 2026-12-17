@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 // =====================================================
 // UNIFIED COMMUNICATIONS SERVICE
 // =====================================================
@@ -9,11 +10,8 @@
 // wired directly since they are GHL-only features with no provider alternative.
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import {
-  logGHLCall,
-  syncContactToGHL,
-  addGHLContactNote,
-} from "@/services/goHighLevelService"
+// Wave 157 (lane 157O.3): logGHLCall / syncContactToGHL are no longer imported here — the call log's CRM mirror rides
+// lib/crm/sync.ts syncContactCallToCRM on the tenant's own credential.
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
 import { dispatchSms, dispatchEmail } from "@/lib/providers/dispatch"
@@ -33,6 +31,9 @@ export async function sendSMS(params: {
   templateId?: string
   trackingData?: Record<string, any>
 }) {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
 
   // Look up contact for phone number and brokerage context
@@ -67,6 +68,7 @@ export async function sendSMS(params: {
     brokerageId: contact.brokerage_id,
     agentId: contact.agent_id ?? undefined,
     systemSource: "communications",
+    channelPurpose: "conversation", // D11 (157R.1): a person-composed one-to-one text
     // contactId, NOT leadId. This read the recipient out of `contacts` above and
     // then handed that contacts.id to the leadId slot. dispatchSms picks its
     // lookup table with `params.contactId ? "contacts" : "leads"`, so it went
@@ -118,6 +120,9 @@ export async function sendEmail(params: {
   /** Controls unsubscribe block in assembled email. Default: 'conversation' */
   channelPurpose?: 'conversation' | 'campaign' | 'update' | 'transactional'
 }) {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
 
   const { data: contact } = await supabase
@@ -149,7 +154,10 @@ export async function sendEmail(params: {
   // Pass raw body HTML — do NOT call assembleEmail() here; that would double-assemble.
   const result = await dispatchEmail({
     to: contact.email,
-    from: params.from ?? "",
+    // 159F5 (R2D-P2a): the From is NEVER the caller's. `params.from` reached the platform SendGrid key as the sender, so any
+    // session could send as any address. undefined = the dispatcher resolves the tenant's verified sender (lib/providers/
+    // outbound-sender) and refuses when there is none. The parameter stays in the signature, ignored, so no caller breaks.
+    from: undefined,
     subject: params.subject,
     html: params.html,
     text: params.text,
@@ -196,7 +204,7 @@ export async function logCall(params: {
 }) {
   // SESSION GATE + TENANT ANCHOR (added when this action was wired to the CRM
   // contact pane, lane E2 2026-08-28 — it previously had "no gate of its own",
-  // as the behavioural-event note below records). Tenant from the SESSION,
+  // as the behavioral-event note below records). Tenant from the SESSION,
   // never from params (§4): the contact must belong to the caller's brokerage
   // or the log is refused.
   const ctx = await getAgentContext()
@@ -214,42 +222,39 @@ export async function logCall(params: {
     return { success: false, error: "Contact not found" }
   }
 
-  // Sync to GHL
-  const ghlSync = await syncContactToGHL({
-    firstName: contact.first_name,
-    lastName: contact.last_name,
-    email: contact.email || undefined,
-    phone: contact.phone || undefined,
+  // THE CALL IS LOGGED HERE FIRST (wave 157, lane 157O.3). It used to be pushed to GoHighLevel on the PLATFORM env credential —
+  // every tenant's call log landed in the product's own GHL location — and logged locally ONLY when that push succeeded, so a
+  // tenant with no GHL could not log a call at all. Now: the local activity is the record of fact; the mirror to the tenant's
+  // OWN CRM runs after it through lib/crm/sync.ts syncContactCallToCRM (the same tenant-credential rule as the note mirror — a
+  // platform-scope connection refused, one push per activity row, a timeout never re-pushed blind).
+  const logged = await supabaseService.logActivity({
+    contact_id: params.contactId,
+    activity_type: `call_${params.direction}`,
+    description: `${params.direction} call - ${params.outcome || "answered"}${params.duration ? ` (${Math.floor(params.duration / 60)}m ${params.duration % 60}s)` : ""}`,
+    metadata: {
+      duration: params.duration,
+      outcome: params.outcome,
+      recording_url: params.recordingUrl,
+    },
   })
+  const activityId = (logged as { id?: string } | null)?.id ?? null
+  if (!activityId) return { success: false, error: "The call could not be logged." }
 
-  const ghlContactId = ghlSync.contactId || params.contactId
-
-  // Log call to GHL
-  const result = await logGHLCall({
-    contactId: ghlContactId,
-    direction: params.direction,
-    duration: params.duration,
-    recordingUrl: params.recordingUrl,
-    notes: params.notes,
-    outcome: params.outcome,
-  })
-
-  // Log locally
-  if (result.success) {
-    await supabaseService.logActivity({
-      contact_id: params.contactId,
-      activity_type: `call_${params.direction}`,
-      description: `${params.direction} call - ${params.outcome || "answered"}${params.duration ? ` (${Math.floor(params.duration / 60)}m ${params.duration % 60}s)` : ""}`,
-      metadata: {
-        ghl_call_id: result.callId,
-        ghl_contact_id: ghlContactId,
-        duration: params.duration,
-        outcome: params.outcome,
-        recording_url: params.recordingUrl,
-      },
+  let crmSync: import("@/lib/crm/sync").CRMNoteSyncResult | null = null
+  try {
+    const { syncContactCallToCRM } = await import("@/lib/crm/sync")
+    crmSync = await syncContactCallToCRM({
+      brokerageId: ctx.brokerageId, actorUserId: ctx.userId, agentId: (contact as { agent_id?: string | null }).agent_id ?? null, activityId,
+      contact: { firstName: contact.first_name ?? null, lastName: contact.last_name ?? null, email: contact.email ?? null, phone: contact.phone ?? null },
+      call: { direction: params.direction, duration: params.duration, recordingUrl: params.recordingUrl, notes: params.notes, outcome: params.outcome },
     })
+  } catch (e) {
+    crmSync = { status: "failed", providerKey: "ghl", reason: `The CRM sync could not run (${(e as Error)?.message ?? "unknown"}); the call is logged here.` }
+  }
+  const result = { success: true, activityId, crmSync, callId: crmSync?.externalNoteId ?? null }
 
-    // ── BEHAVIOURAL EVENT (orphan burn-down, lane O — trackBehavioralEvent WIRED) ──
+  if (result.success) {
+    // ── BEHAVIORAL EVENT (orphan burn-down, lane O — trackBehavioralEvent WIRED) ──
     // `call_answered` is worth 20 points in the scored vocabulary
     // (lib/lead-scoring/behavioral-events.ts:60) and is one of the four REPLY
     // events that drive the responsiveness factor — and NOTHING in the tree
@@ -264,7 +269,7 @@ export async function logCall(params: {
     // recorder is unauthenticated by contract and requires the caller to have
     // resolved tenant server-side, and `logCall` has no gate of its own. The
     // action resolves user + brokerage from the SESSION (never from these
-    // params) and refuses when there is no tenant, so the behavioural write is
+    // params) and refuses when there is no tenant, so the behavioral write is
     // gated even though the call log around it is not.
     //
     // Only "answered" is recorded. A voicemail, a busy signal or a no-answer is
@@ -280,7 +285,7 @@ export async function logCall(params: {
           eventData: { direction: params.direction, duration_seconds: params.duration ?? null },
         })
       } catch (behaviouralErr) {
-        console.error("[communications] behavioural call_answered event failed:", behaviouralErr)
+        console.error("[communications] behavioral call_answered event failed:", behaviouralErr)
       }
     }
   }
@@ -384,63 +389,18 @@ export async function getRecentCommunications(contactId: string, limit = 20) {
   }
 }
 
-// =====================================================
-// ADD NOTE (synced to GHL)
-// =====================================================
-
-export async function addContactNote(params: {
-  contactId: string
-  note: string
-  category?: string
-}) {
-  // SESSION GATE + TENANT ANCHOR (§4, lane N3a 2026-09-01 — added when
-  // getContactById grew its required tenant parameter). This "use server"
-  // export is a public HTTP endpoint and it WRITES a note onto the contact; it
-  // previously called the service-role reader with no gate at all, so anyone
-  // authenticated-or-not could pin notes to any tenant's contact. Same gate
-  // shape as its sibling logCall above.
-  const ctx = await getAgentContext()
-  if (!ctx.isAuthenticated || !ctx.brokerageId) {
-    return { success: false, error: "Not authenticated" }
-  }
-
-  const contact = await supabaseService.getContactById(params.contactId, ctx.brokerageId)
-
-  if (!contact) {
-    return { success: false, error: "Contact not found" }
-  }
-
-  // Sync to GHL
-  const ghlSync = await syncContactToGHL({
-    firstName: contact.first_name,
-    lastName: contact.last_name,
-    email: contact.email || undefined,
-    phone: contact.phone || undefined,
-  })
-
-  const ghlContactId = ghlSync.contactId || params.contactId
-
-  // Add note to GHL
-  const ghlResult = await addGHLContactNote(ghlContactId, params.note)
-
-  // Also save locally. `category` and `ghl_note_id` are dropped here rather than passed:
-  // contact_notes has no column for either, so they were never going to persist. The
-  // external note id still comes back to the caller below.
-  const localResult = await supabaseService.addContactNote({
-    contact_id: params.contactId,
-    note: params.note,
-  })
-
-  if (!localResult) {
-    return { success: false, error: "Note synced externally but could not be saved locally" }
-  }
-
-  return {
-    success: true,
-    noteId: localResult.id,
-    ghlNoteId: ghlResult.noteId,
-  }
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, D25 merge-before-retire, W157-39): addContactNote({ contactId, note,
+// category }) lived here — the unused NAMESAKE of the canonical note writer. SURVIVOR: app/actions/contacts.ts:642 addContactNote
+// (the CRM note box app/crm/page.tsx and the voice assistant call it). MERGED ONTO THE SURVIVOR FIRST, every unique capability:
+//   · the external-CRM mirror (syncContactToGHL + addGHLContactNote) → lib/crm/sync.ts:502 syncContactNoteToCRM, called by the
+//     survivor after its insert — now on the TENANT's own GHL credential (this path used the PLATFORM env credential, so a tenant's
+//     note bodies went to the product's own GHL location), never for a private note, with one receipt per note
+//     (contact.note.crm_sync, at most once; a timeout is `unknown`, reconciled before any re-push);
+//   · the contact-in-tenant proof (getContactById(contactId, brokerageId)) → the survivor's tenant-pinned contacts read;
+//   · the external ids it returned (ghlNoteId) → the survivor's `crmSync.externalNoteId` / `externalContactId`.
+// NOT migrated, deliberately: `category` (no column — never persisted) and the service-role local insert
+// (services/supabaseService.ts addContactNote, retired with it — it wrote no author_user_id; the survivor stamps the real actor).
+// Proof: scripts/wave157-o3-guard.ts §W157-39 drives the survivor and fails if the mirror disappears.
 
 // =====================================================
 // SOCIAL MEDIA POSTING (via GHL)
@@ -493,56 +453,161 @@ const BROADCAST_ADMIN_ROLES = new Set(["broker", "admin", "broker_owner", "broke
  *  alongside every active agent. */
 const BROKERAGE_STAFF_TYPES = ["broker", "admin", "tc"] as const
 
+/**
+ * The recipients of one announcement audience. Every read's error is READ: a refused read refuses the send ("nothing was sent"),
+ * never a quietly shorter list (wave 159 round QZ, lane FA — the team and brokerage reads used to destructure `data` only).
+ */
 async function resolveAnnouncementRecipients(
   svc: any,
-  params: { brokerageId: string; scope: "brokerage" | "team"; teamId: string | null },
-): Promise<string[]> {
+  params: { brokerageId: string; scope: "brokerage" | "team" | "office"; teamId: string | null; officeId?: string | null },
+): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
   const ids = new Set<string>()
+  const refused = { ok: false as const, error: "The people in this audience could not be read right now — nothing was sent." }
+  if (params.scope === "office" && params.officeId) {
+    return resolveOfficeRecipients(svc, params.brokerageId, params.officeId)
+  }
+  // EVERY RECIPIENT, PAGED (wave 159 round QZ, fix lane FP1 — independent review B). These roster reads were capped (500 / 1,000
+  // / 2,000) and unordered, and PostgREST answers at most its max-rows anyway: in a large brokerage the announcement reached the
+  // first 1,000 people and said it was sent. readRosterPages (lib/kernel/resolve-user-team.ts) reads to the end, ordered by id;
+  // a refused page refuses the send (nothing is sent to a partial audience).
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   if (params.scope === "team" && params.teamId) {
     // Team scope: the team's ACTIVE agents + the team lead.
-    const { data: teamAgents } = await svc
+    const teamAgents = await readRosterPages<{ user_id: string | null }>((from, to) => svc
       .from("agents")
-      .select("user_id")
+      .select("id, user_id")
       .eq("brokerage_id", params.brokerageId)
       .eq("team_id", params.teamId)
       .eq("is_active", true)
       .not("user_id", "is", null)
-      .limit(500)
-    for (const a of (teamAgents ?? []) as Array<{ user_id: string | null }>) {
+      .order("id", { ascending: true })
+      .range(from, to))
+    if (!teamAgents.ok) return refused
+    for (const a of teamAgents.rows) {
       if (a.user_id) ids.add(a.user_id)
     }
-    const { data: team } = await svc
+    const { data: team, error: teamErr } = await svc
       .from("teams")
       .select("team_lead_id")
       .eq("id", params.teamId)
       .eq("brokerage_id", params.brokerageId)
       .maybeSingle()
+    if (teamErr) return refused
     if ((team as any)?.team_lead_id) ids.add((team as any).team_lead_id)
   } else {
     // Brokerage scope: every ACTIVE agent + broker/admin/TC staff seats.
-    const [{ data: agents }, { data: staff }] = await Promise.all([
-      svc
+    const [agentsRes, staffRes] = await Promise.all([
+      readRosterPages<{ user_id: string | null }>((from, to) => svc
         .from("agents")
-        .select("user_id")
+        .select("id, user_id")
         .eq("brokerage_id", params.brokerageId)
         .eq("is_active", true)
         .not("user_id", "is", null)
-        .limit(1000),
-      svc
+        .order("id", { ascending: true })
+        .range(from, to)),
+      readRosterPages<{ id: string }>((from, to) => svc
         .from("users")
         .select("id")
         .eq("brokerage_id", params.brokerageId)
         .in("user_type", BROKERAGE_STAFF_TYPES as unknown as string[])
-        .limit(500),
+        .order("id", { ascending: true })
+        .range(from, to)),
     ])
-    for (const a of (agents ?? []) as Array<{ user_id: string | null }>) {
+    if (!agentsRes.ok || !staffRes.ok) return refused
+    for (const a of agentsRes.rows) {
       if (a.user_id) ids.add(a.user_id)
     }
-    for (const u of (staff ?? []) as Array<{ id: string }>) {
+    for (const u of staffRes.rows) {
       if (u.id) ids.add(u.id)
     }
   }
-  return Array.from(ids)
+  return { ok: true, ids: Array.from(ids) }
+}
+
+/**
+ * OFFICE SCOPE (wave 159 round QZ, lane FA — the reviewer: an office broker's composer offered "their office's team" but never
+ * their OFFICE): the office's ACTIVE agents, its broker / admin / TC staff, and the leads of its teams. A person's office is the
+ * ONE precedence every list already applies (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope, its users.id form): an
+ * agent's team's office first, then their own office by lib/kernel/resolve-user-office.ts pickUserOffice (the person's pin, then
+ * the agents row's); a staff seat with no agents row by their own office pin, then their team's office. Fail closed.
+ */
+async function resolveOfficeRecipients(svc: any, brokerageId: string, officeId: string): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
+  const { pickUserOffice } = await import("@/lib/kernel/resolve-user-office")
+  // Paged to the end, ordered by id (fix lane FP1 — see resolveAnnouncementRecipients above); a refused page refuses the send.
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const [agentsRes, pinnedRes, teamsRes] = await Promise.all([
+    readRosterPages<{ user_id: string | null; team_id: string | null; location_id: string | null }>((from, to) =>
+      svc.from("agents").select("id, user_id, team_id, location_id").eq("brokerage_id", brokerageId).eq("is_active", true).not("user_id", "is", null).order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ id: string; location_id: string | null; team_id: string | null; user_type: string | null }>((from, to) =>
+      svc.from("users").select("id, location_id, team_id, user_type").eq("brokerage_id", brokerageId).or("location_id.not.is.null,team_id.not.is.null").order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ id: string; location_id: string | null; team_lead_id: string | null }>((from, to) =>
+      svc.from("teams").select("id, location_id, team_lead_id").eq("brokerage_id", brokerageId).is("deleted_at", null).order("id", { ascending: true }).range(from, to)),
+  ])
+  if (!agentsRes.ok || !pinnedRes.ok || !teamsRes.ok) return { ok: false, error: "The office's people could not be read right now — nothing was sent." }
+  const teams = teamsRes.rows
+  const teamOffice = new Map(teams.map((t) => [t.id, t.location_id ?? null]))
+  const pinned = pinnedRes.rows
+  const person = new Map(pinned.map((u) => [u.id, u]))
+  const ids = new Set<string>()
+  for (const a of agentsRes.rows) {
+    if (!a.user_id) continue
+    const teamId = a.team_id ?? person.get(a.user_id)?.team_id ?? null
+    const office = (teamId ? teamOffice.get(teamId) ?? null : null) ?? pickUserOffice(person.get(a.user_id)?.location_id ?? null, a.location_id).locationId
+    if (office === officeId) ids.add(a.user_id)
+  }
+  const staff = new Set<string>(BROKERAGE_STAFF_TYPES)
+  for (const u of pinned) {
+    if (!staff.has(String(u.user_type ?? ""))) continue
+    const office = u.location_id ?? (u.team_id ? teamOffice.get(u.team_id) ?? null : null)
+    if (office === officeId) ids.add(u.id)
+  }
+  for (const t of teams) if (t.location_id === officeId && t.team_lead_id) ids.add(t.team_lead_id)
+  return { ok: true, ids: [...ids] }
+}
+
+type AnnouncementTeam = { id: string; location_id: string | null; team_lead_id: string | null }
+type AnnouncementReach =
+  | { ok: true; brokerage: boolean; teamIn: (team: AnnouncementTeam) => boolean; officeIds: string[]; defaultTeamId: string | null; defaultAudience: string | null; leadsTeams: boolean }
+  | { ok: false; error: string }
+
+/**
+ * WHO MAY BE ADDRESSED — the ONE audience rule for the composer's list (listAnnouncementTeamsAction) and the send
+ * (notifyBrokerageAgentsAction), from the SESSION's ids (never a body). Wave 159 round QZ, lanes QQ and FA.
+ *   · a broker / admin seat: the ONE list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope — lane 159A4's rule,
+ *     moved here so the list asks it too): the whole brokerage, every office and every team only with the tenant-wide scope
+ *     (default: the whole brokerage); an office broker their own OFFICE(S) and the teams inside them (default: their office);
+ *     all need write reach;
+ *   · anyone else who LEADS a team (teams.team_lead_id, live — CLAUDE.md §4 "a team is a mini brokerage"): the teams they lead,
+ *     never the whole brokerage nor an office (default: their team). This holds whether or not the tenant's tier makes them its
+ *     tenancy principal — a brokerage-tier team lead announces to the team they lead and to nothing wider (lane FA; before, the
+ *     principal gate refused them outright and the composer said "There is no one you can announce to");
+ *   · a non-admin tenancy principal who leads no team (a solo shop): their own "brokerage".
+ * Every read's error is read; a refused read refuses (fail closed). Not exported: a "use server" export is a public endpoint.
+ */
+async function announcementReach(svc: any, ctx: { userId: string; brokerageId: string; role: string }, principal: boolean): Promise<AnnouncementReach> {
+  if (!BROADCAST_ADMIN_ROLES.has(ctx.role)) {
+    const { data: led, error: ledErr } = await svc.from("teams").select("id").eq("brokerage_id", ctx.brokerageId).eq("team_lead_id", ctx.userId).is("deleted_at", null).order("name").limit(100)
+    if (ledErr) return { ok: false, error: "Your team could not be read right now — nothing was sent." }
+    const ledIds = ((led ?? []) as Array<{ id: string }>).map((t) => t.id)
+    if (ledIds.length === 0) {
+      return principal
+        ? { ok: true, brokerage: true, teamIn: () => false, officeIds: [], defaultTeamId: null, defaultAudience: "brokerage", leadsTeams: false }
+        : { ok: true, brokerage: false, teamIn: () => false, officeIds: [], defaultTeamId: null, defaultAudience: null, leadsTeams: false }
+    }
+    return { ok: true, brokerage: false, teamIn: (t) => ledIds.includes(t.id), officeIds: [], defaultTeamId: ledIds[0], defaultAudience: `team:${ledIds[0]}`, leadsTeams: true }
+  }
+  if (!principal) return { ok: false, error: "Your seat cannot send announcements." }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (!listed.scope.canWrite) return { ok: false, error: "Your seat cannot send announcements." }
+  if (listed.scope.kind === "tenant") return { ok: true, brokerage: true, teamIn: () => true, officeIds: listed.scope.locationIds, defaultTeamId: null, defaultAudience: "brokerage", leadsTeams: false }
+  const scope = listed.scope
+  const officeIds = scope.kind === "offices" ? scope.locationIds : []
+  return {
+    ok: true, brokerage: false, teamIn: (t) => agentWorkInListScope(scope, { teamId: t.id, locationId: t.location_id ?? null }),
+    officeIds, defaultTeamId: null, defaultAudience: officeIds[0] ? `office:${officeIds[0]}` : null, leadsTeams: false,
+  }
 }
 
 /**
@@ -554,12 +619,13 @@ export async function notifyBrokerageAgentsAction(input: {
   subject: string
   body: string
   priority?: "low" | "medium" | "high"
-  /** "brokerage" (default for broker/admin) or "team". A team-lead principal
-   *  is always forced to their own team regardless of what is passed. */
-  scope?: "brokerage" | "team"
-  /** Team to address when a broker/admin picks team scope. Ignored for team
-   *  leads (their own team is resolved server-side). */
+  /** "brokerage", "office" or "team" — judged by announcementReach: an audience outside the sender's reach is refused in
+   *  words, never rewritten. Unsaid (the voice lane): the sender's widest permitted audience. */
+  scope?: "brokerage" | "team" | "office"
+  /** Team to address with team scope (must be a team inside the sender's reach). */
   teamId?: string | null
+  /** Office to address with office scope (must be one of the sender's own offices, or any office for a tenant-wide seat). */
+  officeId?: string | null
 },
 /**
  * Sessionless-caller overload (voice webhook): the caller supplies its OWN
@@ -570,7 +636,7 @@ export async function notifyBrokerageAgentsAction(input: {
  * so a forged `caller` fails closed at the guard query.
  */
 caller?: { client: { from: (t: string) => any }; actorUserId: string },
-): Promise<{ ok: boolean; notified?: number; scope?: "brokerage" | "team"; error?: string }> {
+): Promise<{ ok: boolean; notified?: number; scope?: "brokerage" | "team" | "office"; error?: string }> {
   let ctx: { userId: string; brokerageId: string; role: string }
   if (caller) {
     if (typeof caller.client?.from !== "function" || typeof caller.actorUserId !== "string" || !caller.actorUserId) {
@@ -599,7 +665,11 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
     brokerageId: ctx.brokerageId,
     role: ctx.role,
   })
-  if (!principal) return { ok: false, error: "Forbidden — only the tenancy principal can announce to the team" }
+  // Wave 159 round QZ (lane FA): the tenancy principal, OR the lead of a team (teams.team_lead_id) — who may address only the
+  // team they lead (announcementReach). Anyone else is refused before any other read.
+  const reach = await announcementReach(svc, ctx, principal)
+  if (!reach.ok) return { ok: false, error: reach.error }
+  if (!principal && !reach.leadsTeams) return { ok: false, error: "Forbidden — only the tenancy principal can announce to the team" }
 
   const subject = (input.subject ?? "").trim()
   const body = (input.body ?? "").trim()
@@ -607,40 +677,49 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
   if (!body) return { ok: false, error: "A message is required" }
   const priority = input.priority === "high" || input.priority === "low" ? input.priority : "medium"
 
-  // ── Resolve effective scope ──
-  const isBrokerAdmin = BROADCAST_ADMIN_ROLES.has(ctx.role)
-  let scope: "brokerage" | "team" = input.scope === "team" ? "team" : "brokerage"
-  let teamId: string | null = input.teamId ?? null
-  if (!isBrokerAdmin) {
-    // Non-broker principal: on the team tier this is the team lead — force
-    // their own team. (A solo-tier principal has no team; brokerage scope of a
-    // solo tenancy IS just their own shop.)
-    const { data: ledTeam } = await svc
-      .from("teams")
-      .select("id")
-      .eq("brokerage_id", ctx.brokerageId)
-      .eq("team_lead_id", ctx.userId)
-      .is("deleted_at", null)
-      .limit(1)
-      .maybeSingle()
-    if ((ledTeam as any)?.id) {
-      scope = "team"
-      teamId = (ledTeam as any).id
-    } else {
-      scope = "brokerage"
-      teamId = null
+  // ── Resolve effective scope ── WAVE 159 round QZ (lane QQ — the integrator: "the team announcement composer offers office
+  // brokers and team leads 'Whole brokerage'"). The audience is judged by ONE rule, announcementReach below, which also builds the
+  // composer's list — so the list never offers what this send refuses. A team lead's whole-brokerage audience, or a team they do
+  // not lead, was silently REWRITTEN to their own team; it is now REFUSED in words (a forged request is not quietly obeyed). An
+  // audience left unsaid (the voice lane) takes the sender's widest permitted one, as before. Before the author read and the fan-out.
+  // (lane FA) An OFFICE audience: one of the sender's own offices (any office for a tenant-wide seat) — refused in words otherwise.
+  const unsaid = input.scope == null
+  const wantsOffice = input.scope === "office" || (unsaid && !reach.brokerage && !reach.leadsTeams && reach.officeIds.length > 0)
+  const wantsTeam = !wantsOffice && (input.scope === "team" || (unsaid && !reach.brokerage))
+  let scope: "brokerage" | "team" | "office" = "brokerage"
+  let teamId: string | null = null
+  let officeId: string | null = null
+  if (wantsOffice) {
+    officeId = input.officeId ?? (unsaid ? reach.officeIds[0] ?? null : null)
+    if (!officeId) return { ok: false, error: "Pick an office for an office announcement — nothing was sent." }
+    if (!reach.officeIds.includes(officeId)) return { ok: false, error: "That office is outside the offices you oversee — nothing was sent." }
+    scope = "office"
+  } else if (!wantsTeam) {
+    if (!reach.brokerage) {
+      return { ok: false, error: "A whole-brokerage announcement is for seats that oversee every office — pick one of your teams. Nothing was sent." }
     }
-  } else if (scope === "team" && !teamId) {
-    return { ok: false, error: "Pick a team for a team-scoped announcement" }
+  } else {
+    teamId = input.teamId ?? reach.defaultTeamId
+    if (!teamId) return { ok: false, error: "Pick a team for a team-scoped announcement" }
+    const { data: team, error: teamErr } = await svc.from("teams").select("id, location_id, team_lead_id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).maybeSingle()
+    if (teamErr) return { ok: false, error: "That team could not be read right now." }
+    if (!team || !reach.teamIn(team as AnnouncementTeam)) {
+      return { ok: false, error: reach.brokerage ? "That team is not in your brokerage — nothing was sent." : "That team is outside the teams you lead or the offices you oversee — nothing was sent." }
+    }
+    scope = "team"
   }
 
   // ── Author attribution (mirrors the platform-announcement idiom) ──
-  const { data: me } = await svc.from("users").select("email, first_name, last_name").eq("id", ctx.userId).maybeSingle()
+  // A refused read signs the note generically (said in the log) — the name is attribution, not authority.
+  const { data: me, error: meErr } = await svc.from("users").select("email, first_name, last_name").eq("id", ctx.userId).maybeSingle()
+  if (meErr) console.error(`[notifyBrokerageAgents] author name read refused — signed generically: ${meErr.message}`)
   const author =
     [(me as any)?.first_name, (me as any)?.last_name].filter(Boolean).join(" ") || (me as any)?.email || "Your broker"
 
   // ── Fan out: one notifications row per recipient ──
-  const recipientIds = await resolveAnnouncementRecipients(svc, { brokerageId: ctx.brokerageId, scope, teamId })
+  const resolved = await resolveAnnouncementRecipients(svc, { brokerageId: ctx.brokerageId, scope, teamId, officeId })
+  if (!resolved.ok) return { ok: false, error: resolved.error }
+  const recipientIds = resolved.ids
   if (recipientIds.length === 0) {
     return { ok: false, error: "No active agents or staff resolved for this scope — nothing was sent" }
   }
@@ -655,7 +734,29 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
     channel: "in_app",
     is_read: false,
   }))
-  const { error: insertError } = await svc.from("notifications").insert(rows)
+  // D22 (wave 157, lane 157O.2): a roster-wide announcement is PRIVILEGED_HUMAN_CONTROLLED — decided for THIS principal on the action
+  // ledger's approval plane, the principal check re-read at execution, and the fan-out executed carrying the decision (the sink re-checks
+  // tenant and expiry). The AI draft (draftTeamAnnouncementAction) only returns copy to the composer; it never sends.
+  const { runTenantUnderApprovalTier } = await import("@/lib/kernel/approval-tiers")
+  // (lane FA) The principal of a TEAM-scoped act is the tenancy principal OR the lead of the addressed team (teams.team_lead_id,
+  // re-read here and again at execution) — CLAUDE.md §4 "a team is a mini brokerage". A wider act has no such second road.
+  const principalNow = async () => {
+    const tenancy = await isTenancyPrincipal(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, role: ctx.role })
+    let leadsAddressedTeam = false
+    if (!tenancy && scope === "team" && teamId) {
+      const { data: t, error: tErr } = await svc.from("teams").select("team_lead_id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).maybeSingle()
+      leadsAddressedTeam = !tErr && !!t && (t as { team_lead_id?: string | null }).team_lead_id === ctx.userId
+    }
+    const how = tenancy ? "isTenancyPrincipal" : "teams.team_lead_id (the lead of the addressed team)"
+    return { kind: "session_user" as const, userId: ctx.userId, verifiedBy: caller ? `verified caller client + ${how}` : `getAgentContext + ${how}`, brokerageId: ctx.brokerageId,
+      principal: tenancy || leadsAddressedTeam }
+  }
+  const announceReq = { path: "server_action:app/actions/communications.ts#notifyBrokerageAgentsAction", initiator: await principalNow(), scope: { brokerageId: ctx.brokerageId },
+    subject: { type: scope === "team" ? "team" : scope === "office" ? "office" : "brokerage", id: scope === "team" && teamId ? teamId : scope === "office" && officeId ? officeId : ctx.brokerageId }, now: new Date() }
+  const governed = await runTenantUnderApprovalTier(announceReq, async () => svc.from("notifications").insert(rows) as unknown as Promise<{ error: { message: string } | null }>,
+    { client: svc, succeeded: (x) => !x.error, summarize: (x) => ({ recipients: rows.length, scope, written: !x.error }), recheck: async () => ({ ...announceReq, initiator: await principalNow(), now: new Date() }) })
+  if (!governed.ok) return { ok: false, error: governed.error }
+  const insertError = governed.result.error
   if (insertError) {
     console.error("[notifyBrokerageAgents] fan-out insert failed:", insertError.message)
     return { ok: false, error: "Announcement was not delivered — the notification write failed" }
@@ -664,11 +765,11 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
   // ── Ledger the act (audit + dedupe marker) — best-effort, never blocks ──
   await sentinelWrite(svc, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
       brokerageId: ctx.brokerageId,
-      entityType: scope === "team" ? "team" : "brokerage",
-      entityId: scope === "team" && teamId ? teamId : ctx.brokerageId,
+      entityType: scope === "team" ? "team" : scope === "office" ? "location" : "brokerage",
+      entityId: scope === "team" && teamId ? teamId : scope === "office" && officeId ? officeId : ctx.brokerageId,
       event: "team_announcement_posted",
       actorUserId: ctx.userId,
-      metadata: { subject, priority, scope, team_id: teamId, notified: recipientIds.length },
+      metadata: { subject, priority, scope, team_id: teamId, office_id: officeId, notified: recipientIds.length },
     }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "team_announcement_ledger", reason: "audit + dedupe marker — best-effort by design, never blocks" })
 
   return { ok: true, notified: recipientIds.length, scope }
@@ -692,7 +793,11 @@ export async function draftTeamAnnouncementAction(input: {
   const { isTenancyPrincipal } = await import("@/lib/kernel/tenancy-principal")
   const svc = createServiceClient()
   const principal = await isTenancyPrincipal(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, role: ctx.role })
-  if (!principal) return { ok: false, error: "Forbidden" }
+  // (lane FA) Whoever may SEND may draft: the tenancy principal, or the lead of a team (announcementReach — the one rule).
+  if (!principal) {
+    const reach = await announcementReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, role: ctx.role }, false)
+    if (!reach.ok || !reach.leadsTeams) return { ok: false, error: "Forbidden" }
+  }
 
   const subject = (input.subject ?? "").trim()
   const body = (input.body ?? "").trim()
@@ -731,23 +836,46 @@ export async function draftTeamAnnouncementAction(input: {
   }
 }
 
-/** Teams the broker/admin composer can address (id + name). Principal-gated. */
+/** The audiences the composer may offer — the SAME rule the send applies (announcementReach), so the list never offers what the
+ *  send refuses: `brokerage` (may address the whole brokerage), the OFFICES inside the sender's reach and the teams inside it
+ *  (id + name), and `defaultAudience` — the viewer's own scope ("brokerage", "office:<id>" or "team:<id>"), which the composer
+ *  selects first (wave 159 round QZ, lane FA). Gated like the send: the tenancy principal, or the lead of a team; anyone else
+ *  is offered nothing. */
 export async function listAnnouncementTeamsAction(): Promise<{
   ok: boolean
   teams?: Array<{ id: string; name: string }>
+  offices?: Array<{ id: string; name: string }>
+  brokerage?: boolean
+  defaultAudience?: string | null
   error?: string
 }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Not authenticated" }
-  if (!BROADCAST_ADMIN_ROLES.has(ctx.role)) return { ok: true, teams: [] }
   const { createServiceClient } = await import("@/lib/supabase/service")
+  const { isTenancyPrincipal } = await import("@/lib/kernel/tenancy-principal")
   const svc = createServiceClient()
-  const { data } = await svc
+  const who = { userId: ctx.userId, brokerageId: ctx.brokerageId, role: ctx.role }
+  const principal = await isTenancyPrincipal(svc, who)
+  const reach = await announcementReach(svc, who, principal)
+  if (!reach.ok) return { ok: false, error: reach.error }
+  if (!principal && !reach.leadsTeams) return { ok: true, teams: [], offices: [], brokerage: false, defaultAudience: null }
+  let offices: Array<{ id: string; name: string }> = []
+  if (reach.officeIds.length) {
+    const { data: locs, error: locErr } = await svc.from("locations").select("id, name").eq("brokerage_id", ctx.brokerageId).in("id", reach.officeIds).order("name")
+    if (locErr) return { ok: false, error: "Your offices could not be read right now." }
+    offices = ((locs ?? []) as Array<{ id: string; name: string | null }>).map((l) => ({ id: l.id, name: String(l.name ?? "").trim() || "Unnamed office" }))
+  }
+  const { data, error } = await svc
     .from("teams")
-    .select("id, name")
+    .select("id, name, location_id, team_lead_id")
     .eq("brokerage_id", ctx.brokerageId)
     .is("deleted_at", null)
     .order("name")
     .limit(100)
-  return { ok: true, teams: ((data ?? []) as Array<{ id: string; name: string }>) }
+  if (error) return { ok: false, error: "Your teams could not be read right now." }
+  const teams = ((data ?? []) as Array<AnnouncementTeam & { name: string | null }>)
+    .filter((t) => reach.teamIn(t))
+    .map((t) => ({ id: t.id, name: String(t.name ?? "").trim() || "Unnamed team" }))
+  const defaultAudience = reach.defaultAudience ?? (offices[0] ? `office:${offices[0].id}` : teams[0] ? `team:${teams[0].id}` : null)
+  return { ok: true, teams, offices, brokerage: reach.brokerage, defaultAudience }
 }

@@ -35,15 +35,36 @@ import { revalidatePath } from "next/cache"
 // no row was grandfathered either. Removing them changes no behaviour.
 const isFinanceAdmin = (userType: string) => isBrokerageFinanceAdmin({ user_type: userType })
 
+// WAVE 159 (lane 159F1, finding R2A-09 — owner Q33: "owners tenant wide, brokers per location"; the tenant books are the owner of
+// record's / the tenant finance tier's, an office broker gets the office-filtered view). The roster above is WHO keeps books, not
+// WHOSE: an office broker exported another office's agent's commissions and expenses and read the tenant's P&L. Two answers, both
+// from the ONE rule (lib/auth/agent-work-oversight.ts), asked AFTER the roster and the tenant check and BEFORE any money read or
+// model call. Fail closed: a read that cannot run is "no". Module-private ("use server": every export is an endpoint).
+/** Another agent's books: that agent inside the seat's reach (their office for an office broker; the tenant for the owner). */
+async function agentBooksInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string | null; userType: string }, agentId: string): Promise<boolean> {
+  if (!ctx.brokerageId) return false
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOverseesAgentWork(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId }, "agent's books")
+  return r.ok
+}
+/** The WHOLE brokerage's books (its P&L): a tenant-wide books seat only — the office-billing rule asked of the tenant account. */
+async function tenantBooksInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string | null; userType: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ctx.brokerageId) return { ok: false, error: "Unauthorized" }
+  const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOfficeBillingReach(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { locationId: null, act: "read" })
+  return r.ok ? { ok: true } : { ok: false, error: "The brokerage's P&L is opened by the tenant owner or finance — an office broker reads their own office's books." }
+}
+
 // ─── AI FORECAST ─────────────────────────────────────────────────────────────
 
 export async function generateAIForecast(params: {
-  agentId?: string // ignored — derived from session
+  agentId?: string // another agent's forecast: only inside the seat's reach (lane 159F1)
   brokerageId?: string // ignored — derived from session
-  ytdGCI: number
-  ytdTransactionCount: number
-  pipelineValue: number
-  monthsElapsed: number
+  /** IGNORED (lane 159F1, R2A-09): the year-to-date figures, the pipeline and the month are read HERE, never taken from the request. */
+  ytdGCI?: number
+  ytdTransactionCount?: number
+  pipelineValue?: number
+  monthsElapsed?: number
 }) {
   // AUTH GATE — was burning paid AI tokens on whatever agentId the caller
   // supplied, exposing per-agent financial signals.
@@ -51,25 +72,47 @@ export async function generateAIForecast(params: {
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
-
-  const supabase = await createClient()
+  const brokerageId: string = ctx.brokerageId
   const svc = createServiceClient()
 
-  // Force agentId to caller's own agent unless they're an admin of the
-  // same brokerage as the target agent.
-  let targetAgentId: string | null = params.agentId ?? ctx.agentId ?? null
+  // Force agentId to caller's own agent unless the target is inside the seat's reach. Decided BEFORE the ledger row, any money
+  // read or the model call (lane 159F1, R2A-09: the finance roster and the tenant admitted an office broker to every office).
+  const targetAgentId: string | null = params?.agentId ?? ctx.agentId ?? null
   if (!targetAgentId) return { success: false, error: "No agent context" }
 
   if (targetAgentId !== ctx.agentId) {
-    const { data: targetAgent } = await svc
+    const { data: targetAgent, error: targetError } = await svc
       .from("agents").select("brokerage_id").eq("id", targetAgentId).maybeSingle()
-    if (!targetAgent || targetAgent.brokerage_id !== ctx.brokerageId) {
+    if (targetError || !targetAgent || targetAgent.brokerage_id !== brokerageId) {
       return { success: false, error: "Forbidden" }
     }
     if (!isFinanceAdmin(ctx.userType)) {
       return { success: false, error: "Forbidden: admin only" }
     }
+    if (!(await agentBooksInReach(svc, ctx, targetAgentId))) {
+      return { success: false, error: "Forbidden" }
+    }
+  }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
+
+  const supabase = await createClient()
+
+  // THE FIGURES THE MODEL NARRATES ARE THE SERVER'S (lane 159F1, R2A-09). The prompt took the caller's ytdGCI, deal count, pipeline
+  // and month — a forged number became a "forecast" a broker acts on. Read here, tenant-pinned, every error read (a refused read
+  // refuses the forecast — never a projection built on zero): agent_earnings' ytd row (the P&L's own source) and the agent's OPEN
+  // deals' estimated commission (the pipeline the earnings page sums), and the month from the server's clock.
+  const { TRANSACTION_STATUSES_OPEN } = await import("@/lib/transactions/transaction-status")
+  const [ytdRes, pipeRes] = await Promise.all([
+    svc.from("agent_earnings").select("gross_commission, transaction_count").eq("agent_id", targetAgentId).eq("brokerage_id", brokerageId).eq("period_type", "ytd").order("computed_at", { ascending: false }).limit(1).maybeSingle(),
+    svc.from("transactions").select("estimated_commission").eq("agent_id", targetAgentId).eq("brokerage_id", brokerageId).in("status", [...TRANSACTION_STATUSES_OPEN]),
+  ])
+  if (ytdRes.error || pipeRes.error) return { success: false, error: "This agent's year-to-date figures could not be read — no forecast was written." }
+  const ytdRow = (ytdRes.data ?? null) as { gross_commission?: number | string | null; transaction_count?: number | null } | null
+  const figures = {
+    ytdGCI: Number(ytdRow?.gross_commission ?? 0) || 0,
+    ytdTransactionCount: Number(ytdRow?.transaction_count ?? 0) || 0,
+    pipelineValue: ((pipeRes.data ?? []) as Array<{ estimated_commission?: number | string | null }>).reduce((s, t) => s + (Number(t.estimated_commission ?? 0) || 0), 0),
+    monthsElapsed: new Date().getMonth() + 1,
   }
 
   try {
@@ -107,14 +150,14 @@ export async function generateAIForecast(params: {
     }))
 
     const avgMonthlyGCI =
-      params.monthsElapsed > 0 ? params.ytdGCI / params.monthsElapsed : 0
+      figures.monthsElapsed > 0 ? figures.ytdGCI / figures.monthsElapsed : 0
     const projectedYTD = avgMonthlyGCI * 12
     // The RANGE is computed here, deterministically, beside the linear projection (wave 144 — lane 144D Outside-lane 4:
     // "AI explains; deterministic services calculate"). The model is handed the numbers and narrates them; it is no
     // longer asked to produce a dollar range of its own.
     const range = yearEndGciRange({
-      ytdGCI: params.ytdGCI,
-      monthsElapsed: params.monthsElapsed,
+      ytdGCI: figures.ytdGCI,
+      monthsElapsed: figures.monthsElapsed,
       monthlyHistory: history.slice(0, 12).map((h: any) => h.gross_commission),
     })
 
@@ -140,10 +183,10 @@ export async function generateAIForecast(params: {
           role: "user",
           content: `You are a real estate financial advisor. Based on this agent's current YTD performance, provide a concise earnings forecast for the rest of the year.
 
-YTD GCI: $${params.ytdGCI.toLocaleString()}
-Closed transactions: ${params.ytdTransactionCount}
-Active pipeline value: $${params.pipelineValue.toLocaleString()}
-Months elapsed: ${params.monthsElapsed}/12
+YTD GCI: $${figures.ytdGCI.toLocaleString()}
+Closed transactions: ${figures.ytdTransactionCount}
+Active pipeline value: $${figures.pipelineValue.toLocaleString()}
+Months elapsed: ${figures.monthsElapsed}/12
 Average monthly GCI: $${Math.round(avgMonthlyGCI).toLocaleString()}
 Simple linear projection to year end: $${Math.round(projectedYTD).toLocaleString()}
 Computed year-end GCI range: $${range.low.toLocaleString()} – $${range.high.toLocaleString()} (${range.basis})
@@ -223,20 +266,25 @@ export async function generatePLReport(params: {
   const svc = createServiceClient()
   const effectiveBrokerageId = ctx.brokerageId
 
-  // Brokerage-level P&L → admin only
+  // Brokerage-level P&L → a TENANT-WIDE books seat only (lane 159F1, R2A-09: an office broker read the tenant P&L).
   if (params.isBrokerage) {
     if (!isFinanceAdmin(ctx.userType)) {
       return { success: false, error: "Forbidden: admin only" }
     }
+    const tenantBooks = await tenantBooksInReach(svc, ctx)
+    if (!tenantBooks.ok) return { success: false, error: tenantBooks.error }
   } else if (params.agentId) {
-    // Per-agent P&L → must be the same agent OR an admin in the same brokerage
+    // Per-agent P&L → must be the same agent OR an admin whose reach holds that agent (their office; the owner the tenant)
     if (params.agentId !== ctx.agentId) {
       if (!isFinanceAdmin(ctx.userType)) {
         return { success: false, error: "Forbidden" }
       }
-      const { data: targetAgent } = await svc
+      const { data: targetAgent, error: targetError } = await svc
         .from("agents").select("brokerage_id").eq("id", params.agentId).maybeSingle()
-      if (!targetAgent || targetAgent.brokerage_id !== effectiveBrokerageId) {
+      if (targetError || !targetAgent || targetAgent.brokerage_id !== effectiveBrokerageId) {
+        return { success: false, error: "Forbidden" }
+      }
+      if (!(await agentBooksInReach(svc, ctx, params.agentId))) {
         return { success: false, error: "Forbidden" }
       }
     }
@@ -388,6 +436,11 @@ export async function exportCommissionsCSV(agentId: string) {
     if (!targetAgent || targetAgent.brokerage_id !== ctx.brokerageId) {
       return { success: false, error: "Forbidden" }
     }
+    // WAVE 159 (lane 159F1, R2A-09 — "owners tenant wide, brokers per location"): the roster and the tenant are not a reach. An
+    // office broker exported another office's agent's commissions. The ONE rule (assertOverseesAgentWork) asks the agent's office.
+    if (!(await agentBooksInReach(svc, ctx, agentId))) {
+      return { success: false, error: "Forbidden" }
+    }
   }
 
   const currentYear = new Date().getFullYear()
@@ -503,6 +556,10 @@ export async function exportExpensesCSV(agentId: string) {
       return { success: false, error: "Forbidden" }
     }
     if (!targetAgent || targetAgent.brokerage_id !== ctx.brokerageId) {
+      return { success: false, error: "Forbidden" }
+    }
+    // WAVE 159 (lane 159F1, R2A-09): the same office reach as exportCommissionsCSV — one vocabulary for the two exports.
+    if (!(await agentBooksInReach(svc, ctx, agentId))) {
       return { success: false, error: "Forbidden" }
     }
   }
@@ -921,24 +978,46 @@ export async function logScopedExpense(input: {
       if (!targetAgent || (targetAgent.brokerage_id as string | null) !== ctx.brokerageId) {
         return { success: false, error: "agent_not_in_brokerage" }
       }
+      // WAVE 159 (lane 159A1 — reach audit row app/actions/financials.ts logScopedExpense, Q33): the finance roster is a list of
+      // user types, not a reach — an office-1 finance admin booked costs onto office-2 agents' ledgers. The agent must be inside
+      // the seat's reach (lane 159A0's one rule: the tenant owner tenant-wide, an office broker their offices).
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: targetAgent.id as string }, "agent's ledger")
+      if (!reach.ok) return { success: false, error: "forbidden_agent_scope", message: reach.error }
       agentId = targetAgent.id as string
     }
     if (!agentId) return { success: false, error: "no_agent_context" }
     row.agent_id = agentId
   } else if (input.scope === "team") {
-    // Team leads log against their own team; brokers/admins may pick any team
-    // in the tenant. Always verify the team belongs to this brokerage.
+    // Team leads log against the teams they LEAD; finance admins against the teams inside their reach (the tenant owner any
+    // team, an office broker their offices' teams); an agent against their own team. Always verify the team belongs to this
+    // brokerage.
+    // WAVE 159 (lane 159A1 — reach audit §7.2 "a team lead can book an expense onto any team's books; the comment beside it
+    // says the opposite"): the comment above was the rule and the code admitted every team_lead on every team of the tenant,
+    // and every finance admin on every office's teams. The team now has to be inside the seat's reach — lane 159A0's one rule
+    // (resolveAgentWorkListScope + agentWorkInListScope, judged by the team's own team / office). Every read's error is read:
+    // a refused read refuses the write (CLAUDE.md §3), never "no team".
     let teamId = input.teamId ?? null
     if (!teamId) {
-      const { data: u } = await svc.from("users").select("team_id").eq("id", ctx.userId).maybeSingle()
+      const { data: u, error: uErr } = await svc.from("users").select("team_id").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (uErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm your team right now, so nothing was recorded." }
       teamId = (u?.team_id as string | null) ?? null
     }
     if (!teamId) return { success: false, error: "no_team_context" }
-    const { data: team } = await svc.from("teams").select("id, brokerage_id").eq("id", teamId).maybeSingle()
+    const { data: team, error: teamErr } = await svc.from("teams").select("id, brokerage_id").eq("id", teamId).maybeSingle()
+    if (teamErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm that team right now, so nothing was recorded." }
     if (!team || (team.brokerage_id as string) !== ctx.brokerageId) return { success: false, error: "team_not_in_brokerage" }
-    if (!isFinanceAdmin(ctx.userType) && ctx.userType !== "team_lead") {
+    if (isFinanceAdmin(ctx.userType) || ctx.userType === "team_lead" || ctx.userType === "team_leader") {
+      const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+      if (!reach.ok) return { success: false, error: "books_authority_unavailable", message: reach.error }
+      if (!reach.scope.canWrite || !agentWorkInListScope(reach.scope, { brokerageId: ctx.brokerageId, teamId })) {
+        return { success: false, error: "forbidden_team_scope", message: "You can record expenses only for a team you lead or a team in an office you manage." }
+      }
+    } else {
       // Non-lead agents may still log against THEIR OWN team (split dues etc.).
-      const { data: self } = await svc.from("users").select("team_id").eq("id", ctx.userId).maybeSingle()
+      const { data: self, error: selfErr } = await svc.from("users").select("team_id").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (selfErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm your team right now, so nothing was recorded." }
       if ((self?.team_id as string | null) !== teamId) return { success: false, error: "forbidden_team_scope" }
     }
     row.team_id = teamId

@@ -38,7 +38,17 @@ const quiet = async <T,>(fn: () => Promise<T>): Promise<T> => { const w = consol
 
 const T1 = "11111111-1111-4111-8111-111111111111", MARKET = "33333333-3333-4333-8333-333333333333", AGENT = "44444444-4444-4444-8444-444444444444"
 const NOW = new Date("2026-11-16T12:00:00Z")
-const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString()
+// THE PAGES ARE DATED FROM THE RUN, NOT FROM NOW. Every page below is handed to the public-request play and ends in THE
+// one producer (lib/kernel/scraping.ts ingestRawSourceBatch — passed in as the play's own `ingest`), which has no clock
+// seam and measures a statement's age from the real now. While the pages hung off the calendar instant above and the
+// play was handed that same instant, the play said "three days old" and the producer said "three days plus however long
+// ago 2026-11-16 was": measured with a shifted clock, this proof went red on 2027-01-12, when the statements passed the
+// producer's expressed-intent window (`rows: 0`, skipped as stale). A calendar date in a freshness fixture is a waypoint
+// (CLAUDE.md §2). The play and its pages now share the run's clock; the producer's rule is asserted, with its control,
+// beside the stale-post check. NOW stays fixed for the sections that hand it to a clock seam all the way down (the
+// snapshot checkpoint, the PCS planner) — nothing in those ages.
+const RUN_NOW = new Date()
+const daysAgo = (n: number) => new Date(RUN_NOW.getTime() - n * 86_400_000).toISOString()
 const market = { id: MARKET, brokerage_id: T1, name: "Pensacola", city: "Pensacola", state: "FL", zip_codes: ["32501", "32502"], counties: ["Escambia"], agent_id: AGENT }
 const marketRow = { ...market, is_active: true, enabled_sources: ["exa"], monthly_budget_usd: 100, spend_this_month: 0, max_records_per_run: 100, priority: 1, last_scraped_at: null }
 const DB_OPTS = { uuidIds: true, stampCreatedAt: true, unique: { raw_scraped_leads: [["idempotency_key"]] } } as const
@@ -52,7 +62,7 @@ async function main() {
   const { ingestRawSourceBatch } = await import("../lib/kernel/scraping")
   const norm = (r: Record<string, unknown>) => hunting.normalizeExaHuntRow(r)
   const run = (db: any, results: unknown[], deps: Record<string, unknown> = {}) =>
-    quiet(() => request.runPublicRequestPlay(db, { market, hunt: null, results: results as never, now: NOW }, { ingest: ingestRawSourceBatch as never, loadKnown: async () => EMPTY_KNOWN as never, ...deps } as never))
+    quiet(() => request.runPublicRequestPlay(db, { market, hunt: null, results: results as never, now: RUN_NOW }, { ingest: ingestRawSourceBatch as never, loadKnown: async () => EMPTY_KNOWN as never, ...deps } as never))
   const persons = (db: any) => (db.tables.raw_scraped_leads as any[]).filter((x) => x.subject_kind === "person")
 
   section("A. Exa person intent → grounded Raw Lead (owner rulings B4 / B5)")
@@ -86,6 +96,24 @@ async function main() {
     const db4 = freshDb()
     const r4 = await run(db4, [stale])
     check("ADVERSE · a STALE post (150 days, window 90) is refused — no row, the reason names its age", (db4.tables.raw_scraped_leads as any[]).length === 0 && /days ago/.test(r4.blindSpots.join()), r4.blindSpots.join(" | "))
+    // THE RULE THE CALENDAR DATE RAN INTO, as a rule. The check above is the PLAY refusing on the clock it was handed. The
+    // producer measures age from the REAL now whatever the play was handed: a play whose clock LAGS sees a statement one
+    // day past the expressed-intent window as two days old and admits it, and the producer still refuses it. The window
+    // is the producer's own policy, read, not restated (it is tighter than the play's 90 days).
+    const { FRESHNESS_POLICIES } = await import("../lib/lead-pipeline/freshness")
+    const WINDOW = FRESHNESS_POLICIES.expressed_intent_post.staleDays
+    const said = (id: string, days: number, email: string) => norm(page({ id, url: `https://www.reddit.com/r/Pensacola/comments/${id}/fsbo/`, title: "Selling our house", publishedDate: daysAgo(days), text: `We are selling our house by owner in East Hill this spring. Email me at ${email} if interested.`, highlights: ["We are selling our house by owner in East Hill this spring."] }))
+    const ingests: any[] = []
+    const recIngest = async (q: any) => { const r = await ingestRawSourceBatch(q); ingests.push(r); return r }
+    const playAt = (db: any, results: unknown[], now: Date) => quiet(() => request.runPublicRequestPlay(db, { market, hunt: null, results: results as never, now }, { ingest: recIngest as never, loadKnown: async () => EMPTY_KNOWN as never } as never))
+    const dbAge = freshDb()
+    await playAt(dbAge, [said("w-past", WINDOW + 1, "past.window@example.com")], new Date(RUN_NOW.getTime() - (WINDOW - 1) * 86_400_000))
+    check("ADVERSE · THE AGE RULE IS THE REAL CLOCK'S: a statement published one day PAST the expressed-intent window is refused as stale by the one producer (no row) even when the play was handed a lagging `now` that made it look two days old",
+      (dbAge.tables.raw_scraped_leads as any[]).length === 0 && ingests.length === 1 && ingests[0].inserted === 0 && ingests[0].skipped_stale === 1, JSON.stringify(ingests))
+    ingests.length = 0
+    await playAt(dbAge, [said("w-inside", WINDOW - 1, "inside.window@example.com")], RUN_NOW)
+    check("POSITIVE CONTROL · the same statement one day INSIDE the window IS filed as a person through the same play and producer (the window is the policy's, not 'anything recent')",
+      persons(dbAge).length === 1 && ingests.length === 1 && ingests[0].inserted === 1 && ingests[0].skipped_stale === 0, JSON.stringify(ingests))
 
     const permit = norm(page({ id: "pm1", url: "https://permits.cityofpensacola.gov/permit/2026-1182", title: "Building permit 2026-1182", publishedDate: daysAgo(4), text: "Residential remodel permit issued for 412 E Romana St. Contractor contact: permits.desk@example.com.", highlights: ["Residential remodel permit issued for 412 E Romana St."] }))
     const db5 = freshDb()

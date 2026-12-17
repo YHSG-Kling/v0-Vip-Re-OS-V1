@@ -10,18 +10,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox"
 import { Separator } from "@/components/ui/separator"
 import { createClient } from "@/lib/supabase/client"
-import { publicCredentialSelect, CREDENTIAL_STORES } from "@/lib/security/credential-projection"
+import type { IdxBrokerCredentialView } from "@/app/actions/settings/integrations"
 
-/** The IDX credential AS THIS BROWSER PAGE MAY SEE IT (wave 140, lane 140P): the non-secret
- *  projection only. `api_key` is never selected here — a browser has no key to decrypt the sealed
- *  envelope and never needs it; the box below is always empty (empty = keep the stored key). */
-interface IDXCred {
-  id?: string
-  account_name: string
-  config: Record<string, any>
-  is_active: boolean
-  last_synced_at?: string
-}
+/** The IDX credential AS THIS BROWSER PAGE MAY SEE IT (wave 159, lane 159A4 — SM-2). The page no longer reads
+ *  platform_credentials itself: the server door getIdxBrokerCredentialView checks the session's credential-admin seat and
+ *  returns presence bits and the masked partner key only. Both key boxes start EMPTY — empty keeps the stored key, a new
+ *  value replaces it — and the stored keys never reach this browser. */
+type IDXCred = IdxBrokerCredentialView
 
 interface UsageRow {
   date: string
@@ -93,24 +88,8 @@ export default function IDXBrokerSettingsPage() {
 
       if (!profile?.brokerage_id) return
 
-      // Load existing credential — the NON-secret projection (lib/security/credential-projection.ts).
-      // Wave 140H sealed the key server-side; wave 140P stops selecting it at all: the browser never
-      // receives the envelope. The box stays empty — saving with it empty KEEPS the stored key (the
-      // server action omits api_key), typing a new one replaces it.
-      const { data: existing, error: existingError } = await supabase
-        .from("platform_credentials")
-        .select(publicCredentialSelect("id, brokerage_id, owner_type, owner_id, agent_user_id, platform, scope, api_url, token_expires_at, account_id, account_name, is_active, last_synced_at, last_tested_at, test_status, sync_error, config, created_at, updated_at", CREDENTIAL_STORES.platform_credentials))
-        .eq("brokerage_id", profile.brokerage_id)
-        .eq("platform", "idxbroker")
-        .maybeSingle()
-      if (existingError) console.error("[idx-broker] credential read failed:", existingError.message)
-
-      if (existing) {
-        setCred(existing as unknown as IDXCred)
-        setApiKey("")
-        setPartnerKey(((existing as any).config as any)?.partner_key ?? "")
-        setAccountLabel((existing as any).account_name ?? "")
-      }
+      // Load the existing connection through the SERVER door — never a browser read of the credential row.
+      await loadCred()
 
       // Load global settings defaults
       const { data: gs } = await supabase
@@ -127,6 +106,21 @@ export default function IDXBrokerSettingsPage() {
     }
     init()
   }, [])
+
+  /** The connection as the server door returns it: presence bits and the masked partner key. The key boxes are cleared —
+   *  what the person typed has been saved or abandoned, and the stored keys are never put back into them. */
+  const loadCred = async () => {
+    const { getIdxBrokerCredentialView } = await import("@/app/actions/settings/integrations")
+    const res = await getIdxBrokerCredentialView()
+    if (!res.ok) {
+      setTestResult({ ok: false, message: `The IDX Broker connection could not be loaded: ${res.error}` })
+      return
+    }
+    setCred(res.view)
+    setApiKey("")
+    setPartnerKey("")
+    setAccountLabel(res.view?.account_name ?? "")
+  }
 
   const loadUsage = async (bid: string) => {
     setLoadingUsage(true)
@@ -218,8 +212,9 @@ export default function IDXBrokerSettingsPage() {
   const handleSave = async () => {
     if (!brokerageId) return
     setSaving(true)
-    const config: any = {}
-    if (partnerKey) config.partner_key = partnerKey
+    // Only a NEW partner key is sent; an empty box keeps the stored one (upsertPlatformCredential merges a given config onto
+    // the stored row and leaves it alone when none is given).
+    const config = partnerKey ? { partner_key: partnerKey } : undefined
 
     // The save's refusal is READ (lane 87E, swallowed-refusal census). It used to
     // be dropped, so a refused credential (RLS, a CHECK, the pass-10 unique) left
@@ -229,9 +224,10 @@ export default function IDXBrokerSettingsPage() {
     // platform) identity). A browser client has no encryption key and must never write a credential
     // column in plaintext; the tenant comes from the action's session, never from this page.
     const { upsertPlatformCredential } = await import("@/app/actions/settings/integrations")
-    const saved = await upsertPlatformCredential({ platform: "idxbroker", scope: "brokerage", ...(apiKey ? { api_key: apiKey } : {}), account_name: accountLabel || "IDX Broker", config })
+    const saved = await upsertPlatformCredential({ platform: "idxbroker", scope: "brokerage", ...(apiKey ? { api_key: apiKey } : {}), account_name: accountLabel || "IDX Broker", ...(config ? { config } : {}) })
     setSaving(false)
     setTestResult(saved.success ? null : { ok: false, message: `The IDX Broker credential was not saved: ${saved.error ?? "refused"}` })
+    if (saved.success) await loadCred()
   }
 
   const handleTest = async () => {
@@ -368,17 +364,18 @@ export default function IDXBrokerSettingsPage() {
               type="password"
               value={apiKey}
               onChange={e => setApiKey(e.target.value)}
-              placeholder="••••••••••••••••"
+              placeholder={cred?.api_key_configured ? "Saved — type a new key to replace it" : "Enter your IDX Broker API key"}
               autoComplete="off"
             />
           </div>
           <div className="space-y-1">
             <Label>Partner Key <span className="text-muted-foreground font-normal">(optional)</span></Label>
+            {/* The saved partner key is shown only as its mask (the last four characters); typing replaces it. */}
             <Input
               type="password"
               value={partnerKey}
               onChange={e => setPartnerKey(e.target.value)}
-              placeholder="••••••••••••••••"
+              placeholder={cred?.partner_key_masked ? `${cred.partner_key_masked} — type a new key to replace it` : "Enter your partner key"}
               autoComplete="off"
             />
           </div>
@@ -398,10 +395,10 @@ export default function IDXBrokerSettingsPage() {
           )}
 
           <div className="flex gap-2">
-            <Button onClick={handleSave} disabled={saving || !apiKey}>
+            <Button onClick={handleSave} disabled={saving || !(apiKey || cred?.api_key_configured)}>
               {saving ? "Saving…" : "Save"}
             </Button>
-            <Button variant="outline" onClick={handleTest} disabled={testing || !apiKey}>
+            <Button variant="outline" onClick={handleTest} disabled={testing || !(apiKey || cred?.api_key_configured)}>
               {testing ? "Testing…" : "Test Connection"}
             </Button>
             {cred?.is_active && (

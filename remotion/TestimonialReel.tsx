@@ -20,9 +20,20 @@
  *
  * Compliance: testimonials advertising real-estate services are
  * subject to state regulation in many U.S. markets (NY, CA, FL
- * specifically). The CALLER is responsible for confirming the
- * client gave written consent before queuing the render — the
- * composition trusts that consent.
+ * specifically). The client's RECORDED on-camera / quote release is
+ * checked before any render (lib/video/video-render-hold.ts →
+ * lib/video/video-staging.ts verifyOnCameraReleases); the composition
+ * never decides consent.
+ *
+ * WAVE 159 (round Z, lane ZV) — the ad cut. `hook` (one of the beat
+ * sheet's three hooks, lib/video/script-structure.ts) becomes the
+ * cover's headline, so the first frame of a feed ad says something;
+ * `placement` re-frames the render to 9:16 / 4:5 / 1:1 / 16:9
+ * (durationMetadata) and adds the brokerage identity line to every
+ * frame before the end card (AdPlacementChrome). The cover chip no
+ * longer claims "5-Star Review" for a quote that carries no rating:
+ * it says so only when `stars` is 5, and "Client story" otherwise
+ * (the unconditional claim was a made-up rating on every reel).
  */
 import React from "react"
 import { Audio, Video } from "@remotion/media"
@@ -35,6 +46,7 @@ import { QrOutroBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle } from "../lib/video/cinema-finish"
+import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
 
 export interface TestimonialReelProps {
   /** The testimonial quote — 12-40 words. The composition truncates
@@ -83,6 +95,15 @@ export interface TestimonialReelProps {
     showEhoMark?:    boolean
     licenseLine?:    string
   }
+  /** WAVE 159 (lane ZV) — the beat sheet's hook for THIS variant. Present → it is the cover's headline. */
+  hook?:           string | null
+  /** WAVE 159 (lane ZV) — an ad placement id (AD_PLACEMENTS). Present → re-framed + identity line. */
+  placement?:      string | null
+}
+
+/** The cover chip's words: a rating claim only when the review carries that rating. */
+function testimonialCoverChip(stars: number | null | undefined): string {
+  return stars === 5 ? "5-Star Review" : "Client story"
 }
 
 const FPS    = 30
@@ -116,7 +137,7 @@ const StarRow: React.FC<{ stars: number; accentColor: string }> = ({ stars, acce
 export const TestimonialReel: React.FC<TestimonialReelProps> = ({
   quote, clientName, clientRole, closingLabel, stars, ctaLabel,
   agentName, avatarVideoUrl, agentPhotoUrl, voiceoverUrl, contextCues, brand,
-  qrCodeDataUrl, qrCaption, mlsClean, captionsCues, captionScript,
+  qrCodeDataUrl, qrCaption, mlsClean, captionsCues, captionScript, hook, placement,
 }) => {
   const frame    = useCurrentFrame()
   const showEho  = brand.showEhoMark ?? true
@@ -124,6 +145,7 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
   const cues     = contextCues ?? []
   const showStars = (stars ?? 0) > 0
   const { durationInFrames, width, height } = useVideoConfig()
+  const hookLine = typeof hook === "string" && hook.trim() ? hook.trim() : null
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: COVER, outroFrames: CTA })
   const BODY  = timeline.body.durationInFrames
   const QUOTE = Math.round(BODY * 7 / 10)
@@ -150,13 +172,14 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
         </Sequence>
       )}
 
-      {/* COVER — 0-2s. "REVIEW" eyebrow + client role chip. */}
+      {/* COVER — 0-2s. The chip (a rating only when there is one) + client role; with a hook, the
+          hook is the headline — the ad's first frame says something (lane ZV). */}
       <Sequence from={0} durationInFrames={COVER}>
         <AbsoluteFill style={{
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           padding: 64, textAlign: "center",
         }}>
-          {brand.logoUrl && (
+          {brand.logoUrl && !(hookLine && placement) && (
             <SafeImg src={brand.logoUrl} style={{
               height: 56, objectFit: "contain", marginBottom: 32,
               opacity: interpolate(frame, [0, 12], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
@@ -166,10 +189,11 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
             display: "inline-block", padding: "10px 24px", borderRadius: 6,
             backgroundColor: brand.accentColor, color: brand.primaryColor,
             fontSize: 26, fontWeight: 900, letterSpacing: 6, textTransform: "uppercase",
-            marginBottom: 24, opacity: interpolate(frame, [4, 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+            marginBottom: 24, opacity: interpolate(frame, [hookLine ? 0 : 4, hookLine ? 8 : 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
           }}>
-            5-Star Review
+            {testimonialCoverChip(stars)}
           </div>
+          {hookLine && <HookHeadline text={hookLine} accentColor={brand.accentColor} />}
           <div style={{
             fontSize: 36, color: "#fff", opacity: interpolate(frame, [12, 32], [0, 0.85], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
             letterSpacing: 2, fontWeight: 600,
@@ -186,16 +210,19 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
           padding: 72, textAlign: "center", color: "#fff",
         }}>
           {showStars && <StarRow stars={stars ?? 5} accentColor={brand.accentColor} />}
+          {/* The opening mark sits ABOVE the quote, centered. Absolutely placed at the first line's
+              corner it covered the first word in every ratio (lane ZV renders). */}
+          <div aria-hidden style={{
+            fontSize: 144, lineHeight: 0.62, height: 72, marginBottom: 8,
+            color: brand.accentColor, fontStyle: "normal", fontWeight: 800,
+            fontFamily: "Georgia, 'Times New Roman', serif",
+            opacity: interpolate(frame, [6, 24], [0, 0.55], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+          }}>{"\u201C"}</div>
           <div style={{
             fontSize: 48, lineHeight: 1.25, fontWeight: 700, fontStyle: "italic",
             opacity: interpolate(frame, [12, 30], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
-            maxWidth: 920,
-            position: "relative",
+            maxWidth: 920, textWrap: "balance",
           }}>
-            <span style={{
-              position: "absolute", top: -48, left: -32, fontSize: 144,
-              color: brand.accentColor, opacity: 0.4, lineHeight: 1, fontStyle: "normal",
-            }}>"</span>
             {quote}
           </div>
           <div style={{
@@ -288,6 +315,10 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
       <Sequence from={durationInFrames - 1} durationInFrames={1}>
         <AbsoluteFill />
       </Sequence>
+
+      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. */}
+      <AdPlacementChrome placement={placement} brokerageName={brand.brokerageName} showEhoMark={showEho}
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} />
 
       {/* NO CAPTION OVER BRANDING/CTA (wave 61, mirrors JustListedReel.tsx) —
           the COVER tile is a silent 2s brand intro; clip before the CTA tile

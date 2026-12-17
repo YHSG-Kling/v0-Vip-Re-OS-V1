@@ -173,6 +173,13 @@ function deps(actor: DocumentDoorActor | null) {
       return r.ok ? { ok: true, read: r.access.capabilities.read } : { ok: false, error: r.error }
     },
     partnerLane: async (transactionId) => ({ ok: true, granted: !!actor && (LANES.get(actor.userId)?.has(transactionId) ?? false) }),
+    // The roster arm's reach (wave 159, 159A4) as this fixture's list scope: the owner tenant-wide; each team lead its own team's
+    // agent. The real resolver behind it is driven in scripts/wave159-a4-guard.ts.
+    staffScope: async () => ({
+      ok: true,
+      tenantWide: actor?.userType === "broker_owner",
+      holds: (o) => (actor?.userId === U.leadA && (o.agentId === AG.a || o.userId === U.agentA)) || (actor?.userId === U.leadB && (o.agentId === AG.b || o.userId === U.agentB)),
+    }),
   }
   return {
     db: db.client, rules, sealer: SEALER,

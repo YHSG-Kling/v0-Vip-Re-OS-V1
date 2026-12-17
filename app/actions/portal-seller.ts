@@ -33,7 +33,7 @@ import {
 import {
   resolveSellerContext,
   getShowingStats,
-  getRecentFeedback,
+  readRecentFeedback,
   getOfferSummary,
   type SellerContext,
   type ShowingFeedback,
@@ -51,7 +51,7 @@ import { requireContactAccess } from "@/lib/portal/require-contact-access"
 
 export interface SellerDashboardData extends SellerContext {
   showingStats:   Awaited<ReturnType<typeof getShowingStats>>
-  recentFeedback: ShowingFeedback[]
+  recentFeedback: ShowingFeedback[]; feedbackUnavailable: boolean // QZ FP2 (review C): true = the feedback read was REFUSED, so recentFeedback is not "none yet"
   offerSummary:   Awaited<ReturnType<typeof getOfferSummary>>
   /** True when the caller is not entitled to this contact's seller data. The
    *  fields above are then empty because access was REFUSED, which is not the
@@ -72,8 +72,8 @@ export interface SellerDashboardData extends SellerContext {
  */
 export async function getSellerDashboardData(contactId: string): Promise<SellerDashboardData> {
   const emptyExtras = {
-    showingStats:   { thisWeek: 0, total: 0, avgRating: null },
-    recentFeedback: [] as ShowingFeedback[],
+    showingStats:   { thisWeek: 0, total: 0, avgRating: null, unavailable: false, ratingUnavailable: false },
+    recentFeedback: [] as ShowingFeedback[], feedbackUnavailable: false,
     offerSummary:   { total: 0, highest: null, accepted: null, pending: 0 },
   }
 
@@ -101,16 +101,16 @@ export async function getSellerDashboardData(contactId: string): Promise<SellerD
   }
 
   // Parallel data fetches
-  const [showingStats, recentFeedback, offerSummary] = await Promise.all([
+  const [showingStats, feedbackRead, offerSummary] = await Promise.all([
     getShowingStats(supabase, context.listing.id),
-    getRecentFeedback(supabase, context.listing.id, 3),
+    readRecentFeedback(supabase, context.listing.id, 3),
     getOfferSummary(supabase, context.listing.id),
   ])
 
   return {
     ...context,
     showingStats,
-    recentFeedback,
+    recentFeedback: feedbackRead.feedback, feedbackUnavailable: feedbackRead.error !== null,
     offerSummary,
     accessDenied: false,
   }

@@ -222,7 +222,15 @@ async function main() {
   const realDb = memSupabase({ content_topic_bank: [], content_topic_sources: [], content_topic_uses: [], contacts: [{ id: C1, brokerage_id: B1 }], leads: [] }, { uuidIds: true, stampCreatedAt: true })
   const real = await considerWebsiteQuestion(realDb, { brokerageId: B1, text: "What does the builder's warranty not cover?", now: NOW }, { readQuestions: reader2(allQs) as never })
   const realTables = [...new Set(realDb.writes.map((w) => w.table))]
-  check("SIMULATED (2, real intake): the only tables written are the topic pool's — no contact, lead or persona write", real.status === "submitted" && realTables.length > 0 && realTables.every((t) => t.startsWith("content_topic_")) && (realDb.tables.content_topic_bank ?? []).length === 1, JSON.stringify({ real, realTables }))
+  // WAVE 159 round Z (lane ZD3, P15): a recurring topic now also opens ONE knowledge-article DRAFT on the knowledge rail
+  // (lib/customer-intelligence/website-question-topics.ts draftFaqArticle) — status draft, a blank answer, no person in it. The
+  // rule held here is unchanged — no contact, lead or persona write — so the allowed set is the topic pool plus that one
+  // personless draft, and the draft itself is read for any visitor wording, session id or contact id.
+  const feederTable = (t: string) => t.startsWith("content_topic_") || t === "learning_modules"
+  const faqDrafts = realDb.tables.learning_modules ?? []
+  const draftPersonless = faqDrafts.every((r) => r.status === "draft" && !/pat@example\.com|roof on a new build|s-[123]\b/.test(JSON.stringify(r)) && !JSON.stringify(r).includes(C1))
+  check("(2) positive control: the allowed set refuses a contact, lead or persona table", !feederTable("contacts") && !feederTable("leads") && !feederTable("contact_personas") && !feederTable("property_preferences"))
+  check("SIMULATED (2, real intake): the only tables written are the topic pool's and one personless FAQ draft — no contact, lead or persona write", real.status === "submitted" && realTables.length > 0 && realTables.every(feederTable) && (realDb.tables.content_topic_bank ?? []).length === 1 && faqDrafts.length <= 1 && draftPersonless, JSON.stringify({ real, realTables }))
   const bankRow = (realDb.tables.content_topic_bank ?? [])[0] ?? {}
   check("(2) the stored topic row carries no visitor wording or contact point", !/pat@example\.com|roof on a new build|s-1\b/.test(JSON.stringify(bankRow)))
   const widget = code("app/api/widget/message/route.ts")
@@ -231,11 +239,15 @@ async function main() {
   check("(2) the feeder's own read is tenant-bound and customer-question sessions only — website widget + portal assistant (unconditional predicates)", /\.eq\(\s*["']chat_sessions\.brokerage_id["'],\s*a\.brokerageId\s*\)/.test(feeder) && /\.in\(\s*["']chat_sessions\.session_type["'],\s*\[\.\.\.CUSTOMER_QUESTION_SESSION_TYPES\]\s*\)/.test(feeder) && /CUSTOMER_QUESTION_SESSION_TYPES\s*=\s*\[\s*["']website_widget["'],\s*["']portal_widget["']\s*\]\s*as const/.test(feeder))
 
   // (3) A current seller asks about closing costs and insurance → a comparison from SUPPLIED facts; title / lender → those vendors.
-  const { sellerNetScenario } = await import("../lib/calculators/engine") // 156H r4: lib/cma/net-sheet-math.ts retired onto the engine
+  // WAVE 158 (integration): lib/calculators/engine.ts sellerNetScenario is retired onto THE ONE producer (buildSellerNetOptions).
+  const { buildSellerNetOptions, resolveSellerCommissionTerm } = await import("../lib/offers/net-sheet-calc")
   const supplied = { salePrice: 400000, closingCosts: 8000, mortgagePayoffAmount: 200000 }
-  const sA = sellerNetScenario("As listed", { salePrice: supplied.salePrice, listingCommissionPct: 2.5, buyerBrokerCompPct: 2.5, closingCosts: supplied.closingCosts, mortgagePayoff: supplied.mortgagePayoffAmount }, { audience: "internal" })
-  const sB = sellerNetScenario("With a 1% concession", { salePrice: supplied.salePrice, listingCommissionPct: 2.5, buyerBrokerCompPct: 2.5, closingCosts: supplied.closingCosts, mortgagePayoff: supplied.mortgagePayoffAmount, sellerConcessions: 4000 }, { audience: "internal" })
-  check("SIMULATED (3): the comparison is arithmetic on the facts SUPPLIED (price, payoff, closing costs) — 172,000 vs 168,000, nothing invented", sA.netProceeds === 172000 && sB.netProceeds === 168000 && sA.breakdown.propertyTaxes === 0 && sA.breakdown.hoaFees === 0, JSON.stringify([sA.netProceeds, sB.netProceeds]))
+  const you = (amount: number, name: string) => ({ amount, source: { kind: "user_entered" as const, name } })
+  const net = (concession: number | null) => buildSellerNetOptions({ prices: [{ pricePoint: "target", price: supplied.salePrice, source: "the price supplied" }], state: null, commission: resolveSellerCommissionTerm({ enteredPct: 2.5 }),
+    known: { buyerBrokerComp: you(10000, "buyer-broker 2.5%"), closingCosts: you(supplied.closingCosts, "closing costs supplied"), mortgagePayoff: you(supplied.mortgagePayoffAmount, "payoff supplied"), ...(concession == null ? {} : { sellerCredits: you(concession, "a 1% concession") }) } }).options[0]
+  const sA = net(null), sB = net(4000)
+  const noAmount = (o: typeof sA, k: string) => { const f = o.lines.find((l) => l.key === k)?.figure; return !!f && f.status === "not_provided" && !("amount" in f) }
+  check("SIMULATED (3): the comparison is arithmetic on the facts SUPPLIED (price, payoff, closing costs) — 172,000 vs 168,000, nothing invented (property tax, HOA and transfer tax carry NO amount — not provided, and the total says it is before them)", sA.proceedsBeforeMissing === 172000 && sB.proceedsBeforeMissing === 168000 && noAmount(sA, "propertyTaxes") && noAmount(sA, "hoa") && noAmount(sA, "transferTax") && /BEFORE/.test(sA.proceedsLabel), JSON.stringify([sA.proceedsBeforeMissing, sB.proceedsBeforeMissing]))
   const { classifyHomeFollowUp, vendorCategoryFor } = await import("../lib/portal/home-assistant")
   const { isVendorCategory } = await import("../lib/kernel/vendor-categories")
   const titleQ = "What will my closing costs be, and who handles the title insurance on my sale?"
@@ -284,7 +296,7 @@ async function main() {
   const chips = stored ? criteriaChips(stored) : []
   check("CANARY: the buyer portal's criteria view shows the change as SAID (provenance chip), read from the one store", chips.some((c) => c.field === "maxPrice" && c.provenance === "said" && /550/.test(c.label)), JSON.stringify(chips))
   check("CANARY: the Contact persona widget's journey tool follows the STORED persona only (military → PCS plan; none for an unknown)", personaJourneyTools("military").length === 1 && personaJourneyTools(null).length === 0 && personaJourneyTools("website_question").length === 0)
-  check("CANARY: a third-party anonymous topic never becomes a persona field (feeder writes only content_topic_*; §1 scan clean)", realTables.every((t) => t.startsWith("content_topic_")) && topicHits.length === 0)
+  check("CANARY: a third-party anonymous topic never becomes a persona field (feeder writes only content_topic_* and one personless FAQ draft; §1 scan clean)", realTables.every(feederTable) && draftPersonless && topicHits.length === 0)
   const b2Prefs = (cdb.tables.property_preferences ?? []).find((r) => r.contact_id === C1B)
   const crossRead = await loadBuyerCriteria(cdb as never, C1B, { brokerageId: B1 })
   check("CANARY: the same person in two tenants keeps a boundary — B1's turn never touched B2's store, and B1 cannot read B2's", b2Prefs?.preferred_price_max === 350000 && JSON.stringify(b2Prefs?.inferred_cities) === JSON.stringify(["Boise"]) && crossRead === null)

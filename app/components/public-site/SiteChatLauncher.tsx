@@ -18,7 +18,54 @@
  * /widget/[brokerageSlug] door exactly as before — no capability lost, no
  * live avatar promised where nothing is configured for it.
  */
-import { useState, useMemo } from "react"
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
+
+/*
+ * WAVE 159 ROUND Y (lane Y9, addendum §4 / gate N24): THE BUBBLE NEVER COVERS A CONSENT BOX. The owner's screenshot showed this
+ * floating button sitting on the marketing-consent paragraph of a form. While the button's own corner overlaps any consent
+ * component on the page (`[data-consent-component]`, the ONE component every capture form renders), the closed button steps
+ * aside: it is hidden (`visibility: hidden` — out of the pointer and accessibility trees, still measurable) and comes back as soon
+ * as the person scrolls the form out from under it. An OPEN chat panel is the person's own choice and is never hidden.
+ */
+const CONSENT_SELECTOR = "[data-consent-component]"
+const CONSENT_GAP_PX = 8
+
+type Box = { left: number; top: number; right: number; bottom: number }
+function overlaps(a: Box, b: Box, gap: number): boolean {
+  return a.left < b.right + gap && b.left < a.right + gap && a.top < b.bottom + gap && b.top < a.bottom + gap
+}
+
+/** Does the launcher's corner sit on any consent component in view? Re-measured on scroll, resize and new content. */
+function useYieldsToConsent(ref: RefObject<HTMLElement | null>): boolean {
+  const [yields, setYields] = useState(false)
+  useEffect(() => {
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const el = ref.current
+      if (!el) return
+      const mine = el.getBoundingClientRect()
+      const hit = Array.from(document.querySelectorAll(CONSENT_SELECTOR)).some((c) => {
+        const r = c.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 && overlaps(mine, r, CONSENT_GAP_PX)
+      })
+      setYields(hit)
+    }
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(check) }
+    schedule()
+    window.addEventListener("scroll", schedule, { passive: true })
+    window.addEventListener("resize", schedule)
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(schedule) : null
+    mo?.observe(document.body, { childList: true, subtree: true })
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame)
+      window.removeEventListener("scroll", schedule)
+      window.removeEventListener("resize", schedule)
+      mo?.disconnect()
+    }
+  }, [ref])
+  return yields
+}
 
 export function SiteChatLauncher({
   brokerageSlug,
@@ -37,6 +84,9 @@ export function SiteChatLauncher({
   livePublicId?: string | null
 }) {
   const [open, setOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const yieldsToConsent = useYieldsToConsent(buttonRef)
+  const stepAside = yieldsToConsent && !open
   // A fresh per-mount visitor id for the embed session mint — the embed
   // system's own dedupe/resume lives on the session token it issues, not on
   // this id staying stable across visits, so a per-open id is sufficient and
@@ -60,11 +110,15 @@ export function SiteChatLauncher({
         </div>
       )}
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? "Close chat" : `Chat with ${assistantLabel ?? "our AI assistant"}`}
+        aria-hidden={stepAside ? true : undefined}
+        tabIndex={stepAside ? -1 : undefined}
+        data-chat-launcher={stepAside ? "stepped-aside" : "shown"}
         className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-full px-5 py-3.5 text-white font-semibold shadow-xl hover:opacity-90 transition-opacity"
-        style={{ backgroundColor: accentColor }}
+        style={{ backgroundColor: accentColor, visibility: stepAside ? "hidden" : undefined }}
       >
         {open ? (
           <span aria-hidden>✕</span>

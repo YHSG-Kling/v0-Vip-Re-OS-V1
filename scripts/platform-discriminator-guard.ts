@@ -76,7 +76,7 @@
  *   lib/kernel/api-auth.ts              (requireSuperadminAuth)
  *   lib/kernel/global-settings.ts       (requireBrokerAdmin)
  *   lib/kernel/billing.ts, lib/kernel/financial.ts, lib/kernel/0.1-feature-access.ts
- *   lib/platform/require-capability.ts  (resolvePlatformRole → adapter)
+ *   lib/platform/require-capability.ts  (resolvePlatformRole → adapter; the module itself later merged onto lib/auth/platform-guard.ts and was deleted, wave 159 QZ)
  *   lib/security/authorization.ts       (requireSuperAdmin/isSuperAdmin — DELETED)
  *   app/actions/settings/provider-settings-actions.ts (local copy — DELETED)
  *   app/actions/income-engine.ts, orchestrator.ts, pl-truth-engine.ts

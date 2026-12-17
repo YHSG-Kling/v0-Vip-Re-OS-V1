@@ -251,7 +251,27 @@ async function main() {
   const RULE = lit ? new RegExp(lit[1], lit[2]) : null
   check("the census rule is DERIVED from lib/errors' own payer rule (TENANT_COPY_RULES scope 'payer'), not retyped", !!RULE)
   const rule = RULE ?? /(?!)/
-  const scanText = (src: string) => decode(stripComments(src)).split("\n").map((l, i) => ({ i: i + 1, l })).filter((x) => rule.test(x.l))
+  /**
+   * THE IDENTIFIER EXCLUSION — a RULE, not a list of lines (lane 157X2). The payer rule is case-insensitive, so `payer:?\s*brokerage`
+   * also matches a camelCase IDENTIFIER (`payerBrokerageId`, the sponsor-conversion payer argument) and an object KEY bound to a
+   * bare constant (`payer: BROKERAGE,` — a settlement-graph leg's party). Neither is ever rendered: an identifier is code, not
+   * copy. Both shapes are MASKED before the rule runs; a quoted string or JSX text that says the same words is still read.
+   * Published blind spot: a lower-case `payer: SOME_CONSTANT,` written inside a quoted string would be masked too.
+   */
+  const IDENTIFIER_MASKS: RegExp[] = [/\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+\b/g, /\bpayer\s*:\s*(?=[A-Z][A-Z0-9_]*\s*[,}])/g]
+  const maskIdentifiers = (l: string) => IDENTIFIER_MASKS.reduce((acc, re) => acc.replace(re, (m) => " ".repeat(m.length)), l)
+  let maskedOut = 0
+  const scanText = (src: string) => decode(stripComments(src)).split("\n").map((l, i) => ({ i: i + 1, l })).filter((x) => {
+    if (!rule.test(x.l)) return false
+    if (rule.test(maskIdentifiers(x.l))) return true
+    maskedOut++
+    return false
+  })
+  check("IDENTIFIER EXCLUSION positive control: a camelCase identifier (payerBrokerageId) and a key bound to a bare constant (payer: BROKERAGE,) are NOT payer claims",
+    scanText("issueOffers(svc, { payerBrokerageId: auth.brokerageId })\n").length === 0 && scanText("add({ leg: \"brokerage_to_team\", payer: BROKERAGE, payee })\n").length === 0)
+  check("IDENTIFIER EXCLUSION negative control: the same words as COPY are still found ('Payer: your brokerage' in a string, 'payer: brokerage' as JSX text, 'the brokerage pays' beside an identifier)",
+    scanText(`const t = "Payer: your brokerage"\n`).length === 1 && scanText(`return <p>payer: brokerage</p>\n`).length === 1 && scanText(`const s = payerBrokerageId ? "the brokerage pays it" : ""\n`).length === 1)
+  maskedOut = 0
   check("positive control: a planted string literal, a planted JSX text and a planted template are each FOUND", scanText(`const a = "AI usage is billed to your brokerage"\n`).length === 1 && scanText(`return <p>The brokerage pays it</p>\n`).length === 1 && scanText("const m = `the brokerage's subscription does not cover ${x}`\n").length === 1)
   check("negative control: the same phrases inside // and /* */ and {/* */} comments are NOT found (strip-comments is the scanner)", scanText(`// billed to your brokerage\n/* the brokerage pays it */\nconst x = 1 {/* brokerage covers */}\n`).length === 0)
   /** Published exclusions — each with its reason; matched per LINE (file + a pattern of the excluded line), never a whole tree. */
@@ -267,7 +287,7 @@ async function main() {
   const hits = files.flatMap((f) => scanText(read(f)).map((x) => ({ f, i: x.i, l: x.l.trim() })))
   const excluded = hits.filter((h) => EXCLUDE.some((e) => e.file.test(h.f) && e.line.test(h.l)))
   const remaining = hits.filter((h) => !excluded.includes(h))
-  console.log(`  · denominator: ${files.length} files under app/** + lib/** (comment-stripped, entities decoded); ${hits.length} payer-claim line(s) found; ${excluded.length} under a published exclusion:`)
+  console.log(`  · denominator: ${files.length} files under app/** + lib/** (comment-stripped, entities decoded); ${hits.length} payer-claim line(s) found; ${maskedOut} line(s) matched only inside an identifier (the identifier exclusion rule above); ${excluded.length} under a published exclusion:`)
   for (const e of EXCLUDE) { const n = excluded.filter((h) => e.file.test(h.f) && e.line.test(h.l)); if (n.length) console.log(`      ${n.map((h) => `${h.f}:${h.i}`).join(", ")} — ${e.why}`) }
   check(`no hard-coded payer claim remains outside the published exclusions (${remaining.length} found)`, remaining.length === 0, remaining.map((h) => `${h.f}:${h.i} ${h.l.slice(0, 140)}`).join(" | "))
   const labelReaders = files.filter((f) => f !== "lib/transactions/cda-closing-policy.ts").filter((f) => /\bCOMMISSION_PAYOUT_TIMING_LABEL\b/.test(stripComments(read(f))))

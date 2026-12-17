@@ -268,3 +268,125 @@ export function describeAddendumRequest(status: string, evidence: Record<string,
       return { label: status, tone: "neutral", detail: "", action: null }
   }
 }
+
+// ─── WAVE 157 (lane 157O.1, owner ruling D01 as amended) — THE TRANSACTION COORDINATOR'S ADDENDUM, AGENT-APPROVED ──────────
+// Owner (D01, amended): "The assigned TC may draft, revise, prepare and transmit a proposed addendum for signatures only after the
+// assigned agent expressly approves the exact immutable packet revision, parties, recipients and governing terms; mark who
+// approved, the digest, when and for which deal. A post-approval edit invalidates approval. The TC never signs for parties."
+//
+// NO NEW TABLE. The agent's decision is recorded on the proposal's own working record (contract_term_versions.evidence.agent_review
+// — the same place broker_approval already lives; m986 freezes executed rows only). The lifecycle below is a set of LOGICAL states
+// READ from that record and the existing signature_requests row — never stored, so it cannot drift from what it describes.
+
+/** The logical lifecycle of a proposed addendum (D01). Derived by addendumLifecycleState — never a column. */
+export const ADDENDUM_LIFECYCLE_STATES = [
+  "draft", "proposed_for_agent_review", "agent_approved_revision", "ready_to_send", "sent_to_signers", "provider_receipt",
+  "partially_signed", "executed", "held", "outcome_unknown", "void", "failed",
+] as const
+export type AddendumLifecycleState = (typeof ADDENDUM_LIFECYCLE_STATES)[number]
+
+/** proposal.evidence.agent_review.state — the agent's review of the TC's exact revision. */
+export const AGENT_REVIEW_STATES = ["requested", "approved", "denied"] as const
+export type AgentReviewState = (typeof AGENT_REVIEW_STATES)[number]
+
+/** What is recorded on the proposal for the agent's review (who / the digest / when / which deal — D01's "mark"). */
+export interface AgentReviewRecord {
+  state: AgentReviewState
+  /** sha256 over addendumApprovalPayload — the exact packet revision, parties, recipients and governing terms. */
+  digest: string
+  brokerage_id: string
+  transaction_id: string | null
+  version_id: string
+  /** The party-review choices the digest was computed under — the send reproduces the plan from these. */
+  choices: Record<string, unknown>
+  requested_by: string
+  requested_at: string
+  approved_by?: string
+  approved_at?: string
+  /** Why the approver may approve: ONLY an agent assigned to the deal (D01 — round 2 narrowed it from "or a tenant admin"). */
+  approver_basis?: "assigned_agent"
+  /** agents.id of the approving assigned agent — the send re-checks it is still on the deal. */
+  approver_agent_id?: string
+  denied_by?: string
+  denied_at?: string
+  denied_reason?: string
+}
+
+const sortKeys = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(sortKeys)
+  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])]))
+  return v === undefined ? null : v
+}
+/** PURE — one canonical JSON (keys sorted at every depth), so the same packet always hashes the same. */
+export const canonicalJson = (v: unknown): string => JSON.stringify(sortKeys(v))
+
+/**
+ * PURE — THE IMMUTABLE PAYLOAD the agent approves and the send is held to (D01): the deal, the packet (the legal document by id,
+ * its stored reference and the sha256 of its BYTES), the signer set in signing order, the routing addresses (a side another brokerage
+ * represents signs through its agent), the required signatures, and the material terms (with the stated effective date and where
+ * each term is read). Reminder preferences and who is sending are NOT material: changing them never voids an approval. Changing
+ * anything in here does — that is how "a post-approval edit invalidates approval" is enforced at the send, not by a button.
+ */
+export function addendumApprovalPayload(input: {
+  brokerageId: string
+  transactionId: string | null
+  rootOfferId: string | null
+  proposal: { id: string; versionNo: number; source: string; terms: Record<string, unknown>; effectiveOn: unknown; termEvidence: unknown }
+  packet: { documentId: string | null; storageRef: string | null; contentSha256: string | null }
+  plan: Pick<AddendumRoutingPlan, "recipients" | "routed" | "required">
+}): Record<string, unknown> {
+  return {
+    v: 1,
+    deal: { brokerage_id: input.brokerageId, transaction_id: input.transactionId, root_offer_id: input.rootOfferId },
+    proposal: { id: input.proposal.id, version_no: input.proposal.versionNo, source: input.proposal.source },
+    packet: { document_id: input.packet.documentId, storage_ref: input.packet.storageRef, content_sha256: input.packet.contentSha256 },
+    signers: input.plan.recipients.map((r) => ({ order: r.order, kind: r.kind, side: r.side, role: r.role, name: r.name, email: norm(r.email) })),
+    routing: input.plan.routed.map((r) => ({ side: r.side, agent_email: norm(r.agentEmail) })),
+    required: input.plan.required.map((r) => ({ side: r.side, role: r.role, route: r.route, email: norm(r.email) })),
+    terms: input.proposal.terms,
+    effective_on: input.proposal.effectiveOn ?? null,
+    term_evidence: input.proposal.termEvidence ?? null,
+  }
+}
+
+/**
+ * PURE — the logical lifecycle (D01) from what is already on file: the proposal's status / evidence and its newest signature
+ * request. A live request decides first (it is the provider's state); then the proposal's closure; then the agent's review.
+ */
+export function addendumLifecycleState(input: {
+  proposalStatus: string
+  proposalEvidence: Record<string, any> | null | undefined
+  latestRequest: { status: string; evidence: Record<string, any> | null | undefined } | null
+}): AddendumLifecycleState {
+  const pe = (input.proposalEvidence ?? {}) as Record<string, any>
+  const r = input.latestRequest
+  const re = (r?.evidence ?? {}) as Record<string, any>
+  if (r && isLiveSignatureRequest(r.status)) {
+    if (r.status === "pending") return re.outcome_unknown && !re.reconciled_at ? "outcome_unknown" : "ready_to_send"
+    if (r.status === "partially_signed") return "partially_signed"
+    return re.viewed_at || re.delivered_at ? "provider_receipt" : "sent_to_signers"
+  }
+  if (input.proposalStatus === "void") return pe.closed_as === "executed" ? "executed" : "void"
+  if (r?.status === "completed") return re.executed_version_id ? "executed" : "held"
+  if (r && ["failed", "declined", "expired"].includes(r.status)) return "failed"
+  if (r?.status === "cancelled") return "void"
+  const review = pe.agent_review as Partial<AgentReviewRecord> | undefined
+  if (review?.state === "approved") return "agent_approved_revision"
+  if (review?.state === "requested") return "proposed_for_agent_review"
+  return "draft"
+}
+
+/** The agent-review refusal codes the send gate can return — each with ONE actionable repair the tenant can take. */
+export type AgentApprovalRefusal = "approval_required" | "approval_pending" | "approval_denied" | "approval_stale" | "approval_wrong_deal" | "approver_not_authorized"
+
+/** PURE — the tenant-facing sentence for a refused TC send. Every one says nothing was sent and names the next step. */
+export function describeAgentApprovalRefusal(code: AgentApprovalRefusal, reason?: string | null): string {
+  switch (code) {
+    case "approval_required": return "Nothing was sent. A transaction coordinator sends an addendum only after the deal's agent approves this exact revision — submit it to the agent for approval."
+    case "approval_pending": return "Nothing was sent. The deal's agent has not approved this revision yet — it is waiting in their review."
+    case "approval_denied": return `Nothing was sent. The deal's agent did not approve this revision${reason ? ` (${reason})` : ""}. Revise it, then submit it to the agent again.`
+    case "approval_stale": return "Nothing was sent. The addendum, its signers or its terms changed after the agent approved it, so that approval no longer covers it. Submit the current revision to the agent for approval."
+    case "approval_wrong_deal": return "Nothing was sent. The approval on file was given for a different deal or proposal. Submit this revision to the deal's agent for approval."
+    case "approver_not_authorized": return "Nothing was sent. The person who approved this revision is no longer an agent assigned to this deal. Submit it to the deal's current agent for approval."
+  }
+}

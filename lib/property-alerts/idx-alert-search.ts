@@ -70,12 +70,13 @@
 // which added it because an operator reading a cron log saw "IDX API error" with
 // no way to tell WHICH alert, or which brokerage's credential, produced it.
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { IDXBrokerClient } from "@/lib/idxbroker-client"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveRentcastEligibility } from "@/lib/property/rentcast-eligibility"
 import { resolveListingSource, type ListingSource } from "@/lib/property/listing-source"
 import { searchRentcastSaleListings, searchRentcastRentalListings, type RentcastListing } from "@/lib/property/rentcast"
-import { alertListingType, type AlertProperty, type AlertCriteria } from "./alert-matcher"
+import { alertListingType, OWN_BOARD_ACTIVE_STAGES, type AlertProperty, type AlertCriteria } from "./alert-matcher"
 
 /**
  * The vendor-ledger lane a RentCast alert sweep spends under.
@@ -236,7 +237,7 @@ export async function searchIDXForAlert(
   }
 
   let source = resolveListingSource({
-    hasIdx: eligibility.idx.status === "connected",
+    hasIdx: eligibility.idx.status === CREDENTIAL_FOUND,
     hasRentcast: eligibility.eligible,
   })
   let idxCredentialTier: "tenant" | "platform_floor" | undefined =
@@ -272,7 +273,7 @@ export async function searchIDXForAlert(
     // from no credential at all, and an operator reading this line has to be
     // able to act on the right one.
     const idxSentence =
-      eligibility.idx.status === "connected"
+      eligibility.idx.status === CREDENTIAL_FOUND
         ? `An IDX Broker credential is connected at ${eligibility.idx.ownerType} scope but carries no usable API key, so the tenant's own board could not be searched.`
         : "The tenant has not connected an IDX Broker account, and no platform IDX key is configured."
     const detail =
@@ -421,7 +422,7 @@ export async function searchIDXForAlert(
     .from("listings")
     .select("id, mls_number, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, status, listing_date, brokerage_id")
     .eq("brokerage_id", brokerageId)
-    .in("lifecycle_stage", ["MLS_ACTIVE", "COMING_SOON_ACTIVE"])
+    .in("lifecycle_stage", [...OWN_BOARD_ACTIVE_STAGES])
     .is("deleted_at", null)
 
   if (criteria.min_price) internalQuery.gte("list_price", criteria.min_price)
@@ -458,6 +459,9 @@ export async function searchIDXForAlert(
     sqft: l.sqft ?? undefined,
     property_type: "internal",
     listed_at: l.listing_date ?? undefined,
+    // WAVE 158 (158I, T41): read under the active lifecycle stages above — confirmed current by our own board.
+    listing_status: l.status ?? undefined,
+    current_basis: "own_board_active" as const,
   }))
 
   // ── Merge + dedup (internal listing wins) ─────────────────────────────────
@@ -683,6 +687,10 @@ function rentcastToAlertProperty(l: RentcastListing): AlertProperty | null {
     property_type: l.propertyType ?? undefined,
     days_on_market: l.daysOnMarket != null ? Number(l.daysOnMarket) : undefined,
     primary_photo_url: l.photoUrl ?? undefined,
+    // WAVE 158 (158I, T41): the provider's own status word and removal date — the alert engine mails only a confirmed current one.
+    listing_status: l.status ?? undefined,
+    removed_at: (l as { removedDate?: string | null }).removedDate ?? undefined,
+    current_basis: "source_status",
   }
 }
 
@@ -714,5 +722,8 @@ function normaliseIDXResults(raw: any[]): AlertProperty[] {
     previous_price:   r.previousPrice != null ? Number(r.previousPrice) : undefined,
     description:      r.remarks ?? r.description ?? undefined,
     listed_at:        r.listingDate ?? r.listed_at ?? undefined,
+    // WAVE 158 (158I, T41): the feed's own status word (RESO StandardStatus where the feed sends it).
+    listing_status:   r.status ?? r.standardStatus ?? r.StandardStatus ?? r.listingStatus ?? undefined,
+    current_basis:    "source_status" as const,
   }))
 }

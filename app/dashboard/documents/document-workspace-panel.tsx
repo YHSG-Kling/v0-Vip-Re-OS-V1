@@ -6,13 +6,13 @@
  * app/actions/ai-document-intelligence.ts.
  *
  * Four exported capabilities had ZERO callers before this file existed:
- *   getDocumentTemplates          -> document_templates (platform catalogue)
+ *   getDocumentTemplates          -> document_templates (platform catalog)
  *   generateDocumentFromTemplate  -> client_documents + document_audit_trail
  *   createDocumentFolder          -> document_folders
  *   getDocumentFolders            -> document_folders (the reader)
  *   aiGenerateDocument            -> pure draft, writes nothing
  *
- * HONESTY NOTE ON THE TEMPLATE CATALOGUE: document_templates is
+ * HONESTY NOTE ON THE TEMPLATE CATALOG: document_templates is
  * PLATFORM-OWNED (no brokerage_id column; dt_insert requires
  * is_platform_admin()) and currently holds ZERO rows. This panel therefore says
  * so out loud rather than rendering an empty dropdown that reads as broken.
@@ -308,7 +308,7 @@ export function DocumentWorkspacePanel() {
             </Alert>
           ) : templates.length === 0 ? (
             <p className="text-xs text-muted-foreground mt-1">
-              No document templates have been published to the platform catalogue yet, so there is
+              No document templates have been published to the platform catalog yet, so there is
               nothing to generate from. Templates are added by a platform admin.
             </p>
           ) : (

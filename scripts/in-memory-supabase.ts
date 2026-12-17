@@ -50,11 +50,18 @@ export interface MemOptions {
 
 type Filter = (row: Row) => boolean
 
-/** A column value, honouring PostgREST's JSON text path `col->>key` (lane 87F; plain columns unchanged). */
+/** A column value, honouring PostgREST's JSON text path `col->>key` (lane 87F; plain columns unchanged), and a NESTED one,
+ *  `col->a->b->>key` (wave 159 integrator: the Design Studio save is conditional on `metadata->design->>revision`), walked
+ *  object by object exactly as PostgREST's `->` does; a missing step reads as absent, never as a match. */
 function val(row: Row, col: string): any {
   const i = col.indexOf("->>")
   if (i < 0) return row[col]
-  const obj = row[col.slice(0, i)]
+  const [column, ...steps] = col.slice(0, i).split("->")
+  let obj: unknown = row[column]
+  for (const step of steps) {
+    if (!obj || typeof obj !== "object") return undefined
+    obj = (obj as Row)[step]
+  }
   if (!obj || typeof obj !== "object") return undefined
   const v = (obj as Row)[col.slice(i + 3)]
   return v === undefined || v === null ? v : typeof v === "string" ? v : String(v)
@@ -184,6 +191,13 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
         filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
         return b
       },
+      // Wave 159 (OI-Y11-2): `.like(col, pattern)` — the case-SENSITIVE sibling of `.ilike()`, same grammar.
+      like(col: string, pattern: string) {
+        filterCols.push(col)
+        const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
+        filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
+        return b
+      },
       in(col: string, vs: string[] | string) { filterCols.push(col); const set = new Set(parseList(vs).map(String)); filters.push((r) => set.has(String(val(r, col)))); return b },
       is(col: string, v: unknown) { filterCols.push(col); filters.push((r) => (v === null ? val(r, col) === null || val(r, col) === undefined : val(r, col) === v)); return b },
       not(col: string, operator: string, v: unknown) {
@@ -191,6 +205,13 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
         if (operator === "in") { const set = new Set(parseList(v as string)); filters.push((r) => !set.has(String(val(r, col)))) }
         else if (operator === "is") filters.push((r) => (v === null ? !(val(r, col) === null || val(r, col) === undefined) : val(r, col) !== v))
         else if (operator === "eq") filters.push((r) => val(r, col) !== v)
+        // Wave 159 QZ (lane QH): + `not(col, "like", pattern)` — send recovery leaves reaction receipts to the reaction replay
+        // (lib/outcomes/reconciliation-ledger.ts). Same grammar as `.like()`; SQL's NOT LIKE on a NULL is not true, so a
+        // null / absent column never matches.
+        else if (operator === "like") {
+          const re = new RegExp(`^${String(v).replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
+          filters.push((r) => typeof val(r, col) === "string" && !re.test(val(r, col)))
+        }
         else throw new Error(`memSupabase: unsupported not(${operator})`)
         return b
       },
@@ -203,34 +224,64 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
         // Wave 142 (lane 142J, the support-isolation canary): + `in.(a,b,c)` — the platform-staff recipient
         // resolver's grammar (lib/notifications/platform-staff.ts `platform_role.in.(superadmin,admin,…)`). The
         // comma INSIDE the parentheses is part of the term, so terms are split at depth 0 only.
-        const rawTerms: string[] = []
-        let depth = 0, cur = ""
-        for (const ch of expr) {
-          if (ch === "(") depth++
-          else if (ch === ")") depth = Math.max(0, depth - 1)
-          if (ch === "," && depth === 0) { rawTerms.push(cur); cur = "" } else cur += ch
+        const splitTop = (s: string): string[] => {
+          const out: string[] = []
+          let depth = 0, cur = ""
+          for (const ch of s) {
+            // `{…}` (an array literal, `tags.cs.{a,b}`) nests like `(…)` — wave 159 lane CT; a brace never parsed before.
+            if (ch === "(" || ch === "{") depth++
+            else if (ch === ")" || ch === "}") depth = Math.max(0, depth - 1)
+            if (ch === "," && depth === 0) { out.push(cur); cur = "" } else cur += ch
+          }
+          out.push(cur)
+          return out
         }
-        rawTerms.push(cur)
-        const terms = rawTerms.map((t) => {
+        // Wave 159, round Z (lane ZA2, the team contact rule — lib/auth/lead-visibility.ts teamContactOrFilter): + PostgREST's
+        // NESTED logical groups `and(…)` / `or(…)` inside an or() (any depth), and + `not.in.(a,b)`. `not.in` follows SQL:
+        // `NULL NOT IN (…)` is not true, so a null/absent column never matches it (a filter that wants those rows says
+        // `col.is.null` in its own arm, as the real database requires). Everything else still THROWS.
+        type OrNode = { kind: "and" | "or"; kids: OrNode[] } | { kind: "leaf"; m: RegExpExecArray }
+        const parseNode = (t: string): OrNode => {
+          const s = t.trim()
+          const group = /^(and|or)\((.*)\)$/.exec(s)
+          if (group) return { kind: group[1] as "and" | "or", kids: splitTop(group[2]).map(parseNode) }
           // Wave 150 (lane 150QTV, the scoped global search): + `ilike` — `first_name.ilike.%ann%` (the record search's name
           // match). Same pattern grammar as `.ilike()` above.
           // Wave 155 (lane 155R15, the late receipt guard): + `not.is.null` — the plan-feature gate's override read
           // (lib/kernel/0.1-feature-access.ts `user_id.eq.<id>,team_id.not.is.null,brokerage_id.not.is.null`). Only `null`
           // is honoured after `not.is`; anything else still THROWS.
-          const m = /^([\w]+)\.(not\.is|eq|is|gte|lte|in|ilike)\.(.*)$/.exec(t.trim())
+          // Wave 157 (lane 157F): + `neq` — the payout sweeps' residual filter (lib/commission/distribution-correction.ts
+          // RESIDUAL_PAYABLE_FILTER `distribution_type.neq.residual,status.eq.approved`).
+          // Wave 159 (lane CT, m1361 — lib/contact-types.ts contactRosterOrTerms): + `cs.{a,b}` (array @>, every element)
+          // and `ov.{a,b}` (array &&, any element) — the relationship roster's `tags.cs.{sphere}` arm. Same semantics as the
+          // `.contains()` / `.overlaps()` methods below; a non-array column never matches. Everything else still THROWS.
+          const m = /^([\w]+)\.(not\.is|not\.in|neq|eq|is|gte|lte|in|ilike|cs|ov)\.(.*)$/.exec(s)
           if (!m) throw new Error(`memSupabase: unsupported or() term "${t}"`)
           filterCols.push(m[1])
-          return m
-        })
-        filters.push((r) => terms.some(([, col, op, v]) =>
+          return { kind: "leaf", m }
+        }
+        const leaf = (r: Row, [, col, op, v]: RegExpExecArray): boolean =>
           op === "eq" ? String(val(r, col)) === v
+          : op === "neq" ? String(val(r, col)) !== v
           : op === "not.is" ? (v === "null" ? !(val(r, col) === null || val(r, col) === undefined) : (() => { throw new Error(`memSupabase: unsupported or() not.is.${v}`) })())
           : op === "ilike" ? typeof val(r, col) === "string" && new RegExp(`^${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".")}$`, "i").test(val(r, col))
+          : op === "cs" || op === "ov" ? (() => {
+            const lit = /^\{(.*)\}$/.exec(v.trim())
+            if (!lit) throw new Error(`memSupabase: unsupported or() ${op}.${v} (expected an array literal {…})`)
+            const want = lit[1] === "" ? [] : lit[1].split(",").map((e) => e.trim().replace(/^"(.*)"$/, "$1"))
+            const x = val(r, col)
+            return Array.isArray(x) && (op === "cs" ? want.every((e) => x.includes(e)) : want.some((e) => x.includes(e)))
+          })()
           : op === "in" ? new Set(parseList(v)).has(String(val(r, col)))
+          : op === "not.in" ? val(r, col) !== null && val(r, col) !== undefined && !new Set(parseList(v)).has(String(val(r, col)))
           : op === "gte" ? val(r, col) !== null && val(r, col) !== undefined && String(val(r, col)) >= v
           : op === "lte" ? val(r, col) !== null && val(r, col) !== undefined && String(val(r, col)) <= v
           : v === "null" ? val(r, col) === null || val(r, col) === undefined
-          : (() => { throw new Error(`memSupabase: unsupported or() is.${v}`) })()))
+          : (() => { throw new Error(`memSupabase: unsupported or() is.${v}`) })()
+        const evalNode = (r: Row, n: OrNode): boolean =>
+          n.kind === "leaf" ? leaf(r, n.m) : n.kind === "and" ? n.kids.every((k) => evalNode(r, k)) : n.kids.some((k) => evalNode(r, k))
+        const terms = splitTop(expr).map(parseNode)
+        filters.push((r) => terms.some((n) => evalNode(r, n)))
         return b
       },
       // Wave 142 (lane 142J, the listing-lifecycle canary): PostgREST's generic `.filter(col, op, value)` — the

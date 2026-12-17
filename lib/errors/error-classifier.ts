@@ -68,6 +68,20 @@ export function getRetryDelay(attemptNumber: number): number {
  * carrying all three, so every classified error would have escalated to
  * critical and non-retryable on the strength of its own file paths.
  */
+/**
+ * PURE — does the (lower-cased) message NAME one of these HTTP status codes? The digits must STAND ALONE — "http 503", "(401)",
+ * "status=502" — never sit inside a longer run of letters or digits.
+ *
+ * Wave 157: retryability was decided with `includes("500") || includes("502") || …` and `includes("401") || includes("403")`. Any
+ * message that merely QUOTED an id, an amount or a postal code containing those digits was classified by them: "contact
+ * 3f403a12-… could not be saved" read as an auth failure and was NEVER retried; "listing e7d2b500-… not found" read as a server
+ * error. One random UUID in a message matched one of the six codes about 3% of the time. Same rule as the action ledger's
+ * isTimeoutLike (lib/kernel/action-ledger.ts). Controls: scripts/automation-error-collection-simulator.ts.
+ */
+function namesStatus(messageLower: string, codes: readonly number[]): boolean {
+  return new RegExp(`(?<![0-9a-z])(?:${codes.join("|")})(?![0-9a-z])`).test(messageLower)
+}
+
 export function classifyError(
   errorMessage: string,
   workflowName: string
@@ -159,8 +173,7 @@ export function classifyError(
     msgLower.includes("permission") ||
     msgLower.includes("forbidden") ||
     msgLower.includes("unauthorized") ||
-    msgLower.includes("401") ||
-    msgLower.includes("403")
+    namesStatus(msgLower, [401, 403])
   ) {
     isRetryable = false
   }
@@ -180,7 +193,7 @@ export function classifyError(
     msgLower.includes("rate limit") ||
     msgLower.includes("network") ||
     msgLower.includes("unavailable") ||
-    msgLower.includes("5") && (msgLower.includes("500") || msgLower.includes("502") || msgLower.includes("503") || msgLower.includes("504"))
+    namesStatus(msgLower, [500, 502, 503, 504])
   ) {
     isRetryable = true
   }
@@ -226,4 +239,36 @@ export function getSeverityColor(severity: ErrorSeverity): string {
     low: "secondary",
   }
   return colors[severity] || "secondary"
+}
+
+// ─── THE CLIENT ERROR BOUNDARIES' REPORTER (wave 159 QZ, lane QH) ─────────────────────────────────────────────────────────
+// POST /api/errors/collect had no in-tree caller (app/actions/error-handler.ts recorded it UNRESOLVED): every boundary
+// (app/error.tsx, app/global-error.tsx and the four segment boundaries) only console.error'd, so a render error that never
+// touched the server reached no ledger at all — instrumentation.ts onRequestError records SERVER-side request errors only,
+// and each of those carries the `digest` Next hands the boundary. This files the CLIENT-only one (no digest) through the
+// door's SESSION path: the route stamps the signed-in seat's brokerage and agent (this sends no tenant — CLAUDE.md §4), caps
+// it at 60 per seat per minute, and refuses a signed-out visitor (401, swallowed here: an anonymous page has no tenant to file
+// under). Pure and import-free so a boundary that renders while the layout has failed can still call it. Never throws.
+const REPORTED_BOUNDARY_ERRORS = new WeakSet<object>()
+
+/** Files a boundary's client-only error once; returns whether a report was sent (false: server-side, already sent, no browser). */
+export function reportBoundaryError(boundary: string, error: Error & { digest?: string }): boolean {
+  if (typeof window === "undefined" || typeof fetch !== "function" || !error || typeof error !== "object") return false
+  // A digest means the server raised it, and instrumentation.ts onRequestError has already filed it under that digest.
+  if (error.digest) return false
+  if (REPORTED_BOUNDARY_ERRORS.has(error)) return false
+  REPORTED_BOUNDARY_ERRORS.add(error)
+  const body = {
+    workflowName: `client_error_boundary:${boundary}`.slice(0, 120),
+    errorMessage: String(error.message || error.name || "client render error").slice(0, 1000),
+    stack: typeof error.stack === "string" ? error.stack.slice(0, 4000) : undefined,
+    errorType: "client_render",
+    context: { boundary, path: typeof window.location?.pathname === "string" ? window.location.pathname : null },
+  }
+  try {
+    void fetch("/api/errors/collect", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), keepalive: true, credentials: "same-origin" }).catch(() => undefined)
+  } catch {
+    return false
+  }
+  return true
 }

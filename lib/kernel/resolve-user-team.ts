@@ -284,6 +284,101 @@ export function rowInTeamScope(rowTeamId: string | null | undefined, actorTeamId
 }
 
 /**
+ * WAVE 159 round Z (ZRB A8): ONE tenant-wide roster read, paged to the end. PostgREST answers at most its max-rows per request
+ * (1000 on a default Supabase project) and says nothing when it cuts a result short, so a roster read with no paging silently
+ * dropped every agent, membership or team past the cap — a reach rule built on it took those agents' work away from their lead,
+ * and a truncated team list could even make a lead look like the lead of EVERY team (lead-visibility's collapse rule). Pages are
+ * ROSTER_PAGE_ROWS — below that default — and the caller orders them by a unique column so a boundary is stable; a page shorter
+ * than asked is the end. FAIL CLOSED: a refused page refuses the whole read, and a read still going after ROSTER_PAGE_CEILING
+ * pages refuses in words rather than return a partial roster.
+ * BLIND SPOT: a project whose max-rows is set BELOW ROSTER_PAGE_ROWS would end every read after its first page.
+ */
+const ROSTER_PAGE_ROWS = 500
+const ROSTER_PAGE_CEILING = 200
+export async function readRosterPages<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>,
+): Promise<{ ok: true; rows: T[] } | { ok: false; error: string }> {
+  const rows: T[] = []
+  for (let i = 0; i < ROSTER_PAGE_CEILING; i++) {
+    const from = i * ROSTER_PAGE_ROWS
+    const { data, error } = await page(from, from + ROSTER_PAGE_ROWS - 1)
+    if (error) return { ok: false, error: error.message ?? "refused" }
+    const got = (Array.isArray(data) ? data : []) as T[]
+    rows.push(...got)
+    if (got.length < ROSTER_PAGE_ROWS) return { ok: true, rows }
+  }
+  return { ok: false, error: `more than ${ROSTER_PAGE_ROWS * ROSTER_PAGE_CEILING} rows — refused rather than read in part` }
+}
+
+/** One agent of a tenant and the ONE team the precedence rule puts them on (null = on no team). */
+export interface TenantAgentTeam {
+  agentId: string
+  userId: string | null
+  teamId: string | null
+  source: UserTeamSource
+}
+
+/**
+ * EVERY agent of ONE tenant, each put through the precedence rule above — the tenant-wide form of resolveUserTeam(), read
+ * once. FAIL CLOSED: any refused read is `{ ok: false }` (naming what could not be read), never a partial roster — a reach
+ * rule built on a half-read roster would quietly hand an agent's work to whichever team the surviving source names.
+ *
+ * Wave 159, round Z, lane ZA2 (team transfer, the integrator's two reach defects): lib/auth/lead-visibility.ts builds the
+ * team lead's roster on this, so the contact gate, the contact list and the contact search judge "which team is this agent on
+ * NOW" by the rule public.agent_team_id() applies in RLS (m431). Before, that roster took the UNION of agents.team_id and
+ * every active team_members row: the transfer writers (app/actions/admin/agent-profile.ts and lib/kernel/users.ts
+ * assignUserToTeam) set users.team_id and agents.team_id and deliberately leave the roster row alone — it carries the
+ * commission split terms — so the OLD team's still-active row kept the old lead's reach. Under the precedence users.team_id
+ * outranks that row, which is exactly what the transfer writer says it relies on.
+ *
+ * Every read is pinned to the tenant. The lead link counts live teams only, and when a person leads several the earliest
+ * created wins (resolveLedTeamId's rule). A membership is current by isCurrentMembership, newest effective_from first.
+ */
+export async function resolveTenantAgentTeams(
+  client: SupabaseClient<any, any, any>,
+  brokerageId: string,
+): Promise<{ ok: true; agents: TenantAgentTeam[] } | { ok: false; error: string; degraded: string[] }> {
+  if (!brokerageId) return { ok: false, error: "No tenant to read", degraded: ["brokerage"] }
+  // Each read is paged to the end (readRosterPages, above), ordered by its primary key so a page boundary is stable.
+  const [teamsRes, agentsRes, membersRes, usersRes] = await Promise.all([
+    readRosterPages<{ id: string; team_lead_id: string | null; created_at: string | null }>((from, to) => client.from("teams").select("id, team_lead_id, created_at").eq("brokerage_id", brokerageId).is("deleted_at", null)
+      .order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ id: string; user_id: string | null; team_id: string | null }>((from, to) => client.from("agents").select("id, user_id, team_id").eq("brokerage_id", brokerageId)
+      .order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ agent_id: string | null; team_id: string | null; is_active: boolean; effective_from: string | null; effective_to: string | null }>((from, to) => client.from("team_members").select("id, agent_id, team_id, is_active, effective_from, effective_to")
+      .eq("brokerage_id", brokerageId).eq("is_active", true).order("id", { ascending: true }).range(from, to)),
+    readRosterPages<{ id: string; team_id: string | null }>((from, to) => client.from("users").select("id, team_id").eq("brokerage_id", brokerageId).not("team_id", "is", null)
+      .order("id", { ascending: true }).range(from, to)),
+  ])
+  const degraded = ([["teams", teamsRes], ["agents", agentsRes], ["team_members", membersRes], ["users", usersRes]] as const)
+    .filter(([, r]) => !r.ok).map(([name]) => name as string)
+  if (!teamsRes.ok || !agentsRes.ok || !membersRes.ok || !usersRes.ok) {
+    console.error(`[resolve-tenant-agent-teams] ${degraded.join(", ")} read REFUSED for tenant ${brokerageId}`)
+    return { ok: false, error: `Could not read the team roster (${degraded.join(", ")})`, degraded }
+  }
+
+  // The earliest-created live team a person leads (resolveLedTeamId's rule), decided here rather than by the read's order —
+  // the pages are ordered by id for a stable boundary. A team with no created_at sorts last, as `order("created_at")` put it.
+  const ledByUser = new Map<string, string>()
+  const teamsByAge = [...teamsRes.rows].sort((a, b) => (a.created_at ?? "\uffff").localeCompare(b.created_at ?? "\uffff") || a.id.localeCompare(b.id))
+  for (const t of teamsByAge) {
+    if (t.team_lead_id && !ledByUser.has(t.team_lead_id)) ledByUser.set(t.team_lead_id, t.id)
+  }
+  const userTeam = new Map(usersRes.rows.map((u) => [u.id, u.team_id]))
+  const memberTeam = new Map<string, string>()
+  const memberships = membersRes.rows
+    .filter(isCurrentMembership)
+    .sort((a, b) => (b.effective_from ?? "").localeCompare(a.effective_from ?? ""))
+  for (const m of memberships) if (m.agent_id && m.team_id && !memberTeam.has(m.agent_id)) memberTeam.set(m.agent_id, m.team_id)
+
+  const agents = agentsRes.rows.map((a) => {
+    const picked = pickUserTeam(a.user_id ? ledByUser.get(a.user_id) : null, a.user_id ? userTeam.get(a.user_id) : null, memberTeam.get(a.id), a.team_id)
+    return { agentId: a.id, userId: a.user_id ?? null, teamId: picked.teamId, source: picked.source }
+  })
+  return { ok: true, agents }
+}
+
+/**
  * The other direction: given a team, which `agents.id`s are on it RIGHT NOW.
  *
  * Not a plain union of the four sources — that would be WIDER than
@@ -293,76 +388,35 @@ export function rowInTeamScope(rowTeamId: string | null | undefined, actorTeamId
  * this team only if the rule says this team is the one they are on. So the
  * roster and the individual answer can never contradict each other, and both
  * match what public.resolve_team_id() enforces in RLS.
+ *
+ * Wave 159, round Z, lane ZA2: the candidate pass is resolveTenantAgentTeams (above) — one reader of the four sources, so
+ * this roster and the team lead's contact reach (lib/auth/lead-visibility.ts) cannot drift. Two consequences, both narrower:
+ * a member who LEADS another team is that team's (the precedence's first step, which the old per-team pass only applied to
+ * this team's own lead), and a refused read now returns NO agents with the refusal named in `degraded` instead of a roster
+ * built from whichever reads survived.
  */
 export async function resolveTeamAgentIds(
   client: SupabaseClient<any, any, any>,
   teamId: string,
 ): Promise<{ agentIds: string[]; degraded: string[] }> {
-  const degraded: string[] = []
-
   // The team first and on its own: every other read is scoped to ITS brokerage,
   // not to the caller's. A service client is not subject to RLS, so an unscoped
   // `select` here would pull every agent on the platform into the candidate set.
   const teamRes = await client
     .from("teams")
-    .select("id, team_lead_id, brokerage_id")
+    .select("id, brokerage_id")
     .eq("id", teamId)
     .is("deleted_at", null)
     .maybeSingle()
 
   if (teamRes.error) {
     console.error(`[resolve-team-agents] teams read REFUSED for ${teamId}: ${teamRes.error.message}`)
-    degraded.push("teams")
+    return { agentIds: [], degraded: ["teams"] }
   }
-  const team = teamRes.data as { id: string; team_lead_id: string | null; brokerage_id: string } | null
-  if (!team) return { agentIds: [], degraded }
+  const team = teamRes.data as { id: string; brokerage_id: string } | null
+  if (!team) return { agentIds: [], degraded: [] }
 
-  const [agentsRes, membersRes] = await Promise.all([
-    client.from("agents").select("id, user_id, team_id").eq("brokerage_id", team.brokerage_id),
-    client.from("team_members").select("agent_id, team_id, is_active, effective_from, effective_to")
-      .eq("brokerage_id", team.brokerage_id),
-  ])
-
-  if (agentsRes.error) {
-    console.error(`[resolve-team-agents] agents read REFUSED: ${agentsRes.error.message}`)
-    degraded.push("agents")
-  }
-  if (membersRes.error) {
-    console.error(`[resolve-team-agents] team_members read REFUSED: ${membersRes.error.message}`)
-    degraded.push("team_members")
-  }
-
-  const agents = (agentsRes.data ?? []) as Array<{ id: string; user_id: string; team_id: string | null }>
-  const memberships = ((membersRes.data ?? []) as Array<{
-    agent_id: string; team_id: string; is_active: boolean; effective_from: string | null; effective_to: string | null
-  }>)
-    .filter(isCurrentMembership)
-    .sort((a, b) => (b.effective_from ?? "").localeCompare(a.effective_from ?? ""))
-
-  // users.team_id, for the candidates only — the one source not already in hand.
-  const candidateUserIds = agents.map((a) => a.user_id)
-  const userTeamById = new Map<string, string | null>()
-  if (candidateUserIds.length > 0) {
-    const { data: userRows, error: userErr } = await client
-      .from("users")
-      .select("id, team_id")
-      .in("id", candidateUserIds)
-    if (userErr) {
-      console.error(`[resolve-team-agents] users read REFUSED: ${userErr.message}`)
-      degraded.push("users")
-    }
-    for (const u of (userRows ?? []) as Array<{ id: string; team_id: string | null }>) {
-      userTeamById.set(u.id, u.team_id)
-    }
-  }
-
-  const agentIds = agents
-    .filter((a) => {
-      const led = team.team_lead_id === a.user_id ? team.id : null
-      const member = memberships.find((m) => m.agent_id === a.id)?.team_id ?? null
-      return pickUserTeam(led, userTeamById.get(a.user_id) ?? null, member, a.team_id).teamId === teamId
-    })
-    .map((a) => a.id)
-
-  return { agentIds, degraded }
+  const tenant = await resolveTenantAgentTeams(client, team.brokerage_id)
+  if (!tenant.ok) return { agentIds: [], degraded: tenant.degraded }
+  return { agentIds: tenant.agents.filter((a) => a.teamId === teamId).map((a) => a.agentId), degraded: [] }
 }

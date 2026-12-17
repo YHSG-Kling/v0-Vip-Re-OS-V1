@@ -244,6 +244,10 @@ export function AgentOffboardingClient({ roster }: { roster: Agent[] }) {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2"><AlertTriangle className="h-5 w-5 text-amber-600" /> Deactivate {target.name}</CardTitle>
             <CardDescription>Review the book and choose how to hand it off. This cannot be undone automatically.</CardDescription>
+            <p className="text-sm text-muted-foreground">
+              {target.name} will be offered their own plan on an existing tier, starting when your payment for their seat ends, with 30 days to decide.
+              Nothing is charged to them unless they agree and pay. Your clients, deals and commission records stay with you.
+            </p>
           </CardHeader>
           <CardContent className="space-y-4">
             {loadingPlan && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading the agent&apos;s book…</div>}

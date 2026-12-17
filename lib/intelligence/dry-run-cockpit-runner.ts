@@ -37,9 +37,17 @@ export async function getPlannedDay(svc: Svc, brokerageId: string, untilHours = 
     if (!step?.channel) continue
 
     const { data: seq } = await svc.from("campaign_sequences").select("name").eq("id", e.sequence_id).maybeSingle()
-    const { data: c } = await svc.from("contacts")
+    // Wave 159 (159E1 follow-up 3): the contact is read IN THIS TENANT (the caller's session brokerage, app/actions/steer-my-day.ts)
+    // and a refused or empty read is "consent not loaded" — never "held by the gates".
+    const { data: c, error: cErr } = await svc.from("contacts")
       .select(`first_name, last_name, ${CONTACT_PREFERENCE_COLUMN}, ${CONTACT_CONSENT_COLUMNS}`)
-      .eq("id", e.contact_id).maybeSingle()
+      .eq("id", e.contact_id).eq("brokerage_id", brokerageId).maybeSingle()
+    const consent = { ...((c ?? {}) as Record<string, unknown>) } as PlannedTouchInput["consent"]
+    // A text or voice-drop step previews the evidence-backed answer (the ONE reader the send gate enforces), never the flag alone.
+    if (c && (step.channel === "sms" || step.channel === "voice_drop") && consent.tcpa_consent === true) {
+      const { phoneConsentEvidenceFor } = await import("@/lib/kernel/compliance/require-contact-consent")
+      consent.phone_consent_evidence = await phoneConsentEvidenceFor(svc as never, { brokerageId, contactId: e.contact_id, promotional: true })
+    }
 
     touches.push({
       contactId: e.contact_id,
@@ -48,7 +56,8 @@ export async function getPlannedDay(svc: Svc, brokerageId: string, untilHours = 
       scheduledAt: e.next_step_at,
       sequenceName: (seq as any)?.name ?? null,
       manager: touchpointManagerForChannel(step.channel),
-      consent: (c ?? {}) as any,
+      consent,
+      consentLoaded: !cErr && !!c,
     })
   }
   return assemblePlannedDay(touches)

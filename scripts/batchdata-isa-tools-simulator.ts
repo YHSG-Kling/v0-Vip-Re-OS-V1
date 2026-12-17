@@ -75,6 +75,18 @@ import {
   type ToolPersona,
 } from "../lib/ai-isa/persona-tool-policy"
 type BuyBoxMatchRow = Record<string, unknown>
+// Wave 158 follow-up (lane 158D): batchDataIsaTools is registry-gated (`batchdata:persona_dnc_tools`, SUSPENDED by BatchData's
+// §32 AI hold) and License-gated, so in production it returns {} for every persona today — proved in §0 below and in
+// scripts/wave158-d-guard.ts. Every persona / budget / tier rule in this file is still proved on the REAL function through its
+// proof seam: the row with its hold lifted, a fixture activation and fixture written AI rights (PROOF). A script may pass the
+// seam; no file under app/ or lib/ may (scripts/wave158-d-guard.ts holds that rule).
+import { PROVIDER_OPERATIONS, MCP_SPEC_LATEST } from "../lib/agentic-os/connector-registry"
+const PERSONA_ROW = PROVIDER_OPERATIONS.find((o) => o.id === "batchdata:persona_dnc_tools")
+const PROOF = {
+  operations: PROVIDER_OPERATIONS.map((o) => (o.id === "batchdata:persona_dnc_tools" ? { ...o, hold: null, specRevision: MCP_SPEC_LATEST } : o)),
+  activations: { "batchdata:persona_dnc_tools": { decidedBy: "owner" as const, decidedOn: "2026-12-03", basis: "simulator fixture" } },
+  contractedRights: { batchdata: { embeddedSaas: "permitted", aiProcessing: "permitted" } },
+}
 
 let pass = 0, fail = 0
 const ok = (cond: boolean, msg: string) => { if (cond) pass++; else { fail++; console.log(` ✗ ${msg}`) } }
@@ -91,18 +103,31 @@ function clearBatchDataEnv() {
   delete process.env.BATCHDATA_TOOL_MONTHLY_CAP_CENTS
 }
 
+// ─── 0. Wave 158 follow-up — the PRODUCTION surface is empty while BatchData's AI hold stands ───────────────────────────
+{
+  process.env.BATCHDATA_API_KEY = "test-fake-key-never-used-for-a-real-call"
+  process.env.BATCHDATA_TOOL_TIER = "full"
+  const prod = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-prod-0", outboundEligible: true })
+  ok(!!PERSONA_ROW && Object.keys(prod).length === 0, "wave 158: with a token configured, the outbound-eligible sphere persona gets ZERO BatchData tools while the §32 hold stands (no proof seam)")
+  const fixtureOn = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-prod-1", outboundEligible: true }, PROOF)
+  ok(Object.keys(fixtureOn).length === 3, "positive control: the SAME call with the fixture activation + written AI rights mounts the three DNC-purpose tools")
+  const noRights = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-prod-2", outboundEligible: true }, { operations: PROOF.operations, activations: PROOF.activations })
+  ok(Object.keys(noRights).length === 0, "wave 158: an ACTIVATED row without the written AI approval still offers nothing (the License decides what the model may receive)")
+  clearBatchDataEnv()
+}
+
 // ─── 1. Fail closed — no token, no tenant, no conversation key ───────────────────────────
 {
   clearBatchDataEnv()
-  const buyerEmpty = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "buyer", conversationKey: "conv-1" })
+  const buyerEmpty = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "buyer", conversationKey: "conv-1" }, PROOF)
   ok(Object.keys(buyerEmpty).length === 0, "no tools (buyer persona) when BATCHDATA_MCP_AUTH/BATCHDATA_API_KEY are both unset")
-  const investorEmpty = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "investor", conversationKey: "conv-2" })
+  const investorEmpty = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "investor", conversationKey: "conv-2" }, PROOF)
   ok(Object.keys(investorEmpty).length === 0, "no tools (investor persona) when BatchData's MCP token is unresolvable")
 
   process.env.BATCHDATA_API_KEY = "test-fake-key-never-used-for-a-real-call"
-  const noBrokerage = await batchDataIsaTools({ brokerageId: "", persona: "buyer", conversationKey: "conv-3" })
+  const noBrokerage = await batchDataIsaTools({ brokerageId: "", persona: "buyer", conversationKey: "conv-3" }, PROOF)
   ok(Object.keys(noBrokerage).length === 0, "§4: refuses a tenant-less call even with a token present")
-  const noConvKey = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "buyer", conversationKey: "" })
+  const noConvKey = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "buyer", conversationKey: "" }, PROOF)
   ok(Object.keys(noConvKey).length === 0, "refuses a conversation-less call even with a token present (ordering/budget state needs a key)")
 }
 
@@ -121,13 +146,13 @@ let sphereToolsEligible: Record<string, unknown> = {}
   // interaction is proved separately in section 6.
   process.env.BATCHDATA_TOOL_TIER = "full"
 
-  buyerTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "buyer", conversationKey: "conv-buyer-1", contactId: "contact-1" })
-  sellerTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "seller", conversationKey: "conv-seller-1", contactId: "contact-2" })
-  investorTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "investor", conversationKey: "conv-investor-1" })
-  renterTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "renter", conversationKey: "conv-renter-1" })
-  relocationTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "relocation", conversationKey: "conv-relocation-1" })
-  sphereToolsBlocked = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-sphere-1" }) // outboundEligible omitted → false
-  sphereToolsEligible = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-sphere-2", outboundEligible: true })
+  buyerTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "buyer", conversationKey: "conv-buyer-1", contactId: "contact-1" }, PROOF)
+  sellerTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "seller", conversationKey: "conv-seller-1", contactId: "contact-2" }, PROOF)
+  investorTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "investor", conversationKey: "conv-investor-1" }, PROOF)
+  renterTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "renter", conversationKey: "conv-renter-1" }, PROOF)
+  relocationTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "relocation", conversationKey: "conv-relocation-1" }, PROOF)
+  sphereToolsBlocked = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-sphere-1" }, PROOF) // outboundEligible omitted → false
+  sphereToolsEligible = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-sphere-2", outboundEligible: true }, PROOF)
 
   for (const persona of ["buyer", "seller", "investor", "renter", "relocation", "sphere"] as const) {
     ok(persona in PERSONA_TOOL_POLICY, `PERSONA_TOOL_POLICY names a policy for "${persona}"`)
@@ -138,7 +163,7 @@ let sphereToolsEligible: Record<string, unknown> = {}
   // mounts zero BatchData on it), and the registry FAILS CLOSED on the stale
   // persona word — the positive control that an unknown persona gets nothing.
   ok(!("vendor" in PERSONA_TOOL_POLICY), "TOMBSTONE (lane 77A): PERSONA_TOOL_POLICY has NO vendor row — a vendor is a seat, never a persona")
-  const staleVendorPersona = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "vendor" as unknown as ToolPersona, conversationKey: "conv-vendor-1", contactId: "contact-9" })
+  const staleVendorPersona = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "vendor" as unknown as ToolPersona, conversationKey: "conv-vendor-1", contactId: "contact-9" }, PROOF)
   ok(Object.keys(staleVendorPersona).length === 0, "FAIL CLOSED: the stale 'vendor' persona word gets ZERO BatchData tools (unknown persona → no allowlist, no cap, nothing)")
 
   const assertExact = (label: string, actual: Record<string, unknown>, expected: readonly string[]) => {
@@ -242,7 +267,7 @@ let sphereToolsEligible: Record<string, unknown> = {}
   process.env.BATCHDATA_API_KEY = "test-fake-key-never-used-for-a-real-call"
   process.env.BATCHDATA_ISA_BUDGET_CENTS = "1"
   process.env.BATCHDATA_TOOL_TIER = "full"
-  const budgetSphereTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-budget-1", outboundEligible: true })
+  const budgetSphereTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-budget-1", outboundEligible: true }, PROOF)
   const verifyPhoneTool = budgetSphereTools.verify_phone as { execute: (args: any) => Promise<any> } | undefined
   ok(!!verifyPhoneTool, "sphere persona (outbound-eligible) exposes verify_phone to call")
   if (verifyPhoneTool) {
@@ -371,10 +396,10 @@ let sphereToolsEligible: Record<string, unknown> = {}
   process.env.BATCHDATA_API_KEY = "test-fake-key-never-used-for-a-real-call"
   process.env.BATCHDATA_TOOL_TIER = "off"
   // Lane 79B: sphere (outbound-eligible) is now the ONLY persona with a non-empty allowlist.
-  const offTierTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-tier-off", outboundEligible: true })
+  const offTierTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-tier-off", outboundEligible: true }, PROOF)
   ok(Object.keys(offTierTools).length === 0, "batchDataIsaTools: \"off\" tier returns ZERO tools even for the outbound-eligible sphere persona, the one persona with a non-empty allowlist")
   process.env.BATCHDATA_TOOL_TIER = "lean"
-  const leanTierTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-tier-lean", outboundEligible: true })
+  const leanTierTools = await batchDataIsaTools({ brokerageId: "brokerage-1", persona: "sphere", conversationKey: "conv-tier-lean", outboundEligible: true }, PROOF)
   ok(Object.keys(leanTierTools).sort().join(",") === "check_dnc_status,check_tcpa_status,verify_phone", "POSITIVE CONTROL: the documented default \"lean\" tier still mounts the three DNC-purpose tools for an outbound-eligible sphere contact")
   delete process.env.BATCHDATA_TOOL_TIER
 }

@@ -17,6 +17,8 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { StatusChangeDialog, type StatusChange } from "@/components/status/status-change-dialog"
 import { OPEN_HOUSE_EVENT_STATUSES, statusLabel, type OpenHouseEventStatus } from "@/lib/kernel/status-override"
+// What a staff-ticked box does and does not unlock — one sentence for every door that records an attestation (pure module).
+import { STAFF_ATTESTATION_LIMIT } from "@/lib/contact-pipeline/staff-consent-attestation"
 import {
   Select,
   SelectTrigger,
@@ -392,12 +394,13 @@ function AttendeesTab({ eventId }: { eventId: string }) {
               />
             </div>
           </div>
-          {/* TCPA CONSENT — the control that governs the field above it.
-              This moved off app/actions/open-house.ts:recordAttendee, which
-              gated phone storage on consent and is now retired. Unchecked, the
-              kernel still records the check-in and the contact; it just keeps
-              no phone number, because a number the OS may not dial or text is
-              a liability rather than a lead. */}
+          {/* THE STAFF BOX — governs whether the field above is kept on the attendee row.
+              This moved off app/actions/open-house.ts:recordAttendee (retired). WAVE 159 (lane 159E1): it is
+              ticked by STAFF on the visitor's behalf, so it is recorded as the staff member's ATTESTATION
+              (lib/contact-pipeline/staff-consent-attestation.ts), never as the visitor's consent — the
+              attendee row's tcpa_consent stays false. The visitor's own consent is the kiosk's box, which
+              they tick themselves beside the wording it shows. Unchecked, the check-in and the contact are
+              still recorded; the attendee row keeps no phone number. */}
           <label className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-2">
             <input
               type="checkbox"
@@ -406,10 +409,11 @@ function AttendeesTab({ eventId }: { eventId: string }) {
               className="mt-0.5 h-3.5 w-3.5 shrink-0"
             />
             <span className="text-[11px] leading-snug text-amber-900">
-              This visitor gave permission to be called or texted at the number above.
+              I confirm this visitor told me they agree to be called at the number above.
+              <span className="block">{STAFF_ATTESTATION_LIMIT} At an open house, that is the sign-in screen they fill in themselves.</span>
               {!addForm.tcpaConsent && addForm.phone.trim() ? (
                 <strong className="block font-semibold">
-                  Without this, the check-in is still recorded — the phone number is not kept.
+                  Without this, the check-in is still recorded — the phone number is not kept on the check-in.
                 </strong>
               ) : null}
             </span>
@@ -708,7 +712,7 @@ function ActionsTab({
         sonnerToast.success(
           res.sent === 0
             ? "No eligible contacts found to invite"
-            : `Invites sent to ${res.sent} contact${res.sent !== 1 ? "s" : ""}`
+            : `Invites sent to ${res.sent} contact${res.sent !== 1 ? "s" : ""}${res.notSent ? ` — ${res.notSent} not sent (consent, suppression or no address)` : ""}`
         )
       } else {
         sonnerToast.error(res.error ?? "Failed to send invites")

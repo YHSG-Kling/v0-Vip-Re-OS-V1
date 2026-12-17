@@ -22,6 +22,7 @@ import PortalNav from "@/app/components/features/portal/base/PortalNav"
 import PortalUserMenu from "@/app/components/features/portal/base/PortalUserMenu"
 import PortalChatLauncher from "@/app/components/features/portal/ai/PortalChatLauncher"
 import { PortalNotificationBell } from "./components/PortalNotificationBell"
+import { VisitWebsiteButton } from "./components/VisitWebsiteButton"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { portalDisplayFor, readAccessibilityPreferences } from "@/lib/contacts/accessibility-preferences"
@@ -305,16 +306,21 @@ export default async function PortalLayout({
   // THE TENANT'S BRAND on its contact portal (wave 146, lane 146Z on lane 146H's Outside-lane 9 — ruling 16 "consistent
   // portal branding"): THE one brand cascade (lib/branding/resolve-brand-context.ts resolveBrandContext — brokerage name +
   // logo the brand wizard wrote), read only AFTER the access gate above, for the contact's OWN brokerage. A brand read that
-  // fails renders the portal unbranded (the palette defaults), never another tenant's mark.
+  // fails renders the portal unbranded (the palette defaults), never another tenant's mark. Wave 158 (lane 158K, T57): the
+  // contact's own agent is passed so the agent's OFFICE identity heads the portal in a multi-office tenant; the cascade reads
+  // that agent and office under the contact's brokerage only.
   const brand = contact.brokerage_id
-    ? await (await import("@/lib/branding/resolve-brand-context")).resolveBrandContext({ brokerageId: contact.brokerage_id as string }).catch(() => null)
+    ? await (await import("@/lib/branding/resolve-brand-context")).resolveBrandContext({ brokerageId: contact.brokerage_id as string, agentUserId: agentData?.user_id ?? null }).catch(() => null)
     : null
 
   return (
     <div className={`min-h-screen bg-background ${display.className}`.trim()} style={display.style}>
       <header className="border-b">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex flex-col gap-1">
+        {/* The row WRAPS: on a phone the greeting and the actions (website, bell, account) did not fit one line, and the
+            account button sat 39 px past the right edge at 390 and 69 px at 360 — the whole portal scrolled sideways
+            (measured on the running app, wave 159 lane ZP). The actions now drop under the greeting and stay right-aligned. */}
+        <div className="container mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <div className="flex min-w-0 flex-col gap-1">
             {brand ? (
               <div className="flex items-center gap-2">
                 {brand.visual.logoUrl ? (
@@ -336,7 +342,8 @@ export default async function PortalLayout({
               Your agent: {agentName}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
+            <VisitWebsiteButton contactId={contactId} />
             <PortalNotificationBell
               contactId={contactId}
               initialUnread={unreadNotifications ?? 0}
@@ -347,10 +354,16 @@ export default async function PortalLayout({
       </header>
 
       <Suspense fallback={<NavSkeleton />}>
-        <PortalNav items={navItems as any} />
+        <PortalNav items={navItems} />
       </Suspense>
 
       <main className="container mx-auto px-4 py-8">{children}</main>
+
+      {/* Launcher clearance (wave 159 round QZ, lane FE — the portal twin of app-shell.tsx's block): the "Call me back" pill
+          sits fixed at bottom 96 px with its top ~134 px up (≈180 px when the "Live" button stacks above it), and at the end
+          of the page it covered the last card's "View Details" (buyer) and "View Documents" (seller). In flow after main, this
+          block lets the end of every portal page scroll clear of it. */}
+      <div aria-hidden="true" data-launcher-clearance="" className={agentHasDIDAvatar ? "h-40" : "h-28"} />
 
       <PortalChatLauncher
         contact={contact}

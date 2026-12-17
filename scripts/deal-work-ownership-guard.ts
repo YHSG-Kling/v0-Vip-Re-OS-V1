@@ -56,10 +56,15 @@ async function main() {
   check("the OWNING AGENT leads its active deal (representation / negotiation / decisions) and assists — no compliance note, no closing approval", agent.role === "owning_agent" && agent.capabilities.actAsAgent && agent.capabilities.assist && !agent.capabilities.annotate && !agent.capabilities.closingApproval)
   const agentClosed = r({ isOwningAgent: true, dealStatus: "closed", dealStage: "CLOSED" })
   check("…on a CLOSED deal the agent still reads but no longer acts or assists", agentClosed.capabilities.read && !agentClosed.capabilities.actAsAgent && !agentClosed.capabilities.assist)
-  const tc = r({ userType: "tc" })
-  check("a TC seat on an ACTIVE deal: reads, assists, flags — NEVER acts as the agent, no compliance note, no closing approval", tc.role === "assisting_tc" && tc.capabilities.read && tc.capabilities.assist && tc.capabilities.flag && !tc.capabilities.actAsAgent && !tc.capabilities.annotate && !tc.capabilities.closingApproval)
-  const tcClosed = r({ userType: "tc", dealStatus: "closed", dealStage: "CLOSED" })
+  // OWNER RULING OC-5 (wave 159 resume, lane 159A0, 2026-12-07) REPLACES "a TC seat on an ACTIVE deal" (a bare `tc` seat earned
+  // the role on every deal): a named coordinator works only the deals explicitly ASSIGNED to it. The capabilities are unchanged
+  // and asserted on the ASSIGNED coordinator; the bare seat is now refused.
+  const tc = r({ userType: "tc", isAssignedTc: true })
+  check("an ASSIGNED TC on an ACTIVE deal: reads, assists, flags — NEVER acts as the agent, no compliance note, no closing approval", tc.role === "assisting_tc" && tc.capabilities.read && tc.capabilities.assist && tc.capabilities.flag && !tc.capabilities.actAsAgent && !tc.capabilities.annotate && !tc.capabilities.closingApproval)
+  const tcClosed = r({ userType: "tc", isAssignedTc: true, dealStatus: "closed", dealStage: "CLOSED" })
   check("…on a CLOSED deal the TC reads but no longer assists", tcClosed.capabilities.read && !tcClosed.capabilities.assist)
+  const tcBare = r({ userType: "tc" }), tcGrant = r({ grantedRoles: ["tc"] })
+  check("NEG (OC-5) a bare `tc` seat, and a `tc` grant, NOT assigned to the deal hold no role on it (no adjacent deal)", tcBare.role === "none" && !tcBare.capabilities.read && tcGrant.role === "none" && !tcGrant.capabilities.read)
   check("the deal's ASSIGNED coordinator (transactions.coordinator_id / transaction_assignments) assists even without a tc seat", r({ isAssignedTc: true }).role === "assisting_tc" && r({ isAssignedTc: true }).capabilities.assist)
   const comp = r({ userType: "compliance_officer" })
   check("COMPLIANCE inspects and annotates, verifies lender evidence and decides closing approval — never assists as staff or acts as the agent", comp.role === "compliance_reviewer" && comp.capabilities.annotate && comp.capabilities.closingApproval && comp.capabilities.verifyLenderEvidence && !comp.capabilities.assist && !comp.capabilities.actAsAgent)

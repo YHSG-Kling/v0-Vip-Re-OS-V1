@@ -11,14 +11,24 @@
  * - agentId MUST be agents.id (contacts.agent_id FK semantics per migration 111 —
  *   a users.id here makes the contact INVISIBLE to the agent's CRM via RLS).
  * - Do NOT copy internal pipeline fields (enrichment_status etc.).
+ * - ONE CONVERSION (wave 159 QZ10, lane QM1): this is the ONLY lead→contact writer. lib/kernel/crm.ts convertLeadToContact
+ *   (the lead desk's manual door) used to build its own lossy contact from five fields and asserted a TCPA consent the
+ *   person never gave; it now converts through here (tombstone there). A duplicate retry or a concurrent converter gets
+ *   the existing contact back (`reused`), never a second one. Consent is CARRIED, never created. A person who is ALREADY an
+ *   active contact of the brokerage (the dedupe's named survivor, the same email, the same number) is LINKED, not duplicated:
+ *   empty fields filled, every stop kept or made stricter, consent never adopted (`linkedExisting`). Each conversion is one
+ *   agent_action_ledger row (LAW 5).
+ * - ONE FIELD DICTIONARY: LEAD_CONTACT_FIELD_DICTIONARY (at the foot of this file) says what happens to every column of both tables.
  */
 
-import { peopleDataProfileToContactColumns } from '@/lib/lead-pipeline/enrichment-column-map'
+import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS } from '@/lib/lead-pipeline/enrichment-column-map'
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
 import { resolveLeadAcquisitionCost } from './acquisition-cost'
 import { ENUM_VOCABULARIES, normalizeEnumValue } from '@/lib/data-steward/value-normalizer'
-import { canonicalContactType, isStorableContactType } from "@/lib/contact-types"
+import { canonicalContactType, isStorableContactType, writableContactType } from "@/lib/contact-types"
 import { normalizeContactPersona } from "@/lib/campaigns/contact-sources"
+import { pickUserOffice } from "@/lib/kernel/resolve-user-office"
+import { withActionLedger } from "@/lib/kernel/action-ledger"
 // NOTE: `queueContactEnrichment` is imported DYNAMICALLY at its call site below,
 // not statically at module scope. lib/enrichment/contact-enrichment-core.ts is
 // `server-only` (it holds the service client and the paid PeopleData/OSINT
@@ -35,6 +45,71 @@ export interface ContactCreationData {
   /** agents.id of the assigned agent (NOT users.id). */
   agentId: string
   brokerageId: string
+  /** WHO started this conversion — the action ledger row's actor (LAW 5). A seat's door names itself and passes the SESSION's
+   *  user; absent = the AI ISA's automatic lanes (Engine 2 handleLeadAssigned, the booking door), which the ai_isa manager owns. */
+  initiatedBy?: { door: string; userId?: string | null } | null
+}
+
+/** The promotion marker every converted contact's notes START with (the reuse probe and the intent-phrase rollup read it). */
+const PROMOTION_MARKER = "Promoted from lead "
+
+/** What a conversion returns. `reused` = this lead was already a contact (a duplicate retry, or a concurrent converter won):
+ *  the contact named is the one that exists, nothing new was written. `carry.pending` names every person fact the conversion
+ *  could not carry because its column is not on one of the two tables yet (owner SQL packets m1505–m1508). */
+interface PendingCarry {
+  /** `table.column` that does not exist yet (machine key — logs and guards, never shown to a person). */
+  field: string
+  /** The owner SQL packet that adds it. */
+  packet: string
+  /** Plain words for the kind of fact (shown to a person). */
+  group: string
+}
+export interface ContactCreationResult {
+  contactId?: string
+  error?: string
+  reused?: boolean
+  carry?: { pending: PendingCarry[]; warnings: string[] }
+  /** The person was ALREADY an active contact of this brokerage (the dedupe's named survivor, the same email, or the same
+   *  number on either line): the lead was linked to that contact, only its EMPTY fields were filled (`filled` — the contact
+   *  columns, machine keys for the ledger and the logs, never shown to a person), every stop kept or made stricter, and no
+   *  consent adopted. */
+  linkedExisting?: { matchedBy: "named duplicate" | "same email" | "same phone number"; filled: string[] }
+}
+
+/** Has this lead already become a contact? The lead's own link first (leads.contact_id), then the promotion marker (a contact
+ *  written before the link landed). A refused read REFUSES the conversion: "could not check" must never read as "not yet". */
+async function priorConversion(supabase: any, data: ContactCreationData): Promise<{ contactId: string | null; error?: string }> {
+  const { data: row, error } = await supabase
+    .from("leads").select("contact_id").eq("id", data.leadId).eq("brokerage_id", data.brokerageId).maybeSingle()
+  if (error) return { contactId: null, error: `Could not confirm this lead is not already a contact: ${error.message}` }
+  const linked = (row as { contact_id?: string | null } | null)?.contact_id ?? null
+  if (linked) return { contactId: linked }
+  const { data: marked, error: markErr } = await supabase
+    .from("contacts").select("id").eq("brokerage_id", data.brokerageId)
+    .like("notes", `${PROMOTION_MARKER}${data.leadId}%`).limit(1).maybeSingle()
+  if (markErr) return { contactId: null, error: `Could not confirm this lead is not already a contact: ${markErr.message}` }
+  return { contactId: (marked as { id?: string } | null)?.id ?? null }
+}
+
+/** Link the lead to a contact ONLY IF nothing linked it first, and say who holds the link now. */
+async function linkLeadToContact(
+  supabase: any,
+  data: ContactCreationData,
+  contactId: string,
+): Promise<{ winner: string | null; ours?: boolean; warning?: string }> {
+  const now = new Date().toISOString()
+  const { data: rows, error } = await supabase
+    .from("leads")
+    .update({ contact_id: contactId, converted_at: now, updated_at: now })
+    .eq("id", data.leadId).eq("brokerage_id", data.brokerageId).is("contact_id", null)
+    .select("id")
+  if (error) return { winner: null, warning: `The lead was not linked to contact ${contactId} (the history carry stamps the link next): ${error.message}` }
+  if (Array.isArray(rows) && rows.length === 1) return { winner: contactId, ours: true }
+  const { data: row, error: readErr } = await supabase
+    .from("leads").select("contact_id").eq("id", data.leadId).eq("brokerage_id", data.brokerageId).maybeSingle()
+  if (readErr) return { winner: null, warning: `Could not read who holds lead ${data.leadId}'s link: ${readErr.message}` }
+  const winner = (row as { contact_id?: string | null } | null)?.contact_id ?? null
+  return winner ? { winner } : { winner: null, warning: `The link for lead ${data.leadId} matched no row — it was not linked to contact ${contactId}.` }
 }
 
 /**
@@ -99,10 +174,13 @@ export function resolveContactType(
   // is a silent DEMOTION: they lose the lifetime lane, the sphere roster and the
   // referral radar. canonicalContactType is the one place a retired spelling is
   // resolved (lib/contact-types.ts).
-  const carriedForward = canonicalContactType(leadType)
+  // WAVE 159 (lane 159T, OC-14): a promoted Contact carries ONE OF THE FOUR types — the carried-forward / normalized
+  // spelling goes through THE one mapping (writableContactType), so a lead_type of 'sphere' / 'vendor' / 'other' becomes
+  // "not set" (NULL), never a fifth type. (A vendor never reaches this promoter: leads are consumer acquisition records.)
+  const carriedForward = writableContactType(canonicalContactType(leadType))
   if (carriedForward) return carriedForward as ContactType
 
-  const normalized = normalizeEnumValue('contact_type', leadType).value as ContactType | null
+  const normalized = writableContactType(normalizeEnumValue('contact_type', leadType).value) as ContactType | null
   // FINAL CLAMP. The normalizer is the SAME vocabulary the CHECK enforces, but it is
   // reached through a synonym table that a future edit could widen, so the result is
   // re-tested against what the database will actually store before it is returned —
@@ -115,9 +193,75 @@ export function resolveContactType(
 export async function createContactFromLead(
   supabase: any,
   data: ContactCreationData
-): Promise<{ contactId?: string; error?: string }> {
+): Promise<ContactCreationResult> {
+  // LAW 5 (wave 159 QZ10 follow-up, lane QM1) — A CONVERSION LEAVES EVIDENCE. Every door's conversion is claimed → run → settled
+  // on agent_action_ledger: who started it (the session's user at a seat's door; the ai_isa manager on the automatic lanes),
+  // why, which lead, and what happened — a new contact, the lead linked to the contact the person already was (which one, by
+  // what match, which empty fields were filled), or "already a contact". UNKEYED on purpose: the conversion's own once-only rule
+  // is the compare-and-set link below, so a ledger that cannot write degrades to an unledgered conversion (said in the log by
+  // the ledger) rather than refusing a qualified person their agent.
+  const seat = data.initiatedBy ?? null
+  return withActionLedger<ContactCreationResult>(
+    {
+      brokerageId: data.brokerageId,
+      action: "lead.lifecycle.convert",
+      actor: seat?.userId ? { type: "user", userId: seat.userId } : seat ? { type: "system" } : { type: "manager", managerKey: "ai_isa" },
+      subject: { type: "lead", id: data.leadId },
+      reasonCode: seat ? "HUMAN_REQUESTED" : null,
+      reasonDetail: seat ? `converted by hand at the ${seat.door}${seat.userId ? "" : " (the session's user could not be resolved)"}` : "the AI ISA's automatic conversion of a qualified lead",
+      riskClass: "LOW_RISK_WRITE",
+      detail: { door: seat?.door ?? "automatic", agent_id: data.agentId },
+    },
+    () => convertLeadOnce(supabase, data),
+    {
+      settle: (r) => r.error || !r.contactId
+        ? { status: "failed", outcome: "conversion_refused", error: r.error ?? "no contact came back" }
+        : {
+            status: "executed",
+            outcome: r.linkedExisting ? "linked_existing_contact" : r.reused ? "already_a_contact" : "contact_created",
+            governancePatch: { conversion: { contact_id: r.contactId, matched_by: r.linkedExisting?.matchedBy ?? null, filled: r.linkedExisting?.filled ?? null, not_carried: (r.carry?.pending ?? []).map((p) => p.field) } },
+          },
+      replay: (claim) => ({
+        error: claim.kind === "refused"
+          ? `The conversion was refused by the action ledger, so nothing was written: ${claim.error}`
+          : `An identical conversion is already ${claim.kind === "in_flight" ? "in progress" : "recorded"} — not repeated.`,
+      }),
+    },
+    { client: supabase },
+  )
+}
+
+async function convertLeadOnce(
+  supabase: any,
+  data: ContactCreationData
+): Promise<ContactCreationResult> {
+
+  // Z10 (wave 159, round Z, lane ZL) — A LEAD BELONGS TO ITS BROKERAGE. The contact is stamped `brokerage_id: data.brokerageId`,
+  // and nothing checked that the lead being converted is THAT brokerage's: a caller holding tenant A's lead row and tenant B's id
+  // promoted A's person into B's book — cross-tenant promotion with no transfer. The only lawful way a lead crosses tenants is the
+  // platform's distribution (lib/platform/distribution-engine.ts distributePlatformLead stamps leads.brokerage_id first), so a
+  // lead with no brokerage yet (a platform lead still parked) or another brokerage's is REFUSED here, before anything is written.
+  const leadTenant = (data.lead as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!data.brokerageId || leadTenant !== data.brokerageId) {
+    return {
+      error: leadTenant
+        ? "This lead belongs to another brokerage — it cannot become a contact here without a transfer."
+        : "This lead has not been placed with a brokerage yet — it cannot become a contact until it is distributed.",
+    }
+  }
 
   try {
+    // QZ10 (wave 159, round QZ, lane QM1) — ONE CONTACT PER LEAD, EVEN UNDER A DUPLICATE RETRY. A double click, a retried
+    // request, or the manual desk and the automatic lane reaching the same lead made a second contact for one person: nothing
+    // here asked whether the lead had already converted. The lead's link is read FRESH (never the row the caller holds) and
+    // an existing contact is handed back as `reused`, with nothing written.
+    const prior = await priorConversion(supabase, data)
+    if (prior.error) return { error: prior.error }
+    if (prior.contactId) {
+      const relink = await linkLeadToContact(supabase, data, prior.contactId)
+      return { contactId: prior.contactId, reused: true, carry: { pending: [], warnings: relink.warning ? [relink.warning] : [] } }
+    }
+
     // LEAD-COST TRACKING (owner ruling, wave 65: "...where they came from for
     // lead cost tracking"). Resolved BEFORE the insert so the TENANT-paid figure
     // (lane 88B: the tenant's own campaign cost share — raw cost_per_record and
@@ -156,13 +300,24 @@ export async function createContactFromLead(
     {
       const { data: agentRow, error: agentRowError } = await supabase
         .from("agents")
-        .select("location_id, team_id")
+        .select("location_id, team_id, user_id")
         .eq("id", data.agentId)
         .maybeSingle()
       // Read, not swallowed (CLAUDE.md §3): a refused read leaves the scope null as before, but it is SAID — a converted
       // contact invisible to its office's scoped views must leave a trace.
       if (agentRowError) console.error(`[createContactFromLead] agent scope read refused for agent ${data.agentId} — location/team left null: ${agentRowError.message}`)
-      agentLocationId = agentRow?.location_id ?? null
+      // Z11 OFFICE TRANSFER (wave 159, round Z, lane ZL): the office a NEW contact is stamped with is the office its agent works
+      // out of NOW — the person's office first, then the agent row's (the one precedence, pickUserOffice in
+      // lib/kernel/resolve-user-office.ts). An office move pins users.location_id (lib/kernel/tenant-creation.ts placeSeat), so
+      // reading only agents.location_id stamped every contact converted after a move with the OLD office.
+      let userLocationId: string | null = null
+      if (agentRow?.user_id) {
+        const { data: u, error: uErr } = await supabase
+          .from("users").select("location_id").eq("id", agentRow.user_id).eq("brokerage_id", data.brokerageId).maybeSingle()
+        if (uErr) console.error(`[createContactFromLead] agent's office read refused for agent ${data.agentId} — using the agent row's office: ${uErr.message}`)
+        userLocationId = (u as { location_id?: string | null } | null)?.location_id ?? null
+      }
+      agentLocationId = pickUserOffice(userLocationId, agentRow?.location_id ?? null).locationId
       agentTeamId = agentRow?.team_id ?? null
     }
 
@@ -413,16 +568,85 @@ export async function createContactFromLead(
       updated_at: new Date().toISOString()
     }
 
+    // QZ10 — THE PENDING HALF OF THE DICTIONARY. Each person fact the dictionary lists as `pending` is carried LINE TO LINE
+    // when the lead row holds it: the primary line's type / status / verification travel only onto the primary line, the
+    // secondary line's only onto the secondary line — a permission or a verification is never moved from one number to the
+    // other. A null is not written (contacts.phone_status is NOT NULL with a default, and "unknown" is not "no"). A fact whose
+    // LEAD column does not exist yet (m1505 / m1508 not applied) is absent from the row and named in `pending`; a fact whose
+    // CONTACT column does not exist yet (m1506 / m1507) is attempted only when the lead holds a value, and a refusal naming that
+    // column (42703 / PGRST204) re-writes the contact without it and names it — the contact itself is never lost for it.
+    const pending: PendingCarry[] = []
+    const warnings: string[] = []
+    const pendingContactCols: string[] = []
+    const carried: Record<string, unknown> = {}
+    for (const [col, p] of Object.entries(LEAD_CONTACT_FIELD_DICTIONARY.pending)) {
+      const onLead = data.lead != null && Object.prototype.hasOwnProperty.call(data.lead, col)
+      if (!onLead) {
+        if (p.missing === "leads") pending.push({ field: `leads.${col}`, packet: p.packet, group: p.group })
+        continue
+      }
+      const value = data.lead[col]
+      if (value === null || value === undefined) continue
+      carried[col] = value
+      if (p.missing === "contacts") pendingContactCols.push(col)
+    }
+
+    // QZ10 follow-up (integrator, owner capability preserved) — THE PERSON MAY ALREADY BE A CONTACT. The manual door used to ride
+    // the capture writer's dedupe, which merged a lead into the tenant's existing contact with the same email or phone; the one
+    // conversion keeps that: an ACTIVE contact of THIS brokerage that the dedupe named (leads.duplicate_of_contact_id), or that
+    // holds the same email, or the same number on either line, is the one the lead becomes — linked, never a second row. A
+    // refused match read REFUSES the conversion ("could not check" is never "no match").
+    const match = await findExistingContact(supabase, data)
+    if (match.error) return { error: match.error }
+    if (match.own) {
+      const relink = await linkLeadToContact(supabase, data, match.own)
+      return { contactId: match.own, reused: true, carry: { pending: [], warnings: relink.warning ? [relink.warning] : [] } }
+    }
+    if (match.row) return await linkLeadToExistingContact(supabase, data, match, { ...contactData, ...carried }, pending)
+
     // tenant anchor (scope burn-down): pin the insert to the promoting lead's
     // brokerage at the call site (contactData carries the same value).
-    const { data: contact, error } = await supabase
-      .from("contacts")
-      .insert({ ...contactData, brokerage_id: data.brokerageId })
-      .select()
-      .single()
+    let payload: Record<string, unknown> = { ...contactData, ...carried, brokerage_id: data.brokerageId }
+    let contact: { id: string } | null = null
+    for (let attempt = 0; attempt <= pendingContactCols.length; attempt++) {
+      const { data: row, error } = await supabase
+        .from("contacts")
+        // The tenant pin is written AT the insert (not only inside `payload`): a column dropped on retry can never be this one.
+        .insert({ ...payload, brokerage_id: data.brokerageId })
+        .select()
+        .single()
+      if (!error) { contact = row; break }
+      const message = String(error.message ?? "")
+      const absentColumnRefusal = error.code ? ["42703", "PGRST204"].includes(String(error.code)) : /does not exist|schema cache/.test(message)
+      const absentContactColumn = absentColumnRefusal ? pendingContactCols.find((c) => c in payload && message.includes(c)) : undefined
+      if (!absentContactColumn) throw new Error(`Failed to create contact: ${message}`)
+      const p = LEAD_CONTACT_FIELD_DICTIONARY.pending[absentContactColumn as keyof typeof LEAD_CONTACT_FIELD_DICTIONARY.pending]
+      pending.push({ field: `contacts.${absentContactColumn}`, packet: p.packet, group: p.group })
+      const { [absentContactColumn]: _dropped, ...rest } = payload
+      payload = rest
+    }
+    if (!contact) throw new Error("Failed to create contact: no row came back")
 
-    if (error) {
-      throw new Error(`Failed to create contact: ${error.message}`)
+    // QZ10 — THE LINK IS THE COMMIT POINT. The lead is linked to this contact only if no other conversion linked it first
+    // (`contact_id IS NULL` in the same UPDATE, rows counted — CLAUDE.md §3: an UPDATE that matches nothing also resolves).
+    // Two conversions racing for one lead both insert; exactly one link lands. The loser removes the contact it just wrote
+    // (counted) and hands back the winner's, so one person is one contact.
+    const link = await linkLeadToContact(supabase, data, contact.id)
+    if (link.warning) warnings.push(link.warning)
+    if (link.winner && link.winner !== contact.id) {
+      const { data: removed, error: removeErr } = await supabase
+        .from("contacts").delete().eq("id", contact.id).eq("brokerage_id", data.brokerageId).select("id")
+      if (removeErr || !Array.isArray(removed) || removed.length !== 1) {
+        warnings.push(
+          `A second contact (${contact.id}) was written for lead ${data.leadId} while another conversion linked it to ${link.winner}, ` +
+            `and it could not be removed: ${removeErr?.message ?? `the delete matched ${Array.isArray(removed) ? removed.length : 0} rows`}.`,
+        )
+      }
+      for (const w of warnings) console.error(`[createContactFromLead] ${w}`)
+      return { contactId: link.winner, reused: true, carry: { pending: [], warnings } }
+    }
+    if (pending.length > 0) {
+      console.warn(`[createContactFromLead] lead ${data.leadId}: not carried until the owner packets are applied — ${pending.map((p) => `${p.field} (${p.packet})`).join(", ")}`)
     }
 
     // acquisition_cost — an ISOLATED best-effort UPDATE, deliberately NOT part
@@ -462,7 +686,7 @@ export async function createContactFromLead(
       )
       .catch(() => {})
 
-    return { contactId: contact.id }
+    return { contactId: contact.id, reused: false, carry: { pending, warnings } }
 
   } catch (error: any) {
     console.error("[createContactFromLead] Error:", error)
@@ -471,3 +695,309 @@ export async function createContactFromLead(
     }
   }
 }
+
+// ─── THE PERSON WHO IS ALREADY A CONTACT (wave 159 QZ10 follow-up, lane QM1) ────────────────────────────────────────────────
+// Capability carried over from the manual door's old route (lib/contact-pipeline/contact-capture.ts captureContact's dedupe
+// merge): a lead whose person is already an active contact of the brokerage is LINKED to that contact. The contact keeps every
+// value it holds; only empty fields are filled from the lead; a stop (opt-out, do-not-call, call stop) on EITHER record stays —
+// the stricter of the two always wins and nothing is cleared; consent is never adopted, upgraded or overwritten.
+
+/** A contact no longer worked is never the record a lead becomes (contacts_status_check's closed states). */
+const CLOSED_CONTACT_STATUSES = new Set(["archived", "deleted", "inactive"])
+/** The digits of a telephone number. */
+const phoneDigitsOf = (v: unknown): string => String(v ?? "").replace(/\D/g, "")
+/** The ten digits of a North American number ("" when the value is not one). */
+const tenOf = (v: unknown): string => { const d = phoneDigitsOf(v); const t = d.length === 11 && d.startsWith("1") ? d.slice(1) : d; return t.length === 10 ? t : "" }
+/** The key two numbers are compared on: the ten digits, or every digit for a number that is not North American. */
+const lineKey = (v: unknown): string => tenOf(v) || phoneDigitsOf(v)
+/** The spellings a stored number is commonly written in: contacts.phone_secondary has no digits column, so it is asked as text. */
+function phoneSpellings(raw: unknown): string[] {
+  const t = tenOf(raw)
+  if (!t) return String(raw ?? "").trim() ? [String(raw).trim()] : []
+  const [a, b, c] = [t.slice(0, 3), t.slice(3, 6), t.slice(6)]
+  return [...new Set([String(raw).trim(), t, `1${t}`, `+1${t}`, `${a}-${b}-${c}`, `(${a}) ${b}-${c}`, `(${a})${b}-${c}`, `${a}.${b}.${c}`, `${a} ${b} ${c}`,
+    `1-${a}-${b}-${c}`, `+1-${a}-${b}-${c}`, `+1 ${a} ${b} ${c}`, `+1 (${a}) ${b}-${c}`, `+1 ${a}-${b}-${c}`, `1 (${a}) ${b}-${c}`, `+1.${a}.${b}.${c}`])]
+}
+const isEmptyValue = (v: unknown): boolean =>
+  v === null || v === undefined || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && v.length === 0) ||
+  (typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0)
+
+type ContactMatch = { error?: string; own?: string; row?: Record<string, any>; matchedBy?: NonNullable<ContactCreationResult["linkedExisting"]>["matchedBy"] }
+
+/** The stops a merge OR's together — an opt-out, do-not-call or call stop on EITHER record stays; nothing is ever cleared. */
+const STOP_FLAGS = ["email_opt_out", "sms_opt_out", "phone_opt_out", "direct_mail_opt_out", "dnc_status", "call_stop_flag", "ai_outreach_paused"] as const
+/** One telephone line's columns (the same names on a lead once m1505 lands, and on a contact — m202 gates the second line on its own). */
+const LINE_COLUMNS = {
+  primary: { number: "phone", type: "phone_type", status: "phone_status", verified: "phone_verified", validatedAt: "phone_validated_at", verificationDate: "phone_verification_date", dncVerifiedAt: "dnc_verified_at", dnc: "dnc_status", optOut: "phone_opt_out" },
+  secondary: { number: "phone_secondary", type: "phone_secondary_type", status: "phone_secondary_status", verified: "phone_secondary_verified", dnc: "phone_secondary_dnc_status", optOut: "phone_secondary_opt_out" },
+} as const
+/** Plain words for the identity fields a kept-versus-seen difference is reported on (the agent reads the note). */
+const KEPT_LABELS: Record<string, string> = { first_name: "first name", last_name: "last name", email: "email", address: "address", city: "city", zip_code: "ZIP code", mailing_address: "mailing address" }
+
+/** What linking a lead to an existing contact writes on that contact: fill-if-empty, stops stricter, consent untouched. */
+function planLinkToExisting(
+  c: Record<string, any>, incoming: Record<string, unknown>, lead: Record<string, any>, pendingIn: PendingCarry[],
+  matchedBy: string, now: string,
+): { patch: Record<string, unknown>; filled: string[]; pending: PendingCarry[] } {
+  const patch: Record<string, unknown> = {}
+  const filled: string[] = []
+  const kept: string[] = []
+  const pending = [...pendingIn]
+  const cur = (k: string): unknown => (k in patch ? patch[k] : c[k])
+  const fill = (k: string, v: unknown) => {
+    if (isEmptyValue(v)) return
+    if (!isEmptyValue(cur(k))) {
+      if (KEPT_LABELS[k] && String(cur(k)).trim().toLowerCase() !== String(v).trim().toLowerCase()) kept.push(`the ${KEPT_LABELS[k]} "${cur(k)}" (the lead said "${v}")`)
+      return
+    }
+    patch[k] = v
+    filled.push(k)
+  }
+  const consent = (k: string) => /^tcpa_|consent/.test(k)
+  const stopKeys = new Set<string>([...STOP_FLAGS, "opted_out_at", "opt_out_channels", "opt_out_reason", "opt_out_source"])
+  const lineKeys = new Set<string>(Object.values(LINE_COLUMNS).flatMap((l) => Object.values(l) as string[]))
+  const never = new Set(["id", "contact_id", "brokerage_id", "created_at", "updated_at", "status", "lifecycle_state", "notes", "isa_reengage_allowed", "agent_id", "location_id", "team_id"])
+  const pendingDict = LEAD_CONTACT_FIELD_DICTIONARY.pending as Record<string, { missing: string; packet: string; group: string }>
+  // 1. Every other carried fact: only where the contact holds nothing.
+  for (const [k, v] of Object.entries(incoming)) {
+    if (never.has(k) || consent(k) || stopKeys.has(k) || lineKeys.has(k)) continue
+    const p = pendingDict[k]
+    if (p?.missing === "contacts" && !(k in c)) { if (!isEmptyValue(v)) pending.push({ field: `contacts.${k}`, packet: p.packet, group: p.group }); continue }
+    fill(k, v)
+  }
+  // 2. The owner only when the contact has none (the agent, and that agent's office and team, as one).
+  if (isEmptyValue(c.agent_id)) for (const k of ["agent_id", "location_id", "team_id"]) fill(k, incoming[k])
+  // 3. Stops: the stricter of the two records wins, and nothing is cleared.
+  for (const k of STOP_FLAGS) if (incoming[k] === true && c[k] !== true) { patch[k] = true; filled.push(k) }
+  const priorChannels = Array.isArray(c.opt_out_channels) ? (c.opt_out_channels as unknown[]) : []
+  const channels = [...new Set([...priorChannels, ...(Array.isArray(incoming.opt_out_channels) ? (incoming.opt_out_channels as unknown[]) : [])])]
+  if (channels.length > priorChannels.length) { patch.opt_out_channels = channels; filled.push("opt_out_channels") }
+  for (const k of ["opted_out_at", "opt_out_reason", "opt_out_source"]) fill(k, incoming[k])
+  // 4. Each of the lead's numbers lands on the contact line that holds the same number (or an empty line); its facts go ONLY
+  //    to that line — a verification or a permission never moves from one number to another — and its stops make that line stricter.
+  for (const side of ["primary", "secondary"] as const) {
+    const L = LINE_COLUMNS[side] as Record<string, string>
+    const num = lead[L.number]
+    const key = lineKey(num)
+    if (!key) continue
+    let target: "primary" | "secondary" | null = key === lineKey(cur("phone")) ? "primary" : key === lineKey(cur("phone_secondary")) ? "secondary" : null
+    if (!target) {
+      if (isEmptyValue(cur("phone"))) { patch.phone = num; filled.push("phone"); target = "primary" }
+      else if (isEmptyValue(cur("phone_secondary"))) { patch.phone_secondary = num; filled.push("phone_secondary"); target = "secondary" }
+      else { kept.push(`both of this record's phone lines (the lead's number ${num} was not added)`); continue }
+    }
+    const T = LINE_COLUMNS[target] as Record<string, string>
+    for (const f of ["type", "status", "verified", "validatedAt", "verificationDate", "dncVerifiedAt"]) if (L[f] && T[f] && L[f] in lead) fill(T[f], lead[L[f]])
+    for (const f of ["dnc", "optOut"]) if (lead[L[f]] === true && cur(T[f]) !== true) { patch[T[f]] = true; filled.push(T[f]) }
+  }
+  // 5. Provenance on the record the agent reads: when, why this record, what changed, what was kept, and that consent was not adopted.
+  const consentNote = incoming.tcpa_consent === true && c.tcpa_consent !== true ? " The lead's consent record was not adopted; this contact's own consent stands." : ""
+  const leadNotes = String(lead.notes ?? "").trim()
+  const why = matchedBy === "named duplicate" ? "the duplicate check named this record" : matchedBy === "same email" ? "same email address" : matchedBy
+  const line = `Linked from a lead on ${now.slice(0, 10)} (${why}): ` +
+    `${filled.length ? `filled ${filled.length} empty field${filled.length === 1 ? "" : "s"}` : "no empty field to fill"}; nothing on this record was overwritten.` +
+    `${kept.length ? ` Kept ${kept.join("; ")}.` : ""}${consentNote}`
+  const priorNotes = String(c.notes ?? "")
+  patch.notes = [priorNotes.trim() || null, line, leadNotes && !priorNotes.includes(leadNotes) ? `From the lead: ${leadNotes}` : null].filter(Boolean).join("\n")
+  patch.updated_at = now
+  return { patch, filled, pending }
+}
+
+/** Link the lead to the contact its person already is: the link FIRST (the same compare-and-set as a new contact's — the commit
+ *  point), then the fill on the contact (tenant-pinned, rows counted). A refused fill UNDOES the link, so a lead is either linked
+ *  with its facts carried or left as it was — never linked to a record its facts never reached. */
+async function linkLeadToExistingContact(
+  supabase: any, data: ContactCreationData, match: ContactMatch, incoming: Record<string, unknown>, pendingIn: PendingCarry[],
+): Promise<ContactCreationResult> {
+  const c = match.row as Record<string, any>
+  const link = await linkLeadToContact(supabase, data, c.id as string)
+  if (!link.winner) return { error: `This person is already a contact here, but the lead could not be linked to that record, so nothing changed: ${link.warning ?? "no link"}` }
+  // Another conversion linked this lead first (to this record or another): theirs stands, and nothing is written twice.
+  if (link.winner !== c.id || !link.ours) return { contactId: link.winner, reused: true, carry: { pending: [], warnings: link.warning ? [link.warning] : [] } }
+  const now = new Date().toISOString()
+  const plan = planLinkToExisting(c, incoming, (data.lead ?? {}) as Record<string, any>, pendingIn, match.matchedBy ?? "same person", now)
+  const { data: rows, error } = await supabase.from("contacts").update(plan.patch).eq("id", c.id).eq("brokerage_id", data.brokerageId).select("id")
+  if (error || !Array.isArray(rows) || rows.length !== 1) {
+    const why = error?.message ?? `the update matched ${Array.isArray(rows) ? rows.length : 0} rows`
+    const { data: undone, error: undoErr } = await supabase.from("leads").update({ contact_id: null, converted_at: null, updated_at: now })
+      .eq("id", data.leadId).eq("brokerage_id", data.brokerageId).eq("contact_id", c.id).select("id")
+    const unlinked = !undoErr && Array.isArray(undone) && undone.length === 1
+    return {
+      error: `This person is already a contact here, but that record could not be updated (${why}) — ` +
+        (unlinked ? "the lead was left unconverted, so nothing changed." : `and the lead's link to it could not be undone (${undoErr?.message ?? "the undo matched no row"}).`),
+    }
+  }
+  return { contactId: c.id as string, reused: false, linkedExisting: { matchedBy: match.matchedBy ?? "same email", filled: plan.filled }, carry: { pending: plan.pending, warnings: [] } }
+}
+
+/**
+ * The tenant's ACTIVE contact this lead's person already is, by precedence: the dedupe's named survivor
+ * (leads.duplicate_of_contact_id), the same email (case-folded), the same number on either line of either record. The oldest
+ * record wins a tie. Every read is pinned to THIS brokerage — a contact in another tenant is never a candidate. A candidate that
+ * is this lead's OWN promoted contact (a concurrent converter wrote it) comes back as `own`. A refused read is an error.
+ */
+async function findExistingContact(supabase: any, data: ContactCreationData): Promise<ContactMatch> {
+  const lead = (data.lead ?? {}) as Record<string, any>
+  const base = () => supabase.from("contacts").select("*").eq("brokerage_id", data.brokerageId).is("deleted_at", null)
+  const email = String(lead.email ?? "").trim().toLowerCase()
+  const keys = [...new Set([lead.phone, lead.phone_secondary].map(lineKey).filter(Boolean))]
+  const named = typeof lead.duplicate_of_contact_id === "string" && lead.duplicate_of_contact_id.trim() ? lead.duplicate_of_contact_id.trim() : null
+  const reads: Array<{ by: NonNullable<ContactMatch["matchedBy"]>; q: any }> = []
+  if (named) reads.push({ by: "named duplicate", q: base().eq("id", named) })
+  if (email.includes("@")) reads.push({ by: "same email", q: base().ilike("email", email.replace(/[\\%_]/g, (ch) => `\\${ch}`)) })
+  if (keys.length) {
+    reads.push({ by: "same phone number", q: base().in("phone_digits", [...new Set(keys.flatMap((k) => (k.length === 10 ? [k, `1${k}`] : [k])))]) })
+    reads.push({ by: "same phone number", q: base().in("phone_secondary", [...new Set([lead.phone, lead.phone_secondary].flatMap(phoneSpellings))]) })
+  }
+  const found: Array<{ by: NonNullable<ContactMatch["matchedBy"]>; row: Record<string, any> }> = []
+  for (const r of reads) {
+    const { data: rows, error } = await r.q.order("created_at", { ascending: true }).limit(10)
+    if (error) return { error: `Could not check whether this person is already a contact here, so nothing was converted: ${error.message}` }
+    for (const row of (rows ?? []) as Array<Record<string, any>>) if (row?.id && row.brokerage_id === data.brokerageId) found.push({ by: r.by, row })
+  }
+  const own = found.find((f) => typeof f.row.notes === "string" && f.row.notes.startsWith(`${PROMOTION_MARKER}${data.leadId}`))
+  if (own) return { own: own.row.id as string }
+  for (const f of found) {
+    const row = f.row
+    // A vendor is not a consumer contact, so a lead never merges into one. Since m1361 (applied live 2026-12-16, ledger
+    // 20261216034048) contacts.contact_type cannot hold "vendor": m1361 cleared a vendor row's type and tagged it
+    // 'vendor_review' (the row is kept — it may anchor messages or documents). The tag is now what marks a vendor row.
+    const vendorRow = Array.isArray(row.tags) && row.tags.includes("vendor_review")
+    if (row.deleted_at || row.privacy_anonymized_at || CLOSED_CONTACT_STATUSES.has(String(row.status ?? "")) || vendorRow) continue
+    // Re-checked on the row itself: phone_digits is generated and its exact spelling is not the read's to know.
+    if (f.by === "same email" && String(row.email ?? "").trim().toLowerCase() !== email) continue
+    if (f.by === "same phone number" && !keys.some((k) => k === lineKey(row.phone) || k === lineKey(row.phone_secondary))) continue
+    return { row, matchedBy: f.by }
+  }
+  return {}
+}
+
+// ─── THE LEAD↔CONTACT FIELD DICTIONARY (wave 159 QZ10, lane QM1) ─────────────────────────────────────────────────────────
+// Reference data, kept below the converter that reads it: createContactFromLead consults it at call time (the pending carry),
+// never while the module loads, and the converter's own field-by-field mapping above stays the first thing a reader meets.
+/**
+ * THE LEAD↔CONTACT FIELD DICTIONARY (wave 159, round QZ, lane QM1 — gate QZ10; Data Steward owned).
+ *
+ * Owner: "fields in contact needs to be in leads and vise versa". This is the ONE place that says, for every column of
+ * `leads` and every column of `contacts`, what a conversion does with it. A PERSON FACT (who they are, how to reach them on
+ * which line, what they agreed to, where they came from, what they want) must exist on BOTH tables, so nothing a lead
+ * learned is lost at the hop and nothing a contact knows is unknowable on a lead. Where today's schema holds a person fact
+ * on one side only, it is listed under `pending` with the owner SQL packet that adds the missing side; until that packet is
+ * applied the conversion carries what exists and NAMES what it could not carry (`carry.pending` on the result).
+ * What stays one-sided is not a person fact: the acquisition pipeline's own state (lead side) and the client relationship's
+ * state (contact side), each named below with its reason. scripts/wave159-qm1-guard.ts holds this against
+ * scripts/schema-snapshot.ts: every column of both tables sits in exactly one bucket.
+ */
+export const LEAD_CONTACT_FIELD_DICTIONARY = {
+  /** Live on BOTH tables. Value: the group, and how the conversion carries it (copy unless named). */
+  shared: {
+    first_name: "identity", last_name: "identity",
+    phone: "telephone", phone_secondary: "telephone", phone_digits: "telephone:never (generated on both tables)",
+    email: "email", email_verified: "email",
+    address: "address", city: "address", state: "address", zip_code: "address:copy (property_zip_code fills a gap)",
+    mailing_address: "address", mailing_address_source: "address", mailing_address_verified: "address",
+    mailing_address_verified_at: "address", mailing_city: "address", mailing_state: "address", mailing_zip: "address",
+    tcpa_consent: "consent:copy (=== true only; never created)", tcpa_consent_at: "consent", tcpa_consent_ip: "consent",
+    tcpa_consent_source: "consent", tcpa_consent_text: "consent",
+    email_opt_out: "channel", sms_opt_out: "channel", phone_opt_out: "channel", direct_mail_opt_out: "channel",
+    opted_out_at: "channel", dnc_status: "channel", call_stop_flag: "channel", ai_outreach_paused: "channel",
+    opt_out_channels: "channel", opt_out_reason: "channel", opt_out_source: "channel",
+    source: "source", source_family: "source", source_channel: "source", source_subtype: "source",
+    campaign_attribution_id: "source", cost_per_record: "source", acquisition_cost: "source:set (tenant-paid share)",
+    first_touch_channel: "source", first_touched_at: "source",
+    timeline: "intent", motivation_type: "intent", motivation_confidence: "intent", urgency_level: "intent",
+    lender_status: "intent", budget_min: "intent", budget_max: "intent", qualification_summary: "intent",
+    isa_handoff_brief: "intent", lead_score: "intent", lead_temperature: "intent:map (normalized band)",
+    preferred_channel: "preferences:map (normalized)", last_contacted_at: "intent", next_followup_at: "intent",
+    next_followup_reason: "intent", tags: "preferences",
+    beds: "property", baths: "property", sqft: "property", property_type: "property", equity_estimate: "property",
+    home_owner_status: "property",
+    enrichment_profile: "enrichment", enrichment_confidence: "enrichment", last_enriched_at: "enrichment",
+    life_events: "enrichment:map (one chronological vocabulary)",
+    id: "record:never (each table's own key)", contact_id: "record:never (leads.contact_id is the FK to contacts.id)",
+    agent_id: "record:set (agents.id of the assignment)", brokerage_id: "record:set (tenant anchor)",
+    status: "record:set ('active' — two vocabularies)", lifecycle_state: "record:set ('new' — two vocabularies)",
+    notes: "record:map (promotion marker first, the lead's notes after)", created_at: "record:set", updated_at: "record:set",
+  },
+  /** A person fact that sat on ONE table until its owner packet added the missing side. `missing` is that side; the conversion
+   *  carries it LINE TO LINE once both exist. m1505–m1508 were applied live on 2026-12-16 (round QZ), so every entry below is now
+   *  on both tables; the entries stay here because this carry, not the plain copy of `shared`, is what keeps a line's facts on
+   *  that line (scripts/wave159-qm1-guard.ts reads each packet's state, NOT APPLIED or stamped, and holds the cache to it). */
+  pending: {
+    phone_type: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_status: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_verified: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_validated_at: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_verification_date: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    dnc_verified_at: { missing: "leads", packet: "m1505", group: "telephone (primary line)" },
+    phone_secondary_type: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    phone_secondary_status: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    phone_secondary_verified: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    phone_secondary_dnc_status: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    phone_secondary_opt_out: { missing: "leads", packet: "m1505", group: "telephone (secondary line)" },
+    tcpa_consent_user_agent: { missing: "contacts", packet: "m1506", group: "consent" },
+    source_origin: { missing: "contacts", packet: "m1507", group: "source" },
+    source_page_url: { missing: "contacts", packet: "m1507", group: "source" },
+    utm_source: { missing: "contacts", packet: "m1507", group: "source" },
+    utm_medium: { missing: "contacts", packet: "m1507", group: "source" },
+    utm_campaign: { missing: "contacts", packet: "m1507", group: "source" },
+    property_interest: { missing: "contacts", packet: "m1507", group: "intent" },
+    lat: { missing: "contacts", packet: "m1507", group: "address" },
+    lng: { missing: "contacts", packet: "m1507", group: "address" },
+    preferred_name: { missing: "leads", packet: "m1508", group: "preferences" },
+    preferred_language: { missing: "leads", packet: "m1508", group: "preferences" },
+    preferred_contact_time: { missing: "leads", packet: "m1508", group: "preferences" },
+    time_zone: { missing: "leads", packet: "m1508", group: "preferences" },
+    email_verification_date: { missing: "leads", packet: "m1508", group: "email" },
+  },
+  /** Lead column → the differently named contact column it lands in. */
+  mapped: {
+    lead_type: "contact_type", persona: "contact_persona", estimated_value: "home_value_estimate",
+    property_zip_code: "zip_code",
+  },
+  /** Contact columns the conversion SETS from the assignment or a mapped lead fact (not a lead column of the same name). */
+  setOnContact: {
+    contact_type: "from lead_type / motivation_type (resolveContactType)", contact_persona: "from persona / motivation_type",
+    home_value_estimate: "from leads.estimated_value", location_id: "the assigned agent's office now",
+    team_id: "the assigned agent's team", isa_handoff_at: "stamped when the lead carries a handoff brief",
+    isa_qualification_score: "from leads.lead_score", tcpa_consent_date: "from leads.tcpa_consent_at (same instant)",
+    isa_reengage_allowed: "true on a new contact",
+  },
+  /** The acquisition pipeline's own state: stays on the lead, readable through contact_lead_history (migration 039). */
+  leadOnly: [
+    "ai_isa_owner", "assigned_owner", "contact_count", "converted_at", "days_in_stage", "dedupe_status", "distributed_at",
+    "distribution_brokerage_id", "duplicate_of_contact_id", "duplicate_of_lead_id", "enrichment_provider", "enrichment_status",
+    "handed_to_agent_at", "is_active", "last_activity_at", "lead_stage", "long_term_nurture_reason",
+    "long_term_nurture_started_at", "long_term_nurture_until", "minimum_viable_for_isa", "raw_record_id",
+    "reengagement_attempt_count", "reengagement_status", "source_raw_ids", "stage_entered_at",
+  ],
+  /** Derived at conversion from the shared enrichment_profile (peopleDataProfileToContactColumns); on a lead they live in it. */
+  derivedFromEnrichment: [
+    "age_range", "occupation", "education_level", "gender",
+    "length_of_residence", "facebook_url", "instagram_url", "linkedin_url", "twitter_url", "social_handles", "peopledata_id",
+    "enriched_at", "enrichment_source",
+    // The household financials (marital status, household income, net worth, the MODELED credit band) are the enrichment
+    // mapper's columns and are named only there — the modeled-credit firewall (scripts/enrichment-one-rail-guard.ts) admits
+    // no other file that names the band, and a classification list is no exception.
+    ...HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS,
+  ],
+  /** The client relationship's own state (portal, transaction, scoring, staff attestations): exists only once they are a client.
+   *  email/sms_unsubscribed(_at) are the contact-side mirrors of the shared email_opt_out / sms_opt_out (a second spelling,
+   *  reported, not copied onto leads); video_opt_out guards video, which only a contact is sent. isa_user_id (m1350, applied live
+   *  2026-12-16) is the human ISA assigned to the contact by name — the contact's staffing, like tc_user_id; a lead's ISA work
+   *  is the lead pipeline's own state. */
+  contactOnly: [
+    "accessibility_preferences", "ai_autopilot_level", "ai_conversion_probability", "ai_insights", "ai_isa_enabled",
+    "ai_predicted_close_date", "avatar_url", "birthday", "buyer_stage", "compliance_officer_id", "confidence_score",
+    "contact_user_id", "court_records", "credit_pipeline_stage", "credit_score_band", "credit_status",
+    "data_source", "deleted_at", "dl_image_url", "email_unsubscribed", "email_unsubscribed_at", "embed_widget_id",
+    "engagement_score", "funds_max_purchase", "funds_source_type", "ghl_contact_id", "has_login", "home_anniversary",
+    "intent_score", "isa_reengage_marked_by", "isa_reengage_set_at", "isa_user_id", "last_life_change_check", "last_life_event_detected",
+    "last_pls_scored_at", "last_promise", "last_promise_at", "last_scored_at", "legal_first_name", "legal_last_name",
+    "legal_middle_name", "legal_name_source", "legal_name_verified_at", "lifetime_segment", "login_created_at", "metadata",
+    "name_pronunciation", "nurture_status", "privacy_anonymized_at", "privacy_anonymized_reason", "property_records",
+    "public_records", "referral_approach", "referral_potential", "referral_score", "salutation_style", "sms_unsubscribed",
+    "sms_unsubscribed_at", "source_agent_id", "tc_user_id", "tcpa_marked_at", "tcpa_marked_by", "unsubscribe_token",
+    "user_id", "vendor_id", "video_opt_out",
+  ],
+} as const

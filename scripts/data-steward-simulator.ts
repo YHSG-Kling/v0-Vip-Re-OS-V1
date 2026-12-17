@@ -37,6 +37,7 @@ import {
 } from "../lib/data-steward/value-normalizer"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
+import { classifyContactType } from "../lib/contact-types"
 
 let passed = 0, failed = 0
 const failures: string[] = []
@@ -143,7 +144,33 @@ function testValueNormalization() {
   check('"B" → warm (letter grading)', normalizeEnumValue("lead_temperature", "B").value === "warm")
   check('"Txt Only" → sms', normalizeEnumValue("preferred_channel", "Txt Only").value === "sms")
   check('"Pre-Approved" → pre_approved', normalizeEnumValue("lender_status", "Pre-Approved").value === "pre_approved")
-  check('"SOI" → sphere', normalizeEnumValue("contact_type", "SOI").value === "sphere")
+  // m1361 (wave 159, lane CT): 'sphere' is no longer a contact_type, so "SOI" must NOT resolve to a column value — it is a
+  // RELAY the import hands to captureContact, which files it as the 'sphere' TAG. Same strength as the old pin ("SOI" →
+  // exactly 'sphere'), now on the path that carries it: unresolved as a value AND relayed as exactly 'sphere'.
+  check('"SOI" → not a contact_type (m1361)', normalizeEnumValue("contact_type", "SOI").value === null)
+  const soiRow = normalizeRowEnums({ contact_type: "SOI" })
+  check('"SOI" → relayed as exactly "sphere" (the tag captureContact writes)', soiRow.relayed.contact_type === "sphere"
+    && soiRow.resolved.contact_type === undefined, JSON.stringify(soiRow))
+  check('a relay is never handed to the AI matcher (not in unresolved)', !soiRow.unresolved.some((u) => u.field === "contact_type"))
+  check('a relay gets an audit line', soiRow.transforms.some((t) => t.includes('"SOI"') && t.includes('"sphere"')))
+  check('"Other" is NOT a relay — it names nothing and stays unresolved',
+    normalizeRowEnums({ contact_type: "Other" }).unresolved.some((u) => u.field === "contact_type"))
+  check("sanitize rejects a relay spelling as a contact_type", sanitizeEnumValue("contact_type", "sphere") === null)
+  // Relay integrity: every relay target must be read by THE ONE classifier as type NULL plus that tag, or as that
+  // not-a-consumer class (the vendor refusal) — otherwise the relay would hand captureContact a spelling it misfiles.
+  const relayLands = (target: string) => {
+    const r = classifyContactType(target)
+    return r.type === null && (r.tags.includes(target) || r.notAConsumerContact === target)
+  }
+  for (const [field, vocab] of Object.entries(ENUM_VOCABULARIES)) {
+    const relays = vocab.relays ?? {}
+    const badTargets = Object.entries(relays).filter(([, t]) => field !== "contact_type" || !relayLands(t)).map(([k, t]) => `${k}→${t}`)
+    check(`${field}: every relay lands as a tag or a not-a-consumer refusal`, badTargets.length === 0, badTargets.join(", "))
+    const shadowed = Object.keys(relays).filter((k) => k in vocab.synonyms || vocab.canonical.includes(k))
+    check(`${field}: no relay key is also a synonym or a canonical value`, shadowed.length === 0, shadowed.join(", "))
+  }
+  // POSITIVE CONTROL — the relay-integrity predicate rejects a relay onto a storable type and onto nonsense.
+  check("CONTROL: relay predicate rejects a storable type ('buyer') and nonsense", !relayLands("buyer") && !relayLands("galactic"))
   check('nonsense → unresolved (never guesses)', normalizeEnumValue("contact_type", "Galactic Overlord").value === null)
   check('empty → unresolved', normalizeEnumValue("contact_type", "  ").value === null)
 

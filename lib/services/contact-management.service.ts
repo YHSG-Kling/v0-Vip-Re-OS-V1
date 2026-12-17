@@ -43,7 +43,7 @@ import {
 
 // ── DELETED: updateContact (wave 57, Task B duplicates round 2) ────────────
 //
-// SURVIVOR: app/actions/contacts.ts:333 updateContact (session-derived
+// SURVIVOR: app/actions/contacts.ts:368 updateContact (session-derived
 // tenancy via resolveWriteContext, delegates to lib/kernel/crm.ts's
 // updateContactRecord — actorUserId/userType-aware, writes
 // contacts.preferred_language, the ONE path manager-registry.ts

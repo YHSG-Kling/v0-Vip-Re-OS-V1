@@ -104,6 +104,13 @@ function freshDb(extra: Record<string, Row[]> = {}, opts: Parameters<typeof memS
     ],
     buyer_fatigue_scores: [{ brokerage_id: B, contact_id: C.fatigue, risk_level: "high", last_calculated_at: ago(60) }],
     lifetime_customer_touchpoints: [], agent_intro_videos: [], orchestrator_tasks: [], agent_action_ledger: [], activities: [],
+    // Wave 159 (159E1, owner addendum §J): the tcpa_consent flag alone authorizes nothing — each flagged contact here also has the
+    // record behind it (texts and calls, an AI voice named, bound to the number). scripts/wave159-e1-guard.ts I3 drives the
+    // flag-without-record negative for the planners this guard reaches.
+    privacy_acceptances: [],
+    contact_consent_events: Object.values(C).map((cid) => ({ id: `ce-${cid}`, brokerage_id: B, contact_id: cid, consent_type: "sms", consented: true, channels: ["sms", "voice"],
+      purposes: ["real_estate_services", "requested_information"], consent_text: "Our brokerage may text or call me, including with an artificial or AI-generated voice.",
+      evidence: { phone_covered: "+18505550100" }, created_at: "2026-09-01T00:00:00.000Z" })),
     ...extra,
   }, { stampCreatedAt: true, uuidIds: true, unique: { orchestrator_tasks: [["payload->>idempotency_key"]] }, ...opts })
 }

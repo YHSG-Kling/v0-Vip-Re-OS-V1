@@ -1,9 +1,9 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Trophy, Loader2, ArrowRight, Crown, Medal } from "lucide-react"
+import { Trophy, Loader2, ArrowRight } from "lucide-react"
 import Link from "next/link"
 import { getLeaderboardWidget } from "@/app/actions/gamification"
 
@@ -31,91 +31,51 @@ export function EmbeddedLeaderboardWidget({ agentId }: EmbeddedLeaderboardWidget
     }
   }
 
-  const getRankIcon = (rank: number) => {
-    if (rank === 1) return <Crown className="h-4 w-4 text-yellow-700" />
-    if (rank === 2) return <Medal className="h-4 w-4 text-gray-500" />
-    if (rank === 3) return <Medal className="h-4 w-4 text-amber-600" />
-    return <span className="text-xs font-medium text-muted-foreground">#{rank}</span>
-  }
+  // ONE ROW, NOT A COLUMN (wave 159 round QZ, lane FQ6). This card sat alone in a right-hand column at 1440 — a 280 px card
+  // saying "Rankings load as activity is logged" over ~1,200 px of blank column. It is now a single row under the hero: the
+  // viewer's place, the leader, and the link to the full board; with no ranking yet it says what a ranking counts.
+  const name = (r: any) => `${r?.agents?.users?.first_name || ""} ${r?.agents?.users?.last_name || ""}`.trim() || "Agent"
+  const pts = (r: any) => Number(r?.agents?.gamification_points ?? r?.metric_value ?? 0)
+  const rankings: any[] = widgetData?.rankings ?? []
+  const leader = rankings[0]
+  const mine = widgetData?.current_agent ?? null
 
   return (
-    <Card className="max-h-[280px] overflow-hidden">
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Trophy className="h-5 w-5 text-amber-600" />
-          Your Ranking
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {loading ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : widgetData?.rankings?.length > 0 ? (
-          <>
-            {/* Top 3 */}
-            <div className="space-y-2">
-              {widgetData.rankings.slice(0, 3).map((agent: any, index: number) => {
-                const isCurrentAgent = agent.id === agentId || agent.agent_id === agentId
-                return (
-                  <div
-                    key={agent.id || index}
-                    className={`flex items-center justify-between p-2 rounded-lg ${
-                      isCurrentAgent ? "bg-primary/10 border border-primary/30" : "bg-muted/50"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      {getRankIcon(index + 1)}
-                      <span className={`text-sm ${isCurrentAgent ? "font-semibold" : ""}`}>
-                        {`${agent.agents?.users?.first_name || ""} ${agent.agents?.users?.last_name || ""}`.trim() || "Agent"}
-                        {isCurrentAgent && " (You)"}
-                      </span>
-                    </div>
-                    <span className="text-sm font-medium">{(agent.agents?.gamification_points ?? agent.metric_value ?? 0).toLocaleString()} pts</span>
-                  </div>
-                )
-              })}
-            </div>
-
-            {/* Current Agent Stats if not in top 3 */}
-            {widgetData.current_agent && widgetData.current_agent.rank > 3 && (
-              <div className="p-2 bg-primary/10 border border-primary/30 rounded-lg">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">#{widgetData.current_agent.rank}</span>
-                    <span className="text-sm font-semibold">You</span>
-                  </div>
-                  <span className="text-sm font-medium">
-                    {(widgetData.current_agent.points || 0).toLocaleString()} pts
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Tier Badge */}
-            {widgetData.current_agent?.tier && (
-              <div className="flex items-center justify-center">
+    <Card className="gap-0 py-0" data-academy-ranking="">
+      <CardContent className="flex flex-col gap-2 p-3 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex items-center gap-2 font-semibold">
+            <Trophy className="h-4 w-4 shrink-0 text-amber-600" />
+            Your ranking
+          </span>
+          {loading ? (
+            <span className="flex items-center gap-2 text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+            </span>
+          ) : widgetData?.unavailable ? (
+            <span className="text-muted-foreground" role="status">We couldn&apos;t load the board just now — open the full leaderboard to try again.</span>
+          ) : rankings.length > 0 ? (
+            <>
+              <span>{mine && mine.rank > 0 ? `#${mine.rank} this month · ${(mine.points || 0).toLocaleString()} pts` : "Not on this month's board yet"}</span>
+              {leader && (
+                <span className="text-muted-foreground">
+                  Leader: {name(leader)} · {pts(leader).toLocaleString()} pts
+                </span>
+              )}
+              {mine?.tier && (
                 <Badge variant="secondary" className="gap-1">
-                  <Trophy className="h-3 w-3" />
-                  {widgetData.current_agent.tier}
+                  {mine.tier}
                 </Badge>
-              </div>
-            )}
-
-            {/* Link to full leaderboard */}
-            <Link
-              href="/dashboard/motivation"
-              className="flex items-center justify-center gap-1 text-sm text-primary hover:underline pt-2"
-            >
-              Full Leaderboard
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          </>
-        ) : (
-          <div className="text-center py-6 text-muted-foreground text-sm">
-            Rankings load as activity is logged
-          </div>
-        )}
+              )}
+            </>
+          ) : (
+            <span className="text-muted-foreground">No ranking yet this month — the board ranks the points agents earn this month.</span>
+          )}
+        </div>
+        <Link href="/dashboard/motivation" className="flex shrink-0 items-center gap-1 text-primary hover:underline">
+          Full Leaderboard
+          <ArrowRight className="h-3 w-3" />
+        </Link>
       </CardContent>
     </Card>
   )

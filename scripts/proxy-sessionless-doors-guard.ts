@@ -26,7 +26,7 @@
  *   P3 CENSUS — every app/api route under a PROTECTED prefix whose
  *      COMMENT-STRIPPED source carries no session gate is classified 'public'
  *      through SESSIONLESS_API_DOORS, and verifies its own caller (signature,
- *      shared secret, timing-safe token, verifyCronAuth) — the one
+ *      shared secret, timing-safe token, verifyCronAuth, per-call purpose token) — the one
  *      anonymous-by-design door (/api/forms/submit) is named with its reason;
  *   P3b none of those doors compares a caller value RAW against an env secret
  *      (`h !== process.env.X` passes on an unset or blank secret — found and
@@ -77,9 +77,13 @@ function check(name: string, cond: boolean, detail?: string) {
 }
 
 /** A session gate, by the helper names this repo uses (name-based — see BLIND SPOTS). */
-const SESSION_GATE = /\b(getUser|getAgentContext|require[A-Z]\w*|resolve(?:Write|Acting|Read)\w*Context|getCurrentUser|withAuth|getAuthContext|getSession)\s*\(/
+// Wave 159 (159F6): `getStaffAgentContext` — getAgentContext() behind the staff-seat floor (lib/auth/require-caller.ts) — is a
+// session read too; `\bgetAgentContext` cannot see it inside the longer name, so 159F6's swap made two gated doors read sessionless.
+const SESSION_GATE = /\b(getUser|get(?:Staff)?AgentContext|require[A-Z]\w*|resolve(?:Write|Acting|Read)\w*Context|getCurrentUser|withAuth|getAuthContext|getSession)\s*\(/
 /** A caller-verification construct a sessionless door must carry itself. */
-const CALLER_VERIFICATION = /validateTwilioSignature\s*\(|timingSafeEqual\s*\(|verifyCronAuth\s*\(|createHmac\s*\(|constructEvent\w*\s*\(|verify\w*Webhook\s*\(|INTERNAL_API_SECRET|RELAY_SHARED_SECRET|DID_CUSTOM_LLM_KEY|x-twilio-signature/
+// Wave 159 (159E1, review R-07): the warm-transfer leg is gated by a PER-CALL purpose token — verifyWarmTransferToken →
+// verifyPurposeToken (lib/security/secret-crypto.ts: purpose-bound, expiring, constant-time) — which replaced a shared secret.
+const CALLER_VERIFICATION = /verify(?:Purpose|WarmTransfer)Token\s*\(|validateTwilioSignature\s*\(|timingSafeEqual\s*\(|verifyCronAuth\s*\(|createHmac\s*\(|constructEvent\w*\s*\(|verify\w*Webhook\s*\(|INTERNAL_API_SECRET|RELAY_SHARED_SECRET|DID_CUSTOM_LLM_KEY|x-twilio-signature/
 /** Doors that are anonymous BY DESIGN — the reason is the contract. */
 const ANONYMOUS_BY_DESIGN: Record<string, string> = {
   "/api/forms/submit":
@@ -131,6 +135,14 @@ check("CONTROL the P5 finder does NOT flag a deliberate child exemption (/portal
 check("CONTROL the session finder sees a real gate", SESSION_GATE.test(stripComments(`const { data } = await supabase.auth.getUser()`)))
 check("CONTROL a session gate named only in a COMMENT is not a gate",
   !SESSION_GATE.test(stripComments(`// callers must getUser() first\nexport async function POST() {}`)))
+check("CONTROL the session finder sees the staff-seat floor (getStaffAgentContext — 159F6's swap)",
+  SESSION_GATE.test(stripComments(`const context = await getStaffAgentContext()`)))
+check("CONTROL a getStaffAgentContext named only in a COMMENT is not a gate",
+  !SESSION_GATE.test(stripComments(`// was getStaffAgentContext() once\nexport async function POST() {}`)))
+check("CONTROL the caller-verification finder sees the per-call purpose token (warm transfer, R-07)",
+  CALLER_VERIFICATION.test(stripComments(`const claims = await verifyWarmTransferToken(url.searchParams.get("token"), to)\nif (!claims) return notFound()`)))
+check("CONTROL a purpose token named only in a COMMENT verifies nothing",
+  !CALLER_VERIFICATION.test(stripComments(`// TODO verifyPurposeToken(...) here\nexport async function POST() { return ok() }`)))
 check("CONTROL the caller-verification finder sees a Twilio signature check",
   CALLER_VERIFICATION.test(stripComments(`if (!validateTwilioSignature(tok, url, params, sig)) return deny()`)))
 for (const [p, want] of [

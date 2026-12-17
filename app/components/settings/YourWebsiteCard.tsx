@@ -1,16 +1,25 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { ExternalLink, Copy, Check, Globe, RefreshCw, Trash2, Plus } from "lucide-react"
-import { getMyPublicSiteLinks, type PublicSiteLinks } from "@/app/actions/settings/public-site-links"
+import {
+  getMyPublicSiteLinks, createPresenceWebsiteAction, requestPresenceNumberAction,
+  type PublicSiteLinks, type WebsiteTelephoneView,
+} from "@/app/actions/settings/public-site-links"
 import {
   getCustomDomainsPanel,
   addCustomDomainAction,
   checkCustomDomainStatusAction,
   removeCustomDomainAction,
+  requestPresenceDomainAction,
+  checkPresenceDomainProofAction,
   type CustomDomainsPanel,
   type CustomDomainView,
+  type PresenceDomainProofView,
 } from "@/app/actions/custom-domains"
+import { setTelephoneSpendCapAction } from "@/app/actions/phone-provisioning"
+import type { PresenceLine, PresenceOwnerKind, PresenceState } from "@/lib/kernel/tenant-creation"
 import { StatusChip } from "@/app/components/shared/StatusChip"
 
 // "Your live website" — surfaces the zero-hosting public sites the OS already
@@ -210,8 +219,8 @@ export function YourWebsiteCard() {
                     )}
 
                     {d.addedBy && (
-                      <p className="text-[11px] text-gray-500" title={d.addedBy}>
-                        Added by team member {d.addedBy.slice(0, 8)}
+                      <p className="text-[11px] text-gray-500">
+                        Added by {d.addedByName ?? "a team member"}
                         {d.createdAt ? ` · ${new Date(d.createdAt).toLocaleDateString()}` : ""}
                       </p>
                     )}
@@ -320,5 +329,197 @@ export function YourWebsiteCard() {
         </div>
       )}
     </div>
+  )
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// WEBSITE AND TELEPHONE — THE BOARD (wave 159 round QZ, lane QC2 — gate QZ08). Rendered by Settings → Website and telephone
+// (app/settings/phone/page.tsx) from getWebsiteTelephoneBoardAction. Every line, state, next step, step owner, cost and allowed
+// action comes from the server (lib/kernel/tenant-creation.ts buildPresenceBoard); this screen decides nothing. Words only — no
+// id, key or state name is printed.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+// The ORDER of the groups only — each heading's WORDS come from the server (board.ownerLabels, the kernel's PRESENCE_OWNER_LABELS).
+const PRESENCE_GROUP_ORDER: readonly PresenceOwnerKind[] = ["tenant", "location", "team", "agent"]
+const CHANNEL_LABEL: Record<PresenceLine["channel"], string> = { website: "Website", telephone: "Telephone", domain: "Domain" }
+// Tone only — the WORDS for each state come from the server (board.stateLabels, the kernel's PRESENCE_STATE_LABELS).
+const STATE_TONE: Record<PresenceState, string> = {
+  live: "bg-vip-success/10 text-vip-success ring-vip-success/30",
+  pending: "bg-vip-blue/10 text-vip-marine ring-vip-blue/30",
+  held: "bg-vip-caution/10 text-vip-ink ring-vip-caution/40",
+  not_set_up: "bg-vip-porcelain text-vip-ink ring-vip-sand",
+}
+const TEXTING_TONE = { good: "bg-vip-success/10 text-vip-success", waiting: "bg-vip-blue/10 text-vip-marine", action: "bg-vip-caution/10 text-vip-ink", stopped: "bg-vip-caution/15 text-vip-ink" }
+
+function StateChip({ state, label }: { state: PresenceState; label: string }) {
+  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${STATE_TONE[state]}`}>{label}</span>
+}
+
+export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) {
+  const router = useRouter()
+  const [pending, start] = useTransition()
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
+  const [proofs, setProofs] = useState<Record<string, PresenceDomainProofView>>({})
+  const [open, setOpen] = useState<string | null>(null)
+  const [field, setField] = useState("")
+  const run = (fn: () => Promise<{ ok: boolean; error?: string }>, done: (r: any) => string) => start(async () => {
+    const r = await fn()
+    setNotice({ ok: r.ok, text: r.ok ? done(r) : r.error ?? "That was refused." })
+    if (r.ok) { setOpen(null); setField(""); router.refresh() }
+  })
+  if (!view.ok) {
+    return <section role="alert" className="rounded-lg border border-vip-sand bg-white p-4 text-sm text-vip-ink">Website and telephone could not be shown: {view.error}</section>
+  }
+  const { board, texting, textingError } = view
+  const owners = new Map<string, { owner: PresenceOwnerKind; name: string; lines: PresenceLine[] }>()
+  for (const l of board.lines) {
+    const k = `${l.owner}:${l.ownerId}`
+    if (!owners.has(k)) owners.set(k, { owner: l.owner, name: l.ownerName, lines: [] })
+    owners.get(k)!.lines.push(l)
+  }
+  return (
+    <div className="space-y-6" data-testid="website-telephone-board">
+      <header className="rounded-xl bg-vip-midnight px-5 py-5 text-vip-porcelain sm:px-6">
+        <p className="text-xs font-medium uppercase tracking-[0.18em] text-vip-champagne">Settings</p>
+        <h1 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">Website and telephone</h1>
+        <p className="mt-1 max-w-3xl text-sm text-vip-porcelain/80">
+          {board.brokerageName}&apos;s websites, numbers and domains — set up when you subscribed. Showing: {board.reach.toLowerCase()}. Nothing here is bought or changed until a person confirms it.
+        </p>
+        <ul className="mt-4 flex flex-wrap gap-2 text-xs" aria-label="Where things stand">
+          {(["live", "pending", "held", "not_set_up"] as PresenceState[]).map((s) => (
+            <li key={s} className="rounded-full border border-vip-blue px-3 py-1">{board.stateLabels[s]}: {board.counts[s]}</li>
+          ))}
+        </ul>
+      </header>
+
+      {notice && <p role={notice.ok ? "status" : "alert"} className={`rounded-md px-3 py-2 text-sm ${notice.ok ? "bg-vip-success/10 text-vip-success" : "bg-vip-caution/10 text-vip-ink"}`}>{notice.text}</p>}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section aria-labelledby="telephone-plan" className="rounded-lg border border-vip-sand bg-white p-4">
+          <h2 id="telephone-plan" className="font-display text-lg font-semibold text-vip-midnight">Numbers and spending</h2>
+          <p className="mt-1 text-sm text-vip-ink">{board.telephone.summary}</p>
+          {board.telephone.officeNumbers === "held" && board.lines.some((l) => l.owner === "location") && <p className="mt-2 text-xs text-muted-foreground">Office numbers are not switched on yet — office lines show On hold until they are.</p>}
+          {board.canSetCap && <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />}
+        </section>
+        <section aria-labelledby="texting" className="rounded-lg border border-vip-sand bg-white p-4">
+          <h2 id="texting" className="font-display text-lg font-semibold text-vip-midnight">Business texting registration</h2>
+          <p className="mt-1 text-xs text-muted-foreground">Carriers require it (A2P 10DLC) before your numbers can text. It covers the whole brokerage.</p>
+          {texting ? (
+            <div className="mt-2 space-y-1 text-sm">
+              <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${TEXTING_TONE[texting.tone]}`}>{texting.label}</span>
+              <p className="text-vip-ink">{texting.reason}</p>
+              {texting.needs.length > 0 && <p className="text-vip-ink"><span className="font-medium">Still needed:</span> {texting.needs.join(", ")}</p>}
+              {texting.stepOwner && <p className="text-xs text-muted-foreground">Next step: {texting.stepOwner}{texting.nextHref ? <> <a href={texting.nextHref} className="font-medium text-vip-blue underline-offset-2 hover:underline">Add the details</a></> : null}</p>}
+            </div>
+          ) : (
+            <p role="alert" className="mt-2 text-sm text-vip-ink">{textingError ?? "The registration could not be read — it is not shown as ready."}</p>
+          )}
+        </section>
+      </div>
+
+      {PRESENCE_GROUP_ORDER.map((kind) => {
+        const title = board.ownerLabels[kind]
+        const group = [...owners.values()].filter((o) => o.owner === kind)
+        if (!group.length) return null
+        return (
+          <section key={kind} aria-labelledby={`presence-${kind}`} className="space-y-3">
+            <h2 id={`presence-${kind}`} className="font-display text-lg font-semibold text-vip-midnight">{title}</h2>
+            <div className="grid gap-3 xl:grid-cols-2">
+              {group.map((o) => (
+                <article key={`${o.owner}-${o.lines[0]?.ownerId}`} className="min-w-0 rounded-lg border border-vip-sand bg-white">
+                  <h3 className="border-b border-vip-sand px-4 py-2.5 font-medium text-vip-midnight">{o.name}</h3>
+                  <ul className="divide-y divide-vip-sand">
+                    {o.lines.map((l) => (
+                      <li key={l.key} className="grid gap-2 px-4 py-3 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
+                        <div className="flex items-center gap-2 sm:flex-col sm:items-start">
+                          <span className="text-sm font-medium text-vip-ink">{CHANNEL_LABEL[l.channel]}</span>
+                          <StateChip state={l.state} label={board.stateLabels[l.state]} />
+                        </div>
+                        <div className="min-w-0 space-y-1 text-sm">
+                          {l.address && (l.channel === "website"
+                            ? <a href={l.address} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 break-all font-medium text-vip-blue hover:underline">{l.address}<ExternalLink className="h-3 w-3 shrink-0" aria-hidden /></a>
+                            : <p className="break-all font-medium text-vip-midnight">{l.address}</p>)}
+                          <p className="text-vip-ink">{l.status}</p>
+                          {l.nextStep && (
+                            <p className="text-vip-ink"><span className="font-medium">Next step:</span> {l.nextStep}{l.stepOwner ? <span className="text-muted-foreground"> — {l.stepOwner}</span> : null}{l.nextHref ? <> <a href={l.nextHref} className="font-medium text-vip-blue underline-offset-2 hover:underline">Open</a></> : null}</p>
+                          )}
+                          <p className="text-xs text-muted-foreground">Cost: {l.spend}</p>
+                          {(l.proofRecord || proofs[l.key]) && <ProofRecord proof={proofs[l.key] ?? null} record={l.proofRecord ?? null} />}
+                          <LineActions line={l} pending={pending} open={open === l.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? l.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [l.key]: p }))} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </article>
+              ))}
+            </div>
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+function ProofRecord({ proof, record }: { proof: PresenceDomainProofView | null; record: { name: string; value: string } | null }) {
+  const name = proof?.recordName ?? record?.name
+  const value = proof?.recordValue ?? record?.value
+  if (!name || !value) return null
+  return (
+    <div className="rounded-md border border-vip-sand bg-vip-porcelain p-2 text-xs text-vip-ink">
+      <p className="font-medium">Add this TXT record at your domain provider</p>
+      <p className="mt-1 break-all"><span className="text-muted-foreground">Name:</span> <code>{name}</code></p>
+      <p className="break-all"><span className="text-muted-foreground">Value:</span> <code>{value}</code></p>
+      {proof?.message && <p className="mt-1">{proof.message}</p>}
+    </div>
+  )
+}
+
+function LineActions({ line, pending, open, field, setField, setOpen, run, onProof }: {
+  line: PresenceLine; pending: boolean; open: boolean; field: string; setField: (v: string) => void; setOpen: (v: boolean) => void
+  run: (fn: () => Promise<{ ok: boolean; error?: string }>, done: (r: any) => string) => void; onProof: (p: PresenceDomainProofView) => void
+}) {
+  if (!line.actions.length) return null
+  const btn = "inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue"
+  const ghost = "inline-flex min-h-9 items-center rounded-md border border-vip-sand px-3 text-xs font-medium text-vip-ink hover:border-vip-blue disabled:opacity-50"
+  const a = line.actions
+  return (
+    <div className="flex flex-wrap items-end gap-2 pt-1">
+      {a.includes("create_website") && (
+        <button type="button" className={btn} disabled={pending} onClick={() => run(() => createPresenceWebsiteAction({ owner: line.owner, ownerId: line.ownerId }), (r) => `${line.ownerName}'s website is live at ${r.path}.`)}>Create website</button>
+      )}
+      {a.includes("check_domain") && line.requestId && (
+        <button type="button" className={btn} disabled={pending} onClick={() => run(async () => { const r = await checkPresenceDomainProofAction(line.requestId as string); if (r.ok) onProof(r.proof); return r }, (r) => r.proof.message)}>Check</button>
+      )}
+      {(a.includes("request_number") || a.includes("request_domain")) && !open && (
+        <button type="button" className={ghost} disabled={pending} onClick={() => setOpen(true)}>{a.includes("request_number") ? "Request a number" : "Add a domain"}</button>
+      )}
+      {open && a.includes("request_number") && (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); run(() => requestPresenceNumberAction({ owner: line.owner, ownerId: line.ownerId, areaCode: field.trim() || null }), (r) => `${r.status} ${r.spend}`.trim()) }}>
+          <label className="text-xs text-vip-ink">Area code (optional)<input value={field} onChange={(e) => setField(e.target.value.replace(/\D/g, "").slice(0, 3))} inputMode="numeric" className="mt-1 block w-24 rounded-md border border-vip-sand px-2 py-1.5 text-sm" /></label>
+          <button type="submit" className={btn} disabled={pending}>Request — nothing is bought</button>
+          <button type="button" className={ghost} onClick={() => setOpen(false)}>Cancel</button>
+        </form>
+      )}
+      {open && a.includes("request_domain") && (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await requestPresenceDomainAction({ owner: line.owner, ownerId: line.ownerId, domain: field }); if (r.ok) onProof(r.proof); return r }, () => "Recorded. Add the TXT record, then press Check.") }}>
+          <label className="text-xs text-vip-ink">Domain you own<input value={field} onChange={(e) => setField(e.target.value)} placeholder="homes.example.com" className="mt-1 block w-56 max-w-full rounded-md border border-vip-sand px-2 py-1.5 text-sm" /></label>
+          <button type="submit" className={btn} disabled={pending || !field.trim()}>Add domain</button>
+          <button type="button" className={ghost} onClick={() => setOpen(false)}>Cancel</button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+function TelephoneCapForm({ current, pending, run }: { current: number | null; pending: boolean; run: (fn: () => Promise<{ ok: boolean; error?: string }>, done: (r: any) => string) => void }) {
+  const [dollars, setDollars] = useState(current === null ? "" : String(Math.round(current / 100)))
+  return (
+    <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); const v = dollars.trim(); run(() => setTelephoneSpendCapAction(v === "" ? null : Math.round(Number(v) * 100)), () => (v === "" ? "The telephone spending cap was cleared — paid numbers are refused until one is set." : `Paid numbers are now capped at $${v} a month.`)) }}>
+      <label className="text-xs text-vip-ink">Monthly telephone spending cap ($)
+        <input value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^\d]/g, "").slice(0, 6))} inputMode="numeric" className="mt-1 block w-32 rounded-md border border-vip-sand px-2 py-1.5 text-sm" />
+      </label>
+      <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine disabled:opacity-50">Save cap</button>
+    </form>
   )
 }

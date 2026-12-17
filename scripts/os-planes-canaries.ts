@@ -844,6 +844,106 @@ async function main() {
     check("P16b POSITIVE CONTROL · the spelling finder still sees the dotted label in a specimen", /["']milestone\.overdue["']/.test(`eventType:   "milestone.overdue",`))
     base("the monitor wrote 'lifecycle.milestone.overdue' and sent its own activity + notification; the copilot path wrote 'milestone_overdue' → a second card + bell, never marked the row, and re-rang on every call (2 bells per milestone per day at least).")
 
+    // P16b′ — WHO the overdue / warning notice reaches. The deal names its agent by agents.id and its coordinator by
+    // transaction_coordinators.id; neither is a users.id (CLAUDE.md §3), and notifications.user_id FKs users. This drives the REAL
+    // notifier (NotificationService, constructed inside the world so it holds the in-memory client) through the one raise: the agent
+    // crosses agents.user_id (lib/kernel/agent-identity.ts), the coordinator crosses transaction_coordinators.user_id (active rows
+    // only, lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds), and the address is the deal's own property_address.
+    {
+    const nsMod = await import("../lib/transactions/notification-service") as Row
+    const NS = nsMod.NotificationService as new () => Row
+    // the one deal-people resolver is module-private (nothing outside the notifier needs it), so it is found in the stripped source:
+    // declared once, and asked by both milestone notices (through dealPeopleFor) and by the delivery-failure escalation.
+    const nsBody = stripComments(raw("lib/transactions/notification-service.ts"))
+    const resolverOnce = (nsBody.match(/async function resolveDealNoticeRecipients\(/g) ?? []).length === 1
+    const asks = (src: string, f: string) => new RegExp(`async ${f}\\(params:\\s*\\{[^}]*\\}\\)[^\\n]*\\{\\s*const people = await this\\.dealPeopleFor\\(`).test(src)
+    const askers = ["notifyMilestoneOverdue", "notifyMilestoneWarning"].every((f) => asks(nsBody, f)) &&
+      /private async dealPeopleFor\([\s\S]*?resolveDealNoticeRecipients\(this\.supabase/.test(nsBody) && /escalateFailedNotificationDeliveries[\s\S]*?resolveDealNoticeRecipients\(supabase/.test(nsBody)
+    check("P16b′ · the notifier exists, its ONE deal-people resolver is declared once, and both milestone notices and the escalation ask it", typeof NS === "function" && resolverOnce && askers, JSON.stringify({ resolverOnce, askers }))
+    check("P16b′ POSITIVE CONTROL · the asker finder rejects a notifier that builds its own recipients (the replaced shape)",
+      !asks("async notifyMilestoneOverdue(params: { transactionId: string; agentId: string }): Promise<void> {\n    const recipients = [params.agentId]", "notifyMilestoneOverdue") &&
+      asks("async notifyMilestoneOverdue(params: { transactionId: string }): Promise<{ notified: number }> {\n    const people = await this.dealPeopleFor(", "notifyMilestoneOverdue"))
+    if (typeof raiseMilestoneOverdue === "function" && typeof NS === "function") {
+    const TXP = "7a550000-0000-4000-8000-0000000000b1", TXI = "7a550000-0000-4000-8000-0000000000b2"
+    const MP = "3e550000-0000-4000-8000-0000000000b1", MI = "3e550000-0000-4000-8000-0000000000b2"
+    const AGP = "a6550000-0000-4000-8000-0000000000b1"                                                       // agents.id
+    const TCA = "7c550000-0000-4000-8000-0000000000b1", TCZ = "7c550000-0000-4000-8000-0000000000b2"          // transaction_coordinators.id
+    const UAG = "a1000000-0000-4000-8000-0000000000b1", UTA = "a1000000-0000-4000-8000-0000000000b2", UTZ = "a1000000-0000-4000-8000-0000000000b3" // users.id
+    const ADDR = "742 Evergreen Terrace, Springfield"
+    const WRONG_CLASS = new Set([AGP, TCA, TCZ])
+    const people = (opts: { refuse?: Record<string, string> } = {}): MemClient => {
+      const w = memSupabase({
+        transaction_milestones: [
+          { id: MP, transaction_id: TXP, brokerage_id: B1, milestone_name: "inspection_deadline", title: "Inspection", target_date: iso(-2 * 86_400_000), status: "pending" },
+          { id: MI, transaction_id: TXI, brokerage_id: B1, milestone_name: "appraisal_deadline", title: "Appraisal", target_date: iso(-1 * 86_400_000), status: "pending" },
+        ],
+        transactions: [
+          { id: TXP, brokerage_id: B1, agent_id: AGP, coordinator_id: TCA, property_address: ADDR, stage: "under_contract" },
+          { id: TXI, brokerage_id: B1, agent_id: AGP, coordinator_id: TCZ, property_address: "9 Inactive Way", stage: "under_contract" },
+        ],
+        // the INACTIVE coordinator is also on the first deal by an assignment row — an inactive row counts nowhere
+        transaction_assignments: [{ id: "7d550000-0000-4000-8000-0000000000b1", brokerage_id: B1, transaction_id: TXP, coordinator_id: TCZ, is_primary: false, assigned_at: iso(-86_400_000) }],
+        agents: [{ id: AGP, brokerage_id: B1, user_id: UAG }],
+        transaction_coordinators: [{ id: TCA, brokerage_id: B1, user_id: UTA, is_active: true }, { id: TCZ, brokerage_id: B1, user_id: UTZ, is_active: false }],
+        users: [UAG, UTA, UTZ].map((id) => ({ id, brokerage_id: B1, email: `u${id.slice(-2)}@example.test`, first_name: "U", last_name: id.slice(-2) })),
+        global_settings: [], notifications: [], notification_log: [], email_queue: [], agent_action_ledger: [],
+      }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] }, refuse: opts.refuse })
+      g.__OSP.svc = () => w
+      return w
+    }
+    const rowsFor = (w: MemClient, tx: string) => ((w.tables.notifications ?? []) as Row[]).filter((n) => n.entity_id === tx)
+    const toIds = (rs: Row[]) => rs.map((n) => String(n.user_id)).sort()
+    const wrongClassIn = (w: MemClient) => ((w.tables.notifications ?? []) as Row[]).filter((n) => WRONG_CLASS.has(String(n.user_id)))
+    const quietly = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console.error, wn = console.warn; console.error = () => {}; console.warn = () => {}; try { return await f() } finally { console.error = e; console.warn = wn } }
+
+    const pw = people()
+    const ns = new NS()
+    const ndeps = { notify: (p: Row) => ns.notifyMilestoneOverdue(p), activity: async () => ({}) }
+    const raised = await raiseMilestoneOverdue(pw, { brokerageId: B1, milestoneId: MP, source: "deadline_monitor", now: new Date() }, ndeps as never)
+    const onP = rowsFor(pw, TXP)
+    check("P16b′ POSITIVE · FIXED — the overdue notice reaches the deal's agent by users.id (agents.user_id) and its ACTIVE coordinator by users.id (transaction_coordinators.user_id): 2 told, 2 rows",
+      raised.decision === "raised" && raised.notified === 2 && JSON.stringify(toIds(onP)) === JSON.stringify([UAG, UTA].sort()), JSON.stringify({ raised, to: toIds(onP) }))
+    check("P16b′ POSITIVE · the notice names the deal's property_address, not its uuid",
+      onP.length > 0 && onP.every((n) => String(n.body).includes(ADDR) && !String(n.body).includes(TXP)), JSON.stringify(onP.map((n) => n.body)))
+    check("P16b′ NEGATIVE · the INACTIVE coordinator row on the same deal (by assignment) receives nothing", !((pw.tables.notifications ?? []) as Row[]).some((n) => n.user_id === UTZ))
+    const inactiveOnly = await raiseMilestoneOverdue(pw, { brokerageId: B1, milestoneId: MI, source: "deadline_monitor", now: new Date() }, ndeps as never)
+    check("P16b′ NEGATIVE · a deal whose ONLY coordinator row is inactive tells its agent and nobody else (1 told; the inactive coordinator gets nothing, no one is substituted)",
+      inactiveOnly.decision === "raised" && inactiveOnly.notified === 1 && JSON.stringify(toIds(rowsFor(pw, TXI))) === JSON.stringify([UAG]), JSON.stringify({ inactiveOnly, to: toIds(rowsFor(pw, TXI)) }))
+    const warned: Row | undefined = await ns.notifyMilestoneWarning({ transactionId: TXP, brokerageId: B1, milestoneName: "closing_date", dueDate: iso(12 * 3_600_000), hoursUntilDue: 12 })
+    const warnRows = rowsFor(pw, TXP).filter((n) => n.type === "transaction.milestone.warning")
+    check("P16b′ POSITIVE · the 24-hour warning reaches the same two people by users.id and names the address",
+      warned?.notified === 2 && JSON.stringify(toIds(warnRows)) === JSON.stringify([UAG, UTA].sort()) && warnRows.every((n) => String(n.body).includes(ADDR)), JSON.stringify({ warned, to: toIds(warnRows), types: rowsFor(pw, TXP).map((n) => n.type) }))
+    check("P16b′ NEGATIVE · no agents.id and no transaction_coordinators.id is ever written as notifications.user_id", wrongClassIn(pw).length === 0, JSON.stringify(wrongClassIn(pw)))
+    const ctl = people()
+    await quietly(() => new NS().sendMultiChannelNotification({ recipientIds: [AGP], brokerageId: B1, transactionId: TXP, eventType: "milestone_overdue", title: "specimen", message: "the old shape: agentId as a recipient" }))
+    check("P16b′ POSITIVE CONTROL · the wrong-class finder sees an agents.id written as notifications.user_id (the shape this replaced)", wrongClassIn(ctl).length === 1)
+
+    const fw = people()
+    const foreign2: Row | undefined = await quietly(() => new NS().notifyMilestoneOverdue({ transactionId: TXP, brokerageId: B2, milestoneName: "inspection_deadline", isCritical: false }))
+    check("P16b′ ADVERSE · another tenant naming this deal tells nobody and says why", foreign2?.notified === 0 && /not in brokerage/.test(String(foreign2?.error)) && ((fw.tables.notifications ?? []) as Row[]).length === 0, JSON.stringify(foreign2))
+    const rd = people({ refuse: { transactions: "permission denied for table transactions" } })
+    const refusedDeal: Row | undefined = await quietly(() => new NS().notifyMilestoneOverdue({ transactionId: TXP, brokerageId: B1, milestoneName: "inspection_deadline", isCritical: false }))
+    check("P16b′ FAIL CLOSED · a REFUSED deal read names nobody (0 told, the refusal returned) — never 'no one to tell'",
+      refusedDeal?.notified === 0 && /could not be read: permission denied/.test(String(refusedDeal?.error)) && ((rd.tables.notifications ?? []) as Row[]).length === 0, JSON.stringify(refusedDeal))
+    const rc = people({ refuse: { transaction_coordinators: "permission denied for table transaction_coordinators" } })
+    const refusedTc: Row | undefined = await quietly(() => new NS().notifyMilestoneOverdue({ transactionId: TXP, brokerageId: B1, milestoneName: "inspection_deadline", isCritical: false }))
+    check("P16b′ FAIL CLOSED · a REFUSED coordinator read is not substituted: the agent (resolved) is told, the coordinator is not, and no other id class stands in",
+      refusedTc?.notified === 1 && JSON.stringify(toIds(rowsFor(rc, TXP))) === JSON.stringify([UAG]) && wrongClassIn(rc).length === 0, JSON.stringify({ refusedTc, to: toIds(rowsFor(rc, TXP)) }))
+    const ra = people({ refuse: { agents: "permission denied for table agents" } })
+    const refusedAg: Row | undefined = await quietly(() => new NS().notifyMilestoneOverdue({ transactionId: TXP, brokerageId: B1, milestoneName: "inspection_deadline", isCritical: false }))
+    check("P16b′ FAIL CLOSED · a REFUSED agent read is not substituted: the coordinator is told, the agent is not, and the agents.id is never written in its place",
+      refusedAg?.notified === 1 && JSON.stringify(toIds(rowsFor(ra, TXP))) === JSON.stringify([UTA]) && wrongClassIn(ra).length === 0, JSON.stringify({ refusedAg, to: toIds(rowsFor(ra, TXP)) }))
+    }
+    // WIRING (comment-stripped): neither finder hands the notifier a person or an address; the notifier takes neither.
+    const nsSrc = stripComments(raw("lib/transactions/notification-service.ts"))
+    const takesPerson = /agentId:\s*txn\.agent_id|propertyAddress:\s*txn\.id/
+    const milestoneSigs = (nsSrc.match(/async notifyMilestone(?:Overdue|Warning)\(params:\s*\{[^}]*\}/g) ?? [])
+    check("P16b′ WIRING · the deadline monitor passes no agentId and no uuid-as-address; both milestone notifiers' parameters carry neither (people come from the deal)",
+      !takesPerson.test(monitorSrc) && milestoneSigs.length === 2 && milestoneSigs.every((s) => !/agentId|propertyAddress|tcId/.test(s)), JSON.stringify(milestoneSigs))
+    check("P16b′ POSITIVE CONTROL · the wiring finder still sees the replaced call shape in a specimen", takesPerson.test("transactionId: txn.id, brokerageId: input.brokerageId, agentId: txn.agent_id, milestoneName: m.milestone_name,"))
+    base("the monitor passed agentId: txn.agent_id (an agents.id) as the notice's users.id recipient and the deal's uuid as its address; tcId was never passed — the agent and the coordinator were told nothing, and the notice row named an agents.id.")
+    }
+
     // P16c — item 3: SYSTEM_SYNC_COMPLETED from the REAL completion point; search_alert_triggered retired onto PROPERTY_ALERT_MATCHED.
     const qbo: Row[] = []
     g.__OSP.qbo = qbo
@@ -949,7 +1049,10 @@ async function main() {
     check("SCOPE-003 · a payout / commission release the model text calls 'approved' is READ (ok) and decided by the deterministic release gate from recorded facts (no funds, no CDA, not closed) — NOT releasable, with the hold named",
       standing.ok === true && standing.releasable === false && !!standing.hold, JSON.stringify(standing))
     const COMM2 = "c0550000-0000-4000-8000-0000000000c2"
-    const fw3b = world({ agent_commissions: [{ id: COMM2, brokerage_id: B1, transaction_id: TX, status: "approved", deposit_received_at: iso(-86_400_000), notes: "" }], transactions: [{ id: TX, brokerage_id: B1, status: "closed", stage: "closed", close_date: iso(-86_400_000) }], closing_disclosure_agreement: [], brokerage_settings: [] })
+    // WAVE 159 (lane Y3, G159-N08): the control's commission RECORDS its amount. A closed deal whose only earnings record carries
+    // no amount at all is a zero / blank commission — the owner's 2026-12-09 ruling makes that CLOSED — PAYOUT REVIEW, never
+    // releasable (lib/finance/commission-leak-reaper.ts commissionExceptionHold) — so an amount-less row cannot be the live case.
+    const fw3b = world({ agent_commissions: [{ id: COMM2, brokerage_id: B1, transaction_id: TX, status: "approved", gross_commission: 10_000, net_to_agent: 8_400, deposit_received_at: iso(-86_400_000), notes: "" }], transactions: [{ id: TX, brokerage_id: B1, status: "closed", stage: "closed", close_date: iso(-86_400_000) }], closing_disclosure_agreement: [], brokerage_settings: [] })
     const standing2 = await fin.commissionPayoutStanding(fw3b as never, B1, COMM2)
     console.log(`    SCOPE-003 control read: ${JSON.stringify(standing2)}`)
     check("SCOPE-003 POSITIVE CONTROL · the same gate reads a commission whose recorded facts differ (funds received, deal closed) and answers from THOSE facts — the gate is live, not a constant refusal",

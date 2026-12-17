@@ -18,6 +18,7 @@ import {
   type NetSheetReconciliation,
 } from "./net-sheet-reconciler"
 import { generatePersonaCopy, type CopyGenerator } from "@/lib/kernel/ai-copy"
+import { FINAL_STATEMENT_DOC_TYPES } from "@/lib/transactions/cda-closing-policy"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -102,7 +103,9 @@ async function loadActual(svc: Svc, txn: any, override?: NetSheetFigures): Promi
     .from("transaction_documents")
     .select("id, doc_type, extracted_data, created_at")
     .eq("transaction_id", txn.id)
-    .in("doc_type", ["final_settlement_statement", "closing_disclosure"])
+    // WAVE 158 (158F, #16): the inline ["final_settlement_statement", "closing_disclosure"] stood here and missed
+    // `final_closing_disclosure`. SURVIVOR: lib/transactions/cda-closing-policy.ts FINAL_STATEMENT_DOC_TYPES, the one vocabulary.
+    .in("doc_type", [...FINAL_STATEMENT_DOC_TYPES])
     .order("created_at", { ascending: false })
     .limit(1)
   const doc = (docs ?? [])[0] as any

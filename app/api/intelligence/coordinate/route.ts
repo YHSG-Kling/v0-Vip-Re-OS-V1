@@ -7,6 +7,7 @@ import {
   getActiveSession,
 } from '@/lib/intelligence/multi-agent-router'
 import type { AgentCapability } from '@/lib/intelligence/agent-registry'
+import { platformScope } from '@/lib/kernel/tenant-scope'
 
 // ══════════════════════════════════════════════════════════════════════════════
 // POST /api/intelligence/coordinate
@@ -100,7 +101,8 @@ export async function POST(request: NextRequest) {
         )
       }
       
-      const result = await clearHumanOverride({ entityType, entityId })
+      // The secret-verified internal caller names no tenant: its reach is the platform's, written down (tenant-scope.ts).
+      const result = await clearHumanOverride({ entityType, entityId, scope: platformScope('internal coordination API — INTERNAL_API_SECRET verified above') })
       return NextResponse.json(result)
     }
     

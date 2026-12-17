@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { getTicketThreadAction } from "@/app/actions/superadmin/support-console"
 import { SupportReplyBox } from "./reply-box"
 import { MessageAdminComposer } from "../../message-admin-composer"

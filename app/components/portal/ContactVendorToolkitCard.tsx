@@ -7,7 +7,9 @@
  * customer immediately understands WHY these vendors and not those:
  *
  *   buyer    → "Vendors for your home search"  (pre-contract + deal stages)
- *   seller   → "Pre-Listing Vendor Team"       (staging / photo / prep)
+ *   seller   → "Pre-Listing Vendor Team"       (staging / photo / prep) before the home is listed,
+ *              "Your Listing Team"             once it is — sellerVendorTeam (portal-facts.ts) decides
+ *              by the listing's stage and keeps lenders and title companies out of "prep"
  *   lifetime → "Homeowner Toolkit"             (handyman / refi / etc.)
  *
  * Composition with the resolver:
@@ -31,6 +33,9 @@ import {
   resolveContactVendors,
   buildVendorAudienceTags,
 } from "@/lib/vendor-marketplace/resolve-contact-vendors"
+import { sellerVendorTeam } from "@/app/components/features/portal/portal-facts"
+// THE portal's category words (lifetime-home.tsx reads them the same way): "lender" → "Lender", never the stored key.
+import { plainLabel } from "@/app/components/layout/plain-label"; import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories" // QZ FL: the one vendor-category map
 
 interface Props {
   contactId:  string
@@ -39,6 +44,12 @@ interface Props {
   compact?:   boolean
   /** Override the default 6 cap. */
   limit?:     number
+  /**
+   * The seller's listing status (seller view only). WAVE 159 round QZ (lane FE, measured on the running app): an ACTIVE
+   * listing's card read "Pre-Listing Vendor Team — stagers, photographers, cleaners, and prep pros" and listed a lender and
+   * a title company. The title now follows this stage, and the prep team leaves transaction-side pros out.
+   */
+  listingStatus?: string | null
 }
 
 type Headline = {
@@ -69,7 +80,7 @@ const HEADLINES: Record<Props["portalView"], Headline> = {
   },
 }
 
-export async function ContactVendorToolkitCard({ contactId, portalView, compact, limit }: Props) {
+export async function ContactVendorToolkitCard({ contactId, portalView, compact, limit, listingStatus }: Props) {
   const supabase = await createClient()
   const TOP_N = limit ?? 6
 
@@ -112,10 +123,13 @@ export async function ContactVendorToolkitCard({ contactId, portalView, compact,
     audienceTags,
   })
 
-  if (vendors.length === 0) return null
+  // The seller's card is titled by the listing's stage, and the prep team holds prep pros only (sellerVendorTeam).
+  const team = portalView === "seller" ? sellerVendorTeam(listingStatus ?? null, vendors) : null
+  const shown = team ? team.vendors : vendors
+  if (shown.length === 0) return null
 
-  const top = vendors.slice(0, TOP_N)
-  const headline = HEADLINES[portalView]
+  const top = shown.slice(0, TOP_N)
+  const headline = team ? { ...HEADLINES.seller, title: team.title, description: team.description } : HEADLINES[portalView]
   const Icon = headline.icon
 
   return (
@@ -131,17 +145,19 @@ export async function ContactVendorToolkitCard({ contactId, portalView, compact,
               <CardDescription className="text-xs">{headline.description}</CardDescription>
             )}
           </div>
-          {vendors.length > TOP_N && (
+          {shown.length > TOP_N && (
             <Button variant="ghost" size="sm" className="text-xs gap-1 shrink-0" asChild>
               <Link href={`/portal/${contactId}/vendors`}>
-                See all {vendors.length} <ArrowRight className="h-3 w-3" />
+                See all {shown.length} <ArrowRight className="h-3 w-3" />
               </Link>
             </Button>
           )}
         </div>
       </CardHeader>
-      <CardContent>
-        <div className={`grid gap-2 ${compact ? "" : "md:grid-cols-2"}`}>
+      {/* Two columns only when the CARD is wide enough (a container query), not the viewport: in the seller home's one-third
+          column at 1440 a viewport breakpoint drew two columns 150 px wide and cut every name ("Harborline Lendin"). */}
+      <CardContent className="@container">
+        <div className={`grid gap-2 ${compact ? "" : "@md:grid-cols-2"}`}>
           {top.map((v) => (
             <Link
               key={v.id}
@@ -150,13 +166,13 @@ export async function ContactVendorToolkitCard({ contactId, portalView, compact,
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium truncate flex items-center gap-1.5">
-                    {v.name ?? "Vendor"}
+                  <p className="text-sm font-medium flex items-start gap-1.5 break-words">
+                    <span className="min-w-0">{v.name ?? "Vendor"}</span>
                     {v.preferred && (
                       <Badge className="bg-amber-100 text-amber-800 text-[9px] border-amber-200 h-4 px-1">★</Badge>
                     )}
                   </p>
-                  <p className="text-[11px] text-muted-foreground truncate">{v.category ?? "Service"}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">{plainLabel(VENDOR_CATEGORY_LABELS, v.category, "Service")}</p>
                   {v.rating && (
                     <p className="text-[10px] flex items-center gap-0.5 mt-0.5">
                       <Star className="h-2.5 w-2.5 fill-yellow-400 text-yellow-700" />

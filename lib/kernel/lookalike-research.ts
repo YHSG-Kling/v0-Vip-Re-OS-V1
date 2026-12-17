@@ -29,7 +29,7 @@ import type { VersiumAudienceFilters } from "@/lib/external/versium-client"
 //       (143D: the 142D `targeting_config.research` block moved out — a research picture inside a targeting spec is one
 //       copy-paste from becoming a segment);
 //   (2) the RESEARCH reads the facts the tenant already holds on its own closed customers — place, property, deal, online
-//       behaviour, lead channel, and person traits — and answers "what do the people who said yes have in common";
+//       behavior, lead channel, and person traits — and answers "what do the people who said yes have in common";
 //   (3) what the research may DRIVE is narrower than what it may SHOW: content briefs and acquisition inputs describe the
 //       HOME and the MOMENT (place, property, price band, tenure, financing, intent), never the PERSON (occupation, income,
 //       family, age). Protected-class characteristics are not read at all (LOOKALIKE_PROTECTED_CATEGORIES) — the OS may hold
@@ -62,7 +62,7 @@ export const LOOKALIKE_PROTECTED_CATEGORIES = Object.freeze([
 export const RESEARCH_MIN_SEED = 3
 
 // ─── THE ATTRIBUTE REGISTRY — what the research may read, and what each fact may drive ───────────────────────────────
-type AttributeKind = "place" | "property" | "deal" | "behaviour" | "channel" | "person"
+type AttributeKind = "place" | "property" | "deal" | "behavior" | "channel" | "person"
 interface ResearchAttributeSpec { key: string; label: string; kind: AttributeKind; /** may this attribute shape a content brief / acquisition input? (the HOME and the MOMENT, never the PERSON) */ brief: boolean }
 const RESEARCH_ATTRIBUTE_SPECS: readonly ResearchAttributeSpec[] = Object.freeze([
   { key: "city", label: "city", kind: "place", brief: true },
@@ -73,21 +73,21 @@ const RESEARCH_ATTRIBUTE_SPECS: readonly ResearchAttributeSpec[] = Object.freeze
   { key: "financing_type", label: "financing", kind: "deal", brief: true },
   { key: "home_owner_status", label: "home tenure", kind: "property", brief: true },
   { key: "length_of_residence", label: "length of residence", kind: "property", brief: true },
-  { key: "online_presence_real_estate", label: "online real-estate activity", kind: "behaviour", brief: true },
-  { key: "investing_real_estate", label: "real-estate investing", kind: "behaviour", brief: true },
-  { key: "home_improvement_interest", label: "home-improvement interest", kind: "behaviour", brief: true },
-  { key: "online_purchasing", label: "online purchasing", kind: "behaviour", brief: false },
+  { key: "online_presence_real_estate", label: "online real-estate activity", kind: "behavior", brief: true },
+  { key: "investing_real_estate", label: "real-estate investing", kind: "behavior", brief: true },
+  { key: "home_improvement_interest", label: "home-improvement interest", kind: "behavior", brief: true },
+  { key: "online_purchasing", label: "online purchasing", kind: "behavior", brief: false },
   { key: "lead_source", label: "lead source", kind: "channel", brief: false },
   { key: "household_income", label: "household income", kind: "person", brief: false },
   { key: "occupation", label: "occupation", kind: "person", brief: false },
   { key: "business_owner", label: "business owner", kind: "person", brief: false },
 ])
-/** The attributes a look-alike RESEARCH may read (the 142D name, widened). Every one is a property / deal / behaviour / channel / non-protected person fact. */
+/** The attributes a look-alike RESEARCH may read (the 142D name, widened). Every one is a property / deal / behavior / channel / non-protected person fact. */
 export const LOOKALIKE_RESEARCH_ATTRIBUTES = RESEARCH_ATTRIBUTE_SPECS.map((s) => s.key) as readonly string[]
 export type LookalikeResearchAttribute = string
 /** A profile key naming a protected characteristic (or an age band) — never read, even if the caller passes it. */
 const PROTECTED_RESEARCH_KEY = /age|dob|birth|gender|sex|ethnic|race|religio|language|national|familial|children|marital|disab|veteran|party|politic/i
-/** A free-text VALUE of a person / behaviour / channel attribute that names a protected class or a proxy for one ("Religious", "Military", "Retired"…). */
+/** A free-text VALUE of a person / behavior / channel attribute that names a protected class or a proxy for one ("Religious", "Military", "Retired"…). */
 const PROTECTED_RESEARCH_VALUE = /relig|church|christian|muslim|islam|jewish|hindu|buddh|clergy|pastor|military|veteran|retired|homemaker|disab|wheelchair|pregnan|single parent|widow|divorc|children|kids|senior|elderly|young adult|\bfamil(y|ies)\b/i
 /** Brief-level exclusion: a value that is a PRODUCT but doubles as a proxy for a protected class never shapes a brief ("VA" loans — veteran status). */
 const BRIEF_VALUE_EXCLUDE = /\bva\b|veteran|military/i
@@ -191,7 +191,7 @@ export function researchLookalikeDenominators(
       if (raw === undefined || raw === null || raw === "") continue
       const value = typeof raw === "boolean" ? (raw ? "yes" : "no") : String(raw).trim()
       if (!value) continue
-      if ((spec.kind === "person" || spec.kind === "behaviour" || spec.kind === "channel") && PROTECTED_RESEARCH_VALUE.test(value)) { valuesDropped += 1; continue }
+      if ((spec.kind === "person" || spec.kind === "behavior" || spec.kind === "channel") && PROTECTED_RESEARCH_VALUE.test(value)) { valuesDropped += 1; continue }
       known.set(spec.key, (known.get(spec.key) ?? 0) + 1)
       const key = `${spec.key}=${value.toLowerCase()}`
       const t = tally.get(key) ?? { attribute: spec.key, value, count: 0 }

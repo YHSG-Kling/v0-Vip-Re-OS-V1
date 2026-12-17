@@ -77,7 +77,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { isAdminOrBroker, isPlatformStaffIdentity } from "@/lib/auth/resolve-user-role"
 
 type SessionClient = Awaited<ReturnType<typeof createClient>>
 
@@ -102,8 +102,11 @@ export type CallerRefusal = {
    * WHY, so a caller can route: a page redirects `unauthenticated` to /login and
    * `no_brokerage` to onboarding; `unreadable` means the gate could not run and
    * must be surfaced as a refusal, never as "no data" (§4 fail closed).
+   * `forbidden_seat` (wave 159, lane 159F6) is the staff-seat floor's refusal — a signed-in contact / vendor / service
+   * seat at a brokerage staff door (requireStaffCaller* at the foot of this file). Its `error` is a plain sentence a
+   * screen can show as is; it never means "sign in again", so a page must not send it to /login.
    */
-  reason: "unauthenticated" | "unreadable" | "no_brokerage" | "tenant_mismatch"
+  reason: "unauthenticated" | "unreadable" | "no_brokerage" | "tenant_mismatch" | "forbidden_seat"
   error: string
 }
 
@@ -266,8 +269,21 @@ export async function authTenantAdminBrokerage(): Promise<{ brokerageId: string;
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
-  const { data: u } = await supabase.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+  const { data: u, error: uErr } = await supabase.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+  if (uErr) return null // a refused seat read refuses (fail closed) — never "admin by default"
   if (!u?.brokerage_id || !isAdminOrBroker({ user_type: u.user_type ?? "" })) return null
+  // WAVE 159 (lane 159A3, audit row authTenantAdminBrokerage:265). Both callers are TENANT-WIDE approval desks — the campaign
+  // center (lib/kernel/campaign-center.ts approveCampaignItem / approveCampaignPlay over loadCampaignCenter(brokerageId)) and
+  // the content studio (approveContentItem) — that approve ANY agent's post, email, mailer, ad, podcast or reel by id. The
+  // roster title alone admitted a team lead and a broker scoped to one office of a multi-office tenant to approve, and so
+  // release, other teams' and offices' marketing. The desk is now held to seats whose REACH is the whole tenant (the ONE rule,
+  // lib/auth/agent-work-oversight.ts resolveAgentWorkListScope kind "tenant": the owner / leadership seats, an office admin of
+  // a single-office tenant or with a leadership grant, a team lead whose team is the tenant, the compliance officer — whom owner
+  // ruling R7 names a marketing approver). A narrower seat approves through the per-artifact approver
+  // (lib/kernel/approval-authority.ts requireMarketingApprover), which asks reach. An unreadable scope refuses.
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(createServiceClient() as never, { userId: user.id, brokerageId: u.brokerage_id, userType: u.user_type ?? null })
+  if (!ls.ok || ls.scope.kind !== "tenant") return null
   return { brokerageId: u.brokerage_id, userId: user.id }
 }
 
@@ -366,6 +382,7 @@ export async function requireAdsActor(): Promise<{ actor?: AdsSessionActor; erro
 // Imported here, at the foot, so the `require-caller.ts:<line>` references other
 // files hold into the census above stay true (ES imports hoist).
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
+import type { resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 
 /**
  * requireCaller() + THE BODY-TENANT RULE (lane 91D2, CLAUDE.md §4). A "use server"
@@ -443,4 +460,130 @@ export async function authorizeForAgent(targetAgentId?: string | null): Promise<
   if (rowError) return { ok: false, error: "Could not verify that agent" }
   if (!row) return { ok: false, error: "Forbidden: that agent is not in your brokerage" }
   return { ok: true, agentId: target, isSelf: false, ...base }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE STAFF-SEAT FLOOR (wave 159, lane 159F6)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// THE DEFECT. The seat-gate census (scripts/seat-gate-census.ts, lane 159R3) counted 540 server doors whose whole gate was
+// "signed in and has a brokerage" before a service-client write, an outbound send or a paid model call. A contact seat
+// and a vendor seat (a lender and a title agent are vendors, CLAUDE.md §4) are both signed in and both carry a
+// brokerage_id, so every one of those doors admitted them. About 310 of the 540 read the session through four helpers —
+// requireCaller / requireCallerTenant / requireCallerWithAgent above and getAgentContext() — so the floor is fixed HERE,
+// once, and a proven door swaps ONE token (requireCaller → requireStaffCaller, getAgentContext → getStaffAgentContext).
+//
+// THE STAFF SET IS NOT RETYPED. lib/auth/crm-contact-staff.ts CRM_CONTACT_STAFF_USER_TYPES already IS "every storable
+// users.user_type that is brokerage staff": agent, team_lead, tc, admin, broker, broker_owner (the shared ladder,
+// lib/portal/require-contact-access.ts) plus broker_admin, isa and compliance_officer. Against the live users.user_type
+// CHECK (scripts/check-vocabularies.ts) the remainder is exactly the OUTSIDE set — contact, vendor, support, system —
+// and test:wave159-f6 holds that partition (each storable type in exactly one side). `support` and `system` are refused
+// as tenant seats: a platform support person is admitted through the PLATFORM-STAFF arm below (platform_role, §4), and
+// `system` is a non-interactive service identity. The live public.is_tenant_staff_seat() also lists support (and two
+// unstorable literals, title_agent and superadmin) — that disagreement is published OWNER-HELD in the lane report.
+//
+// PLATFORM STAFF are admitted exactly as far as the wrapped helper already admitted them ("platform staff need to see
+// and access everything that is on the platform") — isPlatformStaffIdentity, both identity columns, never narrowed.
+//
+// WHAT THIS DOES NOT DO: confine one agent to their own records. Agent A on agent B's contact is the per-door REACH
+// repair (lib/auth/contact-access.ts and the 159F1–F5 lanes). This floor closes the door on the seats that should never
+// have been in the room.
+
+import { getAgentContext, type AgentContext } from "@/lib/identity/get-agent-context"
+import { isCrmContactStaff } from "@/lib/auth/crm-contact-staff"
+
+const STAFF_SEAT_REFUSAL = "This is a brokerage staff action. Your account is a client or vendor account."
+
+/** A seat that may pass a staff door: a tenant staff user type, or platform staff. Fails closed on null / "" / unknown. */
+function isStaffSeat(userType: string | null | undefined, platformRole: string | null | undefined): boolean {
+  return isCrmContactStaff(userType) || isPlatformStaffIdentity(userType, platformRole)
+}
+
+/**
+ * requireCaller(), then refuse unless the seat is brokerage staff (or platform staff). Same result type as
+ * requireCaller(): a door swaps the one token and keeps its `if (!caller.ok)` refusal; a refused seat arrives there as
+ * `reason: "forbidden_seat"` with a plain sentence in `error`.
+ */
+export async function requireStaffCaller(): Promise<RequireCallerResult> {
+  const caller = await requireCaller()
+  if (!caller.ok) return caller
+  if (!isStaffSeat(caller.userType, caller.platformRole)) return { ok: false, reason: "forbidden_seat", error: STAFF_SEAT_REFUSAL }
+  return caller
+}
+
+/** requireCallerTenant(claimed) behind the staff-seat floor — the seat is refused before the body tenant is weighed. */
+export async function requireStaffCallerTenant(claimedBrokerageId?: string | null): Promise<RequireCallerResult> {
+  const caller = await requireStaffCaller()
+  if (!caller.ok) return caller
+  const decision = decideClaimedTenant({ actingBrokerageId: caller.brokerageId, claimedBrokerageId })
+  if (!decision.ok) {
+    return { ok: false, reason: "tenant_mismatch", error: "Forbidden: that brokerage is not yours." }
+  }
+  return caller
+}
+
+/** requireCallerWithAgent() behind the staff-seat floor. Same result type. */
+export async function requireStaffCallerWithAgent(): Promise<CallerWithAgentResult> {
+  const caller = await requireStaffCaller()
+  if (!caller.ok) return caller
+  const { data: a, error: agentError } = await caller.supabase
+    .from("agents")
+    .select("id")
+    .eq("user_id", caller.userId)
+    .maybeSingle()
+  if (agentError) {
+    return { ok: false, reason: "unreadable", error: `Could not resolve your agent record: ${agentError.message}` }
+  }
+  return { ok: true, userId: caller.userId, brokerageId: caller.brokerageId, agentId: a?.id ?? null, supabase: caller.supabase }
+}
+
+/** getAgentContext()'s own shape, marked so a screen can say WHY it got nothing. */
+export type StaffAgentContext = AgentContext & { refusedSeat?: true }
+
+/**
+ * getAgentContext() behind the staff-seat floor. A non-staff seat gets the SAME shape the unauthenticated caller gets
+ * (isAuthenticated false, no tenant, no agent, no user, empty user type) plus `refusedSeat: true` — so every door that
+ * already refuses on `!ctx.isAuthenticated` / `!ctx.brokerageId` / `!ctx.userId` refuses the seat too, and a swap
+ * cannot change a caller's types (StaffAgentContext is assignable to AgentContext).
+ *
+ * IMPERSONATION is kept exactly as getAgentContext resolves it: a platform-staff member acting AS a tenant seat is
+ * judged as the seat they act as. Platform staff NOT acting as anyone are admitted by platform_role (one read of their
+ * own users row, only when the user type alone does not admit them); a row that cannot be read refuses (§4).
+ */
+export async function getStaffAgentContext(): Promise<StaffAgentContext> {
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated) return ctx
+  if (isCrmContactStaff(ctx.userType)) return ctx
+  if (!ctx.isImpersonating) {
+    const id = await resolveCallerIdentity()
+    if (id.ok && id.userId === ctx.userId && isPlatformStaffIdentity(id.userType, id.platformRole)) return ctx
+  }
+  return { userId: "", agentId: null, brokerageId: null, teamId: null, userType: "", role: "", isAuthenticated: false, refusedSeat: true }
+}
+
+/**
+ * resolveWriteContextForTenant(claimed) behind the staff-seat floor — the act-as write seam (lib/platform/acting-context.ts)
+ * for a door that is a brokerage STAFF write. Same result type, so a door swaps the one token and keeps its
+ * `if (!ctx.ok) return { …ctx.error }` refusal. The seam itself cannot carry the floor: portal and vendor surfaces write
+ * through it legitimately (vendor-payments from /portal invoices, buyer-financial from the buyer home, notifications from
+ * the root layout — measured by the reverse-import closure, lane report 159F6).
+ *
+ * IMPERSONATION: the seam's userType is the EFFECTIVE identity, so a staff member acting AS a seat is judged as that seat,
+ * exactly as getStaffAgentContext judges it. Platform staff not acting as anyone are admitted by platform_role (one read
+ * of their own users row, only when the user type alone does not admit them); a row that cannot be read refuses (§4).
+ */
+export async function requireStaffWriteContextForTenant(
+  claimedBrokerageId?: string | null,
+): Promise<Awaited<ReturnType<typeof resolveWriteContextForTenant>>> {
+  // Loaded at call time: the seam is this module's dependency only on this path, so a proof that stubs acting-context
+  // with the two names the rest of this file uses keeps loading (and the static import list above stays as it was).
+  const { resolveWriteContextForTenant: resolveSeam } = await import("@/lib/platform/acting-context")
+  const wc = await resolveSeam(claimedBrokerageId)
+  if (!wc.ok) return wc
+  if (isCrmContactStaff(wc.userType)) return wc
+  if (!wc.isImpersonating) {
+    const id = await resolveCallerIdentity()
+    if (id.ok && id.userId === wc.userId && isPlatformStaffIdentity(id.userType, id.platformRole)) return wc
+  }
+  return { ok: false, error: STAFF_SEAT_REFUSAL }
 }

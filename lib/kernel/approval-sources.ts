@@ -386,16 +386,64 @@ const MARKETING_ASSET_QUEUES = new Set<ContentQueue>(["newsletter", "blog", "pod
  * logical status. Social is handled by its own self-scoping action elsewhere —
  * this covers newsletter + direct_mail.
  */
+/** WAVE 159 (lane 159A0b): whose item each content table holds — the owner column and its id class (agents.id / users.id). A
+ *  smart task is a deal's (transaction_tasks.transaction_id → transactions.agent_id); an ad creative is decided by its own
+ *  authority hierarchy (requirePublishApprover) and the social queue by its own action. */
+const CONTENT_OWNER: Partial<Record<ContentQueue, { col: string; form: "agent" | "user" | "deal" }>> = {
+  newsletter: { col: "agent_id", form: "agent" }, direct_mail: { col: "agent_id", form: "agent" }, podcast: { col: "agent_id", form: "agent" },
+  predictive_listing: { col: "agent_id", form: "agent" }, transaction_task: { col: "agent_id", form: "agent" }, agent_followup: { col: "agent_id", form: "agent" },
+  blog: { col: "agent_user_id", form: "user" }, transaction_smart_task: { col: "transaction_id", form: "deal" },
+}
+
+/**
+ * WAVE 159 (lane 159A0b, §7.1 item 8 + candidate row approveContentSource :389). THE GATE both decisions ask first.
+ *   · The tenant check read `!ctx.isSuperadmin && ctx.brokerageId && row.brokerage_id !== ctx.brokerageId` — a caller whose
+ *     brokerage was null SKIPPED it and released or rejected any tenant's item (fail open, :398 / :438). A non-superadmin with
+ *     no brokerage is now refused, and the row is read INSIDE the session tenant (a refused read refuses).
+ *   · Any approver of the tenant released any office's item. With `ctx.userType` (the SESSION seat — the Command Center passes
+ *     it), the item's owner is crossed to the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): an
+ *     office broker decides their offices' agents' items, the tenant owner (or a one-office tenant) every item; an item with
+ *     no owner only a tenant-wide seat. Absent userType = a system caller.
+ */
+async function gateContentRow(
+  svc: ReturnType<typeof createServiceClient>, queue: ContentQueue, src: ContentSource, id: string,
+  ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
+): Promise<{ ok: true; row: { id: string; brokerage_id: string } & Record<string, unknown> } | { ok: false; error: string }> {
+  if (!ctx.isSuperadmin && !ctx.brokerageId) return { ok: false, error: "no brokerage on your account — nothing to decide" }
+  const owner = CONTENT_OWNER[queue]
+  let q = svc.from(src.table).select(owner ? `id, brokerage_id, ${owner.col}` : "id, brokerage_id").eq("id", id)
+  if (!ctx.isSuperadmin) q = q.eq("brokerage_id", ctx.brokerageId as string)
+  const { data: row, error } = await q.maybeSingle()
+  if (error) return { ok: false, error: "the item could not be read — nothing was decided" }
+  if (!row) return { ok: false, error: "not found" }
+  const r = row as unknown as { id: string; brokerage_id: string } & Record<string, unknown>
+  if (!ctx.isSuperadmin && r.brokerage_id !== ctx.brokerageId) return { ok: false, error: "outside your brokerage" }
+  if (ctx.userType === undefined || !owner || ctx.isSuperadmin) return { ok: true, row: r }
+  let who: string | { agentId: string | null } | null
+  const v = (r[owner.col] as string | null) ?? null
+  if (owner.form === "deal") {
+    if (!v) who = { agentId: null }
+    else {
+      const { data: t, error: tErr } = await svc.from("transactions").select("agent_id").eq("id", v).eq("brokerage_id", r.brokerage_id).maybeSingle()
+      if (tErr) return { ok: false, error: "the item's deal could not be read — nothing was decided" }
+      who = { agentId: ((t as { agent_id: string | null } | null)?.agent_id) ?? null }
+    }
+  } else who = owner.form === "agent" ? { agentId: v } : v
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: r.brokerage_id, userType: ctx.userType }, who, "item")
+  return reach.ok ? { ok: true, row: r } : { ok: false, error: reach.error }
+}
+
 export async function approveContentSource(
-  queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean },
+  queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
 ): Promise<ContentApprovalResult> {
   const src = CONTENT_SOURCES[queue]
   if (!src) return { ok: false, error: "unknown queue" }
   const svc = createServiceClient()
 
-  const { data: row } = await svc.from(src.table).select("id, brokerage_id").eq("id", id).maybeSingle()
-  if (!row) return { ok: false, error: "not found" }
-  if (!ctx.isSuperadmin && ctx.brokerageId && (row as any).brokerage_id !== ctx.brokerageId) return { ok: false, error: "outside your brokerage" }
+  const gate = await gateContentRow(svc, queue, src, id, ctx)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const row = gate.row
 
   // CONTRACT C5 (wave 146, lane 146E — owner ruling 9: "the tenants approve their own ads/posts, etc. assets"): an ad
   // creative's RELEASE is decided by the real authority hierarchy (lib/kernel/approval-authority.ts) on the ROW's own
@@ -421,7 +469,7 @@ export async function approveContentSource(
     return res.ok ? { ok: true, status: "approved" } : { ok: false, error: res.error }
   }
 
-  let q = svc.from(src.table).update(src.approve(ctx.userId)).eq("id", id)
+  let q = svc.from(src.table).update(src.approve(ctx.userId)).eq("id", id).eq("brokerage_id", row.brokerage_id)
   q = src.approveGuard(q)
   const { data: updated, error } = await q.select("id").maybeSingle()
   if (error) return { ok: false, error: error.message }
@@ -430,15 +478,14 @@ export async function approveContentSource(
 }
 
 export async function rejectContentSource(
-  queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean },
+  queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
 ): Promise<ContentApprovalResult> {
   const src = CONTENT_SOURCES[queue]
   if (!src) return { ok: false, error: "unknown queue" }
   const svc = createServiceClient()
 
-  const { data: row } = await svc.from(src.table).select("id, brokerage_id").eq("id", id).maybeSingle()
-  if (!row) return { ok: false, error: "not found" }
-  if (!ctx.isSuperadmin && ctx.brokerageId && (row as any).brokerage_id !== ctx.brokerageId) return { ok: false, error: "outside your brokerage" }
+  const gate = await gateContentRow(svc, queue, src, id, ctx)
+  if (!gate.ok) return { ok: false, error: gate.error }
 
   // Marketing-asset rejections ride the same canonical transition, so the two
   // surfaces can't write different columns.
@@ -448,7 +495,8 @@ export async function rejectContentSource(
     return res.ok ? { ok: true, status: "rejected" } : { ok: false, error: res.error }
   }
 
-  const { error } = await svc.from(src.table).update(src.reject(ctx.userId)).eq("id", id)
+  const { data: rejected, error } = await svc.from(src.table).update(src.reject(ctx.userId)).eq("id", id).eq("brokerage_id", gate.row.brokerage_id).select("id")
   if (error) return { ok: false, error: error.message }
+  if (((rejected ?? []) as unknown[]).length === 0) return { ok: false, error: "not found" }
   return { ok: true, status: "rejected" }
 }

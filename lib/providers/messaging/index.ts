@@ -80,6 +80,9 @@ export interface SendSMSParams {
   humanApproved?: boolean
   /** Bypass EWC (still enforces DNC + quiet hours + opt-out + RND staleness) */
   transactional?: boolean
+  /** Wave 159 (159E1, G159-14 follow-up): the send's stated purpose, forwarded to the ONE gate — 'campaign' is promotional, and
+   *  then the consent must cover a marketing purpose on top of the evidence every non-transactional text needs. */
+  channelPurpose?: string | null
   /** Caller can opt out of the gate ONLY for system-internal flows where TCPA
    *  doesn't apply (e.g. carrier-to-carrier 2FA via SendGrid email-to-SMS).
    *  Logged + flagged for audit when used. */
@@ -110,6 +113,7 @@ export async function sendSMS(params: SendSMSParams): Promise<SendSMSResult> {
       systemSource:  params.systemSource ?? null,
       humanApproved: params.humanApproved === true,
       transactional: params.transactional ?? false,
+      channelPurpose: params.channelPurpose ?? null,
     })
     if (!gate.allowed) {
       return {

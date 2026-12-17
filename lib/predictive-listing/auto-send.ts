@@ -152,7 +152,10 @@ export async function evaluateAutoSendEligibility(
   let channel: "email" | "sms" | null = null
   if (eligibleChannels.includes("email") && c.email && !c.email_opt_out && !c.email_unsubscribed) {
     channel = "email"
-  } else if (eligibleChannels.includes("sms") && c.phone && !c.sms_opt_out && !c.sms_unsubscribed && c.tcpa_consent) {
+  } else if (eligibleChannels.includes("sms") && c.phone && !c.sms_opt_out && !c.sms_unsubscribed && c.tcpa_consent
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): an auto-sent predictive touch is promotional — the evidence-backed
+    // answer the ONE TCPA gate enforces must say yes; the flag alone authorizes nothing. Fails closed.
+    && await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced(supabase as any, { brokerageId, contactId, channel: "sms", promotional: true, phone: c.phone })) {
     channel = "sms"
   }
   if (!channel) {

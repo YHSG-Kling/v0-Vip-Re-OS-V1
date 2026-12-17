@@ -421,7 +421,14 @@ scenario({
     const http = await quiet(() => gov.mintGovernedQr({ ...base, idempotencyKey: "canary-qr-0005", label: "Plain", destinationType: "other", targetUrl: "http://alderrealty.example/about" } as never, QA as never, qrDeps(db) as never))
     const tokenRe = new RegExp(`^[${qc.QR_TOKEN_SHAPE.alphabet}]{${qc.QR_TOKEN_SHAPE.length}}$`)
     const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-    const ev = tq.qrScanEvidence({ qrCodeId: (m1 as any).code?.id ?? "q", ip: "203.0.113.7", userAgent: IPHONE, referrer: "https://l.facebook.com/l.php?u=x", nowMs: Date.parse("2026-11-12T15:00:00Z") })
+    // THE KEY HOLDS NO ADDRESS: it is a hash over the COARSE network (an IPv4 /24 — lib/marketing/qr-contract.ts coarseNetworkPrefix),
+    // so another host on the same network is the SAME key and another network is another key (the control: the key is not blind to
+    // the network). This used to be asserted as `!visitorKey.includes("203")` — "the digits of the address are not in the hash".
+    // The hash is over a run-minted code id, and 32 random hex digits contain "203" by chance in 0.73% of runs (measured 2026-12-01:
+    // 1,462 of 200,000; expected 0.730%). It failed this scenario, and test:wave153-canaries which reuses it, in about one chain run
+    // in 69 — in CI on 2026-12-01 the minted id 1a1b41ba-… gave the key 425c203acad3a96078c3f55940fa3912.
+    const evOf = (ip: string) => tq.qrScanEvidence({ qrCodeId: (m1 as any).code?.id ?? "q", ip, userAgent: IPHONE, referrer: "https://l.facebook.com/l.php?u=x", nowMs: Date.parse("2026-11-12T15:00:00Z") })
+    const ev = evOf("203.0.113.7"), evSameNetwork = evOf("203.0.113.200"), evOtherNetwork = evOf("198.51.100.7")
     if ((m1 as any).ok) rows(db, "qr_scan_events").push({ qr_code_id: (m1 as any).code.id, brokerage_id: "bA", traffic_class: "human_likely", visitor_key: ev.visitorKey, scanned_at: "2026-11-12T15:00:00Z" }, { qr_code_id: (m1 as any).code.id, brokerage_id: "bA", traffic_class: "bot", visitor_key: "bot-key", scanned_at: "2026-11-12T15:00:05Z" })
     const act = (m1 as any).ok ? await quiet(() => gov.loadQrActivity((m1 as any).code.id, QA as never, qrDeps(db) as never)) : null
     const scan = code("app/api/qr/scan/route.ts")
@@ -432,7 +439,7 @@ scenario({
       ["saved with provenance (tenant, creator users.id, campaign, placement) and ledgered once (marketing.qr.mint)", (() => { const row = rows(db, "qr_codes").find((x) => x.id === (m1 as any).code?.id); return row?.brokerage_id === "bA" && row?.created_by_user_id === "uA" && row?.marketing_campaign_id === "cA" && row?.mint_context?.placement === "flyer" })() && rows(db, "agent_action_ledger").filter((x) => x.action === "marketing.qr.mint" && x.status === "executed").length === 3],
       ["an HTTPS destination on the tenant's declared website is accepted", (ext as any).ok],
       ["exportable: the board offers a print SVG beside the PNG and copies the TRACKING link", /svg/i.test(board) && /scan\?slug=|scanUrl/.test(board)],
-      ["scans tracked by class: raw ≠ visits ≠ bots; the visitor key is a 32-hex hash with no IP", !!act && (act as any).ok && (act as any).activity.summary.rawScans === 2 && (act as any).activity.summary.botScans === 1 && /^[0-9a-f]{32}$/.test(ev.visitorKey) && !ev.visitorKey.includes("203")],
+      ["scans tracked by class: raw ≠ visits ≠ bots; the visitor key is a 32-hex hash with no IP", !!act && (act as any).ok && (act as any).activity.summary.rawScans === 2 && (act as any).activity.summary.botScans === 1 && /^[0-9a-f]{32}$/.test(ev.visitorKey) && evSameNetwork.visitorKey === ev.visitorKey && evOtherNetwork.visitorKey !== ev.visitorKey && qc.coarseNetworkPrefix("203.0.113.7") === "203.0.113"],
     ], [
       ["ADVERSE · javascript: and plain http are refused at MINT, nothing written", !(js as any).ok && (js as any).code === "unsafe_destination" && !(http as any).ok && !rows(db, "qr_codes").some((x) => x.label === "Bad" || x.label === "Plain")],
       ["ADVERSE · a link previewer is a bot, never a visit", qc.classifyQrScan({ userAgent: "facebookexternalhit/1.1" } as never) === "bot"],

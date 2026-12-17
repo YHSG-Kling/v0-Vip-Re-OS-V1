@@ -26,7 +26,41 @@ export interface AdCreativeSpec {
   callToAction?:  string | null
   mediaAssetUrl?: string | null     // image/video from the Asset Manager
   destinationUrl?: string | null    // landing page (not needed if leadFormId)
+  /** A VIDEO AD's placement package (wave 159, lane ZV) — present when the creative was packaged from a beat sheet. */
+  videoAd?:       VideoAdPackageSpec | null
 }
+
+/**
+ * The paid package of one video ad (lib/ads/ad-creative-engine.ts packageVideoAdCreative writes it on the creative's marketing
+ * asset; lib/ads/launch-assembler.ts reads it back). Every placement must be rendered, carry its own thumbnail and show the
+ * brokerage and the Equal Housing Opportunity line; a real person on camera must have a release that covers PAID use; a
+ * partnership / whitelisted ad must have the partner's permission on record. METADATA ONLY — nothing here calls an ad account.
+ */
+export interface VideoAdPackageSpec {
+  format: string
+  placements: Array<{ ratio: string; mediaUrl: string | null; thumbnailUrl: string | null; brokerageIdentified: boolean; disclosureShown: boolean }>
+  partnership: { mode: "none" | "partnership" | "whitelisted"; ready: boolean; reason?: string | null }
+  onCameraRelease: { required: boolean; coversPaid: boolean; reason?: string | null }
+}
+
+/**
+ * PURE. THE partnership / whitelisting readiness rule — a person's permission on record, never an ad-account call. One rule for
+ * both writers of the decision: lib/ads/ad-creative-engine.ts packageVideoAdCreative (when the package is filed) and
+ * lib/ads/launch-assembler.ts (re-judged from the stored handle and date at launch; a stored `ready` is never trusted).
+ * validateAdReadiness below refuses a package this marks not ready.
+ */
+export function partnershipReadiness(p: { mode?: string | null; partnerHandle?: string | null; permissionRecordedAt?: string | null } | null | undefined): { mode: "none" | "partnership" | "whitelisted"; ready: boolean; reason: string | null; partner_handle: string | null; permission_recorded_at: string | null; live_account_call: false } {
+  const mode = p?.mode === "partnership" || p?.mode === "whitelisted" ? p.mode : "none"
+  const handle = String(p?.partnerHandle ?? "").trim() || null
+  const at = String(p?.permissionRecordedAt ?? "").trim() || null
+  if (mode === "none") return { mode, ready: true, reason: null, partner_handle: null, permission_recorded_at: null, live_account_call: false }
+  if (!handle) return { mode, ready: false, reason: "no partner account is named", partner_handle: null, permission_recorded_at: at, live_account_call: false }
+  if (!at || Number.isNaN(Date.parse(at))) return { mode, ready: false, reason: "the partner's permission to run ads from their account is not on record", partner_handle: handle, permission_recorded_at: null, live_account_call: false }
+  return { mode, ready: true, reason: null, partner_handle: handle, permission_recorded_at: at, live_account_call: false }
+}
+
+/** The four ratios a packaged video ad carries (lib/remotion/composition-geometry.ts AD_PLACEMENTS). */
+const VIDEO_AD_REQUIRED_RATIOS = ["9:16", "4:5", "1:1", "16:9"] as const
 
 export interface AdTargetingSpec {
   locations: Array<{ city?: string; state?: string; zip?: string; radiusMiles?: number }>
@@ -143,6 +177,26 @@ export function validateAdReadiness(input: AdBuildInput): ValidationResult {
     if (why) violations.push(`HOUSING ads cannot target the interest "${interest}" — ${why}`)
   }
 
+  // ── WAVE 159 (lane ZV): A VIDEO AD'S PACKAGE — every placement rendered, thumbnailed and identified; the release covers paid
+  // use; a partnership ad has its permission on record. The audience rules above apply to it unchanged (same door).
+  const pkg = input.creative.videoAd
+  if (pkg) {
+    for (const ratio of VIDEO_AD_REQUIRED_RATIOS) {
+      const p = pkg.placements.find((x) => x.ratio === ratio)
+      if (!p) { missing.push(`creative.videoAd.placement ${ratio}`); continue }
+      if (!p.mediaUrl?.trim()) missing.push(`creative.videoAd.placement ${ratio} render`)
+      if (!p.thumbnailUrl?.trim()) missing.push(`creative.videoAd.placement ${ratio} thumbnail`)
+      if (!p.brokerageIdentified) violations.push(`the ${ratio} placement does not identify the brokerage — every ad does`)
+      if (!p.disclosureShown) violations.push(`the ${ratio} placement does not show the Equal Housing Opportunity line — every housing ad does`)
+    }
+    if (pkg.onCameraRelease.required && !pkg.onCameraRelease.coversPaid) {
+      violations.push(`a real person appears in this ad without a recorded on-camera release that covers paid advertising${pkg.onCameraRelease.reason ? ` — ${pkg.onCameraRelease.reason}` : ""}`)
+    }
+    if (pkg.partnership.mode !== "none" && !pkg.partnership.ready) {
+      violations.push(`this ${pkg.partnership.mode === "whitelisted" ? "whitelisted" : "partnership"} ad is not ready — ${pkg.partnership.reason ?? "the partner's permission is not on record"}`)
+    }
+  }
+
   if (isMeta) {
     // Lead ads need a page + a lead form; everything else needs a destination url.
     if (input.objective === "leads") {
@@ -155,26 +209,44 @@ export function validateAdReadiness(input: AdBuildInput): ValidationResult {
     if (category !== "HOUSING") {
       violations.push("specialAdCategory must be HOUSING for real-estate ads")
     } else {
-      if (input.targeting.ageMin != null && input.targeting.ageMin > 18) violations.push("HOUSING ads cannot narrow by age (ageMin must be 18)")
-      if (input.targeting.ageMax != null && input.targeting.ageMax < 65) violations.push("HOUSING ads cannot narrow by age (ageMax must be 65+)")
-      if ((input.targeting.genders ?? []).length > 0) violations.push("HOUSING ads cannot target by gender")
-      if (input.targeting.locations.some((l) => (l.radiusMiles ?? 0) > 0 && (l.radiusMiles ?? 0) < 15)) violations.push("HOUSING ads cannot use a radius under 15 miles")
       // WAVE 148 (148C): the header always said the category disables ZIP targeting; the validator never checked it. A ZIP list
-      // is the classic redlining proxy — refused, not silently dropped by the payload builder.
-      if (input.targeting.locations.some((l) => !!l.zip?.trim())) violations.push("HOUSING ads cannot target by ZIP code — use a city / region with a radius of 15 miles or more")
+      // is the classic redlining proxy — refused, not silently dropped by the payload builder. 159F5: the one shared rule below.
+      violations.push(...housingTargetingViolations("meta", { ageMin: input.targeting.ageMin, ageMax: input.targeting.ageMax, genders: input.targeting.genders, locations: input.targeting.locations }))
     }
   } else {
     // Google: every ad needs a final URL; responsive ads need real copy.
     if (!input.creative.destinationUrl?.trim()) missing.push("creative.destinationUrl")
     // WAVE 148 (148C): Google's housing personalized-advertising policy (US / Canada) restricts the same narrowing Meta's HOUSING
     // category does — age, gender, ZIP code (parental / marital status have no field here). The Google branch checked NONE of it.
-    if (input.targeting.ageMin != null && input.targeting.ageMin > 18) violations.push("housing ads on Google cannot narrow by age (ageMin must be 18)")
-    if (input.targeting.ageMax != null && input.targeting.ageMax < 65) violations.push("housing ads on Google cannot narrow by age (ageMax must be 65+)")
-    if ((input.targeting.genders ?? []).length > 0) violations.push("housing ads on Google cannot target by gender")
-    if (input.targeting.locations.some((l) => !!l.zip?.trim())) violations.push("housing ads on Google cannot target by ZIP code")
+    violations.push(...housingTargetingViolations("google", { ageMin: input.targeting.ageMin, ageMax: input.targeting.ageMax, genders: input.targeting.genders, locations: input.targeting.locations }))
   }
 
   return { ready: missing.length === 0 && violations.length === 0, missing, violations }
+}
+
+/**
+ * THE ONE HOUSING-GEOGRAPHY / DEMOGRAPHY RULE (wave 159, lane 159F5 — R2D-06). A housing ad never narrows by age, by gender or
+ * by ZIP code, on ANY channel: a ZIP list is the classic redlining / steering proxy, and age and gender are protected
+ * characteristics (FHA; the Meta settlement's HOUSING category; Google's housing personalized-advertising policy). Meta and Google
+ * each carried their own inline copy of these checks and the CTV builder (lib/ads/ctv-campaign.ts stageCtvCampaign) carried none,
+ * so a housing TV spot took a ZIP list the other two refused. One rule, three callers — validateAdReadiness's Meta and Google
+ * branches and stageCtvCampaign. Meta alone adds its 15-mile minimum radius (its settlement's own term). PURE.
+ */
+export type HousingAdChannel = "meta" | "google" | "ctv"
+export function housingTargetingViolations(
+  channel: HousingAdChannel,
+  t: { ageMin?: number | null; ageMax?: number | null; genders?: readonly string[] | null; zips?: readonly string[] | null; locations?: ReadonlyArray<{ zip?: string | null; radiusMiles?: number | null }> | null },
+): string[] {
+  const who = channel === "meta" ? "HOUSING ads" : channel === "google" ? "housing ads on Google" : "housing ads on connected TV"
+  const out: string[] = []
+  if (t.ageMin != null && t.ageMin > 18) out.push(`${who} cannot narrow by age (ageMin must be 18)`)
+  if (t.ageMax != null && t.ageMax < 65) out.push(`${who} cannot narrow by age (ageMax must be 65+)`)
+  if ((t.genders ?? []).length > 0) out.push(`${who} cannot target by gender`)
+  if (channel === "meta" && (t.locations ?? []).some((l) => (l.radiusMiles ?? 0) > 0 && (l.radiusMiles ?? 0) < 15)) out.push(`${who} cannot use a radius under 15 miles`)
+  if ((t.locations ?? []).some((l) => !!String(l.zip ?? "").trim()) || (t.zips ?? []).some((z) => !!String(z ?? "").trim())) {
+    out.push(channel === "meta" ? `${who} cannot target by ZIP code — use a city / region with a radius of 15 miles or more` : `${who} cannot target by ZIP code — use a city, DMA or region`)
+  }
+  return out
 }
 
 export interface MetaAdStructure { campaign: Record<string, unknown>; adSet: Record<string, unknown>; adCreative: Record<string, unknown>; ad: Record<string, unknown> }

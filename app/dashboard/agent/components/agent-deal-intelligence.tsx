@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Activity, FileText } from "lucide-react"
@@ -88,22 +89,25 @@ export function AgentDealIntelligence({ transactions, loading }: AgentDealIntell
         {sortedTransactions.map((tx, idx) => {
           const closeInfo = formatCloseDate(tx.close_date)
           return (
+            // WAVE 159 (lane FB): at 360/390 px the three parts shared one row, the status badge was drawn over the client's name
+            // and the address vanished. Below `sm` the row stacks (address and badges, then client and date, then health); the
+            // address and name truncate inside min-w-0 boxes instead of pushing the row wider than the card.
             <div
               key={tx.id}
-              className={`flex items-center justify-between py-3 ${idx < sortedTransactions.length - 1 ? 'border-b' : ''}`}
+              className={`flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between ${idx < sortedTransactions.length - 1 ? 'border-b' : ''}`}
             >
               {/* LEFT */}
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <p className="text-sm font-medium truncate max-w-[200px]">{tx.property_address}</p>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <p className="min-w-0 max-w-full truncate text-sm font-medium sm:max-w-[200px]">{tx.property_address}</p>
                 {tx.property_state && (
                   <Badge variant="outline" className="text-xs shrink-0">{tx.property_state}</Badge>
                 )}
-                <Badge variant="secondary" className="text-xs shrink-0">{tx.stage}</Badge>
+                <Badge variant="secondary" className="text-xs shrink-0">{plainLabel(STATUS_LABEL, tx.stage)}</Badge>
               </div>
 
               {/* CENTER */}
-              <div className="text-center px-4 min-w-[120px]">
-                <p className="text-xs text-muted-foreground">
+              <div className="min-w-0 sm:min-w-[120px] sm:px-4 sm:text-center">
+                <p className="truncate text-xs text-muted-foreground">
                   {tx.contact ? `${tx.contact.first_name} ${tx.contact.last_name}` : '—'}
                 </p>
                 {closeInfo && (
@@ -114,7 +118,7 @@ export function AgentDealIntelligence({ transactions, loading }: AgentDealIntell
               </div>
 
               {/* RIGHT */}
-              <div className="flex items-center gap-3">
+              <div className="flex shrink-0 items-center gap-3">
                 <HealthScoreRing score={tx.health_score ?? 0} size="sm" showLabel />
                 <Link href={`/dashboard/transactions/${tx.id}`} className="text-xs text-primary hover:underline whitespace-nowrap">
                   Open Deal

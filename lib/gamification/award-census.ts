@@ -90,8 +90,9 @@ export const AWARD_CENSUS: readonly AwardCensusRow[] = [
     emitters: [{ file: "lib/sphere/lifetime-touchpoint-ledger.ts", token: "KernelEvent.LIFETIME_CUSTOMER_TOUCHPOINT_SENT" }], agent: "metadata.agent_id" },
   { reason: "SELLER_LIFETIME_TRANSITION", path: "reactor", trigger: "the seller's post-close lifetime transition (side seller)", trust: "verified_outcome",
     emitters: [{ file: "lib/application/listing-lifecycle.ts", token: "KernelEvent.LIFETIME_CUSTOMER" }], agent: "metadata.agent_id" },
-  { reason: "CONTACT_ASSIGNED", path: "call_site", trigger: "an authorized reassignment moves a contact to the agent", trust: "verified_outcome",
-    emitters: [{ file: "app/actions/contact-reassignment.ts", token: "awardAgentPoints(svc," }], agent: "input.toAgentId, proven in-tenant and active before the move" },
+  // WAVE 157 (157R.2, D23): ONCE per (receiving agent, contact) — a re-move of the same client to the same agent earns nothing new.
+  { reason: "CONTACT_ASSIGNED", path: "call_site", trigger: "an authorized reassignment moves a contact to the agent — once per agent per contact for life", trust: "verified_outcome",
+    emitters: [{ file: "app/actions/contact-reassignment.ts", token: "awardAgentPointsOnce(svc," }], agent: "input.toAgentId, proven in-tenant and active before the move" },
   { reason: "CHALLENGE_PRIZE", path: "call_site", trigger: "a broker-created challenge ends; the cron scores it and pays the configured prize — once per challenge per winner", trust: "verified_outcome",
     emitters: [{ file: "lib/recruiting/challenge-runner.ts", token: "awardAgentPointsOnce(svc," }], agent: "challenge_participants.agent_id" },
   { reason: "ADMIN_ADJUSTMENT", path: "call_site", trigger: "a tenant admin's audited correction (reason + action ledger), never to their own record", trust: "verified_outcome",

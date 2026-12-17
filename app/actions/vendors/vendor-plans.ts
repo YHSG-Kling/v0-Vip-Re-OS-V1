@@ -3,7 +3,7 @@
 /**
  * app/actions/vendors/vendor-plans.ts
  *
- * THE BROKERAGE'S VENDOR PACKAGE CATALOGUE — `public.vendor_plans`.
+ * THE BROKERAGE'S VENDOR PACKAGE CATALOG — `public.vendor_plans`.
  *
  * ══ THE DIRECTION THIS FILE SHIPPED WITH WAS WRONG, AND THAT IS THE POINT ══
  *
@@ -24,7 +24,7 @@
  * The earlier header claimed the live RLS had "already answered" who publishes a
  * plan. It answered a narrower question than it was read as answering: the
  * policies said a marketplace vendor could write `vendor_plans` rows, which is
- * true of a catalogue THE VENDOR OWNS and says nothing about which way money
+ * true of a catalog THE VENDOR OWNS and says nothing about which way money
  * moves. Meanwhile the policies on `vendor_subscriptions` — brokerage finance
  * admin writes, vendor reads only — were describing the corrected direction the
  * whole time. The schema was read where it was convenient and not where it
@@ -53,7 +53,7 @@
  * did not make:
  *   · not authenticated / read-only impersonation → refused by resolveWriteContext
  *   · no brokerage on the acting context          → named refusal, no rows touched
- *   · a package id that is not this brokerage's   → "not found on your catalogue"
+ *   · a package id that is not this brokerage's   → "not found on your catalog"
  *                                                   (the ownership predicate is on
  *                                                    the UPDATE itself, so a guessed
  *                                                    id changes nothing)
@@ -132,7 +132,7 @@ async function actingSeller(
   { ok: true; db: any; brokerageId: string; userId: string } | { ok: false; error: string }
 > {
   // ONE gate, TWO channels (§6). `write` refuses a read_only act-as grant before
-  // any catalogue row is touched; `read` admits it so a support seat can SEE the
+  // any catalog row is touched; `read` admits it so a support seat can SEE the
   // packages it is investigating (§5 — a grant walks the account). The service
   // client, the tenant and the seller predicate are identical on both channels.
   const ctx = mode === "write" ? await resolveWriteContext() : await resolveActingContext()
@@ -171,7 +171,7 @@ function planPayload(input: VendorPlanInput) {
 }
 
 /**
- * This brokerage's full package catalogue — ACTIVE and ARCHIVED, because a
+ * This brokerage's full package catalog — ACTIVE and ARCHIVED, because a
  * seller must be able to see and restore what it archived. Each package carries
  * its live enrolled-vendor count so the UI can say why a delete is unavailable.
  */
@@ -215,7 +215,7 @@ export async function listVendorPlansAction(): Promise<VendorPlanListResult> {
   }
 }
 
-/** Publish a new package on the acting brokerage's catalogue. */
+/** Publish a new package on the acting brokerage's catalog. */
 export async function createVendorPlanAction(input: VendorPlanInput): Promise<VendorPlanResult> {
   const actor = await actingSeller("write")
   if (!actor.ok) return { ok: false, error: actor.error }
@@ -267,7 +267,7 @@ export async function updateVendorPlanAction(params: {
     .maybeSingle()
 
   if (error) return { ok: false, error: `Could not save the package: ${error.message}` }
-  if (!data) return { ok: false, error: "That package was not found on your catalogue." }
+  if (!data) return { ok: false, error: "That package was not found on your catalog." }
   revalidatePath("/dashboard/vendors")
   revalidatePath("/vendor/plans")
   return { ok: true, plan: data as VendorPlan }
@@ -310,7 +310,7 @@ export async function setVendorPlanStatusAction(params: {
     .maybeSingle()
 
   if (error) return { ok: false, error: `Could not update the package: ${error.message}` }
-  if (!data) return { ok: false, error: "That package was not found on your catalogue." }
+  if (!data) return { ok: false, error: "That package was not found on your catalog." }
   revalidatePath("/dashboard/vendors")
   revalidatePath("/vendor/plans")
   return { ok: true, plan: data as VendorPlan }
@@ -339,7 +339,7 @@ export async function setDefaultVendorPlanAction(params: { planId: string }): Pr
     .eq("brokerage_id", actor.brokerageId)
     .maybeSingle()
   if (targetError) return { ok: false, error: `Could not read that package: ${targetError.message}` }
-  if (!target) return { ok: false, error: "That package was not found on your catalogue." }
+  if (!target) return { ok: false, error: "That package was not found on your catalog." }
   if (target.status !== "active") {
     return { ok: false, error: "An archived package cannot be the default — restore it first." }
   }
@@ -362,10 +362,10 @@ export async function setDefaultVendorPlanAction(params: { planId: string }): Pr
   if (error) {
     return {
       ok: false,
-      error: `Could not set the default (your catalogue now has no default package): ${error.message}`,
+      error: `Could not set the default (your catalog now has no default package): ${error.message}`,
     }
   }
-  if (!data) return { ok: false, error: "That package was not found on your catalogue." }
+  if (!data) return { ok: false, error: "That package was not found on your catalog." }
   revalidatePath("/dashboard/vendors")
   revalidatePath("/vendor/plans")
   return { ok: true, plan: data as VendorPlan }
@@ -415,7 +415,7 @@ export async function deleteVendorPlanAction(params: { planId: string }): Promis
     .maybeSingle()
 
   if (error) return { ok: false, error: `Could not delete the package: ${error.message}` }
-  if (!data) return { ok: false, error: "That package was not found on your catalogue." }
+  if (!data) return { ok: false, error: "That package was not found on your catalog." }
   revalidatePath("/dashboard/vendors")
   revalidatePath("/vendor/plans")
   return { ok: true, deletedId: data.id as string }

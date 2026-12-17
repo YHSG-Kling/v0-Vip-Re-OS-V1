@@ -14,7 +14,10 @@ import { FinancialActionStack, type FinancialAction } from '@/app/dashboard/fina
 import { loadCommissionQueueAction } from '@/app/actions/financial-kernel'
 import { CommissionDisputeQueue } from '../components/commission-dispute-queue'
 import { PayoutPolicyCard } from './payout-policy-card'
+import { PayoutTopologyCard } from './payout-topology-card'
+import { SettlementResponsibilityCard } from '../components/settlement-responsibility-card'
 import { CommissionTermChangeQueue } from './commission-term-change-queue'
+import { CommissionExceptionQueue } from './commission-exception-queue'
 import { ApproveCommissionButton } from '@/app/components/features/financial/ApproveCommissionButton'
 import { PayoutButton } from '@/app/components/features/financial/PayoutButton'
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
@@ -202,8 +205,17 @@ export default async function PayoutsPage() {
         }}
       />
 
+      {/* WAVE 159 (lane Y3, G159-N08 / N09): closed deals whose commission the books cannot account for — every payout door
+          refuses them until finance resolves the finding or, for a genuine zero, attests it. The finance tier is the
+          session's (the same roster that admitted this page); the server actions remain the authority. */}
+      <CommissionExceptionQueue financeAdmin={isBrokerageFinanceAdmin(profile as { user_type?: string | null })} />
+
       {/* WAVE 144 (lane 144D, owner rulings 8 + 4): WHEN agents are paid, and whether a concession needs approval first. */}
       <PayoutPolicyCard />
+
+      {/* WAVE 157 (lane 157F, D15): WHO sends the commission money, and what each closing still owes, payer by payer. */}
+      <PayoutTopologyCard />
+      <SettlementResponsibilityCard />
 
       {/* Disputed commissions awaiting broker resolution (uphold / correct / reopen). */}
       <CommissionDisputeQueue brokerageId={profile.brokerage_id} />

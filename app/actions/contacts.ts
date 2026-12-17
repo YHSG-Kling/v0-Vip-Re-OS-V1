@@ -26,12 +26,12 @@ import { isValidEmail, isValidPhone } from "@/lib/validations"
  * lib/kernel/cron-dispatch.ts) and none is a webhook or a public/token-gated
  * door — they were session-auth'd CRM verbs behind the same login as this file.
  *
- *   app/api/contacts/list/route.ts          GET    → getContacts()        :90
- *   app/api/contacts/[contactId]/route.ts   GET    → getContactById()     :166
- *                                           DELETE → archiveContact()     :381
- *   app/api/contacts/create/route.ts        POST   → createContact()      :209
- *   app/api/contacts/update/route.ts        PUT    → updateContact()      :307
- *   app/api/contacts/delete/route.ts        DELETE → archiveContact()     :381
+ *   app/api/contacts/list/route.ts          GET    → getContacts()        :95
+ *   app/api/contacts/[contactId]/route.ts   GET    → getContactById()     :171
+ *                                           DELETE → archiveContact()     :543
+ *   app/api/contacts/create/route.ts        POST   → createContact()      :230
+ *   app/api/contacts/update/route.ts        PUT    → updateContact()      :368
+ *   app/api/contacts/delete/route.ts        DELETE → archiveContact()     :543
  *
  * What was MERGED before they went (nothing else was load-bearing):
  *   · /api/contacts/delete wrote an `activities` row on removal; this lane wrote
@@ -89,6 +89,26 @@ import {
   archiveContactRecord,
 } from "@/lib/kernel/crm"
 import { getContact as getContactEnriched } from "@/lib/services/contact-management.service"
+import { TEAM_LEAD_USER_TYPES } from "@/lib/auth/contact-access"
+import { resolveTeamLeadContactScope, teamContactInScope, teamContactOrFilter, type TeamContactScope } from "@/lib/auth/lead-visibility"
+
+// ─── The team lead's reach (wave 159, round Z, lane ZA2) ─────────────────────
+// A team-lead seat reads this list and the detail below through the session client, so until now its reach was row security
+// alone — m963, whose predicate admits a contact on the team_id stamped at conversion. After an agent moved teams the OLD
+// lead still listed and searched every contact that agent had been stamped with, while the gate (lib/auth/contact-access.ts)
+// refused them. Now the same seats are judged by the same scope as the gate (resolveTeamLeadContactScope, read with the
+// SESSION ids) and the same rule (teamContactInScope; teamContactOrFilter is its query spelling), ANDed onto the query, so
+// list, search, detail and gate agree whether or not the owner has applied m1465 (the RLS twin). A roster that cannot be read
+// refuses the read in words (fail closed). Module-private: not an endpoint.
+async function teamLeadContactReach(ctx: { userId: string; brokerageId: string; userType: string | null | undefined }): Promise<
+  { applies: false } | { applies: true; ok: false; error: string } | { applies: true; ok: true; scope: TeamContactScope }
+> {
+  if (!ctx.userType || !TEAM_LEAD_USER_TYPES.has(ctx.userType)) return { applies: false }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const res = await resolveTeamLeadContactScope(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId })
+  if (!res.ok) return { applies: true, ok: false, error: "Your team could not be read — your contacts are held until it can." }
+  return { applies: true, ok: true, scope: res.scope }
+}
 
 // ─── getContacts ──────────────────────────────────────────────────────────────
 
@@ -100,7 +120,7 @@ export async function getContacts(params?: {
   search?: string
 }) {
   try {
-    const { agentId, brokerageId, userType } = await getAgentContext()
+    const { agentId, brokerageId, userType, userId } = await getAgentContext()
     const supabase = await createClient()
 
     // ABSORBED (wave 16) from the retired /api/dashboard/data `contacts` branch:
@@ -118,11 +138,11 @@ export async function getContacts(params?: {
 
     const limit = Math.min(Math.max(Math.floor(params?.limit ?? 100), 1), 500)
     const offset = Math.max(Math.floor(params?.offset ?? 0), 0)
-
+    // phone_secondary (QZ FL — owner: "phones should be included if they both are listed"): the row shows both, as the header does.
     let query = supabase
       .from("contacts")
       .select(
-        "id, first_name, last_name, email, phone, contact_type, contact_persona, buyer_stage, status, city, state, engagement_score, last_contacted_at, referral_potential, created_at, deleted_at, brokerage_id, agent_id, source, source_family, dnc_status, email_opt_out, sms_opt_out, phone_opt_out"
+        "id, first_name, last_name, email, phone, phone_secondary, contact_type, contact_persona, buyer_stage, status, city, state, engagement_score, last_contacted_at, referral_potential, created_at, deleted_at, brokerage_id, agent_id, source, source_family, dnc_status, email_opt_out, sms_opt_out, phone_opt_out"
       )
       .eq("brokerage_id", brokerageId)
       .is("deleted_at", null)
@@ -132,6 +152,14 @@ export async function getContacts(params?: {
     // Agents only see their own contacts — contacts.agent_id → agents.id
     if (userType === "agent" && agentId) {
       query = query.eq("agent_id", agentId)
+    }
+
+    // A team lead sees the contacts of the teams they lead NOW — the gate's scope and rule (teamLeadContactReach above).
+    const team = await teamLeadContactReach({ userId, brokerageId, userType })
+    if (team.applies && !team.ok) return { success: false, error: team.error, contacts: [] as any[] }
+    if (team.applies && team.ok) {
+      const reach = teamContactOrFilter(team.scope)
+      if (reach) query = query.or(reach)
     }
 
     if (params?.status) {
@@ -148,7 +176,7 @@ export async function getContacts(params?: {
       // Strip PostgREST-breaking chars; escape SQL LIKE wildcards
       const safeTerm = term.replace(/[(),%]/g, "").replace(/_/g, "\\_")
       query = query.or(
-        `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%`
+        `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%,phone_secondary.ilike.%${safeTerm}%`
       )
     }
 
@@ -170,7 +198,7 @@ export async function getContacts(params?: {
 
 export async function getContactById(contactId: string) {
   try {
-    const { agentId, brokerageId, userType } = await getAgentContext()
+    const { agentId, brokerageId, userType, userId } = await getAgentContext()
     const supabase = await createClient()
 
     if (!brokerageId) {
@@ -195,6 +223,13 @@ export async function getContactById(contactId: string) {
     }
     if (!data) {
       return { success: false, error: "Contact not found", contact: null }
+    }
+
+    // A team lead opens only a contact of the teams they lead NOW — the gate's scope and rule (teamLeadContactReach above).
+    const team = await teamLeadContactReach({ userId, brokerageId, userType })
+    if (team.applies && !team.ok) return { success: false, error: team.error, contact: null }
+    if (team.applies && team.ok && !teamContactInScope(team.scope, { agentId: data.agent_id ?? null, teamId: data.team_id ?? null })) {
+      return { success: false, error: "This contact is worked by another team.", contact: null }
     }
 
     // Tenant already verified above (brokerage_id + agent scoping when the
@@ -237,11 +272,18 @@ export async function createContact(contactData: {
   zip_code?: string
   // `investor` removed 2026-08-31 (owner: "investor is a persona and not a
   // contact type") — file investors as buyer + contact_persona='investor' (m589).
-  contact_type?: "buyer" | "seller" | "both"
+  // WAVE 159 (lane 159T, OC-14): the four types — Lifetime Customer was missing from this writer.
+  contact_type?: "buyer" | "seller" | "both" | "lifetime_customer"
   status?: string
   contact_persona?: string
   notes?: string
   preferred_channel?: string
+  /**
+   * WAVE 159 (lane 159T, R2B-07): a STAFF ATTESTATION, never the person's consent. A seat saying "they agreed" sets no
+   * tcpa_consent, no consent date and no phone/SMS preference — captureContact records it as an attestation note (the one seam,
+   * lib/contact-pipeline/staff-consent-attestation.ts) and the response says so (`consentRecordedAs`). The person's own consent is
+   * captured only at a person-facing door, with the wording they saw.
+   */
   tcpa_consent?: boolean
   source?: string
   source_family?: string
@@ -314,6 +356,7 @@ export async function createContact(contactData: {
       notes:           contactData.notes ?? undefined,
       preferred_channel: contactData.preferred_channel ?? undefined,
       tcpa_consent:    contactData.tcpa_consent ?? false,
+      actor_user_id:   userId,    // R2B-07: who attested, if the box was ticked
       agent_id:        agentId,   // agents.id — FK-correct
       brokerage_id:    brokerageId,
       source_label:    source,   // canonical — see the vocabulary gate above
@@ -351,6 +394,11 @@ export async function createContact(contactData: {
       contact: data,
       isDuplicate: result.isDuplicate ?? false,
       portalInvite: result.portalInvite ?? null,
+      // R2B-07: said in words, so a ticked box never reads as the person's consent. Explicit keys (undefined when there was no
+      // attestation), not a conditional spread: a spread here kept the failure results from carrying `contact`, so every caller's
+      // `result.contact` read failed the type-check.
+      consentRecordedAs: contactData.tcpa_consent === true ? ("staff_attestation" as const) : undefined,
+      consentNote: contactData.tcpa_consent === true ? "Recorded as your attestation that this person agreed to be contacted — not the person's own consent. Calls and texts still need their consent, given at a form, a call or a text." : undefined,
     }
   } catch (error: any) {
     return { success: false, error: error.message }
@@ -359,35 +407,71 @@ export async function createContact(contactData: {
 
 // ─── updateContact ────────────────────────────────────────────────────────────
 
+// THE CONTACT EDIT DOOR (lane 159A0, owner rulings OC-4/5/6). It ran only the act-as seam, then spread ANY key the client sent into a
+// service-client UPDATE pinned to the tenant alone (and the agent only for an agent seat) — a coordinator, an ISA or a portal contact
+// rewrote another agent's contact, its agent, tenant and consent. Now: tenant from the SESSION; the compliance officer only through
+// withComplianceWrite; every other seat judged by the ONE reach primitive and its seat's CLOSED field list
+// (lib/auth/contact-access.ts authorizeContactEdit) before the service client writes; a 0-row update is a refusal (CLAUDE.md §3).
 export async function updateContact(contactId: string, updates: Partial<{
   first_name: string
   last_name: string
   email: string
   phone: string
-  contact_type: string
   status: string
-  contact_persona: string
   buyer_stage: string
   notes: string
   preferred_channel: string
-  tcpa_consent: boolean
-  /**
-   * ISO 639-1 code (lib/video/multilingual-reel.ts LOCALE_TO_ELEVENLABS_LANGUAGE
-   * output — the ONE vocabulary, §6) — the agent-side counterpart to the
-   * contact's own portal preference (app/actions/portal-settings.ts
-   * updateContactProfile). Normalized/validated in updateContactRecord below.
-   */
+  /** ISO 639-1 code (lib/video/multilingual-reel.ts LOCALE_TO_ELEVENLABS_LANGUAGE — the ONE vocabulary, §6); the agent-side counterpart of
+   *  the contact's own portal preference (app/actions/portal-settings.ts updateContactProfile). Normalized in updateContactRecord. */
   preferred_language: string
-}>) {
+  /** OC-4: the identity and contact-point fields only a compliance CORRECTION may also change (never the ordinary edit's). */
+  legal_first_name: string | null; legal_middle_name: string | null; legal_last_name: string | null; preferred_name: string | null; phone_secondary: string | null; mailing_address: string | null; mailing_city: string | null; mailing_state: string | null; mailing_zip: string | null
+}>, correction?: { /** OC-4: a compliance officer's edit is a correction — the contact's updated_at they edited (the version), and why. */
+  expectedVersion?: string | null; reason?: string | null }) {
   try {
     // ACT-AS WRITE SEAM — see createContact.
     const ctx = await resolveWriteContext()
     if (!ctx.ok) return { success: false, error: ctx.error }
     const { agentId, brokerageId, userType } = ctx
 
-    if (!brokerageId) {
-      return { success: false, error: "No brokerage context" }
+    if (!brokerageId) return { success: false, error: "No brokerage context" }
+    const fields = Object.keys(updates ?? {})
+
+
+    // OC-4 (owner, wave 159 resume: "compliance needs to also have write capabilities to fix"): a COMPLIANCE OFFICER's change to a
+    // contact is a compliance CORRECTION through the ONE compliance write (lib/auth/agent-work-oversight.ts withComplianceWrite,
+    // act correct_contact_record): their CURRENT grant against the contact's office, a written reason, the version they edited
+    // compared-and-set (lib/kernel/crm.ts updateContactRecord ifUpdatedAt), only the record's identity and contact-point fields —
+    // never its agent, an assignment, a consent or opt-out flag, or a pipeline field — and one audit row, a refusal's included.
+    const { toCanonicalRole } = await import("@/lib/security/types")
+    if (toCanonicalRole(String(userType ?? "")) === "compliance_officer") {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const svc = createServiceClient()
+      const { data: row, error: rowErr } = await svc.from("contacts").select("id, updated_at").eq("id", contactId).eq("brokerage_id", brokerageId).is("deleted_at", null).maybeSingle()
+      if (rowErr) return { success: false, error: "This contact could not be read right now — nothing was changed. Try again in a moment." }
+      const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+      const reason = String(correction?.reason ?? "").trim()
+      const fixed = await withComplianceWrite<Record<string, unknown> | undefined>(svc as never, { userId: ctx.userId, brokerageId, userType }, {
+        act: "correct_contact_record", target: { kind: "contact", contactId }, record: { table: "contacts", id: contactId },
+        expectedVersion: correction?.expectedVersion, currentVersion: (row as { updated_at?: string | null } | null)?.updated_at ?? null, reason: reason || null, fields,
+      }, async ({ expectedVersion }) => {
+        const r = await updateContactRecord({ contactId, brokerageId, userType: userType ?? undefined, actorUserId: ctx.actorUserId, updates, ifUpdatedAt: expectedVersion })
+        if (r.success) return { rows: 1, result: r.contact }
+        if (r.matched === 0) return { rows: 0, result: undefined }
+        return { error: r.error ?? "The correction could not be saved right now — nothing was changed." }
+      })
+      // No correction sent = the ordinary edit, which is not this seat's door: refused and pointed to the act (its failed audit row is written above).
+      if (!fixed.ok) return { success: false, error: correction ? fixed.error : "A compliance officer changes a contact through Correct record on the contact's screen, with a written reason and the version you opened — it is kept on the contact's audit trail. Nothing was changed." }
+      // The receipt the officer is shown — the same words the contact's audit trail keeps (who is the session; the trail names them).
+      return { success: true, contact: fixed.result, receipt: { policy: "Compliance correction of a contact record", grant: grantWords(fixed.basis), reason, fields } }
     }
+    // A correction is the compliance officer's alone — another seat sending one is refused, never quietly treated as an edit.
+    if (correction) return { success: false, error: "Only a compliance officer makes a compliance correction — use the contact's ordinary edit. Nothing was changed." }
+
+    // OC-5 / OC-6: WHO may write THIS contact (the ONE reach primitive) and WHICH fields their seat may write — before the service client.
+    const { authorizeContactEdit } = await import("@/lib/auth/contact-access")
+    const may = await authorizeContactEdit(contactId, fields)
+    if (!may.ok) return { success: false, error: may.error }
 
     const result = await updateContactRecord({
       contactId,
@@ -398,10 +482,8 @@ export async function updateContact(contactId: string, updates: Partial<{
       actorUserId: ctx.actorUserId,
       updates,
     })
-
-    if (!result.success) {
-      return { success: false, error: result.error }
-    }
+    // A resolved update that matched NO row (archived, or moved since the reach was judged) is a refusal the caller is told about.
+    if (!result.success) return { success: false, error: result.matched === 0 ? "This contact was not changed — it may have been archived or changed since you opened it. Reload and try again." : result.error }
 
     return { success: true, contact: result.contact }
   } catch (error: any) {
@@ -432,6 +514,9 @@ export async function updateContact(contactId: string, updates: Partial<{
  * `.select().maybeSingle()`s the result — so a wrong-tenant, not-owned or
  * already-deleted row is a COUNTED zero-row update reported as failure, never a
  * silent success (§3: a DELETE/UPDATE that matches nothing also resolves).
+ *
+ * Those predicates pin a TENANT and an agent seat only. Since lane 159A0 the door
+ * first asks the ONE reach primitive whether THIS seat may set THIS contact's status.
  */
 export async function setContactDormancy(contactId: string, dormant: boolean) {
   const DORMANT_STATUS = "inactive" satisfies ContactStatus
@@ -442,12 +527,12 @@ export async function setContactDormancy(contactId: string, dormant: boolean) {
     if (!ctx.ok) return { success: false, error: ctx.error }
     const { agentId, brokerageId, userType } = ctx
 
-    if (!brokerageId) {
-      return { success: false, error: "No brokerage context" }
-    }
-    if (!contactId) {
-      return { success: false, error: "contactId required" }
-    }
+    if (!brokerageId) return { success: false, error: "No brokerage context" }
+    if (!contactId) return { success: false, error: "contactId required" }
+    // The same door rule as updateContact (lane 159A0): the ONE reach primitive and the seat's field list — a contact's status is
+    // its record seat's (own / team / office), never an assigned coordinator's or ISA's, never a compliance officer's.
+    const may = await (await import("@/lib/auth/contact-access")).authorizeContactEdit(contactId, ["status"])
+    if (!may.ok) return { success: false, error: may.error }
 
     const result = await updateContactRecord({
       contactId,
@@ -459,9 +544,7 @@ export async function setContactDormancy(contactId: string, dormant: boolean) {
       updates: { status: dormant ? DORMANT_STATUS : REACTIVATED_STATUS },
     })
 
-    if (!result.success) {
-      return { success: false, error: result.error }
-    }
+    if (!result.success) return { success: false, error: result.matched === 0 ? "This contact was not changed — it may have been archived since you opened it. Reload and try again." : result.error }
 
     // The dormant contact stays on CRM lists (dormancy is visible, unlike
     // archive) — revalidate so the status badge is honest without a reload.
@@ -514,9 +597,9 @@ export async function archiveContact(contactId: string) {
     if (!brokerageId) {
       return { success: false, error: "Not authenticated" }
     }
-    if (!contactId) {
-      return { success: false, error: "contactId required" }
-    }
+    if (!contactId) return { success: false, error: "contactId required" }
+    const may = await (await import("@/lib/auth/contact-access")).authorizeContactEdit(contactId, null) // lane 159A0, OC-5/OC-6: the ONE reach primitive first — the kernel pinned only an agent seat, so any other seat of the tenant archived any contact
+    if (!may.ok || may.seat !== "record") return { success: false, error: may.ok || may.code === "compliance_act" ? "Only the contact's agent, their team lead or a broker over their office can archive this contact. Nothing was changed." : may.error }
 
     const result = await archiveContactRecord({
       contactId,
@@ -575,6 +658,18 @@ export async function addContactNote(contactId: string, noteText: string, isPriv
       return { success: false, error: "Note cannot be empty" }
     }
 
+    // MERGED FROM app/actions/communications.ts addContactNote (wave 157, lane 157O.3 — retired there): the contact must be the
+    // SESSION tenant's before a note is pinned to it (that path proved it with getContactById(contactId, brokerageId); this writer
+    // only stamped the session's brokerage on the row), and the same read yields the identity the CRM mirror below needs.
+    const { data: noteContact, error: noteContactError } = await supabase
+      .from("contacts")
+      .select("id, first_name, last_name, email, phone, agent_id")
+      .eq("id", contactId)
+      .eq("brokerage_id", brokerageId)
+      .maybeSingle()
+    if (noteContactError) return { success: false, error: `Could not verify the contact: ${noteContactError.message}` }
+    if (!noteContact) return { success: false, error: "Contact not found" }
+
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     return await ledgerSessionAction({ brokerageId, action: "contact.note.add", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { is_private: isPrivate } }, async () => {
     const { data, error } = await supabase
@@ -596,7 +691,24 @@ export async function addContactNote(contactId: string, noteText: string, isPriv
     revalidatePath("/crm")
     revalidatePath("/dashboard")
 
-    return { success: true, noteId: data?.id ?? null }
+    // THE EXTERNAL-CRM MIRROR (W157-39 — the retired communications.ts path's unique capability, merged onto this writer):
+    // a non-private note goes to the tenant's OWN connected CRM through lib/crm/sync.ts, with its own receipt. The note is the
+    // record of fact and is already saved — a mirror that cannot run is reported beside it (crmSync), never as a failed note.
+    let crmSync: import("@/lib/crm/sync").CRMNoteSyncResult | null = null
+    if (data?.id) {
+      try {
+        const { syncContactNoteToCRM } = await import("@/lib/crm/sync")
+        crmSync = await syncContactNoteToCRM({
+          brokerageId, actorUserId: ctx.actorUserId, agentId: (noteContact.agent_id as string | null) ?? null,
+          noteId: data.id as string, note: noteText, isPrivate,
+          contact: { firstName: noteContact.first_name as string | null, lastName: noteContact.last_name as string | null, email: noteContact.email as string | null, phone: noteContact.phone as string | null },
+        })
+      } catch (e) {
+        crmSync = { status: "failed", providerKey: "ghl", reason: `The CRM sync could not run (${(e as Error)?.message ?? "unknown"}); the note is saved here.` }
+      }
+    }
+
+    return { success: true, noteId: data?.id ?? null, crmSync }
     })
   } catch (error: any) {
     return { success: false, error: error.message }
@@ -606,3 +718,49 @@ export async function addContactNote(contactId: string, noteText: string, isPriv
 // TOMBSTONE (duplicates round 5, lane 59C — CLAUDE.md §1, ambiguous-name rule):
 //   app/actions/crm.ts:getContactById DELETED → survivor getContactById in this file,
 //   which absorbed lib/services/contact-management.service.ts::getContact's rollups.
+
+// ─── getContactEditAccess ─────────────────────────────────────────────────────
+
+/** A grant basis as the officer reads it — the scope's own words, its record ids left out (an id is not a reason). */
+const grantWords = (basis: string) => basis.replace(/\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "").trim()
+
+/**
+ * PROBE (wave 159 resume follow-up, lane 159A0) — which edit control the contact screen shows THIS seat, so no control is inert:
+ *   · "edit"    — the ordinary edit (updateContact without a correction) and the fields this seat may write there;
+ *   · "correct" — a compliance officer inside their CURRENT grant: the correction's fields, the record's current version (the
+ *                 token the correction is compared-and-set on) and its current values to edit against;
+ *   · "none"    — nothing on this contact is this seat's to change (with why).
+ * Reads only, through the same rules the writes use (authorizeContactEdit; complianceCorrectionReach). Tenant from the SESSION.
+ */
+export async function getContactEditAccess(contactId: string): Promise<
+  | { success: true; mode: "edit"; fields: string[] }
+  | { success: true; mode: "correct"; fields: string[]; version: string; values: Record<string, string | null>; grant: string }
+  | { success: true; mode: "none"; fields: string[]; why: string }
+  | { success: false; error: string }
+> {
+  try {
+    const ctx = await resolveWriteContext()
+    if (!ctx.ok) return { success: true, mode: "none", fields: [], why: ctx.error }
+    const { brokerageId, userType } = ctx
+    if (!brokerageId || !contactId) return { success: true, mode: "none", fields: [], why: "No contact in your brokerage was named." }
+    const { toCanonicalRole } = await import("@/lib/security/types")
+    if (toCanonicalRole(String(userType ?? "")) === "compliance_officer") {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const svc = createServiceClient()
+      const { complianceCorrectionReach } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await complianceCorrectionReach(svc as never, { userId: ctx.userId, brokerageId, userType }, "correct_contact_record", { kind: "contact", contactId })
+      if (!reach.ok) return { success: true, mode: "none", fields: [], why: reach.error }
+      const { data: row, error } = await svc.from("contacts").select(["id", "updated_at", ...reach.fields].join(", ")).eq("id", contactId).eq("brokerage_id", brokerageId).is("deleted_at", null).maybeSingle()
+      if (error) return { success: false, error: "This contact could not be read right now — try again in a moment." }
+      if (!row) return { success: true, mode: "none", fields: [], why: "That contact is not in your brokerage." }
+      const r = row as unknown as Record<string, unknown>
+      const values = Object.fromEntries(reach.fields.map((f) => [f, r[f] == null ? null : String(r[f])]))
+      return { success: true, mode: "correct", fields: [...reach.fields], version: String(r.updated_at ?? ""), values, grant: grantWords(reach.basis) }
+    }
+    const { authorizeContactEdit } = await import("@/lib/auth/contact-access")
+    const may = await authorizeContactEdit(contactId, null)
+    return may.ok ? { success: true, mode: "edit", fields: [...may.fields] } : { success: true, mode: "none", fields: [], why: may.error }
+  } catch (error: any) {
+    return { success: false, error: error?.message ?? "The edit controls could not be checked." }
+  }
+}

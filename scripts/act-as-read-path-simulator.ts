@@ -120,6 +120,8 @@ const STUBS: Record<string, string> = {
   "@/lib/kernel/lifecycle": `exports.transitionLifecycle = async () => ({ ok: true })`,
   "@/lib/commission/ledger-sync": `exports.syncStampToAgentLedger = async () => ({ ok: true })`,
   "@/lib/brokerage": `exports.getDefaultCommissionStructure = async () => null`,
+  // wave 158 (lane 158P): the subjects now import the defining module, not the barrel — the same stub on that specifier.
+  "@/lib/brokerage/get-default-commission-structure": `exports.getDefaultCommissionStructure = async () => null`,
   "@/lib/notifications/transaction-parties-packet": `exports.rosterForPrincipal = async () => []`,
 }
 

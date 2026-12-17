@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Loader2, ArrowLeft, User } from "lucide-react"
 import Link from "next/link"
 import { createContact } from "@/app/actions/contacts"
-import { CONTACT_TYPES as CANONICAL_CONTACT_TYPES, type ContactType } from "@/lib/contact-types"
+import { CONTACT_TYPES as CANONICAL_CONTACT_TYPES, CONTACT_TYPE_CHOICES, CONTACT_TYPE_LABELS } from "@/lib/contact-types"
 import { LEAD_SOURCES, LEAD_SOURCE_LABELS } from "@/lib/constants"
 
 // Exactly the values contacts.contact_type accepts. The form used to offer
@@ -34,41 +34,14 @@ import { LEAD_SOURCES, LEAD_SOURCE_LABELS } from "@/lib/constants"
 // keyed/typed by `ContactType`, dropping the member made the stale entries a
 // COMPILE ERROR rather than a menu item that fails on submit — which is the whole
 // point of typing them off the vocabulary instead of retyping it.
-const CONTACT_TYPE_LABELS: Record<ContactType, string> = {
-  // TOMBSTONE (wave 149, lane 149A — owner ruling 3, m935): `lead: "Lead"` and `prospect: "Prospect"` stood here. Intent is
-  // Buyer / Seller / Buyer & Seller; a lead is the acquisition ladder's table and a prospect a PLATFORM person — the
-  // derivation made both a compile error the moment lib/contact-types.ts dropped them, which is the point.
-  // TOMBSTONE (§1): `client: "Client"` stood here. Removed by m563 — a represented
-  // client picks the side they are on (Buyer / Seller / Buyer & Seller / Investor);
-  // the representation itself is contacts.status, not a contact_type.
-  lifetime_customer: "Lifetime Customer (past client)",
-  sphere:            "Sphere",
-  vendor:            "Vendor",
-  referral_partner:  "Referral Partner",
-  // TOMBSTONE (§1): `investor: "Investor"` stood here. Removed with m593 — the
-  // owner ruled investor a PERSONA, not a contact type; the persona picker on
-  // this same form carries it now (survivor: PERSONA_LABELS.investor,
-  // constants/crm-standards.ts), and the tombstone one comment up already
-  // listed "Investor" among the sides a client picks — that sentence aged out
-  // with the ruling too.
-  buyer:             "Buyer",
-  seller:            "Seller",
-  both:              "Buyer & Seller",
-  other:             "Other",
-}
-
-// The order agents actually pick in, filtered to what the column admits.
-// `investor` is deliberately NOT offered (owner ruling 2026-08-31: "investor is
-// a persona and not a contact type") even while the live CHECK still admits it —
-// an investor is filed as a Buyer with contact_persona='investor' (m589). Once
-// m593 retires the value and lib/contact-types.ts drops it, the label entry
-// above becomes a compile error and goes too.
-const CONTACT_TYPE_ORDER: readonly ContactType[] = [
-  "buyer", "seller", "both",
-  "referral_partner", "vendor", "sphere", "lifetime_customer", "other",
-]
-
-const CONTACT_TYPES = CONTACT_TYPE_ORDER
+// WAVE 159 (lane 159T, OC-14) — TOMBSTONE (CLAUDE.md §1): a private `CONTACT_TYPE_LABELS: Record<ContactType,string>`
+// and a `CONTACT_TYPE_ORDER` stood here and offered Referral Partner / Vendor / Sphere / Other as contact types. The
+// owner's vocabulary is FOUR — Buyer / Seller / Buyer and Seller / Lifetime Customer. Survivor:
+// lib/contact-types.ts CONTACT_TYPE_CHOICES + CONTACT_TYPE_LABELS (one list, one set of plain-English labels). A sphere
+// or referral relationship is a TAG, a vendor lives under Vendors, a situation (investor, military) is the persona.
+// Still FILTERED against the column-mirroring vocabulary (lib/contact-types.ts CONTACT_TYPES), so the menu cannot offer a value
+// the live CHECK refuses even if the four and the CHECK ever drift (scripts/ui-delivery-guard.ts form (b)).
+const CONTACT_TYPES = CONTACT_TYPE_CHOICES
   .filter((v) => (CANONICAL_CONTACT_TYPES as readonly string[]).includes(v))
   .map((value) => ({ value, label: CONTACT_TYPE_LABELS[value] }))
 
@@ -77,7 +50,7 @@ const CONTACT_TYPES = CONTACT_TYPE_ORDER
 // LEAD_SOURCE_LABELS, which this list was merged ONTO first — zillow,
 // realtor_com, cold_call and door_knock were unique to this copy and are now in
 // the survivor, so nothing was lost. The survivor also carries "manual", the
-// value lib/kernel/crm.ts:396 writes by default and which this list could never
+// value lib/kernel/crm.ts:456 writes by default and which this list could never
 // produce. Enforcement of the same vocabulary now runs server-side in
 // app/actions/contacts.ts createContact, because contacts.source has NO CHECK
 // constraint and a TS array cannot bind an HTTP request.

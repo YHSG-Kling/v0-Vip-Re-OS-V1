@@ -39,16 +39,34 @@ export const assignTaskAdapter: ChannelAdapter = {
           break
 
         case "tc": {
-          // Find TC assigned to active transaction for this contact
-          const { data: tx } = await supabase
-            .from("transactions")
-            .select("coordinator_id")
-            .eq("brokerage_id", brokerageId)
-            .not("coordinator_id", "is", null)
-            .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle()
-          assigneeUserId = tx?.coordinator_id ?? null
+          // The coordinator of THIS CONTACT's most recent deal that has one.
+          //
+          // transactions.coordinator_id FKs transaction_coordinators.id — it is NOT a users.id, and it was used as one here
+          // (read, besides, from the brokerage's latest deal with any coordinator, whoever its contact was). The person is
+          // crossed through the ONE coordinator crossing — lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds:
+          // tenant-pinned, ACTIVE rows only, the deal's own column and its transaction_assignments rows. A deal list or a
+          // crossing that cannot be read leaves the task unassigned and says so; it never guesses a person.
+          if (contact?.id) {
+            const { data: deals, error: dealsError } = await supabase
+              .from("transactions")
+              .select("id")
+              .eq("brokerage_id", brokerageId)
+              .or(`buyer_contact_id.eq.${contact.id},seller_contact_id.eq.${contact.id},contact_id.eq.${contact.id}`)
+              .order("created_at", { ascending: false })
+              .limit(10)
+            if (dealsError) {
+              console.error(`[assign-task] the contact's deals could not be read — the coordinator task stays unassigned: ${dealsError.message}`)
+              break
+            }
+            const dealIds = ((deals ?? []) as Array<{ id: string }>).map((d) => d.id)
+            const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+            const crossed = await resolveDealCoordinatorUserIds(supabase, brokerageId, dealIds)
+            if (!crossed.ok) {
+              console.error(`[assign-task] the deal's coordinator could not be resolved — the coordinator task stays unassigned: ${crossed.error}`)
+              break
+            }
+            assigneeUserId = dealIds.map((id) => crossed.userIdsByDeal.get(id)?.[0]).find((userId) => !!userId) ?? null
+          }
           break
         }
 

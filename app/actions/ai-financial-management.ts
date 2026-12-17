@@ -14,6 +14,7 @@ import { revalidatePath } from "next/cache"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { resolveCommissionStructure, type CalculateCommissionInput } from "@/lib/kernel/adapters/financial"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   createCommissionRecordAction,
   loadAgentProfitLossSummaryAction,
@@ -48,7 +49,7 @@ type CommissionEntry = CalculateCommissionInput
 async function resolveAgentTenant(
   agentId: string,
 ): Promise<{ ok: true; brokerageId: string; userId: string } | { ok: false; error: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { ok: false, error: "Unauthorized" }
   }
@@ -87,7 +88,7 @@ export async function aiCategorizeExpense(params: {
 
   // Tenant for the AI cost ledger — SESSION, never `params.agentId` (§4, and
   // the resolveAgentTenant note above says the same thing about writes).
-  const spendActor = await getAgentContext()
+  const spendActor = await getStaffAgentContext()
   const supabase = await createClient()
 
   try {
@@ -234,7 +235,7 @@ export async function aiCalculateCommission(params: CommissionEntry) {
   }
 
   const spendActor = await getAgentContext() // Tenant for the AI cost ledger — SESSION, never `params.agentId` (§4).
-  const desk = await (await import("@/lib/transactions/role-guard")).requireDealDesk(params.transactionId); if (!desk.ok) return { success: false, error: desk.error } // THE DEAL DESK (wave 156, 156E): before the deal is read, the model is reached or a commission is recorded
+  const desk = await (await import("@/lib/transactions/role-guard")).requireDealDesk(params.transactionId, undefined, { act: "deal" }); if (!desk.ok) return { success: false, error: desk.error } // X2-05 (lane 159X2): recording a commission is a books act — never the compliance officer's. THE DEAL DESK (wave 156, 156E): before the deal is read, the model is reached or a commission is recorded
   const supabase = await createClient()
 
   try {
@@ -378,11 +379,16 @@ Provide JSON with tax estimates:
     // Sync to QuickBooks. pass 12: `commission` is the kernel's camelCase result
     // (id/grossCommission/agentNet…), NOT a DB row — the old call passed it raw so
     // agent_id/gross_commission/agent_net were all undefined and the sync was dead.
+    // WAVE 159 (lane 159A1 — review finding R2A-02): the books and the answer carry the KERNEL's figures, not this file's
+    // estimate. `finalAgentNet` above was computed on agent_cap_tracking alone (a counter the agent and their team lead can
+    // write), so a forged counter reached QuickBooks as the agent's net even after the kernel refused to waive the share. The
+    // kernel derives the cap from the posted records (lib/commission/cap-resolver.ts deriveCapPosition); the estimate above
+    // stays an estimate (the tax prompt only).
     await syncCommissionToQuickBooks({
       id: commission.id,
       agent_id: params.agentId,
       gross_commission: grossCommission,
-      agent_net: finalAgentNet,
+      agent_net: commission.agentNet,
     })
 
     revalidatePath("/financials")
@@ -396,8 +402,9 @@ Provide JSON with tax estimates:
         agentGross,
         feesTotal: additionalFeesTotal,
         feeBreakdown,
-        cappedAmount,
-        agentNet: finalAgentNet,
+        cappedAmount: commission.cappedAmount,
+        agentNet: commission.agentNet,
+        capNote: commission.capNote ?? null,
         taxEstimate,
       },
       commissionId: commission.id,
@@ -860,7 +867,8 @@ export async function trackDeposit(params: {
   // THE DEAL DESK (wave 156, lane 156E — lib/transactions/role-guard.ts requireDealDesk). Escrow money on ONE deal: the deal id
   // was never checked here at all — a deposit (and its escrow-delivery obligation) could be filed in this tenant against any
   // deal id, another tenant's included, by any seat with an agents row to name. The seat must WORK this deal.
-  const desk = await (await import("@/lib/transactions/role-guard")).requireDealDesk(params.transactionId)
+  // X2-05 (lane 159X2): an escrow deposit is a money act on the deal — the compliance officer's review reach is refused.
+  const desk = await (await import("@/lib/transactions/role-guard")).requireDealDesk(params.transactionId, undefined, { act: "deal" })
   if (!desk.ok) return { success: false, error: desk.error }
 
   const supabase = await createClient()

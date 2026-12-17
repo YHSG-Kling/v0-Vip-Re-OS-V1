@@ -79,7 +79,8 @@ export async function prefillStorageFormAction(input: PrefillStorageFormInput): 
   const seat = await resolvePacketActor(svc as never, user.id)
   if (!seat.ok) return { success: false, error: seat.error }
   const actor = { brokerageId: seat.actor.brokerageId, teamId: seat.actor.teamId, userId: user.id }
-  const scope = await checkFormPathsInScope(svc, [input.formPath], actor)
+  // the SESSION client decides a filled/{offerId} source (the offers row policies — wave 159, lane SQ-FL)
+  const scope = await checkFormPathsInScope(svc, [input.formPath], actor, authClient)
   if (!scope.ok) return { success: false, error: scope.error ?? "that form is not in your library" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: actor.brokerageId, action: "offer.form.prefill", actor: { type: "user", userId: user.id }, subject: { type: "brokerage_form_library", ref: input.formPath.slice(0, 200) }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
@@ -145,9 +146,10 @@ export async function prefillStorageFormAction(input: PrefillStorageFormInput): 
     const base = input.formPath.replace(/^.*\//, "").replace(/\.pdf$/i, "")
     const filledPath = `filled/${input.offerId ?? user.id}/${base}-${stamp}.pdf`
     // THE WRITE DESTINATION IS SCOPE-CHECKED TOO (wave 145, lane 145A Outside-lane 4): a foreign offerId would otherwise
-    // plant a file in another tenant's filled/{offerId}/ folder.
-    const dest = await checkFormPathsInScope(svc, [filledPath], actor)
-    if (!dest.ok) return { success: false, error: "that offer is not in your brokerage" }
+    // plant a file in another tenant's filled/{offerId}/ folder. Wave 159 (lane SQ-FL): and a colleague's offer of the SAME
+    // tenant is refused too — the destination is admitted only when the caller's session may read that offer row.
+    const dest = await checkFormPathsInScope(svc, [filledPath], actor, authClient)
+    if (!dest.ok) return { success: false, error: dest.error ?? "that offer is not one you may read — the filled form was not saved" }
     const { error: upErr } = await svc.storage.from(FILLED_BUCKET).upload(filledPath, Buffer.from(bytes), {
       contentType: "application/pdf", upsert: true,
     })

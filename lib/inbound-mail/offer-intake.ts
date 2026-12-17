@@ -410,7 +410,9 @@ async function intakeOutsideAgentOffer(svc: Svc, ctx: InboundOfferContext): Prom
       // '' not a "(via …)" label: the seller portal redacts a buyer to first
       // name + last INITIAL, and a label's first character is not an initial.
       last_name:    named.last,
-      contact_type: "other",
+      // WAVE 159 (lane 159T, OC-14): was `contact_type: "other"` — not one of the four types. An outside
+      // agent's buyer is not our Buyer/Seller; the honest value is NOT SET (NULL reads as "Type not set").
+      contact_type: null,
       status:       "inactive",
       source:       OUTSIDE_BUYER_INTAKE_SOURCE,
       notes:        `Buyer on an emailed offer for ${match.address}, represented by ${agentLabel}${fields.brokerageName ? ` (${fields.brokerageName})` : ""}. Not our client — an intake record for the paperwork; contact goes through their agent.`,

@@ -3,94 +3,808 @@
 // severity, why, evidence and its one action door. Everything the OS handled on its own collapses
 // under "Handled automatically" WITH its counts; a category that could not be read is said, never
 // shown as clear. Pure presentation over lib/kernel/exceptions-first.ts ExceptionsFirstView.
+//
+// WAVE 159 (lane 159K1 — directive 159K: the Command Center answers "what matters to me right now": client situation, next
+// action, reason + source, deadline, assigned manager in English, money at risk, consent/approval and a one-click path, in four
+// role shapes). The owner's visual reference is the look: an eyebrow and heading, four stat cards, ONE "Next best action"
+// focus card, the decisions table with manager / action / state pills, and the evidence of what the AI team handled. Every
+// number is the loader's (loadCommandCenter → loadExceptionsFirst); nothing here is invented, and an unread category is
+// still said, never shown as clear. The kernel's own strings are shown only when they are plain English — a sentence that
+// carries a stored key or a code name falls back to this file's English for its category (scripts/wave159-k1-guard.ts
+// renders the panel and fails on any snake_case key, manager key or code token in the output).
+//
+// WAVE 159 · ROUND Z · LANE ZC (DIRECTIVE §2A: one premium design language, a unified Command Center, the decision rail; Z01,
+// Z02). The same panel, recomposed in the platform design contract (app/globals.css --vip-*, `font-display`): an editorial
+// serif title, the next best action as the one dark focus panel (midnight, a champagne rule and rings — the only gold on the
+// page, never small text on a light surface), the four numbers on a hairline grid, the tenant's WORKSPACES as one strip of
+// real links (navigation-config commandCenterWorkspaces — each tile is a page already in this seat's own menu, with a live
+// count only where the loader measured one), and a slot for the decision rail (command-center-client.tsx DecisionRail),
+// which sits beside the work on a wide screen and directly under the numbers on a phone. The rail's authority and its
+// platform redaction are decided HERE, server-side (decisionRailFor), so a seat that may not act is never handed a button
+// and platform staff are never handed a tenant's message.
 
-import type { ExceptionsFirstView } from "@/lib/kernel/exceptions-first"
+import type { ReactNode } from "react"
+import { MANAGERS } from "@/lib/kernel/manager-registry"
+import { EXCEPTION_CATEGORIES, activityWindowWords, ranSentence, needsYouSentence, type ExceptionCategoryKey, type ExceptionSeverity, type ExceptionItem, type ExceptionsFirstView, type RankedException } from "@/lib/kernel/exceptions-first"
+import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import type { CommandCenterAction } from "@/lib/kernel/command-center"
+import { AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import type { ScopeOption } from "./scope-switcher"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
+import { pluralize } from "@/lib/utils" // THE ONE PLURAL HELPER (was ./words.ts plural — merged, wave 159 QZ lane FK)
 
-const SEVERITY_STYLE: Record<string, string> = {
-  critical: "border-red-300 bg-red-50/70 dark:bg-red-950/20",
-  high: "border-amber-300 bg-amber-50/60 dark:bg-amber-950/20",
-  medium: "border-slate-200 bg-background",
+// ─── The four role shapes (plus the platform's and the office broker's own) ──────────────────────────────────────────────
+
+export type CommandCenterRoleShape = "platform" | "solo" | "team" | "brokerage" | "multi_office_owner" | "office_broker"
+
+const ROLE_SHAPE: Readonly<Record<CommandCenterRoleShape, { label: string; lens: string }>> = {
+  platform: { label: "Platform staff", lens: "Totals across every brokerage — never a customer's private records." },
+  solo: { label: "Solo agent and assistant", lens: "Your own book: your clients, your deals and what your AI team did for you." },
+  team: { label: "Team leader", lens: "Your team's board — what your agents and their AI managers need from you." },
+  brokerage: { label: "Brokerage with office staff", lens: "The whole brokerage: deals, people, money and compliance in one place." },
+  multi_office_owner: { label: "Multi-office owner", lens: "Every office, with an office filter — narrow the view to one office, team or agent." },
+  office_broker: { label: "Office broker", lens: "The offices your recorded access covers — other offices' details stay out of this view." },
 }
-const SEVERITY_BADGE: Record<string, string> = {
-  critical: "bg-red-600 text-white",
-  high: "bg-amber-700 text-white",
-  medium: "bg-slate-600 text-white",
+
+/** PURE — which of the Command Center's shapes this viewer sees, from REAL facts the page already resolved: platform staff
+ *  (both identity columns), the tenant's plan tier (brokerages.plan_tier), whether the tenant is multi-office (the C34
+ *  hierarchy reader) and the 159A0 list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope). A refused or
+ *  narrower list scope never reads as the owner's: unknown → the narrowest shape that still fits. */
+export function commandCenterRoleShape(input: {
+  isPlatform: boolean
+  planTier: string | null
+  multiLocation: boolean
+  listScopeKind: AgentWorkListScope["kind"] | null
+  leadsTeam: boolean
+}): CommandCenterRoleShape {
+  if (input.isPlatform) return "platform"
+  if (input.multiLocation) {
+    if (input.listScopeKind === "tenant") return "multi_office_owner"
+    if (input.listScopeKind === "teams") return "team"
+    return "office_broker"
+  }
+  if (input.planTier === "solo_agent") return "solo"
+  if (input.planTier === "team" || input.leadsTeam || input.listScopeKind === "teams") return "team"
+  return "brokerage"
 }
 
-export function ExceptionsFirstPanel({ view }: { view: ExceptionsFirstView }) {
-  const a = view.activity
-  const notClear = view.categories.filter((c) => c.status !== "published")
+// TOMBSTONE (wave 159, integration): `commandCenterRoleShapeLabel` was removed — it had no caller. The role's label and lens
+// are read in ONE place, `ROLE_SHAPE[shape]` inside the panel below (search `const role = ROLE_SHAPE[shape]`).
+
+/** PURE — the drill-down choices this viewer may be OFFERED, cut to the 159A0 list scope. FAIL CLOSED: a refused scope
+ *  (null) offers nothing but the viewer's own default view; a tenant-wide scope keeps every option; a narrower scope keeps
+ *  only the offices, teams and people it names — an office broker is never offered another office, its teams or its agents,
+ *  so a ?view= URL (validated against these options) can never reach them either. Below tenant-wide, the default view is
+ *  never CALLED "Whole brokerage": an office broker is told it is everything they can see, not the business. */
+export function commandCenterScopeOptions(options: readonly ScopeOption[], listScope: AgentWorkListScope | null): ScopeOption[] {
+  if (listScope?.kind === "tenant") return [...options]
+  const all = options
+    .filter((o) => o.value === "all")
+    .map((o) => (/^whole brokerage$/i.test(o.label) ? { ...o, label: "Everything you can see" } : o))
+  if (!listScope || listScope.kind === "none" || listScope.kind === "lead_desk") return all
+  const offices = new Set(listScope.locationIds), teams = new Set(listScope.teamIds), people = new Set(listScope.userIds)
+  return options.flatMap((o) => (o.value === "all" ? all : [o])).filter((o) => {
+    if (o.value === "all") return true
+    const [kind, id] = o.value.split(":")
+    if (kind === "location") return offices.has(id)
+    if (kind === "team") return teams.has(id)
+    if (kind === "agent") return people.has(id)
+    return false
+  })
+}
+
+// ─── English for every value the kernel stores ───────────────────────────────────────────────────────────────────────────
+
+/** `pill` sits on a white or porcelain surface; `solid` sits on the dark focus panel (white on red 4.83, on caution 4.62,
+ *  on the contract blue 4.77 — scripts/ui-palette-contrast-guard.ts T6). */
+const SEVERITY: Readonly<Record<ExceptionSeverity, { label: string; pill: string; solid: string; edge: string }>> = {
+  // Dark mode's brighter red carries near-black text (5.2:1); white on it would be 3.6:1 (scripts/wave159-k1-guard.ts §H).
+  critical: { label: "Needs you now", pill: "bg-destructive text-destructive-foreground dark:text-background", solid: "bg-destructive text-destructive-foreground dark:text-background", edge: "border-l-destructive" },
+  high: { label: "Act today", pill: "bg-warning/10 text-warning", solid: "bg-vip-caution text-white", edge: "border-l-warning" },
+  medium: { label: "This week", pill: "bg-info/10 text-info", solid: "bg-vip-blue text-white", edge: "border-l-info" },
+}
+
+/** Per category: what it means for the client or the business (the fallback "why"), where the signal came from (the
+ *  source line), and what the person is being asked for (consent / approval / review). */
+const CATEGORY_WORDS: Readonly<Record<ExceptionCategoryKey, { why: string; source: string; ask: string }>> = {
+  transaction_at_risk: { why: "A deal is showing signs it could slip. A person needs to step in.", source: "Deal health scores", ask: "Review the deal" },
+  human_intervention: { why: "A client is waiting on a decision only a person can make.", source: "Client decisions and approvals past their deadline", ask: "Approve or decline" },
+  agent_capacity: { why: "Some agents have more work than they can take on. New work needs a rebalance.", source: "Agent workload", ask: "Rebalance the work" },
+  campaign_overspend: { why: "A campaign is spending faster than its budget, or without results.", source: "Ad spend against budget", ask: "Approve the pause or keep it running" },
+  compliance_approval: { why: "The Compliance Officer flagged work that needs a person's review before it goes out.", source: "Compliance checks and open compliance flags", ask: "Approve or send back" },
+  billing_anomaly: { why: "A money figure disagrees with the books. Money is never corrected automatically.", source: "The books and open invoices", ask: "Review the figures" },
+  mission_decision: { why: "A mission is blocked or waiting for your approval.", source: "Mission status", ask: "Decide on the mission" },
+  os_health: { why: "Something the OS could not repair on its own needs attention.", source: "The self-repair log and scheduled jobs", ask: "Review the incident" },
+}
+
+/** A stored key (snake_case) or a code name (camelCase, a dotted call) — never shown to a person. */
+const CODE_TOKEN = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b\w+\.\w+\(/
+
+/** PURE — the kernel's sentence when it is plain English, else this file's English for the category. */
+function plainOr(text: string | null | undefined, fallback: string): string {
+  const t = (text ?? "").trim()
+  return t && !CODE_TOKEN.test(t) ? t : fallback
+}
+
+/** PURE — the manager an item names. WAVE 159 round QZ (lane QU0): when drafts stand behind the item, the managers who
+ *  DRAFTED them (lib/kernel/exceptions-first.ts ExceptionItem.managers — the same managerLabel the decision rail prints on
+ *  each card), so the next best action and the card for the same work can never name two different managers. Only an item
+ *  with no draft behind it names its category's owner. */
+function managerOf(item: Pick<ExceptionItem, "category" | "managers">): string {
+  const drafted = (item.managers ?? []).filter((k) => k in MANAGERS)
+  if (drafted.length === 0) return MANAGERS[EXCEPTION_CATEGORIES[item.category].owner].label
+  const first = MANAGERS[drafted[0]].label
+  return drafted.length === 1 ? first : `${first} + ${drafted.length - 1} more`
+}
+
+function usd(cents: number): string {
+  return `$${Math.round(cents / 100).toLocaleString("en-US")}`
+}
+
+/** PURE — how long something has waited, in words ("2 days", "5 hours"); null when unknown. */
+function waitingFor(oldestAt: string | null, now: Date): string | null {
+  if (!oldestAt) return null
+  const t = Date.parse(oldestAt)
+  if (Number.isNaN(t)) return null
+  const minutes = Math.max(0, Math.floor((now.getTime() - t) / 60_000))
+  if (minutes < 60) return minutes <= 1 ? "a minute" : `${minutes} minutes`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return hours === 1 ? "an hour" : `${hours} hours`
+  const days = Math.floor(hours / 24)
+  return days === 1 ? "a day" : `${days} days`
+}
+
+/** A ledger row's status in words, in a sentence ("3 done, 1 failed") — the shell's one status vocabulary. */
+function runStatus(s: string): string {
+  return plainLabel(STATUS_LABEL, s, "not recorded").toLowerCase()
+}
+
+// `plural` moved to ./words.ts (lane FA), then merged onto lib/utils.ts pluralize (lane FK) — imported above, one helper.
+
+// ─── The decision rail's authority (wave 159 round Z, lane ZC — Z02) ─────────────────────────────────────────────────────
+
+/** What the rail may offer this viewer. Decided server-side from the SESSION's seat, by the SAME roster the decision door
+ *  enforces (app/actions/command-center.ts requireApprover → AGENT_ACTION_APPROVER_USER_TYPES), so the rail can never offer a
+ *  button the door refuses. The rail holds ONLY decisions this viewer may act on: `decide` shows the cards with Approve / Edit /
+ *  Reject; `review` (a seat that sees the queue but may not decide it) and `platform` show COUNTS — how many wait, how many
+ *  are late, which managers drafted them — never a draft, recipient or body. Platform staff act on a tenant through audited
+ *  act-as, never from this queue. */
+export interface DecisionRailAuthority {
+  mode: "decide" | "review" | "platform"
+  canDecide: boolean
+  /** One plain sentence: what this viewer may do here, and who decides when it is not them. */
+  line: string
+  /** Review and platform modes — counts, never content. */
+  totals: { waiting: number; overdue: number; byManager: Array<{ label: string; count: number }> } | null
+  /** Platform mode only — the audited act-as entrance (Brokerages → Enter tenant). */
+  actAsHref: string | null
+}
+
+/** The audited act-as entrance (Brokerages → Enter tenant): ONE value for the rail's platform totals and the workspaces strip.
+ *  Drawn for platform staff only — a tenant seat's markup never carries it. */
+const ACT_AS_HREF = "/dashboard/superadmin/brokerages"
+
+// WAVE 159 round QZ (lane QA): a review seat MAY decide the client messages the delegated-authority rule gives it — those reach
+// it as cards (decisionRailFor `delegated`). These lines are for the moment when none waiting is theirs.
+const REVIEW_LINE: Readonly<Record<string, string>> = {
+  compliance_officer: "Nothing waiting is yours to decide right now — a client message in the offices you cover appears here as a card. You correct other work on its own page; payment stays with a broker or the brokerage owner.",
+  team_lead: "Nothing your teams have waiting is yours to decide right now — a client message of one of your agents appears here as a card.",
+  broker_admin: "Nothing in your offices is yours to decide right now — a client message there appears here as a card.",
+  agent: "Nothing waiting on your work is yours to decide right now — a message to one of your own clients appears here as a card.",
+}
+
+/** Counts, never content: how many wait, how many are past the response target, and which managers drafted them. */
+function railTotals(actions: readonly CommandCenterAction[]): NonNullable<DecisionRailAuthority["totals"]> {
+  const byManager = new Map<string, number>()
+  for (const a of actions) byManager.set(a.managerLabel, (byManager.get(a.managerLabel) ?? 0) + 1)
+  return { waiting: actions.length, overdue: actions.filter((a) => a.slaLevel === "breached").length, byManager: [...byManager].map(([label, count]) => ({ label, count })).sort((x, y) => y.count - x.count) }
+}
+
+/** PURE — the rail for this viewer: its authority, and the actions it may be HANDED (already cut to the viewer's scope by
+ *  loadCommandCenter). Only a seat that may DECIDE is handed actions. FAIL CLOSED: an unknown seat reviews, never decides;
+ *  review seats and platform staff get counts and an empty list, so no draft, recipient or body they may not act on reaches
+ *  their browser. A rationale that carries a stored key is replaced with plain words before it leaves the server. */
+/** WAVE 159 round QZ (lane QA, directive §2 "Show decision cards to eligible team lead, broker admin, compliance officer,
+ *  assigned agent, TC and human ISA, and solo owner"): the client messages THIS person may decide, as the delegated-authority
+ *  loader judged them (lib/kernel/approval-authority.ts listDecisionCardsForActor — the same judge the door applies at
+ *  execution). Given, a seat outside the approver roster is handed exactly those cards (and counts for everything else); an
+ *  approver seat's client messages are cut to them too, so a card is never offered where the door refuses. */
+export interface DelegatedDecisions {
+  actionIds: readonly string[]
+  cards: Readonly<Record<string, { ownerName: string; whyYou: string; alternates: readonly string[]; routedTo: string | null; revision?: string | null }>>
+}
+
+export function decisionRailFor(input: { actions: readonly CommandCenterAction[]; userType: string | null; isPlatform: boolean; delegated?: DelegatedDecisions | null }): { authority: DecisionRailAuthority; actions: CommandCenterAction[] } {
+  if (input.isPlatform) {
+    return {
+      authority: {
+        mode: "platform", canDecide: false,
+        line: "Platform staff see totals only. A tenant's decisions are opened through audited act-as, never from this queue.",
+        totals: railTotals(input.actions), actAsHref: ACT_AS_HREF,
+      },
+      actions: [],
+    }
+  }
+  const seat = (input.userType ?? "").trim()
+  const delegated = input.delegated ?? null
+  const mine = delegated ? new Set(delegated.actionIds) : null
+  const withCard = (a: CommandCenterAction): CommandCenterAction => {
+    const c = delegated?.cards[a.id]
+    return c ? { ...a, authority: { ownerName: c.ownerName, whyYou: c.whyYou, alternates: [...c.alternates], routedTo: c.routedTo, revision: c.revision ?? null } } : a
+  }
+  const plain = (a: CommandCenterAction): CommandCenterAction => ({ ...a, rationale: a.rationale === null ? null : plainOr(a.rationale, `${a.managerLabel} proposed this. Its stated reason is not in plain words; open the item to read the draft.`) })
+  if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat) && mine && mine.size > 0) {
+    const handed = input.actions.filter((a) => a.queue === "client_message" && mine.has(a.id))
+    if (handed.length > 0) {
+      const rest = input.actions.filter((a) => !handed.includes(a))
+      return {
+        authority: {
+          mode: "decide", canDecide: true,
+          line: `You decide the client messages that are yours to decide — each card says why.${rest.length ? ` ${pluralize(rest.length, "other item")} ${rest.length === 1 ? "waits" : "wait"} on someone else.` : ""}`,
+          totals: null, actAsHref: null,
+        },
+        actions: handed.map((a) => withCard(plain(a))),
+      }
+    }
+  }
+  if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat)) {
+    return {
+      authority: { mode: "review", canDecide: false, line: REVIEW_LINE[seat] ?? "You see what is waiting. A broker or the brokerage owner decides it.", totals: railTotals(input.actions), actAsHref: null },
+      actions: [],
+    }
+  }
+  const actions = input.actions.filter((a) => !mine || a.queue !== "client_message" || mine.has(a.id)).map((a) => withCard(plain(a)))
+  return {
+    authority: { mode: "decide", canDecide: true, line: "You decide these. Approve sends or releases the item, Reject stops it, and every decision is recorded.", totals: null, actAsHref: null },
+    actions,
+  }
+}
+
+/** What the next best action may say about deciding it (wave 159 round QZ, lane QA — lane QU0's cross-lane finding: on a team
+ *  lead's Command Center the dark card said "Decide now" while the rail said a broker decides the same item). */
+export interface NextActionVerdict {
+  /** The rail holds at least one of the item's drafts as a card this viewer may decide. */
+  mayDecide: boolean
+  /** How many of the item's drafts (the ids it names) are this viewer's to decide, and how many it names. */
+  mine: number
+  of: number
+  /** When none is theirs: who the one selection routes it to, in plain words — null when it could not be named. */
+  decidedBy: string | null
+}
+
+/** PURE — the next best action's verdict, read off the SAME rail the cards come from (decisionRailFor over the delegated cards of
+ *  lib/kernel/approval-authority.ts listDecisionCardsForActor), so the panel and the card for the same item can never disagree:
+ *  the panel offers "Decide now" exactly when the rail holds one of the item's drafts as a card this viewer may decide. Null for
+ *  an item that does not stand for drafted actions (a deal, a figure, an incident — decided on its own page, not on the rail).
+ *  FAIL CLOSED: a rail that may not decide holds nothing, so the verdict is "not yours". */
+export function nextActionVerdictFor(input: { item: Pick<ExceptionItem, "managers" | "evidence"> | null; rail: { authority: DecisionRailAuthority; actions: readonly CommandCenterAction[] }; decidedBy?: string | null }): NextActionVerdict | null {
+  const item = input.item
+  if (!item || !item.managers?.length) return null
+  const ids = item.evidence.ids ?? []
+  if (ids.length === 0) return null
+  const handed = new Set(input.rail.authority.canDecide ? input.rail.actions.map((a) => a.id) : [])
+  const mine = ids.filter((id) => handed.has(id)).length
+  return { mayDecide: mine > 0, mine, of: ids.length, decidedBy: mine > 0 ? null : (input.decidedBy ?? null) }
+}
+
+/** PURE — what ran without a person, and over which window, in the words the panel and the rail both print (one sentence, so
+ *  the two can never disagree). Null when the loader could not count it. */
+export function handledAutomaticallyFor(view: ExceptionsFirstView | null): { count: number; when: string } | null {
+  const total = view?.handledAutomatically.total ?? null
+  if (total === null || !view) return null
+  return { count: total, when: activityWindowWords(view.activity.windowSource) }
+}
+
+/** PURE — the same count in the ONE phrase every surface of the page prints beside "Handled automatically" ("0 actions in the
+ *  last 24 hours"): the hero's evidence, the managers' standup and the "What the managers did" feed read THIS (wave 159 round
+ *  QZ, lane FA — the reviewer read "0 activities", "4 manager actions in 24h" and "No manager actions recorded yet" for one
+ *  window, from three sources). Null when the loader could not count it. */
+function handledAutomaticallyLine(view: ExceptionsFirstView | null): string | null {
+  const h = handledAutomaticallyFor(view)
+  return h ? `${pluralize(h.count, "action")} ${h.when}` : null
+}
+
+// ─── The workspaces strip (wave 159 round Z, lane ZC — DIRECTIVE §2A "a unified Command Center") ─────────────────────────
+
+/** One workspace tile: a page already in this seat's own menu (navigation-config commandCenterWorkspaces) and, where the
+ *  loader measured it, a live count. */
+export interface WorkspaceTile { key: string; label: string; href: string; destination: string; blurb: string; signal: string | null }
+export interface WorkspaceStrip { tiles: WorkspaceTile[]; absent: string[]; platform: boolean }
+
+const CONTENT_QUEUES = new Set(["marketing", "asset", "ads", "social", "newsletter", "direct_mail", "ad_creative", "blog", "podcast"])
+
+/** PURE — the live count each workspace can honestly show, from what the loader already read (the rail's scoped actions and
+ *  the ranked exceptions). A workspace with nothing measured shows its description, never an invented number. */
+export function workspaceSignals(input: { actions: readonly CommandCenterAction[]; exceptions: readonly RankedException[]; setupPct: number | null }): Record<string, string> {
+  const out: Record<string, string> = {}
+  const count = (cat: ExceptionCategoryKey) => input.exceptions.filter((x) => x.category === cat).reduce((s, x) => s + Math.max(1, x.count), 0)
+  const deals = count("transaction_at_risk") + input.actions.filter((a) => a.queue === "transaction_task" || a.queue === "transaction_smart_task").length
+  if (deals) out.deals = `${pluralize(deals, "deal item")} need a person`
+  const content = input.actions.filter((a) => CONTENT_QUEUES.has(a.queue)).length
+  if (content) out.marketing = `${pluralize(content, "piece")} waiting for approval`
+  const messages = input.actions.filter((a) => a.queue === "client_message" || a.queue === "held_send").length
+  if (messages) out.contacts = `${pluralize(messages, "client message")} to review`
+  const sellers = input.actions.filter((a) => a.queue === "predictive_listing" || a.actionType === "approve_prelisting_delivery").length
+  if (sellers) out.listings = `${pluralize(sellers, "seller item")} waiting`
+  const money = count("billing_anomaly")
+  if (money) out.financials = `${pluralize(money, "figure")} to review`
+  if (input.setupPct !== null && input.setupPct < 100) out.settings = `Setup ${Math.max(0, Math.round(input.setupPct))}% complete`
+  return out
+}
+
+// ─── The panel ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface ExceptionsFirstPanelProps {
+  /** The loader's view; null when it could not be built (said plainly, never shown as "all clear"). */
+  view: ExceptionsFirstView | null
+  shape: CommandCenterRoleShape
+  /** describeScope of the effective view ("Brokerage — all locations", "This location", "My team"). */
+  scopeLabel: string
+  /** The 159A0 list scope refused — the drill-down is held and this says why. */
+  scopeHeld?: string | null
+  now?: Date
+  /** The tenant's workspaces this seat may open (absent: the strip is not drawn). */
+  workspaces?: WorkspaceStrip | null
+  /** The decision rail (command-center-client.tsx DecisionRail), placed beside the work. */
+  rail?: ReactNode
+  /** The next best action's verdict from the same rail (nextActionVerdictFor). Absent: the item's own door and ask, unjudged. */
+  verdict?: NextActionVerdict | null
+  /** How many decisions wait in the rail for this viewer (cards, or the counts a review seat sees). The "Open the approval
+   *  queue" link is drawn only when it is above zero — never a door to an empty queue (wave 159 round QZ, lane FA). */
+  queueWaiting?: number | null
+  /** The tenant's name (brokerages.name, read by the page with the plan tier) — the masthead says whose business this is. */
+  tenantName?: string | null
+}
+
+/** The focus panel's rings — decoration only (aria-hidden), drawn in champagne at low opacity on midnight. */
+function FocusRings() {
   return (
-    <section className="rounded-lg border-2 border-slate-300 p-4 space-y-3" aria-labelledby="exceptions-first-heading">
-      <h2 id="exceptions-first-heading" className="text-lg font-semibold">{view.headline}</h2>
-      <p className="text-xs text-muted-foreground">
-        Counted: {a.denominator}{a.status === "counted" && a.blindSpots.length > 0 ? ` · blind spots: ${a.blindSpots.join(" · ")}` : ""}
-      </p>
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 400 400" className="pointer-events-none absolute -right-28 -top-32 -z-10 h-[26rem] w-[26rem] text-vip-champagne opacity-40">
+      {[190, 150, 112, 76, 42].map((r) => <circle key={r} cx="200" cy="200" r={r} fill="none" stroke="currentColor" strokeWidth={r === 112 ? 1.25 : 0.75} />)}
+    </svg>
+  )
+}
 
-      {view.exceptions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          Nothing in the {view.categories.filter((c) => c.status === "published").length} categories that could be read needs you right now.
+const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null }: ExceptionsFirstPanelProps) {
+  const role = ROLE_SHAPE[shape]
+  const exceptions: RankedException[] = view?.exceptions ?? []
+  const top = exceptions[0] ?? null
+  const money = exceptions.filter((x) => x.exposureCents !== null)
+  const moneyCents = money.reduce((s, x) => s + (x.exposureCents ?? 0), 0)
+  const oldest = exceptions.map((x) => x.oldestAt).filter((x): x is string => !!x).sort()[0] ?? null
+  const handled = view?.handledAutomatically.total ?? null
+  const unread = view ? view.categories.filter((c) => c.status === "refused") : []
+  const withheld = view ? view.categories.filter((c) => c.status === "withheld") : []
+  const published = view ? view.categories.filter((c) => c.status === "published") : []
+  // A view where NO area could be read (every one refused or withheld — an office broker's or a team lead's view when each
+  // area covers the whole brokerage) has checked nothing. Measured on the running app (wave 159, lane ZP): it read "All clear
+  // where it was checked · Nothing needs you right now · All 0 areas that could be read are clear" and "Needs you 0" — nobody
+  // checked, rendered as checked and fine (CLAUDE.md §4, fail closed). It now says that nothing here could be checked.
+  const nothingChecked = !!view && published.length === 0
+  // WAVE 159 round QZ (lane FA — the reviewer, office broker: "Not checked / Unknown everywhere", and "could not be read" beside
+  // "deliberately not shown"): when EVERY area is withheld because each covers the whole brokerage (an office's view — the loader
+  // has no office-level narrowing yet), that is ONE fact, said ONCE, with the pages this seat can use — not four "Unknown"
+  // tiles, not eight per-area lines, and never "could not be read" (nothing failed: each check covers the whole brokerage, and the
+  // kernel withholds it from a narrower view on purpose — lib/kernel/exceptions-first.ts composeExceptionsFirst, narrow scope).
+  const scopeUnchecked = nothingChecked && unread.length === 0 && withheld.length > 0
+  const level = shape === "team" ? "Team" : "Office"
+  const areaCount = view?.categories.length ?? 0
+  const a = view?.activity
+  const when = activityWindowWords(a?.windowSource ?? "default_24h")
+  const activitySentence = a ? ranSentence(a, { withReason: false }) : `Activity ${when} could not be counted.`
+  const headline = !view
+    ? "Your priorities could not be ranked right now."
+    : scopeUnchecked
+      ? `The exception checks cover the whole brokerage, not one ${level.toLowerCase()}, so nothing in this view is counted as clear. Your own pages are linked below.`
+      : nothingChecked
+        ? `${activitySentence} No exception area could be checked in this view, so nothing here is counted as clear.`
+        : `${activitySentence} ${needsYouSentence(exceptions.length)}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}`
+  const usablePages = (workspaces && !workspaces.platform ? workspaces.tiles : []).slice(0, 4)
+
+  const stats: Array<{ label: string; value: string; hint: string }> = [
+    { label: "Needs you", value: !view ? "Unknown" : nothingChecked ? "Not checked" : exceptions.length.toLocaleString("en-US"), hint: !view ? "The ranking could not be built" : nothingChecked ? "No area in this view could be read" : "Ranked by urgency" },
+    { label: "Money at risk", value: money.length ? usd(moneyCents) : "Not measured", hint: money.length ? `Across ${pluralize(money.length, "item")} that ${money.length === 1 ? "carries" : "carry"} a dollar figure` : "No item here carries a dollar figure" },
+    { label: "Oldest waiting", value: waitingFor(oldest, now) ?? (exceptions.length ? "Unknown" : "Nothing waiting"), hint: oldest ? "Since it first needed a person" : "No waiting time recorded" },
+    { label: "Handled automatically", value: handled === null ? "Unknown" : handled.toLocaleString("en-US"), hint: handled === null ? "The count is not available" : `Actions ${when}` },
+  ]
+  const handledLine = handledAutomaticallyLine(view)
+
+  return (
+    <section aria-labelledby="command-center-heading" className="space-y-6 sm:space-y-8" data-role-shape={shape}>
+      {/* The masthead — whose view this is, and the one sentence. */}
+      <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0 max-w-3xl">
+          <p className="flex items-center gap-3 text-caption font-semibold uppercase tracking-[0.18em] text-brand-cyan">
+            <span aria-hidden="true" className="h-px w-8 bg-vip-champagne" />
+            Command Center
+            {tenantName ? <><span aria-hidden="true">·</span><span className="normal-case tracking-normal" data-tenant-name>{tenantName}</span></> : null}
+          </p>
+          <h1 id="command-center-heading" className="mt-3 font-display text-hero font-normal tracking-[-0.015em] text-vip-ink">
+            What needs you <em className="font-normal italic text-vip-marine">right now</em>
+          </h1>
+          <p className="mt-4 max-w-2xl text-body leading-relaxed text-muted-foreground" role="status">{headline}</p>
+        </div>
+        <div className="flex min-w-0 flex-col items-start gap-1 sm:ml-auto sm:items-end">
+          <p className="inline-flex min-h-touch max-w-full items-center gap-2 rounded-full border border-border bg-card px-4 text-sm text-foreground shadow-panel">
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-vip-champagne" />
+            <span className="font-semibold">{role.label}</span>
+            <span aria-hidden="true" className="text-muted-foreground">·</span>
+            <span className="truncate text-muted-foreground" title={scopeLabel}>{scopeLabel}</span>
+          </p>
+          <p className="max-w-sm text-caption text-muted-foreground sm:text-right">{role.lens}</p>
+        </div>
+      </header>
+      {scopeHeld && (
+        <p role="status" className="rounded-panel border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
+          {scopeHeld} The office, team and agent filter is held until your access can be confirmed.
         </p>
-      ) : (
-        <ol className="space-y-2">
-          {view.exceptions.map((x) => (
-            <li key={x.key} className={`rounded-md border p-3 ${SEVERITY_STYLE[x.severity]}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium">
-                  <span className="mr-2 text-muted-foreground">{x.rank}.</span>
-                  {x.title}
+      )}
+
+      {/* The work, with the decision rail beside it on a wide screen. On a phone the rail comes straight after the numbers:
+          the left column dissolves (`contents`) so its pieces and the rail share one ordered column. */}
+      <div className={rail ? "grid gap-6 xl:grid-cols-[minmax(0,1fr)_25rem] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_27rem]" : "grid gap-6"}>
+        <div className={rail ? "contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6" : "flex min-w-0 flex-col gap-6"}>
+          {/* Next best action — the one thing to do first, on the page's one dark surface. */}
+          {top ? (
+            <article aria-labelledby="next-best-action" className="@container relative isolate order-1 overflow-hidden rounded-panel bg-vip-midnight text-vip-porcelain shadow-lift">
+              <div aria-hidden="true" className="absolute inset-0 -z-20 bg-[radial-gradient(130%_120%_at_100%_0%,var(--vip-marine)_0%,var(--vip-midnight)_58%)]" />
+              <FocusRings />
+              <div className="p-6 sm:p-8">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full border border-vip-champagne/60 px-3 py-1 text-caption font-semibold uppercase tracking-[0.14em] text-vip-champagne">Next best action</span>
+                  <span className="text-sm text-vip-porcelain/85">{EXCEPTION_CATEGORIES[top.category].label}</span>
+                  <span className={`rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[top.severity].solid}`}>{SEVERITY[top.severity].label}</span>
+                </div>
+                <h2 id="next-best-action" className="mt-5 max-w-2xl font-display text-feature font-normal tracking-[-0.01em]">{plainOr(top.title, EXCEPTION_CATEGORIES[top.category].label)}</h2>
+                <p className="mt-3 max-w-2xl text-body leading-relaxed text-vip-porcelain/85">{plainOr(top.why, CATEGORY_WORDS[top.category].why)}</p>
+                <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-5 border-t border-vip-porcelain/15 pt-6 @2xl:grid-cols-4">
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Assigned manager</dt><dd className="mt-1 font-medium">{managerOf(top)}</dd></div>
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Source</dt><dd className="mt-1 font-medium">{CATEGORY_WORDS[top.category].source}</dd></div>
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Waiting</dt><dd className="mt-1 font-medium">{waitingFor(top.oldestAt, now) ?? "Not recorded"}</dd></div>
+                  <div><dt className="text-caption font-semibold uppercase tracking-[0.12em] text-vip-champagne">Money at risk</dt><dd className="mt-1 font-display text-title tabular-nums">{top.exposureCents !== null ? usd(top.exposureCents) : "Not measured"}</dd></div>
+                </dl>
+                <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
+                  {/* The verdict is the rail's (nextActionVerdictFor): "Decide now" only when the rail holds this viewer's card for it. */}
+                  <a href={verdict && !verdict.mayDecide ? "#authority-inspector" : top.door.href} data-verdict={verdict ? (verdict.mayDecide ? "decide" : "not-yours") : "unjudged"} className={`inline-flex min-h-touch items-center gap-2 whitespace-nowrap rounded-full bg-vip-champagne px-6 text-sm font-semibold text-vip-ink transition-transform duration-200 ease-premium hover:-translate-y-px ${FOCUS_RING_DARK}`}>
+                    {verdict && !verdict.mayDecide ? "See who decides" : plainOr(top.door.label, CATEGORY_WORDS[top.category].ask)}
+                    <span aria-hidden="true">→</span>
+                  </a>
+                  <span className="text-sm text-vip-porcelain/85">
+                    {verdict && !verdict.mayDecide
+                      ? `Not yours to decide — ${verdict.decidedBy ? `it goes to ${verdict.decidedBy}` : "a person whose seat covers it decides"}. You can follow it here.`
+                      : verdict && verdict.mine < verdict.of
+                        ? `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} ${verdict.mine === 1 ? "the one that is yours" : `the ${verdict.mine} that are yours`} — the rest go to someone else`
+                        : `Your part: ${CATEGORY_WORDS[top.category].ask.toLowerCase()} · based on ${pluralize(top.evidence.count, "record")}`}
+                  </span>
+                </div>
+              </div>
+            </article>
+          ) : (
+            <article className="relative isolate order-1 overflow-hidden rounded-panel border border-border bg-card p-6 shadow-panel sm:p-8">
+              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{!view ? "Not ranked" : scopeUnchecked ? `${level}-level view` : nothingChecked ? "Not checked" : "All clear where it was checked"}</p>
+              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{!view ? "Your priorities could not be loaded" : scopeUnchecked ? `Exception checks cover the whole brokerage` : nothingChecked ? "No area in this view could be checked" : "Nothing needs you right now"}</h2>
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+                {!view
+                  ? "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."
+                  : scopeUnchecked
+                    ? `The ${pluralize(withheld.length, "area")} this page ranks — ${withheld.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")} — each cover${withheld.length === 1 ? "s" : ""} the whole brokerage, so ${withheld.length === 1 ? "it is" : "they are"} not checked for ${shape === "team" ? "one team" : "one office"} and nothing here is counted as clear. ${usablePages.length ? "Your own work is on these pages:" : "Your own work is on the pages in your menu."}`
+                    : nothingChecked
+                      ? areaCount
+                        ? `None of the ${pluralize(areaCount, "exception area")} could be read for this view, so none is counted as clear. Each one below says why.`
+                        : "No exception area was offered for this view, so nothing is counted as clear."
+                      : `All ${pluralize(published.length, "area")} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`}
+              </p>
+              {scopeUnchecked && usablePages.length > 0 && (
+                <ul className="mt-3 flex flex-wrap gap-2" aria-label="Pages you can use">
+                  {usablePages.map((t) => (
+                    <li key={t.key}><a href={t.href} className={`inline-flex min-h-touch items-center rounded-full border border-border px-4 text-sm font-medium text-foreground hover:border-vip-champagne ${FOCUS_RING}`}>{t.label}</a></li>
+                  ))}
+                </ul>
+              )}
+              {queueWaiting !== null && queueWaiting > 0 && (
+                <a href="#approval-queue" className={`mt-4 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue ({pluralize(queueWaiting, "decision")} waiting)</a>
+              )}
+            </article>
+          )}
+
+          {/* The four numbers, on a hairline grid. The label comes first in the reading order, the figure under it. */}
+          {/* The numbers size to the column they sit in (a container query), not the window: beside the rail on a 1280 screen the
+              column is narrower than a phone in landscape, and four figures there would clip. */}
+          {!scopeUnchecked && (
+          <div className="@container order-2">
+          <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel @2xl:grid-cols-4" aria-label="At a glance">
+            {stats.map((s) => {
+              const figure = /^[$\d]/.test(s.value)
+              return (
+                <li key={s.label} className="flex min-w-0 flex-col bg-card p-4 sm:p-5">
+                  <p className="min-h-[2.5em] text-caption font-semibold uppercase leading-tight tracking-[0.12em] text-muted-foreground">{s.label}</p>
+                  <p className={figure ? "mt-1 font-display text-figure tabular-nums text-vip-ink" : "mt-1 font-display text-title leading-tight text-vip-ink sm:text-heading"}>{s.value}</p>
+                  <p className="mt-auto pt-2 text-caption text-muted-foreground">{s.hint}</p>
+                </li>
+              )
+            })}
+          </ul>
+          </div>
+          )}
+
+          {/* Workspaces — the tenant's own pages, one strip. */}
+          {workspaces && (
+            <nav aria-labelledby="workspaces-heading" className="@container order-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h2 id="workspaces-heading" className="font-display text-heading font-normal text-vip-ink">Your workspaces</h2>
+                {!workspaces.platform && <p className="text-caption text-muted-foreground">{workspaces.tiles.length} of {workspaces.tiles.length + workspaces.absent.length} open to your role</p>}
+              </div>
+              {workspaces.platform ? (
+                <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
+                  A tenant&apos;s workspaces are not opened from here. Platform staff enter one brokerage at a time through audited act-as — every step is recorded and the session ends on its own.{" "}
+                  <a href={ACT_AS_HREF} className={`font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open Brokerages</a>
                 </p>
-                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${SEVERITY_BADGE[x.severity]}`}>{x.severity}</span>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">{x.why}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
-                <a className="font-medium text-primary underline" href={x.door.href}>{x.door.label} →</a>
-                <span className="text-muted-foreground" title={x.evidence.ids?.join(", ") ?? ""}>
-                  Evidence: {x.evidence.count} in {x.evidence.table} ({x.evidence.filter}) via {x.evidence.via}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
+              ) : (
+                <>
+                  <ol className="mt-4 grid grid-cols-2 gap-3 @lg:grid-cols-3 @4xl:grid-cols-5">
+                    {workspaces.tiles.map((t, i) => (
+                      <li key={t.key} className="min-w-0">
+                        <a href={t.href} className={`group flex h-full min-h-[7.5rem] flex-col rounded-2xl border border-border bg-card p-4 transition duration-200 ease-premium hover:-translate-y-0.5 hover:border-vip-champagne hover:shadow-panel ${FOCUS_RING}`}>
+                          <span className="flex items-start justify-between gap-2">
+                            <span aria-hidden="true" className="font-display text-sm italic tabular-nums text-brand-cyan">{String(i + 1).padStart(2, "0")}</span>
+                            <span aria-hidden="true" className="text-muted-foreground transition-transform duration-200 ease-premium group-hover:translate-x-0.5">→</span>
+                          </span>
+                          <span className="mt-2 font-semibold leading-snug text-vip-ink">{t.label}</span>
+                          <span className={t.signal ? "mt-auto pt-2 text-caption font-medium text-vip-ink" : "mt-auto pt-2 text-caption text-muted-foreground"}>{t.signal ?? t.blurb}</span>
+                          <span className="sr-only"> — opens {t.destination}</span>
+                        </a>
+                      </li>
+                    ))}
+                  </ol>
+                  {workspaces.absent.length > 0 && (
+                    <p className="mt-3 text-caption text-muted-foreground">
+                      Not in your role&apos;s menu, so not linked here: {workspaces.absent.join(", ")}.
+                    </p>
+                  )}
+                </>
+              )}
+            </nav>
+          )}
 
-      {notClear.length > 0 && (
-        <ul className="text-xs text-muted-foreground space-y-0.5">
-          {notClear.map((c) => (
-            <li key={c.key}>
-              <span className={c.status === "refused" ? "text-red-700 font-medium" : "font-medium"}>{c.label}: {c.status === "refused" ? "could not be read" : "not shown in this scope"}</span>
-              {" "}— {c.reason} <span className="opacity-70">(reader: {c.reader})</span>
-            </li>
-          ))}
-        </ul>
-      )}
+          {/* Decisions — every ranked item, with its manager, what you are asked for and its state. */}
+          {exceptions.length > 0 && (
+            <section aria-labelledby="decisions-heading" className="@container order-5 overflow-hidden rounded-panel border border-border bg-card shadow-panel">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-4">
+                <h2 id="decisions-heading" className="font-display text-title font-normal text-vip-ink">Everything that needs a person</h2>
+                <p className="text-caption text-muted-foreground">Ranked by urgency, every area</p>
+              </div>
+              <div className="hidden overflow-x-auto @2xl:block">
+              <table className="w-full text-left text-sm">
+                <thead className="text-caption uppercase tracking-[0.1em] text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="px-5 py-2.5 font-semibold">Subject</th>
+                    <th scope="col" className="px-3 py-2.5 font-semibold">Manager</th>
+                    <th scope="col" className="px-3 py-2.5 font-semibold">Your part</th>
+                    <th scope="col" className="px-3 py-2.5 font-semibold">State</th>
+                    <th scope="col" className="px-5 py-2.5 font-semibold"><span className="sr-only">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {exceptions.map((x) => (
+                    <tr key={x.key} className={`border-t border-border border-l-[3px] align-top ${SEVERITY[x.severity].edge}`}>
+                      <td className="px-5 py-3.5">
+                        <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
+                        <p className="mt-0.5 text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
+                      </td>
+                      <td className="px-3 py-3.5"><span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x)}</span></td>
+                      <td className="px-3 py-3.5 text-foreground">{CATEGORY_WORDS[x.category].ask}</td>
+                      <td className="px-3 py-3.5"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span></td>
+                      <td className="px-5 py-3.5 text-right">
+                        <a href={x.door.href} className={`inline-flex min-h-touch items-center whitespace-nowrap font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{plainOr(x.door.label, "Open")}<span className="sr-only">: {plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</span></a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+              <ol className="divide-y divide-border @2xl:hidden">
+                {exceptions.map((x) => (
+                  <li key={x.key} className={`space-y-2 border-l-[3px] px-5 py-4 ${SEVERITY[x.severity].edge}`}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-caption font-semibold ${SEVERITY[x.severity].pill}`}>{SEVERITY[x.severity].label}</span>
+                      <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium text-foreground">{managerOf(x)}</span>
+                    </div>
+                    <p className="font-medium text-foreground">{plainOr(x.title, EXCEPTION_CATEGORIES[x.category].label)}</p>
+                    <p className="text-caption text-muted-foreground">{plainOr(x.why, CATEGORY_WORDS[x.category].why)}</p>
+                    <a href={x.door.href} className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{CATEGORY_WORDS[x.category].ask}</a>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
 
-      <details className="rounded-md border p-3">
-        <summary className="cursor-pointer text-sm font-medium">
-          Handled automatically — {view.handledAutomatically.total == null ? "count unavailable" : `${view.handledAutomatically.total.toLocaleString("en-US")} activit${view.handledAutomatically.total === 1 ? "y" : "ies"}`}
-        </summary>
-        {view.handledAutomatically.buckets.length > 0 && (
-          <ul className="mt-2 grid grid-cols-1 gap-1 text-xs md:grid-cols-2">
-            {view.handledAutomatically.buckets.map((b) => (
-              <li key={b.key} className="flex justify-between gap-2">
-                <span>{b.label}</span>
-                <span className="text-muted-foreground">
-                  {b.count.toLocaleString("en-US")} ({Object.entries(b.byStatus).map(([s, n]) => `${n} ${s}`).join(", ")})
-                </span>
+          {/* Areas that were not checked — never shown as clear. */}
+          {!scopeUnchecked && (unread.length > 0 || withheld.length > 0) && (
+            <ul className="order-6 space-y-1 text-sm" aria-label="Areas not checked">
+              {unread.map((c) => (
+                <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
+              ))}
+              {/* Wave 159 round QZ (lane QU0 — the round-Z review's "unused blank areas"): eight identical sentences down the
+                  page became a wall. Up to three still read one per line; more read as ONE sentence that names every area. */}
+              {withheld.length > 3 ? (
+                <li className="text-muted-foreground">
+                  {withheld.length} areas are not shown in this view — each covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}:{" "}
+                  {withheld.map((c, i) => (
+                    <span key={c.key}><span className="font-medium text-foreground">{c.label}</span>{i < withheld.length - 1 ? ", " : "."}</span>
+                  ))}
+                </li>
+              ) : withheld.map((c) => (
+                <li key={c.key} className="text-muted-foreground"><span className="font-medium text-foreground">{c.label}</span> is not shown in this view — it covers the whole brokerage, not {shape === "team" ? "one team" : "one office"}.</li>
+              ))}
+            </ul>
+          )}
+
+          {/* Evidence — what the AI team and your people handled, and what was checked. */}
+          {view && !scopeUnchecked && (
+            <details className="order-7 rounded-panel border border-border bg-card p-5 shadow-panel">
+              <summary className={`cursor-pointer rounded-md font-display text-title font-normal text-vip-ink ${FOCUS_RING}`}>
+                Handled automatically — {handledLine ?? "count unavailable"}
+              </summary>
+              {view.handledAutomatically.buckets.length > 0 && (
+                <ol className="mt-3 space-y-2 text-sm">
+                  {view.handledAutomatically.buckets.map((b) => (
+                    <li key={b.key} className="flex flex-wrap items-baseline justify-between gap-2 border-l-2 border-vip-champagne pl-3">
+                      <span className="font-medium text-foreground">{plainOr(b.label, "Other activity")}</span>
+                      <span className="text-muted-foreground">
+                        {b.count.toLocaleString("en-US")} · {Object.entries(b.byStatus).map(([s, n]) => `${n} ${runStatus(s)}`).join(", ")}
+                      </span>
+                    </li>
+                  ))}
+                  {view.handledAutomatically.unbucketed > 0 && (
+                    <li className="flex justify-between gap-2 border-l-2 border-border pl-3"><span>Counted but not broken down (beyond the read limit)</span><span className="text-muted-foreground">{view.handledAutomatically.unbucketed.toLocaleString("en-US")}</span></li>
+                  )}
+                </ol>
+              )}
+              <ul className="mt-3 space-y-0.5 text-caption text-muted-foreground">
+                {published.map((c) => (
+                  <li key={c.key}>{c.label}: {c.count === 0 ? "nothing needs you" : `${c.count} above`} · checked by {MANAGERS[EXCEPTION_CATEGORIES[c.key].owner].label}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-caption text-muted-foreground">
+                Counted: every action your people and the AI managers took through the governed record for this {view.scope === "team" ? "team" : "brokerage"}, {when}.
+                {a?.status === "counted" && a.blindSpots.length > 0 ? ` Not every action is counted: ${pluralize(a.blindSpots.length, "known gap")} (see the standup below).` : ""}
+              </p>
+              <p className="mt-1 text-caption text-muted-foreground">The managers&apos; standup is below, collapsed.</p>
+            </details>
+          )}
+        </div>
+
+        {/* The rail stays in view while the work column scrolls (wave 159 round QZ, lane QU0: it ended a third of the way
+            down and left the right column blank beside the workspaces). */}
+        {rail ? <div className="order-3 min-w-0 xl:sticky xl:top-4 xl:order-none">{rail}</div> : null}
+      </div>
+    </section>
+  )
+}
+
+// ─── The authority inspector (wave 159 round QZ, lane QA — directive §2 "an authority inspector showing why this seat may act,
+// scope, owner, deadline, evidence and alternate delegate") ─────────────────────────────────────────────────────────────────
+
+/** One domain's inspection as the server computed it (lib/kernel/approval-authority.ts inspectDecisionAuthority) — names and
+ *  seats only, read-only. `protectedAct` is the same question asked for the domain's protected act. */
+export interface AuthorityInspectorView {
+  domains: ReadonlyArray<{ key: string; label: string }>
+  chosen: string
+  general: import("@/lib/kernel/approval-authority").AuthorityInspection | null
+  protectedAct: { words: string; inspection: import("@/lib/kernel/approval-authority").AuthorityInspection } | null
+  refusal: string | null
+  /** The open escalations THIS viewer may act on (lib/kernel/approval-authority.ts listOpenEscalationsForActor — the decision
+   *  door's own rule scopes them); a refused read is said. Absent = not loaded (the section is not drawn). */
+  escalations?: { items: ReadonlyArray<import("@/lib/kernel/approval-authority").OpenEscalation>; refusal: string | null } | null
+}
+
+/** PURE presentational — the open escalations the viewer may act on: what, who it waits on, why, and since when. */
+function OpenEscalations({ escalations }: { escalations: NonNullable<AuthorityInspectorView["escalations"]> }) {
+  return (
+    <div id="open-escalations" className="mt-6 border-t border-border pt-5">
+      <h3 className="text-base font-semibold text-foreground">Open escalations</h3>
+      <p className="mt-1 text-sm text-muted-foreground">Decisions nobody available could take, which you may decide. Each stays open until someone decides it or it is handed to a person who is back.</p>
+      {escalations.refusal ? <p role="status" className="mt-3 text-sm text-destructive">{escalations.refusal}</p>
+        : escalations.items.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Nothing is escalated that you may decide.</p>
+        : (
+          <ul className="mt-3 divide-y divide-border rounded-2xl border border-border">
+            {escalations.items.map((e, i) => (
+              <li key={`${e.sinceAt}-${i}`} className="px-4 py-3" data-escalation="open">
+                <p className="font-medium text-foreground">{e.label} <span className="font-normal text-muted-foreground">· for {e.ownerName}</span></p>
+                <dl className="mt-1 grid gap-1 text-sm sm:grid-cols-[8rem_1fr]">
+                  <dt className="text-muted-foreground">Waiting on</dt><dd className="text-foreground">{e.waitingOn.charAt(0).toUpperCase() + e.waitingOn.slice(1)}</dd>
+                  <dt className="text-muted-foreground">Why</dt><dd className="text-foreground">{e.why}</dd>
+                  <dt className="text-muted-foreground">Since</dt><dd className="text-foreground">{e.since}</dd>
+                </dl>
               </li>
             ))}
-            {view.handledAutomatically.unbucketed > 0 && (
-              <li className="flex justify-between gap-2"><span>Counted, not bucketed (row cap)</span><span className="text-muted-foreground">{view.handledAutomatically.unbucketed.toLocaleString("en-US")}</span></li>
-            )}
           </ul>
         )}
-        <ul className="mt-2 text-xs text-muted-foreground">
-          {view.categories.filter((c) => c.status === "published").map((c) => (
-            <li key={c.key}>{c.label}: {c.count === 0 ? "nothing needs you" : `${c.count} above`}{c.blindSpot ? ` · ${c.blindSpot}` : ""}</li>
-          ))}
-        </ul>
-        <p className="mt-2 text-xs text-muted-foreground">The managers&apos; per-manager standup is below, collapsed.</p>
-      </details>
+    </div>
+  )
+}
+
+/** The people list is the viewer's LENS as the server resolved it (inspectDecisionAuthority → inspectorLens): everyone for a
+ *  tenant-wide seat; an office broker's own office, a team lead's own team, each plus whom its decisions go up to; nobody when
+ *  the lens could not be resolved (fail closed, said once). */
+function InspectorPeople({ people, lens }: { people: import("@/lib/kernel/approval-authority").AuthorityInspection["people"]; lens?: import("@/lib/kernel/approval-authority").AuthorityInspection["lens"] }) {
+  if (lens?.kind === "withheld") return <p role="status" className="mt-2 text-sm text-muted-foreground">{lens.words.charAt(0).toUpperCase() + lens.words.slice(1)}.</p>
+  const note = lens?.kind === "scoped" ? <p className="mt-1 text-sm text-muted-foreground" data-inspector-lens="scoped">Showing {lens.words}. People in other offices and teams are not listed.</p> : null
+  if (people.length === 0) return <>{note}<p className="mt-2 text-sm text-muted-foreground">{lens?.kind === "scoped" ? "Nobody you can see holds a seat that decides this." : "Nobody in this brokerage holds a seat that decides this."}</p></>
+  return (
+    <>{note}
+    <ul className="mt-2 divide-y divide-border rounded-2xl border border-border">
+      {people.map((p, i) => (
+        <li key={`${p.name}-${i}`} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div className="min-w-0">
+            <p className="font-medium text-foreground">{p.name} <span className="font-normal text-muted-foreground">· {p.seatWords}</span></p>
+            <p className="text-sm text-muted-foreground">{p.why.charAt(0).toUpperCase() + p.why.slice(1)}.</p>
+          </div>
+          <p className="shrink-0 text-sm">
+            <span className={p.may ? "rounded-full bg-vip-sand px-2.5 py-0.5 font-medium text-vip-ink" : "rounded-full border border-border px-2.5 py-0.5 text-muted-foreground"}>{p.may ? (p.away ? "May decide · away" : "May decide") : "May not"}</span>
+          </p>
+        </li>
+      ))}
+    </ul>
+    </>
+  )
+}
+
+const GRANT_CHANNEL_WORDS: Readonly<Record<string, string>> = { email: "email", sms: "text message", portal: "the client portal" }
+const GRANT_AUDIENCE_WORDS: Readonly<Record<string, string>> = { buyer: "buyer", seller: "seller" }
+/** "a", "a and b", "a, b and c". */
+const grantList = (w: string[]) => (w.length <= 1 ? (w[0] ?? "") : `${w.slice(0, -1).join(", ")} and ${w[w.length - 1]}`)
+/** A grant's end as a calendar day in plain words (UTC — the grant's window is stored in UTC). */
+function grantDay(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? "a date not on record" : d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+}
+
+/** PURE presentational — the inspector the Command Center renders below the rail. Every word comes from the server's answer. */
+export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView }) {
+  const g = view.general
+  return (
+    <section id="authority-inspector" aria-labelledby="authority-inspector-heading" className="rounded-3xl border border-border bg-card p-5 shadow-panel">
+      <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-brand-cyan"><span aria-hidden="true" className="h-px w-6 bg-vip-champagne" />Read only</p>
+      <h2 id="authority-inspector-heading" className="mt-1 font-display text-feature font-normal text-vip-ink">Who may decide</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Choose a kind of decision to see who in your brokerage may make it, who it would go to, and why anyone may not.</p>
+      <nav aria-label="Kinds of decision" className="mt-3 flex flex-wrap gap-2">
+        {view.domains.map((d) => (
+          <a key={d.key} href={`?authority=${d.key}#authority-inspector`} aria-current={d.key === view.chosen ? "page" : undefined}
+            className={d.key === view.chosen ? "rounded-full bg-vip-ink px-3 py-1.5 text-sm font-medium text-white" : "rounded-full border border-border px-3 py-1.5 text-sm text-foreground hover:bg-vip-sand"}>{d.label}</a>
+        ))}
+      </nav>
+      {view.refusal ? <p role="status" className="mt-4 text-sm text-destructive">{view.refusal}</p> : null}
+      {g ? (
+        <div className="mt-4 space-y-4">
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            <div><dt className="text-xs text-muted-foreground">Who decides</dt><dd className="text-foreground">{g.who}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">You</dt><dd className="text-foreground">{g.you.may ? "You may decide this" : "You may not decide this"} — {g.you.why}.{!g.you.may && g.askWho ? ` Ask ${g.askWho}.` : ""}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">It would go to</dt><dd className="text-foreground">{g.decidedBy ?? "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{g.reason.charAt(0).toUpperCase() + g.reason.slice(1)}.</dd></div>
+            <div><dt className="text-xs text-muted-foreground">The AI ISA and other machines</dt><dd className="text-foreground">{g.machine}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Where it is decided</dt><dd className="text-foreground">{g.door}</dd></div>
+          </dl>
+          {g.machineGrants.length ? (
+            <p className="text-sm text-foreground"><span className="font-semibold">Standing grants for the AI ISA: </span>{g.machineGrants.map((m) => `${m.inForce ? "in force" : "not in force"} until ${grantDay(m.expiresAt)} for ${grantList(m.channels.map((c) => GRANT_CHANNEL_WORDS[c] ?? "another channel"))}, to ${grantList(m.audiences.map((a) => GRANT_AUDIENCE_WORDS[a] ?? "other"))} clients`).join("; ")}.</p>
+          ) : g.domain === "routine_message" ? <p className="text-sm text-muted-foreground">No standing grant for the AI ISA is on record, so it releases nothing on its own.</p> : null}
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">The people, and why</h3>
+            <InspectorPeople people={g.people} lens={g.lens} />
+          </div>
+          {view.protectedAct ? (
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">To {view.protectedAct.words}</h3>
+              <p className="mt-1 text-sm text-muted-foreground">{g.protectedRule}</p>
+              <InspectorPeople people={view.protectedAct.inspection.people} lens={view.protectedAct.inspection.lens} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {view.escalations ? <OpenEscalations escalations={view.escalations} /> : null}
     </section>
   )
 }

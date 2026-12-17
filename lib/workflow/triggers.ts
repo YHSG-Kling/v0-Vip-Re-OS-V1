@@ -65,7 +65,7 @@ export const WORKFLOW_TRIGGERS: WorkflowTrigger[] = [
   // most important seed (new-contact nurture) was refused by the column and
   // dropped in silence, and no agent could pick the trigger by hand either.
   lifecycle(KernelEvent.CONTACT_CAPTURED,     "Contact Captured",       "Lead & Contact", "A contact is captured from a form, portal, or inbound conversation."),
-  lifecycle(KernelEvent.LEAD_SCORED,          "Lead Score Updated",     "Lead & Contact", "AI lead score changes (new data, behaviour signal, enrichment)."),
+  lifecycle(KernelEvent.LEAD_SCORED,          "Lead Score Updated",     "Lead & Contact", "AI lead score changes (new data, behavior signal, enrichment)."),
   lifecycle(KernelEvent.ISA_QUALIFIED_LEAD,   "ISA Qualified Lead",     "Lead & Contact", "AI ISA qualifies a raw lead and promotes it to a contact."),
   lifecycle(KernelEvent.GHOST_LEAD_DETECTED,  "Ghost Lead Detected",    "Lead & Contact", "Active contact has gone silent for a configurable period."),
   lifecycle(KernelEvent.REENGAGEMENT_STARTED, "Re-engagement Started",  "Lead & Contact", "Dormant contact shows activity again."),

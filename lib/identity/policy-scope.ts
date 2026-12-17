@@ -84,11 +84,29 @@ export async function resolvePolicyScopeAccess(): Promise<PolicyScopeAccess> {
       .eq("user_id", ctx.userId)
       .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle(),
-    // Brokerage-tier users get every team; team-lead users get just their team
+    // Brokerage-tier users get every team in their REACH; team-lead users get just their team
     BROKER_ROLES.has(ctx.userType)
-      ? svc.from("teams").select("id").eq("brokerage_id", ctx.brokerageId)
+      ? svc.from("teams").select("id, location_id").eq("brokerage_id", ctx.brokerageId)
       : Promise.resolve({ data: null } as { data: null }),
   ])
+  // WAVE 159 (lane 159A4): THE ROLE IS NOT THE REACH. A broker of office 1 in a multi-office tenant was granted the BROKERAGE
+  // tier by user_type alone — editing the tenant's policies and reading every office's direct-mail outcomes. The broker tier
+  // now asks the ONE list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope): a tenant-wide seat keeps the
+  // brokerage tier; an office broker gets the TEAM tier over the teams of the offices they oversee (Q33: "routing / territory
+  // / training config tenant-level for the authorized admin, team-specific where delegated"). Unreadable → no access.
+  let brokerReach: { tenantWide: boolean; locationIds: string[]; teamIds: string[] } | null = null
+  if (BROKER_ROLES.has(ctx.userType)) {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listed.ok || (teamsR as { error?: unknown }).error) {
+      return {
+        canEditAgent: false, canEditTeam: false, canEditBrokerage: false,
+        agentScopeId: null, teamScopeIds: [], brokerageScopeId: null,
+        effectiveRole: "solo_agent",
+      }
+    }
+    brokerReach = { tenantWide: listed.scope.kind === "tenant", locationIds: listed.scope.locationIds, teamIds: listed.scope.teamIds }
+  }
   const agentRow = agentRowR.data as { id: string | null; team_id: string | null } | null
   const agentScopeId = agentRow?.id ?? null
   const agentTeamId  = agentRow?.team_id ?? null
@@ -111,18 +129,26 @@ export async function resolvePolicyScopeAccess(): Promise<PolicyScopeAccess> {
     } catch { /* fail-closed */ }
   }
 
-  const canEditBrokerage = BROKER_ROLES.has(ctx.userType)
-  const canEditTeam      = canEditBrokerage || isTeamLead
+  const canEditBrokerage = BROKER_ROLES.has(ctx.userType) && !!brokerReach?.tenantWide
+  // An office broker's teams: those pinned to an office they oversee, or named in their scope.
+  const officeTeamIds = brokerReach && !brokerReach.tenantWide
+    ? ((teamsR.data ?? []) as Array<{ id: string; location_id?: string | null }>)
+      .filter((t) => brokerReach!.teamIds.includes(t.id) || (!!t.location_id && brokerReach!.locationIds.includes(t.location_id)))
+      .map((t) => t.id)
+    : []
+  const canEditTeam      = canEditBrokerage || isTeamLead || officeTeamIds.length > 0
   const canEditAgent     = !!agentScopeId
 
   const effectiveRole: PolicyScopeAccess["effectiveRole"] =
     canEditBrokerage ? "broker_admin"
-    : isTeamLead      ? "team_lead"
+    : isTeamLead || officeTeamIds.length > 0 ? "team_lead"
     :                   "solo_agent"
 
   let teamScopeIds: string[] = []
   if (canEditBrokerage) {
     teamScopeIds = ((teamsR.data ?? []) as Array<{ id: string }>).map((r) => r.id)
+  } else if (officeTeamIds.length > 0) {
+    teamScopeIds = officeTeamIds
   } else if (isTeamLead) {
     // The teams they LEAD (team_lead_id match) — plus their own membership
     // team if it isn't already in the list (a lead's agents.team_id may point

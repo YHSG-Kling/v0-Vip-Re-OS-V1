@@ -15,6 +15,28 @@ import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { regulatedReasons, reviewRefusal } from "@/lib/knowledge/article-publication"
+import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+
+// WAVE 159 (lane 159A4, reach audit — 4 rows; Q33 "training configuration tenant-level for the authorized admin, team-specific
+// where delegated"): the roster gate is a list of user types, not a reach. A team lead approved another team's module by id,
+// and approved a team-less module — publishing curriculum to the whole tenant. A module with a team is decided by a seat whose
+// reach covers that team (its lead; the broker of the team's office; the tenant owner); a team-less module is the tenant's
+// curriculum, decided only by a tenant-wide seat that may write. The ONE list scope (lib/auth/agent-work-oversight.ts).
+type ModuleReach = { scope: AgentWorkListScope; office: Map<string, string | null> }
+async function moduleReach(svc: ReturnType<typeof createServiceClient>, auth: { userId: string; brokerageId: string; userType: string }): Promise<{ ok: true; reach: ModuleReach } | { ok: false; error: string }> {
+  const ls = await resolveAgentWorkListScope(svc, auth)
+  if (!ls.ok) return { ok: false, error: ls.error }
+  const { data, error } = await svc.from("teams").select("id, location_id").eq("brokerage_id", auth.brokerageId)
+  if (error) return { ok: false, error: "Your brokerage's teams could not be read — this is held until they can." }
+  return { ok: true, reach: { scope: ls.scope, office: new Map(((data ?? []) as Array<{ id: string; location_id: string | null }>).map((t) => [t.id, t.location_id ?? null])) } }
+}
+function moduleInReach(r: ModuleReach, teamId: string | null, mode: "read" | "decide"): boolean {
+  if (mode === "decide" && !r.scope.canWrite) return false
+  if (r.scope.kind === "tenant") return true
+  if (!teamId) return mode === "read"
+  return agentWorkInListScope(r.scope, { teamId, locationId: r.office.get(teamId) ?? null })
+}
 
 async function requireAdmin(): Promise<
   | { ok: true; userId: string; brokerageId: string; userType: string }
@@ -57,16 +79,19 @@ export async function listPendingApprovalModulesAction(): Promise<
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
+  const mr = await moduleReach(svc, auth)
+  if (!mr.ok) return mr
   const { data, error } = await svc
     .from("learning_modules")
-    .select("id, title, summary, body, channels, is_ai_generated, audience_roles, audience_personas, stage_tags, milestone_key, created_at")
+    .select("id, title, summary, body, channels, is_ai_generated, audience_roles, audience_personas, stage_tags, milestone_key, created_at, team_id")
     .eq("brokerage_id", auth.brokerageId)
     .eq("status", "pending_review")
     .order("created_at", { ascending: false })
     .limit(100)
   if (error) return { ok: false, error: error.message }
 
-  const rows = ((data ?? []) as Array<Record<string, unknown>>).map(r => ({
+  // The queue holds only what this seat may decide.
+  const rows = ((data ?? []) as Array<Record<string, unknown>>).filter((r) => moduleInReach(mr.reach, (r.team_id as string | null) ?? null, "decide")).map(r => ({
     id:                r.id as string,
     title:             r.title as string,
     summary:           (r.summary as string | null) ?? null,
@@ -109,15 +134,18 @@ export async function listRecentModuleDecisionsAction(): Promise<
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
-  const { data, error } = await svc
+  const mr = await moduleReach(svc, auth)
+  if (!mr.ok) return mr
+  const { data: decided, error } = await svc
     .from("learning_modules")
-    .select("id, title, status, approved_by, approved_at, rejected_by, rejected_at, rejection_reason")
+    .select("id, title, status, approved_by, approved_at, rejected_by, rejected_at, rejection_reason, team_id")
     .eq("brokerage_id", auth.brokerageId)
     .in("status", ["published", "rejected"])
     .or("approved_at.not.is.null,rejected_at.not.is.null")
     .order("updated_at", { ascending: false })
     .limit(20)
   if (error) return { ok: false, error: error.message }
+  const data = (decided ?? []).filter((r) => moduleInReach(mr.reach, ((r as { team_id?: string | null }).team_id) ?? null, "read"))
 
   const deciderIds = [...new Set(
     (data ?? []).map(r => (r.approved_by ?? r.rejected_by) as string | null).filter((v): v is string => !!v),
@@ -154,15 +182,29 @@ export async function approveLearningModuleAction(
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
-  const { data: m } = await svc
+  // WAVE 159 round QZ (lane QE): the read's error is READ — a refused read answered "Module not found".
+  const { data: m, error: readErr } = await svc
     .from("learning_modules")
-    .select("brokerage_id, status, required, quiz_questions")
+    .select("brokerage_id, status, required, quiz_questions, team_id, authored_by, title, summary, body, gap_tags")
     .eq("id", moduleId)
     .maybeSingle()
+  if (readErr) return { ok: false, error: "The module could not be read, so nothing was decided. Try again shortly." }
   if (!m) return { ok: false, error: "Module not found" }
   if (m.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
+  const mr = await moduleReach(svc, auth)
+  if (!mr.ok) return mr
+  if (!moduleInReach(mr.reach, (m as { team_id?: string | null }).team_id ?? null, "decide")) {
+    return { ok: false, error: (m as { team_id?: string | null }).team_id ? "This module belongs to a team outside your oversight" : "Only the tenant owner can publish a brokerage-wide module" }
+  }
   if (m.status !== "pending_review") {
     return { ok: false, error: `Cannot approve from status '${m.status}'` }
+  }
+  // WAVE 159 (Y4, addendum §2E): regulated text (fair housing, commission, disclosures, rates, legal/tax) is decided by a
+  // tenant-wide reviewer who is NOT its author — a team lead alone cannot clear it, and nobody approves their own.
+  {
+    const x = m as { authored_by?: string | null; title?: string | null; summary?: string | null; body?: string | null }
+    const refusal = reviewRefusal({ regulated: regulatedReasons(`${x.title ?? ""}\n${x.summary ?? ""}\n${x.body ?? ""}`).length > 0, authoredBy: x.authored_by ?? null }, auth)
+    if (refusal) return { ok: false, error: refusal }
   }
   // WAVE 155 (155C — owner R1): the second publish door applies the same rule as publishLearningModuleAction — a required
   // quiz with no valid question is never published, because it could never be completed.
@@ -175,7 +217,10 @@ export async function approveLearningModuleAction(
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "academy.learning_module.approve", actor: { type: "user", userId: auth.userId }, subject: { type: "learning_module", id: moduleId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
   const now = new Date().toISOString()
-  const { error } = await svc
+  // WAVE 159 round QZ (lane QE): the write is pinned to the SESSION tenant and is a compare-and-set on 'pending_review', and the
+  // rows it changed are COUNTED — an UPDATE that matches nothing resolves with no error (CLAUDE.md §3), so a module another
+  // reviewer decided a moment ago (or one moved out of review) used to report "approved" while nothing was written.
+  const { data: changed, error } = await svc
     .from("learning_modules")
     .update({
       status:       "published",
@@ -185,11 +230,26 @@ export async function approveLearningModuleAction(
       updated_at:   now,
     })
     .eq("id", moduleId)
+    .eq("brokerage_id", auth.brokerageId)
+    .eq("status", "pending_review")
+    .select("id")
   if (error) return { ok: false, error: error.message }
+  if ((changed ?? []).length !== 1) return { ok: false, error: "This module was decided by someone else a moment ago, so nothing changed. Refresh to see where it stands." }
 
   revalidatePath("/dashboard/admin/learning-modules/approvals")
   return { ok: true }
   })
+  // WAVE 159 round QZ (lane QE, QZ19): a course the coaching arbiter authored for a teachable moment is adopted by every moment
+  // waiting on it as soon as it is approved — the agent gets the course link, an accepted moment enrolls them, and they are told
+  // (lib/kernel/agent-coaching.ts adoptPublishedCoachingCourse). Best-effort: the approval stands either way; a moment not
+  // adopted now is adopted at the agent's next visit or the weekly sweep.
+  if ("ok" in r && r.ok && ((m as { gap_tags?: string[] | null }).gap_tags ?? []).some((t) => t.startsWith("moment:"))) {
+    try {
+      const { adoptPublishedCoachingCourse } = await import("@/lib/kernel/agent-coaching")
+      const a = await adoptPublishedCoachingCourse(svc, { brokerageId: auth.brokerageId, moduleId })
+      if (a.error) console.error(`[learning-modules-approvals] approved course not yet adopted by its coaching moments: ${a.error}`)
+    } catch (e) { console.error("[learning-modules-approvals] coaching adoption failed:", e instanceof Error ? e.message : e) }
+  }
   return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
@@ -204,13 +264,19 @@ export async function rejectLearningModuleAction(
   }
 
   const svc = createServiceClient()
-  const { data: m } = await svc
+  const { data: m, error: readErr } = await svc
     .from("learning_modules")
-    .select("brokerage_id, status")
+    .select("brokerage_id, status, team_id")
     .eq("id", moduleId)
     .maybeSingle()
+  if (readErr) return { ok: false, error: "The module could not be read, so nothing was decided. Try again shortly." }
   if (!m) return { ok: false, error: "Module not found" }
   if (m.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
+  const mr = await moduleReach(svc, auth)
+  if (!mr.ok) return mr
+  if (!moduleInReach(mr.reach, (m as { team_id?: string | null }).team_id ?? null, "decide")) {
+    return { ok: false, error: (m as { team_id?: string | null }).team_id ? "This module belongs to a team outside your oversight" : "Only the tenant owner can decide a brokerage-wide module" }
+  }
   if (m.status !== "pending_review") {
     return { ok: false, error: `Cannot reject from status '${m.status}'` }
   }
@@ -219,7 +285,7 @@ export async function rejectLearningModuleAction(
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "academy.learning_module.reject", actor: { type: "user", userId: auth.userId }, subject: { type: "learning_module", id: moduleId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
   const now = new Date().toISOString()
-  const { error } = await svc
+  const { data: changed, error } = await svc
     .from("learning_modules")
     .update({
       status:           "rejected",
@@ -229,7 +295,11 @@ export async function rejectLearningModuleAction(
       updated_at:       now,
     })
     .eq("id", moduleId)
+    .eq("brokerage_id", auth.brokerageId)
+    .eq("status", "pending_review")
+    .select("id")
   if (error) return { ok: false, error: error.message }
+  if ((changed ?? []).length !== 1) return { ok: false, error: "This module was decided by someone else a moment ago, so nothing changed. Refresh to see where it stands." }
 
   revalidatePath("/dashboard/admin/learning-modules/approvals")
   return { ok: true }

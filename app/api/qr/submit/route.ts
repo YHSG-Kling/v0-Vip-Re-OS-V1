@@ -10,6 +10,7 @@ import { captureConsentedContact, consentGrantsFromComponent, resolveCapturedLan
 // which a consented submission may claim the scan that preceded it.
 import { qrLifecycleState, qrUnavailableNotice, isAbsentColumnRefusal, QR_REPEAT_WINDOW_MS } from '@/lib/marketing/qr-contract'
 import { qrScanEvidence } from '@/lib/marketing/tracked-qr'
+import { siteChoicesFromCookieHeader, siteTrackingChoices } from '@/lib/kernel/compliance/consent-component'
 
 // The wording the QR landing shows beside its box (app/qr/[slug]/QRLandingClient.tsx, the tcpa_checked label) — hashed onto the
 // consent record (C8). Kept verbatim; a change to the label is a new version here.
@@ -268,7 +269,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // itself was still captured above, through the consent it gave).
     // The SAME derivation the scan door uses (app/api/qr/scan: x-forwarded-for's first hop + the browser string).
     const submitEvidence = qrScanEvidence({ qrCodeId: qr.id, ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null, userAgent: req.headers.get('user-agent'), referrer: null })
-    const { data: scanEvent, error: scanLinkError } = await supabase
+    // WAVE 159 (159E1): the person identified themselves here, but a browser whose website marketing choice is off (or that sends
+    // Global Privacy Control) never has its earlier scan attached to them — the same pure decision the banner and the scan door make.
+    const { readGpcSignal } = await import('@/lib/lead-intelligence/visitor-identity-resolver')
+    const siteChoice = siteTrackingChoices({ cookieValue: siteChoicesFromCookieHeader(req.headers.get('cookie')), gpc: readGpcSignal(req.headers) })
+    const { data: scanEvent, error: scanLinkError } = !siteChoice.marketing ? { data: null as { id: string } | null, error: null } : await supabase
       .from('qr_scan_events')
       .select('id')
       .eq('qr_code_id', qr.id)

@@ -440,12 +440,14 @@ console.log("\n[G6 · the fatigue doors — every dispatched path answers GET; n
   // Lane 88A re-anchor (the RULE): the admin gate still runs FIRST; a seat that fails it no longer
   // stops at "Forbidden" but reaches the core ONLY over its own book (owner: "Need fatigue also for
   // agents") — never the tenant-wide sweep — and a seat with no agent book is still refused.
-  const nonAdmin = doorBody.slice(doorBody.indexOf("if (!auth.ok) {"), doorBody.indexOf("runFatigueSweep(tenantScope(auth.brokerageId"))
+  // Wave 159 (159A3) re-anchor: the whole-tenant sweep needs tenant-wide WRITE reach (resolveAgentWorkListScope), so a
+  // roster seat with narrower reach takes the same own-book path as a seat that fails the admin gate.
+  const nonAdmin = doorBody.slice(doorBody.indexOf("if (!tenantWide) {"), doorBody.indexOf("runFatigueSweep(tenantScope(auth.brokerageId"))
   check("the door gates FIRST (requireTenantAdminOrSoloOwner); a seat that fails it reaches the core ONLY over its own book",
-    /requireTenantAdminOrSoloOwner\(\)/.test(doorBody) && /if\s*\(\s*!auth\.ok\s*\)\s*\{/.test(doorBody)
+    /requireTenantAdminOrSoloOwner\(\)/.test(doorBody) && /if\s*\(\s*auth\.ok\s*\)\s*\{/.test(doorBody) && /if\s*\(\s*!tenantWide\s*\)\s*\{/.test(doorBody)
       && doorBody.indexOf("requireTenantAdminOrSoloOwner(") < doorBody.indexOf("runFatigueSweep(")
-      && /\{ bookAgentId: viewer\.bookAgentId \}/.test(nonAdmin) && /if \(viewer\.bookAgentId === null\) return \{ success: false/.test(nonAdmin)
-      && /if \(!viewer\.ok\) return/.test(nonAdmin) && !/runFatigueSweep\(tenantScope\(auth\./.test(nonAdmin))
+      && /\{ bookAgentId: own\.agentId \}/.test(nonAdmin) && /if \(!own\.ok\) return \{ success: false/.test(nonAdmin)
+      && /if \(!caller\.ok\) return/.test(nonAdmin) && !/runFatigueSweep\(tenantScope\(auth\./.test(nonAdmin))
   check("the door scopes the core to the SESSION brokerage", /runFatigueSweep\(\s*tenantScope\(\s*auth\.brokerageId/.test(doorBody))
   check("the door returns the counted result", /return\s*\{\s*success:\s*true\s*,\s*data\s*\}/.test(doorBody))
 

@@ -285,7 +285,9 @@ export async function applyTeamSplit(
       calculation_value: member.split_percent,
       calculated_amount: memberCents / 100, // convert to dollars
       source_of_funds: member.source_of_funds,
-      notes: `Team ${member.role} split`
+      notes: `Team ${member.role} split`,
+      // WAVE 157 (lane 157F): a member's OWN split — paid to that agent personally, never the team's share.
+      team_line_role: 'member_split',
     })
   }
 
@@ -382,6 +384,8 @@ export async function applyTeamSplit(
         leadDeductionCents = capped.teamCents
         teamDistributions.push({
           ...distribution,
+          // WAVE 157 (lane 157F): the TEAM's share (the lead's override) — paid to the team, not the lead's personal payout.
+          team_line_role: 'team_share',
           calculated_amount: centsToDollars(capped.teamCents),
           cap_applied: capped.capApplied,
           cap_status: capped.capStatus,

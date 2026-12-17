@@ -390,6 +390,26 @@ async function scopeAdmits(
   req: ProtectedAttributeReadRequest,
   scope: ProtectedReadScope,
 ): Promise<{ ok: true } | { ok: false; refused: "out_of_scope" | "not_in_tenant" | "unreadable"; reason: string }> {
+  // WAVE 159 (lane 159A4): "tenant" for the BROKER TIER and the tenant ADMIN means THEIR REACH in the tenant, not every office.
+  // An office-1 broker of a multi-office tenant read an office-2 agent's contact's protected attributes. Those two role classes
+  // now ask the ONE list scope (lib/auth/agent-work-oversight.ts): tenant-wide (the owner) passes; an office broker reads a
+  // contact whose agent — else whose team — sits in the offices they oversee; a contact with neither is the brokerage's and
+  // needs the tenant-wide scope (Q33: "owner tenant-wide, broker per location"). The compliance officer (tenant-wide by its
+  // scope), tenant support (a support role of this tenant) and the TC keep the matrix's reach.
+  const role = readerRoleOf(req.actor)
+  if (scope === "tenant" && (role === "broker" || role === "admin")) {
+    if (!req.actor.userId) return { ok: false, refused: "out_of_scope", reason: "a tenant read by an office admin needs the reader's session user" }
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc as never, { userId: req.actor.userId, brokerageId: req.brokerageId, userType: req.actor.userType ?? null })
+    if (!listed.ok) return { ok: false, refused: "unreadable", reason: `reader scope read refused: ${listed.error}` }
+    if (listed.scope.kind === "tenant") return { ok: true }
+    const { data: contact, error: cErr } = await svc.from("contacts").select("id, agent_id, team_id").eq("id", req.contactId).eq("brokerage_id", req.brokerageId).maybeSingle()
+    if (cErr) return { ok: false, refused: "unreadable", reason: `contact scope read refused: ${cErr.message}` }
+    if (!contact) return { ok: false, refused: "not_in_tenant", reason: "contact not in this tenant" }
+    const c = contact as { agent_id?: string | null; team_id?: string | null }
+    if ((c.agent_id || c.team_id) && agentWorkInListScope(listed.scope, { agentId: c.agent_id ?? null, teamId: c.team_id ?? null })) return { ok: true }
+    return { ok: false, refused: "out_of_scope", reason: "an office broker reads only the contacts of the offices or teams they oversee" }
+  }
   if (scope !== "assigned" && scope !== "team") return { ok: true }
   if (!req.actor.userId) return { ok: false, refused: "out_of_scope", reason: "an assigned / team read needs the reader's session user" }
   const { data: contact, error: cErr } = await svc.from("contacts").select("id, agent_id, team_id").eq("id", req.contactId).eq("brokerage_id", req.brokerageId).maybeSingle()

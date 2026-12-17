@@ -38,7 +38,8 @@
  * ─────────────────────────────────────────────────────────────────────────
  */
 
-import { resolveWriteContextForTenant, decideClaimedTenant } from "@/lib/platform/acting-context"
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
+import { decideClaimedTenant } from "@/lib/platform/acting-context"
 // TOMBSTONE (§1.3) — the `createClient` import that stood here is removed. Its
 // capability is not lost: the act-as seam merge routed this file's writes through
 // `ctx.db` from resolveWriteContextForTenant (lib/platform/acting-context.ts:212),
@@ -47,6 +48,7 @@ import { resolveWriteContextForTenant, decideClaimedTenant } from "@/lib/platfor
 // silently refused every support write under act-as. The import outlived its last
 // call site by one commit.
 import { isValidUUID } from "@/lib/validations"
+import { secretsEqual } from "@/lib/security/constant-time"
 import {
   applySignalDelta,
   buildOfferLostSignal,
@@ -79,7 +81,7 @@ async function authorizeContactInTenant(
     return { ok: false, reason: "invalid_contact_id" }
   }
 
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok) return { ok: false, reason: "unauthorized" }
 
   const supabase = ctx.db
@@ -264,11 +266,11 @@ export async function ingestInboundLeadSignalAction(input: {
   }
 
   const cronSecret = process.env.CRON_SECRET
-  const isTrustedInternal =
-    !!cronSecret && !!input.internalSecret && input.internalSecret === cronSecret
+  // R2C-14 rest (integrator, after 159X3 — this door was held by 159F6 then): the ONE constant-time compare.
+  const isTrustedInternal = secretsEqual(input.internalSecret, cronSecret)
 
   if (!isTrustedInternal) {
-    const ctx = await resolveWriteContextForTenant()
+    const ctx = await requireStaffWriteContextForTenant()
     if (!ctx.ok) return { outcome: "skipped", reason: "unauthorized" }
     if (!decideClaimedTenant({ actingBrokerageId: ctx.brokerageId, claimedBrokerageId: input.brokerageId }).ok) return { outcome: "skipped", reason: "forbidden" } // The claimed-tenant rule is the ONE decision table (lane 93A, §6) — not a hand-rolled copy; kept beside the claim-less call so a foreign claim still reports "forbidden" and a missing session still reports "unauthorized".
 

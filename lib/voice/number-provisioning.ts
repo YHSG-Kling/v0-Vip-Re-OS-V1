@@ -19,6 +19,7 @@ import { searchAvailableLocalNumbers, purchaseIncomingPhoneNumber, releaseIncomi
 import { ensureTenantSubaccount, resolveTenantTwilioCreds, type TwilioCreds } from "@/lib/voice/twilio-tenancy"
 import type { CarrierKickoffResult } from "@/lib/voice/a2p-registration"
 import type { LocalNumberCandidate, TenantLocationAnchor } from "@/lib/voice/local-number-search"
+import { normalizePhoneE164 } from "@/lib/ads/connectors/pii"
 
 const NOT_CONFIGURED = "Twilio not configured (missing TWILIO_ACCOUNT_SID / AUTH_TOKEN)"
 
@@ -204,9 +205,15 @@ export interface ProvisionNumberParams {
   /** Exact candidate (E.164) picked from a search; omit to buy the first match for areaCode. */
   phoneNumber?: string | null
   areaCode?: string | null
-  /** 'agent' rows carry agentUserId; staff-provisioned inventory is 'brokerage'-scoped. */
-  scopeType: "agent" | "brokerage"
+  /** 'agent' rows carry agentUserId; staff-provisioned inventory is 'brokerage'-scoped. Wave 159 QZ (lane QC2): a TEAM's number
+   *  carries teamId (scope_type 'team', already in the CHECK). */
+  scopeType: "agent" | "brokerage" | "team"
   agentUserId?: string | null
+  teamId?: string | null
+  /** An OFFICE's number (wave 159 QZ, lane QC2) is a 'brokerage' line that names its office (locations.id) — scope_type is not
+   *  widened, so every reader of it keeps treating the line as the brokerage's. The column is owner packet m1495
+   *  (tenant_phone_numbers.location_id): refused BEFORE any purchase until it is applied. */
+  locationId?: string | null
   /** agents.id — for the phone_number_events FK line (null for brokerage scope). */
   agentId?: string | null
   /** phone_number_events.source — e.g. 'staff_provisioned'. */
@@ -218,18 +225,60 @@ export interface ProvisionNumberParams {
    *  overage → hard cap); the staff fleet console leaves this off (staff
    *  provision on a tenant's behalf and see the numbers console directly). */
   enforceTenantAllowance?: boolean
+  /** The person pressing buy (the SESSION's acting user) — named on the purchase's ledger receipt. Fix lane FP3. */
+  actorUserId?: string | null
 }
 
 export type ProvisionNumberResult =
   | { ok: true; phoneNumber: string; twilioSid: string | null; numberRowId: string | null; credTier: TwilioCreds["tier"]; bound: boolean; bindNote?: string; billing?: "included" | "overage"; monthlyOverageCents?: number; /** wave 81D: the automatic carrier-registration kickoff outcome (honest; may be "not kicked" with the reason). */ registration?: CarrierKickoffResult }
   /** `priceNotConfigured` (wave 140J): the overage rate for this tier is not administered —
    *  the purchase was refused BEFORE Twilio and the platform incident was raised. Not a cap. */
-  | { ok: false; error: string; notConfigured?: boolean; capReached?: boolean; priceNotConfigured?: boolean }
+  /** `spendCapRequired` / `overSpendCap` (wave 159 QZ, lane QC2): a PAID number (beyond the plan's included count) refused
+   *  BEFORE Twilio because no monthly telephone spending cap is recorded, or because it would not fit the recorded one.
+   *  `packetPending` names the owner packet a scope waits on (an office number — m1495). */
+  | { ok: false; error: string; notConfigured?: boolean; capReached?: boolean; priceNotConfigured?: boolean; spendCapRequired?: boolean; overSpendCap?: boolean; packetPending?: string; /** fix lane FP3: the provider SOLD the number and the row was not saved (money spent; reconcile). */ purchasedUnsaved?: boolean }
 
 /** The full purchase pipeline — the ONE implementation both the tenant action
  *  and the staff console run. Failures are honest: a purchase that lands but
- *  fails to save is logged 'failed' with a reconcile note, never swallowed. */
+ *  fails to save is logged 'failed' with a reconcile note, never swallowed.
+ *
+ *  A TENANT purchase RESERVES before it buys (wave 159 round QZ, fix lane FP3 — FP1 B12): the gate, the purchase and the save run
+ *  inside ONE action-ledger claim (withActionLedger, LAW 5) whose detail carries `reserved_numbers`, and the spend gate inside it
+ *  (lib/billing/phone-plan-resolve.ts readTelephoneSpend) counts every OTHER purchase still in flight as bought. Each press is its
+ *  own claim; a claim the ledger refuses refuses the purchase (nothing bought). The claim settles `executed` once the number row
+ *  is saved, `executed` with outcome purchased_not_saved when the provider sold a number the row could not hold (money was spent),
+ *  and `skipped` when nothing was bought — the release. The staff fleet console (no allowance) runs the pipeline as before. */
 export async function provisionNumber(svc: any, params: ProvisionNumberParams): Promise<ProvisionNumberResult> {
+  if (!params.enforceTenantAllowance) return provisionNumberPipeline(svc, params, null)
+  const [{ withActionLedger }, { TELEPHONE_NUMBER_PURCHASE_ACTION }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/billing/phone-plan-resolve")])
+  // The reservation key is spelled from the action's own name (one vocabulary); nothing reads it by prefix.
+  const reservationKey = `${TELEPHONE_NUMBER_PURCHASE_ACTION}:${params.brokerageId}:${globalThis.crypto.randomUUID()}`
+  return withActionLedger<ProvisionNumberResult>(
+    {
+      brokerageId: params.brokerageId, action: TELEPHONE_NUMBER_PURCHASE_ACTION,
+      actor: params.actorUserId ? { type: "user", userId: params.actorUserId } : { type: "system" },
+      subject: { type: "brokerage", id: params.brokerageId, ref: `${params.scopeType} number` },
+      reasonCode: "HUMAN_REQUESTED", riskClass: "FINANCIAL", systemSource: "number_provisioning", idempotencyKey: reservationKey,
+      // The number itself is named by its last four digits only (the phone_a2p evidence rule below).
+      detail: { reserved_numbers: 1, scope_type: params.scopeType, team_id: params.teamId ?? null, location_id: params.locationId ?? null, requested_last4: params.phoneNumber ? params.phoneNumber.replace(/\D/g, "").slice(-4) || null : null, area_code: params.areaCode ?? null },
+    },
+    () => provisionNumberPipeline(svc, params, { ownIdempotencyKey: reservationKey }),
+    {
+      settle: (r) => r.ok
+        ? { status: "executed", outcome: `purchased:${r.billing ?? "included"}`, providerRef: r.twilioSid, error: null }
+        : r.purchasedUnsaved
+          ? { status: "executed", outcome: "purchased_not_saved", error: r.error }
+          : { status: "skipped", outcome: "not_bought", error: r.error },
+      replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `The purchase could not be recorded (${claim.error}) — nothing was bought.` : "This purchase is already being recorded — nothing more was bought." }),
+    },
+    { client: svc },
+  )
+}
+
+/** The pipeline itself (allowance gate → spend gate → owner checks → search → purchase → persist → audit → bind → registration).
+ *  Module-private: provisionNumber above is its one caller. `reservation` = the calling purchase's own ledger claim (tenant
+ *  purchases), so the spend gate leaves it out of what other purchases hold. */
+async function provisionNumberPipeline(svc: any, params: ProvisionNumberParams, reservation: { ownIdempotencyKey: string } | null): Promise<ProvisionNumberResult> {
   // 0. Plan-allowance gate (tenant purchases only). The bundle is metered resale:
   //    inside the included count is free, beyond it is billable overage, and the
   //    hard cap is a runaway backstop — the ONLY case that blocks a purchase.
@@ -247,6 +296,33 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
     }
     billing = verdict.billing
     monthlyOverageCents = verdict.monthlyOverageCents ?? 0
+    // QZ08 (wave 159 round QZ, lane QC2) — NO UNCAPPED SPEND. A paid number (beyond the bundle) is bought only under the
+    // monthly telephone spending cap the finance seat recorded, and only when every paid number, this one included, fits it
+    // (lib/billing/phone-plan-resolve.ts judgeTelephoneSpend). Counted and read with their errors — a refused read refuses.
+    const { readTelephoneSpend } = await import("@/lib/billing/phone-plan-resolve")
+    const spend = await readTelephoneSpend(svc, params.brokerageId, 1, { ownIdempotencyKey: reservation?.ownIdempotencyKey ?? null })
+    if (!spend.ok) return { ok: false, error: spend.error }
+    if (!spend.verdict.allowed) return { ok: false, error: spend.verdict.reason ?? "This number would be paid beyond your plan — nothing was bought.", spendCapRequired: spend.verdict.capRequired, overSpendCap: !spend.verdict.capRequired && spend.verdict.perNumberCents !== null }
+    if (spend.verdict.paid) { billing = "overage"; monthlyOverageCents = spend.verdict.perNumberCents ?? monthlyOverageCents }
+  }
+
+  // The owner a number is FOR, settled before anything is bought: a team number names a team of THIS tenant; an office number
+  // names an office of this tenant AND needs owner packet m1495 (tenant_phone_numbers.location_id) — probed live, so an office
+  // purchase is refused in words, never bought and then refused by the save (PGRST204 refuses the whole insert).
+  if (params.locationId && params.scopeType !== "brokerage") return { ok: false, error: "An office's number is the brokerage's line for that office — it cannot also be an agent's or a team's. Nothing was bought." }
+  if (params.scopeType === "team" || params.locationId) {
+    const isTeam = params.scopeType === "team"
+    const ownerId = isTeam ? params.teamId : params.locationId
+    const table = isTeam ? "teams" : "locations"
+    if (!ownerId) return { ok: false, error: "Choose the team this number is for — nothing was bought." }
+    const { data: owner, error: ownerErr } = await svc.from(table).select("id").eq("id", ownerId).eq("brokerage_id", params.brokerageId).maybeSingle()
+    if (ownerErr || !owner) return { ok: false, error: `That ${isTeam ? "team" : "office"} is not part of your brokerage${ownerErr ? ` (${ownerErr.message})` : ""} — nothing was bought.` }
+    if (!isTeam) {
+      const { error: probeErr } = await svc.from("tenant_phone_numbers").select("location_id").eq("brokerage_id", params.brokerageId).limit(1)
+      const code = (probeErr as { code?: string } | null)?.code
+      if (probeErr && (code === "42703" || code === "PGRST204")) return { ok: false, error: "Office telephone numbers are not switched on yet (owner packet m1495 is not applied) — nothing was bought.", packetPending: "m1495" }
+      if (probeErr) return { ok: false, error: `Office numbers could not be checked (${probeErr.message}) — nothing was bought.` }
+    }
   }
 
   const creds = await resolveCreds(svc, params.brokerageId)
@@ -293,8 +369,10 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
     agent_user_id: params.scopeType === "agent" ? params.agentUserId ?? null : null,
     brokerage_id: params.brokerageId,
     scope_type: params.scopeType,
+    ...(params.scopeType === "team" ? { team_id: params.teamId ?? null } : {}),
+    ...(params.locationId ? { location_id: params.locationId } : {}),
     phone_number: targetNumber,
-    phone_digits: targetNumber.replace(/\D/g, ""),
+    phone_digits: normalizePhoneE164(targetNumber) ?? targetNumber.replace(/\D/g, ""), // R2C-12 rest (159X3): the ONE stored spelling
     twilio_number_sid: purchasedSid,
     number_source: "byoc_twilio",
     is_active: true,
@@ -305,7 +383,7 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
       eventType: "failed", source: params.eventSource, twilioSid: purchasedSid,
       notes: `Number PURCHASED on Twilio but the assignment save failed: ${saveErr.message} -- reconcile manually`,
     })
-    return { ok: false, error: `Number purchased but not saved (${saveErr.message}) -- support has been notified via the audit log` }
+    return { ok: false, error: `Number purchased but not saved (${saveErr.message}) -- support has been notified via the audit log`, purchasedUnsaved: true }
   }
   const numberRowId = (inserted as any)?.id ?? null
 
@@ -325,7 +403,7 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
   let bound = false
   let bindNote: string | undefined
   if (params.bindToVoiceLane && numberRowId) {
-    const { bindNumberToTwilioLane } = await import("@/lib/voice/twilio-voice")
+    const { bindNumberToTwilioLane } = await import("@/lib/voice/inbound-number-binding")
     const bind = await bindNumberToTwilioLane(svc, numberRowId).catch((err: any) => ({ ok: false as const, error: String(err?.message ?? err) }))
     bound = bind.ok
     if (!bind.ok) bindNote = `Purchased + saved, but webhook binding failed: ${bind.error}`
@@ -403,17 +481,26 @@ export async function attachOwnedNumber(
   params: {
     brokerageId: string
     phoneNumber: string
-    /** 'agent' needs agentUserId (+ agentId for the audit FK); else brokerage inventory. */
-    scopeType: "agent" | "brokerage"
+    /** 'agent' needs agentUserId (+ agentId for the audit FK); 'team' needs teamId; else brokerage inventory. */
+    scopeType: "agent" | "brokerage" | "team"
     agentUserId?: string | null
     agentId?: string | null
+    /** teams.id — the caller has already proved it is the session tenant's (wave 159 round Y, Y7A). */
+    teamId?: string | null
+    department?: string | null
+    /** Retire the agent's current active line first (the agent-phone door: one line per agent). Default true. */
+    retireAgentCurrent?: boolean
+    /** A SID the admin typed — when given it must be the SID the carrier reports for this number in the tenant's account. */
+    claimedSid?: string | null
     source: "manually_added" | "ported_in"
     eventSource: string
   },
 ): Promise<AttachOwnedNumberResult> {
-  const digits = String(params.phoneNumber ?? "").replace(/\D/g, "")
-  if (digits.length < 10 || digits.length > 15) return { ok: false, error: "Enter a valid phone number" }
-  const cleaned = digits.length === 10 ? `+1${digits}` : `+${digits}`
+  // R2C-12 rest (159X3; CLAUDE.md §6): the ONE stored spelling (lib/ads/connectors/pii.ts normalizePhoneE164) — the collision read
+  // and the insert below use it, so a number typed with or without its country code is the same number.
+  const digits = normalizePhoneE164(String(params.phoneNumber ?? "")) ?? ""
+  if (!digits) return { ok: false, error: "Enter a valid phone number" }
+  const cleaned = `+${digits}`
 
   // GUARD 1 — global collision (deliberately NOT tenant-scoped).
   const { data: collision, error: collisionErr } = await svc
@@ -430,14 +517,28 @@ export async function attachOwnedNumber(
 
   // GUARD 2 — ownership proof against the tenant's resolved Twilio account.
   const creds = await resolveTenantTwilioCreds(svc, params.brokerageId)
-  if (!creds) return { ok: false, error: "Telephony isn't connected yet, so number ownership can't be verified — nothing was added." }
+  if (!creds) return { ok: false, error: "The telephone line isn't connected yet, so number ownership can't be verified — nothing was added." }
+  // Wave 159 round Y review (A2): THE PLATFORM'S OWN ACCOUNT PROVES NOTHING ABOUT A TENANT. resolveTenantTwilioCreds falls back
+  // to the platform master when the tenant has neither its own Twilio (byo) nor a subaccount — and a lookup there finds every
+  // number the PLATFORM holds, including lines in other tenants' service. Ownership is proved only in the tenant's own account
+  // (byo or its subaccount — the port-in cron ensures the subaccount before it lands a port). Refused, nothing added.
+  if (creds.tier === "master") {
+    return { ok: false, error: "Number ownership can only be verified in your brokerage's own telephone account, and none is set up yet — connect your Twilio account or finish phone setup first. Nothing was added." }
+  }
   const { findIncomingPhoneNumber } = await import("@/lib/providers/twilio/client")
   const own = await findIncomingPhoneNumber(creds, cleaned)
   if (!own.ok) return { ok: false, error: `Could not verify the number with the carrier (${own.status ?? "—"}) — nothing was added.` }
-  if (!own.data) return { ok: false, error: "That number isn't in your telephony account. Numbers must be owned by your brokerage before they can be added." }
+  if (!own.data) return { ok: false, error: "That number isn't in your telephone account. Numbers must be owned by your brokerage before they can be added." }
   const verifiedSid = own.data.sid
+  // Wave 159 round Y (Y7A — G159-N26): a typed SID is a claim, the carrier's answer is the fact. A mismatch is somebody
+  // else's number (or a paste error) — refused, nothing added.
+  const claimed = params.claimedSid?.trim() || null
+  if (claimed && claimed !== verifiedSid) {
+    return { ok: false, error: "The number ID you entered doesn't match the one your telephone account reports for this number — nothing was added." }
+  }
+  if (params.scopeType === "team" && !params.teamId) return { ok: false, error: "Team not found" }
 
-  if (params.scopeType === "agent") {
+  if (params.scopeType === "agent" && params.retireAgentCurrent !== false) {
     if (!params.agentUserId) return { ok: false, error: "Agent not found" }
     // Deactivate any existing active number for this agent (read the refusal).
     const { error: deErr } = await svc.from("tenant_phone_numbers").update({ is_active: false })
@@ -450,23 +551,26 @@ export async function attachOwnedNumber(
     .from("tenant_phone_numbers")
     .insert({
       agent_user_id: params.scopeType === "agent" ? params.agentUserId : null,
+      team_id: params.scopeType === "team" ? params.teamId : null,
       brokerage_id: params.brokerageId,
       scope_type: params.scopeType,
       phone_number: cleaned,
       phone_digits: digits,
       twilio_number_sid: verifiedSid,
       number_source: params.source === "ported_in" ? "ported" : "byoc_twilio",
+      department: params.department ?? null,
       is_active: true,
     })
     .select("id")
     .single()
-  if (error) return { ok: false, error: error.message }
+  // 23505: the one-active-row-per-number index (owner packet m1403) caught a race GUARD 1 could not see.
+  if (error) return { ok: false, error: (error as { code?: string }).code === "23505" ? "That number is already in use on this platform" : error.message }
 
   let bound = false
   let bindNote: string | undefined
   const numberRowId = (inserted as { id?: string } | null)?.id ?? null
   if (numberRowId) {
-    const { bindNumberToTwilioLane } = await import("@/lib/voice/twilio-voice")
+    const { bindNumberToTwilioLane } = await import("@/lib/voice/inbound-number-binding")
     const bind = await bindNumberToTwilioLane(svc, numberRowId).catch((err: any) => ({ ok: false as const, error: String(err?.message ?? err) }))
     bound = bind.ok
     if (!bind.ok) bindNote = `Number saved, but pointing it at the AI lane failed: ${bind.error}`

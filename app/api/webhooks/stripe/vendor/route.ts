@@ -108,6 +108,7 @@ export async function POST(req: NextRequest) {
       const release = await releaseEarningsOfFailedPayout(svc, result.payoutId)
       if (!release.ok) {
         console.error("[Vendor Webhook] payout", result.payoutId, "failed but its earnings were NOT released —", release.error)
+        await parkVendorEvent(event, "payout", { ownerType: verification.ownerType, ownerId: verification.ownerId }, release.error ?? "earnings not released")
         return NextResponse.json({ ok: false, error: `payout ${result.payoutId} recorded as failed, but its earnings were not released: ${release.error}` }, { status: 500 })
       }
       earningsReleased = release.released
@@ -134,6 +135,7 @@ export async function POST(req: NextRequest) {
         // Fail closed + retryable: a refused read/update, or an update that
         // matched 0 rows, is answered 500 so Stripe redelivers.
         console.error("[Vendor Webhook] payout event NOT recorded —", result.message)
+        await parkVendorEvent(event, "payout", { ownerType: verification.ownerType, ownerId: verification.ownerId }, result.message)
         return NextResponse.json({ ok: false, error: result.message }, { status: 500 })
     }
   }
@@ -172,12 +174,44 @@ export async function POST(req: NextRequest) {
       stripeSubscriptionId: subscriptionId,
       tier: obj?.metadata?.vendor_tier ?? null,
       eventId: String(event.id),
+      eventCreatedAtIso: new Date(event.created * 1000).toISOString(),
     })
-    if ("held" in result) return NextResponse.json({ ok: false, error: result.held }, { status: 500 })
+    if ("held" in result) {
+      await parkVendorEvent(event, "subscription", { ownerType: verification.ownerType, ownerId: verification.ownerId }, result.held, profileId)
+      return NextResponse.json({ ok: false, error: result.held }, { status: 500 })
+    }
     return NextResponse.json({ ok: true, ...result })
   } catch (err: any) {
+    await parkVendorEvent(event, "subscription", { ownerType: verification.ownerType, ownerId: verification.ownerId }, err?.message ?? String(err))
     return NextResponse.json({ ok: false, error: err?.message ?? String(err) }, { status: 500 })
   }
+}
+
+/**
+ * A DELIVERY THAT COULD NOT BE RECORDED IS KEPT (wave 159 round Z, lane ZB — Z18 / RA13). Every 500 above already invites
+ * Stripe's own bounded redelivery (about three days); once that stops, the event used to be gone. It is parked as an ingress
+ * dead letter keyed by the Stripe event id (a duplicate delivery parks nothing new) and the daily reconciler
+ * (lib/kernel/ingress-reconciliation.ts) replays a PAYOUT event through the same monotonic applier and reconciles a
+ * SUBSCRIPTION event against its own receipt (never re-applied blind); one that never lands ages to abandonment and reaches a
+ * person. Only a VERIFIED event is parked — an unverified body is never stored. Never throws (parkIngressEvent is best-effort).
+ */
+async function parkVendorEvent(
+  event: import("stripe").Stripe.Event,
+  lane: "payout" | "subscription",
+  signer: { ownerType: string; ownerId: string },
+  error: string,
+  vendorProfileId: string | null = null,
+): Promise<void> {
+  const { parkIngressEvent } = await import("@/lib/kernel/ingress-continuity")
+  const obj = event.data.object as { id?: string } | null
+  await parkIngressEvent(createServiceClient(), {
+    provider: "stripe", eventKind: "stripe_vendor_event", externalRef: String(event.id),
+    payload: {
+      lane, event_id: String(event.id), event_type: String(event.type), stripe_object_id: obj?.id ?? null,
+      event_created_at: new Date(event.created * 1000).toISOString(), signer_owner_type: signer.ownerType, signer_owner_id: signer.ownerId,
+      vendor_profile_id: vendorProfileId, error: String(error).slice(0, 300),
+    },
+  })
 }
 
 /**
@@ -199,7 +233,9 @@ async function applyVendorSubscriptionEvent(input: {
   stripeSubscriptionId?: string | null
   tier?: string | null
   eventId: string
-}): Promise<{ status: string; suspended: boolean } | { held: string }> {
+  /** the PROVIDER's event time — an older event delivered after a newer one never moves the status back (RA13). */
+  eventCreatedAtIso?: string | null
+}): Promise<{ status: string; suspended: boolean; stale?: true } | { held: string }> {
   const svc = createServiceClient()
   const mapped = mapStripeEventToStatus(input.eventType, input.stripeStatus)
   const update: Record<string, unknown> = { subscription_status: mapped.status, updated_at: new Date().toISOString() }
@@ -224,12 +260,31 @@ async function applyVendorSubscriptionEvent(input: {
   }
   if (!brokerageId) {
     console.warn(`[Vendor Webhook] FINDING — vendor profile ${input.vendorProfileId} has no tenant of record${profErr ? ` (${profErr.message})` : ""}; applied without a ledger receipt`)
-    await write()
+    const w = await write()
+    if (!w.saved) return { held: w.error ?? `the vendor's status for ${input.eventId} was not saved` } // a refusal is not a 200 (wave 159 round Z)
     return result
   }
 
+  // WAVE 159 round Z (lane ZB, RA13 — out-of-order delivery): Stripe does not promise order, so a `subscription.updated (active)`
+  // delivered after the `subscription.deleted` it preceded used to reinstate a cancelled vendor. The receipts of this vendor's
+  // applied events carry the provider's event time; an event OLDER than one already applied settles `skipped` and writes nothing.
+  // The ordering read is part of the decision, so a refused read holds the event (500 → Stripe redelivers, and it is parked).
+  const eventAt = input.eventCreatedAtIso ? Date.parse(input.eventCreatedAtIso) : NaN
+  const ledgeredWrite = async (): Promise<{ saved: boolean; error: string | null; stale?: true }> => {
+    if (Number.isFinite(eventAt)) {
+      const { data: prior, error: priorErr } = await svc.from("agent_action_ledger").select("detail")
+        .eq("brokerage_id", brokerageId).eq("action", "vendor.subscription.apply_provider_event").eq("subject_id", input.vendorProfileId).eq("status", "executed")
+        .order("created_at", { ascending: false }).limit(25)
+      if (priorErr) return { saved: false, error: `the order of this vendor's earlier events could not be read: ${priorErr.message}` }
+      const newer = ((prior ?? []) as Array<{ detail?: { event_created_at?: string | null } | null }>)
+        .some((r) => { const t = Date.parse(String(r.detail?.event_created_at ?? "")); return Number.isFinite(t) && t > eventAt })
+      if (newer) return { saved: false, error: null, stale: true }
+    }
+    return write()
+  }
+
   let held: string | null = null
-  await withActionLedger(
+  const applied = await withActionLedger(
     {
       brokerageId,
       action: "vendor.subscription.apply_provider_event",
@@ -239,18 +294,24 @@ async function applyVendorSubscriptionEvent(input: {
       reasonCode: "SUBSCRIPTION_LIFECYCLE",
       riskClass: "FINANCIAL",
       systemSource: "stripe_webhook",
-      detail: { event_type: input.eventType, mapped_status: mapped.status, suspended: mapped.suspendAccount },
+      detail: { event_type: input.eventType, mapped_status: mapped.status, suspended: mapped.suspendAccount, event_created_at: input.eventCreatedAtIso ?? null },
     },
-    write,
+    ledgeredWrite,
     {
       settle: (w) => w.saved
         ? { status: "executed", outcome: mapped.status, provider: "stripe", providerRef: input.eventId }
-        : { status: "failed", outcome: "write_refused", provider: "stripe", providerRef: input.eventId, error: w.error },
+        : w.stale
+          ? { status: "skipped", outcome: "stale_out_of_order", provider: "stripe", providerRef: input.eventId, error: "an event newer than this one was already applied — nothing written" }
+          : { status: "failed", outcome: "write_refused", provider: "stripe", providerRef: input.eventId, error: w.error },
       replay: (claim) => {
         if (claim.kind !== "replay") held = claim.kind === "refused" ? claim.error : `an earlier delivery of ${input.eventId} is ${claim.kind}`
         return { saved: claim.kind === "replay", error: null }
       },
     },
   )
-  return held ? { held } : result
+  // A refused write is NOT a success (wave 159 round Z, lane ZB): it used to answer 200, so Stripe never redelivered the event
+  // the receipt said would "re-claim on Stripe's retry". It is held now — 500, parked, and the failed receipt re-claims.
+  if (!held && !applied.saved && !applied.stale) held = applied.error ?? `the vendor's status for ${input.eventId} was not saved`
+  if (held) return { held }
+  return applied.stale ? { ...result, stale: true } : result
 }

@@ -397,7 +397,7 @@ export async function customer360For(
     let row: Record<string, any>
     let table: "contacts" | "leads"
     if (partyRead.type === "contact") {
-      const cols = [...CONTACT_CORE, ...CONTACT_DEMOGRAPHIC_CANDIDATES].join(", ")
+      const cols = [...CONTACT_CORE, "tags", ...CONTACT_DEMOGRAPHIC_CANDIDATES].join(", ") // tags: the sphere half (m1361)
       const { data, error } = await svc.from("contacts").select(cols).eq("id", partyRead.id).eq("brokerage_id", brokerageId).maybeSingle()
       if (error) return { ok: false, reason: `contact read refused: ${error.message}` }
       if (!data) return { ok: false, reason: "contact not in this brokerage" }
@@ -408,7 +408,7 @@ export async function customer360For(
       row = leadRow as Record<string, any>
       table = "leads"
     }
-    const subjectClass: Customer360["subjectClass"] = partyRead.type === "lead" ? "lead" : isLifetimeRelationshipType(row.contact_type ?? null) ? "lifetime" : "contact"
+    const subjectClass: Customer360["subjectClass"] = partyRead.type === "lead" ? "lead" : isLifetimeRelationshipType(row.contact_type ?? null, Array.isArray(row.tags) ? row.tags : null) ? "lifetime" : "contact"
     const profile = row.enrichment_profile && typeof row.enrichment_profile === "object" ? (row.enrichment_profile as Record<string, unknown>) : null
     const stamps = fieldProvenanceOf(profile)
 
@@ -454,8 +454,13 @@ export async function customer360For(
       let resolved: string | null
       let voice = false
       if (table === "contacts") {
+        // Wave 159 (159E1, G159-14 follow-up — addendum §J): the evidence-backed answer the ONE TCPA gate enforces, never the flag
+        // alone — a flagged contact with no record shows no text / call channel (fail closed). Unflagged rows are not read.
+        ;(row as Record<string, unknown>).phone_consent_evidence = row.tcpa_consent === true
+          ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId, contactId: String(row.id), phone: (row.phone as string | null) ?? null })
+          : null
         voice = voiceReachable(row as never)
-        const smsOk = !!row.phone && row.tcpa_consent === true && row.sms_opt_out !== true && row.sms_unsubscribed !== true
+        const smsOk = !!row.phone && row.tcpa_consent === true && (row as { phone_consent_evidence?: { sms?: boolean } | null }).phone_consent_evidence?.sms === true && row.sms_opt_out !== true && row.sms_unsubscribed !== true
         allowed = [emailOk ? "email" : null, smsOk ? "sms" : null, voice ? "phone" : null, voice ? "voice_drop" : null, mailOk ? "direct_mail" : null, "in_app"].filter((c): c is string => !!c)
         resolved = resolveContactChannel(row as never)
       } else {

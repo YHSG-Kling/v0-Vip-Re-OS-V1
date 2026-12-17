@@ -110,7 +110,8 @@ export async function generateAIReplyDraftForTenant(
     if (contact.dnc_status) {
       return { success: false, error: "Contact is on DNC list — draft blocked" }
     }
-    if (params.channel === "sms" && !contact.tcpa_consent) {
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): the evidence-backed answer the ONE TCPA gate enforces, never the flag alone.
+    if (params.channel === "sms" && (!contact.tcpa_consent || !(await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced(supabase as any, { brokerageId: params.brokerageId, contactId: (contact as { id: string }).id, channel: "sms" })))) {
       return { success: false, error: "No TCPA consent recorded — SMS draft blocked" }
     }
 

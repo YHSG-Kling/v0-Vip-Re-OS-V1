@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { getAgentContext } from "@/lib/identity"
-import { aggregatePendingApprovals } from "@/lib/kernel/approval-queue-aggregator"
+import { pendingApprovalsForViewer } from "@/lib/kernel/approval-queue-aggregator"
 
 /**
  * Daily approval queue — unified across content channels.
@@ -31,18 +31,28 @@ import { aggregatePendingApprovals } from "@/lib/kernel/approval-queue-aggregato
  */
 export async function GET() {
   try {
-    const { agentId, brokerageId, userType } = await getAgentContext()
+    const { userId, brokerageId, userType, isAuthenticated } = await getAgentContext()
 
+    if (!isAuthenticated || !userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    }
     if (!brokerageId) {
       return NextResponse.json({ items: [], total: 0 })
     }
 
-    // Brokers / admins see brokerage-wide; agents see their own only.
-    const agentScopeId = userType === "agent" && agentId ? agentId : null
+    // WAVE 159 (lane 159A0b, §7.1 item 7): the queue is the viewer's LIST SCOPE — the list form of the rule the approve /
+    // reject / counter cascade asks per item (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope): the tenant owner
+    // (or a one-office tenant) and compliance see the tenant, an office broker their offices, a team lead their teams, an agent
+    // their own; a contact, vendor or lead-desk seat sees nothing. It listed the whole tenant to every non-agent seat before.
+    // A scope that cannot be read refuses (fail closed). agentScopeId is no longer passed: the scope supersedes it.
+    // WAVE 159 (lane FB): the scope + read is ONE helper (pendingApprovalsForViewer), so the agent's Today's focus brief
+    // counts exactly what this banner lists — the two used to disagree ("2 items waiting" beside "Nothing is waiting").
+    const pending = await pendingApprovalsForViewer({ userId, brokerageId, userType })
+    if (!pending.ok) {
+      return NextResponse.json({ error: pending.error }, { status: 503 })
+    }
 
-    const items = await aggregatePendingApprovals(brokerageId, agentScopeId)
-
-    return NextResponse.json({ items, total: items.length })
+    return NextResponse.json({ items: pending.items, total: pending.items.length })
   } catch (error) {
     console.error("[Approvals Pending] Unexpected error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

@@ -77,6 +77,25 @@ caller?: { client: { from: (t: string) => any; auth?: unknown }; actorUserId?: s
     if (caller && typeof caller.client?.from !== "function") {
       return { success: false, error: "Invalid caller client" }
     }
+    // WAVE 159 ROUND QZ (lane QQ — directive §4 "requestShowing contact gate"; round Z §11: "requestShowing has no contact gate on
+    // its session lane"). The session lane took `contactId` from the request and wrote a showing request, an activity, a portal
+    // activity row and the agent's notification for ANY contact id — another buyer's, another team's, another tenant's (its
+    // tenant was read FROM that contact). The ONE contact gate (lib/portal/require-contact-access.ts requireContactAccess — the
+    // contact themself, or staff whose reach covers the contact through lib/auth/contact-access.ts assertCanActOnContact; intent
+    // "write") is asked FIRST, before any read or write. A refusal is said in words and nothing is written. The sessionless lane
+    // (`caller` — the voice webhook, saved homes, conversational search) is gated by its own caller, which verified the contact.
+    if (!caller) {
+      const { requireContactAccess, accessRefusal } = await import("@/lib/portal/require-contact-access")
+      const access = await requireContactAccess(String(data?.contactId ?? ""))
+      if (!access.ok) {
+        return {
+          success: false,
+          error: access.error === "Forbidden"
+            ? "This showing can be requested only by the buyer, their agent, or someone who oversees that agent's clients."
+            : accessRefusal(access.error),
+        }
+      }
+    }
     const supabase: any = caller ? caller.client : await createClient()
 
     // Resolve brokerage_id from the contact (NOT from the auth user — when
@@ -626,7 +645,7 @@ export async function createShowing(params: {
 // app/actions/seller-showings.ts (:382 approveShowingRequest, :543 suggestAlternativeTime, :596 denyShowingRequest, :646
 // markShowingCompleted — called by app/components/dashboard/listings/showings/showing-requests-panel.tsx:83/101/120 and
 // confirmed-showings-list.tsx:130) and cancelShowing below (confirmed-showings-list.tsx:26). Survivor named for the census:
-// app/actions/seller-showings.ts:543 suggestAlternativeTime. Nothing merged: a free-form patch is the defect, not a capability.
+// app/actions/seller-showings.ts:588 suggestAlternativeTime. Nothing merged: a free-form patch is the defect, not a capability.
 
 /**
  * Cancel a showing request (the `cancelled` verb of the request lifecycle —

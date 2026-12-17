@@ -269,8 +269,38 @@ check("D8 the surfaces: the tenant card signs with a title, shows the refusal wh
   /signedTitle/.test(card) && /signRefusal/.test(card) && /downloadAcceptedAgreementAction/.test(card) && /approveSubscriptionContractTemplateAction/.test(manager) && /activation_blocker/.test(manager) && /draftBanner/.test(manager))
 // SEPARATION: the tenant SaaS contract reads no consent / listing / purchase / referral agreement table.
 const SEPARATE = ["privacy_acceptances", "contact_consents", "consent_records", "listing_agreements", "buyer_broker_agreements", "referral_agreements", "contract_signatures\"", "platform_tos_acceptances"]
-check("D9 SEPARATION — the acceptance module and both doors read none of the consent / listing / buyer / referral / ToS tables", SEPARATE.every((t) => !new RegExp(`from\\("${t.replace(/"/g, "")}"\\)`).test(lib + door + staff)))
-check("D9 POSITIVE CONTROL — the separation finder catches a consent-table read", SEPARATE.some((t) => new RegExp(`from\\("${t.replace(/"/g, "")}"\\)`).test(`svc.from("privacy_acceptances").select("id")`)))
+// WAVE 159 (integrator): D9 used to judge the whole FILE, which pinned a waypoint — "lib/legal/subscription-agreement.ts holds one
+// legal instrument". Lane 159L put the subscriber legal document set in the same module (the import budget allowed no new one),
+// and its one database read, readLegalReceipts, reads the click-through receipt store on purpose. The RULE never was about the
+// file: a ToS click, a consent row or another agreement must never stand in for the SIGNED subscription contract. So the rule
+// is judged where it lives: every line of the module OUTSIDE that one reader, plus both contract doors, reads none of the eight
+// stores; the reader reads its own store and nothing else; and no contract door ever calls it.
+const readTables = (src: string): string[] => [...src.matchAll(/from\("([a-z_]+)"\)/g)].map((m) => m[1])
+/** PURE — the source of one exported function (signature through its closing brace), or "" when it is absent. */
+const exportedFunction = (src: string, name: string): string => {
+  const at = src.indexOf(`export async function ${name}(`)
+  if (at < 0) return ""
+  const open = src.indexOf(") {\n", at) < 0 ? src.indexOf("{", at) : src.indexOf("{\n", src.indexOf("): Promise<", at))
+  let depth = 0
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "{") depth++
+    else if (src[i] === "}") { depth--; if (depth === 0) return src.slice(at, i + 1) }
+  }
+  return ""
+}
+const receiptReader = exportedFunction(lib, "readLegalReceipts")
+const contractLib = receiptReader ? lib.replace(receiptReader, "") : lib
+const reads = (src: string, t: string) => new RegExp(`from\\("${t.replace(/"/g, "")}"\\)`).test(src)
+check("D9 SEPARATION — the subscription-contract rules (the module outside its one receipt reader) and both contract doors read none of the consent / listing / buyer / referral / ToS tables",
+  SEPARATE.every((t) => !reads(contractLib + door + staff, t)), SEPARATE.filter((t) => reads(contractLib + door + staff, t)).join(", ") || "none read")
+check("D9 POSITIVE CONTROL — the separation finder catches a consent-table read", SEPARATE.some((t) => reads(`svc.from("privacy_acceptances").select("id")`, t)))
+check("D9b THE ONE RECEIPT READER — readLegalReceipts exists, reads the click-through receipt store and NOTHING else, and neither contract door calls it (a click never stands in for the signed contract)",
+  receiptReader.length > 0 && readTables(receiptReader).length === 1 && readTables(receiptReader)[0] === "platform_tos_acceptances" && !/readLegalReceipts\(/.test(door + staff) && !/readLegalReceipts\(/.test(contractLib),
+  `reads: ${readTables(receiptReader).join(", ") || "nothing"}`)
+check("D9b POSITIVE CONTROL — a ToS read planted in a contract rule is caught, a second store planted in the reader is caught, and a contract door calling the reader is caught",
+  reads(contractLib + `\nexport function acceptanceRefusal() { return svc.from("platform_tos_acceptances").select("id") }`, "platform_tos_acceptances")
+  && readTables(receiptReader.replace(`from("platform_tos_acceptances")`, `from("platform_tos_acceptances").select("x"); svc.from("contact_consents")`)).length === 2
+  && /readLegalReceipts\(/.test(door + `\nawait agreement.readLegalReceipts(svc, email, docs)`))
 // docs/legal census (lane 151A2's packets): every markdown file carries the draft banner and a Version: line.
 {
   const dir = join(ROOT, "docs/legal")

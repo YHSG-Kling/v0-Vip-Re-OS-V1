@@ -448,8 +448,14 @@ export async function productionPooledBatchDataDeps(): Promise<PooledBatchDataDe
 }
 
 /** WAVE 154 (lane 154A2): a provider refusal that means "quota / balance / rate limit" — the BatchData client's thrown
- *  message carries the HTTP status (lib/external/batchdata-client.ts: `${label}: ${status} …`). */
-const PROVIDER_QUOTA_RE = /(?:^|[^\d])(?:402|429)(?:[^\d]|$)|\bquota\b|\brate[ -]?limit/i
+ *  message carries the HTTP status (lib/external/batchdata-client.ts: `${label}: ${status} …`).
+ *
+ *  402 / 429 ARE STATUS CODES, NOT DIGITS ANYWHERE (wave 157). The codes were bounded by non-DIGITS only, so a hex letter on either
+ *  side still matched: a provider error that merely quoted a request id — "…request a402f1c2-… failed" — read as a quota limit, and a
+ *  quota limit STOPS EVERY POOLED PULL for the rest of the cycle (cycle.providerStopped). They count only standing alone, not inside
+ *  a longer run of letters or digits — the same rule as the action ledger's isTimeoutLike (lib/kernel/action-ledger.ts). Driven
+ *  through the real lane by scripts/spend-backpressure-guard.ts (section G). */
+const PROVIDER_QUOTA_RE = /(?<![0-9a-z])(?:402|429)(?![0-9a-z])|\bquota\b|\brate[ -]?limit/i
 
 /** One cycle's spend commitments, keyed by the deps object the cron builds ONCE per cycle and hands to every lane (so the
  *  motivated / cash-buyer / expired lanes share them). Module-private; a fresh deps object is a fresh cycle. */

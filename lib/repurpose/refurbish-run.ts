@@ -6,8 +6,8 @@
 // 154C's classifyTopicExclusion for `exclude`. Nothing here schedules or publishes: distribution stays on executePipeline →
 // scheduleSocialPost → the publish cron, which alone records a provider acknowledgement (external_post_id).
 
-import { classifyTopicExclusion, refurbishTriggerKindForTopicSource } from "@/lib/content-intel/topic-intake"
-import { assessOriginality, buildRefurbishIdeaBrief, composeRefurbishPrompt, fenceUntrustedSource, labelCompetitorEvidence, refurbishTriggerVerdict, type ComposeInput, type IdeaSourceInput, type OriginalityResult, type RefurbishExcludeFn } from "@/lib/repurpose/refurbish-idea"
+import { classifyTopicExclusion, composeTrendCampaignBrief, decideTopicUse, intakeTopicIdeas, refurbishTriggerKindForTopicSource, type TopicIdea } from "@/lib/content-intel/topic-intake"
+import { assessOriginality, buildRefurbishIdeaBrief, composeRefurbishPrompt, fenceUntrustedSource, labelCompetitorEvidence, OWN_WINNER_POLICY, refurbishTriggerVerdict, type ComposeInput, type IdeaSourceInput, type OriginalityResult, type RefurbishExcludeFn } from "@/lib/repurpose/refurbish-idea"
 
 /**
  * THE ONE VOICE LOADER for every refurbish first draft (wave 154, lane 154D → moved here by lane 154H2 so the SESSIONLESS topic
@@ -16,7 +16,7 @@ import { assessOriginality, buildRefurbishIdeaBrief, composeRefurbishPrompt, fen
  * client the caller holds (the session's cookie client, or the service client of a cron whose tenant came from the row).
  * Dynamic imports keep both off the static graph of the server-action module that imports this file.
  */
-export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string, userId: string, audiencePersona: string | null = null): Promise<{ voiceBriefText: string; voiceVersion: string; themFirstText: string }> {
+export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string, userId: string, audiencePersona: string | null = null): Promise<{ voiceBriefText: string; voiceVersion: string; themFirstText: string; ownVoice: boolean }> {
   const [{ loadSenderVoiceBrief, renderSenderVoiceBrief }, { themFirstDraftBrief, renderThemFirstDraftBrief }] = await Promise.all([
     import("@/lib/kernel/brand-voice"),
     import("@/lib/marketing/them-first-draft-brief"),
@@ -26,6 +26,9 @@ export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string
     voiceBriefText: renderSenderVoiceBrief(brief),
     voiceVersion: brief.version,
     themFirstText: renderThemFirstDraftBrief(themFirstDraftBrief({ personas: audiencePersona, source: "refurbish broadcast audience" })),
+    // Wave 157 (157C): a voice of the sender's OWN — agent-scope sources only (brand_voice_profile@agent overlay, farm_territories@agent,
+    // the sender's own approved finals, ai_identity_profiles@agent). A licence number or the brokerage's base voice is not one.
+    ownVoice: brief.sources.some((s) => /@agent/.test(s)),
   }
 }
 
@@ -102,7 +105,7 @@ export async function abstractIdeaFromUntrusted(deps: RefurbishDraftDeps, untrus
 // ledger (its idempotency key is the dedup). The creative step is executeTopicRefurbishDefault (lane 154H2).
 
 export type TopicRefurbishRoute = "refurbish" | "omnipresence" | "both" | "research" | "hold" | "close"
-type TopicTriggerKind = "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question"
+type TopicTriggerKind = "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | "own_winner"
 type Svc = { from: (t: string) => any }
 
 // ══ WAVE 155 (lane 155K — directive K3, owner R14): MARKETING EDUCATION IS NOT PERSON ACQUISITION ═══════════════════════════════
@@ -119,6 +122,7 @@ type Svc = { from: (t: string) => any }
 // The territory check on the pull itself (resolveActivePullGate on every scrape / paid geography pull) is untouched.
 export const FIRST_PARTY_TOPIC_SOURCE_KINDS: ReadonlySet<string> = new Set([
   "website_question", "search_demand_first_party", "search_demand_search_console", "own_content_outcome", "own_observation", "own_asset", "producer_outcome", "topic_intelligence",
+  "own_content_winner", // wave 157 (157K, D05): the tenant's own measured winner — its own delivered content, no territory needed
 ])
 /** PURE — does this pool topic's source need an acquisition territory? Unknown / empty kinds are third-party (fail closed). */
 export function topicAcquisitionClass(sourceKind: string | null | undefined): "first_party" | "third_party" {
@@ -162,11 +166,13 @@ export interface TopicRefurbishDeps {
   creative?: TopicCreativeDeps
   /** @proofSeam — production: recordNonAction (lib/kernel/action-ledger.ts). */
   record?: (svc: Svc, row: Record<string, unknown>) => Promise<{ recorded: boolean; error?: string }>
+  /** @proofSeam wave 157 (157K) — the measured-winner producer; production: produceOwnContentWinnerTopics (this file). */
+  winners?: (svc: Svc, brokerageId: string, opts: { now?: Date }) => Promise<OwnWinnerResult>
 }
 
 export interface TopicRefurbishResult { route: TopicRefurbishRoute; trigger: string | null; reason: string; duplicate: boolean; started: boolean }
 
-const TRIGGER_KINDS: ReadonlySet<string> = new Set(["google_trend", "public_chatter", "competitor_watch", "own_underperformer", "first_party_question"])
+const TRIGGER_KINDS: ReadonlySet<string> = new Set(["google_trend", "public_chatter", "competitor_watch", "own_underperformer", "first_party_question", "own_winner"])
 const ledgerRecord = async (s: Svc, r: Record<string, unknown>) => (await import("@/lib/kernel/action-ledger")).recordNonAction(r as never, { client: s as never })
 
 /**
@@ -196,23 +202,36 @@ export async function startTopicRefurbish(svc: Svc, a: { brokerageId: string; to
   const { data: row, error } = await svc.from("content_topic_bank").select("id, brokerage_id, topic_title, expires_at, status, raw_data").eq("id", a.topicId).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (error) return out("hold", `the topic could not be read (${error.message})`)
   if (!row) return out("hold", "the topic is not in this tenant")
-  const t = row as { topic_title: string | null; expires_at: string | null; raw_data: Record<string, any> | null }
+  const t = row as { brokerage_id?: string | null; status?: string | null; topic_title: string | null; expires_at: string | null; raw_data: Record<string, any> | null }
   const rd = t.raw_data ?? {}
   // FRESHNESS: a topic that expired before the creative is ready is CLOSED, never published late as "breaking".
   if (!t.expires_at || !(Date.parse(t.expires_at) > a.now.getTime())) return out("close", `the topic's freshness window ended (${t.expires_at ?? "no expiry on record"}) — closed, never published late`)
+  // ZD1 (§13.1) — THE PURPOSE GATE: Refurbish learns the idea and writes an original (ideation). A deleted or superseded source, a Reddit
+  // topic without its recorded agreement or past its retention, another workspace's row or a topic carrying personal details starts nothing.
+  const use = decideTopicUse({ brokerage_id: t.brokerage_id ?? null, status: t.status ?? null, expires_at: t.expires_at, topic_title: t.topic_title, raw_data: rd }, { purpose: "ideation", tenantId: a.brokerageId, now: a.now })
+  if (!use.allowed) return out("hold", `the source may not be used: ${use.reason}`)
   const sourceKind = String(rd.intake?.source_kind ?? (Array.isArray(rd.provenance) ? rd.provenance[0]?.source_kind : "") ?? "")
+  // ZD1 (RA06) — A TREND starts a creative only when its signal is actionable; a weak sample or a stale trend stays exploratory, held.
+  const trend = rd.trend_signal && rd.trend_signal.claims_trend === true ? rd.trend_signal as { tier?: string; reasons?: string[] } : null
+  if (trend && trend.tier !== "actionable") return out("hold", `an ${trend.tier ?? "unassessed"} trend — kept for research, nothing drafted: ${(trend.reasons ?? []).slice(0, 3).join("; ") || "no reason recorded"}`)
   // The intake STAMPS the trigger it computed with the one mapping; the stamp wins when it is a trigger kind, else the mapping decides.
+  // An actionable community trend (a theme counted from public conversation) is a public-conversation trigger: idea only, reworded.
   const stamped = rd.intake?.refurbish_trigger_kind
-  const trigger: TopicTriggerKind | null = typeof stamped === "string" && TRIGGER_KINDS.has(stamped) ? (stamped as TopicTriggerKind) : (deps.kindToTrigger ?? topicTriggerKindDefault)(sourceKind)
+  const trigger: TopicTriggerKind | null = typeof stamped === "string" && TRIGGER_KINDS.has(stamped) ? (stamped as TopicTriggerKind) : (deps.kindToTrigger ?? topicTriggerKindDefault)(sourceKind) ?? (trend ? "public_chatter" : null)
   if (!trigger) return out("hold", `source kind '${sourceKind || "unknown"}' has no Refurbish trigger mapping — held, not dropped`)
   // K3: without an acquisition territory only FIRST-PARTY material may start a creative; a researched / scraped / purchased source keeps
-  // the territory requirement (the caller says which; absent = the territory sweep, the pre-155 behavior).
+  // the territory requirement (the caller says which; absent = the territory sweep, the pre-155 behavior). A trend counted from public
+  // conversation is third-party research, whatever kind filed it.
   if (a.territory === "none" && topicAcquisitionClass(sourceKind) !== "first_party") return out("hold", `source kind '${sourceKind || "unknown"}' is third-party research — it needs an active acquisition territory, which this tenant has none of`, trigger)
-  const rights = String(rd.creative_brief?.source_rights ?? (Array.isArray(rd.provenance) ? rd.provenance[0]?.rights : "") ?? "unknown")
+  if (a.territory === "none" && trend) return out("hold", `source kind '${sourceKind || "unknown"}' (a public-conversation trend) is third-party research — it needs an active acquisition territory, which this tenant has none of`, trigger)
+  const rights = trend ? use.rights : String(rd.creative_brief?.source_rights ?? (Array.isArray(rd.provenance) ? rd.provenance[0]?.rights : "") ?? "unknown")
   if (!rights || rights === "unknown") return out("hold", "the topic's source rights are unknown — no refurbish without a recorded basis", trigger)
   const gate = classifyTopicExclusion({ title: String(t.topic_title ?? ""), sourceKind })
   if (gate.excluded) return out("hold", `excluded before any generation: ${gate.reason}`, trigger)
-  const own = rd.own_performance && typeof rd.own_performance === "object" ? { measuredRate: typeof rd.own_performance.measuredRate === "number" ? rd.own_performance.measuredRate : null, baselineRate: typeof rd.own_performance.baselineRate === "number" ? rd.own_performance.baselineRate : null } : { measuredRate: null, baselineRate: null }
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
+  const own = rd.own_performance && typeof rd.own_performance === "object"
+    ? { measuredRate: num(rd.own_performance.measuredRate), baselineRate: num(rd.own_performance.baselineRate), baselineSample: num(rd.own_performance.baselineSample), impressions: num(rd.own_performance.impressions) }
+    : { measuredRate: null, baselineRate: null, baselineSample: null, impressions: null }
   let authorized: boolean | undefined
   if (trigger === "competitor_watch") {
     const w = await (deps.watchlisted ?? competitorOnWatchlist)(svc, a.brokerageId, rd).catch((e: unknown) => ({ authorized: false, why: `the watchlist check threw (${e instanceof Error ? e.message : String(e)}) — not authorized` }))
@@ -228,7 +247,10 @@ export async function startTopicRefurbish(svc: Svc, a: { brokerageId: string; to
   // ONE OPPORTUNITY per tenant · topic · freshness window (the ledger's idempotency key is the dedup).
   const cycle = `refurbish_start:topic:${a.topicId}:${t.expires_at.slice(0, 10)}`
   const record = deps.record ?? ledgerRecord
-  const rec = await record(svc, { brokerageId: a.brokerageId, domain: "marketing", decision: route === "research" ? "wait" : "send_touch", actor: { type: "manager", managerKey: "campaign_orchestrator" }, subject: { type: "content_topic", id: a.topicId }, reasonCode: "NURTURE_TOUCH", reasonDetail: `${route}: ${why}`.slice(0, 500), cycle, systemSource: "topic_refurbish_starter", policyKey: "refurbish_trigger", detail: { opportunity: { topic_id: a.topicId, source_kind: sourceKind, trigger, rights, evidence, route, platforms: platforms ?? null, expires_at: t.expires_at, spend: "none", first_publication: "approval_required" } } })
+  // ZD1 (RA05/RA06): the ORIGINAL campaign this opportunity starts — what the topic teaches, the artifact family, the explicit trigger and
+  // the performance readback (metric, window, own baseline, denominator) — recorded BEFORE anything is drafted.
+  const campaign = route === "research" ? null : composeTrendCampaignBrief({ id: a.topicId, title: t.topic_title, raw_data: rd }, { route: route === "both" ? "omnipresence" : "refurbish", why })
+  const rec = await record(svc, { brokerageId: a.brokerageId, domain: "marketing", decision: route === "research" ? "wait" : "send_touch", actor: { type: "manager", managerKey: "campaign_orchestrator" }, subject: { type: "content_topic", id: a.topicId }, reasonCode: "NURTURE_TOUCH", reasonDetail: `${route}: ${why}`.slice(0, 500), cycle, systemSource: "topic_refurbish_starter", policyKey: "refurbish_trigger", detail: { opportunity: { topic_id: a.topicId, source_kind: sourceKind, trigger, rights, evidence, route, platforms: platforms ?? null, expires_at: t.expires_at, spend: "none", first_publication: "approval_required", ...(campaign ? { campaign } : {}), ...(trend ? { trend_tier: trend.tier } : {}) } } })
   if (rec.recorded && rec.error) return out(route, `already recorded for this freshness window — nothing fires twice (${cycle})`, trigger, { duplicate: true })
   if (!rec.recorded) return out("hold", `the opportunity could not be recorded (${rec.error ?? "refused"}) — nothing starts unrecorded`, trigger)
   if (route === "research") return out(route, why, trigger)
@@ -413,7 +435,7 @@ export async function executeTopicRefurbishDefault(svc: Svc, a: { brokerageId: s
     if (!ent.allowed) return hold(`not entitled: ${ent.reason}`, { outcome: "refused_entitlement" })
     // THE BRIEF from the STORED reworded topic (never a source's wording — the pool stores none).
     const question = String(rd.creative_brief?.consumer_question ?? t.topic_title ?? "").trim()
-    const kind: IdeaSourceInput["kind"] = a.trigger === "own_underperformer" || a.trigger === "first_party_question" ? "own_asset" : a.trigger === "competitor_watch" ? "competitor_post" : a.trigger === "google_trend" ? "google_trend" : "public_chatter"
+    const kind: IdeaSourceInput["kind"] = a.trigger === "own_underperformer" || a.trigger === "first_party_question" || a.trigger === "own_winner" ? "own_asset" : a.trigger === "competitor_watch" ? "competitor_post" : a.trigger === "google_trend" ? "google_trend" : "public_chatter"
     const topics = [...(t.categories ?? []).filter((c) => c && c !== "competitor_intel"), ...String(t.topic_title ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 4)].slice(0, 3)
     const ev = String(rd.evidence?.kind ?? rd.popularity_evidence_type ?? "unknown")
     const built = buildRefurbishIdeaBrief({ exclude: refurbishExcludeDefault }, {
@@ -422,10 +444,16 @@ export async function executeTopicRefurbishDefault(svc: Svc, a: { brokerageId: s
       rights: kind === "own_asset" ? "tenant_owned" : "idea_only", audience: { label: null }, localFacts: [], ownAssets: [], availableFormats: [],
     })
     if (!built.ok) return hold(`the idea brief refused: ${built.reason}`, { outcome: "refused_brief" })
-    const brief = { ...built.brief, consumerQuestion: question || built.brief.consumerQuestion, whyFormatMayHelp: t.value_angle ? String(t.value_angle).slice(0, 300) : built.brief.whyFormatMayHelp }
     const voice = await (d.voice ?? ((s, b, u) => loadRefurbishVoiceFor(s, b, u, null)))(svc, a.brokerageId, sender.userId)
-    const masterPlatform = textPlatforms[0]
-    const fmt = TEXT_FORMAT_BY_PLATFORM[masterPlatform]
+    // ZD1: the same campaign brief the starter recorded (deterministic from the stored row's evidence), refined with the SENDER's voice —
+    // a trend's ORIGINAL angle steers the writer, and its readback rides the post so the result is read against the plan it was made for.
+    const campaign = composeTrendCampaignBrief({ id: a.topicId, title: t.topic_title, raw_data: rd, categories: t.categories, geo_relevance: t.geo_relevance }, { route: a.route === "both" || a.route === "omnipresence" ? "omnipresence" : "refurbish", why: "" }, { voice: voice.voiceBriefText })
+    const trendAngle = rd.trend_signal?.claims_trend === true && campaign ? campaign.original_angle : null
+    // ZD1 (P13, phase 2): a WON refresh's variant changes the ONE variable its measured result chose — a new hook or format (same channel) or another channel (the measured stronger one, else any other).
+    const rs = rd.refresh_strategy && typeof rd.refresh_strategy === "object" ? (rd.refresh_strategy as Record<string, any>) : null, hookNote = rs?.adjust === "hook" ? " Keep this angle, but open with a NEW hook: the last opening trailed the original." : ""
+    const brief = { ...built.brief, consumerQuestion: question || built.brief.consumerQuestion, whyFormatMayHelp: `${trendAngle ? trendAngle.slice(0, 300) : t.value_angle ? String(t.value_angle).slice(0, 300) : built.brief.whyFormatMayHelp}${hookNote}` }
+    const avoid = typeof rs?.avoid_platform === "string" ? rs.avoid_platform : null, prefer = typeof rs?.prefer_platform === "string" && textPlatforms.includes(rs.prefer_platform) ? rs.prefer_platform : null, masterPlatform = prefer ?? textPlatforms.find((p) => p !== avoid) ?? textPlatforms[0]
+    const fmt = rs?.adjust === "format" && typeof rs.format_shape === "string" && rs.format_shape ? { ...TEXT_FORMAT_BY_PLATFORM[masterPlatform], displayName: `${TEXT_FORMAT_BY_PLATFORM[masterPlatform].displayName} written as ${String(rs.format_shape).slice(0, 60)}` } : TEXT_FORMAT_BY_PLATFORM[masterPlatform]
     let modelCalls = 0
     const generate = d.generate ?? prodGenerate
     const draft = await draftRefurbishOutput(
@@ -439,7 +467,9 @@ export async function executeTopicRefurbishDefault(svc: Svc, a: { brokerageId: s
     const askees = (approver.primaryUserIds.length ? approver.primaryUserIds : approver.permittedUserIds).slice(0, 5)
     const filed = await fileDraftPost(svc, {
       brokerageId: a.brokerageId, sender, accountId: acc.byPlatform.get(masterPlatform)!, platform: masterPlatform, format: fmt.format, content: draft.draft, scheduledFor: now.toISOString(), topicId: a.topicId, askees,
-      postBrief: { source: "topic_refurbish", role: "master", topic_id: a.topicId, topic_expires_at: t.expires_at, route: a.route, trigger: a.trigger, rights: a.rights, sender_basis: sender.basis, voice_version: voice.voiceVersion, originality: draft.originality.verdict, variants_wanted: variantsWanted, media_partial: mediaOnly },
+      postBrief: { source: "topic_refurbish", role: "master", topic_id: a.topicId, topic_expires_at: t.expires_at, route: a.route, trigger: a.trigger, rights: a.rights, sender_basis: sender.basis, voice_version: voice.voiceVersion, originality: draft.originality.verdict, variants_wanted: variantsWanted, media_partial: mediaOnly,
+        ...(campaign ? { campaign: { teaches: campaign.teaches, trigger: campaign.trigger.kind, tier: campaign.trigger.tier, readback: campaign.readback } } : {}),
+        ...(rd.refresh_strategy && typeof rd.refresh_strategy === "object" ? { refresh_strategy: rd.refresh_strategy } : {}) },
       lineageNote: `[refurbish ${brief.rights} · lineage content_topic:${a.topicId} · license ${a.rights} · voice ${voice.voiceVersion}] `,
     })
     if (!filed.ok) return hold(filed.reason, { outcome: "file_refused", model_calls: modelCalls })
@@ -523,6 +553,10 @@ export async function runTopicRefurbishPass(svc: Svc, brokerageId: string, opts:
   const now = opts.now ?? new Date()
   const out = { considered: 0, started: 0, held: 0, skipped: 0, variants: 0, errors: [] as string[] }
   try {
+    // WAVE 157 (157K, D05): the tenant's MEASURED own winners join the pool first (first-party evidence, no territory), so the same
+    // starter below decides them under the same gates. An unmeasurable tenant files nothing and says "unknown".
+    const winners = await (deps.winners ?? produceOwnContentWinnerTopics)(svc, brokerageId, { now })
+    if (winners.errors.length) out.errors.push(...winners.errors.slice(0, 2).map((e) => `own winners: ${e}`))
     const { data, error } = await svc.from("content_topic_bank").select("id, expires_at, scraped_at").eq("brokerage_id", brokerageId).eq("status", "fresh").gt("expires_at", now.toISOString()).order("scraped_at", { ascending: false }).limit(25)
     if (error) { out.errors.push(`fresh topics unreadable: ${error.message}`); return out }
     const topics = (data ?? []) as Array<{ id: string; expires_at: string }>
@@ -598,4 +632,281 @@ export async function runFirstPartyTopicSweep(svc: Svc, opts: { now?: Date; maxT
     out.errors.push(`first-party topic sweep threw: ${e instanceof Error ? e.message : String(e)}`)
   }
   return out
+}
+
+// ══ WAVE 157 (lane 157K — ratified D05, Wave 156 open item "market intelligence row 8"): THE MEASURED-WINNER INPUT ══════════════
+// MEASURED AT BASE 968ce599: the pool's `own_content_outcome` kind mapped only to "own_underperformer", no producer wrote it with
+// own_performance, and refurbishTriggerVerdict refused every winner. D05: "verified successful tenant content can trigger an ORIGINAL
+// Refurbish draft and optional Omnipresence distribution under approvals". This is the producer, built ONLY from evidence that exists:
+//   delivered  — social_posts the PUBLISH CRON recorded as published WITH the provider's external id (a draft, an approval-pending post
+//                or a "published" row without an acknowledgement is never a winner — it was never delivered);
+//   engagement — the post's LATEST social_engagement_tracking capture (counters are cumulative snapshots: the newest is the total, a sum
+//                would double count), rate = (likes + comments + shares) ÷ impressions; no impressions = unknown;
+//   baseline   — the tenant's OWN 28-day baseline for that platform + post type (the social_post_baselines_28d view, the one the ROI reader
+//                getRefurbishResults already compares against), with its sample size;
+//   verdict    — refurbishTriggerVerdict("own_winner") under OWN_WINNER_POLICY; anything unmeasured is UNKNOWN and files nothing.
+// A winner files ONE pool topic (source kind own_content_winner, rights own_content, brand owner = the post's author) through the ONE
+// intake; runTopicRefurbishPass then starts it like any first-party topic — originality, fair housing, entitlement and the Command
+// Center approval all unchanged; omnipresence variants only from the APPROVED master. A refresh of a refresh is never re-filed.
+
+export interface OwnWinnerResult {
+  /** "measured" = at least one delivered post had a readable result AND baseline; "unknown" = nothing could be measured (said why). */
+  status: "measured" | "unknown"
+  deliveredPosts: number
+  measuredPosts: number
+  winners: number
+  filed: number
+  reason: string
+  /** Per delivered post: its verdict (a receipt of why each was or was not a winner). */
+  verdicts: Array<{ postId: string; start: boolean; reason: string }>
+  errors: string[]
+  /** ZD1 (P13): what each delivered REFRESH's own result decided next. */
+  refreshOutcomes?: Array<{ postId: string; verdict: "refresh_won" | "refresh_lost" | "inconclusive"; strategy: string; measured: string; adjust?: RefreshAdjustment | null }>
+}
+
+const OWN_WINNER_WINDOW_DAYS = 28
+
+// ══ WAVE 159 ROUND Z (lane ZD1 — PUNCHLIST P13 "refresh must adjust strategy from the refreshed piece's measured outcome"; RA07) ══════
+// MEASURED AT BASE 149c6b1c5: a refresh's own result was read and then ignored ("a refresh of a refresh is never re-filed") — the loop
+// never learned whether refreshing worked. Now a delivered REFRESH is measured with the SAME definition and the SAME policy floors as its
+// source winner, and the outcome adjusts what happens next, recorded on the campaign orchestrator's ledger (one row per refresh):
+//   refresh_won   — it beat the tenant's own baseline under OWN_WINNER_POLICY: ONE variant is filed (generation 2, never further) that
+//                   keeps the angle and goes to a DIFFERENT channel than the refresh did (the creative step reads refresh_strategy);
+//   refresh_lost  — it fell below the baseline on a real sample and reach: the ANGLE IS RETIRED — its source winner is not refreshed again;
+//   inconclusive  — anything else (no measurement, small sample, between baseline and lift): NO claim either way, nothing changes.
+// Attribution is the refresh post's own analytics row against this tenant's own baseline; nothing is shared with another office; no
+// financial return is assumed or recorded. A refresh is still never re-filed as a NEW winner.
+export const REFRESH_OUTCOME_POLICY = Object.freeze({ maxGeneration: 2 })
+const REFRESH_OUTCOME_SOURCE = "own_winner_refresh_outcome"
+
+// ZD1 PHASE 2 (P13 "refresh adjusts more than the channel"): the measured result chooses WHICH ONE variable the next variant changes, so
+// the variant's own result is attributable to that one change. A WON refresh changes exactly one of: the HOOK (it trailed the original it
+// came from — both measured), the CHANNEL (another channel of this tenant measures a higher own baseline for the same kind of post), or the
+// FORMAT (it beat its baseline AND its original, and none of the tenant's other measured channels is higher). A LOST refresh changes the
+// ANGLE (retired — never refreshed again). With nothing measured to choose by, the documented default (another channel) is used and said to
+// be a default, never a finding; an unmeasured refresh claims nothing at all.
+type RefreshAdjustment = "hook" | "format" | "channel" | "angle"
+const REFRESH_FORMAT_SHAPES = ["a short checklist", "a question-and-answer", "a short story from your own work"] as const
+const PLATFORM_WORDS: Readonly<Record<string, string>> = Object.freeze({ facebook: "Facebook", linkedin: "LinkedIn", twitter: "X", google_business: "Google Business Profile" })
+type BaselineRow = { platform: string; post_type: string; posts_measured: number | null; engagement_rate: string | number | null }
+function chooseRefreshAdjustment(i: { rate: number; sourceRate: number | null; platform: string | null; postType: string | null; baselines: readonly BaselineRow[]; previousShape: string | null }): { adjust: Exclude<RefreshAdjustment, "angle">; measured: boolean; preferPlatform: string | null; formatShape: string | null; evidence: string; why: string } {
+  const pct = (x: number) => `${(x * 100).toFixed(1)}%`
+  const word = (pl: string | null) => (pl && PLATFORM_WORDS[pl]) || "this channel"
+  const rateOf = (b: BaselineRow) => { const r = b.engagement_rate === null ? null : Number(b.engagement_rate); return r !== null && Number.isFinite(r) ? r : null }
+  const kind = i.postType ?? "unknown"
+  const here = i.baselines.find((b) => b.platform === i.platform && b.post_type === kind)
+  const hereRate = here ? rateOf(here) : null
+  const others = i.baselines.filter((b) => b.platform !== i.platform && b.post_type === kind && !!TEXT_FORMAT_BY_PLATFORM[b.platform] && (b.posts_measured ?? 0) >= OWN_WINNER_POLICY.minBaselinePosts && rateOf(b) !== null)
+    .sort((x, y) => rateOf(y)! - rateOf(x)!)
+  if (i.sourceRate !== null && i.rate < i.sourceRate) {
+    return { adjust: "hook", measured: true, preferPlatform: i.platform, formatShape: null, evidence: `this refresh ${pct(i.rate)} against the original's ${pct(i.sourceRate)}`,
+      why: "the angle still beats your own baseline, but this opening trailed the original — keep the angle, the channel and the format; write a new opening hook" }
+  }
+  const best = others[0]
+  if (best && hereRate !== null && rateOf(best)! > hereRate) {
+    return { adjust: "channel", measured: true, preferPlatform: best.platform, formatShape: null, evidence: `your own ${word(best.platform)} posts average ${pct(rateOf(best)!)} (${best.posts_measured} posts) against ${pct(hereRate)} on ${word(i.platform)}`,
+      why: `the refresh beat your baseline and ${word(best.platform)} measures higher for you — keep the angle, the hook and the format; take it there` }
+  }
+  if (i.sourceRate !== null && others.length > 0) {
+    const at = REFRESH_FORMAT_SHAPES.indexOf(i.previousShape as (typeof REFRESH_FORMAT_SHAPES)[number])
+    const shape = REFRESH_FORMAT_SHAPES[(at + 1) % REFRESH_FORMAT_SHAPES.length]
+    return { adjust: "format", measured: true, preferPlatform: i.platform, formatShape: shape, evidence: `this refresh ${pct(i.rate)} against the original's ${pct(i.sourceRate)}; none of your other measured channels is higher (${others.map((b) => `${word(b.platform)} ${pct(rateOf(b)!)}`).join(", ")})`,
+      why: `the angle and the opening both held and ${word(i.platform)} is your strongest measured channel — keep the angle and the channel; change only the format (${shape})` }
+  }
+  return { adjust: "channel", measured: false, preferPlatform: null, formatShape: null, evidence: i.sourceRate === null ? "the original's rate is not on record and no other channel of yours is measured" : "no other channel of yours is measured yet",
+    why: "nothing measured says to change the hook or the format — the documented default applies: keep the angle and try another channel (a default, not a finding)" }
+}
+
+export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: string, opts: { now?: Date } = {}, deps: { intake?: typeof intakeTopicIdeas; record?: (svc: Svc, row: Record<string, unknown>) => Promise<{ recorded: boolean; error?: string }> } = {}): Promise<OwnWinnerResult> {
+  const now = opts.now ?? new Date()
+  const out: OwnWinnerResult = { status: "unknown", deliveredPosts: 0, measuredPosts: 0, winners: 0, filed: 0, reason: "", verdicts: [], errors: [], refreshOutcomes: [] }
+  const unknown = (reason: string) => ({ ...out, status: "unknown" as const, reason })
+  try {
+    if (!brokerageId) return unknown("no tenant")
+    const since = new Date(now.getTime() - OWN_WINNER_WINDOW_DAYS * 86_400_000).toISOString()
+    const { data: posts, error: pErr } = await svc.from("social_posts").select("id, user_id, platform, post_type, content, status, external_post_id, published_at, created_at, post_brief")
+      .eq("brokerage_id", brokerageId).eq("status", "published").not("external_post_id", "is", null).gte("created_at", since).limit(200)
+    if (pErr) { out.errors.push(`delivered posts unreadable: ${pErr.message}`); return unknown(`delivered posts could not be read (${pErr.message}) — unknown, never "no winner"`) }
+    type Post = { id: string; user_id: string | null; platform: string | null; post_type: string | null; content: string | null; status: string | null; external_post_id: string | null; published_at: string | null; created_at: string | null; post_brief: Record<string, any> | null }
+    const delivered = ((posts ?? []) as Post[]).filter((p) => p.status === "published" && !!p.external_post_id)
+    out.deliveredPosts = delivered.length
+    if (!delivered.length) return unknown(`no provider-acknowledged published post in the last ${OWN_WINNER_WINDOW_DAYS} days — a winner cannot be measured yet`)
+    const ids = delivered.map((p) => p.id)
+    // LIKE WITH LIKE (wave 157, 157K round 2). The baseline is the m167 view social_post_baselines_28d
+    // (supabase/migrations/m167-social-organic-baselines.sql:19-42): numerator SUM(social_media_analytics.engagements), denominator
+    // SUM(social_media_analytics.impressions), rows measured in the last 28 days, per (tenant, platform, post_type). The piece's rate is
+    // therefore read from THE SAME TABLE with THE SAME definition and window: its own social_media_analytics row(s) measured in the last
+    // 28 days (lib/social/analytics-sync.ts writes one row per post and platform, refreshed in place), engagements ÷ impressions — and
+    // only when the platform actually EXPOSED both figures (metadata.exposed; a zero-filled metric is unknown, never a zero).
+    // social_engagement_tracking (likes + comments + shares ÷ impressions_count, a different numerator) is NOT compared against that
+    // baseline: a post measured only there is UNKNOWN, and where both exist and disagree the verdict says so and uses the baseline's own
+    // definition.
+    const since28 = new Date(now.getTime() - OWN_WINNER_WINDOW_DAYS * 86_400_000).toISOString()
+    const [{ data: sma, error: aErr }, { data: eng, error: eErr }, { data: base, error: bErr }] = await Promise.all([
+      svc.from("social_media_analytics").select("post_id, impressions, engagements, measured_at, metadata").eq("brokerage_id", brokerageId).in("post_id", ids).gte("measured_at", since28),
+      svc.from("social_engagement_tracking").select("social_post_id, likes_count, comments_count, shares_count, impressions_count, captured_at").eq("brokerage_id", brokerageId).in("social_post_id", ids),
+      svc.from("social_post_baselines_28d").select("platform, post_type, posts_measured, engagement_rate").eq("brokerage_id", brokerageId),
+    ])
+    if (aErr) { out.errors.push(`analytics unreadable: ${aErr.message}`); return unknown(`the posts' measurements could not be read (${aErr.message}) — unknown`) }
+    if (bErr) { out.errors.push(`baseline unreadable: ${bErr.message}`); return unknown(`the tenant's own baseline could not be read (${bErr.message}) — unknown`) }
+    const measured = new Map<string, { eng: number; imp: number; exposed: boolean }>()
+    for (const r of (sma ?? []) as Array<{ post_id: string; impressions: number | null; engagements: number | null; metadata: Record<string, any> | null }>) {
+      const ex = r.metadata?.exposed
+      const exposed = !ex || (ex.impressions !== false && ex.engagements !== false)
+      const m = measured.get(r.post_id) ?? { eng: 0, imp: 0, exposed: true }
+      measured.set(r.post_id, { eng: m.eng + (r.engagements ?? 0), imp: m.imp + (r.impressions ?? 0), exposed: m.exposed && exposed })
+    }
+    const tracking = new Map<string, { inter: number; imp: number | null; at: string }>()
+    if (!eErr) for (const e of (eng ?? []) as Array<{ social_post_id: string; likes_count: number | null; comments_count: number | null; shares_count: number | null; impressions_count: number | null; captured_at: string | null }>) {
+      const at = String(e.captured_at ?? "")
+      const prev = tracking.get(e.social_post_id)
+      if (prev && prev.at >= at) continue
+      tracking.set(e.social_post_id, { inter: (e.likes_count ?? 0) + (e.comments_count ?? 0) + (e.shares_count ?? 0), imp: typeof e.impressions_count === "number" ? e.impressions_count : null, at })
+    }
+    const baselineOf = (platform: string | null, postType: string | null) => {
+      const b = ((base ?? []) as Array<{ platform: string; post_type: string; posts_measured: number | null; engagement_rate: string | number | null }>).find((r) => r.platform === platform && r.post_type === (postType ?? "unknown"))
+      if (!b) return null
+      const rate = b.engagement_rate === null ? null : Number(b.engagement_rate)
+      return { rate: rate !== null && Number.isFinite(rate) ? rate : null, sample: typeof b.posts_measured === "number" ? b.posts_measured : null }
+    }
+    const ideas: TopicIdea[] = []
+    // ZD1 (P13): what earlier refresh outcomes decided (this tenant's own ledger rows) — a retired angle is never refreshed again. An
+    // unreadable ledger is said and FAILS CLOSED: no winner is re-filed on a strategy nobody could read.
+    const { data: prior, error: priorErr } = await svc.from("agent_action_ledger").select("subject_id, detail").eq("brokerage_id", brokerageId).eq("system_source", REFRESH_OUTCOME_SOURCE).limit(500)
+    if (priorErr) { out.errors.push(`refresh outcomes unreadable: ${priorErr.message}`); return unknown(`earlier refresh outcomes could not be read (${priorErr.message}) — no winner is re-filed on an unread strategy`) }
+    const retired = new Set<string>()
+    for (const r of (prior ?? []) as Array<{ detail: Record<string, any> | null }>) { const o = r.detail?.refresh_outcome; if (o?.verdict === "refresh_lost" && typeof o.source_post_id === "string") retired.add(o.source_post_id) }
+    const record = deps.record ?? ledgerRecord
+    // The source winner each refresh came from (its topic row, this tenant only).
+    const refreshTopicIds = [...new Set(delivered.filter((p) => p.post_brief?.trigger === "own_winner" && typeof p.post_brief?.topic_id === "string").map((p) => String(p.post_brief!.topic_id)))]
+    const sourceOf = new Map<string, { postId: string | null; rate: number | null; generation: number }>()
+    if (refreshTopicIds.length) {
+      const { data: srcRows, error: sErr } = await svc.from("content_topic_bank").select("id, raw_data").eq("brokerage_id", brokerageId).in("id", refreshTopicIds)
+      if (sErr) out.errors.push(`refresh sources unreadable: ${sErr.message}`)
+      else for (const r of (srcRows ?? []) as Array<{ id: string; raw_data: Record<string, any> | null }>) {
+        const op = r.raw_data?.own_performance ?? {}
+        sourceOf.set(r.id, { postId: typeof op.source_post_id === "string" ? op.source_post_id : null, rate: typeof op.measuredRate === "number" ? op.measuredRate : null, generation: Number(r.raw_data?.refresh_strategy?.generation ?? 1) || 1 })
+      }
+    }
+    // Refreshes first, so a refresh that lost retires its source winner in THIS pass too.
+    const ordered = [...delivered].sort((x, y) => Number(y.post_brief?.trigger === "own_winner") - Number(x.post_brief?.trigger === "own_winner"))
+    for (const p of ordered) {
+      if (p.post_brief?.trigger === "own_winner") {
+        const m = measured.get(p.id)
+        const b = baselineOf(p.platform, p.post_type)
+        const src = sourceOf.get(String(p.post_brief?.topic_id ?? "")) ?? null
+        const generation = Number(p.post_brief?.refresh_strategy?.generation ?? src?.generation ?? 1) || 1
+        const rate = m && m.exposed && m.imp > 0 ? m.eng / m.imp : null
+        const ownR = { measuredRate: rate, baselineRate: b?.rate ?? null, baselineSample: b?.sample ?? null, impressions: m?.imp ?? null }
+        const won = rate !== null && refurbishTriggerVerdict({ kind: "own_winner", own: ownR }).start
+        const lost = !won && rate !== null && ownR.baselineRate !== null && ownR.baselineSample !== null && ownR.baselineSample >= OWN_WINNER_POLICY.minBaselinePosts && (ownR.impressions ?? 0) >= OWN_WINNER_POLICY.minImpressions && rate < ownR.baselineRate
+        const verdict: "refresh_won" | "refresh_lost" | "inconclusive" = won ? "refresh_won" : lost ? "refresh_lost" : "inconclusive"
+        const measuredText = rate === null ? "not measured" : `${(rate * 100).toFixed(1)}% against your own ${ownR.baselineRate === null ? "unknown" : `${(ownR.baselineRate * 100).toFixed(1)}%`} baseline (${ownR.baselineSample ?? "?"} posts, ${ownR.impressions ?? 0} impressions)`
+        const capped = won && generation >= REFRESH_OUTCOME_POLICY.maxGeneration
+        const adj = won && !capped ? chooseRefreshAdjustment({ rate: rate!, sourceRate: src?.rate ?? null, platform: p.platform, postType: p.post_type, baselines: (base ?? []) as BaselineRow[], previousShape: typeof p.post_brief?.refresh_strategy?.format_shape === "string" ? p.post_brief.refresh_strategy.format_shape : null }) : null
+        const strategy: Record<string, unknown> & { action: string; why: string; adjust: RefreshAdjustment | null } = verdict === "refresh_won"
+          ? (capped || !adj ? { action: "hold", adjust: null, why: `generation ${generation} won — the variant cap (${REFRESH_OUTCOME_POLICY.maxGeneration}) is reached; nothing more is made from it` }
+            : { action: "variant", adjust: adj.adjust, measured_choice: adj.measured, keep_angle: true, keep_hook: adj.adjust !== "hook", keep_format: adj.adjust !== "format", avoid_platform: adj.adjust === "channel" ? p.platform : null, prefer_platform: adj.preferPlatform, format_shape: adj.formatShape, generation: generation + 1, evidence: adj.evidence, why: adj.why })
+          : verdict === "refresh_lost" ? { action: "retire_angle", adjust: "angle", source_post_id: src?.postId ?? null, why: "the refresh fell below your own baseline on a real sample — the angle is retired; its source post is not refreshed again" }
+          : { action: "none", adjust: null, why: "no measured conclusion — no winner and no loser is claimed, and nothing is adjusted" }
+        out.refreshOutcomes!.push({ postId: p.id, verdict, strategy: strategy.action, measured: measuredText, adjust: strategy.adjust })
+        out.verdicts.push({ postId: p.id, start: false, reason: `a refresh of a refresh is never re-filed as a new winner; its own result: ${verdict === "inconclusive" ? "inconclusive" : verdict === "refresh_won" ? "won" : "lost"} (${measuredText}) — ${strategy.why}` })
+        if (verdict === "inconclusive") continue
+        if (verdict === "refresh_lost" && src?.postId) retired.add(src.postId)
+        const rec = await record(svc, { brokerageId, domain: "marketing", decision: verdict === "refresh_won" && !capped ? "send_touch" : "do_nothing", actor: { type: "manager", managerKey: "campaign_orchestrator" }, subject: { type: "social_posts", id: p.id, ref: `content_topic:${String(p.post_brief?.topic_id ?? "")}` }, reasonCode: "NURTURE_TOUCH", reasonDetail: `${verdict}: ${strategy.why}`.slice(0, 500), cycle: `refresh_outcome:${p.id}`, systemSource: REFRESH_OUTCOME_SOURCE, policyKey: "refurbish_trigger",
+          detail: { refresh_outcome: { verdict, refresh_post_id: p.id, source_topic_id: p.post_brief?.topic_id ?? null, source_post_id: src?.postId ?? null, generation, measured: { refresh_rate: rate, baseline_rate: ownR.baselineRate, baseline_sample: ownR.baselineSample, impressions: ownR.impressions, source_rate: src?.rate ?? null }, strategy, attribution: "the refresh post's own social_media_analytics row(s) ÷ this tenant's social_post_baselines_28d — the same definition as its source winner; a variant changes ONE variable (strategy.adjust) so its own result is attributable to that change", sharing: "not shared — no other office sees this tenant's results", financial_return: "not assumed" } } }).catch((e: unknown) => ({ recorded: false, error: e instanceof Error ? e.message : String(e) }))
+        if (!rec.recorded) { out.errors.push(`refresh outcome NOT recorded for ${p.id}: ${rec.error ?? "refused"}`); continue }
+        if (rec.error) continue // already recorded for this refresh — its strategy was applied when it was first measured
+        if (verdict === "refresh_won" && !capped) {
+          const title = String(p.content ?? "").replace(/(^|\s)#[\p{L}0-9_]+/gu, " ").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0]?.slice(0, 160) ?? ""
+          ideas.push({
+            sourceKind: "own_content_winner", title, observedAt: now.toISOString(), publishedAt: p.published_at ?? p.created_at,
+            evidence: { kind: "measured", metric: "engagement_rate_vs_own_28d_baseline", value: Math.round((rate! / ownR.baselineRate!) * 100) / 100, unit: "ratio", note: "the tenant's own delivered refresh vs its own baseline" },
+            rights: "own_content", dedupKey: `own_winner_variant:${p.id}`,
+            brief: {
+              observation_key: `own_winner_variant:${p.id}`, transport: "own_outcome",
+              own_performance: { ...ownR, metric: "engagement_rate", definition: "SUM(engagements) ÷ SUM(impressions), social_media_analytics, last 28 days — the baseline view's own definition", source_post_id: p.id, platform: p.platform, post_type: p.post_type, evidence: "social_media_analytics (this refresh) ÷ social_post_baselines_28d (the tenant's own)" },
+              refresh_strategy: { from: "refresh_won", adjust: adj!.adjust, measured_choice: adj!.measured, avoid_platform: adj!.adjust === "channel" ? p.platform : null, prefer_platform: adj!.preferPlatform, format_shape: adj!.formatShape, generation: generation + 1, source_refresh_post_id: p.id, evidence: adj!.evidence },
+              brand_owner_user_id: p.user_id, brand_owner_brokerage_id: brokerageId,
+            },
+          })
+        }
+        continue
+      }
+      if (retired.has(p.id)) { out.verdicts.push({ postId: p.id, start: false, reason: "its refresh fell below your own baseline — the angle is retired and this post is not refreshed again" }); continue }
+      const m = measured.get(p.id)
+      const b = baselineOf(p.platform, p.post_type)
+      const t = tracking.get(p.id)
+      if (!m || !m.exposed || !(m.imp > 0)) {
+        out.verdicts.push({ postId: p.id, start: false, reason: m && !m.exposed ? "the platform did not expose engagements and impressions for this post — unknown (a zero-filled metric is never compared)" : t ? "measured only in social_engagement_tracking (likes + comments + shares), which is not the baseline's definition (platform engagements from social_media_analytics) — unknown, never compared across definitions" : "no measurement in the last 28 days — unknown" })
+        continue
+      }
+      const measuredRate = m.eng / m.imp
+      if (b?.rate != null) out.measuredPosts++
+      const other = t && t.imp && t.imp > 0 ? t.inter / t.imp : null
+      const disagreement = other !== null && Math.abs(other - measuredRate) > Math.max(0.005, measuredRate * 0.25)
+        ? ` (social_engagement_tracking reads ${other.toFixed(4)} under a different definition — not used; the baseline's own definition decides)` : ""
+      const own = { measuredRate, baselineRate: b?.rate ?? null, baselineSample: b?.sample ?? null, impressions: m.imp }
+      const v = refurbishTriggerVerdict({ kind: "own_winner", own })
+      out.verdicts.push({ postId: p.id, start: v.start, reason: `${v.reason}${disagreement}` })
+      if (!v.start) continue
+      out.winners++
+      const title = String(p.content ?? "").replace(/(^|\s)#[\p{L}0-9_]+/gu, " ").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0]?.slice(0, 160) ?? ""
+      ideas.push({
+        sourceKind: "own_content_winner", title, observedAt: now.toISOString(), publishedAt: p.published_at ?? p.created_at,
+        evidence: { kind: "measured", metric: "engagement_rate_vs_own_28d_baseline", value: Math.round((measuredRate! / own.baselineRate!) * 100) / 100, unit: "ratio", note: "the tenant's own delivered post vs its own baseline" },
+        rights: "own_content", dedupKey: `own_winner:${p.id}`,
+        brief: {
+          observation_key: `own_winner:${p.id}`, transport: "own_outcome",
+          own_performance: { ...own, metric: "engagement_rate", definition: "SUM(engagements) ÷ SUM(impressions), social_media_analytics, last 28 days — the baseline view's own definition", source_post_id: p.id, platform: p.platform, post_type: p.post_type, evidence: "social_media_analytics (this post) ÷ social_post_baselines_28d (the tenant's own)" },
+          brand_owner_user_id: p.user_id, brand_owner_brokerage_id: brokerageId,
+        },
+      })
+    }
+    if (out.measuredPosts === 0) return unknown(`${delivered.length} delivered post(s), none with both a measured result and a baseline — unknown`)
+    out.status = "measured"
+    if (!ideas.length) { out.reason = `${out.measuredPosts} measured post(s), no winner under the policy`; return out }
+    const res = await (deps.intake ?? intakeTopicIdeas)(svc, { brokerageId, ideas, now })
+    out.filed = res.inserted + res.merged
+    if (res.refused) out.errors.push(res.refused)
+    out.errors.push(...res.errors, ...res.excluded.map((e) => `winner not filed (${e.title.slice(0, 60)}): ${e.reason}`))
+    out.reason = `${out.winners} measured winner(s); ${out.filed} filed to the topic pool`
+    return out
+  } catch (e) {
+    out.errors.push(`own-winner producer threw: ${e instanceof Error ? e.message : String(e)}`)
+    return unknown("the producer failed — unknown")
+  }
+}
+
+// ─── COORDINATED POSTING VARIANTS (wave 157, lane 157C round 2 — owner D17 ruling 3: "format variants … in each sender's voice") ──
+// The coordinated fan-out (lib/social/coordinated-posting.ts) drafts each opted-in sender's copy through THIS file's rails — the
+// sender's own voice brief (loadRefurbishVoiceFor), the ONE composer in tenant_owned mode on the approved text (draftRefurbishOutput,
+// exactly as produceApprovedMasterVariants does), the entitlement / spend gate (prodEntitle), the metered model call (prodGenerate),
+// outbound compliance (prodCompliance) and the usage meter (prodCountUse). No second generator. The caller then runs the existing
+// fair-housing gate on the result and stages it as THAT sender's draft (never auto-approved on their behalf).
+
+/** Does this sender have a voice of their OWN on file (an agent-scope voice source)? No model call. */
+export async function senderHasOwnVoice(svc: unknown, brokerageId: string, userId: string): Promise<boolean> {
+  return (await loadRefurbishVoiceFor(svc, brokerageId, userId, null)).ownVoice
+}
+
+/** Draft ONE sender's variant of an approved text for one channel. A media-only channel keeps the approved caption. */
+export async function draftCoordinatedSenderVariant(
+  svc: Svc,
+  a: { brokerageId: string; senderUserId: string; platform: string; approvedText: string },
+  d: Pick<TopicCreativeDeps, "generate" | "entitle" | "voice" | "compliance" | "countUse"> = {},
+): Promise<{ ok: true; text: string; voiceVersion: string } | { ok: false; reason: string; sameText: boolean }> {
+  const fmt = TEXT_FORMAT_BY_PLATFORM[a.platform]
+  if (!fmt) return { ok: false, reason: `${a.platform} carries the approved media and caption as is`, sameText: true }
+  const ent = await (d.entitle ?? prodEntitle)(svc, { userId: a.senderUserId, brokerageId: a.brokerageId, estTokens: EST_TOKENS_PER_DRAFT })
+  if (!ent.allowed) return { ok: false, reason: `No variant was drafted (${ent.reason})`, sameText: true }
+  const voice = await (d.voice ?? ((s, b, u) => loadRefurbishVoiceFor(s, b, u, null)))(svc, a.brokerageId, a.senderUserId)
+  const generate = d.generate ?? prodGenerate
+  const v = await draftRefurbishOutput({ generate: (p) => generate(p, { userId: a.senderUserId, brokerageId: a.brokerageId }) }, { mode: "tenant_owned", format: fmt.displayName, maxLength: fmt.maxLength, voiceBriefText: voice.voiceBriefText, themFirstText: voice.themFirstText, brief: null, reusableSourceText: a.approvedText, sourceLabel: "the approved campaign post", untrustedSourceText: null })
+  if (!v.ok) return { ok: false, reason: `No variant was drafted (${v.message})`, sameText: true }
+  if (fmt.maxLength && v.draft.length > fmt.maxLength) return { ok: false, reason: "The drafted variant was too long for the channel", sameText: true }
+  const comp = await (d.compliance ?? prodCompliance)(svc, { userId: a.senderUserId, brokerageId: a.brokerageId, content: v.draft })
+  if (!comp.allowed) return { ok: false, reason: `The drafted variant was refused by compliance (${comp.reason ?? "refused"})`, sameText: true }
+  await (d.countUse ?? prodCountUse)(svc, a.senderUserId).catch(() => {})
+  return { ok: true, text: v.draft, voiceVersion: voice.voiceVersion }
 }

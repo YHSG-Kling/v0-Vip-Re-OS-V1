@@ -76,19 +76,63 @@ export interface VoiceCommandCoverageRow {
 const VOICE_RECEIPT =
   "agent_assistant_tool_calls row per call (input/output/success/latency, session-attributed to the speaking user)"
 const BUS_RECEIPT = "manager-bus voice_action signal (lib/voice/voice-bus.ts)"
+/** WAVE 159 (159A3, R-11) — the deal-decision family's shared guard, record and reason (one spelling each). */
+const DEAL_DECISION_GUARD =
+  "authority 'agent' (tool-registry role gate at the route) + the boundary's spoken-confirm HOLD (the first call reads the exact offer back; only that hold's one-time token, same session and seat, within two minutes, with the same offer and terms, records it) + the approvals-queue decision guard in lib/voice/deal-decision.ts: tenant pinned from the session, reach over the offer's agent BEFORE the fuzzy match (an agent: own offers only), inbound-only, not a counter row, still open"
+const DEAL_DECISION_RECORD =
+  "ONE decision record (activities, OFFER_AUDIT_EVENT.VOICE_DECISION_RECORDED, status 'pending', awaiting the click) + agent_action_ledger as the SPEAKER's act (read-back text, hold, confirmation); the offer itself is unchanged"
+const DEAL_DECISION_NOT_SPOKEN =
+  "POLICY (owner rule, wave 159 R-11): a model never performs a legal or money act on its own. Voice records the speaker's decision after a read-back and a token-bound confirm; this transition — under contract and the parties' notice, or the copy to the buyer's agent, or the portal fan-out — runs only on its human click."
 
 export const VOICE_COMMAND_COVERAGE: VoiceCommandCoverageRow[] = [
   // ── OFFERS — the deal-decision family ──────────────────────────────────────
+  // WAVE 159 (lane 159A3, review R-11 — owner rule: a model never performs a legal or money act on its own). Voice RECORDS a deal
+  // decision after a read-back and a token-bound confirm (app/api/agent-assistant/tool-call/route.ts governSpokenConfirm); the
+  // four kernel transitions are no longer reached by voice and are listed below as not speakable, with that reason.
   {
-    command: "lib/kernel/transactions.acceptOfferConditionally",
+    command: "lib/voice/deal-decision.voiceAcceptOffer — the speaker's decision to accept, RECORDED (offer unchanged)",
     domain: "offers",
     speakable: true,
     toolName: "accept_offer",
-    guard:
-      "authority 'agent' (tool-registry role gate at the route) + the approvals-queue decision guard in lib/voice/deal-decision.ts: tenant match, agent self-scope (broker/broker_admin/admin/superadmin/team_lead override brokerage-wide), inbound-only (listing_id set), not a counter row, status pending/submitted",
-    auditParity:
-      `SAME kernel command the compliance-bridge click calls (acceptOfferConditionallyAction) — same transaction_compliance_log rows (incl. explicit HOLD on compliance failure) + canonical transaction bridge; voice origin: ${VOICE_RECEIPT} + ${BUS_RECEIPT}`,
-    sayIt: "“Accept the Hendersons' offer” / “accept the offer on 44 Birch”",
+    guard: DEAL_DECISION_GUARD,
+    auditParity: `${DEAL_DECISION_RECORD}; voice origin: ${VOICE_RECEIPT} + ${BUS_RECEIPT}`,
+    sayIt: "“Accept the Hendersons' offer” — then “confirm” after the read-back",
+  },
+  {
+    command: "lib/voice/deal-decision.voiceRejectOffer — the speaker's decision to reject, RECORDED (offer unchanged)",
+    domain: "offers",
+    speakable: true,
+    toolName: "reject_offer",
+    guard: DEAL_DECISION_GUARD,
+    auditParity: `${DEAL_DECISION_RECORD}; voice origin: ${VOICE_RECEIPT} + ${BUS_RECEIPT}`,
+    sayIt: "“Reject the Hendersons' offer — the earnest money is too low” — then “confirm”",
+  },
+  {
+    command: "lib/voice/deal-decision.voiceCounterOffer — the speaker's decision to counter at a price, RECORDED (offer unchanged)",
+    domain: "offers",
+    speakable: true,
+    toolName: "counter_offer",
+    guard: `${DEAL_DECISION_GUARD}; an explicit spoken price is REQUIRED (never invented), and a changed price needs a new read-back`,
+    auditParity: `${DEAL_DECISION_RECORD}; voice origin: ${VOICE_RECEIPT} + ${BUS_RECEIPT}`,
+    sayIt: "“Counter the Hendersons' offer at 462” — then “confirm”",
+  },
+  {
+    command: "lib/voice/deal-decision.voiceWithdrawOffer — the speaker's decision to withdraw, RECORDED (offer unchanged)",
+    domain: "offers",
+    speakable: true,
+    toolName: "withdraw_offer",
+    guard: `${DEAL_DECISION_GUARD}; counters excluded from fuzzy matching`,
+    auditParity: `${DEAL_DECISION_RECORD}; voice origin: ${VOICE_RECEIPT} + ${BUS_RECEIPT}`,
+    sayIt: "“Withdraw the offer on 44 Birch” — then “confirm”",
+  },
+  {
+    command: "lib/kernel/transactions.acceptOfferConditionally",
+    domain: "offers",
+    speakable: false,
+    toolName: null,
+    guard: "click path: the compliance-bridge Accept (app/actions/compliance-bridge-actions.ts acceptOfferConditionallyAction, authenticated session)",
+    auditParity: "transaction_compliance_log rows (incl. explicit HOLD on compliance failure) + canonical transaction bridge",
+    notYetReason: DEAL_DECISION_NOT_SPOKEN,
   },
   {
     command: "lib/kernel/offers.acceptOffer",
@@ -97,41 +141,34 @@ export const VOICE_COMMAND_COVERAGE: VoiceCommandCoverageRow[] = [
     toolName: null,
     guard: "click paths: offer-workspace action + approvals-queue 'of:' cascade (authenticated session)",
     auditParity: "click path emits OFFER_OS_ACCEPTED lifecycle_events with actor_user_id",
-    notYetReason:
-      "POLICY, no longer plumbing: the command now takes a client-param overload (round 36), but the spoken accept intentionally keeps landing in acceptOfferConditionally — the STRICTER canonical acceptance whose System-7.1B compliance gate is absolute and records an explicit HOLD. Wiring plain acceptOffer to voice would create a second, weaker spoken accept lane.",
+    notYetReason: DEAL_DECISION_NOT_SPOKEN,
   },
   {
     command: "lib/kernel/offers.rejectOffer",
     domain: "offers",
-    speakable: true,
-    toolName: "reject_offer",
-    guard:
-      "authority 'agent' (tool-registry role gate at the route) + the SAME mirrored approvals-queue decision guard as accept_offer in lib/voice/deal-decision.ts: tenant match, agent self-scope (broker/broker_admin/admin/superadmin/team_lead override), inbound-only, not a counter row, status pending/submitted; backend re-checks role for the run_team_command lane",
-    auditParity:
-      `SAME kernel command the offer-workspace click and the approvals-queue 'of:' reject cascade call (rejectOffer via the round-36 client-param overload) — same OFFER_OS_REJECTED lifecycle event, spoken reason in offers.notes like the cascade's reviewer notes, same negotiation outcome loop; voice origin: ${VOICE_RECEIPT} + ${BUS_RECEIPT}`,
-    sayIt: "“Reject the Hendersons' offer — the earnest money is too low”",
+    speakable: false,
+    toolName: null,
+    guard: "click paths: offer workspace + the approvals-queue 'of:' reject cascade (authenticated session)",
+    auditParity: "OFFER_OS_REJECTED lifecycle event; OFFER_REJECTED copies the buyer's agent (lib/offers/outside-agent-record.ts)",
+    notYetReason: DEAL_DECISION_NOT_SPOKEN,
   },
   {
     command: "lib/kernel/offers.issueCounterOffer",
     domain: "offers",
-    speakable: true,
-    toolName: "counter_offer",
-    guard:
-      "authority 'agent' + the same mirrored decision guard as reject_offer, PLUS an explicit spoken price is REQUIRED (the backend never invents terms — no price, no counter)",
-    auditParity:
-      `SAME kernel command the seller counter slide-over and approvals-queue cascadeCounterOffer call (issueCounterOffer via the client-param overload) — same counter row (parent_offer_id + round), same OFFER_OS_COUNTERED lifecycle event; voice origin: ${VOICE_RECEIPT} + ${BUS_RECEIPT}`,
-    sayIt: "“Counter the Hendersons' offer at 462”",
+    speakable: false,
+    toolName: null,
+    guard: "click paths: the seller counter slide-over + the approvals-queue counter (app/api/approvals/counter/route.ts)",
+    auditParity: "counter row (parent_offer_id + round), OFFER_OS_COUNTERED; OFFER_COUNTER_SENT copies the buyer's agent",
+    notYetReason: DEAL_DECISION_NOT_SPOKEN,
   },
   {
     command: "lib/kernel/offers.withdrawOffer",
     domain: "offers",
-    speakable: true,
-    toolName: "withdraw_offer",
-    guard:
-      "authority 'agent' + tenant match + agent self-scope (same override roles) + still-open status (pending/submitted/countered) — equivalent-or-stricter than the click path (session RLS, no extra role rule); counters excluded from fuzzy matching so a chain row is never picked by guess",
-    auditParity:
-      `SAME kernel command the offer-workspace withdraw click calls (withdrawOffer via the client-param overload) — same OFFER_OS_WITHDRAWN lifecycle event, spoken reason in offers.notes; voice origin: ${VOICE_RECEIPT} + ${BUS_RECEIPT}`,
-    sayIt: "“Withdraw the offer on 44 Birch”",
+    speakable: false,
+    toolName: null,
+    guard: "click path: the offer-workspace withdraw (authenticated session)",
+    auditParity: "OFFER_OS_WITHDRAWN lifecycle event + the canonical portal fan-out",
+    notYetReason: DEAL_DECISION_NOT_SPOKEN,
   },
   {
     command: "offers read — agent's pending/countered/submitted pipeline",

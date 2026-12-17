@@ -40,7 +40,7 @@ export async function escalateUnassignedQualifiedLead(
     // Dedup: one escalation per lead per day.
     const nowMs = params.nowMs ?? Date.now()
     const since = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString()
-    const { data: recent } = await supabase
+    const { data: recent, error: recentErr } = await supabase
       .from("notifications")
       .select("id")
       .eq("type", UNASSIGNED_LEAD_NOTIFICATION_TYPE)
@@ -48,6 +48,8 @@ export async function escalateUnassignedQualifiedLead(
       .gte("created_at", since)
       .limit(1)
       .maybeSingle()
+    // A refused dedup read is NOT "no alert today" (CLAUDE.md §3) — nobody is re-notified blind; the reaper re-checks tomorrow.
+    if (recentErr) return { escalated: false, target: "none", notified: 0, reason: `dedup read refused (${recentErr.message}) — not re-notified blind` }
     if (recent) return { escalated: false, target: "none", notified: 0, reason: "already escalated today" }
 
     const scoreNote = typeof score === "number" ? ` (qualification score ${Math.round(score)})` : ""
@@ -79,4 +81,55 @@ export async function escalateUnassignedQualifiedLead(
   } catch (e) {
     return { escalated: false, target: "none", notified: 0, reason: `escalation error: ${(e as Error).message}` }
   }
+}
+
+// ─── THE AI ISA'S REAPER (wave 159 QZ, lane QH — QZ17) ────────────────────────────────────────────────────────────────────────
+// The escalation above runs ONCE, at qualification time, best-effort: a refused read, a throw or a tenant with nobody to notify
+// left the qualified lead ownerless with nothing re-checking it. This sweep rides the reaper net (lib/intelligence/reaper-net.ts
+// domain `qualified_lead_ownerless`, the proactive lane — the daily proactive-intelligence cron). It RE-READS each candidate
+// lead before acting (an owner that arrived since, a conversion, a deactivation → nothing is sent) and re-raises through the
+// SAME escalation, so its one-per-lead-per-day dedup bounds it. Never claims, never assigns: leads belong to the brokerage
+// (CLAUDE.md §5) — a person activates an agent or fixes the rules.
+// BLIND SPOTS: a qualification older than OWNERLESS_LOOKBACK_DAYS is left to the stale-lead monitor (processStaleLeadsAndSLA);
+// a lead assigned without its qualification row's assigned_at being stamped is still re-checked here, and skipped because the
+// LEAD reads an owner.
+
+/** A qualification younger than this is the event-time escalation's (no race with it). */
+const OWNERLESS_GRACE_HOURS = 1
+/** Older than this, the stale-lead monitor owns the lead. */
+const OWNERLESS_LOOKBACK_DAYS = 7
+
+export async function reapOwnerlessQualifiedLeads(
+  brokerageId: string,
+  supabase: SupabaseClient,
+  opts: { now?: Date; limit?: number } = {},
+): Promise<{ scanned: number; escalated: number; reaped: number }> {
+  const now = opts.now ?? new Date()
+  const out = { scanned: 0, escalated: 0, reaped: 0 }
+  const { data, error } = await supabase.from("ai_isa_qualifications")
+    .select("lead_id, qualification_score, qualified_at")
+    .eq("brokerage_id", brokerageId).eq("qualification_result", "qualified").is("assigned_at", null)
+    .not("lead_id", "is", null)
+    .lte("qualified_at", new Date(now.getTime() - OWNERLESS_GRACE_HOURS * 3_600_000).toISOString())
+    .gte("qualified_at", new Date(now.getTime() - OWNERLESS_LOOKBACK_DAYS * 86_400_000).toISOString())
+    .order("qualified_at", { ascending: true }).limit(opts.limit ?? 100)
+  // A refused read throws: the net records it (reaper_runs + the Exception Center) instead of reading "nothing ownerless".
+  if (error) throw new Error(`qualified leads could not be read: ${error.message}`)
+  const scoreByLead = new Map<string, number | null>()
+  for (const r of (data ?? []) as Array<{ lead_id: string; qualification_score: number | null }>) if (!scoreByLead.has(r.lead_id)) scoreByLead.set(r.lead_id, r.qualification_score ?? null)
+  if (scoreByLead.size === 0) return out
+  // RE-READ the leads themselves, tenant-pinned: the qualification row is history, the lead is the state.
+  const { data: leads, error: lErr } = await supabase.from("leads").select("id, agent_id, converted_at, is_active")
+    .eq("brokerage_id", brokerageId).in("id", [...scoreByLead.keys()])
+  if (lErr) throw new Error(`qualified leads could not be re-read: ${lErr.message}`)
+  for (const l of (leads ?? []) as Array<{ id: string; agent_id: string | null; converted_at: string | null; is_active: boolean | null }>) {
+    if (l.agent_id || l.converted_at || l.is_active === false) continue // owned, converted or retired since — nothing is stuck
+    out.scanned++
+    const r = await escalateUnassignedQualifiedLead(supabase, {
+      leadId: l.id, brokerageId, score: scoreByLead.get(l.id) ?? null, nowMs: now.getTime(),
+      reason: "still unassigned after qualification — re-raised by the AI ISA's daily check",
+    })
+    if (r.escalated) out.escalated++
+  }
+  return out
 }

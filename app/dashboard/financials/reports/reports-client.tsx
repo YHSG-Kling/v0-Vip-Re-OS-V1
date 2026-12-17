@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useEffect, useState, useTransition } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -19,7 +19,8 @@ import { exportCommissionsCSV, exportExpensesCSV, generatePLReport } from "@/app
 // queued email of the same report — and neither had a caller anywhere. The only export on
 // this page was the AGENT's own commissions/expenses (app/actions/financials.ts), so a
 // broker or admin had no way to produce or send a brokerage financial report at all.
-import { exportFinancialReportAction, emailFinancialReportAction } from "@/app/actions/financial-kernel"
+import { exportFinancialReportAction, emailFinancialReportAction, grantFinancialReportShareAction, revokeFinancialReportShareAction, listFinancialReportSharesAction } from "@/app/actions/financial-kernel"
+import type { FinancialReportShareGrant } from "@/lib/kernel/financial"
 import { Input } from "@/components/ui/input"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 
@@ -68,6 +69,44 @@ export function ReportsClient({
   const [brokerageError, setBrokerageError] = useState<string | null>(null)
   const [brokerageNotice, setBrokerageNotice] = useState<string | null>(null)
   const [reportRecipients, setReportRecipients] = useState("")
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-11): the outside accountant's statement share. Explicit opt-in, the address
+  // typed twice, revocable; the share is never a default recipient — the send above still names its recipients every time.
+  const [shares, setShares] = useState<FinancialReportShareGrant[]>([])
+  const [shareEmail, setShareEmail] = useState("")
+  const [shareConfirm, setShareConfirm] = useState("")
+  const [shareOptIn, setShareOptIn] = useState(false)
+  const [shareError, setShareError] = useState<string | null>(null)
+  const [isSharePending, startShare] = useTransition()
+  useEffect(() => {
+    if (!isBrokerAdmin) return
+    let alive = true
+    listFinancialReportSharesAction().then((r) => {
+      if (!alive) return
+      if (r.success && "data" in r && r.data) setShares(r.data.grants)
+      else setShareError(("error" in r && r.error) || "Statement shares could not be loaded")
+    })
+    return () => { alive = false }
+  }, [isBrokerAdmin])
+
+  function handleShareGrant() {
+    startShare(async () => {
+      setShareError(null)
+      const r = await grantFinancialReportShareAction({ optIn: shareOptIn, recipientEmail: shareEmail, confirmRecipientEmail: shareConfirm, reportTypes: ["brokerage_financial_summary"] })
+      if (!r.success || !("data" in r) || !r.data) { setShareError(("error" in r && r.error) || "The share was not recorded"); return }
+      setShares((prev) => [r.data!.grant, ...prev])
+      setShareEmail(""); setShareConfirm(""); setShareOptIn(false)
+    })
+  }
+
+  function handleShareRevoke(id: string) {
+    startShare(async () => {
+      setShareError(null)
+      const r = await revokeFinancialReportShareAction(id)
+      if (!r.success || !("data" in r) || !r.data) { setShareError(("error" in r && r.error) || "The share was not revoked"); return }
+      const at = r.data.revokedAt
+      setShares((prev) => prev.map((g) => (g.id === id ? { ...g, status: "revoked", revokedAt: at } : g)))
+    })
+  }
 
   function handleBrokerageExport(format: "csv" | "pdf") {
     startBrokerageExport(async () => {
@@ -262,8 +301,9 @@ export function ReportsClient({
           <CardHeader>
             <CardTitle>Brokerage Financial Report</CardTitle>
             <CardDescription>
-              Whole-brokerage financials — download as CSV or PDF, or email it to your
-              accountant or bookkeeper. Every export and send is recorded on the audit trail.
+              Whole-brokerage financials — download as CSV or PDF, or email it to your finance team. An outside accountant
+              receives it only after you choose to share it with their confirmed address below. Every export and send is
+              recorded on the audit trail.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -294,7 +334,7 @@ export function ReportsClient({
                 className="max-w-sm"
                 value={reportRecipients}
                 onChange={(e) => setReportRecipients(e.target.value)}
-                placeholder="accountant@firm.com, bookkeeper@firm.com"
+                placeholder="Who should receive it (e-mail addresses)"
               />
               <Button size="sm" onClick={handleBrokerageEmail} disabled={isBrokerageEmailPending}>
                 {isBrokerageEmailPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
@@ -303,6 +343,38 @@ export function ReportsClient({
             </div>
             {brokerageNotice && <p className="text-xs text-green-700">{brokerageNotice}</p>}
             {brokerageError && <p className="text-xs text-destructive">{brokerageError}</p>}
+
+            <div className="border-t pt-4 space-y-2">
+              <p className="text-sm font-medium">Share with an outside accountant</p>
+              <p className="text-xs text-muted-foreground">
+                The accountant gets the brokerage financial summary by e-mail when you send it — no login and no dashboard. You can revoke a share at any time.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input className="max-w-xs" value={shareEmail} onChange={(e) => setShareEmail(e.target.value)} placeholder="Accountant's e-mail address" />
+                <Input className="max-w-xs" value={shareConfirm} onChange={(e) => setShareConfirm(e.target.value)} placeholder="Type the address again" />
+              </div>
+              <label className="flex items-start gap-2 text-xs">
+                <input type="checkbox" checked={shareOptIn} onChange={(e) => setShareOptIn(e.target.checked)} className="mt-0.5" />
+                I choose to share the brokerage financial summary with this address, and I have checked it is correct.
+              </label>
+              <Button size="sm" variant="outline" onClick={handleShareGrant} disabled={isSharePending || !shareOptIn}>
+                {isSharePending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                Share with this accountant
+              </Button>
+              {shares.length > 0 && (
+                <ul className="space-y-1 text-xs">
+                  {shares.map((g) => (
+                    <li key={g.id} className="flex flex-wrap items-center gap-2">
+                      <span>{g.recipientEmail} — share version {g.scopeVersion}, {g.status === "active" ? "active" : `revoked${g.revokedAt ? ` ${new Date(g.revokedAt).toLocaleDateString()}` : ""}`}</span>
+                      {g.status === "active" && (
+                        <Button size="sm" variant="ghost" onClick={() => handleShareRevoke(g.id)} disabled={isSharePending}>Revoke</Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {shareError && <p className="text-xs text-destructive">{shareError}</p>}
+            </div>
           </CardContent>
         </Card>
       )}

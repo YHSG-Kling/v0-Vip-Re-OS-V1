@@ -16,8 +16,7 @@ import {
   PLATFORM_CAPABILITIES, OVERRIDABLE_PLATFORM_ROLES, isOverridablePlatformRole,
   type CapabilityOverride, type OverridablePlatformRole, type PlatformCapability,
 } from "@/lib/platform/platform-staff-roster"
-import { resolvePlatformRole } from "@/lib/platform/require-capability"
-import { requireSuperadmin } from "@/lib/auth/platform-guard"
+import { requireSuperadmin, resolvePlatformRole } from "@/lib/auth/platform-guard"
 
 // Map a platform role → the (user_type, platform_role) columns coherently. platform_role
 // carries the platform role for all staff; user_type is the CHECK-valid base type

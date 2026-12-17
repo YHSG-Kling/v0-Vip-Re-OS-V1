@@ -44,6 +44,10 @@
 //                            time + grace: no event, no durable timer and no cron reconcile closed it) or a DEAD LOOP
 //                            (attempts at the supervision cap, still stalled). Its retry belongs to the completion
 //                            supervisor's own rail (lib/kernel/completion-tracking.ts reconcileOpenCompletions on this tick).
+// Wave 158L (T54 — owner: "stop automatic loops when unchanged failure repeats … notify appropriate human instead of storming"):
+//   ledger_loop_stops        agent_action_ledger (status failed, outcome loop_stopped — lib/kernel/action-ledger.ts refused a
+//                            key that failed LEDGER_FAILURE_LOOP_CAP times unchanged). Never retried here: a person decides,
+//                            and the action's own manager (actor_manager_key) rides the evidence.
 //
 // NEVER: auto-correct money (a financial discrepancy HALTS the affected writer and hands Finance the
 // evidence); retry a non-idempotent action (an in-flight step, a handler, a send — those escalate);
@@ -75,6 +79,8 @@ export const HEALTH_DETECTORS = [
   "tenant_readiness",
   // wave 147G — the OS's own obligations (contract C14): an orphaned completion / a dead supervision loop.
   "stalled_completions",
+  // wave 158L — a stopped retry loop (T54): the ledger refused a key that failed the cap's number of times unchanged.
+  "ledger_loop_stops",
 ] as const
 export type HealthDetector = (typeof HEALTH_DETECTORS)[number]
 
@@ -717,6 +723,21 @@ export const DETECTORS: Record<HealthDetector, Detector> = {
       summary: `${(r.attempts ?? 0) >= 3 ? "dead loop" : "orphaned"} ${r.kind} completion (${r.stage}, owner ${r.owner_manager}) past due since ${r.due_at}: ${String(r.what).slice(0, 120)}`,
       idempotent: true, retryOwner: "lib/kernel/completion-tracking.ts reconcileOpenCompletions (manager-signals tick)",
       evidence: { completion_id: r.id, kind: r.kind, owner_manager: r.owner_manager, stage: r.stage, status: r.status, due_at: r.due_at, attempts: r.attempts ?? 0, detection: r.detection, fault: (r.attempts ?? 0) >= 3 ? "dead_loop" : "orphaned_completion" },
+    }))
+  },
+  // 158L (T54) — a STOPPED retry loop. The ledger itself refused the key (lib/kernel/action-ledger.ts rereadWinner) and stamped
+  // the row; this detector only makes the stop REACH a person. Class unknown + idempotent false: the policy never retries it
+  // (decideRecovery → escalate_human), and an open escalation is not re-fired on the next tick (no storm). Window = the
+  // supervisor's own 7-day history window, so the escalation and the evidence age out together.
+  ledger_loop_stops: async (svc, b, deps) => {
+    const { LEDGER_LOOP_STOPPED } = await import("@/lib/kernel/action-ledger")
+    const rows = must(await svc.from("agent_action_ledger").select("id, action, subject_type, subject_id, subject_ref, actor_manager_key, attempts, error, updated_at")
+      .eq("brokerage_id", b).eq("status", "failed").eq("outcome", LEDGER_LOOP_STOPPED).gte("updated_at", iso(hoursAgo(deps.now, 24 * 7))).limit(200), "agent_action_ledger") as Array<{ id: string; action: string; subject_type: string | null; subject_id: string | null; subject_ref: string | null; actor_manager_key: string | null; attempts: number | null; error: string | null; updated_at: string | null }>
+    return rows.map((r) => incident(b, "ledger_loop_stops", "unknown", {
+      subjectKey: `ledger_loop:${r.id}`, subjectId: uuidOr(r.id), subjectType: "agent_action_ledger",
+      summary: `${r.action} stopped after ${r.attempts ?? 0} identical failures${r.actor_manager_key ? ` (its manager: ${r.actor_manager_key})` : ""}${r.error ? ` — ${String(r.error).slice(0, 120)}` : ""}`,
+      idempotent: false,
+      evidence: { ledger_id: r.id, action: r.action, subject_type: r.subject_type, subject_id: r.subject_id, subject_ref: r.subject_ref, action_manager: r.actor_manager_key, attempts: r.attempts ?? 0, last_error: r.error, stopped_at: r.updated_at, fault: "retry_loop_stopped" },
     }))
   },
 }

@@ -21,6 +21,7 @@ import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
 import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { VIDEO_FINISHED_STATUSES } from "@/lib/video/video-pipeline-reaper-policy"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /**
  * AI Podcast Generation Actions
@@ -152,7 +153,7 @@ export async function generatePodcastAudio(episodeId: string) {
   // Get agent context for proper FK relationships and kernel calls
   let agentContext: { userId: string; agentId: string; brokerageId: string }
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.agentId) return { success: false, error: "Missing agent context" }
     if (!ctx.brokerageId) return { success: false, error: "Missing agent context" }
     agentContext = {
@@ -468,7 +469,7 @@ export async function publishPodcastEpisode(
   // Get agent context for proper FK relationships and kernel calls
   let agentContext: { userId: string; agentId: string; brokerageId: string }
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.agentId) return { success: false, error: "Missing agent context" }
     if (!ctx.brokerageId) return { success: false, error: "Missing agent context" }
     agentContext = {
@@ -1055,7 +1056,7 @@ export async function generatePodcastEpisodeDescription(params: {
   targetAudience?: string
 }): Promise<{ success: boolean; description?: string; error?: string }> {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated) return { success: false, error: "Unauthorized" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof generatePodcastEpisodeDescription>>> => {
@@ -1226,7 +1227,7 @@ export async function testDistributionChannelConnection(channelId: string): Prom
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function generatePodcastSnippetSuggestions(params: { episodeId: string }) {
-  const { userId, agentId, brokerageId } = await getAgentContext()
+  const { userId, agentId, brokerageId } = await getStaffAgentContext()
   if (!agentId || !brokerageId) return { success: false, error: "Missing agent context", snippets: [] }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
@@ -1273,7 +1274,7 @@ Return as JSON array of {hook: string, body: string, suggested_caption: string, 
 }
 
 export async function generatePodcastBlogPost(params: { episodeId: string }) {
-  const { userId, agentId, brokerageId } = await getAgentContext()
+  const { userId, agentId, brokerageId } = await getStaffAgentContext()
   if (!userId || !agentId || !brokerageId) return { success: false, error: "Missing agent context" }
   const supabase = await createClient()
   const { data: episode, error: episodeErr } = await supabase
@@ -1310,7 +1311,7 @@ export async function generatePodcastBlogPost(params: { episodeId: string }) {
 }
 
 export async function generatePodcastNewsletterTeaser(params: { episodeId: string }) {
-  const { userId, agentId, brokerageId } = await getAgentContext()
+  const { userId, agentId, brokerageId } = await getStaffAgentContext()
   if (!agentId || !brokerageId) return { success: false, error: "Missing agent context" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {

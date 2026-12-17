@@ -149,6 +149,13 @@ class Query implements PromiseLike<any> {
 
 /** Every auth invite the fake saw — the landing the invitee is sent to is read from here (wave 143G). */
 const INVITES: Array<{ email: string; redirectTo: string | undefined }> = []
+/** GoTrue's real answer to an INVITE for an address that already has an account (POST /invite → 422, ErrorCodeEmailExists).
+ *  The fake used to answer with the SIGN-UP wording ("User already registered"), which is exactly the one spelling the old
+ *  substring test matched — so the defect it hid could never show here. A section below swaps it to prove both shapes. */
+const GOTRUE_INVITE_EMAIL_EXISTS = { name: "AuthApiError", status: 422, code: "email_exists", message: "A user with this email address has already been registered" }
+let EXISTING_ACCOUNT_ERROR: Record<string, unknown> = GOTRUE_INVITE_EMAIL_EXISTS
+/** When set, EVERY invite is refused with it (a provider failure that is not "already registered"). */
+let INVITE_FORCED_ERROR: Record<string, unknown> | null = null
 
 function fakeClient(store: Store) {
   return {
@@ -159,7 +166,8 @@ function fakeClient(store: Store) {
         inviteUserByEmail: async (email: string, opts?: { data?: Row; redirectTo?: string }) => {
           const e = email.toLowerCase()
           INVITES.push({ email: e, redirectTo: opts?.redirectTo })
-          if (store.authUsers.some((u) => u.email === e)) return { data: { user: null }, error: { message: "User already registered" } }
+          if (INVITE_FORCED_ERROR) return { data: { user: null }, error: INVITE_FORCED_ERROR }
+          if (store.authUsers.some((u) => u.email === e)) return { data: { user: null }, error: EXISTING_ACCOUNT_ERROR }
           const id = newId("auth")
           store.authUsers.push({ id, email: e })
           // on_auth_user_created: the trigger seeds public.users with the AUTH id + metadata.
@@ -456,8 +464,11 @@ console.log("\n[ONE invitation landing — every tenant-seat door sends the invi
     const d = await users.inviteTenantMember({ brokerageId: "brk-1", teamId: "team-1", email: "landing1@b1.test", firstName: "La", lastName: "Nding", userType: "agent", callerUserId: "u-owner" })
     check("tenant-invite door (inviteTenantMember default): the invite lands on /auth/callback?next=/dashboard/onboarding (trailing slash on the origin normalised)", d.success && INVITES.length === 1 && INVITES[0].redirectTo === LANDING, INVITES[0]?.redirectTo)
     check("  control: an EXPLICIT redirectTo from a door still wins (the seam is not a hard-code)", await (async () => { INVITES.length = 0; await users.inviteTenantMember({ brokerageId: "brk-1", email: "landing2@b1.test", userType: "tc", callerUserId: "u-owner", redirectTo: "https://x.test/custom" }); return INVITES[0]?.redirectTo === "https://x.test/custom" })())
-    // The re-send door (redispatchInvitation) is the same landing.
-    ACTIVE.t("user_invitations").push({ id: "inv-landing", brokerage_id: "brk-1", email: "resend@b1.test", status: "failed", user_type: "agent", team_id: null, first_name: "Re", last_name: "Send" })
+    // The re-send door (redispatchInvitation) is the same landing. The invitation is for a COORDINATOR: since wave 159 round QZ
+    // (lane QC1, QZ35) a re-send asks the seat gate before it dispatches, and brk-1's two producer seats are both held after the
+    // invite above — an agent re-send would be refused for the seat (the right answer, proven in test:wave159-qc1 §6), which is
+    // not what this check is about. Staff take no seat, so the landing is judged on its own.
+    ACTIVE.t("user_invitations").push({ id: "inv-landing", brokerage_id: "brk-1", email: "resend@b1.test", status: "failed", user_type: "tc", team_id: null, first_name: "Re", last_name: "Send" })
     INVITES.length = 0
     const rd = await users.redispatchInvitation(fakeClient(ACTIVE) as any, { invitationId: "inv-landing", brokerageId: "brk-1", actorUserId: "u-owner" })
     check("re-send door (redispatchInvitation default): the SAME landing", rd.ok && INVITES[0]?.redirectTo === LANDING, JSON.stringify({ ok: rd.ok, err: rd.error, to: INVITES[0]?.redirectTo }))
@@ -471,6 +482,46 @@ console.log("\n[ONE invitation landing — every tenant-seat door sends the invi
     if (savedApp === undefined) delete process.env.NEXT_PUBLIC_APP_URL; else process.env.NEXT_PUBLIC_APP_URL = savedApp
     if (savedVercel === undefined) delete process.env.VERCEL_URL; else process.env.VERCEL_URL = savedVercel
   }
+}
+
+console.log("\n[an invite to an address that ALREADY has an account — GoTrue's real answer (email_exists), wave 159 round QZ integration]")
+{
+  // lib/kernel/users.ts tested `message.includes("already registered")` at all three invite sites. GoTrue's invite says
+  // "A user with this email address has already been registered" (code email_exists) — "already BEEN registered" — so an
+  // invite to an existing account read as a FAILED dispatch: the invitation was marked failed and the door reported an error.
+  ACTIVE = seed()
+  const pushInv = (id: string, email: string) => ACTIVE.t("user_invitations").push({ id, brokerage_id: "brk-1", email, status: "failed", user_type: "tc", team_id: null, first_name: "Ex", last_name: "Isting" })
+  const statusOf = (id: string) => ACTIVE.t("user_invitations").find((r: Row) => r.id === id)?.status
+  try {
+    pushInv("inv-exists-1", "owner@b1.test") // u-owner already has an auth account in the seed
+    const rd = await users.redispatchInvitation(fakeClient(ACTIVE) as any, { invitationId: "inv-exists-1", brokerageId: "brk-1", actorUserId: "u-owner" })
+    check("POSITIVE (RED AT BASE) — re-send to an existing account, GoTrue's invite wording + code email_exists: ok, nothing dispatched, the 'account already exists' note, invitation re-opened (not failed)",
+      rd.ok === true && rd.dispatched === false && /already exists/i.test(String(rd.note ?? "")) && statusOf("inv-exists-1") === "pending", JSON.stringify({ rd, status: statusOf("inv-exists-1") }))
+    EXISTING_ACCOUNT_ERROR = { message: "User already registered" } // the SIGN-UP wording, no code
+    pushInv("inv-exists-2", "owner@b1.test")
+    const rd2 = await users.redispatchInvitation(fakeClient(ACTIVE) as any, { invitationId: "inv-exists-2", brokerageId: "brk-1", actorUserId: "u-owner" })
+    check("  control: the sign-up wording with no code still reads as an existing account (both shapes, one detector)",
+      rd2.ok === true && rd2.dispatched === false && statusOf("inv-exists-2") === "pending", JSON.stringify(rd2))
+    EXISTING_ACCOUNT_ERROR = GOTRUE_INVITE_EMAIL_EXISTS
+    INVITE_FORCED_ERROR = { name: "AuthApiError", status: 429, code: "over_email_send_rate_limit", message: "Email rate limit exceeded" }
+    pushInv("inv-refused", "nobody-yet@b1.test")
+    const rd3 = await users.redispatchInvitation(fakeClient(ACTIVE) as any, { invitationId: "inv-refused", brokerageId: "brk-1", actorUserId: "u-owner" })
+    check("NEGATIVE — a provider refusal that is NOT 'already registered' is still a failed dispatch: not ok, invitation marked failed, the error carried",
+      rd3.ok === false && statusOf("inv-refused") === "failed" && /rate limit/i.test(String(rd3.error ?? "")), JSON.stringify(rd3))
+    const before = ACTIVE.authUsers.length
+    const fresh = await users.inviteTenantMember({ brokerageId: "brk-1", email: "nobody-else@b1.test", firstName: "N", lastName: "O", userType: "tc", callerUserId: "u-owner" })
+    check("NEGATIVE — the member door reports the same refusal as a failure and creates no account",
+      fresh.success === false && /rate limit/i.test(String(fresh.error ?? "")) && ACTIVE.authUsers.length === before, JSON.stringify(fresh))
+  } finally {
+    EXISTING_ACCOUNT_ERROR = GOTRUE_INVITE_EMAIL_EXISTS
+    INVITE_FORCED_ERROR = null
+  }
+  const KERNEL = stripComments(src("lib/kernel/users.ts"))
+  const OLD_TEST = /\.includes\(\s*["']already registered["']\s*\)/g
+  check("SOURCE (stripped): no invite site in lib/kernel/users.ts tests the bare substring \"already registered\" — all read isAlreadyRegisteredAuthError",
+    (KERNEL.match(OLD_TEST) ?? []).length === 0 && (KERNEL.match(/isAlreadyRegisteredAuthError\(/g) ?? []).length >= 7)
+  check("  control: the finder catches the retired spelling", (String.raw`error?.message?.toLowerCase().includes("already registered")`.match(OLD_TEST) ?? []).length === 1)
+
   // SOURCE (stripped): no tenant-seat door spells its own landing from the raw env.
   const DOORS = ["lib/kernel/users.ts", "lib/kernel/tenant-creation.ts", "app/actions/superadmin/tenant-users.ts", "app/api/recruiting/provision-agent/route.ts", "app/actions/admin/create-subscriber.ts"]
   const OWN_LANDING = /redirectTo\s*(?::|=|\?\?)[^\n]*NEXT_PUBLIC_APP_URL/

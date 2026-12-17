@@ -161,6 +161,14 @@ const ALLOW: { file: string; must: string; why: string }[] = [
     why: "strips a URL scheme, not a comment — the two slashes belong to the address",
   },
   {
+    file: "wave159-qd-guard.ts",
+    must: "replace(/https:\\" + SLASH + "\\" + SLASH + "\\S+/g, \"\")",
+    why:
+      "removes whole https URLs from composed outreach copy so the figure / testimonial " +
+      "finders judge the words and not the digits inside a link — the two slashes belong " +
+      "to the address (the mail-unsubscribe class), and the input is a rendered message, not source",
+  },
+  {
     file: "newsletter-template-create-simulator.ts",
     must: "return null \\" + SLASH + "\\" + SLASH + " prose, not a blueprint",
     why: "a negative-control MUTATION that writes a comment into a file on purpose",

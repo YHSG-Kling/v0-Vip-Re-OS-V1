@@ -149,7 +149,7 @@ const FACTS: readonly CapabilityFacts[] = Object.freeze([
     freshnessDedup: "page content digest vs the PROCESSED watermark; record digests inside the bounded rescan window; the RawData idempotency key",
     incremental: `cursor: ${CK.zyte.cursor} documented — snapshot checkpoint instead; conditional requests: ${CK.zyte.conditionalRequests.how}; validators: ${CK.zyte.responseHeaders}`,
     limitsCost: `${CK.zyte.billing}; per-domain tier pricing (ZYTE_REQUEST_COST_USD estimate); retry ${CK.zyte.retryStatuses.join("/")}, hold ${CK.zyte.holdStatuses.join("/")}; bounded timeout; per-tick fetch budget`,
-    rights: "transport only, for need chatter and FSBO only — the target page's terms govern: portal / classified / forum hosts are HELD unless a written agreement is recorded; Nextdoor LICENSE_REQUIRED; robots.txt honoured (RFC 9309)",
+    rights: "transport only, for need chatter and FSBO only — the target page's terms govern: portal / classified / forum hosts are HELD unless a written agreement is recorded; Nextdoor LICENSE_REQUIRED; robots.txt honored (RFC 9309)",
     proof: { script: "test:scrapers", adverse: "unchanged page forwards nothing, replay is one observation, robots / terms / spend / tick budget / unreadable checkpoint hold before spend, 429 backoff, 401 hold, timeout" },
     tenantRoute: "ruled_out", liveEvidence: null, evaluated: true,
   },

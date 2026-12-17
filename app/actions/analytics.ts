@@ -1,7 +1,7 @@
 "use server"
 
 import { createClient } from "@/lib/supabase/server"
-import { getDefaultCommissionStructure } from "@/lib/brokerage"
+import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
 import { resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { isValidUUID } from "@/lib/validations"
 

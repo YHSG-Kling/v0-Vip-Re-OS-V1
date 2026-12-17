@@ -32,6 +32,7 @@ import {
   AlertTriangle
 } from "lucide-react"
 import { usd } from "@/lib/format/money"
+import { resolveFinancialsLanding, ownSplitOf, FinancialsUnavailable, NoAgentRecordNotice } from "./financials-landing"
 
 export const dynamic = "force-dynamic"
 
@@ -92,12 +93,16 @@ async function getFinancialOverview(agentId: string, brokerageId: string) {
       status,
       closing_date:close_date,
       commission_splits (
+        agent_id,
         agent_amount,
         status
       )
     `)
     .eq("agent_id", agentId)
     .eq("brokerage_id", brokerageId)
+    // The EMBED is filtered to this agent's own split (PostgREST embedded filter — it narrows the child rows, never the
+    // deals). A deal carries one split per participant; another agent's payout is never fetched for this page (§5).
+    .eq("commission_splits.agent_id", agentId)
     .order("created_at", { ascending: false })
     .limit(5)
 
@@ -125,52 +130,30 @@ export default async function FinancialsPage() {
   // Heal an incomplete account IN PLACE — don't bounce the user off Financials.
   const context = await ensureAgentContextInPlace()
   if (!context.isAuthenticated) redirect("/login")
-  if (!context.agentId) {
-    return (
-      <div className="p-8 text-center text-muted-foreground text-sm">
-        Finishing your account setup — refresh in a moment to view your financials.
-      </div>
-    )
-  }
 
-  // Kernel command 1 — identity verification + access level. A failure here is an identity
-  // problem, not a data problem, so it must NOT be papered over with zeroes: the page says so
-  // and stops rather than rendering money it could not attribute.
+  // Kernel command 1 FIRST — identity verification + access level — and only then decide what this seat sees.
+  // WAVE 159 · ROUND QZ · LANE FG: a missing `agents` row used to end the page here with "Finishing your account
+  // setup — refresh in a moment", before the workspace was asked anything. A broker owner has no agents row by design,
+  // so the owner of an established brokerage got that line on every refresh. The decision is now
+  // resolveFinancialsLanding (./financials-landing.tsx): books seats go to the brokerage view, a team lead to the team
+  // view, a refused read is an honest could-not-load, and only a personal seat with no agent record is told so.
   const workspaceResult = await loadFinancialWorkspaceAction()
   const workspace = (workspaceResult as { success: boolean; data?: {
     agentId: string | null; brokerageId: string; userType: string
     accessLevel: "personal" | "team" | "brokerage" | "system"; validatedAt: string
   }; error?: string })
-  if (!workspace.success || !workspace.data) {
-    return (
-      <div className="max-w-2xl mx-auto p-6">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <AlertTriangle className="h-5 w-5 text-amber-600" />
-              We couldn&rsquo;t verify your financial identity
-            </CardTitle>
-            <CardDescription>
-              You&rsquo;re still signed in — your account isn&rsquo;t linked to an agent or
-              brokerage record yet, so there are no earnings to attribute to you.
-              {workspace.error ? ` (${workspace.error})` : ""}
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      </div>
-    )
-  }
-  const accessLevel = workspace.data.accessLevel
-  const canSeeBrokerage = accessLevel === "brokerage" || accessLevel === "system"
-  const canSeeTeam = canSeeBrokerage || accessLevel === "team"
+  const landing = resolveFinancialsLanding(workspace)
+  if (landing.kind === "redirect") redirect(landing.to)
+  if (landing.kind === "unavailable") return <FinancialsUnavailable reason={landing.reason} />
+  if (landing.kind === "no_agent_record") return <NoAgentRecordNotice />
+  // The kernel-VERIFIED agent id (loadFinancialWorkspace checked it against agents.user_id) and the kernel-validated
+  // tenant (CLAUDE.md §4 — tenant comes from the session, never from a parameter the page invented).
+  const { agentId, brokerageId } = landing
 
   const [financials, summaryResult] = await Promise.all([
-    // The tenant comes from the KERNEL-VALIDATED workspace above (CLAUDE.md §4 —
-    // tenant comes from the session, never from a parameter the page invented),
-    // with the in-place-healed context as the fallback spelling of the same id.
-    getFinancialOverview(context.agentId, workspace.data.brokerageId || context.brokerageId || ""),
+    getFinancialOverview(agentId, brokerageId),
     // Kernel command 2 — the canonical earnings figures for THIS agent.
-    loadAgentFinancialSummaryAction({ agentId: context.agentId }),
+    loadAgentFinancialSummaryAction({ agentId }),
   ])
   const summary = summaryResult.success ? summaryResult.data ?? null : null
 
@@ -180,14 +163,14 @@ export default async function FinancialsPage() {
   const formatCurrency = usd
 
   return (
-    <div className="container mx-auto p-6 space-y-6">
-      {/* Command Strip */}
-      <div className="flex items-center justify-between">
+    <div className="container mx-auto space-y-6 px-4 py-6 sm:px-6">
+      {/* Command Strip — wraps below sm so the actions never push off a phone screen. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Financial Command</h1>
-          <p className="text-muted-foreground">Track earnings, commissions, and payouts</p>
+          <h1 className="text-2xl font-bold sm:text-3xl">My financials</h1>
+          <p className="text-muted-foreground">Your own commissions, splits and payouts — no other agent&rsquo;s figures</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link href="/dashboard/financials/commissions">
             <Button variant="outline">
               <FileText className="w-4 h-4 mr-2" />
@@ -259,12 +242,21 @@ export default async function FinancialsPage() {
             <Clock className="h-4 w-4 text-amber-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-amber-600">
-              {formatCurrency(financials.pendingPayouts)}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {financials.pendingCount} transactions awaiting payout
-            </p>
+            {financials.tenantResolved ? (
+              <>
+                <div className="text-2xl font-bold text-amber-600">
+                  {formatCurrency(financials.pendingPayouts)}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {financials.pendingCount} {financials.pendingCount === 1 ? "transaction" : "transactions"} awaiting payout
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="text-2xl font-bold text-muted-foreground">—</div>
+                <p className="text-xs text-muted-foreground">Payouts unavailable right now</p>
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -275,16 +267,18 @@ export default async function FinancialsPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {financials.commissionSplits.length > 0 
+              {/* No invented zero: with no split yet there is no average to state. */}
+              {financials.commissionSplits.length > 0
                 ? formatCurrency(
-                    financials.commissionSplits.reduce((sum, c) => sum + (c.agent_amount || 0), 0) / 
+                    financials.commissionSplits.reduce((sum, c) => sum + (c.agent_amount || 0), 0) /
                     financials.commissionSplits.length
                   )
-                : "$0"
+                : "—"
               }
             </div>
             <p className="text-xs text-muted-foreground">
-              Per transaction average
+              {/* A refused read is not "no splits" (wave 159 QZ, lane FP2 — review C P2-8). */}
+              {!financials.tenantResolved ? "Unavailable" : financials.commissionSplits.length > 0 ? "Per transaction average" : "No splits yet"}
             </p>
           </CardContent>
         </Card>
@@ -295,14 +289,24 @@ export default async function FinancialsPage() {
             <Calendar className="h-4 w-4 text-purple-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
-              {financials.recentTransactions.filter(t => 
-                t.closing_date && new Date(t.closing_date).getMonth() === new Date().getMonth()
-              ).length} deals
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Closed this month
-            </p>
+            {/* …nor is it "0 deals": over a refused read the count is unknown (review C P2-8). */}
+            {financials.tenantResolved ? (
+              <>
+                <div className="text-2xl font-bold">
+                  {financials.recentTransactions.filter(t =>
+                    t.closing_date && new Date(t.closing_date).getMonth() === new Date().getMonth()
+                  ).length} deals
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Closed this month
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="text-2xl font-bold text-muted-foreground">—</div>
+                <p className="text-xs text-muted-foreground">Unavailable</p>
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -325,8 +329,12 @@ export default async function FinancialsPage() {
         <CardContent>
           {financials.recentTransactions.length > 0 ? (
             <div className="space-y-4">
-              {financials.recentTransactions.map((tx) => (
-                <div key={tx.id} className="flex items-center justify-between p-4 border rounded-lg">
+              {financials.recentTransactions.map((tx) => {
+                // The caller's OWN split on this deal (ownSplitOf, ./financials-landing.tsx) — never `commission_splits[0]`,
+                // which on a co-listed or team deal is whichever participant's payout the database returned first.
+                const mine = ownSplitOf(tx.commission_splits as Array<{ agent_id: string | null; agent_amount: number | null; status: string | null }> | null, agentId)
+                return (
+                <div key={tx.id} className="flex flex-col gap-2 p-4 border rounded-lg sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-1">
                     <p className="font-medium">{tx.property_address || "Property Address"}</p>
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -340,22 +348,23 @@ export default async function FinancialsPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
-                    {tx.commission_splits?.[0] && (
+                    {mine && (
                       <span className="font-semibold text-emerald-700">
-                        {formatCurrency(tx.commission_splits[0].agent_amount || 0)}
+                        {formatCurrency(mine.agent_amount || 0)}
                       </span>
                     )}
                     <Badge variant={
-                      tx.commission_splits?.[0]?.status === "paid" ? "default" :
-                      tx.commission_splits?.[0]?.status === "pending" ? "secondary" : "outline"
+                      mine?.status === "paid" ? "default" :
+                      mine?.status === "pending" ? "secondary" : "outline"
                     }>
-                      {tx.commission_splits?.[0]?.status === "paid" && <CheckCircle2 className="w-3 h-3 mr-1" />}
-                      {tx.commission_splits?.[0]?.status === "pending" && <Clock className="w-3 h-3 mr-1" />}
-                      {tx.commission_splits?.[0]?.status || tx.status || "pending"}
+                      {mine?.status === "paid" && <CheckCircle2 className="w-3 h-3 mr-1" />}
+                      {mine?.status === "pending" && <Clock className="w-3 h-3 mr-1" />}
+                      {mine?.status || tx.status || "pending"}
                     </Badge>
                   </div>
                 </div>
-              ))}
+                )
+              })}
             </div>
           ) : (
             <div className="text-center py-8 text-muted-foreground">
@@ -419,56 +428,11 @@ export default async function FinancialsPage() {
       </div>
 
       {/*
-        ACCESS-LEVEL SURFACES. /dashboard/financials/team and /dashboard/financials/brokerage
-        both exist but Financial Command never linked to either, so a team lead or broker
-        landing here had no route to the view they are actually entitled to — they had to know
-        the URL. Which of these appears is decided by the kernel's accessLevel
-        (loadFinancialWorkspaceAction), not by a role string re-derived in the page. This is
-        navigation only; each destination re-authorizes on its own.
+        TOMBSTONE (wave 159 · round QZ · lane FG): the "Team Financials" / "Brokerage Financials" link cards that stood here
+        were gated on accessLevel team/brokerage/system — and those seats no longer land on this page at all: the router
+        (resolveFinancialsLanding, ./financials-landing.tsx) sends them straight to /dashboard/financials/team and
+        /dashboard/financials/brokerage. This view is personal access only, so the block could never render.
       */}
-      {(canSeeTeam || canSeeBrokerage) && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {canSeeTeam && (
-            <Link href="/dashboard/financials/team">
-              <Card className="hover:border-primary/50 transition-colors cursor-pointer h-full">
-                <CardContent className="pt-6">
-                  <div className="flex items-center gap-4">
-                    <div className="p-3 rounded-lg bg-amber-500/10">
-                      <TrendingUp className="w-6 h-6 text-amber-600" />
-                    </div>
-                    <div>
-                      <h3 className="font-semibold">Team Financials</h3>
-                      <p className="text-sm text-muted-foreground">
-                        Production and splits across your team
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </Link>
-          )}
-
-          {canSeeBrokerage && (
-            <Link href="/dashboard/financials/brokerage">
-              <Card className="hover:border-primary/50 transition-colors cursor-pointer h-full">
-                <CardContent className="pt-6">
-                  <div className="flex items-center gap-4">
-                    <div className="p-3 rounded-lg bg-rose-500/10">
-                      <DollarSign className="w-6 h-6 text-rose-500" />
-                    </div>
-                    <div>
-                      <h3 className="font-semibold">Brokerage Financials</h3>
-                      <p className="text-sm text-muted-foreground">
-                        Company-wide gross income, splits and net
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </Link>
-          )}
-        </div>
-      )}
     </div>
   )
 }

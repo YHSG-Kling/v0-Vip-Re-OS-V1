@@ -120,7 +120,7 @@ export function ExternalActiveFilesPanel({
                       {file.status.replace(/_/g, " ")}
                     </Badge>
                     <Link href={getDetailLink(file)}>
-                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
+                      <Button variant="ghost" size="sm" className="h-9 w-9 p-0 md:h-7 md:w-7">
                         <Eye className="h-4 w-4" />
                       </Button>
                     </Link>

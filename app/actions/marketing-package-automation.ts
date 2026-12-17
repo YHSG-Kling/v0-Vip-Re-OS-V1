@@ -1,16 +1,18 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { bestEffort } from "@/lib/db/best-effort"
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { isValidUUID } from "@/lib/validations"
-import { sendVendorBookingConfirmation } from "@/lib/communications"
+// TOMBSTONE (wave 158, lane 158P): the lib/communications/index.ts barrel is deleted — this was its only importer, and it
+// pulled one name. The survivor is the defining module, lib/communications/vendor-communications.tsx.
+import { sendVendorBookingConfirmation } from "@/lib/communications/vendor-communications"
 // The full syndication lifecycle, not just the first push: publish, reconcile
 // changes, and WITHDRAW when the home is no longer being marketed.
 import { syncToPlatform, updatePlatformListing, removePlatformListing } from "@/lib/platform-sync"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   getPackageServices,
   calculatePackageCost,
@@ -47,7 +49,7 @@ async function requireBrokerage(): Promise<
   | { ok: true; brokerageId: string; userId: string; agentId: string | null }
   | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { ok: false, error: "Unauthorized" }
   }
@@ -116,7 +118,7 @@ export async function activateMarketingPackage(params: {
     return await withReceipt({ brokerageId: auth.brokerageId, userId: auth.userId, agentId: auth.agentId, action: "marketing.listing_package.activate", subject: { type: "transaction", id: params.transactionId }, riskClass: "FINANCIAL", detail: { package_type: params.packageType, auto_book: !!params.autoBookServices } }, async () => {
     const { data: transaction } = await supabase
       .from("transactions")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.transactionId)
       .eq("brokerage_id", auth.brokerageId)
       .single()
@@ -576,7 +578,7 @@ async function getListingDetails(transactionId: string) {
   const supabase = await createClient()
   const { data: transaction } = await supabase
     .from("transactions")
-    .select("*, listings(*)")
+    .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
     .eq("id", transactionId)
     .single()
   return transaction?.listings || null
@@ -644,7 +646,7 @@ export async function generateListingOptimizations(transactionId: string) {
     // rows had no reader at all once fetched, so nothing replaces them.
     const { data: transaction, error: transactionError } = await supabase
       .from("transactions")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", transactionId)
       .eq("brokerage_id", auth.brokerageId)
       .maybeSingle()

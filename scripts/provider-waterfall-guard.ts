@@ -6,7 +6,9 @@
  *      minus failing providers minus providers that sell none of the MISSING fields; nothing missing → no call; a provider
  *      pending rights never appears live and appears offline only with mayCallLive=false; a seller score has NO live
  *      provider today (every seller score is a dormant vendor's);
- *   B  dormancy by construction: every dormant-pending-rights provider is ABSENT from CONTACT_PROVIDER_ROUTES, and the
+ *   B  dormancy by construction: every dormant-pending-rights provider is NEVER ROUTED LIVE — absent from
+ *      CONTACT_PROVIDER_ROUTES, or (wave 159 lane QD: Datafiniti second by owner order) present only where routeCapability
+ *      skips it with the licensing reason, derived from the router itself — and the
  *      dormant modules carry no transport (no fetch / SDK / credential read / vendor host / client import) — read from
  *      STRIPPED source, with planted positive controls; the wave-149 R19 canary's own two regexes stay clean on them;
  *   C  documented-fields mapping (lib/providers/dormant-adapters.ts): a Tracerfy skip trace never yields a seller score
@@ -44,13 +46,13 @@ const stripped = (p: string) => stripComments(readFileSync(join(ROOT, p), "utf8"
 
 async function main() {
   const sc = await import("../lib/providers/provider-scorecard")
-  const { CONTACT_PROVIDER_ROUTES } = await import("../lib/ai-isa/property-lookup-rail")
+  const { CONTACT_PROVIDER_ROUTES, routeCapability, PENDING_RIGHTS_SKIP_REASON } = await import("../lib/ai-isa/property-lookup-rail") as any
   const { mapDormantProviderResponse } = await import("../lib/providers/dormant-adapters")
 
   console.log("\nA — the capability-first waterfall rides the one router")
   const live = sc.planProviderWaterfall({ capability: "owner_contact", missingFields: ["owner_phone"], mode: "live" })
   const order = live.steps.map((s) => s.provider)
-  const routeOrder = CONTACT_PROVIDER_ROUTES.owner_contact.map((e) => e.provider).filter((p) => order.includes(p as any))
+  const routeOrder = CONTACT_PROVIDER_ROUTES.owner_contact.map((e: { provider: string }) => e.provider).filter((p: string) => order.includes(p as any))
   check("live order is the route table's order (versium → batchdata), every step live-callable", order.join(">") === "versium>batchdata" && JSON.stringify(order) === JSON.stringify(routeOrder) && live.steps.every((s) => s.mayCallLive && s.source === "route_table"), order.join(">"))
   check("a provider that sells none of the missing fields is skipped with that reason (PeopleData has no phone row)", live.skipped.some((s) => s.provider === "peopledata" && /none of the missing/.test(s.reason)))
   check("providers pending rights are skipped LIVE with the activation reason", ["tracerfy", "datazapp", "propertyradar"].every((p) => live.skipped.some((s) => s.provider === p && /blocks activation/.test(s.reason))))
@@ -71,8 +73,24 @@ async function main() {
     const routed = new Set(Object.values(routes).flat().map((e) => e.provider))
     return pending.filter((p) => routed.has(p))
   }
-  check(`every provider pending rights (${pending.join(", ")}) is absent from CONTACT_PROVIDER_ROUTES`, pending.length >= 1 && pendingRouted(CONTACT_PROVIDER_ROUTES as any).length === 0)
-  check("positive control: a planted route row for tracerfy is seen", pendingRouted({ ...(CONTACT_PROVIDER_ROUTES as any), owner_contact: [...CONTACT_PROVIDER_ROUTES.owner_contact, { provider: "tracerfy" }] }).join() === "tracerfy")
+  // Wave 159 (round QZ, lane QD): the owner ordered Datafiniti SECOND in the two contact routes while its license is pending, so
+  // "absent from the table" is no longer the rule. The rule is what absence protected: a pending-rights provider is never ROUTED
+  // LIVE. Derived from the one router over every capability — a row naming a pending provider must come back SKIPPED with the
+  // licensing reason, and the provider must never come back in the order. A provider absent from every row passes trivially.
+  const pendingRoutedLive = (activation?: Record<string, { state: string }>) => {
+    const live = new Set<string>()
+    for (const cap of Object.keys(CONTACT_PROVIDER_ROUTES)) for (const p of routeCapability(cap, {}, new Set(), activation).providers) live.add(p)
+    return pending.filter((p) => live.has(p))
+  }
+  const rowsNamingPending = Object.entries(CONTACT_PROVIDER_ROUTES as Record<string, ReadonlyArray<{ provider: string }>>).flatMap(([cap, rows]) => rows.filter((r) => (pending as string[]).includes(r.provider)).map((r) => [cap, r.provider] as const))
+  const skippedWithReason = rowsNamingPending.every(([cap, p]) => routeCapability(cap, {}, new Set()).skipped.some((s: any) => s.provider === p && s.reason === PENDING_RIGHTS_SKIP_REASON))
+  check(`every provider pending rights (${pending.join(", ")}) is never ROUTED LIVE by routeCapability; each route row naming one (${rowsNamingPending.map(([c, p]) => `${c}:${p}`).join(", ") || "none"}) comes back skipped with the licensing reason`,
+    pending.length >= 1 && pendingRoutedLive().length === 0 && skippedWithReason)
+  check("…a pending provider absent from every route row (tracerfy, datazapp, propertyradar, data_axle) stays absent — only an owner-ordered row may name one",
+    ["tracerfy", "datazapp", "propertyradar", "data_axle"].every((p) => pendingRouted(CONTACT_PROVIDER_ROUTES as any).indexOf(p as any) === -1))
+  check("positive control: a planted route row for tracerfy is seen, and a licensed simulation (datafiniti active) routes Datafiniti live — the finder sees a live pending provider",
+    pendingRouted({ ...(CONTACT_PROVIDER_ROUTES as any), owner_contact: [...CONTACT_PROVIDER_ROUTES.owner_contact, { provider: "tracerfy" }] }).includes("tracerfy" as any)
+      && pendingRoutedLive({ datafiniti: { state: "active" } }).join() === "datafiniti")
   const TRANSPORT = /\bfetch\s*\(|process\.env\b|https?:\/\/|createServiceClient|from\s+["']@\/lib\/external\/|new\s+[A-Z][A-Za-z]*Client\s*\(/
   const DORMANT_FILES = ["lib/providers/provider-scorecard.ts", "lib/providers/dormant-adapters.ts", "lib/providers/provider-pilot.ts"]
   for (const f of DORMANT_FILES) check(`${f}: no transport in stripped source`, !TRANSPORT.test(stripped(f)), (stripped(f).match(TRANSPORT) ?? [""])[0])

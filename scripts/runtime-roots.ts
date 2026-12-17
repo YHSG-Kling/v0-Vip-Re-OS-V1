@@ -124,6 +124,19 @@ export function isRootConfigFile(name: string): boolean {
   return /\.config\.[cm]?tsx?$/.test(name)
 }
 
+/**
+ * Root-level TYPE DECLARATION files (`*.d.ts`). A declaration holds types only: nothing executes it and nothing the app
+ * serves imports it, so it is never runtime. The one that matters is `next-env.d.ts`, which `next dev` / `next build`
+ * WRITE at the root and .gitignore ignores — so a checkout where the app was ever started locally held one more
+ * "runtime" file than CI's clean checkout, and every count derived here differed between the two. Found 2026-12-14: the
+ * OS coverage ledger was rendered locally after the app had been started under `next dev` (5,545 runtime files), and
+ * CI's half rendered 5,544 and called the checked-in document stale. No tracked root file is a declaration, so a clean
+ * checkout counts the same as before.
+ */
+export function isRootDeclarationFile(name: string): boolean {
+  return /\.d\.[cm]?ts$/.test(name)
+}
+
 /** Every runtime .ts/.tsx FILE sitting at the repository root (not in any directory). */
 export function rootRuntimeFiles(cwd = "."): string[] {
   let entries: string[] = []
@@ -132,7 +145,7 @@ export function rootRuntimeFiles(cwd = "."): string[] {
     .filter((name) => {
       if (name.startsWith(".")) return false
       if (!/\.(ts|tsx)$/.test(name)) return false
-      if (isRootConfigFile(name)) return false
+      if (isRootConfigFile(name) || isRootDeclarationFile(name)) return false
       let st
       try { st = statSync(join(cwd, name)) } catch { return false }
       return st.isFile()

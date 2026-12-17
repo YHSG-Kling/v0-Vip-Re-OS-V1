@@ -346,20 +346,23 @@ async function main() {
 
   // ═══ WAVE 152 (lane 152E) — compliance as a comparison and governed decision engine ═══
   const U_TC = "22222222-2222-4222-8222-222222222224", U_BROKER = U_ADMIN
+  /** The TC's transaction_coordinators ROW — what transactions.coordinator_id names (it FKs that table; this seed used to put the TC's users.id there). */
+  const TC_ROW = "22222222-2222-4222-8222-2222222222c4"
   const TXN2 = "55555555-5555-4555-8555-555555555556", OFFER2 = "44444444-4444-4444-8444-444444444445"
   const DOC_HALF = "66666666-6666-4666-8666-666666666665"
   /** A CDA-DISABLED brokerage (offers_cda false — no CDA row anywhere), one executed contract, its TC, a consistent final statement,
    *  and an UNRELATED second deal with its own open row and request (to prove it is never touched). */
-  const seed152 = (o: { statement?: Record<string, unknown>; wording?: string | null; txPrice?: unknown } = {}) => {
+  const seed152 = (o: { statement?: Record<string, unknown>; wording?: string | null; txPrice?: unknown; coordinatorActive?: boolean } = {}) => {
     const db = seed()
     const t = db.tables.transactions[0]
-    Object.assign(t, { coordinator_id: U_TC, deal_type: "buyer", contract_closing_terms: o.wording === undefined ? "on_or_before" : o.wording, closing_cost_contribution: 3_000, purchase_price: o.txPrice ?? 500_000 })
+    db.tables.transaction_coordinators.push({ id: TC_ROW, brokerage_id: B, user_id: U_TC, is_active: o.coordinatorActive !== false })
+    Object.assign(t, { coordinator_id: TC_ROW, deal_type: "buyer", contract_closing_terms: o.wording === undefined ? "on_or_before" : o.wording, closing_cost_contribution: 3_000, purchase_price: o.txPrice ?? 500_000 })
     Object.assign(db.tables.offers[0], { closing_cost_contribution: 3_000, disclosed_buyer_commission_pct: 2.5 })
     db.tables.users.push({ id: U_TC, brokerage_id: B, user_type: "tc", email: "tc@example.test" })
     db.tables.documents.push({ id: DOC_CD, brokerage_id: B, transaction_id: TXN, classification: "closing_disclosure", classification_confidence: "high", signature_completeness: null, created_at: "2026-11-20T00:00:00Z", updated_at: "2026-11-20T00:00:00Z", metadata: null,
       extracted_fields: o.statement ?? { sales_price: "500000", earnest_money_deposit: "5000", seller_credit_to_buyer: "3000", commission_buyer_broker: "12500", closing_date: "2026-12-15" } })
     db.tables.offers.push({ id: OFFER2, brokerage_id: B, agent_id: AG, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", esign_status: "fully_executed", buyer_signed_at: "2026-10-02T10:00:00Z", seller_signed_at: "2026-10-02T12:00:00Z", fully_signed_contract_received_at: "2026-10-02T12:00:00Z", transaction_id: TXN2, offer_price: 300_000, created_at: "2026-10-02T09:00:00Z" })
-    db.tables.transactions.push({ ...t, id: TXN2, offer_id: OFFER2, purchase_price: 300_000, coordinator_id: U_TC })
+    db.tables.transactions.push({ ...t, id: TXN2, offer_id: OFFER2, purchase_price: 300_000, coordinator_id: TC_ROW })
     db.tables.transaction_compliance_log.push({ id: "other-deal-row", brokerage_id: B, transaction_id: TXN2, check_type: "closing_terms.purchase_price", check_label: "other deal", status: "fail", is_blocking: true, failure_reason: "x [sig:mismatch|a|b]", created_at: "2026-11-01T00:00:00Z" })
     ;(db.tables.transaction_tasks ??= []).push({ id: "other-deal-task", brokerage_id: B, transaction_id: TXN2, title: "[Compliance correction] Purchase price matches the settlement", category: "compliance_correction", status: "pending" })
     return db
@@ -428,6 +431,14 @@ async function main() {
     const tasks = tasksOf(db)
     check("…ONE corrective request per departure, assigned to the deal's TC, naming who corrects it (the statement's issuer) — not a viewer warning",
       tasks.length === 2 && tasks.every((t) => t.assigned_user_id === U_TC && t.status === "pending" && /Who corrects it: the issuer of the settlement statement/.test(String(t.description))) && tasks.some((t) => /Purchase price/.test(String(t.title))))
+    {
+      // WAVE 159 (the coordinator crossing): "the deal's TC" is the user_id of an ACTIVE transaction_coordinators row the deal names.
+      const dbOff = seed152({ coordinatorActive: false })
+      await quiet(() => recordContractTermsVersion(dbOff as never, { brokerageId: B, rootOfferId: ROOT_OFFER, transactionId: TXN, source: "addendum", status: "executed", terms: { offer_price: 490_000 }, documentId: DOC_A, executedAt: `${day(3)}T23:59:59.999Z`, recordedBy: U_AGENT, evidence: { recorded_via: "guard", term_evidence_stated: stated(1) } }))
+      const off = tasksOf(dbOff)
+      check("NEGATIVE (wave 159) · an INACTIVE coordinator row receives nothing — the same two corrective requests still open, assigned to the deal's agent instead",
+        off.length === 2 && off.every((t) => t.assigned_user_id === U_AGENT && t.status === "pending"), off.map((t) => t.assigned_user_id).join(", "))
+    }
     check("…each request is LEDGERED by the Compliance Officer (compliance.correction_request.open, an idempotency key of the check and its values)",
       db.tables.agent_action_ledger.filter((l) => l.action === "compliance.correction_request.open").length === 2 && db.tables.agent_action_ledger.every((l) => l.action !== "compliance.correction_request.open" || (l.actor_manager_key === "compliance_officer" && String(l.idempotency_key).startsWith("compliance-correction:"))))
     // replay: the statement's scan delivered, then delivered AGAIN (a webhook / scanner retry)

@@ -38,7 +38,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { siteUrl } from "@/lib/platform/site-url"
 import { randomBytes } from "node:crypto"
-import { canInviteVendors, resolveVendorActorScope } from "@/lib/vendors/vendor-scope"
+import { canInviteVendors, recordVendorSponsorOffice, resolveVendorActorScope } from "@/lib/vendors/vendor-scope"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 /**
@@ -66,6 +66,14 @@ async function stampVendorInviteAttribution(
       `[vendor-invite] attribution stamp skipped (${error.message}) — apply migration 1106 (vendors.invited_by_user_id / invited_by_team_id) to record who brought each vendor.`,
     )
   }
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-10): THE SPONSORING OFFICE. Vendor earnings are shown to the office that
+  // sponsors the vendor, so the invite records it. The write lives beside its reader in lib/vendors/vendor-scope.ts
+  // (recordVendorSponsorOffice: the inviter's office, first sponsor wins, inside the vendor's own tenant, counted). Until the
+  // owner applies m1365 the answer is `not_recorded_yet` in words, and the reader fails closed (sponsor unknown → only the
+  // tenant owner / finance see the vendor's earnings). Never fatal to the invite: the outcome is logged by name.
+  const sponsor = await recordVendorSponsorOffice(svc, args)
+  if (!sponsor.ok) console.warn(`[vendor-invite] ${sponsor.error}`)
+  else if (sponsor.outcome === "not_recorded_yet") console.warn(`[vendor-invite] ${sponsor.note}`)
 }
 
 const INVITE_TTL_DAYS = 14

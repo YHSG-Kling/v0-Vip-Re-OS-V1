@@ -1,13 +1,15 @@
 "use client"
 
 import Link from "next/link"
+import { plainLabel, PRIORITY_LABEL } from "@/app/components/layout/plain-label"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Target, CheckCircle2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Target, CheckCircle2, UserPlus } from "lucide-react"
 import { ActionPlanCard } from "@/app/components/shared/ActionPlanCard"
 
 interface AgentNextBestActionsProps {
-  briefingActions: Array<{ priority: 'high' | 'medium' | 'low'; action: string; context?: string }>
+  briefingActions: Array<{ priority: 'high' | 'medium' | 'low'; action: string; context?: string; entity_id?: string | null }>
   dealsAtRisk: Array<{ transaction_id: string; address: string; reason?: string }>
   upcomingShowings: Array<{
     id: string
@@ -26,16 +28,46 @@ interface AgentNextBestActionsProps {
    * caller does not track it.
    */
   autopilotResolvedToday?: number | null
+  /**
+   * Titles Today's focus already states (the page passes the brief's priority titles). The same task used to repeat in
+   * Today's focus and again here (wave 159, lane FB: "Confirm appraisal appointment" four to five times); an item stated
+   * above is left out here.
+   */
+  excludeTitles?: string[]
+  /** The size of the agent's book, so an empty card can tell a new account from a clear day. Omitted = unknown. */
+  bookSize?: { contacts: number; activeDeals: number }
+}
+
+/** One spelling for comparing two action titles: case, spacing and a trailing period never make a task "different". */
+function titleKey(title: string | null | undefined): string {
+  return String(title ?? "").trim().toLowerCase().replace(/\s+/g, " ").replace(/[.!]+$/, "")
+}
+
+/** Keep the first of each (task, deal-or-contact) pair, and drop any whose title is already stated above. */
+function distinctBy<T>(rows: T[], keyOf: (row: T) => string, titleOf: (row: T) => string, stated: Set<string>): T[] {
+  const seen = new Set<string>()
+  return rows.filter((row) => {
+    const key = keyOf(row)
+    if (stated.has(titleKey(titleOf(row))) || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 export function AgentNextBestActions({
-  briefingActions,
+  briefingActions: briefingActionsIn,
   dealsAtRisk,
   upcomingShowings,
-  actionPlans,
+  actionPlans: actionPlansIn,
   onResolveAutopilot,
-  autopilotResolvedToday
+  autopilotResolvedToday,
+  excludeTitles,
+  bookSize,
 }: AgentNextBestActionsProps) {
+  const stated = new Set((excludeTitles ?? []).map(titleKey).filter(Boolean))
+  const briefingActions = distinctBy(briefingActionsIn, (a) => `${titleKey(a.action)}|${a.entity_id ?? ""}`, (a) => a.action, stated)
+  const actionPlans = actionPlansIn ? distinctBy(actionPlansIn, (p) => `${titleKey(p.title)}|${p.contact_id ?? ""}`, (p) => p.title, stated) : actionPlansIn
+  const statedAbove = briefingActionsIn.length + (actionPlansIn?.length ?? 0) > briefingActions.length + (actionPlans?.length ?? 0)
   const highPriorityActions = briefingActions.filter(a => a.priority === 'high')
   const otherActions = briefingActions.filter(a => a.priority !== 'high')
 
@@ -63,10 +95,27 @@ export function AgentNextBestActions({
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="text-center py-8">
-            <CheckCircle2 className="h-12 w-12 text-green-600 mx-auto mb-3" />
-            <p className="text-foreground font-medium">Your pipeline is clear. Great work today.</p>
-          </div>
+          {/* An empty card never celebrates (wave 159, lane FB): an account with no contacts got "Your pipeline is clear. Great
+              work today." It now says what is true and offers the first step. */}
+          {bookSize && bookSize.contacts === 0 ? (
+            <div className="space-y-3 py-6 text-center">
+              <UserPlus className="mx-auto h-10 w-10 text-muted-foreground" aria-hidden="true" />
+              <p className="font-medium text-foreground">No contacts yet.</p>
+              <p className="text-sm text-muted-foreground">Your next actions are built from your contacts and deals.</p>
+              <Button asChild size="sm" className="w-full sm:w-auto">
+                <Link href="/crm/contacts/new">Add your first contact</Link>
+              </Button>
+            </div>
+          ) : (
+            <div className="py-6 text-center">
+              <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-muted-foreground" aria-hidden="true" />
+              <p className="text-sm text-muted-foreground">
+                {statedAbove
+                  ? "Nothing else is waiting on you. Your next step is in Today's focus above."
+                  : "Nothing is waiting on you right now. New tasks, showings and follow-ups appear here."}
+              </p>
+            </div>
+          )}
         </CardContent>
       </Card>
     )
@@ -86,9 +135,9 @@ export function AgentNextBestActions({
           <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 border-l-4 border-l-red-500 rounded-lg p-3">
             <p className="text-xs font-semibold text-red-700 dark:text-red-400 uppercase mb-2">Urgent</p>
             {dealsAtRisk.map((deal) => (
-              <div key={deal.transaction_id} className="flex items-center justify-between py-1">
-                <div>
-                  <p className="text-sm font-medium">{deal.address}</p>
+              <div key={deal.transaction_id} className="flex items-center justify-between gap-2 py-1">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{deal.address}</p>
                   {deal.reason && <p className="text-xs text-muted-foreground">{deal.reason}</p>}
                 </div>
                 <Link href={`/dashboard/transactions/${deal.transaction_id}`} className="text-xs text-primary hover:underline">
@@ -104,9 +153,9 @@ export function AgentNextBestActions({
           <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 border-l-4 border-l-amber-500 rounded-lg p-3">
             <p className="text-xs font-semibold text-amber-700 dark:text-amber-400 uppercase mb-2">Today</p>
             {upcomingFiltered.map((showing) => (
-              <div key={showing.id} className="flex items-center justify-between py-1">
-                <div>
-                  <p className="text-sm font-medium">{showing.listing?.address || 'Showing'}</p>
+              <div key={showing.id} className="flex items-center justify-between gap-2 py-1">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{showing.listing?.address || 'Showing'}</p>
                   <p className="text-xs text-muted-foreground">
                     {showing.contact ? `${showing.contact.first_name} ${showing.contact.last_name}` : 'Client'} ·{' '}
                     {new Date(showing.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
@@ -132,8 +181,8 @@ export function AgentNextBestActions({
             <p className="text-xs font-semibold text-blue-700 dark:text-blue-400 uppercase mb-2">AI Recommends</p>
             {otherActions.map((action, idx) => (
               <div key={idx} className="py-1">
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="text-[10px]">{action.priority}</Badge>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className="text-xs">{plainLabel(PRIORITY_LABEL, action.priority == null ? null : String(action.priority))}</Badge>
                   <p className="text-sm font-medium">{action.action}</p>
                 </div>
                 {action.context && <p className="text-xs text-muted-foreground mt-0.5">{action.context}</p>}

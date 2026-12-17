@@ -127,7 +127,7 @@ export async function raiseMilestoneOverdue(
   svc: any,
   input: { brokerageId: string; milestoneId: string; source: "deadline_monitor" | "copilot"; now?: Date; actorUserId?: string | null },
   deps: {
-    notify?: (p: Parameters<NotificationService["notifyMilestoneOverdue"]>[0]) => Promise<void>
+    notify?: (p: Parameters<NotificationService["notifyMilestoneOverdue"]>[0]) => Promise<{ notified: number; error?: string } | void>
     activity?: (p: Parameters<ActivityFactory["createMilestoneActivity"]>[0]) => Promise<unknown>
     suggest?: (p: { brokerageId: string; userId: string; transactionId: string; milestoneId: string; title: string; daysOverdue: number }) => Promise<void>
   } = {},
@@ -170,26 +170,34 @@ export async function raiseMilestoneOverdue(
       await (deps.activity ?? ((p) => activityFactory.createMilestoneActivity(p)))({
         transactionId: txn.id, brokerageId: input.brokerageId, milestoneType: "overdue", assignedTo: txn.agent_id, priority: "high",
       })
-      await (deps.notify ?? ((p) => notificationService.notifyMilestoneOverdue(p)))({
-        transactionId: txn.id, brokerageId: input.brokerageId, agentId: txn.agent_id, milestoneName: m.milestone_name,
-        propertyAddress: txn.id, // address resolved downstream from transaction record
-        isCritical,
+      // WHO IS TOLD: the deal's people, resolved by the notifier from the deal itself (lib/transactions/notification-service.ts
+      // resolveDealNoticeRecipients — the agent through agents.user_id, the ACTIVE coordinators through the one coordinator
+      // crossing, the property address from the deal row). This passed `agentId: txn.agent_id` — an agents.id, used as a
+      // users.id recipient, so the notice reached nobody (CLAUDE.md §3) — and the deal's uuid as its address.
+      const sent = await (deps.notify ?? ((p) => notificationService.notifyMilestoneOverdue(p)))({
+        transactionId: txn.id, brokerageId: input.brokerageId, milestoneName: m.milestone_name, isCritical,
       })
+      const notified = sent && typeof sent.notified === "number" ? sent.notified : 0
+      if (sent?.error) console.error(`[deadline-monitor] overdue notice for ${m.id} told nobody: ${sent.error}`)
       if (deps.suggest) {
-        // The card goes to the deal's agent (transactions.agent_id is agents-class → agents.user_id, §3); the finder's own user
-        // is the fallback only when the deal has no agent row in the tenant.
+        // The card goes to the deal's agent (transactions.agent_id is agents-class → agents.user_id through
+        // lib/kernel/agent-identity.ts, tenant-pinned, §3); the finder's own user is the fallback only when the deal has NO agent
+        // with a login in the tenant. A refused read is not "no agent": no card, said — never someone else's card.
         let userId: string | null = null
+        let agentUnreadable = false
         if (txn.agent_id) {
-          const { data: ag } = await svc.from("agents").select("user_id").eq("id", txn.agent_id).eq("brokerage_id", input.brokerageId).maybeSingle()
-          userId = (ag?.user_id as string | null) ?? null
+          const { resolveUserIdsForAgentRecords } = await import("@/lib/kernel/agent-identity")
+          const agents = await resolveUserIdsForAgentRecords(svc, input.brokerageId, [txn.agent_id])
+          if (!agents.ok) { agentUnreadable = true; console.error(`[deadline-monitor] overdue card for ${m.id} not written — ${agents.error}`) }
+          else userId = agents.userIdByAgentId.get(txn.agent_id) ?? null
         }
-        userId = userId ?? input.actorUserId ?? null
+        userId = agentUnreadable ? null : userId ?? input.actorUserId ?? null
         if (userId) {
           try { await deps.suggest({ brokerageId: input.brokerageId, userId, transactionId: txn.id, milestoneId: m.id, title: m.title ?? m.milestone_name, daysOverdue }) }
           catch (e) { console.error(`[deadline-monitor] overdue card not written for ${m.id}:`, e instanceof Error ? e.message : e) }
         }
       }
-      return { decision: "raised", notified: 1, detail: `${m.milestone_name} ${daysOverdue}d overdue` }
+      return { decision: "raised", notified, detail: `${m.milestone_name} ${daysOverdue}d overdue — ${notified} told` }
     },
     {
       settle: (o) => ({ status: "executed", outcome: `notified:${o.notified}` }),
@@ -240,14 +248,14 @@ async function sendWarning(
     metadata:    { milestone_name: milestone.milestone_name, target_date: milestone.target_date, hours_until: Math.round(hoursUntil) },
   })
   
-  // Notify agent + TC
-  await notificationService.notifyMilestoneWarning({
+  // Notify the deal's agent + coordinators — resolved by the notifier from the deal (resolveDealNoticeRecipients); this used to
+  // pass the deal's agents.id as a users.id recipient and the deal's uuid as its address (CLAUDE.md §3).
+  const sent = await notificationService.notifyMilestoneWarning({
     transactionId: txn.id,
     brokerageId: txn.brokerage_id,
-    agentId: txn.agent_id,
     milestoneName: milestone.milestone_name,
-    propertyAddress: txn.id,
     dueDate: milestone.target_date,
     hoursUntilDue: Math.round(hoursUntil),
   })
+  if (sent.error) console.error(`[deadline-monitor] milestone warning for ${milestone.id} told nobody: ${sent.error}`)
 }

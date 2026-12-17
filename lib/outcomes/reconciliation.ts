@@ -36,7 +36,9 @@
 //                 than allowing a lane with no proof to look like a proven one.
 //
 // PURE — no I/O — so every provider status mapping and every verdict is unit-tested
-// without a database or a vendor.
+// without a database or a vendor. ONE exception, said here: countCampaignDeliveryEvidence
+// (bottom of the campaign section) reads through a client the CALLER passes — this file
+// still imports nothing and holds no client, so it stays loadable anywhere (159K2 follow-up 3).
 
 /**
  * The lanes an outcome can travel. Matches the dispatchers, not the UI copy.
@@ -162,6 +164,66 @@ export const TRUTH_SOURCES: Record<OutcomeChannel, TruthSource> = {
 /** Does this lane have any way to be proven at all? */
 export function isVerifiable(channel: OutcomeChannel): boolean {
   return TRUTH_SOURCES[channel].source !== null
+}
+
+/**
+ * WAVE 159 (lane 159K2, follow-up 2) — AN E-MAIL CAMPAIGN'S CLAIMS NAME THE CAMPAIGN.
+ *
+ * The campaign sender (lib/marketing/email-campaign-sender.ts) wrote the number of messages the mail provider ACCEPTED into
+ * email_campaigns.delivered_count, and the Command Center read that as "Delivered". A hand-over is not a delivery. The ledger
+ * already tells the two apart per message (a claim opens `pending` at dispatch; only a provider delivery event confirms it), so
+ * the claim for a campaign message now carries the campaign as its entity — and the campaign's delivered number is COUNTED from
+ * its confirmed claims (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery), never written by the sender.
+ * PURE. Anything that is not the campaign sender, or a campaign id that is not a uuid (entity_id is a uuid column), keeps the
+ * plain per-message entity it always had.
+ */
+export const EMAIL_CAMPAIGN_CLAIM_ENTITY = "email_campaign" as const
+/** Follow-up 3: a NEWSLETTER's claims name the newsletter too (both newsletter send paths carry metadata.newsletter_campaign_id —
+ *  app/api/cron/publish-newsletters/route.ts and app/actions/ai-newsletter.ts), so its delivery is counted the same way. */
+export const NEWSLETTER_CAMPAIGN_CLAIM_ENTITY = "newsletter_campaign" as const
+/** Every claim entity that names a campaign. newsletter_sends is shared by both kinds (the e-mail campaign sender files its
+ *  broadcast sends there under the e-mail campaign's id), so a reader keyed by campaign id asks both. */
+export const CAMPAIGN_CLAIM_ENTITIES: readonly string[] = [EMAIL_CAMPAIGN_CLAIM_ENTITY, NEWSLETTER_CAMPAIGN_CLAIM_ENTITY]
+const CLAIM_ENTITY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export function emailClaimEntity(p: { systemSource?: string | null; metadata?: Record<string, unknown> | null }): { entityType: string; entityId: string | null } {
+  const campaignId = p.metadata?.campaign_id
+  if (p.systemSource === "email_campaign" && typeof campaignId === "string" && CLAIM_ENTITY_UUID.test(campaignId)) {
+    return { entityType: EMAIL_CAMPAIGN_CLAIM_ENTITY, entityId: campaignId }
+  }
+  const newsletterId = p.metadata?.newsletter_campaign_id
+  if (p.systemSource === "newsletter" && typeof newsletterId === "string" && CLAIM_ENTITY_UUID.test(newsletterId)) {
+    return { entityType: NEWSLETTER_CAMPAIGN_CLAIM_ENTITY, entityId: newsletterId }
+  }
+  return { entityType: "email", entityId: null }
+}
+
+/** What a reader says when a campaign was handed to the mail provider and no delivery event has arrived. */
+export const DELIVERY_NOT_CONFIRMED_WORDS = "Sent, delivery not yet confirmed"
+
+/**
+ * THE ONE COUNT OF A CAMPAIGN'S DELIVERY EVIDENCE (follow-up 3) — the e-mail campaign roll-up
+ * (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery), the newsletter analytics (app/actions/ai-newsletter.ts
+ * getNewsletterAnalytics) and the topic ROI brief (lib/content-intel/topic-intelligence.ts) all count through here, so
+ * "delivered" means one thing everywhere: claims the PROVIDER confirmed (a delivered, open or click event). `handedOver` is every
+ * claim opened for the campaign — what the mail provider accepted, confirmed or not.
+ * Reads through the caller's client, pinned to the caller's tenant (from ITS session — never a parameter a user supplies).
+ * Fail closed: no tenant, no campaign id, a refused read or an unreadable count is a refusal, never a zero.
+ * BLIND SPOT: only a message SendGrid carried opens a claim, so a send through another provider is never confirmed here.
+ */
+export async function countCampaignDeliveryEvidence(
+  db: { from: (table: string) => any },
+  p: { brokerageId: string | null | undefined; campaignId: string | null | undefined },
+): Promise<{ ok: true; confirmed: number; handedOver: number } | { ok: false; refusal: string }> {
+  if (!p.brokerageId) return { ok: false, refusal: "no tenant — delivery confirmations are not read without one" }
+  if (!p.campaignId) return { ok: false, refusal: "no campaign — delivery confirmations are not read without one" }
+  const claims = () => db.from("outcome_reconciliations").select("id", { count: "exact", head: true })
+    .eq("brokerage_id", p.brokerageId).eq("channel", "email").in("entity_type", [...CAMPAIGN_CLAIM_ENTITIES]).eq("entity_id", p.campaignId)
+  const [confirmed, all] = await Promise.all([claims().eq("verdict", "confirmed"), claims()])
+  for (const r of [confirmed, all]) if (r?.error) return { ok: false, refusal: `the delivery confirmations could not be read: ${r.error.message ?? "refused"}` }
+  const counted = (r: { count?: number | null; data?: unknown }): number | null => (typeof r?.count === "number" ? r.count : Array.isArray(r?.data) ? r.data.length : null)
+  const c = counted(confirmed), a = counted(all)
+  if (c === null || a === null) return { ok: false, refusal: "the delivery confirmations returned no count" }
+  return { ok: true, confirmed: c, handedOver: a }
 }
 
 export interface OutcomeClaim {
@@ -336,7 +398,7 @@ const LEDGER_TO_OUTCOME_CHANNEL: Readonly<Record<string, OutcomeChannel>> = Obje
 export const UNKNOWN_MATCH_WINDOW_MIN = 15
 export const UNKNOWN_ABANDON_HOURS = 72
 
-export interface UnknownActionRow { id: string; channel: string | null; subject_type: string; subject_id: string | null; provider_ref: string | null; created_at: string; detail?: Record<string, unknown> | null }
+export interface UnknownActionRow { id: string; channel: string | null; subject_type: string; subject_id: string | null; provider_ref: string | null; created_at: string; detail?: Record<string, unknown> | null; /** wave 157 (157C): the ledger action — a social publish is never abandoned to failed. */ action?: string | null }
 export interface ClaimRow { id: string; channel: string; provider_ref: string | null; contact_id: string | null; lead_id: string | null; claimed_at: string; verdict: ReconciliationVerdict }
 export interface UnknownSettlement { status: "executed" | "failed"; outcome: string; providerRef: string | null; error: string | null }
 
@@ -364,6 +426,15 @@ export function settleUnknownAction(row: UnknownActionRow, claims: readonly Clai
   // or held as a visible exception there, and never abandoned to 'failed' here (owner B10: outcome unknown is neither failed
   // nor delivered, and "a later cycle may act again" is exactly the silent second solicitation the ruling forbids).
   if (isSendRecoveryHeld(row.detail)) return null
+  // WAVE 157 (lane 157C round 2, owner D17 ruling 4): a SOCIAL PUBLISH whose outcome is unknown is never relabelled 'failed' after
+  // the abandon window — that let a person's later reschedule post it a second time. It stays 'unknown' ("check the destination")
+  // until lib/social/coordinated-posting.ts reconciles it against the provider (the publish cron, or the retry door).
+  if (row.action === "marketing.social.publish") return null
+  // WAVE 159 round Z (lane ZB, Z19): a provider SIDE EFFECT whose outcome is unknown (a dial, a payout, a signature request, an
+  // order, a filing, a render) — or any row send recovery already made a person's exception — is never relabelled 'failed'
+  // either: its retry reuses the same idempotency key, and the ledger re-claims a 'failed' key, so the label WAS the second
+  // act. It stays 'unknown' until provider evidence settles it; past the window settleUnknownActions hands it to a person once.
+  if (isUnknownOutcomeHeld(row)) return null
   if (Number.isFinite(startedAt) && now.getTime() - startedAt >= UNKNOWN_ABANDON_HOURS * 3_600_000) {
     return { status: "failed", outcome: "reconcile_no_evidence", providerRef: row.provider_ref, error: `no provider record within ${UNKNOWN_ABANDON_HOURS}h proves this left — settled failed; a later cycle may act again` }
   }
@@ -475,6 +546,46 @@ export type SendRecoveryDecision =
   | { action: "cancel"; why: string }
   | { action: "backoff"; why: string }
   | { action: "exception"; why: string }
+
+// ─── Z19 — THE SIDE-EFFECT DOORS (wave 159 round Z, lane ZB) ─────────────────────────────────────────────────────────────────
+// Every ledger action that sends, posts, pays, signs, files, orders or renders through a provider. Each door's own claim already
+// refuses to act on an 'unknown' receipt (withActionLedger → kind "unknown", or the door's own provider lookup); what made a
+// second act possible was the 72h abandon rule turning that 'unknown' into 'failed', which the ledger then re-claims under the
+// SAME key. A door listed here keeps 'unknown' until provider evidence (a reconciled_* match) settles it; past the abandon
+// window it is escalated ONCE to a person (settleUnknownActions — the Exception Center reads self_heal_events). A new provider
+// side effect joins this list, or its unknown outcome is abandoned like a plain write.
+export const UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS: Readonly<Record<string, { act: "send" | "post" | "pay" | "sign" | "file" | "order" | "render"; reconciledBy: string }>> = Object.freeze({
+  "comms.voice.call": { act: "send", reconciledBy: "send recovery makes it a person's exception, and the dialer refuses to repeat an unknown call" },
+  "marketing.social.publish": { act: "post", reconciledBy: "the social reconciler checks the destination network" },
+  "vendor.payout.transfer": { act: "pay", reconciledBy: "the payout is re-sent only under its own Stripe idempotency key, after its reconcile" },
+  "transaction.buyer_agreement.dispatch_for_signature": { act: "sign", reconciledBy: "a person (the e-sign provider console)" },
+  "transaction.title_order.create": { act: "file", reconciledBy: "a person (the title vendor)" },
+  "reputation.closing_gift.provider_order": { act: "order", reconciledBy: "the gift provider's idempotency key; a person confirms" },
+  "listing.prelisting_box_kit.ship": { act: "order", reconciledBy: "the box-kit order's own outcome-unknown read; a person confirms" },
+  "video.did.render": { act: "render", reconciledBy: "the D-ID job id on the receipt; a person confirms" },
+})
+
+/** PURE. Must the 72h abandon rule leave this unknown row alone? A send intent (send recovery owns it), a row send recovery
+ *  already made a visible exception (a person owns it), or a provider side effect from UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS.
+ *  Module-private: settleUnknownAction is its one caller (scripts/wave159-zb-guard.ts drives it through settleUnknownActions). */
+function isUnknownOutcomeHeld(row: { action?: string | null; detail?: Record<string, unknown> | null }): boolean {
+  if (isSendRecoveryHeld(row.detail)) return true
+  const rec = row.detail?.["send_recovery"] as { exception?: unknown } | undefined
+  if (rec && rec.exception) return true
+  return !!row.action && Object.prototype.hasOwnProperty.call(UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS, row.action)
+}
+
+/** PURE. The ONE escalation a held side effect earns: past the abandon window, not owned by another recoverer (send recovery's
+ *  intent or exception, the social reconciler), and not escalated before. Returns the plain-English reason, or null. */
+export function unknownOutcomeEscalation(row: UnknownActionRow, now: Date): string | null {
+  if (!row.action || !Object.prototype.hasOwnProperty.call(UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS, row.action)) return null
+  if (row.action === "marketing.social.publish" || isSendRecoveryHeld(row.detail) || row.detail?.["send_recovery"]) return null
+  if ((row.detail?.["unknown_hold"] as { escalated_at?: unknown } | undefined)?.escalated_at) return null
+  const startedAt = Date.parse(row.created_at)
+  if (!Number.isFinite(startedAt) || now.getTime() - startedAt < UNKNOWN_ABANDON_HOURS * 3_600_000) return null
+  const door = UNKNOWN_OUTCOME_SIDE_EFFECT_ACTIONS[row.action]
+  return `outcome unknown for ${UNKNOWN_ABANDON_HOURS}h: no provider record proves this ${door.act} happened or did not — it is NOT retried automatically; a person checks (${door.reconciledBy}) and then repeats or closes it`
+}
 
 /** Is this ledger detail a send intent recovery owns (so the 72h abandon rule must leave it alone)? */
 export function isSendRecoveryHeld(detail: Record<string, unknown> | null | undefined): boolean {

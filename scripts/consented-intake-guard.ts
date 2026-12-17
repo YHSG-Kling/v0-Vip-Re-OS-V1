@@ -233,6 +233,9 @@ async function main() {
       enrichment_profile: { field_provenance: { gender: { source: "batchdata", capability: "property.enrich_datasets", retrievedAt: "2026-10-01T00:00:00Z", matchConfidence: "0.92", purpose: "enrichment" } } } }],
     protected_research_attributes: [{ id: "pr-1", brokerage_id: A, contact_id: "c-r", provider: "versium", capability: "person.online_audience", source_field: "Religion", attribute_value: "R1", attribute_class: "religion", basis: "vendor_modeled", match_confidence: "household", retrieved_at: "2026-09-01T00:00:00Z" }],
     agent_action_ledger: [],
+    // Wave 159 (159A4): a broker / admin reader's tenant read asks the one list scope, which needs the seat to SIT in the
+    // tenant (a users row) — a single-office tenant's admin is tenant-wide there.
+    users: [{ id: "u-ad", brokerage_id: A, user_type: "admin" }, { id: "u-broker", brokerage_id: A, user_type: "broker" }],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
   G.__147A.svc = rs
   const now = new Date("2026-10-31T00:00:00Z")

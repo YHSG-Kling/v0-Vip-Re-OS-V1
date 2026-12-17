@@ -5,7 +5,7 @@ import { DefaultChatTransport } from "ai"
 import { useEffect, useRef, useState, useCallback } from "react"
 import { Send, X, MessageCircle, Loader2, Phone, ArrowLeft } from "lucide-react"
 import { getMessageText } from "@/lib/ai/get-message-text"
-import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
+import { AutomatedAssistantNotice, ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
 
 interface WidgetIdentity {
   assistant_name: string
@@ -383,6 +383,7 @@ export default function WidgetChatClient({
   return (
     <div className="flex flex-col h-screen bg-white font-sans text-sm">
       {header}
+      <AutomatedAssistantNotice brandName={brokerageName || "our brokerage"} className="px-3 pt-2 text-xs text-gray-600" />
 
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
         {messages.length === 0 && (

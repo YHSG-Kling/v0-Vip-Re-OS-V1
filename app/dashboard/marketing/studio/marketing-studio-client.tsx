@@ -8,11 +8,12 @@ import { MarketingOpsPanel } from "./components/marketing-ops-panel"
 import { ReadinessTrendsPanel } from "./components/readiness-trends-panel"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+// EmailCampaignSendButton: merged into this file from app/dashboard/marketing/studio/email-campaign-send-button.tsx (wave 157, lane 157P) — see the end of this file.
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -41,7 +42,6 @@ import {
   Eye,
   Edit,
   Trash2,
-  Link2,
   FileText,
   Video,
   Mail,
@@ -90,13 +90,25 @@ import {
 import { getMailCampaigns } from "@/app/actions/direct-mail"
 import { getMyMarketingCadencePolicies, type MarketingCadencePolicyRow } from "@/app/actions/marketing-cadence-policy"
 import { createCampaignSequence, createSequenceStep, deleteCampaignSequence } from "@/app/actions/campaign-sequences"
-import { getCampaignRegistry, registerCampaignSource, type ContentSourceItem } from "@/lib/marketing/campaign-registry"
+// TOMBSTONE (wave 159, lane 159K2 — orphan doctrine §1.1): the Registry tab that listed 7 source tables and linked an item to a
+// campaign through registerCampaignSource was a DUPLICATE of the Content & Channel Command Center (its index is a superset). The
+// link step was merged onto the survivor first — app/dashboard/marketing/studio/components/content-command-center.tsx
+// linkToCampaign (the "Link to a campaign" panel, registerCampaignSource + listLinkableCampaigns) — then the tab was removed.
 import { listAvailableQrCodes, type QrLinkInfo } from "@/lib/marketing/qr-asset-linker"
 // TYPE-ONLY: lib/marketing/tracked-qr.ts is `server-only` (it holds the service client), so a
 // value import would crash this client component at load. The types are erased at compile time,
 // and they are what keeps the option lists below from drifting out of the live CHECK vocabularies
 // — an option whose value is not in the union is a build error, not a runtime refused insert.
 import type { QrPurpose, QrDestinationType } from "@/lib/marketing/tracked-qr"
+import { CHANNEL_LABEL, plainLabel, STATUS_LABEL, CAMPAIGN_TYPE_LABEL } from "@/app/components/layout/plain-label"
+import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
+
+// 159K2 follow-up 3: the "New Campaign" types come from the live CHECK — the same array the campaign door enforces
+// (lib/kernel/marketing.ts MARKETING_CAMPAIGN_TYPES) — so the picker cannot offer a type the door refuses. It used to offer
+// listing / brand / event / seasonal, none of which the database accepts. A stored type reads through CAMPAIGN_TYPE_LABEL
+// (a legacy value as its own words), shown read-only, never offered.
+const CAMPAIGN_TYPE_OPTIONS = (CHECK_VOCABULARIES.marketing_campaigns?.campaign_type ?? []).map((value) => ({ value, label: plainLabel(CAMPAIGN_TYPE_LABEL, value) }))
+const campaignTypeWord = (value: string | null | undefined): string => plainLabel(CAMPAIGN_TYPE_LABEL, value, "No type recorded")
 
 /** qr_codes.purpose CHECK — the full live set. */
 const QR_PURPOSE_OPTIONS: Array<{ value: QrPurpose; label: string }> = [
@@ -122,6 +134,17 @@ const QR_DESTINATION_OPTIONS: Array<{ value: QrDestinationType; label: string }>
   { value: "anniversary_video", label: "Anniversary Video" },
   { value: "other",             label: "Other" },
 ]
+const qrPurposeLabel = (v: string | null | undefined) => QR_PURPOSE_OPTIONS.find((o) => o.value === v)?.label ?? studioWord(v)
+const qrDestinationLabel = (v: string | null | undefined) => QR_DESTINATION_OPTIONS.find((o) => o.value === v)?.label ?? studioWord(v)
+
+// Wave 159 (159K2, COPY-AUDIT rows for this file): a stored status / type key is shown through ONE word map, never as the raw
+// key. A key the map does not know reads as a plain sentence-case phrase; an empty one says so instead of going blank.
+// TOMBSTONE (wave 159, lane 159K2 — CLAUDE.md §6 one vocabulary, orphan doctrine §1.1): this file briefly carried its own
+// STUDIO_WORDS map, a second English for the same stored statuses. Survivor: app/components/layout/plain-label.ts:34
+// plainLabel + STATUS_LABEL (lane 159K1, the shell's ONE display vocabulary). Every key STUDIO_WORDS spelled either has the same
+// meaning there or reads through plainLabel's sentence-case fallback ("changes_requested" → "Changes requested"), so nothing
+// the map rendered now renders as a key. `studioWord` stays only as the call-site name, with this file's "Not set" fallback.
+const studioWord = (key: string | null | undefined, fallback = "Not set"): string => plainLabel(STATUS_LABEL, key?.trim(), fallback)
 import { predictPerformanceAction, getUserContextForPrediction } from "@/app/actions/content-prediction"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
 import { PredictionWidget, type PredictionData } from "@/app/components/prediction-widget"
@@ -134,6 +157,7 @@ import dynamic from "next/dynamic"
 const ContentLab = dynamic(() => import("@/app/content-studio/content-studio-client"), { ssr: false })
 const CONTENT_LAB_SECTIONS = ["link-to-video", "ideas", "keywords", "repurpose", "video"] as const
 const ContentCommandCenter = dynamic(() => import("./components/content-command-center"), { ssr: false }); const CalculatorStudio = dynamic(() => import("@/app/components/calculators/CalculatorStudio"), { ssr: false }) // wave 156H: calculator artifacts
+const ArtifactPdfStudio = dynamic(() => import("./components/artifact-pdf-studio"), { ssr: false }) // wave 157D: Create → Book / Presentation
 import { CampaignLauncherPanel } from "@/app/dashboard/marketing/studio/components/ad-os/campaign-launcher-panel"
 import { CompetitorWatchPanel } from "@/app/dashboard/marketing/studio/components/ad-os/competitor-watch-panel"
 import { RepurposeEnginePanel } from "@/app/dashboard/marketing/studio/components/ad-os/repurpose-engine-panel"
@@ -207,11 +231,11 @@ interface Comment {
   author?: { first_name: string; last_name: string }
 }
 
+// The Overview tab's two lists. The four counters this carried (campaignsByStatus, totalCampaigns, assetsByApproval,
+// totalAssets) left with the KPI tiles they fed — round QZ lane FD's tombstone below names the survivors, and
+// getMarketingStudioDashboard's own tombstone (app/actions/marketing-studio.ts) records the reads that went with them.
+// Kept at the same line count so the line citations into this file below do not move.
 interface DashboardData {
-  campaignsByStatus: Record<string, number>
-  totalCampaigns: number
-  assetsByApproval: Record<string, number>
-  totalAssets: number
   upcomingEvents: CalendarEvent[]
   pendingTasks: Task[]
 }
@@ -228,6 +252,8 @@ interface MarketingStudioClientProps {
   /** `?campaign=<uuid>` — server-validated (page.tsx). Opens that campaign's
    *  detail dialog once per mount, on the campaigns tab. */
   initialCampaignId?: string | null
+  /** `?design=gallery&for=&listing=` — shape-checked (page.tsx); opens the Design Studio's gallery on the Command tab. */
+  initialGallery?: { purpose: string | null; listingId: string | null } | null
 }
 
 /**
@@ -240,7 +266,7 @@ function describeCadence(label: string, row: MarketingCadencePolicyRow | null): 
   return `${label}: auto ${row.cadence}${day}`
 }
 
-export default function MarketingStudioClient({ userId: userIdProp, agentId: agentIdProp, brokerageId: brokerageIdProp, userRole, initialTab = "overview", initialCampaignId = null }: MarketingStudioClientProps) {
+export default function MarketingStudioClient({ userId: userIdProp, agentId: agentIdProp, brokerageId: brokerageIdProp, userRole, initialTab = "overview", initialCampaignId = null, initialGallery = null }: MarketingStudioClientProps) {
   const { toast } = useToast()
   const [activeTab, setActiveTab] = useState(initialTab)
   // Once-per-mount guard for the ?campaign= deep-link (pattern:
@@ -286,13 +312,17 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
 
   // Dialog states
   const [isCreateCampaignOpen, setIsCreateCampaignOpen] = useState(false)
+  // round QZ (lane FD): whether the Command Center has nothing in it yet (null until it has read) — its ONE empty state then carries
+  // "New campaign", and the hero's trigger steps aside so the empty page offers one primary and one secondary action
+  const [commandEmpty, setCommandEmpty] = useState<boolean | null>(null)
+  const openNewCampaign = () => setIsCreateCampaignOpen(true)
   const [isCreateAssetOpen, setIsCreateAssetOpen] = useState(false)
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false)
   // TOMBSTONE (orphan doctrine §1.3, unread-state-census) — `isRegistryOpen`
-  // was never read: the registry is not a dialog, it is the "registry"
-  // TabsContent below (survivor: the `activeTab === "registry"` tab, ~line
-  // 3392), and linking a registry item to a campaign happens inline there
-  // via the per-item <Select>, not a modal this flag could have gated.
+  // was never read: the registry was never a dialog. Linking an item to a
+  // campaign now lives in the Command Center (wave 159, 159K2 — survivor:
+  // app/dashboard/marketing/studio/components/content-command-center.tsx:241
+  // linkToCampaign), not a modal this flag could have gated.
   const [isQrLinkOpen, setIsQrLinkOpen] = useState(false)
   const [selectedAssetForQr, setSelectedAssetForQr] = useState<string | null>(null)
   const [qrLinkError, setQrLinkError] = useState<string | null>(null)
@@ -340,8 +370,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   // Newsletter template preview (the chevron on every template row)
   const [previewTemplate, setPreviewTemplate] = useState<any | null>(null)
 
-  // Registry data
-  const [registryItems, setRegistryItems] = useState<ContentSourceItem[]>([])
   const [availableQrCodes, setAvailableQrCodes] = useState<any[]>([])
   
   // Prediction widget state
@@ -532,7 +560,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   // Form states
   const [newCampaign, setNewCampaign] = useState({
     campaignName: "",
-    campaignType: "brand" as const,
+    campaignType: "", // chosen from the live types below; an empty choice is refused in words by the door
     budgetTotal: 0,
     scheduledStartAt: "",
     scheduledEndAt: "",
@@ -678,11 +706,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
     if (result.success) setCalendarEvents(result.events)
   }
 
-  async function loadRegistry() {
-    const result = await getCampaignRegistry({ limit: 50 })
-    if (result.success) setRegistryItems(result.items)
-  }
-
   async function loadQrCodes() {
     const result = await listAvailableQrCodes()
     if (result.success) setAvailableQrCodes(result.qrCodes)
@@ -749,7 +772,9 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   // right here already renders email_campaigns rows.
   //
   // This does NOT breach surface/studio-does-not-send. That rule keeps EGRESS
-  // off this screen — no sendEmailCampaign, no dispatchEmail, no sendCampaignNow.
+  // off this screen — no dispatchEmail, no sendCampaignNow. (Wave 157, owner D26:
+  // the manual send is a product door now; it lives in EmailCampaignSendButton (end of this file)
+  // and reaches only the gated sendEmailCampaign, which hands off to the one sender.)
   // Scheduling performs no send: it writes status='scheduled' + send_date, and
   // the send-email-campaigns cron does the delivery through the consent-gated
   // dispatcher. Scheduling IS the consent-gated path. Deleting sends nothing.
@@ -1189,7 +1214,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
         setIsCreateCampaignOpen(false)
         setNewCampaign({
           campaignName: "",
-          campaignType: "brand",
+          campaignType: "",
           budgetTotal: 0,
           scheduledStartAt: "",
           scheduledEndAt: "",
@@ -1367,18 +1392,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
       }
     } catch (err) {
       toast({ title: "Failed to create calendar event", description: err instanceof Error ? err.message : "Unknown error", variant: "destructive" })
-    }
-  }
-
-  async function handleRegisterSource(item: ContentSourceItem, campaignId: string) {
-    const result = await registerCampaignSource({
-      campaignId,
-      sourceTable: item.sourceTable,
-      sourceId: item.id,
-      assetName: item.title,
-    })
-    if (result.success) {
-      loadAssets()
     }
   }
 
@@ -1628,6 +1641,13 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
       toast({ title: "Sequence name required", variant: "destructive" })
       return
     }
+    // OC-28: a video is something MADE, not a way to reach someone — a "make a video" step with no channel step after it would
+    // make a video nobody receives. Refused before anything is written.
+    const undelivered = omnichannelSteps.findIndex((s, i) => s.type === "video" && !omnichannelSteps.slice(i + 1).some((n) => n.type !== "video" && n.type !== "wait"))
+    if (undelivered >= 0) {
+      toast({ title: "Add a step that sends the video", description: `Step ${undelivered + 1} makes a video, but no email, text, social or mail step after it sends it.`, variant: "destructive" })
+      return
+    }
     setIsCreatingOmnichannel(true)
     setOmnichannelSuccess(null)
     try {
@@ -1740,24 +1760,27 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
           label="Email campaign draft"
           hint="Find your new draft in the Campaigns tab — refine the body, run brand-voice + compliance checks, then send."
         />
-        {/* Header */}
-        <Card className="border-2 shadow-lg bg-gradient-to-r from-violet-50 to-fuchsia-50 dark:from-violet-950/20 dark:to-fuchsia-950/20">
-          <CardHeader>
+        {/* Header — round QZ (lane FD): the page title is the shell header's; the hero keeps the h1 for the outline but does not
+            print "Marketing Studio" a second time, wears the app's primary token instead of violet, and its "New Campaign" is a
+            secondary action (the Command Center's "Design Studio" is the page's one primary). While the Command Center is EMPTY,
+            its one empty state offers "New campaign" itself, so the hero's trigger steps aside (the dialog stays mounted). */}
+        <Card className="border shadow-sm bg-card">
+          <CardHeader className="py-4">
             <div className="flex items-center justify-between flex-wrap gap-4">
-              <div className="flex items-center gap-4">
-                <div className="rounded-2xl bg-violet-600 p-3">
-                  <Megaphone className="h-8 w-8 text-white" />
+              <div className="flex min-w-0 items-center gap-4">
+                <div className="rounded-2xl bg-primary p-3">
+                  <Megaphone className="h-6 w-6 text-primary-foreground" aria-hidden />
                 </div>
-                <div>
-                  <h1 className="text-3xl lg:text-4xl font-bold text-foreground">Marketing Studio</h1>
-                  <p className="text-muted-foreground">
-                    Unified command center for campaigns, assets, and content scheduling
+                <div className="min-w-0">
+                  <h1 className="sr-only">Marketing Studio</h1>
+                  <p className="text-sm text-muted-foreground">
+                    Campaigns, content and their schedule in one place
                   </p>
                   {cadence && (
                     <p className="text-xs text-muted-foreground mt-1">
                       {describeCadence("Newsletter", cadence.newsletter)} ·{" "}
                       {describeCadence("Social", cadence.social)}{" "}
-                      <a href="/settings/blog-cadence" className="text-violet-700 hover:underline">
+                      <a href="/settings/blog-cadence" className="font-medium text-primary underline-offset-2 hover:underline">
                         Change
                       </a>
                     </p>
@@ -1766,12 +1789,14 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
               </div>
               <div className="flex items-center gap-2">
                 <Dialog open={isCreateCampaignOpen} onOpenChange={setIsCreateCampaignOpen}>
-                  <DialogTrigger asChild>
-                    <Button className="bg-violet-600 hover:bg-violet-700">
-                      <Plus className="mr-2 h-4 w-4" />
-                      New Campaign
-                    </Button>
-                  </DialogTrigger>
+                  {activeTab === "command" && commandEmpty ? null : (
+                    <DialogTrigger asChild>
+                      <Button variant="outline">
+                        <Plus className="mr-2 h-4 w-4" />
+                        New Campaign
+                      </Button>
+                    </DialogTrigger>
+                  )}
                   <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                       <DialogTitle>Create New Campaign</DialogTitle>
@@ -1790,17 +1815,15 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         <Label>Campaign Type</Label>
                         <Select
                           value={newCampaign.campaignType}
-                          onValueChange={(v) => setNewCampaign({ ...newCampaign, campaignType: v as any })}
+                          onValueChange={(v) => setNewCampaign({ ...newCampaign, campaignType: v })}
                         >
                           <SelectTrigger>
-                            <SelectValue />
+                            <SelectValue placeholder="Choose a campaign type" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="listing">Listing</SelectItem>
-                            <SelectItem value="brand">Brand</SelectItem>
-                            <SelectItem value="recruitment">Recruitment</SelectItem>
-                            <SelectItem value="event">Event</SelectItem>
-                            <SelectItem value="seasonal">Seasonal</SelectItem>
+                            {CAMPAIGN_TYPE_OPTIONS.map((t) => (
+                              <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </div>
@@ -1831,7 +1854,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                           </Select>
                         </div>
                       </div>
-                      <Button onClick={handleCreateCampaign} className="w-full bg-violet-600 hover:bg-violet-700">
+                      <Button onClick={handleCreateCampaign} disabled={!newCampaign.campaignType} className="w-full">
                         Create Campaign
                       </Button>
                     </div>
@@ -1842,213 +1865,131 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
           </CardHeader>
         </Card>
 
-        {/* Quick Stats */}
+        {/* round QZ (lane FD) TOMBSTONE — the four legacy KPI tiles (Active Campaigns, Pending Approval, Total Assets, Upcoming
+            Events) and the "Your studio is ready for launch / Create First Campaign" block that sat here are GONE. They counted
+            getMarketingStudioDashboard's campaigns and assets, a different source from the content index the Command Center counts,
+            so one screen read "Pending Approval 0" beside "Awaiting approval 1" and "Total Assets 0" beside "Everything 4" (reviewer B).
+            Survivors, one counter each: pieces and approvals — the Command Center's stage strip over its content index
+            (components/content-command-center.tsx, `stageCount`); live campaigns — the Ops tab's health strip
+            (components/marketing-ops-panel.tsx:55, "Active Campaigns"); upcoming events — the Overview tab's list below (the
+            `dashboard?.upcomingEvents` card); the empty studio — the Command Center's ONE empty state ("Open the Design Studio" /
+            "New campaign"). The dashboard read still loads for the Overview tab, and a refused read is still said here. */}
         {dashboardError && (
           <div className="rounded-lg border border-yellow-200 bg-yellow-50 dark:bg-yellow-950/20 dark:border-yellow-800 px-4 py-3 flex items-center gap-3 text-sm text-yellow-800 dark:text-yellow-200">
             <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>Dashboard metrics could not be loaded: {dashboardError}. Other Studio features are still available.</span>
+            <span>The studio overview could not be loaded: {dashboardError}. Other Studio features are still available.</span>
           </div>
         )}
-        {dashboard && (() => {
-          const activeCampaigns = dashboard.campaignsByStatus.live ?? 0
-          const pendingApproval = dashboard.assetsByApproval.pending ?? 0
-          const totalAssets = dashboard.totalAssets
-          const upcomingEventsCount = dashboard.upcomingEvents.length
-          const isEmpty = dashboard.totalCampaigns === 0 && totalAssets === 0
-
-          return (
-            <>
-              {isEmpty && (
-                <div className="rounded-xl border-2 border-dashed border-violet-200 dark:border-violet-800 bg-violet-50/50 dark:bg-violet-950/10 p-8 text-center space-y-3">
-                  <Rocket className="h-10 w-10 text-violet-400 mx-auto" />
-                  <h3 className="font-semibold text-lg text-foreground">Your studio is ready for launch</h3>
-                  <p className="text-muted-foreground text-sm max-w-sm mx-auto">
-                    Create your first campaign and upload assets to start tracking performance here.
-                  </p>
-                  <Button
-                    className="bg-violet-600 hover:bg-violet-700 mt-2"
-                    onClick={() => setIsCreateCampaignOpen(true)}
-                  >
-                    <Plus className="mr-2 h-4 w-4" />
-                    Create First Campaign
-                  </Button>
-                </div>
-              )}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <Card>
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Active Campaigns</p>
-                        <p className="text-2xl font-bold">{activeCampaigns}</p>
-                        {dashboard.totalCampaigns > 0 && activeCampaigns === 0 && (
-                          <p className="text-xs text-muted-foreground mt-0.5">{dashboard.totalCampaigns} total</p>
-                        )}
-                      </div>
-                      <div className="h-12 w-12 rounded-lg bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
-                        <Play className="h-6 w-6 text-green-600" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Pending Approval</p>
-                        <p className="text-2xl font-bold">{pendingApproval}</p>
-                      </div>
-                      <div className="h-12 w-12 rounded-lg bg-yellow-100 dark:bg-yellow-900/30 flex items-center justify-center">
-                        <Clock className="h-6 w-6 text-yellow-600" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Total Assets</p>
-                        <p className="text-2xl font-bold">{totalAssets}</p>
-                      </div>
-                      <div className="h-12 w-12 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
-                        <Image className="h-6 w-6 text-blue-600" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Upcoming Events</p>
-                        <p className="text-2xl font-bold">{upcomingEventsCount}</p>
-                      </div>
-                      <div className="h-12 w-12 rounded-lg bg-violet-100 dark:bg-violet-900/30 flex items-center justify-center">
-                        <CalendarIcon className="h-6 w-6 text-violet-600" />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-            </>
-          )
-        })()}
 
         {/* Main Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-4 md:grid-cols-7 lg:grid-cols-7 gap-1 h-auto bg-muted p-2 rounded-xl">
+          {/* round QZ (lane FD): three columns below sm (at 390 the active "Command Center" overflowed its quarter cell onto "Content Lab"),
+              labels wrap inside their cell, and the active tab wears the app's primary token, not violet */}
+          <TabsList className="grid w-full grid-cols-3 sm:grid-cols-4 md:grid-cols-7 gap-1 h-auto bg-muted p-2 rounded-xl">
             <TabsTrigger
               value="ad-os"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Rocket className="h-4 w-4" />
-              <span className="text-xs">Ad OS</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Ad OS</span>
             </TabsTrigger>
             <TabsTrigger
               value="overview"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <LayoutDashboard className="h-4 w-4" />
-              <span className="text-xs">Overview</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Overview</span>
             </TabsTrigger>
             <TabsTrigger
               value="campaigns"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Megaphone className="h-4 w-4" />
-              <span className="text-xs">Campaigns</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Campaigns</span>
             </TabsTrigger>
             <TabsTrigger
               value="assets"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Image className="h-4 w-4" />
-              <span className="text-xs">Assets</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Assets</span>
             </TabsTrigger>
             <TabsTrigger
               value="calendar"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <CalendarIcon className="h-4 w-4" />
-              <span className="text-xs">Calendar</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Calendar</span>
             </TabsTrigger>
             <TabsTrigger
               value="newsletters"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Mail className="h-4 w-4" />
-              <span className="text-xs">Newsletters</span>
-            </TabsTrigger>
-            <TabsTrigger
-              value="registry"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
-            >
-              <Link2 className="h-4 w-4" />
-              <span className="text-xs">Registry</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Newsletters</span>
             </TabsTrigger>
             <TabsTrigger
               value="qr"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <QrCode className="h-4 w-4" />
-              <span className="text-xs">QR Links</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">QR Links</span>
             </TabsTrigger>
             <TabsTrigger
               value="mail"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Truck className="h-4 w-4" />
-              <span className="text-xs">Direct Mail</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Direct Mail</span>
             </TabsTrigger>
             <TabsTrigger
               value="blog"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Newspaper className="h-4 w-4" />
-              <span className="text-xs">Blog</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Blog</span>
             </TabsTrigger>
             <TabsTrigger
               value="podcast"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Mic className="h-4 w-4" />
-              <span className="text-xs">Podcast</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Podcast</span>
             </TabsTrigger>
             <TabsTrigger
               value="omnichannel"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Sparkles className="h-4 w-4" />
-              <span className="text-xs">Omnichannel</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Omnichannel</span>
             </TabsTrigger>
             <TabsTrigger
               value="ops"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Activity className="h-4 w-4" />
-              <span className="text-xs">Ops</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Ops</span>
             </TabsTrigger>
             <TabsTrigger
               value="lab"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Sparkles className="h-4 w-4" />
-              <span className="text-xs">Content Lab</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Content Lab</span>
             </TabsTrigger>
             <TabsTrigger
               value="command"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Search className="h-4 w-4" />
-              <span className="text-xs">Command Center</span>
+              <span className="text-xs whitespace-normal leading-tight text-center">Command Center</span>
             </TabsTrigger>
           </TabsList>
 
           {/* Content and Channel Command Center (wave 154, lane 154G2 — G7): one scoped index of every canonical content
               record, with each action calling its existing writer. Loaded on demand so the studio entry stays light. */}
           <TabsContent value="command" className="space-y-6">
-            {activeTab === "command" && <ContentCommandCenter />}{activeTab === "command" && <CalculatorStudio />}
+            {activeTab === "command" && <ContentCommandCenter initialGallery={initialGallery} onNewCampaign={openNewCampaign} onEmptyChange={setCommandEmpty} />}{activeTab === "command" && <ArtifactPdfStudio />}{activeTab === "command" && <CalculatorStudio />}
           </TabsContent>
 
           {/* Content Lab — the legacy content-studio body, mounted (lane 85E). */}
@@ -2121,7 +2062,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                 {format(new Date(event.scheduled_at), "MMM d, yyyy 'at' h:mm a")}
                               </p>
                             </div>
-                            <Badge variant="outline">{event.event_type}</Badge>
+                            <Badge variant="outline">{studioWord(event.event_type)}</Badge>
                           </div>
                         ))}
                       </div>
@@ -2187,9 +2128,9 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         <div className="flex items-start justify-between mb-2">
                           <Badge className={getStatusColor(campaign.status)}>
                             {getStatusIcon(campaign.status)}
-                            <span className="ml-1">{campaign.status}</span>
+                            <span className="ml-1">{studioWord(campaign.status)}</span>
                           </Badge>
-                          <Badge variant="outline">{campaign.campaign_type}</Badge>
+                          <Badge variant="outline">{campaignTypeWord(campaign.campaign_type)}</Badge>
                         </div>
                         <h4 className="font-semibold mb-1">{campaign.campaign_name}</h4>
                         {campaign.listing && (
@@ -2245,10 +2186,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                       <div className="flex items-start justify-between mb-3">
                         <Badge className={getStatusColor(campaign.status)}>
                           {getStatusIcon(campaign.status)}
-                          <span className="ml-1 capitalize">{campaign.status.replace("_", " ")}</span>
+                          <span className="ml-1">{studioWord(campaign.status)}</span>
                         </Badge>
-                        <Badge variant="outline" className="capitalize">
-                          {campaign.campaign_type}
+                        <Badge variant="outline">
+                          {campaignTypeWord(campaign.campaign_type)}
                         </Badge>
                       </div>
                       <h3 className="font-semibold text-lg mb-1">{campaign.campaign_name}</h3>
@@ -2554,7 +2495,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                       const asset = assets.find((a) => a.id === r.contentId)
                       return (
                         <div key={r.contentId} className="text-xs rounded border px-2 py-1.5">
-                          <span className="font-medium">{asset?.asset_name ?? r.contentId}</span>
+                          <span className="font-medium">{asset?.asset_name ?? "An asset not in this list"}</span>
                           <span className="text-muted-foreground"> — {r.blockingReasons.join("; ") || "blocked"}</span>
                         </div>
                       )
@@ -2593,10 +2534,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                       <div className="flex items-start justify-between mb-2">
                         <Badge className={getStatusColor(asset.approval_status)}>
                           {getStatusIcon(asset.approval_status)}
-                          <span className="ml-1 capitalize">{asset.approval_status}</span>
+                          <span className="ml-1">{studioWord(asset.approval_status)}</span>
                         </Badge>
                         <Badge variant="outline" className="capitalize">
-                          {asset.asset_type.replace("_", " ")}
+                          {studioWord(asset.asset_type)}
                         </Badge>
                       </div>
                       <h4 className="font-medium mb-1 line-clamp-1">{asset.asset_name}</h4>
@@ -2944,10 +2885,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         <CardContent className="pt-6">
                           <div className="flex items-start justify-between mb-2">
                             <Badge variant="outline" className="capitalize">
-                              {event.event_type.replace(/_/g, " ")}
+                              {studioWord(event.event_type)}
                             </Badge>
                             <Badge className={event.status === "scheduled" ? "bg-blue-100 text-blue-700" : "bg-green-100 text-green-700"}>
-                              {event.status}
+                              {studioWord(event.status)}
                             </Badge>
                           </div>
                           <h4 className="font-semibold mb-1">{event.title}</h4>
@@ -3051,6 +2992,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                     </div>
                   )}
 
+                  <StandingAutomationPanel segments={audienceSegments} />
+
                   {emailCampaigns.length === 0 ? (
                     <p className="text-muted-foreground text-center py-6 text-sm">
                       No email campaigns yet — create one to get started.
@@ -3073,9 +3016,9 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                 </p>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <Badge className={getStatusColor(c.status || "draft")}>{c.status || "draft"}</Badge>
+                                <Badge className={getStatusColor(c.status || "draft")}>{studioWord(c.status || "draft")}</Badge>
                                 <Badge variant="outline" className="text-xs capitalize">
-                                  {(c.approval_status || "pending").replace("_", " ")}
+                                  {studioWord(c.approval_status || "pending")}
                                 </Badge>
                                 <Button
                                   variant="ghost"
@@ -3128,6 +3071,16 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                   )}
                                   {c.status === "scheduled" ? "Reschedule" : "Schedule"}
                                 </Button>
+                                {/* D26 (wave 157, lane 157O.3): the manual send — the gated door, never a provider call here. */}
+                                <EmailCampaignSendButton
+                                  campaignId={c.id}
+                                  campaignName={c.campaign_name}
+                                  version={c.updated_at ?? null}
+                                  onDone={(message) => {
+                                    toast({ title: "Campaign sent", description: message })
+                                    void loadEmailCampaigns()
+                                  }}
+                                />
                               </div>
                             )}
                           </div>
@@ -3178,7 +3131,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                   <CardContent>
                     <div className="flex items-center gap-2">
                       <span className="text-3xl font-bold">{subscriberCount.toLocaleString()}</span>
-                      <Badge variant="outline" className="text-green-600">Active</Badge>
+                      <Badge variant="outline" className="text-green-700">Active</Badge>
                     </div>
                   </CardContent>
                 </Card>
@@ -3295,14 +3248,14 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                     variant={render.status === "failed" ? "destructive" : "outline"}
                                     className="text-xs capitalize"
                                   >
-                                    video: {render.status === "completed" ? "completed (no url)" : render.status}
+                                    Video: {render.status === "completed" ? "finished, no file yet" : studioWord(render.status).toLowerCase()}
                                   </Badge>
                                 )
                               ) : (
                                 <span className="text-xs text-muted-foreground">no video</span>
                               )}
                               <Badge className={getStatusColor(campaign.status || "draft")}>
-                                {campaign.status || "draft"}
+                                {studioWord(campaign.status || "draft")}
                               </Badge>
                               {campaign.open_rate && (
                                 <span className="text-xs text-muted-foreground">
@@ -3424,70 +3377,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
             )}
           </TabsContent>
 
-          {/* Registry Tab */}
-          <TabsContent value="registry" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Link2 className="h-5 w-5 text-violet-600" />
-                  Content Registry
-                </CardTitle>
-                <CardDescription>
-                  Link existing content (newsletters, social posts, videos) to campaigns
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="flex items-center gap-4 mb-6">
-                  <Input
-                    placeholder="Search registry..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="max-w-xs h-9 text-sm"
-                  />
-                  <Button onClick={loadRegistry} variant="outline" size="sm">
-                    <Search className="mr-2 h-4 w-4" />
-                    {registryItems.length === 0 ? "Load Registry" : "Refresh"}
-                  </Button>
-                </div>
-                {registryItems.length > 0 && (
-                  <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {registryItems.filter((item) => {
-                      if (!searchQuery.trim()) return true
-                      const q = searchQuery.toLowerCase()
-                      return item.title?.toLowerCase().includes(q) || item.previewText?.toLowerCase().includes(q) || item.sourceTable?.toLowerCase().includes(q)
-                    }).map((item) => (
-                      <Card key={`${item.sourceTable}-${item.id}`} className="bg-muted/30">
-                        <CardContent className="pt-4">
-                          <div className="flex items-start justify-between mb-2">
-                            <Badge variant="outline" className="capitalize text-xs">
-                              {item.sourceTable.replace("_", " ")}
-                            </Badge>
-                            <Badge className={getStatusColor(item.status)}>{item.status}</Badge>
-                          </div>
-                          <h4 className="font-medium mb-1 line-clamp-1">{item.title}</h4>
-                          {item.previewText && (
-                            <p className="text-sm text-muted-foreground line-clamp-2 mb-3">{item.previewText}</p>
-                          )}
-                          <Select onValueChange={(campaignId) => handleRegisterSource(item, campaignId)}>
-                            <SelectTrigger className="h-8 text-xs">
-                              <SelectValue placeholder="Link to campaign" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {campaigns.map((c) => (
-                                <SelectItem key={c.id} value={c.id}>
-                                  {c.campaign_name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
+          {/* Registry tab: merged into the Command tab (wave 159, 159K2) — see the TOMBSTONE at the campaign-registry import. */}
 
           {/* QR Links Tab */}
           <TabsContent value="qr" className="space-y-4">
@@ -3530,8 +3420,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                             <div className="flex-1 min-w-0">
                               <h4 className="font-medium truncate">{qr.label}</h4>
                               <p className="text-sm text-muted-foreground">
-                                {qr.purpose}
-                                {qr.destinationType ? ` · ${qr.destinationType.replace(/_/g, " ")}` : ""}
+                                {qrPurposeLabel(qr.purpose)}
+                                {qr.destinationType ? ` · ${qrDestinationLabel(qr.destinationType)}` : ""}
                               </p>
                               <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
                                 <span>{qr.scanCount} scans</span>
@@ -3648,7 +3538,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                   <Card key={campaign.id} className="hover:shadow-md transition-shadow">
                     <CardContent className="pt-5">
                       <div className="flex items-start justify-between mb-2">
-                        <Badge variant="outline" className="capitalize">{campaign.status}</Badge>
+                        <Badge variant="outline">{studioWord(campaign.status)}</Badge>
                         {campaign.quantity && (
                           <span className="text-xs text-muted-foreground">{campaign.quantity} pieces</span>
                         )}
@@ -3808,10 +3698,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                               : "bg-gray-100 text-gray-700"
                           }
                         >
-                          {ep.status}
+                          {studioWord(ep.status)}
                         </Badge>
                         {ep.category && (
-                          <Badge variant="outline" className="capitalize text-xs">{ep.category}</Badge>
+                          <Badge variant="outline" className="text-xs">{studioWord(ep.category)}</Badge>
                         )}
                       </div>
                       <h4 className="font-semibold line-clamp-2 mb-1">{ep.title}</h4>
@@ -3947,7 +3837,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                             </div>
                             <div className="grid grid-cols-2 gap-2">
                               <div className="space-y-1">
-                                <Label className="text-xs">Type</Label>
+                                <Label className="text-xs">Step</Label>
                                 <Select
                                   value={step.type}
                                   onValueChange={(v) => updateOmnichannelStep(step.id, { type: v as OmnichannelStep["type"] })}
@@ -3956,14 +3846,27 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
-                                    <SelectItem value="email">Email</SelectItem>
-                                    <SelectItem value="sms">SMS</SelectItem>
-                                    <SelectItem value="social_post">Social Post</SelectItem>
-                                    {/* R9 (wave 155, 155D): video is an ARTIFACT, not a channel — this step MAKES the video; an
-                                        email / SMS / portal step delivers it. (campaign_sequence_steps.channel is a step-kind list.) */}
-                                    <SelectItem value="video">Make a video (artifact — delivered by a following step)</SelectItem>
-                                    <SelectItem value="direct_mail">Direct Mail</SelectItem>
-                                    <SelectItem value="wait">Wait / Delay</SelectItem>
+                                    {/* OC-28 (owner, 2026-12-07; R9 wave 155): a VIDEO IS AN ARTIFACT, NOT A CHANNEL. The list is two
+                                        groups — how a step reaches the person (a channel) and what a step makes (an artifact). A video
+                                        step makes the video; a following channel step delivers it (handleCreateOmnichannelSequence
+                                        refuses a sequence where nothing delivers it). campaign_sequence_steps.channel stays the stored
+                                        step-kind list ("video" is one of its CHECK values); only the words and the grouping changed. */}
+                                    <SelectGroup>
+                                      <SelectLabel>Send on a channel</SelectLabel>
+                                      {/* the channel words are THE one map (app/components/layout/plain-label.ts CHANNEL_LABEL, 159K2 / CLAUDE.md §6) */}
+                                      <SelectItem value="email">{plainLabel(CHANNEL_LABEL, "email")}</SelectItem>
+                                      <SelectItem value="sms">{plainLabel(CHANNEL_LABEL, "sms")}</SelectItem>
+                                      <SelectItem value="social_post">{plainLabel(CHANNEL_LABEL, "social")}</SelectItem>
+                                      <SelectItem value="direct_mail">{plainLabel(CHANNEL_LABEL, "direct_mail")}</SelectItem>
+                                    </SelectGroup>
+                                    <SelectGroup>
+                                      <SelectLabel>Make something</SelectLabel>
+                                      <SelectItem value="video">Make a video (a later step sends it)</SelectItem>
+                                    </SelectGroup>
+                                    <SelectGroup>
+                                      <SelectLabel>Timing</SelectLabel>
+                                      <SelectItem value="wait">Wait before the next step</SelectItem>
+                                    </SelectGroup>
                                   </SelectContent>
                                 </Select>
                               </div>
@@ -4062,7 +3965,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                     </p>
                   )}
                   <Badge variant="outline" className="mt-2 text-xs capitalize">
-                    {selectedAssetForPrediction.asset_type.replace("_", " ")}
+                    {studioWord(selectedAssetForPrediction.asset_type)}
                   </Badge>
                 </div>
               )}
@@ -4772,7 +4675,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                 </div>
               ))}
               {qrLinkError && (
-                <p className="text-sm text-red-600 bg-red-50 rounded-md p-2">{qrLinkError}</p>
+                <p className="text-sm text-red-700 bg-red-50 rounded-md p-2">{qrLinkError}</p>
               )}
             </div>
           </DialogContent>
@@ -4802,15 +4705,15 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
               </div>
             ) : campaignDetailError ? (
-              <p className="text-sm text-red-600 bg-red-50 rounded-md p-3">{campaignDetailError}</p>
+              <p className="text-sm text-red-700 bg-red-50 rounded-md p-3">{campaignDetailError}</p>
             ) : campaignDetail ? (
               <ScrollArea className="max-h-[60vh]">
                 <div className="space-y-5 pr-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge className={getStatusColor(campaignDetail.status)}>
-                      <span className="capitalize">{String(campaignDetail.status).replace("_", " ")}</span>
+                      <span>{studioWord(campaignDetail.status == null ? null : String(campaignDetail.status))}</span>
                     </Badge>
-                    <Badge variant="outline" className="capitalize">{campaignDetail.campaign_type}</Badge>
+                    <Badge variant="outline">{campaignTypeWord(campaignDetail.campaign_type == null ? null : String(campaignDetail.campaign_type))}</Badge>
                     {Number(campaignDetail.budget_total) > 0 && (
                       <Badge variant="outline">
                         ${campaignDetail.budget_spent ?? 0} / ${campaignDetail.budget_total} spent
@@ -4829,7 +4732,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         {campaignDetail.assets.map((a: any) => (
                           <div key={a.id} className="flex items-center justify-between text-sm rounded-md bg-muted/30 px-2 py-1.5">
                             <span className="truncate">{a.asset_name}</span>
-                            <Badge variant="outline" className="capitalize text-xs">{a.approval_status}</Badge>
+                            <Badge variant="outline" className="text-xs">{studioWord(a.approval_status)}</Badge>
                           </div>
                         ))}
                       </div>
@@ -4899,7 +4802,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                   assigned
                                 </Badge>
                               )}
-                              <Badge variant="outline" className="capitalize text-xs">{t.status}</Badge>
+                              <Badge variant="outline" className="text-xs">{studioWord(t.status)}</Badge>
                             </div>
                           </div>
                         ))}
@@ -4981,8 +4884,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
             {previewTemplate && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="capitalize">
-                    {previewTemplate.approval_status ?? previewTemplate.status ?? "unknown"}
+                  <Badge variant="outline">
+                    {studioWord(previewTemplate.approval_status ?? previewTemplate.status, "Unknown")}
                   </Badge>
                   {previewTemplate.is_default && <Badge variant="outline">Default</Badge>}
                   {previewTemplate.version_number != null && (
@@ -5063,6 +4966,148 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
           </DialogContent>
         </Dialog>
       </div>
+    </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/dashboard/marketing/studio/email-campaign-send-button.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { useTransition } from "react"
+import { sendEmailCampaign } from "@/app/actions/email-campaigns"
+// "Send now" for ONE email campaign (wave 157, lane 157O.3 — owner D26: the manual email send is a real product door). It calls
+// app/actions/email-campaigns.ts sendEmailCampaign ONLY — the gated door (the campaign's own people or a tenant admin, the session
+// tenant, one receipt per campaign) that hands the campaign to the ONE sender the send-email-campaigns cron also uses, so every
+// message still rides the consent-gated dispatchEmail. Nothing here sends by itself and nothing here talks to a provider.
+// The person confirms first; the server's refusal is shown verbatim (a missing sender, an empty audience, the copy check), and
+// the button stays so they can fix the cause and send again. A campaign already sending or sent never shows the button.
+
+// WAVE 159 resume (lane 159A3, owner ruling OC-4): the button also hands the server the campaign's version as this row shows it
+// (`updated_at`) — a compliance officer's send is a recorded, version-checked write and is refused if the campaign changed since.
+function EmailCampaignSendButton({ campaignId, campaignName, version, onDone }: { campaignId: string; campaignName: string; version?: string | null; onDone: (message: string) => void }) {
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  const send = () => {
+    if (!window.confirm(`Send "${campaignName}" now to its audience? This cannot be undone.`)) return
+    setError(null)
+    startTransition(async () => {
+      const result = await sendEmailCampaign(campaignId, undefined, undefined, { expectedVersion: version ?? null })
+      if (!result?.success) {
+        setError((result as { error?: string })?.error ?? "The campaign was not sent.")
+        return
+      }
+      const r = result as { sent?: number; failed?: number; recipientCount?: number }
+      onDone(typeof r.sent === "number" ? `Sent to ${r.sent} of ${r.recipientCount ?? r.sent} recipients${r.failed ? ` (${r.failed} not delivered)` : ""}.` : "Campaign sent.")
+    })
+  }
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <Button size="sm" className="h-8" disabled={pending} onClick={send}>
+        {pending ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Send className="h-3.5 w-3.5 mr-1.5" />}
+        Send now
+      </Button>
+      {error ? <span className="text-xs text-destructive">{error}</span> : null}
+    </span>
+  )
+}
+
+// ═══ WAVE 159 (lane Y11, gate N27 — owner ruling DG-08 / G159-N22): THE STANDING AUTOMATION POLICY SCREEN ═══
+// The two doors lane Y10 built (app/actions/email-campaigns.ts recordStandingEmailAutomationPolicy / revokeStandingEmailAutomationPolicy)
+// had no screen, so no approver could ever authorize the class a scheduled send needs — every scheduled send stayed HELD_UNAPPROVED.
+// This is that screen. A brokerage approver (broker, admin, compliance officer) signs ONE exact class: purposes, audience, templates (never free-written copy),
+// senders, a per-send recipient ceiling, a start and an expiry. The scheduler is the EXECUTOR only; consent and suppression are still
+// checked per recipient at send time. The server refuses anyone who is not an approver and shows its reason verbatim.
+function StandingAutomationPanel({ segments }: { segments: Array<{ segmentId: string; memberCount: number }> }) {
+  const [state, setState] = useState<Awaited<ReturnType<typeof import("@/app/actions/email-campaigns").listStandingEmailAutomationPolicies>> | null>(null)
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const [purposes, setPurposes] = useState<string[]>([])
+  const [templateIds, setTemplateIds] = useState<string[]>([])
+  const [segmentIds, setSegmentIds] = useState<string[]>([])
+  const [subscriberList, setSubscriberList] = useState(false)
+  const [maxRecipients, setMaxRecipients] = useState("500")
+  const [effectiveFrom, setEffectiveFrom] = useState("")
+  const [expiresAt, setExpiresAt] = useState("")
+  const [revokeWhy, setRevokeWhy] = useState("")
+  const PURPOSE_CHOICES: Array<[string, string]> = [["one_off", "One-off"], ["drip", "Drip"], ["segmented", "Segmented"], ["event_triggered", "Event-triggered"]]
+  const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
+
+  const refresh = () => {
+    import("@/app/actions/email-campaigns").then(({ listStandingEmailAutomationPolicies }) => listStandingEmailAutomationPolicies()).then(setState)
+  }
+  useEffect(() => { refresh() }, [])
+
+  const sign = () => {
+    setError(null)
+    startTransition(async () => {
+      const { recordStandingEmailAutomationPolicy } = await import("@/app/actions/email-campaigns")
+      const r = await recordStandingEmailAutomationPolicy({
+        purposes, segmentIds, subscriberList, templateIds, senders: ["brokerage"], maxRecipients: Number(maxRecipients),
+        effectiveFrom: effectiveFrom ? new Date(effectiveFrom).toISOString() : "", expiresAt: expiresAt ? new Date(expiresAt).toISOString() : "",
+      })
+      if (!r.success) setError(r.error)
+      else refresh()
+    })
+  }
+  const revoke = (id: string) => {
+    setError(null)
+    startTransition(async () => {
+      const { revokeStandingEmailAutomationPolicy } = await import("@/app/actions/email-campaigns")
+      const r = await revokeStandingEmailAutomationPolicy(id, revokeWhy)
+      if (!r.success) setError(r.error)
+      else { setRevokeWhy(""); refresh() }
+    })
+  }
+
+  const loaded = state && state.success ? state : null
+  return (
+    <div className="rounded-lg border p-3 space-y-3">
+      <div>
+        <p className="text-sm font-semibold">Standing automation</p>
+        <p className="text-xs text-muted-foreground">
+          A broker, admin or compliance officer can pre-approve one exact class of scheduled email — the templates, audience, senders and a recipient ceiling —
+          for a limited time. Without one, a scheduled campaign is held until a person approves it. Each recipient&apos;s consent and opt-outs are still checked at send time.
+        </p>
+      </div>
+      {state && !state.success ? <p className="text-xs text-destructive">{state.error}</p> : null}
+      {error ? <p className="text-xs text-destructive" role="alert">{error}</p> : null}
+      {loaded ? (
+        <ul className="space-y-1.5">
+          {loaded.policies.length === 0 ? <li className="text-xs text-muted-foreground">No standing policy is on record.</li> : null}
+          {loaded.policies.map((p) => (
+            <li key={p.id} className="flex flex-wrap items-center gap-2 text-xs rounded border px-2 py-1.5">
+              <span className="font-medium">{p.purposes.join(", ")}</span>
+              <span className="text-muted-foreground">up to {p.maxRecipients} recipients · {p.effectiveFrom.slice(0, 10)} to {p.expiresAt.slice(0, 10)} · {p.templateIds.length} template(s)</span>
+              <span className="rounded bg-muted px-1.5 py-0.5">{p.revokedAt ? "revoked" : "active"}</span>
+              {!p.revokedAt ? (
+                <Button size="sm" variant="outline" className="h-9" disabled={pending || revokeWhy.trim().length < 4} title="Write the reason below first" onClick={() => revoke(p.id)}>Revoke</Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <Input placeholder="Reason for revoking (required to revoke)" value={revokeWhy} onChange={(e) => setRevokeWhy(e.target.value)} />
+      <div className="grid gap-2 sm:grid-cols-2">
+        <fieldset className="text-xs"><legend className="text-muted-foreground">Covers</legend>
+          {PURPOSE_CHOICES.map(([v, label]) => <label key={v} className="mr-3 inline-flex items-center gap-1"><input type="checkbox" checked={purposes.includes(v)} onChange={() => toggle(purposes, setPurposes, v)} />{label}</label>)}
+        </fieldset>
+        <fieldset className="text-xs"><legend className="text-muted-foreground">Audience</legend>
+          <label className="mr-3 inline-flex items-center gap-1"><input type="checkbox" checked={subscriberList} onChange={(e) => setSubscriberList(e.target.checked)} />Subscriber list</label>
+          {segments.map((sg) => <label key={sg.segmentId} className="mr-3 inline-flex items-center gap-1"><input type="checkbox" checked={segmentIds.includes(sg.segmentId)} onChange={() => toggle(segmentIds, setSegmentIds, sg.segmentId)} />Segment {sg.segmentId.slice(0, 8)} ({sg.memberCount})</label>)}
+        </fieldset>
+        <fieldset className="text-xs sm:col-span-2"><legend className="text-muted-foreground">Templates (a policy never covers free-written copy)</legend>
+          {loaded && loaded.templates.length === 0 ? <span className="text-muted-foreground">You have no email templates yet.</span> : null}
+          {loaded?.templates.map((t) => <label key={t.id} className="mr-3 inline-flex items-center gap-1"><input type="checkbox" checked={templateIds.includes(t.id)} onChange={() => toggle(templateIds, setTemplateIds, t.id)} />{t.name}</label>)}
+        </fieldset>
+        <label className="text-xs"><span className="text-muted-foreground">Recipient ceiling per send</span>
+          <Input type="number" min={1} value={maxRecipients} onChange={(e) => setMaxRecipients(e.target.value)} /></label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs"><span className="text-muted-foreground">Starts</span><Input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></label>
+          <label className="text-xs"><span className="text-muted-foreground">Expires</span><Input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} /></label>
+        </div>
+      </div>
+      <Button size="sm" disabled={pending} onClick={sign}>Sign standing policy</Button>
     </div>
   )
 }

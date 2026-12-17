@@ -496,7 +496,7 @@ async function main() {
     const action = code("app/actions/ai-isa/process-opt-out.ts")
     check("the sessionless writer lib/ai-isa/opt-out-writer.ts carries NO \"use server\" directive (it is not an HTTP endpoint)", raw("lib/ai-isa/opt-out-writer.ts").length > 0 && !hasUseServerDirective(code("lib/ai-isa/opt-out-writer.ts")))
     check("POSITIVE CONTROL: the directive finder sees the action's own \"use server\"", hasUseServerDirective(action))
-    const iRefuse = action.indexOf("VERIFIED_INBOUND_OPT_OUT_SOURCES.has("), iSession = action.indexOf("getAgentContext()"), iWrite = action.indexOf("writeOptOut(")
+    const iRefuse = action.indexOf("VERIFIED_INBOUND_OPT_OUT_SOURCES.has("), iSession = action.search(/\bget(?:Staff)?AgentContext\(\)/), iWrite = action.indexOf("writeOptOut(")
     check("the \"use server\" action refuses inbound provenance FIRST, then requires the session, and only then writes", iRefuse > 0 && iRefuse < iSession && iSession < iWrite && !/WEBHOOK_SOURCES|isWebhookSource/.test(action))
     const doors = ["app/api/providers/inbound/route.ts", "app/api/voice/twilio/turn/route.ts", "app/api/voice/relay/plan/route.ts", "lib/communications/inbound-record.ts"]
     check("every verified inbound door calls the lib writer, none imports the \"use server\" action", doors.every((f) => /processOptOutFromVerifiedInbound\(/.test(code(f)) && !/app\/actions\/ai-isa\/process-opt-out/.test(code(f))), doors.filter((f) => !/processOptOutFromVerifiedInbound\(/.test(code(f))).join(","))

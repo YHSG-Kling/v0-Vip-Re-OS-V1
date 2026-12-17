@@ -87,7 +87,7 @@ export async function downloadSignedPackage(
     // The resolved client is the webhook's vendor by construction (provider hint above); a
     // mismatch would mean the hint was ignored — loud, never silent.
     if (resolved.providerName && resolved.providerName !== provider) {
-      console.error(`[download-signed-package] webhook=${provider} resolved=${resolved.providerName} — the provider hint was not honoured`)
+      console.error(`[download-signed-package] webhook=${provider} resolved=${resolved.providerName} — the provider hint was not honored`)
     }
 
     const syncResult = await resolved.provider.syncDocuments({

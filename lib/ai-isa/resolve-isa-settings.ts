@@ -127,9 +127,9 @@ type OwnerRead =
   | { status: "absent" }
   | { status: "unreadable"; detail: string }
 
-async function readOwnerSettings(owner: IsaSettingsOwner): Promise<OwnerRead> {
+async function readOwnerSettings(owner: IsaSettingsOwner, client?: ReturnType<typeof createServiceClient>): Promise<OwnerRead> {
   try {
-    const svc = createServiceClient()
+    const svc = client ?? createServiceClient()
     let q = svc.from("ai_isa_settings").select(SELECT).eq("owner_type", owner.ownerType)
     const col = OWNER_COLUMN[owner.ownerType]
     if (col) {
@@ -185,9 +185,9 @@ function rowToSettings(row: Record<string, unknown>): AIISASettings {
  * fail-closed answer for "we could not read the policy" is not "use the
  * brokerage's" and it is certainly not "use the platform's".
  */
-export async function resolveIsaSettingsResult(scope: IsaSettingsScope): Promise<IsaSettingsResult> {
+export async function resolveIsaSettingsResult(scope: IsaSettingsScope, client?: ReturnType<typeof createServiceClient>): Promise<IsaSettingsResult> {
   for (const owner of isaSettingsCascade(scope)) {
-    const read = await readOwnerSettings(owner)
+    const read = await readOwnerSettings(owner, client)
     if (read.status === "found") return { status: "resolved", settings: rowToSettings(read.row), owner }
     if (read.status === "unreadable") {
       // STOP. Do NOT descend — see the header. A tier we could not read may hold
@@ -197,6 +197,37 @@ export async function resolveIsaSettingsResult(scope: IsaSettingsScope): Promise
     }
   }
   return { status: "default", settings: DEFAULT_AISA_SETTINGS, owner: null }
+}
+
+/**
+ * WAVE 159 (lane 159T, OC-59) — THE AI ISA MASTER SWITCH, as a dispatch door reads it.
+ *
+ * The tenant setting is the EXISTING one (`ai_isa_settings.is_active` = `enabled`, resolved through the
+ * cascade above). DEFAULT ON (owner): a tenant with no row gets DEFAULT_AISA_SETTINGS.enabled = true, so
+ * eligible leads go to the AI ISA. OFF: no NEW AI-ISA outbound is created or sent. UNREADABLE: fail
+ * closed — "nobody checked" must never read as "checked and on" (CLAUDE.md §4).
+ *
+ * Before this, the lead doors (initiateAIISAEngagement, runSpeedToLead's lead sweep) never asked: only
+ * advanceLeadActionPlans did, so a tenant that switched the AI ISA OFF still had first touches sent.
+ */
+export type AiIsaSwitch =
+  | { on: true; source: "resolved" | "default" }
+  | { on: false; code: "isa_disabled" | "isa_settings_unreadable"; reason: string }
+
+export async function readAiIsaSwitch(scope: IsaSettingsScope, client?: ReturnType<typeof createServiceClient>): Promise<AiIsaSwitch> {
+  let result: IsaSettingsResult
+  try {
+    result = await resolveIsaSettingsResult(scope, client)
+  } catch (err) {
+    return { on: false, code: "isa_settings_unreadable", reason: `The AI ISA settings could not be read (${(err as Error)?.message ?? "unknown error"}), so nothing was sent.` }
+  }
+  if (result.status === "unreadable") {
+    return { on: false, code: "isa_settings_unreadable", reason: `The AI ISA settings could not be read (${result.detail}), so nothing was sent.` }
+  }
+  if (result.settings.enabled === false) {
+    return { on: false, code: "isa_disabled", reason: "The AI ISA is switched off for this brokerage, so nothing was sent." }
+  }
+  return { on: true, source: result.status }
 }
 
 /**

@@ -74,6 +74,9 @@ export interface DistributionRecord {
   cap_status?: string
   rule_id?: string
   recipient_type?: string
+  /** WAVE 157 (lane 157F, m1120): which 'team_member' line this is — the TEAM's share (the team-lead override) or a member's own
+   *  split. Written by stage 11 when set; the settlement graph routes them to different payees. */
+  team_line_role?: 'team_share' | 'member_split'
   notes?: string
   /** IN-MEMORY ONLY (wave 107, 107A): the agent_relationships.id a 'residual' share was evaluated from —
    *  the "rule" half of the residual idempotency key. Step 11 maps columns explicitly, so it is never

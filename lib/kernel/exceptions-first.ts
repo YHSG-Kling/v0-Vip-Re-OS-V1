@@ -1,7 +1,8 @@
 // lib/kernel/exceptions-first.ts
 //
 // EXCEPTIONS-FIRST (wave 108, lane 108D — owner: "12,421 activities occurred overnight. You need to
-// care about 6."). The Command Center's (lib/kernel/command-center.ts loadCommandCenter) RANKER: it
+// care about 6."; worded since wave 159 round QZ, lane FA, as "12,421 actions ran since your last visit. 6 items
+// need you." — ranSentence / needsYouSentence below). The Command Center's (lib/kernel/command-center.ts loadCommandCenter) RANKER: it
 // does not read a new world, it RE-ORDERS what the survivors already know so the broker sees what
 // needs attention first and everything the OS handled on its own collapses into COUNTS.
 //
@@ -93,6 +94,11 @@ export interface ExceptionItem {
   oldestAt: string | null
   evidence: ExceptionEvidence
   door: ExceptionDoor
+  /** WAVE 159 round QZ (lane QU0 — the round-Z review: "the next best action names a different manager from the decision
+   *  card for the same item"). The AI managers whose DRAFTS this item stands for, most drafts first — set only when the item
+   *  is built from drafted actions. The panel names THESE (the same managerLabel the decision rail prints for each action),
+   *  and falls back to the category's owner only when no draft stands behind the item. */
+  managers?: ManagerKey[]
 }
 
 export interface RankedException extends ExceptionItem { rank: number }
@@ -218,14 +224,30 @@ export function rankExceptions(items: ExceptionItem[]): RankedException[] {
 
 const fmt = (n: number) => n.toLocaleString("en-US")
 
+/** Pure: the activity window in words — the ONE phrase every surface prints beside the count. */
+export function activityWindowWords(source: WindowSource): string {
+  return source === "default_24h" ? "in the last 24 hours" : "since your last visit"
+}
+
+/** Pure: the ONE sentence for what ran in the window (wave 159 round QZ, lane FA — the reviewer read "0 activities occurred in
+ *  the last 24 hours" and asked for "Nothing ran in the last 24 hours."). A refused count is NAMED, never zero; `withReason`
+ *  false leaves the kernel's reason out (the panel's copy, where a reason may carry a stored key). */
+export function ranSentence(activity: ActivityCount, opts: { withReason?: boolean } = {}): string {
+  const when = activityWindowWords(activity.windowSource)
+  if (activity.status !== "counted") return opts.withReason === false ? `Activity ${when} could not be counted.` : `Activity ${when} could not be counted (${activity.reason}).`
+  return activity.total === 0 ? `Nothing ran ${when}.` : `${fmt(activity.total)} ${activity.total === 1 ? "action" : "actions"} ran ${when}.`
+}
+
+/** Pure: the ONE sentence for how many items need the person ("Nothing needs you." / "1 item needs you." / "3 items need you."). */
+export function needsYouSentence(count: number): string {
+  return count === 0 ? "Nothing needs you." : `${fmt(count)} ${count === 1 ? "item needs" : "items need"} you.`
+}
+
 /** Pure: the sentence the page leads with. A refused count or category is NAMED — never zero.
  * @proofSeam exported so scripts/exceptions-first-guard.ts asserts it directly. */
 export function exceptionsHeadline(activity: ActivityCount, exceptionCount: number, refusedLabels: string[]): string {
-  const when = activity.windowSource === "default_24h" ? "in the last 24 hours" : "since your last visit"
-  const first = activity.status === "counted"
-    ? `${fmt(activity.total)} ${activity.total === 1 ? "activity" : "activities"} occurred ${when}.`
-    : `Activity ${when} could not be counted (${activity.reason}).`
-  const second = `You need to care about ${fmt(exceptionCount)}.`
+  const first = ranSentence(activity)
+  const second = needsYouSentence(exceptionCount)
   const third = refusedLabels.length > 0
     ? ` ${refusedLabels.length === 1 ? "1 category" : `${refusedLabels.length} categories`} could not be read — ${refusedLabels.join(", ")} — and ${refusedLabels.length === 1 ? "is" : "are"} NOT counted as clear.`
     : ""
@@ -315,6 +337,15 @@ export function capacityItems(twin: Twin): ExceptionItem[] {
   return out
 }
 
+/** PURE — the managers who drafted these actions, most drafts first (ties by key, so the order never depends on load order).
+ *  Undefined for an empty set: no draft, no manager to name. */
+function draftingManagers(actions: readonly CcAction[]): ManagerKey[] | undefined {
+  const n = new Map<ManagerKey, number>()
+  for (const a of actions) n.set(a.managerKey, (n.get(a.managerKey) ?? 0) + 1)
+  if (n.size === 0) return undefined
+  return [...n].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map(([k]) => k)
+}
+
 /** Client decisions waiting (overdue → high) + approvals past SLA (not compliance-held).
  * @proofSeam exported so scripts/exceptions-first-guard.ts asserts it directly. */
 export function humanInterventionItems(decisions: CcDecision[], actions: CcAction[], now: Date): ExceptionItem[] {
@@ -342,6 +373,7 @@ export function humanInterventionItems(decisions: CcDecision[], actions: CcActio
       count: breached.length, exposureCents: null, oldestAt: oldest(breached.map((a) => a.proposedAt)),
       evidence: { table: "approval queues (agent_client_messages · marketing/asset/ad actions · content)", filter: "status=proposed · slaLevel=breached", count: breached.length, via: "evaluateApprovalSla (loadCommandCenter pendingActions)", ids: breached.map((a) => a.id).slice(0, 10) },
       door: doorOf("human_intervention"),
+      managers: draftingManagers(breached),
     })
   }
   return out
@@ -360,6 +392,7 @@ function compliancePreflightItems(actions: CcAction[]): ExceptionItem[] {
       count: set.length, exposureCents: null, oldestAt: oldest(set.map((a) => a.proposedAt)),
       evidence: { table: "approval queues", filter: `compliance.status=${status}`, count: set.length, via: "compliancePreflight (lib/kernel/manager-dissent.ts)", ids: set.map((a) => a.id).slice(0, 10) },
       door: doorOf("compliance_approval", EXCEPTION_CATEGORIES.human_intervention.door.href),
+      managers: draftingManagers(set),
     })
   }
   return out
@@ -377,6 +410,7 @@ function overspendItems(actions: CcAction[], overruns: Array<{ campaignId: strin
       count: bleed.length, exposureCents: null, oldestAt: oldest(bleed.map((a) => a.proposedAt)),
       evidence: { table: "ad_manager_actions", filter: "action_type=pause_ad_campaign · status=proposed", count: bleed.length, via: "evaluateAdPerformance (lib/ads/ad-manager.ts)", ids: bleed.map((a) => a.id).slice(0, 10) },
       door: doorOf("campaign_overspend", EXCEPTION_CATEGORIES.human_intervention.door.href),
+      managers: draftingManagers(bleed),
     })
   }
   if (overruns.length > 0) {

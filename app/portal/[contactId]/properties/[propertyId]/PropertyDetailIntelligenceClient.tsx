@@ -24,6 +24,8 @@ import {
 } from "@/app/actions/smart-insights"
 import { NeighborhoodLifestyleCard } from "./NeighborhoodLifestyleCard"
 import { getBookableSlotsAction, bookShowingSlotAction } from "@/app/actions/self-book-showing"
+// ONE verb for asking to see a home across the buyer portal (wave 159 round QZ, lane FE).
+import { SHOWING_REQUEST_VERB } from "@/app/components/features/portal/portal-facts"
 
 interface CommuteDestination { name: string; address: string; type: "work" | "school" | "family" | "other" }
 
@@ -322,7 +324,7 @@ export function PropertyDetailIntelligenceClient({
           onClick={() => setShowingOpen(true)}
         >
           <Calendar className="h-4 w-4" />
-          Request Showing
+          {SHOWING_REQUEST_VERB}
         </Button>
       </div>
 
@@ -623,7 +625,7 @@ export function PropertyDetailIntelligenceClient({
       <Dialog open={showingOpen} onOpenChange={setShowingOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Request a Showing</DialogTitle>
+            <DialogTitle>{SHOWING_REQUEST_VERB}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <p className="text-sm text-muted-foreground">{propertyAddress}</p>
@@ -650,6 +652,8 @@ export function PropertyDetailIntelligenceClient({
                   })}
                 </div>
                 <p className="text-[11px] text-muted-foreground">Or request a different time below.</p>
+                {/* WAVE 158 (158J): the notice at collection on the self-book path (a booking records the slot against this contact). */}
+                <p className="text-[11px] text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="self_book">Privacy notice and requests</a></p>
               </div>
             )}
             {liveSlots && liveSlots.length === 0 && liveSlotsReason && (
@@ -699,7 +703,7 @@ export function PropertyDetailIntelligenceClient({
               onClick={handleRequestShowing}
               disabled={showingSubmitting || !showingDate || !showingTime}
             >
-              {showingSubmitting ? "Submitting..." : "Request Showing"}
+              {showingSubmitting ? "Submitting..." : SHOWING_REQUEST_VERB}
             </Button>
           </DialogFooter>
         </DialogContent>

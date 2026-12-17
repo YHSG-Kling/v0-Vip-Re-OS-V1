@@ -1,202 +1,90 @@
 /**
  * Send Gift adapter — closing/holiday/anniversary/birthday/just-because gifts.
  *
- * Uses the existing gifting infrastructure (app/actions/ai-client-gifting.ts):
- *   - aiRecommendGift()        AI-recommends gifts based on contact persona + occasion
- *   - createGiftOrder()        Routes the order to a vendor (vendor marketplace) and pays
- *   - aiGenerateThankYouNote() Generates a personalized note to enclose
+ * WAVE 157 (lane 157N, D30): this step ORDERS NOTHING itself. A closing gift on a budgeted-provider tenant policy goes
+ * through lib/gifting/closing-gift-handoff.ts requestPolicyGiftOrder (the decision, then the paid-egress door); every
+ * other case is the Gift Studio task below. (It used to call app/actions/ai-client-gifting.ts aiRecommendGift +
+ * createGiftOrder + aiGenerateThankYouNote — an order row before gift_auto_pay or any budget was read.)
  *
  * Step config:
  *   gift_occasion:        'closing' | 'birthday' | 'anniversary' | 'just_because' | 'referral_thank_you'
- *   gift_provider_id:     uuid           — optional; specific vendor (skips AI recommendation)
- *   gift_amount_cents:    integer        — optional budget cap
- *   gift_custom_note:     text           — optional override; AI generates if omitted
- *   gift_recipient_address: 'auto' | text — 'auto' pulls from contact record
- *   gift_auto_pay:        boolean        — true = charge the agent's saved card; false = create a "pay" task
+ *   gift_provider_id:     uuid           — IGNORED for ordering: the tenant policy names the one authorized vendor
+ *   gift_amount_cents:    integer        — optional; can only LOWER the policy's per-gift amount
+ *   gift_custom_note:     text           — (legacy; unused)
+ *   gift_recipient_address: 'auto' | text — IGNORED: the paid door ships only to the client's verified mailing address
+ *   gift_auto_pay:        boolean        — false forces a review item even under a standing approval; true cannot
+ *                                          approve anything the tenant policy does not
  *
- * Output: { gift_order_id, vendor_id, amount_cents, status }
- *
- * If no vendor is configured (vendor marketplace not yet populated for this
- * brokerage), falls back to creating a TASK on the agent: "Pick a closing gift
- * provider for {{contact}}" so the workflow doesn't silently fail.
+ * Output: provider evidence { gift_order_id, provider_ref, actual_cost, policy_ref } on an order; otherwise the task.
  */
 
-import { bestEffort } from "@/lib/db/best-effort"
 import type { ChannelAdapter, StepContext, StepResult } from "../channel-registry"
 
 export const sendGiftAdapter: ChannelAdapter = {
   channel: "send_gift",
 
   async execute(ctx: StepContext): Promise<StepResult> {
-    const { step, contact, brokerageId, agentId, agentUserId, supabase } = ctx
+    const { step, contact, brokerageId, supabase } = ctx
 
     if (!contact?.id) {
       return { status: "error", providerKey: "gift", error: "No contact for gift" }
     }
 
     const occasion = (step as any).gift_occasion ?? "just_because"
-    const customNote = (step as any).gift_custom_note ?? null
-    const explicitVendorId = (step as any).gift_provider_id ?? null
     const amountCents = (step as any).gift_amount_cents ?? null
-    const autoPay = (step as any).gift_auto_pay ?? false
+    const autoPay = (step as any).gift_auto_pay ?? null
 
-    // Resolve recipient address
-    let recipientAddress: string | null = null
-    const addrConfig = (step as any).gift_recipient_address ?? "auto"
-    if (addrConfig === "auto") {
-      const { data: c } = await supabase
-        .from("contacts")
-        .select("first_name, last_name, mailing_address, city, state, zip_code")
-        .eq("id", contact.id)
-        .maybeSingle()
-      const cr = c as { mailing_address?: string; city?: string; state?: string; zip_code?: string; first_name?: string; last_name?: string } | null
-      if (cr?.mailing_address) {
-        recipientAddress = `${cr.first_name ?? ""} ${cr.last_name ?? ""}\n${cr.mailing_address}, ${cr.city ?? ""}, ${cr.state ?? ""} ${cr.zip_code ?? ""}`.trim()
+    // ── THE PAID-EGRESS GATE (wave 157, lane 157N; owner decision D30) ─────────────────────────────────────────────
+    // This step used to AI-recommend a gift and then call createGiftOrder UNCONDITIONALLY — a "gift order" row from an
+    // AI-named vendor at an AI-named (or a defaulted $100) price — and only AFTERWARDS read gift_auto_pay, and it never
+    // asked any tenant budget at all. Now NOTHING is ordered here: a closing gift on a budgeted-provider policy goes
+    // through the ONE door, lib/gifting/closing-gift-handoff.ts requestPolicyGiftOrder (policy -> vendor right -> per-gift
+    // -> period cap -> prior gifts -> approval, THEN runPaidEgress), and the step may only NARROW it (a lower cap from
+    // gift_amount_cents; gift_auto_pay false forces a review). Every other case — a manual or unset policy, another
+    // occasion, no deal — is the Gift Studio task below: ideas and links for the agent, nothing ordered, nothing charged.
+    if (occasion === "closing") {
+      const { loadClosingGiftPolicy } = await import("@/lib/gifting/closing-gift-policy")
+      const loaded = await loadClosingGiftPolicy(supabase, brokerageId)
+      if (!loaded.ok) {
+        return createPickProviderTask(ctx, occasion, `${loaded.error} Nothing was ordered — choose and send the gift yourself.`)
       }
-    } else if (typeof addrConfig === "string") {
-      recipientAddress = addrConfig
-    }
-
-    if (!recipientAddress) {
-      // Without an address we can't send a physical gift — fall through to a task
-      return createPickProviderTask(ctx, occasion, "No mailing address on contact — agent must collect address before gift can be sent")
-    }
-
-    if (!agentId) {
-      return { status: "error", providerKey: "gift", error: "Gift channel requires an agent (agents.id) — context did not resolve one" }
-    }
-
-    try {
-      const giftMod = await import("@/app/actions/ai-client-gifting")
-
-      // ── AI-recommend a gift (gives us name, description, cost, vendor) ──
-      // ai-client-gifting expects: { agentId, contactId, occasion, budget?: { min, max } }
-      let recommendedGift: {
-        name: string
-        description: string
-        cost: number
-        vendor: string
-      } | null = null
-
-      const validOccasion = (
-        ["closing", "anniversary", "birthday", "referral_thank_you", "holiday", "apology", "congratulations"]
-          .includes(occasion) ? occasion : "closing"
-      ) as "closing" | "anniversary" | "birthday" | "referral_thank_you" | "holiday" | "apology" | "congratulations"
-
-      if (typeof (giftMod as any).aiRecommendGift === "function") {
-        const budget = amountCents != null
-          ? { min: Math.round(amountCents * 0.7 / 100), max: Math.round(amountCents / 100) }
-          : undefined
-
-        const rec = await (giftMod as any).aiRecommendGift({
-          agentId,
-          contactId: contact.id,
-          occasion: validOccasion,
-          budget,
-        })
-
-        if (rec?.success) {
-          // ai-client-gifting returns { recommendations: [{ name, description, estimatedCost, vendor, ... }] }
-          // Use the first recommendation, or honor explicit vendor selection.
-          const top = (rec.recommendations?.[0] ?? rec.recommendation) as {
-            name?: string; description?: string; estimatedCost?: number; cost?: number; vendor?: string
-          } | undefined
-          if (top?.name) {
-            recommendedGift = {
-              name:        top.name,
-              description: top.description ?? `${validOccasion} gift for ${contact.first_name ?? "client"}`,
-              cost:        top.cost ?? top.estimatedCost ?? (amountCents ? amountCents / 100 : 100),
-              vendor:      explicitVendorId ?? top.vendor ?? "tbd",
-            }
+      const budgeted = loaded.policy.mode === "budgeted_provider" || Object.values(loaded.policy.offices).some((o) => o.mode === "budgeted_provider")
+      if (budgeted) {
+        const { data: deals, error: dealErr } = await supabase
+          .from("transactions")
+          .select("id, status")
+          .eq("brokerage_id", brokerageId)
+          .or(`contact_id.eq.${contact.id},buyer_contact_id.eq.${contact.id},seller_contact_id.eq.${contact.id}`)
+          .order("created_at", { ascending: false })
+          .limit(5)
+        if (dealErr) return { status: "error", providerKey: "gift", error: `The client's deal could not be read (${dealErr.message}) — nothing was ordered.` }
+        const deal = ((deals ?? []) as Array<{ id: string; status: string | null }>).find((d) => d.status !== "lost" && d.status !== "archived")
+        if (deal) {
+          const { requestPolicyGiftOrder } = await import("@/lib/gifting/closing-gift-handoff")
+          const r = await requestPolicyGiftOrder(supabase, {
+            brokerageId, transactionId: deal.id, occasion: "closing", trigger: `workflow step (enrollment ${ctx.enrollmentId})`,
+            narrow: { amountCapUsd: typeof amountCents === "number" ? amountCents / 100 : null, autoPay: typeof autoPay === "boolean" ? autoPay : null },
+          })
+          if (r.outcome === "ordered") {
+            return { status: "sent", providerKey: "gift", messageId: r.giftId, output: { gift_order_id: r.giftId, provider_ref: r.providerRef, amount: r.amountUsd, actual_cost: r.actualCostUsd, policy_ref: r.policyRef, occasion } }
+          }
+          if (r.outcome === "needs_review") {
+            return { status: "authority_blocked", providerKey: "gift", output: { gift_order_id: r.giftId, proposed_item: r.item, amount: r.amountUsd, note: r.reason } }
+          }
+          if (r.outcome === "unreadable") return { status: "error", providerKey: "gift", error: `${r.reason} — nothing was ordered.` }
+          if (!(r.outcome === "refused" && r.code === "policy_not_budgeted")) {
+            return { status: "skipped", providerKey: "gift", output: { gift_order_id: r.giftId, note: r.reason, code: "code" in r ? r.code : r.outcome } }
           }
         }
       }
-
-      if (!recommendedGift) {
-        return createPickProviderTask(
-          ctx, validOccasion,
-          `No gift recommendation available for ${validOccasion} on ${contact.first_name ?? "contact"} — agent must select manually`
-        )
-      }
-
-      // ── Generate a thank-you / occasion note if not supplied ───────────
-      let noteText = customNote
-      if (!noteText && typeof (giftMod as any).aiGenerateThankYouNote === "function") {
-        try {
-          const noteResult = await (giftMod as any).aiGenerateThankYouNote({
-            agentId,
-            contactId: contact.id,
-            occasion: validOccasion,
-            giftDescription: recommendedGift.description,
-            handwritten: false,
-          })
-          noteText = noteResult?.note ?? noteResult?.text ?? null
-        } catch { /* note is optional */ }
-      }
-
-      // ── Place the gift order ───────────────────────────────────────────
-      if (typeof (giftMod as any).createGiftOrder === "function") {
-        const orderResult = await (giftMod as any).createGiftOrder({
-          agentId,
-          contactId: contact.id,
-          giftDetails: {
-            name:         recommendedGift.name,
-            description:  recommendedGift.description,
-            cost:         recommendedGift.cost,
-            vendor:       recommendedGift.vendor,
-            occasion:     validOccasion,
-            personalNote: noteText ?? undefined,
-          },
-          deliveryAddress: recipientAddress,
-        })
-
-        // If autoPay was false (or payment requires agent action), create a "pay" task
-        const orderId = orderResult?.orderId ?? orderResult?.giftOrder?.id ?? orderResult?.id
-        const paid = autoPay && (orderResult?.paid || orderResult?.success)
-
-        if (!paid) {
-          // B2C GIFTING (owner rule: no fulfillment provider in the middle —
-          // the agent buys personally). The task carries SHOPPABLE LINKS for
-          // the exact recommended gift so purchase is one click, in the
-          // agent's own name, on their own card.
-          const { composeShoppableLinks } = await import("@/lib/gifting/shoppable-links")
-          const shop = composeShoppableLinks(recommendedGift.name, { budgetMax: recommendedGift.cost || null })
-          void bestEffort(supabase.from("tasks").insert({
-            brokerage_id: brokerageId,
-            contact_id:   contact.id,
-            assigned_to_agent_id: agentId,
-            title: `Pay for ${validOccasion} gift to ${contact.first_name ?? "contact"}`,
-            description: `Gift order ${orderId ?? "(pending)"} from ${recommendedGift.vendor} — $${recommendedGift.cost}. ${shop.taskLine}`,
-            due_date: new Date(Date.now() + 2 * 86_400_000).toISOString(),
-            assignee_type: "agent",
-            source: "workflow_sequence",
-            source_enrollment_id: ctx.enrollmentId,
-            status: "pending",
-            created_at: new Date().toISOString(),
-          }), "pay-for-gift reminder task; the gift order itself already placed")
-        }
-
-        return {
-          status: orderResult?.success ? "sent" : "error",
-          providerKey: "gift",
-          messageId: orderId,
-          error: orderResult?.error,
-          output: {
-            gift_order_id: orderId,
-            vendor:        recommendedGift.vendor,
-            occasion:      validOccasion,
-            cost:          recommendedGift.cost,
-            note:          noteText,
-            auto_paid:     paid,
-          },
-        }
-      }
-
-      return createPickProviderTask(ctx, validOccasion, "Gift order creation function not yet exported — agent must place manually")
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return { status: "error", providerKey: "gift", error: msg }
     }
+
+    return createPickProviderTask(
+      ctx, occasion,
+      occasion === "closing"
+        ? "Closing gifts follow this account's closing-gift policy — nothing was ordered or charged here; pick one below and send it yourself"
+        : `Pick a ${String(occasion).replace(/_/g, " ")} gift — nothing was ordered or charged`,
+    )
   },
 }
 

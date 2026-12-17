@@ -28,6 +28,7 @@ import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import {
   reconcile,
   settleUnknownAction,
+  unknownOutcomeEscalation,
   decideSendRecovery,
   recoveryCapabilityKey,
   recoveryBackoffMs,
@@ -126,6 +127,13 @@ export interface IngestTruthResult {
    * on whose touch this was, and this hands that authority to the caller.
    */
   brokerageId?: string
+  /**
+   * WAVE 159 (159K2 follow-up 2): the claim's own entity, returned on a recorded verdict so the webhook can roll the provider's
+   * word up onto the thing that was sent — an e-mail campaign's delivered number is counted from its confirmed claims
+   * (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery). Read from the ledger row, never from the payload.
+   */
+  entityType?: string | null
+  entityId?: string | null
   reason?: string
 }
 
@@ -277,7 +285,7 @@ export async function ingestProviderTruth(input: {
       }
     }
 
-    return { ok: true, verdict: result.verdict, escalated, brokerageId: row.brokerage_id }
+    return { ok: true, verdict: result.verdict, escalated, brokerageId: row.brokerage_id, entityType: row.entity_type, entityId: row.entity_id }
   } catch (e) {
     return { ok: false, verdict: null, escalated: false, reason: e instanceof Error ? e.message : String(e) }
   }
@@ -378,7 +386,7 @@ export async function settleUnknownActions(
     const svc = client ?? createServiceClient()
     const now = opts.now ?? new Date()
     const { data: rows, error } = await svc.from("agent_action_ledger")
-      .select("id, channel, subject_type, subject_id, provider_ref, created_at, detail")
+      .select("id, channel, subject_type, subject_id, provider_ref, created_at, detail, action")
       .eq("brokerage_id", brokerageId).eq("status", "unknown")
       .order("created_at", { ascending: true }).limit(opts.limit ?? 100)
     if (error) {
@@ -399,7 +407,25 @@ export async function settleUnknownActions(
     }
     for (const row of unknownRows) {
       const s = settleUnknownAction(row, (claims ?? []) as ClaimRow[], now)
-      if (!s) continue
+      if (!s) {
+        // WAVE 159 round Z (lane ZB, Z19): a HELD provider side effect past the window → a person, ONCE (counted stamp first).
+        const why = unknownOutcomeEscalation(row, now)
+        if (!why) continue
+        const stamp = new Date().toISOString()
+        const { data: held, error: hErr } = await svc.from("agent_action_ledger")
+          .update({ detail: { ...(row.detail ?? {}), unknown_hold: { escalated_at: stamp, why } }, updated_at: stamp })
+          .eq("id", row.id).eq("brokerage_id", brokerageId).eq("status", "unknown")
+          .select("id")
+        if (hErr) { out.errors.push(`hold ${row.id} refused: ${hErr.message}`); continue }
+        if (!Array.isArray(held) || held.length !== 1) continue
+        const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+        await recordSelfHeal(svc, {
+          brokerageId, domain: "connector", subject: `unknown_outcome:${row.action}`, action: "outcome_unknown_side_effect", outcome: "escalated",
+          detail: { ledger_id: row.id, action: row.action, subject_type: row.subject_type, subject_id: row.subject_id, provider_ref: row.provider_ref, attempted_at: row.created_at, why, door: "a person decides: confirm with the provider, then repeat or close it" },
+        })
+        out.escalated++
+        continue
+      }
       const stamp = new Date().toISOString()
       const { data: upd, error: upErr } = await svc.from("agent_action_ledger")
         .update({ status: s.status, outcome: s.outcome, provider_ref: s.providerRef, error: s.error, settled_at: stamp, updated_at: stamp })
@@ -521,8 +547,14 @@ export async function recoverOutcomeUnknownSends(
 
     // ── 1. THE DEAD CLAIM → outcome unknown ──────────────────────────────────────────────────────────────────────────────
     const leaseCutoff = new Date(now.getTime() - SEND_LEASE_TTL_MINUTES * 60_000).toISOString()
-    const { data: stale, error: staleErr } = await svc.from("agent_action_ledger").select("id, updated_at")
+    // Wave 159 QZ (lane QH, RA13): a kernel / orchestrator REACTION receipt is not a send — it carries no send intent, so this pass
+    // could only park it as an "outcome unknown" exception. Its dead claim belongs to the reaction replay, which re-drives it
+    // under the same key (lib/kernel/kernel-reaction-replay.ts promoteDiedReactionClaims). One owner per receipt: excluded here.
+    const { REACTION_RECEIPT_PREFIXES } = await import("@/lib/kernel/kernel-reaction-replay")
+    let staleQ = svc.from("agent_action_ledger").select("id, updated_at")
       .eq("brokerage_id", brokerageId).eq("status", "proposed").eq("risk_class", "COMMUNICATION")
+    for (const prefix of REACTION_RECEIPT_PREFIXES) staleQ = staleQ.not("action", "like", `${prefix}%`)
+    const { data: stale, error: staleErr } = await staleQ
       .lt("updated_at", leaseCutoff).order("updated_at", { ascending: true }).limit(opts.limit ?? 100)
     if (staleErr) {
       if (!["42P01", "PGRST205"].includes(staleErr.code ?? "")) out.errors.push(`stale claims read refused: ${staleErr.message}`)
@@ -717,6 +749,18 @@ export function lobListVerdict(res: { ok: boolean; status: number | null; data: 
  *  `unreadable` (→ backoff, never a send). Tenant-pinned. */
 async function liveRecoveryRelevance(svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow): Promise<{ cancel: string | null; unreadable: string | null }> {
   const intent = intentOf(row)
+  // WAVE 159 (159J, G159-20): a re-send speaks for its sender only while that sender still stands — an agent who left, or whose
+  // Contact moved to another agent, is never re-sent for (the ONE rule: lib/providers/dispatch.ts replaySenderStanding).
+  const scope = intent?.provider_scope ?? {}
+  if (scope.send_as_user_id || (row.channel === "sms" && scope.user_id)) {
+    const { replaySenderStanding } = await import("@/lib/providers/dispatch")
+    const standing = await replaySenderStanding(svc as never, {
+      brokerageId, sendAsUserId: scope.send_as_user_id ?? null, lineUserId: row.channel === "sms" ? scope.user_id ?? null : null,
+      subjectType: row.subject_type, subjectId: row.subject_id,
+    })
+    if (standing.unreadable) return { cancel: null, unreadable: `sender standing: ${standing.unreadable}` }
+    if (standing.stale) return { cancel: `${standing.stale} — not re-sent for a sender who no longer stands behind it`, unreadable: null }
+  }
   if (row.subject_type === "contact" && row.subject_id) {
     const { data, error } = await svc.from("messages").select("id").eq("brokerage_id", brokerageId).eq("contact_id", row.subject_id)
       .eq("direction", "inbound").gt("created_at", row.created_at).limit(1)
@@ -793,5 +837,38 @@ export async function acceptIntentFromProviderEvent(input: {
     return { ok: true, brokerageId: row.brokerage_id, moved: didMove, reason: didMove ? "the provider's event settled the intent" : "settled concurrently" }
   } catch (e) {
     return { ok: false, brokerageId: null, moved: false, reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+// ─── SETTLE ONE UNKNOWN ACTION FROM EVIDENCE (wave 157, lane 157C round 3) ─────────────────────────────────────────────────
+// The ONE settler of an `unknown` (or reaper-relabelled) ledger row from evidence of what happened, for every domain: the
+// social publish reconciler (lib/social/coordinated-posting.ts — the provider's own feed says found / absent) and a person's
+// attestation of a held post ("it is live" / "it is not there") both call THIS, so agent_action_ledger keeps exactly two
+// writers (lib/kernel/action-ledger.ts and this file). Guarded on (id, tenant, the status the caller read) and COUNTED: an
+// update matching nothing resolves too (CLAUDE.md §3), so `settled: false` means someone settled it first — not ours.
+const EVIDENCE_OUTCOMES = {
+  reconciled_provider_found: "executed", reconciled_absent: "failed",
+  attested_live_by_person: "executed", attested_absent_by_person: "failed",
+} as const
+export type EvidenceOutcome = keyof typeof EVIDENCE_OUTCOMES
+
+export async function settleUnknownActionFromEvidence(
+  client: { from: (table: string) => any } | null,
+  a: { brokerageId: string; ledgerId: string; fromStatus: string; outcome: EvidenceOutcome; providerRef?: string | null; error?: string | null; detail?: Record<string, unknown> | null; now?: Date },
+): Promise<{ ok: true; settled: boolean } | { ok: false; error: string }> {
+  const status = EVIDENCE_OUTCOMES[a.outcome]
+  if (!status) return { ok: false, error: `unknown evidence outcome ${String(a.outcome)}` }
+  if (a.fromStatus !== "unknown" && a.fromStatus !== "failed") return { ok: false, error: `a ${a.fromStatus} row is not settled from evidence` }
+  try {
+    const svc = client ?? createServiceClient()
+    const stamp = (a.now ?? new Date()).toISOString()
+    const { data, error } = await svc.from("agent_action_ledger")
+      .update({ status, outcome: a.outcome, ...(status === "executed" ? { provider_ref: a.providerRef ?? null } : {}), error: a.error ?? null, ...(a.detail ? { detail: a.detail } : {}), settled_at: stamp, updated_at: stamp })
+      .eq("id", a.ledgerId).eq("brokerage_id", a.brokerageId).eq("status", a.fromStatus)
+      .select("id")
+    if (error) return { ok: false, error: error.message }
+    return { ok: true, settled: Array.isArray(data) && data.length === 1 }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }

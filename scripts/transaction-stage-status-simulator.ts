@@ -94,7 +94,7 @@ function whoMayMoveADeal() {
   const handRolled = (src: string) => /function\s+requireCallerForBrokerage\b|\?\?\s*["']agent["']|(?:!==|===)\s*(?:params\.brokerageId|claimedBrokerageId)\b/.test(src)
   const literalRoleList = (src: string) => /\[\s*["'](?:admin|broker|tc|agent)["']\s*,\s*["'](?:admin|broker|tc|agent)["']/.test(src)
   check("stage machine: no private tenant helper, no role defaulted to 'agent', no hand-rolled claim comparison", !handRolled(sm))
-  check("stage machine: all three doors go through requireCallerTenant", (sm.match(/\brequireCallerTenant\(\s*params\.brokerageId\s*\)/g) ?? []).length === 3)
+  check("stage machine: all three doors go through requireCallerTenant", (sm.match(/\brequire(?:Staff)?CallerTenant\(\s*params\.brokerageId\s*\)/g) ?? []).length === 3)
   check("stage machine: the override path checks the claim through decideClaimedTenant", /decideClaimedTenant\(/.test(sm))
   check("stage machine: the role handed on is the session's users.user_type", /userRole:\s*auth\.userType\b/.test(sm) && !/auth\.userRole\b/.test(sm))
   check("orchestrator: advanceToStage AND checkAdvancement ask canTransitionStage", (orch.match(/\bcanTransitionStage\(/g) ?? []).length >= 2)

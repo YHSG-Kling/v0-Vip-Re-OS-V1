@@ -9,11 +9,11 @@
  */
 
 import type { ParsedBuyerIntent } from './intent-parser'
-// RENDER BOUNDARY (§6) — `emphasisOn[0]` is rendered VERBATIM to the client on
-// the portal: "Focus: {emphasis}" (app/portal/[contactId]/buyer-home.tsx:503)
-// and "Focus area: {emphasis}" (app/portal/[contactId]/learn/page.tsx:131). So
-// the bargain_hunter list is consumer copy, and its price entry takes the
-// public word.
+// RENDER BOUNDARY (§6) — `emphasisOn[0]` WAS rendered verbatim to the client on
+// the portal ("Focus:" on the buyer home, "Focus area:" on the learn page) until
+// WAVE 159 QZ20 stopped printing writer guidance to buyers (it defaulted to
+// first_time_buyer, so a buyer who never said so read "Focus: neighborhood
+// safety"). The bargain_hunter price entry keeps the public word regardless.
 import { priceImprovementLabel } from '@/lib/listings/price-improvement-label'
 
 export type BuyerPersona = 

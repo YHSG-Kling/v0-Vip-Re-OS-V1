@@ -140,7 +140,9 @@ export async function run() {
     const heldFirst = !pays(noAgreement) && !!(noAgreement as { hold?: string | null }).hold
     if (!ra.mod) return { ok: false, evidence: `no agreement → ${pays(noAgreement) ? `PAYS ${noAgreement.feePct}%` : `held (${String((noAgreement as { hold?: string | null }).hold ?? noAgreement.findings[0] ?? "").slice(0, 80)})`}; ${ra.evidence}` }
     const DOC = "00000000-0000-4000-8000-0000000c7d01", FOREIGN = "00000000-0000-4000-8000-0000000c7d02"
-    const s = memSupabase({ referrals: [{ ...ref }], documents: [{ id: DOC, brokerage_id: B }, { id: FOREIGN, brokerage_id: B2 }], agent_action_ledger: [] }, { uuidIds: true, stampCreatedAt: true })
+    // Wave 159: recording the agreement now asks the finance admin's reach over the referral's agent (assertAgreementAgentReach →
+    // the agents row inside the SESSION tenant); the referral's agent is this brokerage's, so the fixture carries that row.
+    const s = memSupabase({ referrals: [{ ...ref }], agents: [{ id: "AGENT", brokerage_id: B, user_id: "00000000-0000-4000-8000-0000000c0u07", team_id: null }], documents: [{ id: DOC, brokerage_id: B }, { id: FOREIGN, brokerage_id: B2 }], agent_action_ledger: [] }, { uuidIds: true, stampCreatedAt: true })
     const foreign = await quiet(async () => ra.mod!.recordReferralAgreement(s, financeAdmin, { referralId: ref.id, documentId: FOREIGN, executedOn: "2026-06-30" })) as Record<string, any>
     const byAgent = await quiet(async () => ra.mod!.recordReferralAgreement(s, agentActor, { referralId: ref.id, documentId: DOC, executedOn: "2026-06-30" })) as Record<string, any>
     const rec = await quiet(async () => ra.mod!.recordReferralAgreement(s, financeAdmin, { referralId: ref.id, documentId: DOC, executedOn: "2026-06-30" })) as Record<string, any>
@@ -222,7 +224,9 @@ export async function run() {
     const S = "00000000-0000-4000-8000-0000000ca001", SU = "00000000-0000-4000-8000-0000000ca002"
     const agreement = { id: S, agent_id: A, brokerage_id: B, contract_type: "commission_agreement", esign_status: "fully_signed", fully_signed_at: "2026-02-01T12:00:00Z", effective_date: "2026-02-15", field_values: { split_percent: 70 } }
     const prop = ob.mod.proposeTermsFromAgreement(agreement, { documentId: "doc-scan", fields: { split_percent: 80 }, confidence: "high" }) as Record<string, any>
-    const s = memSupabase({ contract_signatures: [agreement, { ...agreement, id: SU, effective_date: null }], agent_commission_profiles: [], agent_action_ledger: [] }, { uuidIds: true, stampCreatedAt: true })
+    // Wave 159: verifying terms asks the finance admin's reach over the agreement's agent (the agents row inside the SESSION
+    // tenant); the agreement's agent A is this brokerage's, so the fixture carries that row.
+    const s = memSupabase({ contract_signatures: [agreement, { ...agreement, id: SU, effective_date: null }], agents: [{ id: A, brokerage_id: B, user_id: U, team_id: null }], agent_commission_profiles: [], agent_action_ledger: [] }, { uuidIds: true, stampCreatedAt: true })
     const byAgent = await quiet(async () => ob.mod!.verifyAgreementTerms(s, agentActor, { contractSignatureId: S, terms: { split_percent: 70 } })) as Record<string, any>
     const undated = await quiet(async () => ob.mod!.verifyAgreementTerms(s, financeAdmin, { contractSignatureId: SU, terms: { split_percent: 70 } })) as Record<string, any>
     const ok = await quiet(async () => ob.mod!.verifyAgreementTerms(s, financeAdmin, { contractSignatureId: S, terms: { split_percent: 70 }, proposal: prop })) as Record<string, any>

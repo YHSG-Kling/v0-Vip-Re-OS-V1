@@ -14,7 +14,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { assertRowBrokerageOwnership as ensureBrokerageOwnership } from "@/lib/auth/require-caller"
+import { assertRowBrokerageOwnership as ensureBrokerageOwnership, getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   startRun as engineStartRun,
   advanceRun as engineAdvanceRun,
@@ -39,7 +39,7 @@ export interface StartChainInput {
 // `ensureBrokerageOwnership`) — §1/§6 SAME BODY census round 3, 2026-09-09.
 
 export async function startChainRun(input: StartChainInput) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -87,7 +87,7 @@ async function ensureRunOwnership(
 }
 
 export async function approveChainStep(params: { runId: string; stepKey: string }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -97,7 +97,7 @@ export async function approveChainStep(params: { runId: string; stepKey: string 
 }
 
 export async function cancelChainRun(params: { runId: string; reason?: string }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -109,7 +109,7 @@ export async function cancelChainRun(params: { runId: string; reason?: string })
 }
 
 export async function advanceChainRun(runId: string) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }

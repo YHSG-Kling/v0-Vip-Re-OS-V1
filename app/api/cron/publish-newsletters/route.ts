@@ -40,6 +40,9 @@ import { evaluateBroadcastDeconflict } from "@/lib/kernel/deconflict"
 import {
   resolveSectionsForRecipient,
   assembleNewsletterHtml,
+  resolveNewsletterSendFrame,
+  resolveEditionAudience,
+  narrowToEditionScope,
 } from "@/lib/kernel/newsletter/assemble"
 import { evaluateTenantOutbound } from "@/lib/kernel/tenant-config-reads"
 import { resolveBuyerNotificationPreferences, buyerWantsNotification, type BuyerNotificationPreferences } from "@/lib/notifications/buyer-preferences"
@@ -124,7 +127,16 @@ export async function GET(req: NextRequest) {
 
   const results: CampaignResult[] = []
 
+  const { delegatedQueueVerdict } = await import("@/lib/marketing/agent-delegated-work")
   for (const c of (campaigns ?? []) as CampaignRow[]) {
+    // WAVE 157 (lane 157B, D16): A NEWSLETTER STAFF QUEUED FOR AN AGENT needs the agent's `send` grant and the agent's approved
+    // version NOW — the same execution check the social publisher runs. Stale → returned to the agent (draft + notice), 0 sends;
+    // unreadable → held for the next tick.
+    const delegated = await delegatedQueueVerdict(svc as never, c, new Date(), "newsletter_campaigns")
+    if (delegated.verdict === "returned" || delegated.verdict === "unverified") {
+      results.push({ campaign_id: c.id, brokerage_id: c.brokerage_id, agent_id: c.agent_id, outcome: delegated.verdict === "returned" ? "returned_to_agent" : "held_unverified", recipients: 0, sent: 0, suppressed: 0, errors: 0, reason: delegated.why })
+      continue
+    }
     const r = await publishCampaign(svc, c)
     results.push(r)
   }
@@ -269,6 +281,8 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
     .select("target_personas, target_locations", { count: "exact" })
     .eq("newsletter_id", c.id)
     .eq("brokerage_id", c.brokerage_id)
+  // WAVE 159 (ZN — P10, CLAUDE.md §3): a REFUSED sections read is not "no sections" — it defers by name, before the claim.
+  if (sectionGate.error) return await deferCampaign(svc, c, `sections_unreadable:${sectionGate.error.message ?? "refused"}`)
   const sectionRows = (sectionGate.data ?? []) as Array<{
     target_personas:  string[] | null
     target_locations: { cities?: string[]; states?: string[]; zip_codes?: string[] } | null
@@ -300,6 +314,26 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
   if (!provenance.ok) {
     return await deferCampaign(svc, c, provenance.reason, provenance.hold ? { approval_status: "pending_review" } : undefined)
   }
+
+  // Check (2.3) — WAVE 159 (ZN, Z07 / Z09 / Z17): THE EDITORIAL REVIEW at send. An issue written under the editorial contract
+  // carries its record (thesis, market pulse, held modules, cards); it is signed with the CAMPAIGN tenant's brand frame and
+  // re-scored by the arbiter's rubric. A critical failure (an unsourced figure, an off-thesis module, a missing business
+  // address or agent identity, another tenant's brand, an image without alt text) HOLDS the issue — deferred and back to
+  // review — before it is claimed. A sender whose identity cannot be resolved defers (fail closed: never mailed unsigned).
+  // A manual / pre-contract issue has no record and keeps the gates above (the human author is covered by the approval rail).
+  const editorial = planner.editorialFromStoredIssue(issue.sections)
+  if (!editorial && planner.editorialRecordMissing(issue.sections)) {
+    return await deferCampaign(svc, c, "editorial_review:record_missing", { approval_status: "pending_review" })
+  }
+  let brandFrame: Awaited<ReturnType<typeof resolveNewsletterSendFrame>> | null = null
+  if (editorial) {
+    brandFrame = await resolveNewsletterSendFrame(svc, c)
+    if (!brandFrame.ok) return await deferCampaign(svc, c, `sender_identity_unresolved:${brandFrame.reason}`)
+    const review = planner.scoreEditorialIssue({ sections: (issue.sections ?? []) as never, editorial, stage: "send", tenantId: c.brokerage_id, frame: brandFrame.frame })
+    if (review.blocked) return await deferCampaign(svc, c, planner.editorialBlockReason(review), { approval_status: "pending_review" })
+  }
+  const frame = brandFrame?.ok ? brandFrame.frame : null
+  const issueDate = String(c.send_date ?? new Date().toISOString()).slice(0, 10)
 
   // Check (2.5) — SEO SCORE GATE/NUDGE (orphan doctrine §1.2 reader for
   // newsletter_seo_scores — until now the 8 columns getSEOScore() writes had
@@ -362,6 +396,13 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
     console.error(`[publish-newsletters] SEO score gate threw for ${c.id} (continuing):`, seoGateErr)
   }
 
+  // WAVE 159 (ZN, Z09): WHO this edition may reach and WHO it is sent AS, decided before the compliance gate and the claim
+  // (agent edition: its agent's list, as that agent's users seat via agents.user_id; brokerage edition: the creating staff
+  // seat's record scope, as that seat — resolveEditionAudience). CLAUDE.md §3: `agents.id` and `users.id` are DISJOINT, so an
+  // id of the wrong class resolves to no seat and DEFERS by name here — it is never handed to the gate as if it were a user.
+  const audience = await resolveEditionAudience(svc, c)
+  if (!audience.ok) return await deferCampaign(svc, c, audience.reason)
+
   // Check (3) — final-shape compliance gate. Per-section evaluateOutbound runs
   // at draft time inside aiWriteNewsletterContent (broadcast shape), but the
   // FINAL assembled email body (video embed + sections stitched into one
@@ -371,12 +412,17 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
   // adjacency). Run one final broadcast-shape evaluateOutbound on the
   // assembled preview HTML. The compliance fence catches it here, in the
   // last 30 seconds before send, instead of after a thousand recipients.
-  const previewSections = await resolveSectionsForRecipient({
-    brokerageId:       c.brokerage_id,
-    newsletterId:      c.id,
-    recipientPersona:  null,
-    recipientLocation: null,
-  })
+  let previewSections: Awaited<ReturnType<typeof resolveSectionsForRecipient>>
+  try {
+    previewSections = await resolveSectionsForRecipient({
+      brokerageId:       c.brokerage_id,
+      newsletterId:      c.id,
+      recipientPersona:  null,
+      recipientLocation: null,
+    })
+  } catch (e) {
+    return await deferCampaign(svc, c, `sections_unreadable:${(e as Error)?.message ?? String(e)}`)
+  }
   const previewAssembled = assembleNewsletterHtml({
     context: {
       campaignId:       c.id,
@@ -386,9 +432,12 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
       campaignBodyHtml: videoEmbed + (introHtml ?? ""),
     },
     sections: previewSections,
+    editorial, brand: frame, storedSections: issue.sections, issueDate,
   })
   const finalCompliance = await evaluateTenantOutbound({
-    actorContext: { userId: c.created_by ?? c.agent_id ?? c.brokerage_id, role: "agent", brokerageId: c.brokerage_id },
+    // The ACTOR is a USERS id (compliance_events.actor_user_id → users). It was `created_by ?? agent_id ?? brokerage_id` — an
+    // agents id, or the tenant id, whenever the creator was unset (CLAUDE.md §3). SURVIVOR: audience.actorUserId above.
+    actorContext: { userId: audience.actorUserId, role: audience.actorRole, brokerageId: c.brokerage_id },
     journeyType:  "seller",
     // 'other' is the canonical Persona value when no specific persona
     // narrows the broadcast; the per-recipient pass later uses the actual
@@ -415,6 +464,11 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
     return await deferCampaign(svc, c, "sender_unset:NEWSLETTER_FROM_DOMAIN")
   }
 
+  // TOMBSTONE (wave 159, ZN follow-up): the sender's users id was crossed here, AFTER the compliance gate had already run on a
+  // mixed-class id. SURVIVOR: resolveEditionAudience (lib/kernel/newsletter/assemble.ts) returns the actor's users id
+  // (`audience.actorUserId`, via agents.user_id for an agent edition), resolved above before the final compliance gate.
+  const senderUserId = audience.actorUserId
+
   // Claim the campaign so concurrent ticks don't re-send it.
   const { data: claimed, error: claimErr } = await svc
     .from("newsletter_campaigns")
@@ -435,8 +489,11 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
   // newsletter's audience_segment AND the contact's lifecycle_state mapping
   // (so a "lifetime_customer" segment maps to contacts with that state).
   let subs: SubscriberRow[] = []
+  // WAVE 159 round Z (ZRB B3): WHY the list could not be read, when it could not. Null = the read SUCCEEDED (zero rows is then a
+  // real empty audience). A refused / errored / thrown read used to leave `subs = []` and fall into the empty branch below,
+  // which stamped the edition SENT to nobody (outcome sent_empty, errors 0) — an issue silently lost.
+  let subsUnread: string | null = null
   try {
-    const ownerAgent = c.agent_id ?? c.created_by ?? null
     let q = svc
       .from("newsletter_subscribers")
       .select("id, contact_id, email, first_name, last_name, status, brokerage_id, agent_id, contact:contacts(contact_persona, city, state, zip_code)")
@@ -445,16 +502,50 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
       // subscribed/unsubscribed/bounced/complained — 'active' is NOT a legal value and matched
       // ZERO rows, silently dropping EVERY recipient of EVERY newsletter). Fixed to 'subscribed'.
       .eq("status", "subscribed")
-    if (ownerAgent) q = q.eq("agent_id", ownerAgent)
+    // TOMBSTONE (wave 159, ZN): `ownerAgent = c.agent_id ?? c.created_by` compared a users id to an agents-class column for
+    // every brokerage edition (zero recipients, stamped sent). SURVIVOR: resolveEditionAudience / narrowToEditionScope
+    // (lib/kernel/newsletter/assemble.ts), decided above before the claim.
+    if (audience.edition === "agent") q = q.eq("agent_id", audience.agentId)
     const { data, error } = await q
     if (error) {
       // Surface so the team sees degradation instead of silently sending
       // un-localized newsletters.
       console.error(`[publish-newsletters] subscriber join failed for campaign ${c.id}:`, error.message)
+      subsUnread = `subscribers_unreadable:${error.message ?? "refused"}`
+    } else {
+      subs = (data ?? []) as unknown as SubscriberRow[]
+      if (audience.edition === "brokerage") {
+        const narrowed = await narrowToEditionScope(svc, c.brokerage_id, subs, audience.scope)
+        if (!narrowed.ok) {
+          console.error(`[publish-newsletters] brokerage edition ${c.id} not narrowed to its scope — mailing nobody: ${narrowed.reason}`)
+          subs = []
+          subsUnread = narrowed.reason
+        } else subs = narrowed.subs
+      }
     }
-    subs = (data ?? []) as unknown as SubscriberRow[]
   } catch (e) {
     console.error(`[publish-newsletters] subscriber query threw for campaign ${c.id}:`, (e as Error).message)
+    subs = []
+    subsUnread = `subscribers_unreadable:${(e as Error).message ?? "threw"}`
+  }
+
+  // The claim is RELEASED (sending → scheduled, only while this tick still holds it) with the reason, and the failure is
+  // COUNTED: nothing was mailed, nothing is marked sent, and the next tick tries again — the same treatment as a delegated
+  // newsletter whose check could not be read (held for the next tick). The release reads its rows back (CLAUDE.md §3: a
+  // zero-row update resolves like one that worked).
+  if (subsUnread) {
+    const reason = subsUnread.slice(0, 300)
+    const { data: released, error: releaseErr } = await svc.from("newsletter_campaigns")
+      .update({ status: "scheduled", defer_reason: reason })
+      .eq("id", c.id).eq("status", "sending")
+      .select("id")
+    const releasedOk = !releaseErr && (released ?? []).length === 1
+    if (!releasedOk) console.error(`[publish-newsletters] claim on ${c.id} NOT released after an unreadable audience: ${releaseErr?.message ?? "matched no row"}`)
+    return {
+      campaign_id: c.id, brokerage_id: c.brokerage_id, agent_id: c.agent_id,
+      outcome: "held_unread_audience", recipients: 0, sent: 0, suppressed: 0, errors: 1,
+      reason: releasedOk ? reason : `${reason} — and the claim could not be released (${releaseErr?.message ?? "matched no row"}); the issue is left in 'sending' and needs a person`,
+    }
   }
 
   if (subs.length === 0) {
@@ -570,12 +661,20 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
     const persona  = s.contact?.contact_persona ?? null
     const location = s.contact ? { city: s.contact.city, state: s.contact.state, zip_code: s.contact.zip_code } : null
 
-    const sections = await resolveSectionsForRecipient({
-      brokerageId:       c.brokerage_id,
-      newsletterId,
-      recipientPersona:  persona,
-      recipientLocation: location,
-    })
+    // WAVE 159 (ZN — P10): a refused read for THIS recipient mails them nothing and counts an error (never an empty issue).
+    let sections: Awaited<ReturnType<typeof resolveSectionsForRecipient>>
+    try {
+      sections = await resolveSectionsForRecipient({
+        brokerageId:       c.brokerage_id,
+        newsletterId,
+        recipientPersona:  persona,
+        recipientLocation: location,
+      })
+    } catch (e) {
+      errors++
+      console.error(`[publish-newsletters] campaign ${c.id}: sections unreadable for one recipient — not mailed: ${(e as Error)?.message ?? e}`)
+      continue
+    }
 
     // Wave 22 (a + b) — per-recipient video embed. When the recipient's
     // persona has a completed variant render, embed the persona overlay
@@ -622,11 +721,12 @@ async function publishCampaign(svc: ReturnType<typeof createServiceClient>, c: C
       },
       sections,
       qr: nlQr.qr,
+      editorial, brand: frame, storedSections: issue.sections, recipientPersona: persona, issueDate,
     })
 
     const result = await dispatchEmail({
       brokerageId:    c.brokerage_id,
-      userId:         c.agent_id ?? c.created_by ?? undefined,
+      userId:         senderUserId,
       contactId:      s.contact_id ?? undefined,
       systemSource:   "newsletter",
       channelPurpose: "campaign",

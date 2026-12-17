@@ -304,6 +304,9 @@ async function main() {
     eligibility: async () => ({ eligible: false, overBudget: false }),
     fallback: { access: async () => ({ allowed: false, reason: "proof" }) },
     tenantProviderSkips: async () => skips,
+    // Wave 157 (157K, D04): production skips the dormant platform BatchData on its license (scripts/wave157-k-guard.ts §C); this
+    // check is about the TENANT skip, so the backup is declared licensed here.
+    activation: { rentcast: { state: "active" }, batchdata: { state: "active" } },
   })
   const v1 = await val(["batchdata"]), v0 = await val([]), vP = await val(["rentcast", "batchdata"])
   check("N4 the valuation route skips the tenant's promoted backup (batchdata never tried) — control: with no skip it is tried",

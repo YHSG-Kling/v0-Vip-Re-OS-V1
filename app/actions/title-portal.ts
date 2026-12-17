@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
 import { requireTitleVendorActor, PortalAuthError } from "@/lib/kernel/portal-auth"
+import { readDealAgentCard } from "@/lib/portal/deal-agent-card"
 import { TITLE_VISIBLE_MILESTONES, type TitleStatus } from "@/lib/title-portal/constants"
 import { TRANSACTION_STATUSES_TERMINAL } from "@/lib/transactions/transaction-status"
 
@@ -176,11 +177,7 @@ export async function getTitleTransactionDetail(transactionId: string) {
       buyer_contact_id,
       seller_contact_id,
       agent_id,
-      contacts:buyer_contact_id(id, first_name, last_name, email, phone),
-      agents:agent_id(
-        id, phone_mobile, phone_office,
-        users:user_id(first_name, last_name, email, phone)
-      )
+      contacts:buyer_contact_id(id, first_name, last_name, email, phone)
     `)
     .eq("id", transactionId)
     .eq("brokerage_id", actor.brokerageId)
@@ -189,6 +186,11 @@ export async function getTitleTransactionDetail(transactionId: string) {
   if (txnError || !transaction) {
     throw new Error("Transaction not found")
   }
+
+  // TOMBSTONE (wave 159 round QZ, the m1585 review P1): the `agents:agent_id(…)` embed left the signed-in select above — once
+  // m1585 takes the vendor seat's agents read away it answered null with no error and the card vanished. SURVIVOR:
+  // lib/portal/deal-agent-card.ts readDealAgentCard, through the service client after requireTitleVendorActor.
+  const agentCard = await readDealAgentCard(createServiceClient(), actor.brokerageId, (transaction as { agent_id?: string | null }).agent_id)
 
   // Fetch milestones (filtered to title-visible ones)
   const { data: milestones } = await supabase
@@ -230,24 +232,9 @@ export async function getTitleTransactionDetail(transactionId: string) {
     daysUntilClose = Math.ceil((date.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
   }
 
-  // Flattened to the shape the page already renders
-  // (app/portal/title/[transactionId]/page.tsx:360-374 reads
-  // transaction.agents.first_name / last_name / email / phone), so no consumer
-  // changes — but the values are now real.
-  const a = (transaction as any).agents as Record<string, any> | null
-  const u = (a?.users ?? null) as Record<string, any> | null
-  const transactionWithAgent = {
-    ...(transaction as any),
-    agents: a
-      ? {
-          id: a.id,
-          first_name: u?.first_name ?? null,
-          last_name: u?.last_name ?? null,
-          email: u?.email ?? null,
-          phone: a.phone_mobile ?? a.phone_office ?? u?.phone ?? null,
-        }
-      : null,
-  }
+  // The shape the page already renders (app/portal/title/[transactionId]/page.tsx reads
+  // transaction.agents.first_name / last_name / email / phone); readDealAgentCard flattens it.
+  const transactionWithAgent = { ...(transaction as any), agents: agentCard }
 
   return {
     transaction: transactionWithAgent,
@@ -299,6 +286,18 @@ export async function uploadTitleDocument(data: {
     .single()
 
   if (error) throw error
+
+  // WAVE 157 (157J — conflict (d)): a NEWER statement after the CDA was approved holds every payout on the deal until a finance admin
+  // or compliance re-confirms the CDA against it (lib/commission/cda-correction.ts). Tenant + deal come from the document row; the
+  // service client runs only after the title vendor gate above. Read, never swallowed silently.
+  if (data.documentType === "settlement_statement" || data.documentType === "final_closing_disclosure") {
+    try {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { holdCdaForStatementDocument } = await import("@/lib/commission/cda-correction")
+      const held = await holdCdaForStatementDocument(createServiceClient() as never, { documentId: (document as { id: string }).id, source: "title_portal_upload", actedBy: actor.userId })
+      if (!held.ok) console.error(`[title-portal] the CDA re-verification hold for ${data.transactionId} did not run: ${held.error}`)
+    } catch (e) { console.error("[title-portal] CDA re-verification hook threw:", e instanceof Error ? e.message : String(e)) }
+  }
 
   // ── THE TITLE COMPANY SUPPLIES THE PRELIMINARY / FINAL STATEMENT (wave 142, lane 142C) ──
   // Owner: "the TITLE COMPANY supplies it … upload through the authorized title portal → notify
@@ -401,20 +400,28 @@ async function attachFinalStatementFromTitle(
       }
     } catch (e) { console.error("[title-portal] documents-rail bridge threw (the close holds on the unread statement):", e instanceof Error ? e.message : String(e)) }
   }
-  const { data: txn } = await supabase
+  const { data: txn, error: txnErr } = await supabase
     .from("transactions")
-    .select("agent_id, coordinator_id, property_address")
+    .select("agent_id, property_address")
     .eq("id", args.transactionId)
     .eq("brokerage_id", args.brokerageId)
     .maybeSingle()
-  const t = txn as { agent_id?: string | null; coordinator_id?: string | null; property_address?: string | null } | null
+  if (txnErr) console.error(`[title-portal] the deal could not be read for the final_cd_received bell: ${txnErr.message}`)
+  const t = txn as { agent_id?: string | null; property_address?: string | null } | null
   const recipients = new Set<string>()
   if (t?.agent_id) {
     const { resolveUserIdForAgentRecord } = await import("@/lib/kernel/agent-identity")
     const agentUserId = await resolveUserIdForAgentRecord(supabase, t.agent_id)
     if (agentUserId) recipients.add(agentUserId)
   }
-  if (t?.coordinator_id) recipients.add(t.coordinator_id)
+  // The deal's coordinator: transactions.coordinator_id FKs transaction_coordinators.id — it is NOT a users.id and was added
+  // here as one, so the bell could never reach the coordinator. Crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds — tenant-pinned, ACTIVE rows only, the deal's column and its
+  // transaction_assignments rows). A crossing that cannot be read rings nobody on its behalf and says so.
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const dealCoordinators = await resolveDealCoordinatorUserIds(supabase, args.brokerageId, [args.transactionId])
+  if (!dealCoordinators.ok) console.error(`[title-portal] the deal's coordinator could not be resolved — no coordinator bell for the final statement: ${dealCoordinators.error}`)
+  else for (const coordinatorUserId of dealCoordinators.userIdsByDeal.get(args.transactionId) ?? []) recipients.add(coordinatorUserId)
   for (const userId of recipients) {
     const { error: bellErr } = await supabase.from("notifications").insert({
       user_id: userId,

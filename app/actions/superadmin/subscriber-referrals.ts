@@ -21,7 +21,7 @@
 // Money surface ⇒ gated on the "billing" capability (superadmin + platform admin).
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
 import {

@@ -371,11 +371,11 @@ export function AdminDashboardClient({ brokerageId, operationalSnapshot, canRead
         <Tabs defaultValue="overview" className="space-y-4 mt-8">
           <div className="overflow-x-auto">
             <TabsList className="flex min-w-max sm:grid sm:w-full sm:grid-cols-5 lg:w-1/3">
-              <TabsTrigger value="overview" className="min-h-[44px] sm:min-h-0 min-w-[90px] sm:min-w-0">Overview</TabsTrigger>
-              <TabsTrigger value="agents" className="min-h-[44px] sm:min-h-0 min-w-[80px] sm:min-w-0">Agents</TabsTrigger>
-              <TabsTrigger value="transactions" className="min-h-[44px] sm:min-h-0 min-w-[80px] sm:min-w-0">Deals</TabsTrigger>
-              <TabsTrigger value="listings" className="min-h-[44px] sm:min-h-0 min-w-[85px] sm:min-w-0">Listings</TabsTrigger>
-              <TabsTrigger value="leads" className="min-h-[44px] sm:min-h-0 min-w-[75px] sm:min-w-0">Leads</TabsTrigger>
+              <TabsTrigger value="overview" className="min-h-touch sm:min-h-0 min-w-[90px] sm:min-w-0">Overview</TabsTrigger>
+              <TabsTrigger value="agents" className="min-h-touch sm:min-h-0 min-w-[80px] sm:min-w-0">Agents</TabsTrigger>
+              <TabsTrigger value="transactions" className="min-h-touch sm:min-h-0 min-w-[80px] sm:min-w-0">Deals</TabsTrigger>
+              <TabsTrigger value="listings" className="min-h-touch sm:min-h-0 min-w-[85px] sm:min-w-0">Listings</TabsTrigger>
+              <TabsTrigger value="leads" className="min-h-touch sm:min-h-0 min-w-[75px] sm:min-w-0">Leads</TabsTrigger>
             </TabsList>
           </div>
 

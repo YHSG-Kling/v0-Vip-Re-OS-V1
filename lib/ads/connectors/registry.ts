@@ -5,6 +5,7 @@
  * stored credential. Adding a vendor (LinkedIn/TikTok) = one entry here. instagram
  * shares Meta's Graph API, so it maps to the Meta connector.
  */
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { createServiceClient } from "@/lib/supabase/service"
 import type { AdConnector, ConnectorCredential } from "./types"
 import { metaConnector } from "./meta"
@@ -50,7 +51,7 @@ export async function loadConnectorCredential(
   if (platform === "vibe_ctv") {
     const { resolveVibeCredential } = await import("@/lib/providers/vibe")
     const r = await resolveVibeCredential(brokerageId)
-    if (r.status !== "connected") {
+    if (r.status !== CREDENTIAL_FOUND) {
       if (r.status === "unreadable") console.error("[ad-connectors] vibe credential unreadable:", r.reason)
       return null
     }
@@ -59,7 +60,7 @@ export async function loadConnectorCredential(
   if (platform === "chatgpt") {
     const { resolveOpenaiAdsCredential } = await import("@/lib/providers/openai-ads")
     const r = await resolveOpenaiAdsCredential(brokerageId)
-    if (r.status !== "connected") {
+    if (r.status !== CREDENTIAL_FOUND) {
       if (r.status === "unreadable") console.error("[ad-connectors] openai_ads credential unreadable:", r.reason)
       return null
     }
@@ -68,7 +69,7 @@ export async function loadConnectorCredential(
   if (platform === "groundtruth") {
     const { resolveGroundtruthCredential } = await import("@/lib/providers/groundtruth-ads")
     const r = await resolveGroundtruthCredential(brokerageId)
-    if (r.status !== "connected") {
+    if (r.status !== CREDENTIAL_FOUND) {
       if (r.status === "unreadable") console.error("[ad-connectors] groundtruth credential unreadable:", r.reason)
       return null
     }
@@ -78,7 +79,7 @@ export async function loadConnectorCredential(
   if (platform === "stackadapt") {
     const { resolveStackadaptCredential } = await import("@/lib/providers/stackadapt-ads")
     const r = await resolveStackadaptCredential(brokerageId)
-    if (r.status !== "connected") {
+    if (r.status !== CREDENTIAL_FOUND) {
       if (r.status === "unreadable") console.error("[ad-connectors] stackadapt credential unreadable:", r.reason)
       return null
     }

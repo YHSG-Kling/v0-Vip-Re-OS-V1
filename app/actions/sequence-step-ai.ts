@@ -4,6 +4,7 @@ import { generateAIResponse } from "@/lib/ai"
 import { applyBrandVoice } from "@/lib/kernel/brand-voice"
 import { getAgentContext } from "@/lib/identity"
 import { createServiceClient } from "@/lib/supabase/service"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 type StepType =
   | "email" | "sms" | "voice_drop" | "ai_call" | "wait" | "direct_mail"
@@ -66,7 +67,7 @@ export async function composeSequenceStepCopy(params: {
     return { success: false, error: "Describe what this step should accomplish." }
   }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Not authenticated." }
   }

@@ -24,7 +24,7 @@ import type { ScenarioProjection } from "@/lib/kernel/twin-scenario"
 
 type Gate = { ok: true; userId: string; brokerageId: string } | { ok: false; error: string }
 
-async function requireScenarioCaller(): Promise<Gate> {
+async function requireScenarioCaller(mode: "read" | "write"): Promise<Gate> {
   const client = await createClient()
   const { data: { user } } = await client.auth.getUser()
   if (!user) return { ok: false, error: "Not authenticated" }
@@ -35,6 +35,16 @@ async function requireScenarioCaller(): Promise<Gate> {
   if (!admin.ok) return { ok: false, error: `Could not verify your role: ${admin.error}` }
   if (!admin.isTenantAdmin) return { ok: false, error: "Forbidden: scenarios are a brokerage admin surface" }
   const { createServiceClient } = await import("@/lib/supabase/service")
+  // WAVE 159 (lane 159A4): THE TWIN IS THE WHOLE BROKERAGE. The roster admitted a team lead and an office broker to project
+  // every office's production and to promote a budgeted mission for the tenant. The scenario now needs the tenant-wide list
+  // scope (lib/auth/agent-work-oversight.ts — "owners tenant wide, brokers per location"); promoting it is a write, so it also
+  // needs write reach (the compliance officer may read the projection, never commit the brokerage to a mission). Before the
+  // twin read, the model of the twin, the ledger and the mission.
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: user.id, brokerageId: u.brokerage_id as string, userType: (u.user_type as string | null) ?? null })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (listed.scope.kind !== "tenant") return { ok: false, error: "Scenarios project the whole brokerage — they are for seats that oversee every office." }
+  if (mode === "write" && !listed.scope.canWrite) return { ok: false, error: "Your seat can view scenarios but cannot turn one into a mission." }
   const { mayUseAndAfford } = await import("@/lib/billing/billing-access")
   const afford = await mayUseAndAfford({ brokerageId: u.brokerage_id as string, capability: "app.access", client: createServiceClient() as any })
   if (!afford.allowed) return { ok: false, error: `Not entitled: ${afford.reason}` }
@@ -67,7 +77,7 @@ function evidenceOf(p: ScenarioProjection, headline: string): Record<string, unk
 }
 
 export async function simulateTwinScenario(levers: unknown): Promise<{ ok: true; projection: ScenarioProjection; headline: string; evidenceId: string | null; evidenceError: string | null } | { ok: false; error: string }> {
-  const gate = await requireScenarioCaller()
+  const gate = await requireScenarioCaller("read")
   if (!gate.ok) return gate
   const r = await project(gate.brokerageId, levers)
   if (!r.ok) return r
@@ -96,7 +106,7 @@ export async function simulateTwinScenario(levers: unknown): Promise<{ ok: true;
 }
 
 export async function promoteTwinScenarioToMission(levers: unknown): Promise<{ ok: true; missionId: string; state: string } | { ok: false; error: string }> {
-  const gate = await requireScenarioCaller()
+  const gate = await requireScenarioCaller("write")
   if (!gate.ok) return gate
   const r = await project(gate.brokerageId, levers)
   if (!r.ok) return r

@@ -26,6 +26,7 @@ import {
   resolveAutonomyRatchetAction,
 } from "@/app/actions/document-kernel-review"
 import { ManagerChip, relTime } from "@/app/components/shared/ManagerChip"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
 // Coordination-kind visual vocabulary so the feed reads as a negotiation, not a log.
 const KIND_STYLE: Record<
@@ -94,7 +95,8 @@ function ProposalActions({
   }
 
   if (line.signalType === "stage_advance_candidate") {
-    const toStage = String(line.payload?.to_stage ?? "").replace(/_/g, " ")
+    // WAVE 159 (159K1): the stage in words (the shell's status vocabulary), never the stored key with its underscores dropped.
+    const toStage = plainLabel(STATUS_LABEL, String(line.payload?.to_stage ?? ""), "the next stage").toLowerCase()
     return (
       <div className="space-y-1 pt-1">
         <div className="flex flex-wrap items-center gap-2">
@@ -115,7 +117,7 @@ function ProposalActions({
   }
 
   if (line.signalType === "autonomy_ratchet_proposal") {
-    const shape = String(line.payload?.deadline_type ?? line.payload?.shape ?? "this move").replace(/_/g, " ")
+    const shape = plainLabel({}, String(line.payload?.deadline_type ?? line.payload?.shape ?? "this move")).toLowerCase()
     return (
       <div className="space-y-1 pt-1">
         <div className="flex flex-wrap items-center gap-2">

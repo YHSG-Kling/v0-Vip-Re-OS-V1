@@ -13,7 +13,7 @@
 import { bestEffort } from "@/lib/db/best-effort"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getAgentContext } from "@/lib/identity/get-agent-context"; import { academyResourceType } from "@/lib/education/delivery-format"
 
 // ─── Learning content (delegates to learning_modules) ────────────────────────
 //
@@ -35,6 +35,10 @@ export interface AcademyContentRow {
   video_url:         string | null
   is_published:      boolean
   created_by:        string | null
+  /** The authoring person's name (learning_modules.authored_by → users), or null when there is none or it was not readable. */
+  author_name:       string | null
+  /** The module belongs to a brokerage (learning_modules.brokerage_id set) rather than the platform's shared library. */
+  brokerage_scoped:  boolean
   created_at:        string
 }
 
@@ -42,12 +46,12 @@ export async function getAcademyContent(filters?: {
   type?:        string
   tags?:        string[]
   searchQuery?: string
-}): Promise<AcademyContentRow[]> {
+}): Promise<AcademyContentRow[] | null> {
   const supabase = await createClient()
 
   let query = supabase
     .from("learning_modules")
-    .select("id, title, summary, body, audience_roles, gap_tags, stage_tags, channels, estimated_minutes, view_count, cover_image_url, status, authored_by, created_at")
+    .select("id, title, summary, body, audience_roles, gap_tags, stage_tags, channels, estimated_minutes, view_count, cover_image_url, status, authored_by, brokerage_id, author:authored_by(first_name, last_name), created_at")
     .eq("status", "published")
     .order("view_count", { ascending: false })
     .limit(50)
@@ -68,13 +72,13 @@ export async function getAcademyContent(filters?: {
   const { data, error } = await query
   if (error) {
     console.error("getAcademyContent:", error)
-    return []
+    return null // QZ FP2 (review C P2-1): null = could NOT be read; [] (the old answer) drew a refusal as "courses being prepared"
   }
 
   return (data ?? []).map((r: Record<string, unknown>) => ({
     id:                r.id as string,
     title:             r.title as string,
-    type:              (((r.channels as string[] | null) ?? [])[0]) ?? "article",
+    type:              academyResourceType(r.channels as string[] | null), // QZ FL: the page's vocabulary, not the raw channel
     description:       (r.summary as string | null) ?? "",
     body:              (r.body as string | null) ?? "",
     tags:              [
@@ -87,8 +91,22 @@ export async function getAcademyContent(filters?: {
     video_url:         null, // resolved by the channel publication if a video was fanned out
     is_published:      true,
     created_by:        (r.authored_by as string | null) ?? null,
+    // QZ FQ6: the author line read "by System" for every resource (the page printed a created_by_name nobody returned). The
+    // name comes from the authored_by embed (named by its FK column — learning_modules has three FKs to users); an embed the
+    // caller's RLS cannot read is null, and the page then names the brokerage or the platform library (academyAuthorLine).
+    author_name:       embeddedPersonName(r.author),
+    brokerage_scoped:  typeof r.brokerage_id === "string" && r.brokerage_id.length > 0,
     created_at:        r.created_at as string,
   }))
+}
+
+/** The display name in a `users` embed (one row, or PostgREST's one-element array); null for anything else. Not exported: a
+ *  "use server" export is a public endpoint. */
+function embeddedPersonName(embed: unknown): string | null {
+  const row = (Array.isArray(embed) ? embed[0] : embed) as { first_name?: unknown; last_name?: unknown } | null | undefined
+  if (!row || typeof row !== "object") return null
+  const name = [row.first_name, row.last_name].filter((p): p is string => typeof p === "string" && p.trim().length > 0).map((p) => p.trim()).join(" ")
+  return name || null
 }
 
 export async function incrementViewCount(moduleId: string): Promise<void> {
@@ -155,12 +173,23 @@ export async function getMarketplaceTemplates(filters?: {
     if (!user) return []
     query = query.eq("author_user_id", user.id)
   } else {
-    query = query.in("visibility", ["global", "brokerage_only"])
+    // WAVE 159 (Y4 follow-up): the tenant comes from the SESSION, and the filter says it — a global template, or a
+    // brokerage_only template whose own brokerage_id is THIS tenant's. It no longer rests on RLS alone. No resolvable tenant =
+    // global templates only (fail closed: another tenant's brokerage_only rows are never the fallback).
+    const { brokerageId } = await getAgentContext()
+    // (visibility in {global, brokerage_only}) AND (global OR the template's own tenant is this one) = every global template
+    // plus this tenant's brokerage_only ones, and nothing of another tenant's.
+    query = brokerageId
+      ? query.in("visibility", ["global", "brokerage_only"]).or(`visibility.eq.global,brokerage_id.eq.${brokerageId}`)
+      : query.eq("visibility", "global")
   }
 
   // NOTE: live template_marketplace has no `tags` column — tag filtering is a no-op.
   if (filters?.searchQuery) {
-    query = query.or(`template_name.ilike.%${filters.searchQuery}%,template_body.ilike.%${filters.searchQuery}%`)
+    // The text is data, not filter syntax: PostgREST reads , ( ) " \ : * % and _ inside .or(...), so a comma or a bracket in a
+    // search would rewrite the filter. Keep letters, digits and plain punctuation only.
+    const term = String(filters.searchQuery).replace(/[^\p{L}\p{N} '.\-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80)
+    if (term) query = query.or(`template_name.ilike.%${term}%,template_body.ilike.%${term}%`)
   }
   if (filters?.sortBy === "popular")        query = query.order("usage_count", { ascending: false })
   else if (filters?.sortBy === "top_rated") query = query.order("rating", { ascending: false })
@@ -169,7 +198,9 @@ export async function getMarketplaceTemplates(filters?: {
   const { data, error } = await query
   if (error) {
     console.error("getMarketplaceTemplates:", error)
-    return []
+    // null = could NOT be read (wave 159 QZ, FP2 residual — the same rule as getAcademyContent): [] drew a refusal as
+    // "No templates found", which reads as an empty marketplace.
+    return null
   }
   return data || []
 }
@@ -179,7 +210,7 @@ export async function cloneTemplate(templateId: string) {
 
   const { data: template, error: fetchError } = await supabase
     .from("template_marketplace")
-    .select("id, name:template_name, template_type, metadata, usage_count")
+    .select("id, name:template_name, template_type, metadata, usage_count, visibility, brokerage_id, author_user_id")
     .eq("id", templateId)
     .single()
   if (fetchError || !template) return { error: "Template not found" }
@@ -201,6 +232,13 @@ export async function cloneTemplate(templateId: string) {
   // Refuse rather than fall back to NULL. Writing the row untenanted would hand the
   // clone to the whole platform, which is worse than not cloning it.
   if (!brokerageId) return { error: "Your account is not attached to a brokerage" }
+  // WAVE 159 (Y4 follow-up): a template the caller may not see is "not found" — global, their own tenant's brokerage_only, or
+  // their own. Another tenant's brokerage_only template is not cloned by guessing its id.
+  {
+    const t = template as unknown as { visibility: string | null; brokerage_id: string | null; author_user_id: string | null }
+    const visible = t.visibility === "global" || (t.visibility === "brokerage_only" && t.brokerage_id === brokerageId) || t.author_user_id === userId
+    if (!visible) return { error: "Template not found" }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
 
   // plan_tasks (live, merged playbook table): task_description is NOT NULL; playbook

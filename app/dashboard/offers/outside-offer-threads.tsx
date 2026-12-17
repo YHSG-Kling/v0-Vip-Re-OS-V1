@@ -16,7 +16,7 @@
 // The platform NEVER accepts, signs or creates a transaction from an email: the
 // buttons below only ask the agent to CONFIRM what a reply means.
 
-import { useState, useTransition } from "react"
+import { useEffect, useState, useTransition } from "react"
 import { cn } from "@/lib/utils"
 import {
   listOutsideOffers,
@@ -27,6 +27,12 @@ import {
   type OutsideOfferThread,
 } from "@/app/actions/buyer-offer/outside-offer-loop"
 import { recordContractAddendum } from "@/app/actions/buyer-offer/record-contract-addendum"
+// StartOfferButton is DEFINED at the end of this file (MOVED FROM ./start-offer-button.tsx, wave 159 QZ lane FK) — its imports:
+import Link from "next/link"
+import { getContacts } from "@/app/actions/contacts"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 // WAVE 152 (lane 152F): the requested-signatures door for a PROPOSED addendum — every rule lives behind these actions.
 import {
   proposeContractAddendum,
@@ -38,8 +44,12 @@ import {
   voidAddendumSignatureRequest,
   withdrawProposedAddendum,
   fileSignedAddendumCopy,
+  // WAVE 157 (lane 157O.1, D01): the coordinator submits the exact revision; the agent approves / denies; an unknown send is reconciled.
+  submitAddendumForAgentApproval,
+  decideAddendumAgentApproval,
+  reconcileAddendumSignatureRequest,
 } from "@/app/actions/buyer-offer/request-addendum-signatures"
-import { Loader2, Send, Upload, Check, X, AlertTriangle, MailQuestion, PenLine } from "lucide-react"
+import { Loader2, Send, Upload, Check, X, AlertTriangle, MailQuestion, PenLine, FileEdit } from "lucide-react"
 
 type Message = OutsideOfferThread["messages"][number]
 
@@ -99,8 +109,16 @@ export function OutsideOfferThreads({ initialThreads }: { initialThreads: Outsid
 
   if (threads.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
-        No offers on outside listings yet. An offer made on a property that is not listed with this brokerage appears here once it exists.
+      // WAVE 159 QZ (lane FF): the empty line names its NEXT STEP — how an outside-listing offer starts — and offers the
+      // same "Start an offer" picker as the page header (one flow: the buyer's new-offer page, where the address is entered).
+      <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground" data-outside-offers-empty>
+        <p>No offers on outside listings yet.</p>
+        <p className="mt-1 text-xs">
+          Next step: start an offer for a buyer, then enter the address of the property listed elsewhere on their offer page. It appears here once it is saved.
+        </p>
+        <div className="mt-3 flex justify-center">
+          <StartOfferButton variant="outline" label="Start an offer on an outside listing" />
+        </div>
       </div>
     )
   }
@@ -455,6 +473,17 @@ function AddendumForm({ thread, onChanged, onError, onNotice }: {
 
 type ProposalView = Awaited<ReturnType<typeof listAddendumSignatures>>["proposals"][number]
 type ReviewView = NonNullable<Awaited<ReturnType<typeof reviewAddendumSignatureRequest>>["review"]>
+/** The upload door for this contract: the DEAL's when the panel is on a deal (any assigned deal, offer or not), else the offer's. */
+const uploadDoorFor = (t: { offerId: string | null; transactionId?: string | null }): string =>
+  t.transactionId ? `/api/transactions/${t.transactionId}/upload-document` : `/api/offers/${t.offerId}/upload-document`
+type ViewerRole = NonNullable<Awaited<ReturnType<typeof listAddendumSignatures>>["viewerRole"]>
+
+/** WAVE 157 (157O.1, D01): the logical lifecycle the server READS from the proposal and its request, in plain words. */
+const LIFECYCLE_WORDS: Record<string, string> = {
+  draft: "Draft", proposed_for_agent_review: "Waiting for the agent's approval", agent_approved_revision: "Approved by the agent — ready to send",
+  ready_to_send: "Ready to send", sent_to_signers: "Sent to the signers", provider_receipt: "Received by the signers", partially_signed: "Partly signed",
+  executed: "Executed", held: "Signed — held for review", outcome_unknown: "Send not confirmed — reconcile first", void: "Void", failed: "Not completed",
+}
 
 const TONE: Record<string, string> = {
   neutral: "text-muted-foreground",
@@ -470,14 +499,17 @@ const LIVE = new Set(["pending", "sent", "partially_signed"])
  * or — with no e-sign connection — download it and file the signed copy. The contract changes only when every required party has
  * signed and the record's checks pass; nothing here signs for anyone.
  */
-function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }: {
-  thread: OutsideOfferThread
+export function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }: {
+  /** WAVE 157 (157O.1): the contract is named by its offer (the offers card) OR its transaction (the deal page). Uploads go through
+   *  the offer's upload door, so a deal with no offer on file lists and acts on proposals but cannot upload a new one here. */
+  thread: { offerId: string | null; transactionId?: string | null }
   onChanged: () => Promise<void>
   onError: (m: string | null) => void
   onNotice: (m: string | null) => void
 }) {
   const [open, setOpen] = useState(false)
   const [proposals, setProposals] = useState<ProposalView[] | null>(null)
+  const [viewerRole, setViewerRole] = useState<ViewerRole | null>(null)
   const [isPending, startTransition] = useTransition()
   const [kind, setKind] = useState<"addendum" | "amendment">("addendum")
   const [documentId, setDocumentId] = useState("")
@@ -489,9 +521,10 @@ function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }: {
   const [evidenceText, setEvidenceText] = useState('{\n  "closing_date": { "page": 1, "field": "Closing Date", "quote": "" }\n}')
   const [uploading, setUploading] = useState(false)
 
+  const contractRef = thread.transactionId ? { transactionId: thread.transactionId } : { offerId: thread.offerId as string }
   async function load() {
-    const r = await listAddendumSignatures({ offerId: thread.offerId })
-    if (r.success) setProposals(r.proposals)
+    const r = await listAddendumSignatures(contractRef)
+    if (r.success) { setProposals(r.proposals); setViewerRole(r.viewerRole ?? null) }
     else onError(r.error ?? "The proposed addenda could not be loaded.")
   }
 
@@ -502,7 +535,8 @@ function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }: {
       const body = new FormData()
       body.append("file", file)
       body.append("docType", kind)
-      const res = await fetch(`/api/offers/${thread.offerId}/upload-document`, { method: "POST", body })
+      // On the deal page the DEAL's upload door (works with or without an offer on file — wave 157, 157O.1 round 2).
+      const res = await fetch(uploadDoorFor(thread), { method: "POST", body })
       const json = (await res.json().catch(() => ({}))) as { document_id?: string; error?: string }
       if (!res.ok || !json.document_id) { onError(json.error ?? "The upload failed."); return }
       setDocumentId(json.document_id)
@@ -535,7 +569,7 @@ function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }: {
       }
     }
     startTransition(async () => {
-      const r = await proposeContractAddendum({ offerId: thread.offerId, kind, documentId, terms, effectiveOn: effectiveOn || null, termEvidence })
+      const r = await proposeContractAddendum({ ...contractRef, kind, documentId, terms, effectiveOn: effectiveOn || null, termEvidence })
       if (!r.success) { onError(r.error ?? "The addendum could not be proposed."); return }
       setDocumentId(""); setFileName(""); setEffectiveOn("")
       onNotice("Proposed. It does not change the contract until every required party signs it — review the signers below to send it.")
@@ -582,7 +616,7 @@ function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }: {
           {proposals === null && <p className="text-[11px] text-muted-foreground flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Loading…</p>}
           {proposals?.length === 0 && <p className="text-[11px] text-muted-foreground">No addendum has been proposed on this contract yet.</p>}
           {proposals?.map((p) => (
-            <ProposalCard key={p.id} offerId={thread.offerId} proposal={p} onChanged={async () => { await load(); await onChanged() }} onError={onError} onNotice={onNotice} />
+            <ProposalCard key={p.id} offerId={thread.offerId} transactionId={thread.transactionId ?? null} proposal={p} viewerRole={viewerRole} onChanged={async () => { await load(); await onChanged() }} onError={onError} onNotice={onNotice} />
           ))}
         </div>
       )}
@@ -590,10 +624,14 @@ function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }: {
   )
 }
 
-function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
+function ProposalCard({ offerId, transactionId, proposal: p, viewerRole, onChanged, onError, onNotice }: {
   /** The offer the signed copy is filed against (the same upload door as every other document on this card). */
-  offerId: string
+  offerId: string | null
+  /** On the deal page: the deal, whose own upload door is used instead (wave 157, 157O.1 round 2). */
+  transactionId?: string | null
   proposal: ProposalView
+  /** WAVE 157 (157O.1): who is looking — decided on the server from the session. */
+  viewerRole: ViewerRole | null
   onChanged: () => Promise<void>
   onError: (m: string | null) => void
   onNotice: (m: string | null) => void
@@ -610,6 +648,9 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
   const [signedName, setSignedName] = useState("")
   const [signedOn, setSignedOn] = useState("")
   const [uploading, setUploading] = useState(false)
+  const [denyReason, setDenyReason] = useState("")
+  const [envelopeRef, setEnvelopeRef] = useState("")
+  const isTc = viewerRole === "assigned_tc"
 
   const latest = p.requests[0] ?? null
   const live = latest && LIVE.has(latest.status) ? latest : null
@@ -628,7 +669,8 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
     setReview(r.review)
   })
   const doSend = () => act(async () => {
-    const r = await requestAddendumSignatures({ versionId: p.id, choices })
+    // A coordinator sends the APPROVED plan (the server reproduces it from the approval and refuses anything else).
+    const r = await requestAddendumSignatures({ versionId: p.id, choices: isTc ? undefined : choices })
     if (!r.success) { onError(r.error ?? "The addendum was not sent."); await onChanged(); return }
     if (r.handoff) setHandoff({ urls: r.handoff.urls, instructions: r.handoff.instructions })
     onNotice(r.replayed ? `Already out for signature — ${r.label?.toLowerCase()}. Nothing was sent twice.` : `${r.label}. ${r.detail ?? ""}`)
@@ -645,6 +687,29 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
     const r = await approveAddendumForSignature({ versionId: p.id })
     if (!r.success) { onError(r.error ?? "The approval was not saved."); return }
     onNotice("Approved for signature. The agent can now send it.")
+    await onChanged()
+  })
+  const doSubmitForApproval = () => act(async () => {
+    const r = await submitAddendumForAgentApproval({ versionId: p.id, choices })
+    if (!r.success) { onError(r.error ?? "The approval request was not saved."); return }
+    onNotice("Submitted to the deal's agent. Nothing was sent; you can send it once they approve this exact revision.")
+    setReview(null)
+    await onChanged()
+  })
+  const doAgentDecision = (decision: "approve" | "deny") => act(async () => {
+    const r = await decideAddendumAgentApproval({ versionId: p.id, decision, digest: review?.agentReview?.currentDigest ?? null, reason: decision === "deny" ? denyReason : null })
+    if (!r.success) { onError(r.error ?? "Your decision was not saved."); return }
+    setDenyReason("")
+    onNotice(decision === "approve" ? "Approved. Your coordinator can now send this exact revision for signatures; any change needs your approval again." : "Returned to your coordinator with your reason. Nothing was sent.")
+    setReview(null)
+    await onChanged()
+  })
+  const doReconcile = (finding: "sent" | "not_sent") => act(async () => {
+    if (!latest) return
+    const r = await reconcileAddendumSignatureRequest({ requestId: latest.id, finding, envelopeId: finding === "sent" ? envelopeRef : null })
+    if (!r.success) { onError(r.error ?? "The reconciliation was not saved."); return }
+    setEnvelopeRef("")
+    onNotice(`${r.status === "sent" ? "Recorded as sent — its status now follows the e-sign provider." : "Recorded as not sent — it can be sent again."} ${r.decidedBy === "provider" ? "The e-sign provider answered, so its answer was used." : "Recorded from what you checked in the e-sign account."}`)
     await onChanged()
   })
   const doVoid = () => act(async () => {
@@ -677,7 +742,7 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
       const body = new FormData()
       body.append("file", file)
       body.append("docType", p.source)
-      const res = await fetch(`/api/offers/${offerId}/upload-document`, { method: "POST", body })
+      const res = await fetch(uploadDoorFor({ offerId, transactionId }), { method: "POST", body })
       const json = (await res.json().catch(() => ({}))) as { document_id?: string; error?: string }
       if (!res.ok || !json.document_id) { onError(json.error ?? "The upload failed."); return }
       setSignedDocId(json.document_id)
@@ -688,7 +753,13 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
   }
 
   const approvalBlocked = review?.plan.blockers.some((b) => b.code === "broker_approval_required") ?? false
-  const sendable = !!review && review.plan.ready && review.provider.state !== "connection_required" && !live
+  // WAVE 157 (157O.1, D01): the coordinator's Send appears only for an agent-approved revision that still matches — and the server
+  // refuses inside the send anyway (this is the courtesy, not the control).
+  const agentApprovedCurrent = review?.agentReview?.state === "approved" && review.agentReview.matchesCurrent === true
+  const sendable = !!review && review.plan.ready && review.provider.state !== "connection_required" && !live && (!isTc || agentApprovedCurrent)
+  const submittable = isTc && !!review && !live && review.plan.blockers.every((b) => b.code === "broker_approval_required") && !(review.agentReview?.state === "requested" && review.agentReview.matchesCurrent === true) && !agentApprovedCurrent
+  const awaitingMyApproval = !isTc && p.agentReview?.state === "requested" && !live
+  const unknownOutcome = p.lifecycle === "outcome_unknown"
 
   return (
     <div className="rounded-md border border-border px-3 py-2 space-y-2">
@@ -701,6 +772,8 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
           <p className="text-[11px] text-muted-foreground break-words">
             {Object.entries(p.terms).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v === null ? "struck" : String(v)}`).join(" · ")}
           </p>
+          <p className="text-[11px] text-muted-foreground">Status: {LIFECYCLE_WORDS[p.lifecycle] ?? p.lifecycle}
+            {p.agentReview?.state === "denied" && p.agentReview.deniedReason ? ` · returned by the agent: ${p.agentReview.deniedReason}` : ""}</p>
           {p.status === "proposed" && p.attention.requestedAction && (
             <p className={cn("text-[11px] break-words", p.attention.escalatedAt ? "text-amber-700" : "text-muted-foreground")}>
               Next: {p.attention.requestedAction}
@@ -730,6 +803,9 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
               </button>
             )}
             {approvalBlocked && <button className={btn} onClick={doApprove} disabled={isPending}>Approve for signature (broker)</button>}
+            {submittable && (
+              <button className={btnPrimary} onClick={doSubmitForApproval} disabled={isPending}><Send className="h-3 w-3" /> Submit to the agent for approval</button>
+            )}
             {review?.provider.state === "connection_required" && !live && (
               <button className={btn} onClick={doHandoff} disabled={isPending}>Collect signatures outside the platform</button>
             )}
@@ -771,6 +847,47 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
             </div>
           )}
 
+          {awaitingMyApproval && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-2 text-[11px] text-amber-900 space-y-1.5">
+              <p className="font-medium">Your transaction coordinator prepared this revision and is waiting for your approval.</p>
+              {!review && <p>Review the signers first — you approve exactly what you see.</p>}
+              {review?.agentReview && (
+                <>
+                  <ol className="list-decimal pl-4 space-y-0.5">
+                    {review.agentReview.submittedPlan.recipients.map((r, i) => (
+                      <li key={i}>{r.name} — {r.role.replace(/_/g, " ")}{r.kind === "attorney_review" ? " (reviews; does not sign for a party)" : ""} · {r.email}</li>
+                    ))}
+                  </ol>
+                  {review.agentReview.submittedPlan.routed.map((r) => <p key={r.side}>The {r.side} signs through their agent ({r.agentEmail}).</p>)}
+                  {review.agentReview.matchesCurrent === false && <p>It changed after it was submitted — ask your coordinator to submit the current revision.</p>}
+                  {review.agentReview.matchesCurrent === null && <p>The addendum file could not be read just now, so it cannot be approved yet. Try again in a moment.</p>}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button className={btnPrimary} onClick={() => doAgentDecision("approve")} disabled={isPending || review.agentReview.matchesCurrent !== true}><Check className="h-3 w-3" /> Approve this exact revision</button>
+                    <input className={cn(input, "max-w-xs")} value={denyReason} onChange={(e) => setDenyReason(e.target.value)} placeholder="Why not — your coordinator revises from this" />
+                    <button className={btn} onClick={() => doAgentDecision("deny")} disabled={isPending || !denyReason.trim()}><X className="h-3 w-3" /> Deny</button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {isTc && review?.agentReview && (
+            <p className="text-[11px] text-muted-foreground">
+              {review.agentReview.state === "requested" ? "Waiting for the agent's approval of this revision." : review.agentReview.state === "denied" ? `The agent returned it: ${review.agentReview.deniedReason ?? "no reason given"}. Revise it and submit again.` : agentApprovedCurrent ? "The agent approved this exact revision — you can send it." : "The agent's approval no longer matches this revision (something changed). Submit it again."}
+            </p>
+          )}
+
+          {unknownOutcome && latest && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-2 text-[11px] text-amber-900 space-y-1.5">
+              <p>We could not confirm whether the e-sign provider sent this. Check the e-sign account, then say what happened — it is not sent again until you do.</p>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <input className={cn(input, "max-w-xs")} value={envelopeRef} onChange={(e) => setEnvelopeRef(e.target.value)} placeholder="The provider's envelope reference" />
+                <button className={btn} onClick={() => doReconcile("sent")} disabled={isPending || envelopeRef.trim().length < 3}>It went out</button>
+                <button className={btn} onClick={() => doReconcile("not_sent")} disabled={isPending}>It did not go out</button>
+              </div>
+            </div>
+          )}
+
           {handoff && (
             <div className="rounded-md border border-sky-300 bg-sky-50 px-2 py-2 text-[11px] text-sky-900 space-y-1">
               <p>{handoff.instructions}</p>
@@ -778,14 +895,14 @@ function ProposalCard({ offerId, proposal: p, onChanged, onError, onNotice }: {
             </div>
           )}
 
-          {live && (
+          {live && !isTc && (
             <div className="flex items-center gap-1.5 flex-wrap">
               <input className={cn(input, "max-w-xs")} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} placeholder="Why it is being voided (the signers see this)" />
               <button className={btn} onClick={doVoid} disabled={isPending || !voidReason.trim()}><X className="h-3 w-3" /> Void request</button>
             </div>
           )}
 
-          {canFile && (
+          {canFile && !isTc && (
             <div className="rounded-md border border-border p-2 space-y-1.5 text-[11px]">
               <p className="font-medium">File the fully signed copy</p>
               {held && <p className="text-muted-foreground">Retries the record on the copy the e-sign provider returned — no new file is needed.</p>}
@@ -894,5 +1011,126 @@ function ReplyCard({ message: m, onChanged, onError, onNotice }: {
       </div>
       <p className="text-[10px] text-muted-foreground">An acceptance is recorded only on a contract both parties signed — the email alone is never an acceptance.</p>
     </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MOVED FROM app/dashboard/offers/start-offer-button.tsx (wave 159 QZ lane FK, import budget) — the desk's "Start an offer"
+// buyer PICKER in front of the ONE offer flow (lane FF), byte-for-byte below; its imports joined this file's own above. Both
+// of its callers already loaded this module (the outside-offers empty line here; app/dashboard/offers/page.tsx's header).
+// Its original header, kept with it:
+//
+// (was) app/dashboard/offers/start-offer-button.tsx — WAVE 159 round QZ (lane FF).
+//
+// "START AN OFFER" FROM THE BUYER OFFERS DESK. The desk's subtitle said "start the offer yourself" and offered no button.
+// There is ONE offer flow — the buyer's new-offer page, app/crm/contacts/[contactId]/offers/new (the same page the
+// "Start Offer" action on a buyer's request opens) — and it starts from a buyer. So this is only a PICKER in front of that
+// flow: choose the buyer, land on their new-offer page. No second flow, no offer written here.
+//
+// The buyer list is the agent's own CRM through getContacts (app/actions/contacts.ts): tenant and reach come from the
+// SESSION (an agent sees their own contacts, a team lead their teams', a broker the brokerage's). A refused read says so;
+// it never renders as "you have no buyers".
+
+type Buyer = { id: string; first_name: string | null; last_name: string | null; email: string | null }
+
+/** The new-offer page for one buyer — the one offer flow. */
+function newOfferHref(contactId: string): string {
+  return `/crm/contacts/${encodeURIComponent(contactId)}/offers/new`
+}
+
+/** Buyers are contacts typed "buyer" or "both" (lib/contact-types.ts CONTACT_TYPE_CHOICES). */
+const isBuyer = (t: unknown) => {
+  const v = String(t ?? "").trim().toLowerCase()
+  return v === "buyer" || v === "both"
+}
+
+export function StartOfferButton({ label = "Start an offer", variant = "default" }: { label?: string; variant?: "default" | "outline" }) {
+  const [open, setOpen] = useState(false)
+  const [buyers, setBuyers] = useState<Buyer[] | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [search, setSearch] = useState("")
+
+  useEffect(() => {
+    if (!open || buyers !== null || loading) return
+    setLoading(true)
+    getContacts({ limit: 500 })
+      .then((res) => {
+        if (!res.success) {
+          setError(res.error ?? "Your contacts could not be loaded.")
+          setBuyers([])
+          return
+        }
+        setError(null)
+        setBuyers(((res.contacts ?? []) as Array<Buyer & { contact_type?: string | null }>).filter((c) => isBuyer(c.contact_type)))
+      })
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : "Your contacts could not be loaded.")
+        setBuyers([])
+      })
+      .finally(() => setLoading(false))
+  }, [open, buyers, loading])
+
+  const q = search.trim().toLowerCase()
+  const shown = (buyers ?? [])
+    .filter((b) => !q || `${b.first_name ?? ""} ${b.last_name ?? ""} ${b.email ?? ""}`.toLowerCase().includes(q))
+    .slice(0, 50)
+
+  return (
+    <>
+      <Button variant={variant} onClick={() => setOpen(true)} className="gap-1.5" data-start-offer>
+        <FileEdit className="h-4 w-4" />
+        {label}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Start an offer</DialogTitle>
+            <DialogDescription>
+              Pick the buyer. Their offer page opens next, where you name the property (listed here or elsewhere) and draft the offer.
+            </DialogDescription>
+          </DialogHeader>
+          <label htmlFor="start-offer-search" className="sr-only">Search your buyers</label>
+          <Input
+            id="start-offer-search"
+            placeholder="Search your buyers by name or email"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {error && (
+            <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p>
+          )}
+          <div className="max-h-72 overflow-y-auto rounded-md border divide-y">
+            {loading ? (
+              <div className="flex items-center justify-center py-6">
+                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              </div>
+            ) : shown.length === 0 ? (
+              <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+                {error
+                  ? "No buyers can be shown until your contacts load."
+                  : (buyers ?? []).length === 0
+                    ? <>No buyers in your contacts yet. <Link href="/crm/contacts/new" className="font-medium text-primary underline underline-offset-2">Add a buyer</Link> first.</>
+                    : "No buyer matches that search."}
+              </div>
+            ) : (
+              shown.map((b) => (
+                <Link
+                  key={b.id}
+                  href={newOfferHref(b.id)}
+                  className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm hover:bg-muted/50"
+                >
+                  <span className="min-w-0">
+                    <span className="block font-medium truncate">{[b.first_name, b.last_name].filter(Boolean).join(" ") || "Unnamed buyer"}</span>
+                    {b.email && <span className="block text-xs text-muted-foreground truncate">{b.email}</span>}
+                  </span>
+                  <span className="shrink-0 text-xs text-primary">Start offer</span>
+                </Link>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

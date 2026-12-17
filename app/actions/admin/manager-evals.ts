@@ -779,13 +779,22 @@ export async function overrideDeliberationWinner(
   if (!reason?.trim()) return { ok: false, error: "A principal's call requires a stated reason" }
 
   const { recordPrincipalOverride } = await import("@/lib/managers/deliberation")
-  const r = await recordPrincipalOverride({
-    brokerageId: ctx.brokerageId,
-    signalId: referralId,
-    winner,
-    reason,
-    by: ctx.userId ?? null,
-  }, createServiceClient())
+  // D22 (wave 157, lane 157O.2): the principal's call over the managers is PRIVILEGED_HUMAN_CONTROLLED — decided for THIS broker/admin
+  // session on the approval plane of the action ledger and executed carrying that decision, so the sink re-checks tenant and expiry;
+  // the authority is re-read at execution. A manager or a model never records it (lib/kernel/approval-tiers.ts).
+  const svc = createServiceClient()
+  const brokerageId = ctx.brokerageId
+  const initiatorNow = async () => {
+    const c = await getAgentContext()
+    return { kind: "session_user" as const, userId: c.userId ?? "unverified", verifiedBy: "getAgentContext+isAdminOrBroker", brokerageId: c.brokerageId ?? null, principal: c.isAuthenticated && isAdminOrBroker({ user_type: c.userType }) }
+  }
+  const { runTenantUnderApprovalTier } = await import("@/lib/kernel/approval-tiers")
+  const req = { path: "server_action:app/actions/admin/manager-evals.ts#overrideDeliberationWinner", initiator: await initiatorNow(), scope: { brokerageId }, subject: { type: "manager_signal", id: referralId }, now: new Date() }
+  const governed = await runTenantUnderApprovalTier(req,
+    () => recordPrincipalOverride({ brokerageId, signalId: referralId, winner, reason, by: ctx.userId ?? null }, svc),
+    { client: svc, succeeded: (x) => x.ok, summarize: (x) => ({ ok: x.ok, winner }), recheck: async () => ({ ...req, initiator: await initiatorNow(), now: new Date() }) })
+  if (!governed.ok) return { ok: false, error: governed.error }
+  const r = governed.result
   if (!r.ok) return r
   revalidatePath("/dashboard/admin/manager-trust")
   return { ok: true, record: r.record }

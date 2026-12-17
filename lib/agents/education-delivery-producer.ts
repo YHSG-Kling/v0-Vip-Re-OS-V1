@@ -416,6 +416,8 @@ async function deliverChosenModule(
     .eq("id", contactId)
     .maybeSingle()
   const cr = (consentRow ?? {}) as ContactConsentState & { preferred_channel?: string | null }
+  // Wave 159 (159E1, G159-14 follow-up — addendum §J): the channel gate reads the evidence-backed answer, never the flag alone.
+  if (cr.tcpa_consent === true) cr.phone_consent_evidence = await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(supabase as any, { brokerageId, contactId })
   // WHAT THE PERSON STATED they need (wave 145, owner ruling 18) — through THE reader (contract C3), tenant-pinned. A
   // refused read is recorded as such and the lesson still goes out on the default; it is never "nothing stated".
   const accessRead = await readAccessibilityPreferences(supabase, brokerageId, contactId)

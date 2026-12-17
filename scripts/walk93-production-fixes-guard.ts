@@ -238,7 +238,7 @@ check("POSITIVE CONTROL: the pre-93D2 accept (refuse on a missing compliance eve
   (() => { const pre = `export async function acceptOffer(p) { const c = await checkCompliancePassed(offerId); if (!c.passed) return { success: false } }`; return pre.indexOf("if (params.executedContract)") < 0 })())
 const rsr = code("app/actions/buyer-offer/record-seller-response.ts")
 check("recordSellerResponse resolves the caller from the SESSION and refuses another tenant's offer",
-  /const caller = await requireCaller\(\)/.test(rsr) && /offer\.brokerage_id !== caller\.brokerageId/.test(rsr))
+  /const caller = await require(?:Staff)?Caller\(\)/.test(rsr) && /offer\.brokerage_id !== caller\.brokerageId/.test(rsr))
 check("a filed executed-contract document must be this tenant's and linked to this offer",
   /\.from\("documents"\)[\s\S]{0,300}\.eq\("brokerage_id", (?:caller\.brokerageId|offer\.brokerage_id as string)\)/.test(rsr)
   && rsr.indexOf("offer.brokerage_id !== caller.brokerageId") < rsr.indexOf(`.from("documents")`)

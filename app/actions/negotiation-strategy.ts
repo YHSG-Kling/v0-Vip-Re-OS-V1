@@ -86,6 +86,38 @@ async function requireAgentOrAdmin(): Promise<
   }
 }
 
+/**
+ * WHOSE DEAL (wave 159, lane 159A4 — "owners tenant wide, brokers per location"; "teams see only their own board"). The roster
+ * waiver below (isAdminOrBroker) let a team lead or an office broker generate, accept or dismiss the strategy on ANY deal of
+ * the tenant by id. The ONE list scope (lib/auth/agent-work-oversight.ts) now judges the deal's agent: the agent's own deal,
+ * the team lead's teams, the office broker's offices, the tenant-wide seat's tenant; the compliance officer reads strategies
+ * elsewhere and never acts on one (canWrite). Asked BEFORE the model call, the ledger claim and any write. `owner` is the
+ * strategy's agent (users.id) or the offer's agent (agents.id). Fail closed.
+ */
+async function mayActOnDealStrategy(
+  svc: ReturnType<typeof createServiceClient>,
+  auth: { userId: string; brokerageId: string; userType: string },
+  owner: { userId?: string | null; agentId?: string | null },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (!listed.scope.canWrite) return { ok: false, error: "Your seat reviews deals; it does not act on their strategy." }
+  if (!agentWorkInListScope(listed.scope, { agentId: owner.agentId ?? null, userId: owner.userId ?? null })) {
+    return { ok: false, error: "That deal belongs to an agent outside the teams or offices you oversee." }
+  }
+  return { ok: true }
+}
+
+/** The strategy's owner: its agent_user_id, else its offer's agent (tenant-pinned; errors read). */
+async function strategyOwner(svc: ReturnType<typeof createServiceClient>, brokerageId: string, strat: { agent_user_id?: string | null; offer_id?: string | null }): Promise<{ ok: true; owner: { userId?: string | null; agentId?: string | null } } | { ok: false; error: string }> {
+  if (strat.agent_user_id) return { ok: true, owner: { userId: strat.agent_user_id } }
+  if (!strat.offer_id) return { ok: true, owner: {} }
+  const { data, error } = await svc.from("offers").select("agent_id").eq("id", strat.offer_id).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "That deal could not be read right now." }
+  return { ok: true, owner: { agentId: (data as { agent_id?: string | null } | null)?.agent_id ?? null } }
+}
+
 // ─── Generate + persist ─────────────────────────────────────────────────────
 export async function generateAndPersistNegotiationStrategyAction(
   offerId: string,
@@ -97,15 +129,19 @@ export async function generateAndPersistNegotiationStrategyAction(
   // Tenant check: confirm the offer is in the caller's brokerage before
   // delegating to the service-role writer.
   const svc = createServiceClient()
-  const { data: offer } = await svc
+  const { data: offer, error: offerErr } = await svc
     .from("offers")
-    .select("brokerage_id")
+    .select("brokerage_id, agent_id")
     .eq("id", offerId)
     .maybeSingle()
+  if (offerErr) return { ok: false, error: "That offer could not be read right now." }
   if (!offer) return { ok: false, error: "Offer not found" }
   if (offer.brokerage_id !== auth.brokerageId) {
     return { ok: false, error: "Forbidden: offer outside your brokerage" }
   }
+  // Reach before the model is called (wave 159, lane 159A4).
+  const reach = await mayActOnDealStrategy(svc, auth, { agentId: (offer as { agent_id?: string | null }).agent_id ?? null })
+  if (!reach.ok) return reach
 
   const result = await writeNegotiationStrategy(offerId, side)
   if (!result.ok) return { ok: false, error: result.error ?? "Generation failed" }
@@ -123,16 +159,22 @@ export async function acceptStrategyAction(
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
-  const { data: strat } = await svc
+  const { data: strat, error: stratErr } = await svc
     .from("negotiation_strategies")
     .select("id, brokerage_id, agent_user_id, recommended_action, recommended_counter_price, offer_id")
     .eq("id", strategyId)
     .maybeSingle()
+  if (stratErr) return { ok: false, error: "That strategy could not be read right now." }
   if (!strat) return { ok: false, error: "Strategy not found" }
   if (strat.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
   if (strat.agent_user_id && strat.agent_user_id !== auth.userId && !isAdminOrBroker({ user_type: auth.userType })) {
     return { ok: false, error: "Forbidden: not your strategy" }
   }
+  // The roster waiver above no longer reaches every deal (wave 159, lane 159A4): the list scope judges the deal's agent.
+  const owner = await strategyOwner(svc, auth.brokerageId, strat)
+  if (!owner.ok) return owner
+  const reach = await mayActOnDealStrategy(svc, auth, owner.owner)
+  if (!reach.ok) return reach
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const lr = await ledgerSessionAction<{ ok: true } | { ok: false; error: string }>({ brokerageId: auth.brokerageId, action: "transaction.negotiation_strategy.accept", actor: { type: "user", userId: auth.userId }, subject: { type: "negotiation_strategy", id: strategyId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { disposition } }, async () => {
 
@@ -160,6 +202,18 @@ export async function dismissStrategyAction(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const auth = await requireAgentOrAdmin()
   if (!auth.ok) return auth
+  // Reach before the ledger claim and the write (wave 159, lane 159A4): the strategy is read in the session tenant and its
+  // deal's agent judged by the list scope — dismissing used to need nothing but a strategy id of this tenant.
+  {
+    const svcR = createServiceClient()
+    const { data: strat, error: stratErr } = await svcR.from("negotiation_strategies").select("id, agent_user_id, offer_id").eq("id", strategyId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+    if (stratErr) return { ok: false, error: "That strategy could not be read right now." }
+    if (!strat) return { ok: false, error: "Strategy not found" }
+    const owner = await strategyOwner(svcR, auth.brokerageId, strat as { agent_user_id?: string | null; offer_id?: string | null })
+    if (!owner.ok) return owner
+    const reach = await mayActOnDealStrategy(svcR, auth, owner.owner)
+    if (!reach.ok) return reach
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const lr = await ledgerSessionAction<{ ok: true } | { ok: false; error: string }>({ brokerageId: auth.brokerageId, action: "transaction.negotiation_strategy.dismiss", actor: { type: "user", userId: auth.userId }, subject: { type: "negotiation_strategy", id: strategyId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
 

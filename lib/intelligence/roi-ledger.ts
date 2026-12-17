@@ -399,7 +399,7 @@ export async function loadLedgerAttribution(
       : contactIds.size > 0 ? q.in(col, [...contactIds].slice(0, 200)).limit(ATTR_LIMIT) : Promise.resolve(none)
     // WAVE 137 (owner "approve all"): the `appointment` kind is ONE vocabulary for buyer showings AND
     // seller LISTING appointments — listing_presentations.appointment_at (the listing-appointment prep
-    // chain, the owner-named source) and listings.appointment_at (scheduleListingAppointmentService's
+    // chain, the owner-named source) and listings.appointment_at (recordListingAppointmentOnListing's
     // booking on the listing row; merged here from lib/kernel/experiment-pipeline.ts's side read). One
     // outcome per seller contact per appointment day (a booking that has a presentation counts once).
     const [sh, comm, isa, lp, la] = await Promise.all([

@@ -22,10 +22,15 @@ export async function generateMetadata({ params }: { params: Promise<{ requestId
 
 interface PageProps {
   params: Promise<{ requestId: string }>
+  searchParams?: Promise<{ intake?: string | string[] }>
 }
 
-export default async function HomeValueResultPage({ params }: PageProps) {
+export default async function HomeValueResultPage({ params, searchParams }: PageProps) {
   const { requestId } = await params
+  // WAVE 158 (158E second follow-up): the fresh intake link the agent sent (issueSellerIntakeLink). Only its shape is checked
+  // here; the server action validates the token itself and refuses a wrong / rotated / closed one neutrally.
+  const rawIntake = (await searchParams)?.intake
+  const intakeToken = typeof rawIntake === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(rawIntake) ? rawIntake : null
 
   const result = await getHomeValueResult(requestId)
 
@@ -177,6 +182,7 @@ export default async function HomeValueResultPage({ params }: PageProps) {
             contactId={contactId}
             propertyAddress={estimate.propertyAddress}
             contactName={homeownerName}
+            intakeToken={intakeToken}
           />
         ) : (
           /* Fallback: agent contact card when no brokerage context */

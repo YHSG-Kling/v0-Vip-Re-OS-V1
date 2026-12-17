@@ -770,7 +770,7 @@ const SOURCE_CHECKS: SourceCheck[] = [
     file: GENERATE_SCRIPT,
     detail: "generateVideoScript is a public HTTP endpoint; brokerageId/userId arrived as ARGUMENTS and were used to read another tenant's brand voice and spend its AI budget",
     predicate: (src) =>
-      /const\s+auth\s*=\s*await\s+requireCaller\(\)/.test(src) &&
+      /const\s+auth\s*=\s*await\s+require(?:Staff)?Caller\(\)/.test(src) &&
       /const\s+brokerageId\s*=\s*auth\.brokerageId/.test(src) &&
       !/buildComplianceSystemBlocks\(\s*params\.brokerageId/.test(src) &&
       !/brokerage_id:\s*params\.brokerageId/.test(src),

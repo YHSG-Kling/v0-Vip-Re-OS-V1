@@ -100,7 +100,7 @@ export function EstimateStillsCard() {
       <div>
         <h3 className="text-sm font-semibold text-gray-900">Zestimate stills — the Zestimate Challenge&apos;s own material</h3>
         <p className="text-xs text-gray-600 mt-1">
-          Enter an address. The OS captures the Zillow property page — the property photo and the Zestimate together, refused if either is not on screen — (robots.txt honoured, rate-limited, source and capture date recorded) into your marketing assets, pending your approval. An approved still is used by the next Zestimate Challenge install — its postcard and its own video — and nowhere else: a Zestimate still is marketing-campaign material (the campaign&apos;s video included) only. Confirm the Zestimate an approved still shows and the campaign copy may quote it — always as Zillow&apos;s estimate, never as your value. {ESTIMATE_STILL_DISCLAIMER}
+          Enter an address. The OS captures the Zillow property page — the property photo and the Zestimate together, refused if either is not on screen — (robots.txt honored, rate-limited, source and capture date recorded) into your marketing assets, pending your approval. An approved still is used by the next Zestimate Challenge install — its postcard and its own video — and nowhere else: a Zestimate still is marketing-campaign material (the campaign&apos;s video included) only. Confirm the Zestimate an approved still shows and the campaign copy may quote it — always as Zillow&apos;s estimate, never as your value. {ESTIMATE_STILL_DISCLAIMER}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">

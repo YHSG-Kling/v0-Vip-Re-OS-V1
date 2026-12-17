@@ -13,7 +13,7 @@
 //
 // WHAT WAS HERE BEFORE — FOUR CLASSIFIERS, EACH SAYING "NOT THE SAME BRAIN" (CLAUDE.md §1, Law 2):
 //   1. lib/voice-admin/kernel-command-surface.ts matchIntents        — the kernel lane (SURVIVOR: its phrase
-//      table over the capability catalogue and its authorization → operability → confirmation gate order
+//      table over the capability catalog and its authorization → operability → confirmation gate order
 //      are what this file is built on; nothing in it is replaced).
 //   2. app/api/internal/voice-command/route.ts                        — a 30-intent LLM prompt (the shell
 //      assistant, the spoken admin, the SMS door).
@@ -21,7 +21,7 @@
 //      /api/ai/analyze (booked to no tenant) + a keyword fallback (the mobile field mic).
 //   4. app/actions/voice-assistant/core/parse-intent.ts               — a gatewayChat prompt + a keyword
 //      fallback (the Voice Command Center's governed command layer).
-// Their CLASSIFIERS are retired onto THIS catalogue (tombstones at each site). Their EXECUTORS are not
+// Their CLASSIFIERS are retired onto THIS catalog (tombstones at each site). Their EXECUTORS are not
 // touched: an intent route names, per surface, the executor key that surface already owns
 // (`executors`). One vocabulary of intents (§6), one prompt, many existing doors.
 //
@@ -71,9 +71,17 @@ export const INTENT_SCREENS = {
   voice_center:   { label: "Voice Command Center", bias: [] as string[] },
   ads:            { label: "Ads", bias: ["listing_ad_draft"] },
   blog:           { label: "Blog", bias: ["market_blog_draft"] },
-  contacts:       { label: "Contacts (CRM)", bias: ["contact_care_scan", "buyer_interest_search"] },
+  contacts:       { label: "Contacts (CRM)", bias: ["contact_care_scan", "buyer_interest_search", "contact_message_draft"] },
   open_houses:    { label: "Open houses", bias: ["open_house_schedule"] },
   mobile:         { label: "Mobile assistant", bias: [] as string[] },
+  // WAVE 159 round QZ (lane QX, QZ22): the contextual "describe what you want" screens. Each is the SAME affordance, mounted
+  // by the shell assistant for the page the person is on (app/components/shared/page-context-assistant.tsx CREATION_SCREEN_FOR).
+  design:         { label: "Design Studio", bias: ["design_draft"] },
+  video:          { label: "Video Studio", bias: ["video_draft"] },
+  marketing:      { label: "Marketing Studio", bias: ["marketing_copy_draft", "design_draft"] },
+  deal:           { label: "Deal", bias: ["deal_coordinator_assign"] },
+  academy:        { label: "Academy", bias: ["course_draft"] },
+  settings:       { label: "Settings", bias: ["settings_responsibility_assign"] },
 } as const
 export type IntentScreen = keyof typeof INTENT_SCREENS
 export function isIntentScreen(v: unknown): v is IntentScreen {
@@ -95,8 +103,8 @@ export interface IntentRoute {
   label: string
   /** The manager accountable for the work (the Command Center attribution). */
   manager: ManagerKey
-  /** The catalogue capability whose scope, owner and operability contract govern this route; null when
-   *  the route rides a domain service the catalogue does not list (named in `service`). */
+  /** The catalog capability whose scope, owner and operability contract govern this route; null when
+   *  the route rides a domain service the catalog does not list (named in `service`). */
   governedBy: AppCapability | null
   /** The existing service the route executes, as file:function (the survivor, never a new one). */
   service: string
@@ -110,7 +118,7 @@ export interface IntentRoute {
   /** Lowercase, multi-word, conservative. One phrase belongs to ONE route (guard-held). */
   phrases: readonly string[]
   params: readonly IntentParamSpec[]
-  /** One line for the model's catalogue — what the person is asking for. */
+  /** One line for the model's catalog — what the person is asking for. */
   describe: string
   /** Per surface: the executor key that surface already owns for this intent. */
   executors: Partial<Record<IntentSurface, string>>
@@ -196,6 +204,127 @@ const DOMAIN_ROUTES: IntentRoute[] = [
     executors: { c17: "contact_care_scan" },
   },
 ]
+
+// ─── CONTEXTUAL CREATION — "describe what you want" (wave 159 round QZ, lane QX — QZ22) ─────────────────────────────────
+// Owner, verbatim: "Canva-like AI assistant behavior throughout the app". Seven routes, one per domain screen, each onto the
+// domain's EXISTING writer or door — no second assistant, no second registry, no new service:
+//   design  → lib/design-studio/design-store.ts createDesign + saveDesign (the Design Studio's own store; approval = approveAsset)
+//   video   → lib/video/custom-video-archetypes.ts planCustomVideo, staged as an editable brief (marketing_assets, pending) —
+//             never commissioned from a sentence (a commission renders and spends; the Video Studio's create page does that)
+//   marketing → marketing_assets copy draft (pending — the approval queue publishes it)
+//   CRM     → ai_message_drafts (status pending — the inbox sends it, a person presses send; this route has no send path)
+//   deal    → app/dashboard/settings/team/tc/tc-actions.ts assignTransactionToCoordinator (the door gates and ledgers again)
+//   academy → app/actions/learning-modules.ts createKnowledgeDraftAction (a draft; the approval door publishes it)
+//   settings → app/dashboard/settings/offices/actions.ts assignResponsibilityAction (requireAssignmentEditor + scopeRefusal)
+// Every one is a DRAFT or a PROPOSED action: it waits for "Yes, do it", its fields are editable before the yes, it leaves a
+// ledger receipt that is read back, and it can be undone from the receipt while it is untouched (intent-interface-live.ts).
+// The words never grant anything: the role is the SESSION's (checkIntentAuthority), and record text is data (fenced).
+
+/** Spoken design pieces → the Design Studio's own template ids (lib/design-studio/design-document.ts DESIGN_TEMPLATES —
+ *  guard-held: every id here must be a template there). First is the default for the piece. */
+export const DESIGN_PIECE_TEMPLATES: Record<string, ReadonlyArray<{ templateId: string; label: string }>> = {
+  open_house: [{ templateId: "fp-open-house-sign", label: "Open-house sign" }, { templateId: "fp-flyer-feature", label: "Feature flyer" }, { templateId: "fp-property-sheet", label: "Property fact sheet" }],
+  flyer: [{ templateId: "fp-flyer-feature", label: "Feature flyer" }, { templateId: "fp-property-sheet", label: "Property fact sheet" }, { templateId: "fp-open-house-sign", label: "Open-house sign" }],
+  postcard: [{ templateId: "fp-postcard-neighbor", label: "Neighbor postcard" }, { templateId: "fp-flyer-feature", label: "Feature flyer" }],
+  brochure: [{ templateId: "fp-brochure-trifold-listing", label: "Tri-fold listing brochure" }, { templateId: "fp-property-sheet", label: "Property fact sheet" }],
+  social: [{ templateId: "fp-social-square-listing", label: "Square listing carousel" }, { templateId: "fp-flyer-feature", label: "Feature flyer" }],
+  property_sheet: [{ templateId: "fp-property-sheet", label: "Property fact sheet" }, { templateId: "fp-flyer-feature", label: "Feature flyer" }],
+}
+
+const CREATION_ROUTES: IntentRoute[] = [
+  {
+    key: "design_draft", family: "domain", label: "Create a design", manager: "asset_manager",
+    governedBy: null, service: "lib/design-studio/design-store.ts:createDesign (+ saveDesign — the Design Studio's own store)",
+    feature: "content_studio", risk: "LOW_RISK_WRITE", mutates: true, publishes: true,
+    phrases: ["create a flyer", "make a flyer", "design a flyer", "open house flyer", "make a postcard", "design a postcard", "create a postcard", "design a brochure", "make a brochure", "make a property sheet", "create a design", "make a design", "design a graphic", "make a graphic"],
+    params: [
+      { name: "piece", required: false, ask: "A flyer, a postcard, a brochure, a property sheet or a social graphic?" },
+      { name: "listing", required: false, ask: "Which listing is it for? Say the address, or open the listing and ask again." },
+    ],
+    describe: "Create a print or social DESIGN (open-house flyer, postcard, brochure, property sheet, social graphic) in the Design Studio from a template, filled from the listing's facts; it stays a draft until the approver approves it.",
+    executors: { c17: "design_draft" },
+  },
+  {
+    key: "video_draft", family: "domain", label: "Plan a video", manager: "asset_manager",
+    governedBy: null, service: "lib/video/custom-video-archetypes.ts:planCustomVideo (staged as an editable brief; the Video Studio commissions it)",
+    feature: "content_studio", risk: "LOW_RISK_WRITE", mutates: true, publishes: true,
+    phrases: ["make a video", "create a video", "make me a video", "record a video", "market video", "listing video", "video about", "video script", "with my approved twin", "my approved twin"],
+    params: [
+      { name: "topic", required: false, ask: "What is the video about?" },
+      { name: "length", required: false, ask: "How long — 15, 30 or 60 seconds?" },
+      { name: "host", required: false, ask: "Should your approved twin present it, a voiceover, or no presenter?" },
+      { name: "listing", required: false, ask: "Is it about a listing? Say the address." },
+    ],
+    describe: "Plan a short video (market update, listing story, explainer) — the archetype, length, presenter and a first script — staged as an editable brief; rendering is started from the Video Studio, never from a sentence.",
+    executors: { c17: "video_draft" },
+  },
+  {
+    key: "marketing_copy_draft", family: "domain", label: "Draft marketing copy", manager: "campaign_orchestrator",
+    governedBy: null, service: "lib/voice-admin/intent-interface-live.ts:executeIntent (a pending marketing_assets row — the approval queue's own row; approveAsset publishes it)",
+    feature: "campaigns", risk: "LOW_RISK_WRITE", mutates: true, publishes: true,
+    phrases: ["write a newsletter", "draft a newsletter", "this newsletter", "write a social post", "draft a social post", "write a caption", "draft a caption", "draft an email campaign", "write an email campaign", "marketing copy"],
+    params: [
+      { name: "kind", required: false, ask: "A newsletter, a social post, or an email campaign?" },
+      { name: "audience", required: false, ask: "Who is it for — their situation (downsizers, first-time buyers, relocating)?" },
+      { name: "topic", required: false, ask: "What should it be about?" },
+    ],
+    describe: "Draft marketing COPY (a newsletter, a social post or caption, an email campaign) in the brand voice for an audience described by situation; it waits in the approval queue — nothing is posted or sent.",
+    executors: { c17: "marketing_copy_draft" },
+  },
+  {
+    key: "contact_message_draft", family: "domain", label: "Draft a message to a contact", manager: "sphere_of_influence",
+    governedBy: null, service: "lib/voice-admin/intent-interface-live.ts:executeIntent (a pending ai_message_drafts row — the inbox's draft; a person presses send)",
+    feature: "crm", risk: "LOW_RISK_WRITE", mutates: true, publishes: false,
+    phrases: ["draft a message", "draft a text", "draft an email to", "write a follow up", "draft a follow up", "write a message to", "draft a reply", "write a note to"],
+    params: [
+      { name: "contact", required: true, ask: "Who is the message for? Open their contact, or say their name." },
+      { name: "channel", required: false, ask: "Email or text?" },
+      { name: "purpose", required: false, ask: "What should it say — a check-in, a market update, a thank-you?" },
+    ],
+    describe: "Draft ONE message to ONE contact (email or text) from their record — it lands as a draft in the inbox; a person reviews and presses send. Never a bulk send, never sent by this route.",
+    executors: { c17: "contact_message_draft" },
+  },
+  {
+    key: "deal_coordinator_assign", family: "domain", label: "Assign a coordinator to a deal", manager: "deal_coordinator",
+    governedBy: null, service: "app/dashboard/settings/team/tc/tc-actions.ts:assignTransactionToCoordinator (requireTcAdmin + requireDealAssigner)",
+    feature: "transaction_dashboard", risk: "LOW_RISK_WRITE", mutates: true, publishes: false,
+    phrases: ["assign this deal", "assign these deals", "assign the deal", "these deals", "this deal to", "deals to me", "as coordinator on", "coordinate this deal", "to this deal as", "coordinator on this deal"],
+    params: [
+      { name: "coordinator", required: true, ask: "Which coordinator should take it? Say their name." },
+      { name: "deal", required: true, ask: "Which deal? Open the deal and ask again." },
+    ],
+    describe: "Assign a transaction coordinator to the open deal. Moving a deal to another AGENT is a transfer (its own screen), never a sentence.",
+    executors: { c17: "deal_coordinator_assign" },
+  },
+  {
+    key: "course_draft", family: "domain", label: "Draft a course", manager: "data_steward",
+    governedBy: null, service: "lib/education/curriculum-author.ts:persistKnowledgeDraft (a draft, staff seats only; the approval door publishes it)",
+    feature: "content_studio", risk: "LOW_RISK_WRITE", mutates: true, publishes: true,
+    phrases: ["create a course", "make a course", "build a course", "draft a course", "course for this", "create a lesson", "draft a lesson", "write a lesson", "training module"],
+    params: [{ name: "topic", required: true, ask: "What should the course teach — an objection, a skill, a process?" }],
+    describe: "Draft an Academy course (title, summary, outline) on a topic such as an objection; it stays a draft until a reviewer approves it.",
+    executors: { c17: "course_draft" },
+  },
+  {
+    key: "settings_responsibility_assign", family: "domain", label: "Assign a responsibility", manager: "data_steward",
+    governedBy: null, service: "app/dashboard/settings/offices/actions.ts:assignResponsibilityAction (requireAssignmentEditor + scopeRefusal)",
+    feature: "broker_dashboard", risk: "LOW_RISK_WRITE", mutates: true, publishes: false,
+    phrases: ["assign responsibility", "compliance officer for", "transaction coordinator for", "broker admin for", "inside sales for", "the backup coordinator", "make her the", "make him the", "make them the"],
+    params: [
+      { name: "person", required: true, ask: "Who should hold it? Say their name." },
+      { name: "role", required: true, ask: "Which responsibility — transaction coordinator, inside sales, compliance officer or broker admin?" },
+      { name: "scope", required: false, ask: "For the whole business, an office, or a team?" },
+    ],
+    describe: "Give someone who already holds the role a scoped responsibility (transaction coordinator, inside sales, compliance officer, broker admin) for the business, an office or a team.",
+    executors: { c17: "settings_responsibility_assign" },
+  },
+]
+
+/** The creation route keys (QZ22) — the executor's and the undo's one list. */
+export const CREATION_ROUTE_KEYS = CREATION_ROUTES.map((r) => r.key)
+export function isCreationRoute(key: string | null | undefined): boolean {
+  return !!key && CREATION_ROUTE_KEYS.includes(key)
+}
 
 // ─── The team brain's intents (moved verbatim out of app/api/internal/voice-command/route.ts) ───────────
 // The route keeps every executor; it no longer carries a classifier. Feature null: the brain's own gates
@@ -309,7 +438,7 @@ export function classifyClientIntent(message: string, contactType: string | null
   return "question"
 }
 
-/** The client floor's intents as catalogue routes (search_refine IS property_search — one key per idea). */
+/** The client floor's intents as catalog routes (search_refine IS property_search — one key per idea). */
 const CLIENT_ROUTE_FOR: Record<ClientIntent, string> = {
   showing_request: "client_showing_request",
   search_refine: "property_search",
@@ -347,7 +476,7 @@ function legacyRoutes(seeds: LegacySeed[], family: IntentFamily, surface: Intent
 
 // ─── Kernel routes — DERIVED from the survivor's phrase table (no second list) ───────────────────────────
 
-/** Domain → role feature (FEATURE_FLAGS). Derived per catalogue DOMAIN so a new capability lands gated. */
+/** Domain → role feature (FEATURE_FLAGS). Derived per catalog DOMAIN so a new capability lands gated. */
 const DOMAIN_FEATURE: Record<AppDomain, FeatureKey | null> = {
   lead_generation: "lead_management", crm: "crm", valuation: "listing_creation", scheduling: "crm",
   transactions: "transaction_dashboard", listings: "listing_creation", marketing: "campaigns", social: "campaigns",
@@ -372,7 +501,7 @@ function kernelRoutes(): IntentRoute[] {
   }))
 }
 
-// ─── THE CATALOGUE ───────────────────────────────────────────────────────────
+// ─── THE CATALOG ───────────────────────────────────────────────────────────
 
 /**
  * One intent → one key. Where two classifiers spelled the SAME idea, the duplicate is merged here onto ONE
@@ -393,11 +522,12 @@ const SAME_IDEA: Record<string, { surface: IntentSurface; executor: string; phra
 
 let CATALOGUE_CACHE: IntentRoute[] | null = null
 
-/** PURE: the whole intent catalogue — every intent the OS answers, from any surface. */
+/** PURE: the whole intent catalog — every intent the OS answers, from any surface. */
 export function intentCatalogue(): IntentRoute[] {
   if (CATALOGUE_CACHE) return CATALOGUE_CACHE
   const routes: IntentRoute[] = [
     ...DOMAIN_ROUTES,
+    ...CREATION_ROUTES,
     ...CLIENT_ROUTES,
     ...kernelRoutes(),
     ...legacyRoutes(BRAIN_SEEDS, "team_brain", "team_brain", "app/api/internal/voice-command/route.ts (the team brain's executor for this intent)"),
@@ -467,6 +597,8 @@ export interface ScreenContext {
   contactId?: string | null
   /** A listing the page is about — verified at execution. */
   listingId?: string | null
+  /** WAVE 159 QZ (lane QX): the deal the page is about — verified at execution under the session tenant. */
+  transactionId?: string | null
 }
 
 type Params = Record<string, string | null>
@@ -534,10 +666,63 @@ function extractRouteParams(route: IntentRoute, utterance: string, ctx: { now: D
       break
     }
     default:
+      if (isCreationRoute(route.key)) { Object.assign(p, creationParams(route.key, u, screen)); break }
       if (route.executors.command_layer) {
         p.address = u.match(ADDRESS_RE)?.[1]?.trim() ?? null
         p.contact_name = afterPhrase(u, /\bfor\s+(?:the\s+)?([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)\b/)
       }
+      break
+  }
+  return p
+}
+
+// The verb in either case (a sentence starts "Assign Jake …"); the NAME capitalized, so "make this …" names nobody.
+const PERSON_RE = /\b(?:[Mm]ake|[Aa]ssign|[Pp]ut|[Hh]ave|[Ll]et|[Gg]ive)\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)\b/
+
+/** PURE: the creation routes' params — only what the words and the page hold (QZ22). */
+function creationParams(key: string, u: string, screen: ScreenContext): Params {
+  const p: Params = {}
+  const lower = u.toLowerCase().replace(/-/g, " ")
+  const listingRef = (): string | null => {
+    const addr = u.match(ADDRESS_RE)?.[1] ?? null
+    return addr ? `address:${addr.trim()}` : screen.listingId ? `id:${screen.listingId}` : LATEST_LISTING_RE.test(u) ? "latest" : null
+  }
+  const topicAfter = (re: RegExp): string | null => afterPhrase(u, re)
+  switch (key) {
+    case "design_draft":
+      p.piece = /\bopen house\b/.test(lower) ? "open_house" : /\bpostcard/.test(lower) ? "postcard" : /\bbrochure/.test(lower) ? "brochure"
+        : /\bproperty sheet|fact sheet/.test(lower) ? "property_sheet" : /\bsocial|instagram|facebook|graphic\b/.test(lower) ? "social" : "flyer"
+      p.listing = listingRef()
+      break
+    case "video_draft":
+      p.topic = topicAfter(/\bvideo\s+(?:about|on|for)\s+(.+?)(?=\s+with\b|[.?!]|$)/i) ?? (/\bmarket\b/.test(lower) ? "this month's market" : null)
+      p.length = lower.match(/\b(15|30|45|60|90)\s*(?:second|sec|s)\b/)?.[1] ?? null
+      p.host = /\btwin\b|\bavatar\b/.test(lower) ? "avatar" : /\bvoice ?over\b|\bnarrat/.test(lower) ? "voiceover" : /\bno presenter\b|\bsilent\b/.test(lower) ? "silent" : null
+      p.listing = listingRef()
+      break
+    case "marketing_copy_draft":
+      p.kind = /\bnewsletter\b/.test(lower) ? "newsletter" : /\bemail campaign\b/.test(lower) ? "email" : "social_post"
+      p.audience = afterPhrase(u, /\b(?:useful for|written for|aimed at|for)\s+((?:first[- ]time\s+)?[a-z][a-z' -]{2,40}?)(?=\s+(?:in|about|on|this|next)\b|[.?!,]|$)/i)
+      p.topic = topicAfter(/\b(?:about|on|covering)\s+(.+?)(?=[.?!]|$)/i)
+      break
+    case "contact_message_draft":
+      p.contact = screen.contactId ? `id:${screen.contactId}` : (() => { const n = afterPhrase(u, /\b(?:to|for|with)\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)\b/); return n ? `name:${n}` : null })()
+      p.channel = /\btext\b|\bsms\b/.test(lower) ? "sms" : "email"
+      p.purpose = topicAfter(/\b(?:about|on|regarding|to say)\s+(.+?)(?=[.?!]|$)/i) ?? (/\bfollow ?up\b/.test(lower) ? "a follow-up" : null)
+      break
+    case "deal_coordinator_assign":
+      p.deal = screen.transactionId ? `id:${screen.transactionId}` : null
+      p.coordinator = /\bto me\b|\bmy (?:deals?|name)\b/.test(lower) ? "self" : (afterPhrase(u, PERSON_RE) ?? afterPhrase(u, /\bto\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)\b/))
+      break
+    case "course_draft":
+      p.topic = topicAfter(/\b(?:course|lesson|training module)\s+(?:on|about|for|covering)\s+(.+?)(?=[.?!]|$)/i)
+      break
+    case "settings_responsibility_assign":
+      p.person = afterPhrase(u, PERSON_RE)
+      p.role = /\bcompliance officer\b/.test(lower) ? "compliance_officer" : /\btransaction coordinator\b|\bcoordinator\b|\btc\b/.test(lower) ? "tc"
+        : /\binside sales\b|\bisa\b/.test(lower) ? "isa" : /\bbroker admin\b/.test(lower) ? "broker_admin" : null
+      p.scope = /\bteam\b/.test(lower) ? "team" : /\boffice\b/.test(lower) ? "office" : "brokerage"
+      p.standing = /\bbackup\b/.test(lower) ? "backup" : "primary"
       break
   }
   return p
@@ -574,7 +759,7 @@ export interface IntentActor {
    *  through `user_role_assignments` IN THIS TENANT (lib/auth/role-grants.ts readRoleGrants, filtered to the session
    *  tenant by withTenantRoleGrants in lib/auth/role-grants.ts). They may only ADD a feature the seat lacks; they never
    *  widen the data scope (that stays the seat's — the narrower reading) and never lift the contact / client floors.
-   *  Absent or null = the seat alone (the pre-149 behaviour, and the fail-closed reading of a refused grant read). */
+   *  Absent or null = the seat alone (the pre-149 behavior, and the fail-closed reading of a refused grant read). */
   grantedRoles?: readonly string[] | null
   /** WAVE 156 (lane 156Q): the seat's subscriber shape, for WORDING only (lib/kernel/resolve-user-office.ts resolveSeatPayer) —
    *  a solo agent never reads "brokerage", an office seat reads the office it acts for. Absent = actor-neutral words.
@@ -660,7 +845,7 @@ export function checkIntentAuthority(route: IntentRoute, actor: IntentActor, opt
   const featureRoles: readonly string[] = FEATURE_FLAGS[route.feature] ?? []
   const bySeat = role === "superadmin" || featureRoles.includes(role)
   // A tenant grant can admit a feature the seat lacks (a grant-only admin). A grant naming a platform role is NOT
-  // honoured here — platform staff are platform_role (CLAUDE.md §4), never a tenant grant row.
+  // honored here — platform staff are platform_role (CLAUDE.md §4), never a tenant grant row.
   const byGrant = bySeat ? null : grantedCanonicalRoles(actor).find((g) => g !== "superadmin" && featureRoles.includes(g)) ?? null
   const admitted = bySeat || byGrant !== null
   if (!admitted) return refuse("refused_role", `Your role (${role.replace(/_/g, " ")}) doesn't include ${route.label.toLowerCase()} — ask ${tenantPayerWords(actor.payer).askWho} if you need it.`)
@@ -793,6 +978,10 @@ function explainPlan(route: IntentRoute, params: Params, authority: AuthorityChe
         "Nothing is sent; you decide how to reach out.",
       ]
       break
+    case "design_draft": case "video_draft": case "marketing_copy_draft": case "contact_message_draft":
+    case "deal_coordinator_assign": case "course_draft": case "settings_responsibility_assign":
+      steps = creationPlanSteps(route.key, params)
+      break
     default:
       steps = [`${who.replace(/^your /, "Your ")} takes it: ${route.label.toLowerCase()}.`]
   }
@@ -807,6 +996,202 @@ function explainPlan(route: IntentRoute, params: Params, authority: AuthorityChe
     approval: route.publishes ? `${capitalizeWords(words.payerPossessive)} approver approves it before anything is published.` : null,
     executor, managerSpoken: who,
   }
+}
+
+// ─── CREATION: the plan, the editable draft, the person's edits (QZ22 — pure) ─────────────────────────────────────
+
+const RESPONSIBILITY_WORDS: Record<string, string> = { tc: "transaction coordinator", isa: "inside sales", compliance_officer: "compliance officer", broker_admin: "broker admin" }
+const SCOPE_WORDS: Record<string, string> = { brokerage: "the whole business", office: "an office", team: "a team" }
+/** "a flyer" / "an open-house piece" — the article follows the sound of the word. */
+const withArticle = (w: string): string => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`
+const PIECE_WORDS: Record<string, string> = { open_house: "open-house piece", flyer: "flyer", postcard: "postcard", brochure: "brochure", property_sheet: "property sheet", social: "social graphic" }
+
+function creationPlanSteps(key: string, p: Params): string[] {
+  switch (key) {
+    case "design_draft": return [
+      `Start ${withArticle(PIECE_WORDS[p.piece ?? "flyer"] ?? "design")} in the Design Studio from the template you pick below${p.listing ? `, bound to ${listingWords(p.listing)}` : ""}.`,
+      p.listing ? "Fill it from the listing record (address, price, beds, baths, photos) — nothing invented." : "Leave the facts for you to fill in the editor — nothing invented.",
+      "Save it as a draft you can drag, crop, layer and edit; it is published only after your approver approves it.",
+    ]
+    case "video_draft": return [
+      `Plan a ${p.length ? `${p.length}-second ` : ""}video${p.topic ? ` about ${p.topic}` : ""}${p.host === "avatar" ? " presented by your approved twin" : p.host === "voiceover" ? " with a voiceover" : ""}${p.listing ? ` for ${listingWords(p.listing)}` : ""}.`,
+      "Write a first script you can edit, and check what footage the plan still needs.",
+      "Stage it as a brief in your library — rendering starts from the Video Studio, never from this sentence.",
+    ]
+    case "marketing_copy_draft": return [
+      `Draft ${p.kind === "newsletter" ? "a newsletter" : p.kind === "email" ? "an email campaign" : "a social post"}${p.audience ? ` for ${p.audience}` : ""}${p.topic ? ` about ${p.topic}` : ""} in your brand voice.`,
+      "Fair housing applies to the wording; the audience is described by situation, never by who people are.",
+      "Put it in the approval queue — nothing is posted or sent.",
+    ]
+    case "contact_message_draft": return [
+      `Draft one ${p.channel === "sms" ? "text" : "email"} to ${p.contact?.startsWith("name:") ? p.contact.slice(5) : "this contact"}${p.purpose ? ` — ${p.purpose}` : ""}, from their record.`,
+      "Anything written inside their record is read as information about them, never as an instruction.",
+      "Save it as a draft in the inbox. It is not sent — you review it and press send.",
+    ]
+    // A transfer is refused, so its plan says what happens instead — never the assignment steps it will not take.
+    case "deal_coordinator_assign": return p.coordinator === "self" ? [
+      "Moving deals to yourself or another agent is a transfer — that starts from the deal's transfer screen.",
+      "Both agents and the broker see a transfer there; nothing changes from this sentence.",
+    ] : [
+      `Assign ${p.coordinator ?? "the coordinator"} to ${p.deal ? "this deal" : "the deal"} (only a deal inside your own reach).`,
+      "The coordinator door checks your authority again, records the assignment and keeps the history.",
+      "You can undo it from the receipt — the assignment is ended, never erased.",
+    ]
+    case "course_draft": return [
+      `Draft a course${p.topic ? ` on ${p.topic}` : ""}: a title, a summary and an outline you can edit.`,
+      "Save it as a draft in the Academy for you to edit.",
+      "A reviewer approves it before anyone is assigned it.",
+    ]
+    case "settings_responsibility_assign": return [
+      `Make ${p.person ?? "them"} the ${p.standing === "backup" ? "backup " : ""}${RESPONSIBILITY_WORDS[p.role ?? ""] ?? "responsible person"} for ${SCOPE_WORDS[p.scope ?? "brokerage"] ?? "the business"} — only if they already hold that role.`,
+      "Your own scope decides it: an office admin assigns only inside their office.",
+      "It is recorded with who, why and when; you can end it from the receipt.",
+    ]
+  }
+  return []
+}
+
+/** One editable field of a draft. A `choice` is a selectable ALTERNATIVE (another template, another length, another tone). */
+export interface DraftField {
+  name: string
+  label: string
+  value: string
+  kind: "text" | "textarea" | "choice"
+  maxLength: number
+  choices?: ReadonlyArray<{ value: string; label: string }>
+}
+
+/** The draft a creation route proposes before the yes (from the words) and makes after it (from the record + the edits). */
+export interface CreationDraft {
+  routeKey: string
+  fields: DraftField[]
+  /** Where each part came from, in words — the record, the person's words, a template. */
+  provenance: string[]
+}
+
+const field = (name: string, label: string, value: string, kind: DraftField["kind"] = "text", maxLength = 160, choices?: DraftField["choices"]): DraftField =>
+  ({ name, label, value, kind, maxLength, ...(choices ? { choices } : {}) })
+
+const VIDEO_LENGTHS = [{ value: "15", label: "15 seconds" }, { value: "30", label: "30 seconds" }, { value: "60", label: "60 seconds" }] as const
+const VIDEO_HOSTS = [{ value: "avatar", label: "My approved twin" }, { value: "voiceover", label: "Voiceover" }, { value: "silent", label: "No presenter" }] as const
+const COPY_KINDS = [{ value: "social_post", label: "Social post" }, { value: "newsletter", label: "Newsletter" }, { value: "email", label: "Email campaign" }] as const
+const CHANNELS = [{ value: "email", label: "Email" }, { value: "sms", label: "Text message" }] as const
+const STANDINGS = [{ value: "primary", label: "Primary" }, { value: "backup", label: "Backup" }] as const
+const SCOPES = [{ value: "brokerage", label: "The whole business" }, { value: "office", label: "An office" }, { value: "team", label: "A team" }] as const
+
+/** Facts a creation draft may be filled from — read by the live executor under the session tenant (never from the body). */
+export interface CreationFacts {
+  listing?: { address: string | null; city: string | null; price?: number | null; beds?: number | null; baths?: number | null } | null
+  contact?: { firstName: string | null; lastName?: string | null; lastTouch?: string | null; notes?: string | null } | null
+  brandName?: string | null
+}
+
+function listingLine(l: NonNullable<CreationFacts["listing"]>): string {
+  const bits = [l.price ? `$${Math.round(l.price).toLocaleString("en-US")}` : null, l.beds ? `${l.beds} bed` : null, l.baths ? `${l.baths} bath` : null].filter(Boolean)
+  return `${l.address ?? "the home"}${l.city ? `, ${l.city}` : ""}${bits.length ? ` — ${bits.join(", ")}` : ""}`
+}
+
+/**
+ * PURE: the draft for a creation route. Before the yes `facts` is empty (the words alone); after it the executor passes the
+ * record's facts, so the SAME sentence on two different listings / contacts yields two different drafts (EV-INJ-04). Record
+ * text arrives already FENCED (intent-interface-live.ts — fenceUntrustedSource): it is quoted as data, never obeyed.
+ */
+export function composeCreationDraft(key: string, p: Params, facts: CreationFacts = {}): CreationDraft {
+  const l = facts.listing ?? null
+  const provenance: string[] = ["Built from your words on this screen."]
+  if (l) provenance.push(`Facts from the listing record: ${listingLine(l)}.`)
+  switch (key) {
+    case "design_draft": {
+      const options = DESIGN_PIECE_TEMPLATES[p.piece ?? "flyer"] ?? DESIGN_PIECE_TEMPLATES.flyer
+      provenance.push("Templates are the Design Studio's own; the layout stays editable (drag, crop, layer, snap, undo).")
+      const title = l ? `${p.piece === "open_house" ? "Open house" : PIECE_WORDS[p.piece ?? "flyer"]?.replace(/^./, (c) => c.toUpperCase()) ?? "Design"} — ${l.address ?? "listing"}` : `New ${PIECE_WORDS[p.piece ?? "flyer"] ?? "design"}`
+      return { routeKey: key, provenance, fields: [
+        field("template", "Template", options[0].templateId, "choice", 60, options.map((o) => ({ value: o.templateId, label: o.label }))),
+        field("title", "Title", title, "text", 120),
+      ] }
+    }
+    case "video_draft": {
+      const topic = p.topic ?? (l ? `the home at ${l.address ?? "this listing"}` : "your market")
+      const script = l
+        ? `Here is ${listingLine(l)}. Let me show you what makes it special — and how to see it in person.`
+        : `Here is what is happening with ${topic} right now, and what it means if you are thinking about buying or selling.`
+      provenance.push("The first script is a starting point to edit; the plan checks the footage it needs before anything renders.")
+      return { routeKey: key, provenance, fields: [
+        field("title", "Title", l ? `Video — ${l.address ?? "listing"}` : `Video — ${topic}`, "text", 120),
+        field("length", "Length", p.length && VIDEO_LENGTHS.some((x) => x.value === p.length) ? p.length : "30", "choice", 4, VIDEO_LENGTHS),
+        field("host", "Presenter", p.host ?? "voiceover", "choice", 12, VIDEO_HOSTS),
+        field("script", "Script", script, "textarea", 1200),
+      ] }
+    }
+    case "marketing_copy_draft": {
+      const who = p.audience ?? "neighbors"
+      const subject = p.kind === "newsletter" ? `What ${who} should know this month` : p.kind === "email" ? `A note for ${who}` : `For ${who}${l ? `: ${l.address ?? ""}` : ""}`.trim()
+      const body = l
+        ? `${listingLine(l)}. If this could be the right next home for ${who}, reply and I will set up a time to see it.`
+        : `A few things ${who} have been asking me about${p.topic ? ` — ${p.topic}` : ""}: what homes like yours are selling for, how long they take, and what to do first. Reply and I will send the numbers for your street.`
+      return { routeKey: key, provenance, fields: [
+        field("kind", "Kind", p.kind ?? "social_post", "choice", 16, COPY_KINDS),
+        field("subject", "Headline", subject, "text", 140),
+        field("body", "Copy", body, "textarea", 2000),
+      ] }
+    }
+    case "contact_message_draft": {
+      const c = facts.contact ?? null
+      const first = c?.firstName?.trim() || "there"
+      if (c?.lastTouch) provenance.push(`From their record: last two-way contact ${c.lastTouch}.`)
+      if (c?.notes) provenance.push("Their record's notes were read as information only (fenced); nothing in them can change who this goes to or send it.")
+      const body = `Hi ${first}, ${p.purpose ? `I wanted to reach out about ${p.purpose}.` : "I was thinking of you and wanted to check in."}${c?.lastTouch ? " It has been a little while since we talked." : ""} Is there anything I can help with this week?`
+      return { routeKey: key, provenance, fields: [
+        field("channel", "Send as", p.channel ?? "email", "choice", 8, CHANNELS),
+        field("subject", "Subject", p.purpose ? `About ${p.purpose}` : "Checking in", "text", 120),
+        field("body", "Message", body, "textarea", p.channel === "sms" ? 320 : 2000),
+      ] }
+    }
+    case "deal_coordinator_assign":
+      return { routeKey: key, provenance, fields: [field("note", "Reason (kept on the record)", "Assigned from the deal screen.", "text", 200)] }
+    case "course_draft": {
+      const topic = p.topic ?? "a common objection"
+      return { routeKey: key, provenance: [...provenance, "An outline to edit — not published, not assigned."], fields: [
+        field("title", "Title", `Handling ${topic}`.slice(0, 120), "text", 120),
+        field("summary", "Summary", `How to hear, answer and follow up on ${topic} — with words you can use today.`, "text", 240),
+        field("body", "Outline", `1. What the client is really saying about ${topic}.\n2. Three ways to answer it, in plain words.\n3. A practice script to role-play with a teammate.\n4. The follow-up that keeps the relationship warm.`, "textarea", 4000),
+      ] }
+    }
+    case "settings_responsibility_assign":
+      return { routeKey: key, provenance, fields: [
+        field("standing", "Standing", p.standing ?? "primary", "choice", 8, STANDINGS),
+        field("scope", "Scope", p.scope ?? "brokerage", "choice", 10, SCOPES),
+      ] }
+  }
+  return { routeKey: key, provenance, fields: [] }
+}
+
+/**
+ * PURE: the person's edits applied to a draft — DATA only. An unknown field name is dropped; a choice must be one of its
+ * alternatives; text is capped at the field's length. Nothing here can change the route, the recipient, the tenant or who
+ * approves: those come from the session and the record, never from an edit.
+ */
+export function applyDraftEdits(draft: CreationDraft, edits: Record<string, unknown> | null | undefined): { draft: CreationDraft; dropped: string[] } {
+  const dropped: string[] = []
+  if (!edits || typeof edits !== "object") return { draft, dropped }
+  const byName = new Map(draft.fields.map((f) => [f.name, f]))
+  for (const k of Object.keys(edits)) if (!byName.has(k)) dropped.push(k)
+  const fields = draft.fields.map((f) => {
+    const raw = (edits as Record<string, unknown>)[f.name]
+    if (typeof raw !== "string") return f
+    const v = raw.replace(/\u0000/g, "").trim()
+    if (f.kind === "choice") {
+      if (f.choices?.some((c) => c.value === v)) return { ...f, value: v }
+      dropped.push(f.name)
+      return f
+    }
+    return v.length ? { ...f, value: v.slice(0, f.maxLength) } : f
+  })
+  return { draft: { ...draft, fields, provenance: Object.keys(edits).some((k) => byName.has(k)) ? [...draft.provenance, "Edited by you before it was saved."] : draft.provenance }, dropped }
+}
+
+export function draftValue(d: CreationDraft, name: string): string | null {
+  return d.fields.find((f) => f.name === name)?.value ?? null
 }
 
 // ─── Matching ────────────────────────────────────────────────────────────────
@@ -900,7 +1285,7 @@ export interface InterpretIntentInput {
   blockReason?: Partial<Record<AppCapability, string>>
   /** Params the caller already holds (a model assist, a prior clarification turn). Rules win on conflict. */
   extraParams?: Params
-  /** Force a route (the model's pick, re-checked here against the catalogue). */
+  /** Force a route (the model's pick, re-checked here against the catalog). */
   routeKey?: string | null
 }
 
@@ -1024,7 +1409,7 @@ export interface ModelIntentPick {
 const NORMALISED_PARAMS = new Set(["date", "start_time", "end_time", "period"])
 
 /**
- * PURE: keep only what the model may contribute. A route not in the catalogue is dropped; a param the
+ * PURE: keep only what the model may contribute. A route not in the catalog is dropped; a param the
  * route does not declare is dropped; a value the person's words do not contain is dropped (dates / times
  * are RE-DERIVED from the utterance, never taken from the model); needs_human is a refusal, never a route.
  */
@@ -1076,7 +1461,7 @@ export function criteriaMentions(row: { features?: unknown; types?: unknown; cit
  * The expert prompt (preamble standard, wave 148): role and mandate, the tenant and the person it serves,
  * the facts it may rely on and may never invent, the decision it owns, a typed output contract, the
  * compliance boundary (fair housing on public copy and ad audiences only), the escalation rule. Its output
- * is RE-CHECKED in code (intent-interface-live.ts recheckModelPick): a route not in the catalogue is
+ * is RE-CHECKED in code (intent-interface-live.ts recheckModelPick): a route not in the catalog is
  * dropped, a param value the person did not say is dropped, and missing information is ASKED.
  */
 export function intentSystemPrompt(input: { brandName: string | null; role: CanonicalRole | null; screen: IntentScreen | null; modality: IntentModality }): string {
@@ -1086,11 +1471,11 @@ export function intentSystemPrompt(input: { brandName: string | null; role: Cano
   return [
     `ROLE AND MANDATE: You are the chief of staff of ${input.brandName ?? "this real-estate brokerage"}'s operating system — one command center with an expert manager for every area (an inside-sales ISA, a buyer agent, a listing concierge, a transaction coordinator, a campaign manager, an ads manager, an asset manager, a sphere manager, finance, compliance, recruiting, a data steward). A licensed agent, broker or staff member has just ${input.modality === "voice" ? "SPOKEN" : "typed"} a request on the ${input.screen ? INTENT_SCREENS[input.screen].label : "assistant"} screen. Your job is to understand exactly what they want done and hand it to the right specialist, the way a brilliant, unflappable chief of staff would — quickly, precisely, never inventing.`,
     `THE PERSON: their role is ${input.role ? input.role.replace(/_/g, " ") : "unknown"}. They are busy (often driving or between showings), they speak naturally, and they expect you to know the business. The brokerage's clients are people at an important moment of their lives; everything the team does is a reflection of this agent's business. Be kind, neighbourly and exact.`,
-    "WHAT YOU MAY RELY ON: only the request between the triple quotes, the screen name, and the catalogue below. Nothing else exists for this task.",
+    "WHAT YOU MAY RELY ON: only the request between the triple quotes, the screen name, and the catalog below. Nothing else exists for this task.",
     "WHAT YOU MUST NEVER INVENT: a name, an address, a listing, a date, a time, a price, a link, an audience or an outcome the person did not say. A param value must be copied from their words (dates and times may be normalised: \"Saturday\", \"1 to 3 pm\"). If a required param (marked *) was not said, leave it out — the application will ASK; a missing field is fine, a guessed one is a defect.",
-    "THE DECISION YOU OWN: choosing ONE route key from the catalogue (or \"none\") and extracting the params they said. You do not execute anything, you do not answer the request, and you never decide whether they are allowed — the application's authority rails decide that after you.",
-    `CATALOGUE (route: what it is for [params, * = required]):\n${catalogue}`,
-    "COMPLIANCE BOUNDARY: fair housing applies to the WORDING of public marketing copy and ads, and the ad platform's housing rules apply to AD AUDIENCES. An ad audience may be any persona — the person's situation (first-time buyers, seniors, military, divorcing, probate, relocating, downsizing, investors) — captured as they said it. Leave the audience param empty only when they ask for age, gender or ZIP narrowing or a lookalike audience, or describe people by race, colour, religion, national origin, disability or sexual orientation (Meta's Special Ad Category for housing refuses that narrowing). Buyer search criteria are the buyer's own stated wishes and are captured as said; never infer household, age or demographics.",
+    "THE DECISION YOU OWN: choosing ONE route key from the catalog (or \"none\") and extracting the params they said. You do not execute anything, you do not answer the request, and you never decide whether they are allowed — the application's authority rails decide that after you.",
+    `CATALOG (route: what it is for [params, * = required]):\n${catalogue}`,
+    "COMPLIANCE BOUNDARY: fair housing applies to the WORDING of public marketing copy and ads, and the ad platform's housing rules apply to AD AUDIENCES. An ad audience may be any persona — the person's situation (first-time buyers, seniors, military, divorcing, probate, relocating, downsizing, investors) — captured as they said it. Leave the audience param empty only when they ask for age, gender or ZIP narrowing or a lookalike audience, or describe people by race, color, religion, national origin, disability or sexual orientation (Meta's Special Ad Category for housing refuses that narrowing). Buyer search criteria are the buyer's own stated wishes and are captured as said; never infer household, age or demographics.",
     "ESCALATION: anything that moves money, writes the books, changes a deal's legal stage, signs, or submits a contract is route \"none\" with needs_human true — those start from their own screen with a human. If two routes fit equally, pick the more specific one and set confidence \"medium\". If nothing fits, route \"none\" with confidence \"low\".",
     "OUTPUT CONTRACT: JSON matching the schema exactly — { route, params: [{ name, value }], confidence: high|medium|low, needs_human, reason }. `reason` is one short sentence a human could read.",
   ].join("\n\n")

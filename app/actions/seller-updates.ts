@@ -5,6 +5,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 interface GenerateDraftParams {
   listingId: string
@@ -24,7 +25,9 @@ interface SendUpdateParams {
  */
 export async function generateSellerUpdateDraft({ listingId, agentId }: GenerateDraftParams) {
   const supabase = await createClient()
-  const { brokerageId, userId } = await getAgentContext()
+  const { brokerageId, userId } = await getStaffAgentContext()
+  // wave 159 (159F6): brokerage staff only — this export's refusal idiom is a throw (its "Listing not found" below)
+  if (!brokerageId || !userId) throw new Error("Seller updates are written by brokerage staff. Sign in with a staff account.")
   return ledgered({ userId, brokerageId }, { action: "listing.seller_update.generate", subject: { type: "listing", id: listingId }, riskClass: "LOW_RISK_WRITE" }, async () => {
 
   // Fetch listing data

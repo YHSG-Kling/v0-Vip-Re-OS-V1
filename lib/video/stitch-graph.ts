@@ -56,6 +56,38 @@ export const DECLICK_SECONDS = 0.012
 /** The delivery audio format every segment is conformed to (the AAC/video convention). */
 export const STITCH_SAMPLE_RATE = 48000
 
+// ── THE DELIVERY SPEC — what every moving render leaves the renderer as ──────
+//
+// WAVE 86 (lane 86B — the stitch). Three renderMedia call sites (render-
+// composition, render-just-listed, render-newsletter-video) each spelled
+// `codec: "h264"` and nothing else, so the file handed to the bookend stitch,
+// the narration mux and the music pass was whatever Remotion defaulted to.
+// MEASURED (lane 86B, @remotion/renderer 4.0.521, a silent PhotoWalkthroughReel):
+//   · the COLOUR MATRIX came out BT.601 (bt470bg) while stock clips and D-ID
+//     renders arrive BT.709 — a colour shift at every stitched join. The spec
+//     renders BT.709 (measured: bt709).
+//   · a silent composition DID still carry a silent AAC track (2.048 s, 48 kHz)
+//     — so `enforceAudioTrack` is not fixing a measured defect today; it PINS
+//     that behaviour, because every ffmpeg pass after the render reads `[0:a]`
+//     and a renderer default is not a contract.
+// ONE spec, spread at every site: yuv420p, BT.709, an audio track always present,
+// AAC at the stitch's 48 kHz.
+//
+// WAVE 159 (lane 159P): MOVED here from lib/video/cinema-finish.ts, beside the stitch's own conform
+// (yuv420p, BT.709, 48 kHz) and encode (stitchEncodeArgs: AAC 192k) — the renderer's half and the
+// stitch's half of ONE delivery format now live in one file, and the sample rate is STITCH_SAMPLE_RATE
+// itself rather than a second 48000 literal (§6; test:video-stitching already held render = stitch =
+// master). The three server render routes imported the whole Remotion-side finish layer for this const.
+export const DELIVERY_RENDER_OPTIONS = {
+  codec: "h264",
+  pixelFormat: "yuv420p",
+  colorSpace: "bt709",
+  enforceAudioTrack: true,
+  audioCodec: "aac",
+  audioBitrate: "192k",
+  sampleRate: STITCH_SAMPLE_RATE,
+} as const
+
 /** Two frame shapes are "the same" within this relative tolerance (1080×1920 vs 1080×1918). */
 const ASPECT_TOLERANCE = 0.01
 

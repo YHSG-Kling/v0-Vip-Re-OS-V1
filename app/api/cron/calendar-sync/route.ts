@@ -1,7 +1,7 @@
 import {
 NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { pullCalendarEventsFromProvider } from "@/lib/kernel"
+import { pullCalendarEventsFromProvider } from "@/lib/kernel/calendar-sync"
 import {
   createCronRunContextAction,
   recordCronStartAction,

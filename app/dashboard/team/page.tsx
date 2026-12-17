@@ -28,6 +28,16 @@ import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { resolveUserTeam, resolveTeamAgentIds } from "@/lib/kernel/resolve-user-team"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
+import { createServiceClient } from "@/lib/supabase/service"
+import {
+  resolveAgentWorkListScope,
+  applyAgentWorkListScope,
+  loadAgentWorkBoard,
+  commissionBoardReach,
+  AGENT_WORK_BOARD_AREAS,
+  type AgentWorkListScope,
+  type AgentWorkBoard,
+} from "@/lib/auth/agent-work-oversight"
 
 export const dynamic = "force-dynamic"
 
@@ -83,6 +93,22 @@ function boardScopeFor(userType: string, platformRole: string | null): BoardScop
   return "none"
 }
 
+/** The work board's title by the viewer's scope (wave 159 round QZ, lane QQ). */
+function workBoardTitle(kind: AgentWorkListScope["kind"]): string {
+  if (kind === "teams") return "Your team's work"
+  if (kind === "offices") return "Your office's work"
+  if (kind === "tenant") return "Brokerage work"
+  if (kind === "assigned") return "Your assigned work"
+  return "Your work"
+}
+
+/** "Mar 3" — a board date in plain words; null stays null. */
+function boardDay(value: string | null): string | null {
+  if (!value) return null
+  const d = new Date(value.length === 10 ? `${value}T12:00:00Z` : value)
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+}
+
 export const metadata = {
   title: "Team Dashboard | Operations",
   description: "Team production, response health, and stuck-work insight",
@@ -135,6 +161,34 @@ export default async function TeamDashboard() {
   const viewerTeamAgentIds =
     viewerTeam?.teamId ? (await resolveTeamAgentIds(supabase, viewerTeam.teamId)).agentIds : []
 
+  // WAVE 159 ROUND QZ (lane QQ — directive §2: "Team leads see their agents' deals, transactions, listings, shopping, Academy,
+  // support, tasks and marketing … not ownership theft or cross-team visibility. Single team is not a reason for tenant-wide reach";
+  // CLAUDE.md §4 "Teams see only their own board"). The operating panels below read the whole brokerage and leaned on row
+  // security to narrow them, so a team lead's "Active transactions", "Overdue tasks" and "Stale contacts" were every team's.
+  // Each panel now asks THE list scope (lib/auth/agent-work-oversight.ts) in its query — a team lead their led teams' agents, an
+  // office broker their office, the tenant owner the tenant — and the work board shows the seven areas a lead steps in on.
+  // A scope that cannot be read holds the panels (an impossible filter) and SAYS so; it never shows the brokerage instead.
+  // Platform staff viewing a tenant keep the tenant view they had (their reach is the support grant, judged elsewhere).
+  const isPlatformStaffViewer = !!userData.platform_role && ["superadmin", "admin", "support"].includes(userData.platform_role)
+  const svc = createServiceClient()
+  const workViewer = { userId: user.id, brokerageId, userType }
+  const workScopeRes = isPlatformStaffViewer ? null : await resolveAgentWorkListScope(svc, workViewer)
+  const workScope: AgentWorkListScope | null = workScopeRes && workScopeRes.ok ? workScopeRes.scope : null
+  const workScopeError: string | null = workScopeRes && !workScopeRes.ok ? workScopeRes.error : null
+  const scoped = <Q,>(q: Q, cols: Parameters<typeof applyAgentWorkListScope>[2]): Q => {
+    if (isPlatformStaffViewer) return q
+    if (!workScope) return (q as any).eq("brokerage_id", "00000000-0000-0000-0000-000000000000") as Q
+    return workScope.kind === "tenant" ? q : applyAgentWorkListScope(q, workScope, cols)
+  }
+  const dealCols = { agents: ["agent_id", "buyer_agent_id", "seller_agent_id"], record: "deal" as const }
+  const workBoardRes = workScope && workScope.kind !== "none" && workScope.kind !== "lead_desk" ? await loadAgentWorkBoard(svc, workViewer, { limit: 5 }) : null
+  const workBoard: AgentWorkBoard | null = workBoardRes && workBoardRes.ok ? workBoardRes.board : null
+  const workBoardError: string | null = workScopeError ?? (workBoardRes && !workBoardRes.ok ? workBoardRes.error : null)
+  // The commission board follows the same scope (lib/auth/agent-work-oversight.ts commissionBoardReach): a team lead's board is
+  // their led teams' agents, named as such — boardScopeFor answers "brokerage" for a lead, and the card used to say so. A scope
+  // that could not be read HOLDS the board.
+  const gciReach = commissionBoardReach({ tier: boardScope, scope: workScope, platformStaff: isPlatformStaffViewer })
+
   // Fetch all dashboard data in parallel — Promise.allSettled so no single failure blocks render
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
   const twentyOneDaysAgo = new Date(Date.now() - 21 * 24 * 60 * 60 * 1000).toISOString()
@@ -163,7 +217,7 @@ export default async function TeamDashboard() {
       .eq("brokerage_id", brokerageId)
       .gte("created_at", thirtyDaysAgo)
       .eq("status", "paid")
-    if (boardScope === "team") return base.in("agent_id", viewerTeamAgentIds)
+    if (gciReach.tier === "team") return base.in("agent_id", gciReach.agentIds ?? viewerTeamAgentIds)
     if (boardScope === "self") return base.eq("agent_id", identity.agentId ?? "00000000-0000-0000-0000-000000000000")
     return base
   }
@@ -200,24 +254,24 @@ export default async function TeamDashboard() {
       .order("name"),
 
     // 3. Active contacts count
-    supabase
+    scoped(supabase
       .from("contacts")
       .select("id", { count: "exact", head: true })
       .eq("brokerage_id", brokerageId)
       .is("deleted_at", null)
-      .neq("status", "archived"),
+      .neq("status", "archived"), { agent: "agent_id", record: "contact" }),
 
     // 4. Active transactions count (30 days)
-    supabase
+    scoped(supabase
       .from("transactions")
       .select("id, property_address, stage, health_score, close_date, agent_id", { count: "exact" })
       .eq("brokerage_id", brokerageId)
       .not("status", "in", '("closed","cancelled")')
       .order("created_at", { ascending: false })
-      .limit(20),
+      .limit(20), dealCols),
 
     // 5. Stale contacts >21 days no contact
-    supabase
+    scoped(supabase
       .from("contacts")
       .select("id, first_name, last_name, email, last_contacted_at, status, agent_id")
       .eq("brokerage_id", brokerageId)
@@ -225,17 +279,17 @@ export default async function TeamDashboard() {
       .or(`last_contacted_at.lt.${twentyOneDaysAgo},last_contacted_at.is.null`)
       .neq("status", "archived")
       .order("last_contacted_at", { ascending: true, nullsFirst: true })
-      .limit(15),
+      .limit(15), { agent: "agent_id", record: "contact" }),
 
     // 6. Overdue tasks
-    supabase
+    scoped(supabase
       .from("tasks")
       .select("id, title, due_date, priority, assigned_to_agent_id, contact_id")
       .eq("brokerage_id", brokerageId)
       .eq("status", "pending")
       .lt("due_date", todayStr)
       .order("due_date")
-      .limit(20),
+      .limit(20), { agent: "assigned_to_agent_id", records: [{ kind: "deal", column: "transaction_id" }, { kind: "contact", column: "contact_id" }, { kind: "listing", column: "listing_id" }] }),
 
     // 7. Handoff-required (qualified leads pending agent accept)
     supabase
@@ -247,19 +301,19 @@ export default async function TeamDashboard() {
       .limit(10),
 
     // 8. Closings this week
-    supabase
+    scoped(supabase
       .from("transactions")
       .select("id, property_address, close_date, agent_id", { count: "exact", head: true })
       .eq("brokerage_id", brokerageId)
       .gte("close_date", todayStr)
-      .lte("close_date", weekEnd),
+      .lte("close_date", weekEnd), dealCols),
 
     // 9. GCI board — agent_commissions 30d, scoped to what this viewer may see.
     //    Skipped entirely for the `none` tier (tc / compliance_officer): they
     //    read no commission row after m431, and a query that returns zero rows
     //    because of RLS is indistinguishable from a brokerage that earned
     //    nothing. Not asking is the honest version.
-    boardScope === "none"
+    boardScope === "none" || gciReach.tier === "held"
       ? Promise.resolve({
           data: [] as Array<{ agent_id: string | null; gross_commission: number | null; status: string | null }>,
           error: null as { message: string } | null,
@@ -267,14 +321,14 @@ export default async function TeamDashboard() {
       : buildGciQuery(),
 
     // 10. Upcoming showings (next 7 days)
-    supabase
+    scoped(supabase
       .from("showings")
       .select("id, scheduled_at, scheduled_date, agent_id, contact_id, status, listing_id")
       .eq("brokerage_id", brokerageId)
       .gte("scheduled_date", todayStr)
       .lte("scheduled_date", weekEnd)
       .order("scheduled_date")
-      .limit(10),
+      .limit(10), { agent: "agent_id", records: [{ kind: "contact", column: "contact_id" }, { kind: "listing", column: "listing_id" }] }),
 
     // 11. Agents for CreateTeamDialog picker
     supabase
@@ -396,10 +450,15 @@ export default async function TeamDashboard() {
   // title is part of the correctness here: the same card labelled "30-Day GCI
   // Leaderboard" is a true statement for a broker, a narrower true statement for
   // a team lead, and a false one for an agent who can only ever see themselves.
+  const ledTeamNames = gciReach.tier === "team" && gciReach.agentIds
+    ? teams.filter((t: { id: string; name?: string }) => gciReach.teamIds.includes(t.id)).map((t: { name?: string }) => t.name).filter(Boolean).join(", ")
+    : ""
   const boardTeamName =
-    boardScope === "team" && viewerTeam?.teamId
-      ? (teams.find((t: { id: string; name?: string }) => t.id === viewerTeam.teamId)?.name ?? "your team")
-      : null
+    gciReach.tier !== "team" ? null
+      : gciReach.agentIds ? (gciReach.teamIds.length ? ledTeamNames || "your team" : null)
+      : viewerTeam?.teamId
+        ? (teams.find((t: { id: string; name?: string }) => t.id === viewerTeam.teamId)?.name ?? "your team")
+        : null
 
   const agentCount = members.filter((m) => m.user_type === "agent").length
   const totalMembers = members.length
@@ -471,6 +530,56 @@ export default async function TeamDashboard() {
             </Button>
           </Link>
         </div>
+
+        {/* WAVE 159 round QZ (lane QQ): the work a lead steps in on — scoped by the one list scope, each area fail-closed. */}
+        {(workBoard || workBoardError) && (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Users className="h-4 w-4 text-muted-foreground" />
+                {workBoardTitle(workBoard?.kind ?? workScope?.kind ?? "none")}
+              </CardTitle>
+              <CardDescription>
+                {workBoard
+                  ? `What the ${workBoard.agentCount} ${workBoard.agentCount === 1 ? "agent" : "agents"} you oversee have open, in seven areas. Select any item to step in.`
+                  : "The work you oversee could not be read."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!workBoard ? (
+                <p className="text-sm text-amber-700 dark:text-amber-400" role="status">{workBoardError} The panels on this page are held until it can be read.</p>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {AGENT_WORK_BOARD_AREAS.map((area) => {
+                    const section = workBoard.areas[area.key]
+                    return (
+                      <div key={area.key} className="rounded-lg border border-border bg-card p-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <p className="text-sm font-semibold text-foreground">{area.label}</p>
+                          <Link href={area.href} aria-label={`View all: ${area.label}`} className="shrink-0 text-xs font-medium text-primary hover:underline">View all</Link>
+                        </div>
+                        {!section.ok ? (
+                          <p className="text-xs text-amber-700 dark:text-amber-400" role="status">{section.error}</p>
+                        ) : section.items.length === 0 ? (
+                          <p className="text-xs text-muted-foreground">Nothing open right now.</p>
+                        ) : (
+                          <ul className="space-y-2">
+                            {section.items.map((item) => (
+                              <li key={item.id} className="text-xs">
+                                <Link href={item.href ?? area.href} className="line-clamp-1 font-medium text-foreground hover:underline">{item.title}</Link>
+                                <p className="text-muted-foreground">{[item.owner, item.status, boardDay(item.when)].filter(Boolean).join(" · ")}</p>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
         {/* Daily Activity Trend — team_activity_snapshots (brokerage-day rollups) */}
         {activityTrend.length > 0 && (
@@ -638,18 +747,24 @@ export default async function TeamDashboard() {
                   </Link>
                 </div>
                 <CardDescription>
-                  {boardScope === "team"
-                    ? "Gross commission income for your team — current period"
-                    : "Gross commission income — brokerage-wide, current period"}
+                  {gciReach.tier === "held"
+                    ? "Gross commission income — current period"
+                    : gciReach.tier === "team"
+                      ? `Gross commission income for ${gciReach.teamIds.length > 1 ? "the teams you lead" : "your team"} — current period`
+                      : "Gross commission income — brokerage-wide, current period"}
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                {commissionsError ? (
+                {gciReach.tier === "held" ? (
+                  <p className="text-sm text-amber-700 dark:text-amber-400 py-4 text-center" role="status">
+                    The commission board is held until the agents you oversee can be read — this is not a zero.
+                  </p>
+                ) : commissionsError ? (
                   <p className="text-sm text-muted-foreground py-4 text-center">
                     The commission board could not be loaded. This is a read failure, not a zero —
                     nothing here should be read as &ldquo;no one earned anything&rdquo;.
                   </p>
-                ) : boardScope === "team" && !viewerTeam?.teamId ? (
+                ) : gciReach.tier === "team" && (gciReach.agentIds ? gciReach.teamIds.length === 0 : !viewerTeam?.teamId) ? (
                   <p className="text-sm text-muted-foreground py-4 text-center">
                     You are not assigned to a team yet, so there is no team board to show. A broker
                     or admin can add you on{" "}
@@ -795,7 +910,7 @@ export default async function TeamDashboard() {
                           <p className="text-xs text-muted-foreground truncate">{m.email}</p>
                         </div>
                         <Badge variant="outline" className="text-xs capitalize shrink-0">
-                          {m.user_type ?? "agent"}
+                          {(m.user_type ?? "agent").replace(/_/g, " ")}
                         </Badge>
                       </div>
                     ))}

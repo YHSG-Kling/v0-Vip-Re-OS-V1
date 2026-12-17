@@ -570,8 +570,11 @@ async function main() {
       ["lib/kernel/lender-linkage.ts", /type: "referral_partner"/],
       ["app/api/cron/source-conversion-learning/route.ts", /backfillTransactionCloseEdges\(/],
       // wave 105 (105D) — every NEW relationship type has a deriving writer at its survivor
-      ["lib/kernel/users.ts", /deriveTeamMembershipEdge\(/],
-      ["app/actions/admin/agent-profile.ts", /deriveTeamMembershipEdge\(/],
+      // wave 159 round QZ (lane QM2): the two team-assignment doors (lib/kernel/users.ts assignUserToTeam,
+      // app/actions/admin/agent-profile.ts) no longer write the edge themselves — both call moveSeatToTeam, and the edge
+      // (old member_of_team ended, new one derived) is written there, at lib/kernel/tenant-creation.ts moveSeatToTeam.
+      // The doors' delegation is held just below, so neither can drop the edge by dropping the call.
+      ["lib/kernel/tenant-creation.ts", /deriveTeamMembershipEdge\(/],
       ["app/actions/admin/team-members.ts", /deriveTeamMembershipEdge\(/],
       ["app/api/recruiting/provision-agent/route.ts", /planRecruitEdges\(/],
       // wave 155 (155R26): has_competency is derived where the competency evidence is compared and recorded — the daily
@@ -588,6 +591,10 @@ async function main() {
     for (const [file, re] of writers) {
       const src = stripped(file)
       check(`${file} imports @/lib/kernel/relationship-graph and derives ${re.source}`, /@\/lib\/kernel\/relationship-graph/.test(src) && re.test(src))
+    }
+    // wave 159 round QZ (lane QM2): every team-assignment door reaches the one mover, which writes the member_of_team edge.
+    for (const file of ["lib/kernel/users.ts", "app/actions/admin/agent-profile.ts", "app/actions/admin/update-user.ts"]) {
+      check(`${file} moves a seat's team through moveSeatToTeam (the member_of_team edge is written there)`, /\bmoveSeatToTeam\(/.test(stripped(file)))
     }
     // wave 105 — THE RULE: every relationship type m715 adds maps to a derivation in the kernel service
     // whose caller the census above proved. Derived from the TS list, never a hardcoded count.

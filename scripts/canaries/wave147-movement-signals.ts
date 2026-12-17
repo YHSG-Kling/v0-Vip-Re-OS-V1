@@ -110,7 +110,12 @@ export async function run() {
     menu.length > 0 && menu.every((a) => ["research", "offer_help", "wait", "human"].includes(a)) && menu.includes(decision.action) && decision.source === "ai" && Array.isArray(offer.cap.prompts[0]?.not_allowed)
       && tbl(d, "movement_signals").some((r) => r.next_action === decision.action && !!r.decided_by) && tbl(d, "agent_action_ledger").some((l) => l.action === "intent.movement_signal.decide" && l.status === "executed"),
     `menu ${jsonOf(menu)} → ${decision.action} (${decision.source}); not_allowed handed ${jsonOf((offer.cap.prompts[0]?.not_allowed ?? []).map((x: { action: string }) => x.action))}; decided_by ${tbl(d, "movement_signals").find((r) => r.next_action)?.decided_by ?? "∅"}`)
-  // the arbiter's read of the same evidence (the consumer hook lane 147B built), in the arbiter's own spelling
+  // the arbiter's read of the same evidence (the consumer hook lane 147B built), in the arbiter's own spelling.
+  // WAVE 158 (158B, decision W158-03 — "permits and pcs bulletins should be a persons signals"): a permit on a person now reads
+  // "renovated — send the property-prep guide", never "selling" (intents property_engagement, which bears on no decision), so it no
+  // longer corroborates the SELL decision. The sell reading needs a second independent sell-side source of the person's own: their
+  // home-value request. The rule asserted below is unchanged — the arbiter reads a raised life change in its own spelling.
+  await quiet(async () => mv.recordMovementSignal(d, { brokerageId: B, subject: { type: "contact", id: "b147-owner" }, sourceKey: "fp_valuation_request", eventRelevance: "property_event", intents: ["home_sale"], identity: "record_key", capturedBy: "automation", observedAt: daysAgo(1), evidence: { confidence: "verified", reference: { kind: "first_party_row", id: "valuation_requests:b147", retrievedAt: daysAgo(1) }, summary: "requested a home valuation in their portal" } }, { ...offer.deps, route: false }))
   const hook = await quiet(async () => mv.movementSignalsForArbiter(d, { brokerageId: B, contactId: "b147-owner", now: NOW, windowDays: 180 })) as Record<string, any>
   const arb = await quiet(async () => import("../../lib/ai-isa/followup-arbiter")) as unknown as Record<string, any>
   c.rule("147B", "THE ARBITER CAN READ IT (C9 'consumed by the arbiter'): movementSignalsForArbiter returns the person's movement as a life-change signal in the arbiter's OWN spelling, scored by the combination, with the explanation",

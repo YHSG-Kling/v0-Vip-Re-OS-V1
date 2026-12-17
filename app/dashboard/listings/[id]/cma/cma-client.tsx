@@ -60,25 +60,25 @@ export function CMAClient({ listing, cmaData, netSheetData, pricingData }: Props
             <TabsList className="flex min-w-max h-10 bg-transparent p-0 gap-4 sm:gap-6 px-4 sm:px-6">
               <TabsTrigger
                 value="cma"
-                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground px-0 h-10 bg-transparent whitespace-nowrap min-h-[44px]"
+                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground px-0 h-10 bg-transparent whitespace-nowrap min-h-touch"
               >
                 CMA Report
               </TabsTrigger>
               <TabsTrigger
                 value="netsheet"
-                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground px-0 h-10 bg-transparent whitespace-nowrap min-h-[44px]"
+                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground px-0 h-10 bg-transparent whitespace-nowrap min-h-touch"
               >
                 Net Sheet
               </TabsTrigger>
               <TabsTrigger
                 value="pricing"
-                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground px-0 h-10 bg-transparent whitespace-nowrap min-h-[44px]"
+                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground px-0 h-10 bg-transparent whitespace-nowrap min-h-touch"
               >
                 Pricing Intelligence
               </TabsTrigger>
               <TabsTrigger
                 value="presentation"
-                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground px-0 h-10 bg-transparent whitespace-nowrap min-h-[44px]"
+                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground px-0 h-10 bg-transparent whitespace-nowrap min-h-touch"
               >
                 Presentation
               </TabsTrigger>

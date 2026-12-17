@@ -25,8 +25,23 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import type { createServiceClient } from "@/lib/supabase/service"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { LISTING_STAGES_AFTER } from "@/lib/enrichment/deal-vocabulary"
+import { PRODUCER_SEAT_ROLES, SEAT_OFF_STATUS } from "@/lib/kernel/tier-role-matrix"
 
 type Svc = ReturnType<typeof createServiceClient>
+
+/**
+ * THE LIKENESS-REVOCATION CAPABILITY (wave 159, 159V — the integrator's test:provider-adapter finding on 159M's a7b8c228a).
+ * Architectural law 3, agents request capabilities, not vendors: this module asks for "withdraw this departed agent's
+ * cloned voice and live face" and imports no vendor path. The CALLER binds the door: app/actions/agent-deactivation.ts
+ * likenessRevocation, which is the ONE agent-wide door (lib/did/voice-consent.ts revokeAgentLikenessEverywhere) with the
+ * provider deleters bound. The outcome is carried back exactly as the door returned it; this module names only the part
+ * it reports on (the human tasks and the errors). If no door is handed in, nothing is withdrawn here and the result
+ * says so (likenessNotRevoked). It is never a silent pass.
+ */
+export type RevokeAgentLikeness = (
+  svc: Svc,
+  a: { brokerageId: string; agentId: string; userId: string | null; revokedByUserId: string },
+) => Promise<{ humanTasks: string[]; errors: string[] }>
 
 /** Task statuses that mean the work is DONE and stays as history (same list the
  *  per-contact reassignment uses — one spelling, §6). */
@@ -317,7 +332,26 @@ export interface DeactivationResult {
   reassignedPropertyAlerts: number
   /** Database refusals inside the move set — reported, never swallowed. */
   moveRefusals: string[]
+  /** Wave 159 (159M): the departed agent's cloned voices and faces, withdrawn through the injected capability
+   *  (RevokeAgentLikeness, above). Null when the agent was not deactivated, no actor was recorded to sign the withdrawal, or
+   *  no door was handed in (`likenessNotRevoked` says which). */
+  likenessRevocation: Awaited<ReturnType<RevokeAgentLikeness>> | null
+  likenessNotRevoked?: string
+  /** Wave 159 round QZ (lane QM2): the person's SEAT was switched off with the agent row (users.status → SEAT_OFF_STATUS), so it
+   *  stops signing in, counting and billing in the same step. False when the agent has no seat in this tenant, or the step was
+   *  refused (then `seatNotEnded` says why, and the agent row was left — or put back — active). */
+  seatEnded?: boolean
+  seatNotEnded?: string
+  /** The person keeps their seat because they hold another standing in the tenant (these user types / roles): only the agent
+   *  row ended. */
+  seatKeptFor?: string[]
+  /** …and the memberships that went with it: office / team / tenant placements revoked, roster rows ENDED (split terms kept). */
+  membershipsRevoked?: number
+  rosterRowsEnded?: number
 }
+
+// SEAT_OFF_STATUS — the ONE seat-off status — lives with the seat vocabulary: lib/kernel/tier-role-matrix.ts SEAT_OFF_STATUS (moved
+// wave 159 round QZ, lane QM2, so the conversion that lifts it reads the same spelling this deactivation writes).
 
 /**
  * executeAgentDeactivation — the governed operation. Reassigns system-acquired contacts +
@@ -337,6 +371,9 @@ export async function executeAgentDeactivation(
     successorAgentId: string | null
     agentBookDisposition: AgentBookDisposition
     actorUserId?: string | null
+    /** Wave 159 (159M; 159V): the likeness-revocation door, bound by the server action with the provider deletion calls
+     *  (law 3: this module imports no vendor path). Absent → nothing is withdrawn and likenessNotRevoked says so. */
+    revokeLikeness?: RevokeAgentLikeness | null
   },
 ): Promise<DeactivationResult> {
   const { brokerageId, agentId, userId, successorAgentId, agentBookDisposition, actorUserId } = params
@@ -344,6 +381,7 @@ export async function executeAgentDeactivation(
     ok: false, reassignedContacts: 0, archivedContacts: 0, reassignedLeads: 0,
     inFlightForcedReassign: 0, agentDeactivated: false, reintroductionsProposed: 0, reassignedDealRoles: 0,
     reassignedOpenTasks: 0, reassignedListings: 0, reassignedCalendarEvents: 0, reassignedPropertyAlerts: 0, moveRefusals: [],
+    likenessRevocation: null, seatEnded: false, membershipsRevoked: 0, rosterRowsEnded: 0,
   }
   const reassignedContactIds: string[] = []
   if (!brokerageId || !agentId) return { ...result, reason: "brokerageId + agentId required" }
@@ -435,11 +473,93 @@ export async function executeAgentDeactivation(
     result.moveRefusals = moved.refused
   }
 
-  // ── Deactivate the agent ──
+  // ── Deactivate the agent — THE SEAT AND THE MEMBERSHIP END IN ONE STEP (wave 159 round QZ, lane QM2; CROSS-LANE from lane QC1,
+  //    owner: "only active memberships or seats have access"). This switched off the agents row alone: users.status stayed
+  //    'active', so the departed person could still sign in, still counted in the canonical seat count and was still BILLED,
+  //    and their office / team placements and roster row still answered "member" to every reader. Now both-or-neither: the seat
+  //    is switched off (SEAT_OFF_STATUS) and the agents row with it; a refused agents write puts the seat back exactly as it was,
+  //    so the two never disagree. Every write is pinned to this tenant and counted. Closed deals and their commission records
+  //    are not touched here or above — only in-flight work moved (moveAgentWork). ──
   {
-    const { error } = await svc.from("agents")
-      .update({ is_active: false }).eq("id", agentId).eq("brokerage_id", brokerageId)
-    result.agentDeactivated = !error
+    let seatBefore: string | null | undefined
+    let seatRefused: string | null = null
+    if (userId) {
+      // Only a seat that exists BECAUSE the person produces ends with the agent row. A person who keeps another standing in this
+      // tenant — an owner, broker or admin by user type, or any non-producing role assignment — loses the agent row (they stop
+      // producing) and keeps their seat, their sign-in and their placements: switching that seat off would lock a working admin
+      // out. Both reads must answer; a refused one ends nothing (below).
+      const [{ data: seat, error: seatErr }, { data: grants, error: grantsErr }] = await Promise.all([
+        svc.from("users").select("status, user_type").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle(),
+        svc.from("user_role_assignments").select("role").eq("brokerage_id", brokerageId).eq("user_id", userId),
+      ])
+      if (seatErr || grantsErr) seatRefused = `the seat could not be read (${(seatErr ?? grantsErr)?.message})`
+      else if (seat) {
+        const s = seat as { status?: string | null; user_type?: string | null }
+        const standing = [s.user_type ?? "", ...((grants ?? []) as Array<{ role: string | null }>).map((g) => g.role ?? "")]
+          .filter((r) => r && !(PRODUCER_SEAT_ROLES as readonly string[]).includes(r))
+        if (standing.length) result.seatKeptFor = [...new Set(standing)]
+        else seatBefore = s.status ?? null
+        if (seatBefore !== undefined && seatBefore !== SEAT_OFF_STATUS) {
+          const { data: off, error: offErr } = await svc.from("users").update({ status: SEAT_OFF_STATUS, updated_at: nowIso }).eq("id", userId).eq("brokerage_id", brokerageId).select("id")
+          if (offErr || (off ?? []).length !== 1) seatRefused = `the seat could not be switched off (${offErr?.message ?? "it matched no row"})`
+        }
+      }
+    }
+    if (seatRefused) {
+      // FAIL CLOSED on the pair: a seat that is still on keeps an active agent row, never an inactive agent that is still billed.
+      result.seatNotEnded = `${seatRefused} — the agent was NOT deactivated; the work above stays with the successor. Deactivate again to finish.`
+      result.moveRefusals.push(`users: ${seatRefused}`)
+    } else {
+      const { data: deact, error } = await svc.from("agents")
+        .update({ is_active: false }).eq("id", agentId).eq("brokerage_id", brokerageId).select("id")
+      result.agentDeactivated = !error && (deact ?? []).length === 1
+      if (result.agentDeactivated) result.seatEnded = seatBefore !== undefined
+      else {
+        const why = error?.message ?? "it matched no row"
+        result.moveRefusals.push(`agents: the agent could not be deactivated (${why})`)
+        if (userId && seatBefore !== undefined && seatBefore !== SEAT_OFF_STATUS) {
+          const { data: back, error: backErr } = await svc.from("users").update({ status: seatBefore, updated_at: nowIso }).eq("id", userId).eq("brokerage_id", brokerageId).eq("status", SEAT_OFF_STATUS).select("id")
+          result.seatNotEnded = backErr || (back ?? []).length !== 1
+            ? `the agent could not be deactivated (${why}) and the seat could not be switched back on (${backErr?.message ?? "it matched no row"}) — an admin must reactivate it under Users`
+            : `the agent could not be deactivated (${why}) — the seat was left on. Deactivate again to finish.`
+        } else result.seatNotEnded = `the agent could not be deactivated (${why})`
+      }
+    }
+    // The memberships that went with the seat: every placement in this tenant revoked (the office / team move's own path, the
+    // actor as evidence) and the commission-roster rows ENDED (is_active false, effective_to today — the split terms stay as
+    // history, as removeTeamMember ends one). Refusals are reported with the moves, never swallowed.
+    if (result.agentDeactivated) {
+      if (userId && result.seatEnded) {
+        const { revokeScopeMemberships } = await import("@/lib/kernel/tenant-creation")
+        const rv = await revokeScopeMemberships(svc, { brokerageId, userId, actorUserId: actorUserId ?? null, scopes: ["tenant", "location", "team"], evidence: { reason: "agent_deactivated", agent_id: agentId, successor_agent_id: successorAgentId } })
+        if (rv.ok) result.membershipsRevoked = rv.revoked
+        else result.moveRefusals.push(`organization_members: ${rv.error}`)
+      }
+      const { data: ended, error: endErr } = await svc.from("team_members").update({ is_active: false, effective_to: nowIso.slice(0, 10) })
+        .eq("brokerage_id", brokerageId).eq("agent_id", agentId).eq("is_active", true).select("id")
+      if (endErr) result.moveRefusals.push(`team_members: ${endErr.message}`)
+      else result.rosterRowsEnded = (ended ?? []).length
+    }
+  }
+
+  // ── WAVE 159 (159M): THE LIKENESS LEAVES WITH THE AGENT. A departed agent's cloned voice and live face must not keep
+  //    speaking for the brokerage they left: every live voice consent is withdrawn (each gate obeys it on the next use),
+  //    each Simli face deleted and un-cached, and every provider deletion that is not wired becomes a human task — through
+  //    the ONE agent-wide door, which the caller binds and hands in (params.revokeLikeness; law 3). Only once the agent is
+  //    actually inactive. ──
+  if (result.agentDeactivated) {
+    if (!actorUserId) {
+      result.likenessNotRevoked = "no acting user was recorded to sign the consent withdrawal — withdraw it in Twin Studio"
+    } else if (!params.revokeLikeness) {
+      result.likenessNotRevoked = "this path was not given the likeness withdrawal — withdraw the cloned voice and face in Twin Studio"
+    } else {
+      try {
+        result.likenessRevocation = await params.revokeLikeness(svc, { brokerageId, agentId, userId, revokedByUserId: actorUserId })
+      } catch (e) {
+        // The agent is already inactive: report the failed withdrawal, never a thrown deactivation that reads as "nothing happened".
+        result.likenessNotRevoked = `the likeness withdrawal failed (${(e as Error)?.message ?? "error"}) — withdraw the cloned voice and face in Twin Studio`
+      }
+    }
   }
 
   // ── WARM HAND-OFF: re-INTRODUCE the successor to every inherited client. A reassigned

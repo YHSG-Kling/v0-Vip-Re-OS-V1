@@ -2,13 +2,12 @@
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller, getStaffAgentContext } from "@/lib/auth/require-caller"
 import { revalidatePath } from "next/cache"
 import { isValidUUID } from "@/lib/validations"
 import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { generateAIResponse } from "@/lib/ai"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 // The repurposed_content_log CHECK vocabularies live in the non-"use server"
 // sibling: a top-level "use server" module may only export async functions.
 import { REPURPOSE_LOG_STATUSES, REPURPOSE_LOG_APPROVAL_STATUSES } from "./video-repurposing.utils"
@@ -290,7 +289,7 @@ export async function createVideoSnippet(data: {
   thumbnailUrl?: string
   createdBy?: string  // ignored — derived from session
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const createdBy = auth.userId
@@ -405,7 +404,7 @@ export async function updateSnippetApprovalStatus(
 ) {
   if (!isValidUUID(snippetId)) throw new Error("Invalid snippet ID")
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const actorUserId = auth.userId
@@ -455,7 +454,7 @@ export async function deleteSnippet(
 ): Promise<{ success: boolean; error?: string }> {
   if (!isValidUUID(snippetId)) return { success: false, error: "Invalid snippet ID" }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = createServiceClient()
@@ -517,7 +516,7 @@ export async function generateSnippetSuggestions(params: {
   platforms: PlatformTarget[]
 }): Promise<SnippetSuggestionsResult> {
   // Auth gate — burns paid AI inference per platform requested.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, suggestions: [], error: auth.error }
 
   const supabase = createServiceClient()
@@ -688,7 +687,7 @@ export async function batchCreateSnippets(params: {
   }>
   createdBy?: string  // ignored — derived from session
 }): Promise<BatchCreateSnippetsResult> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
 
   const createdSnippets: VideoSnippet[] = []
@@ -781,7 +780,7 @@ export async function logRepurposedContent(data: {
   notes?: string
   createdBy?: string  // ignored — derived from session
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const createdBy = auth.userId
@@ -945,7 +944,7 @@ export async function scheduleSnippetToSocial(params: {
 }) {
   if (!isValidUUID(params.snippetId)) throw new Error("Invalid snippet ID")
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const userId = auth.userId
@@ -1092,7 +1091,7 @@ export async function generateCaptionVariations(params: {
   tone?: "professional" | "casual" | "energetic" | "emotional"
   variationCount?: number
 }): Promise<CaptionVariationsResult> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, variations: [], error: auth.error }
 
   const config = PLATFORM_CONFIGS[params.platform]
@@ -1134,7 +1133,7 @@ Make each variation unique with different:
     // Agent context is for AI ROUTING ONLY — the refusal decision was made by
     // requireCaller above. agentContext.agentId is agents-class and stays in
     // the routing metadata; it is never mixed with the users-class userId.
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
 
     const response = await generateAIResponse({
       prompt,

@@ -31,7 +31,12 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   // membership here, so it must not pre-empt the server: let the section through
   // and the page renders its honest "Principal access required" state for
   // non-principals.
-  const hasAccess = isBrokerageRole || isPersonalSection || section === 'developers'
+  //
+  // Billing is the same shape (wave 159 round QZ, lane FJ): the page gates SERVER-SIDE (app/settings/billing/page.tsx —
+  // BROKERAGE_FINANCE_ADMIN_USER_TYPES) and renders the in-place notice naming who keeps the brokerage's plan and seats. The
+  // client bounce here threw an agent's /settings/billing request away and landed them on /dashboard/agent with no word of why.
+  // Letting the section through shows them nothing more: the server page decides, and it shows no invoice and no card.
+  const hasAccess = isBrokerageRole || isPersonalSection || section === 'developers' || section === 'billing'
 
   useEffect(() => {
     if (!loading && (!user || !hasAccess)) {

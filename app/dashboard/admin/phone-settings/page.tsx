@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
-import { getBrokeragePhoneSettings, getPhoneAllowanceStatusAction, getTenantPhoneMeterAction } from "@/app/actions/phone-provisioning"
+import { getBrokeragePhoneSettings, getPhoneAllowanceStatusAction, getTenantPhoneMeterAction, getIsaVoiceConsentStatus } from "@/app/actions/phone-provisioning"
 import { getVoiceUsageAction, getTwilioByoStatusAction } from "@/app/actions/voice-tenancy"
 import { TwilioByoCard } from "./twilio-byo-card"
 import { AgentPortInCard, type PortInAgentOption } from "./agent-port-in-card"
@@ -72,6 +72,11 @@ export default async function PhoneSettingsPage() {
       name: (a?.user?.name as string) || (a?.user?.email as string) || "Unnamed agent",
     }))
     .filter((a) => Boolean(a.agentId))
+
+  // Wave 158 (158G, §9 #3): the ISA voice's REAL consent state, from the same gate the call routes run. A failed read
+  // renders as "couldn't be checked" in the card — never as consented.
+  const consentRes = await getIsaVoiceConsentStatus().catch((e: unknown) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }))
+  const isaVoiceConsent = consentRes.ok ? consentRes.status : null
 
   const byoRes = await getTwilioByoStatusAction().catch(() => null)
   const byoConfigured = byoRes?.ok ? byoRes.configured : false
@@ -150,7 +155,7 @@ export default async function PhoneSettingsPage() {
       {/* Wave 83D: pick a local number or port yours — registration follows automatically. */}
       <PickOrPortCard agents={portInAgents} />
       <AgentPortInCard agents={portInAgents} />
-      <PhoneSettingsClient initialSettings={settings} genericVoices={GENERIC_VOICES} allowanceStatus={allowanceStatus} />
+      <PhoneSettingsClient initialSettings={settings} genericVoices={GENERIC_VOICES} allowanceStatus={allowanceStatus} isaVoiceConsent={isaVoiceConsent} />
     </div>
   )
 }

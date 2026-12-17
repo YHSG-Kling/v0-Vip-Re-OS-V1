@@ -48,7 +48,10 @@ export interface InboundCallContext {
 
 /** Resolve the tenant + reception identity from the CALLED number (To). */
 export async function resolveInboundContext(svc: any, toNumber: string): Promise<InboundCallContext | null> {
-  const digits = toNumber.replace(/\D/g, "")
+  // R2C-12 rest (159X3): the ONE stored spelling (lib/ads/connectors/pii.ts normalizePhoneE164), as every writer stores it.
+  const { normalizePhoneE164 } = await import("@/lib/ads/connectors/pii")
+  const digits = normalizePhoneE164(toNumber)
+  if (!digits) return null
   const { data: num } = await svc.from("tenant_phone_numbers")
     .select("id, brokerage_id, agent_user_id")
     .eq("phone_digits", digits).eq("is_active", true).maybeSingle()
@@ -109,11 +112,22 @@ export async function resolveInboundContext(svc: any, toNumber: string): Promise
     brand = await loadBrandPlaybookContext({ brokerageId: n.brokerage_id, agentId: agentsId, teamId })
   } catch { /* brand context unavailable — the call still connects */ }
 
+  // Wave 159 (159E1 follow-up 3 — integrator ruling on lib/voice/warm-transfer.ts): every transfer leg (warm bridge AND blind
+  // <Dial>) rings this number outside the TCPA gate because it is the brokerage's own staff. The settings field held ANY number, so
+  // it is kept only when it is on this call tenant's roster (forwardNumberOnTenantRoster); otherwise there is no transfer and the
+  // assistant takes a message.
+  const configuredForward: string | null = profile?.ai_call_forward_number ?? null
+  let forwardNumber: string | null = null
+  if (configuredForward) {
+    const { forwardNumberOnTenantRoster } = await import("@/lib/voice/warm-transfer")
+    if ((await forwardNumberOnTenantRoster(svc, n.brokerage_id, configuredForward)).ok) forwardNumber = configuredForward
+  }
+
   return {
     brokerageId: n.brokerage_id,
     agentUserId: n.agent_user_id,
     numberRowId: n.id,
-    forwardNumber: profile?.ai_call_forward_number ?? null,
+    forwardNumber,
     authToken: creds.authToken,
     identity: {
       assistantName: profile?.assistant_name ?? null,
@@ -123,7 +137,7 @@ export async function resolveInboundContext(svc: any, toNumber: string): Promise
       agentName,
       prohibitedLanguage: profile?.prohibited_language ?? null,
       elevenlabsVoiceId: profile?.elevenlabs_voice_id ?? null,
-      forwardNumber: profile?.ai_call_forward_number ?? null,
+      forwardNumber,
       answerMode: profile?.ai_answer_mode ?? null,
       businessHours: profile?.business_hours ?? null,
       brand,
@@ -131,52 +145,10 @@ export async function resolveInboundContext(svc: any, toNumber: string): Promise
   }
 }
 
-/**
- * Bind a tenant's number to the Twilio-native lane: set the number's VoiceUrl
- * to our inbound webhook via the TENANT's own creds (subaccount/BYO). No Vapi
- * import, no assistant object — the reception brain builds the prompt live per
- * call from the AI identity profile, so editing the profile IS re-provisioning.
- */
-export async function bindNumberToTwilioLane(
-  svc: any,
-  numberRowId: string,
-): Promise<{ ok: true } | { ok: false; error: string; notConfigured?: boolean }> {
-  const { data: row } = await svc.from("tenant_phone_numbers")
-    .select("id, brokerage_id, phone_number, twilio_number_sid, is_active")
-    .eq("id", numberRowId).maybeSingle()
-  if (!row) return { ok: false, error: "Number row not found" }
-  const n = row as any
-  if (!n.is_active) return { ok: false, error: "Number is inactive" }
-  if (!n.twilio_number_sid) return { ok: false, error: "Number has no Twilio SID on file — re-provision it first" }
-
-  const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
-  const creds = await resolveTenantTwilioCreds(svc, n.brokerage_id)
-  if (!creds) return { ok: false, error: "Twilio not configured — nothing was changed.", notConfigured: true }
-
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL
-  if (!appUrl) return { ok: false, error: "NEXT_PUBLIC_APP_URL not set — can't register the webhook URL" }
-  const base = appUrl.replace(/\/$/, "")
-
-  // Official Twilio SDK adapter (lib/providers/twilio/client.ts) — same
-  // POST /IncomingPhoneNumbers/{sid}.json endpoint, same price.
-  const { updateIncomingPhoneNumber } = await import("@/lib/providers/twilio/client")
-  const res = await updateIncomingPhoneNumber(creds, n.twilio_number_sid, {
-    voiceUrl: `${base}/api/voice/twilio/inbound`, voiceMethod: "POST",
-    // Texts to the tenant's line ride the EXISTING provider-inbound ingress
-    // (opt-out detection + unified inbox); the status callback closes any
-    // ledger row a mid-call hangup left open.
-    smsUrl: `${base}/api/providers/inbound`, smsMethod: "POST",
-    statusCallback: `${base}/api/voice/twilio/status`, statusCallbackMethod: "POST",
-  })
-  if (!res.ok) return { ok: false, error: `Twilio VoiceUrl update failed (${res.status ?? "—"}): ${res.error ?? "unknown"}` }
-
-  await sentinelWrite(svc, svc.from("phone_number_events").insert({
-    brokerage_id: n.brokerage_id, phone_number: n.phone_number,
-    event_type: "webhooks_bound", source: "inbound_binding",
-    notes: "Number bound to the Twilio-native AI lane (VoiceUrl → /api/voice/twilio/inbound; SmsUrl → /api/providers/inbound; StatusCallback → /api/voice/twilio/status)",
-  }), { table: "phone_number_events", flow: "phone_number_events_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
-  return { ok: true }
-}
+// TOMBSTONE (wave 157, lane 157P): bindNumberToTwilioLane (set one number's VoiceUrl / SmsUrl / StatusCallback through the
+// tenant's own Twilio creds, then one phone_number_events row) MOVED VERBATIM to lib/voice/inbound-number-binding.ts:68 — the
+// module that already owns binding a scope's numbers (applyInboundCallBinding). Its callers (number-provisioning's purchase and
+// BYO paths, applyInboundCallBinding) import it there, so provisioning a number no longer compiles this call lane.
 
 /** RSVP the caller to a matching listing's next open house — live on the
  *  call, both transports. Honest: no matching listing or no upcoming event →

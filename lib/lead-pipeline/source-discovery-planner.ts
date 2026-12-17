@@ -8,7 +8,7 @@
 // and the paid pull itself asks this file (paidPullApproval) before it spends.
 //
 // SURVIVORS IT PLANS OVER (LAW 1 — it is a planner over the existing acquisition engine, not a second one):
-//   · the source catalogue + vendor contract — source-intent-map.ts SOURCE_MAP / SOURCE_VENDOR / sourceRightsFor;
+//   · the source catalog + vendor contract — source-intent-map.ts SOURCE_MAP / SOURCE_VENDOR / sourceRightsFor;
 //   · the intents each source serves — acquisition-coverage.ts SOURCE_ACQUISITION;
 //   · observed yield + cost per source per territory — raw_scraped_leads (cost_per_record, lead_id, processing_status)
 //     read by app/actions/acquisition-plan.ts;
@@ -85,7 +85,7 @@ export interface SourceHistory { rawRows: number; promoted: number; duplicates: 
 /** A FREE preview count (a provider's count / purchase=0 endpoint, or a first-party table count). */
 export interface SourcePreview { count: number; at: string; via: string }
 
-/** A price per record from a quote or the catalogue — never a guess. */
+/** A price per record from a quote or the catalog — never a guess. */
 export interface SourceQuote { unitUsd: number; minimumUsd?: number | null; basis: "provider_quote" | "catalogue" | "history" }
 
 /**
@@ -230,7 +230,7 @@ const SOURCE_DISCOVERY_PLANNER_VERSION = "source-discovery@2"
  * PURE — the acquisition plan for one territory. Free first-party lines are always included (they spend nothing);
  * paid lines are proposed only with a preview count (or observed history) AND a quote, ranked by cost per expected
  * new lead, filled within the budget — with at least one buyer-side and one seller-side line kept when one exists, and
- * the side the market gap favours preferred.
+ * the side the market gap favors preferred.
  */
 export function planSourceDiscovery(input: {
   territory: PlannerTerritory
@@ -278,7 +278,7 @@ export function planSourceDiscovery(input: {
     // Wave 151 (lane 151C) — THE PRE-PULL FORMULA, before any approval: expected freshness from the source's signal-type
     // policy, reliability / identity-match / overlap from this territory's OWN observed outcomes (shrunk toward unknown on a
     // thin sample), the fields a record adds (a vendor that sells the person's contact points adds more than a page scrape —
-    // configured, not measured), the market-favoured side as the opportunity factor, the quote and downstream costs against
+    // configured, not measured), the market-favored side as the opportunity factor, the quote and downstream costs against
     // the budget. The verdict rides the line with its disclaimer; a `hold` keeps the line out of the approvable set.
     const freshness = expectedSourceFreshness(source, now)
     const observed = factorsFromObservedOutcomes(h ? { rawRows: h.rawRows, promoted: h.promoted, duplicates: h.duplicates, heldStale: h.heldStale ?? null } : null)
@@ -326,13 +326,13 @@ export function planSourceDiscovery(input: {
     else if (preferred) { line.status = "provider_preferred"; line.why = `${preferred.provider} supplies ${preferred.fact} (${preferred.endpoint}) — a data provider is the safer source than a scrape (owner ruling B3)` }
     else if (!paid) { line.status = "free_ready"; line.why = "first-party — the tenant's own data, no vendor call, no spend" }
     else if (reach === null) { line.status = "needs_preview"; line.why = "no free preview count and no history — nothing to show before buying" }
-    else if (quote === null) { line.status = "needs_quote"; line.why = "no quote / catalogue price for this source" }
+    else if (quote === null) { line.status = "needs_quote"; line.why = "no quote / catalog price for this source" }
     else if (value && value.decision === "hold") { line.status = "held"; line.why = `held by the pre-pull value formula (${value.version}) — ${value.reasons.join("; ")}` }
     else if (value && value.decision === "preview_first" && !p) { line.status = "needs_preview"; line.why = `preview first — ${value.reasons.join("; ")}` }
     return line
   })
 
-  // Paid candidates, ranked: known cost per expected lead first (cheapest), the market-favoured side weighted 20 %.
+  // Paid candidates, ranked: known cost per expected lead first (cheapest), the market-favored side weighted 20 %.
   const weight = (l: PlanLine) => {
     const base = l.costPerExpectedLead ?? Number.POSITIVE_INFINITY
     const favoured = tilt !== "balanced" && (l.side === tilt || l.side === "both")
@@ -622,16 +622,16 @@ export function paidPullApproval(
 // that only fed it (datafinitiLadderCandidates, spendableDatafinitiRows, licensedDatasetCandidate, PRODUCTION_DATAFINITI_DATASET_SEAM,
 // with their @ownerRuled tags). It was a FIFTH chooser with a proof over it and nothing running it; every rule it held is
 // enforced where the decision is really made:
-//   · cheapest truthful source first ... lead-scraping cron free rungs first (app/api/cron/lead-scraping/route.ts:384); MERGED
+//   · cheapest truthful source first ... lead-scraping cron free rungs first (app/api/cron/lead-scraping/route.ts:386); MERGED
 //     here: "a verified record already held — no call" → local-intel skips a paid search (lib/content-intel/local-intel.ts:796)
 //   · ideas-only never a Raw Lead ...... IDEAS_ONLY_SOURCES (this file :145), resolveSourceDoor (:514), planner status (:324)
 //   · class → outcome / an anonymous trend is never a person ... topic kinds → idea / market evidence
-//     (lib/content-intel/topic-intelligence.ts:347), evidence-only subject kinds (:193), personal data refused (topic-intake.ts:410)
-//   · rights unknown / stale / already expired ... lib/content-intel/topic-intake.ts:412 / :417 / :421; local-intel stale news (:406)
+//     (lib/content-intel/topic-intelligence.ts:382), evidence-only subject kinds (:199), personal data refused (topic-intake.ts:649)
+//   · rights unknown / stale / already expired ... lib/content-intel/topic-intake.ts:650 / :655 / :659; local-intel stale news (:406)
 //   · competitor content is never copied ... rewordedNearCopyProblem (lib/content-intel/topic-intake.ts:204)
 //   · private group / sign-in page never read ... lib/providers/scrape-checkpoint.ts:171, lib/content-intel/public-chatter-topics.ts:250
 //   · a person's need is current only with a date ... evaluateFreshness (lib/lead-pipeline/freshness.ts:209) at the RawData
-//     ingress (lib/lead-pipeline/pipeline-processor.ts:258) — undated intent is held per its policy, before any enrichment
+//     ingress (lib/lead-pipeline/pipeline-processor.ts:257) — undated intent is held per its policy, before any enrichment
 //   · territory ... the pull gate (local-intel.ts:858 requireArea), resolveSourceDoor's territory budget (pooled-pull.ts:124)
 //   · paid needs license + approval → 0 paid calls ... resolveSourceDoor LICENSE-HELD (:557), paidPullApproval (:608)
 //   · an unknown cost is not zero ... planner needs_quote / needs_preview (:329 / :328)

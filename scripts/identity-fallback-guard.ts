@@ -235,8 +235,18 @@ console.log("\n═══ 4. The sites fixed in this pass stay fixed ═══")
   ok("lifetime-customers no longer substitutes the auth user id for the agents id —\n    it fed six agents-class consumers, none of which tolerate a users id",
     /setCurrentAgentId\(agentRow\?\.id \?\? ""\)/.test(ltc) &&
     !/setCurrentAgentId\(agentRow\?\.id \?\? authUser\.id\)/.test(ltc))
-  ok("...while still passing the USERS id to the NPV ledger, which is users-class —\n    the page keeps both ids rather than collapsing them",
-    /getAgentLifetimeNpvRanked\(\{\s*agentId:\s*authUser\.id/.test(ltc))
+  // WAYPOINT RETIRED (wave 159, lane 159C follow-up 4). This check REQUIRED the page to pass `authUser.id` to
+  // getAgentLifetimeNpvRanked, "because the NPV ledger is users-class". It is not: lifetime_customer_npv_scores.agent_id
+  // FKs agents(id) (scripts/schema-fk-map.ts), so the users id the page passed filtered an agents-class column and
+  // matched nothing — the panel was always empty, and this check held it that way. The RULE: the page hands the NPV read
+  // NO id of either class; the action takes the agent seat and the tenant from the session (app/actions/lifetime-npv.ts,
+  // driven on the in-memory database by scripts/wave159-c-guard.ts FU4b).
+  const npvReadTakesAnId = (src: string) => /getAgentLifetimeNpvRanked\(\s*\{[^}]*\bagentId\b/.test(src)
+  ok("...and hands the NPV read NO id of either class — the action takes the agent seat\n    from the session (the ledger's agent_id is agents-class; the users id once passed\n    here matched nothing)",
+    /getAgentLifetimeNpvRanked\(/.test(ltc) && !npvReadTakesAnId(ltc))
+  ok("   POSITIVE CONTROL: that finder sees the retired users-id call, and passes the\n    call that hands over no id",
+    npvReadTakesAnId("getAgentLifetimeNpvRanked({ agentId: authUser.id, limit: 100 })") &&
+    !npvReadTakesAnId("getAgentLifetimeNpvRanked({ limit: 100 })"))
 
   const rev = code(read("app/actions/ai-review-automation.ts"))
   // Lane 86E: the review-request WRITER moved to the server-only core

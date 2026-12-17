@@ -525,7 +525,10 @@ async function main() {
     /startBookProjectAction\(/.test(builder) && /advanceBookProjectAction\(/.test(panel) && /getBookProjectAction\(/.test(panel) && /reviseBookChapterAction\(/.test(panel) && /setAuto/.test(panel)
     && /<BookProjectPanel/.test(review) && /bookStage !== "ready_for_review"/.test(review))
   check("G6 every book action is a public async endpoint resolving tenant + actor from the SESSION (getAgentContext), never the body",
-    ["startBookProjectAction", "advanceBookProjectAction", "getBookProjectAction", "reviseBookChapterAction"].every((n) => new RegExp(`export async function ${n}\\([\\s\\S]{0,400}?getAgentContext\\(\\)`).test(actSrc)))
+    // 159F5 (R2D-07): a write door may resolve the session through magnetWriteReach — the one magnet reach helper, which itself
+    // calls getAgentContext() (asserted) before its tenant-pinned read; the rule (session, never the body) is unchanged.
+    ["startBookProjectAction", "advanceBookProjectAction", "getBookProjectAction", "reviseBookChapterAction"].every((n) => new RegExp(`export async function ${n}\\([\\s\\S]{0,400}?(getAgentContext\\(\\)|magnetWriteReach\\()`).test(actSrc))
+    && (!/magnetWriteReach\(/.test(actSrc) || /async function magnetWriteReach\([\s\S]{0,600}?getAgentContext\(\)/.test(actSrc)))
   {
     // 149Z (lane 149J A2): EVERY public-copy scan door hands the tenant's HOPA older-persons records to scanPublicCopy.
     const SCAN_CALL = /scanPublicCopy\(\s*[^,()]+,\s*"[a-z_]+"\s*(,\s*\{[^}]*\})?\s*\)/g

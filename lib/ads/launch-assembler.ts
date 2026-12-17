@@ -9,7 +9,8 @@
  */
 import { createServiceClient } from "@/lib/supabase/service"
 import type { ActionContext } from "@/lib/kernel/action-ledger"
-import type { AdBuildInput, AdObjective } from "./connectors/ad-payload"
+import type { AdBuildInput, AdObjective, VideoAdPackageSpec } from "./connectors/ad-payload"
+import { verifyOnCameraReleases, onCameraSubjectsOf } from "@/lib/video/video-staging"
 import { getConnector, loadConnectorCredential } from "./connectors/registry"
 import { adCredentialPlatform } from "./connection-status"
 // THE LAST DOOR BEFORE THE PLATFORM. The define doors gate the exclusion slot
@@ -74,11 +75,47 @@ export async function assembleAdFromCampaign(
   // Newest approved creative for this campaign (the one the human released).
   const { data: cr } = await supabase
     .from("ad_creative_variations")
-    .select("headline, primary_text, description, call_to_action, media_asset_url, destination_url")
+    .select("headline, primary_text, description, call_to_action, media_asset_url, destination_url, source_marketing_asset_id")
     .eq("ad_campaign_id", campaignId).eq("approval_status", "approved")
     .order("updated_at", { ascending: false }).limit(1).maybeSingle()
   if (!cr) return { ok: false, error: "no approved creative" }
-  const creative = cr as { headline: string | null; primary_text: string | null; description: string | null; call_to_action: string | null; media_asset_url: string | null; destination_url: string | null }
+  const creative = cr as { headline: string | null; primary_text: string | null; description: string | null; call_to_action: string | null; media_asset_url: string | null; destination_url: string | null; source_marketing_asset_id?: string | null }
+
+  // ── A VIDEO AD'S PACKAGE (wave 159, lane ZV) ───────────────────────────────
+  // A creative packaged from a video beat sheet carries its placement set, partnership readiness and on-camera subjects on its
+  // marketing asset (lib/ads/ad-creative-engine.ts packageVideoAdCreative). Read back here, tenant-pinned with the error READ,
+  // and the release is RE-CHECKED at launch for PAID use — a release withdrawn after packaging stops the ad here.
+  let videoAd: VideoAdPackageSpec | null = null
+  if (creative.source_marketing_asset_id) {
+    const { data: asset, error: assetErr } = await supabase
+      .from("marketing_assets")
+      .select("id, metadata")
+      .eq("id", creative.source_marketing_asset_id).eq("brokerage_id", campaign.brokerage_id)
+      .maybeSingle()
+    if (assetErr) return { ok: false, error: `could not read this creative's media asset: ${assetErr.message}` }
+    const pkg = ((asset as { metadata?: Record<string, any> | null } | null)?.metadata ?? {}).video_ad as Record<string, any> | undefined
+    if (pkg && typeof pkg === "object") {
+      // B5 (wave 159 round Z, lane ZRA): the stored subjects are read by the one parser (who attached each release, the person it
+      // names) and the release is re-checked against the video the package was cut from (`video_id`, written at packaging).
+      const subjects = onCameraSubjectsOf({ video_metadata: { on_camera_subjects: pkg.on_camera_subjects } }).subjects
+      const releaseRequired = pkg.release_required === true || subjects.length > 0
+      const release = releaseRequired ? await verifyOnCameraReleases(supabase, { brokerageId: campaign.brokerage_id, subjects, use: "paid", videoId: typeof pkg.video_id === "string" ? pkg.video_id : null }) : null
+      // The partnership is RE-JUDGED here from what is on record — the partner's account and the date their permission was
+      // recorded — by the one rule (lib/ads/connectors/ad-payload.ts partnershipReadiness); a stored `ready: true` alone is never trusted.
+      const stored = (pkg.partnership ?? { mode: "none" }) as { mode?: string; partner_handle?: string | null; permission_recorded_at?: string | null }
+      const { partnershipReadiness } = await import("./connectors/ad-payload")
+      const partnership = partnershipReadiness({ mode: stored.mode === "partnership" || stored.mode === "whitelisted" ? stored.mode : "none", partnerHandle: stored.partner_handle ?? null, permissionRecordedAt: stored.permission_recorded_at ?? null })
+      videoAd = {
+        format: String(pkg.format ?? ""),
+        placements: (Array.isArray(pkg.placements) ? pkg.placements : []).map((p: Record<string, any>) => ({
+          ratio: String(p.ratio ?? ""), mediaUrl: p.media_url ?? null, thumbnailUrl: p.thumbnail_url ?? null,
+          brokerageIdentified: p.brokerage_identified === true, disclosureShown: p.disclosure_shown === true,
+        })),
+        partnership: { mode: partnership.mode, ready: partnership.ready, reason: partnership.reason },
+        onCameraRelease: { required: releaseRequired, coversPaid: release ? release.ok : true, reason: release && !release.ok ? release.reasons.join("; ") : null },
+      }
+    }
+  }
 
   const tc = campaign.targeting_config ?? {}
   const locations = Array.isArray(tc.locations) ? tc.locations : []
@@ -207,6 +244,7 @@ export async function assembleAdFromCampaign(
       callToAction:   creative.call_to_action,
       mediaAssetUrl:  creative.media_asset_url,
       destinationUrl: creative.destination_url,
+      videoAd,
     },
     targeting: {
       locations: locations.map((l: any) => ({ city: l.city, state: l.state, zip: l.zip, radiusMiles: l.radius_miles ?? l.radiusMiles })),

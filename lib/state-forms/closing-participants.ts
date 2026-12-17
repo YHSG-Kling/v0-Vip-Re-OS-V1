@@ -139,12 +139,12 @@ export const STATE_CLOSING_POLICIES: Readonly<Record<string, StateClosingPolicy>
   }),
   MA: P({
     state: "MA", stateName: "Massachusetts", involvement: "required", basis: "state_supreme_court",
-    summary: "An attorney must be involved in the closing of a real property conveyance. Gathering the record (title abstract) is not itself the practice of law; analysing it to render an opinion on marketable title is, and the lender's closing attorney has that responsibility to the lender.",
+    summary: "An attorney must be involved in the closing of a real property conveyance. Gathering the record (title abstract) is not itself the practice of law; analyzing it to render an opinion on marketable title is, and the lender's closing attorney has that responsibility to the lender.",
     expects: [{ role: "closing_attorney", presence: "required", why: "Real Estate Bar Ass'n for Massachusetts v. National Real Estate Information Services, 459 Mass. 512 (2011): a lawyer is a necessary participant at the closing." }],
     titleSearch: { assignedByLaw: true, note: "The court separates the record search (commonly performed by nonlawyers for attorneys) from the marketability opinion (an attorney); it does not assign either to the buyer's or the seller's attorney." },
     sources: [
       { title: "Real Estate Bar Ass'n for Massachusetts v. National Real Estate Information Services, 459 Mass. 512 (2011)", url: "https://law.justia.com/cases/massachusetts/supreme-court/volumes/459/459mass512.html",
-        says: "As a matter of common and long-standing practice in the Commonwealth, an attorney must be involved in the closing or settlement of real property conveyances; analysing title to render an opinion on marketability is the practice of law." },
+        says: "As a matter of common and long-standing practice in the Commonwealth, an attorney must be involved in the closing or settlement of real property conveyances; analyzing title to render an opinion on marketability is the practice of law." },
     ],
   }),
   WV: P({
@@ -198,7 +198,7 @@ export const STATE_CLOSING_POLICIES: Readonly<Record<string, StateClosingPolicy>
   }),
 }
 
-/** A closing role recognised from a free-text `transaction_participants.role`. */
+/** A closing role recognized from a free-text `transaction_participants.role`. */
 function classifyParticipantRole(role: string | null | undefined): ClosingParticipantRole | null {
   const r = String(role ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_")
   if (!r) return null
@@ -252,7 +252,7 @@ export function assessClosingParticipants(input: {
   const state = normalizeStateCode(input.stateCode)
   if (!state) {
     return { state: null, status: "unsupported", policy: null, gaps: [], conflicts: [], conventionHint: null,
-      question: "The deal has no recognisable property state, so the state's closing participants cannot be determined. Record the property address with its state." }
+      question: "The deal has no recognizable property state, so the state's closing participants cannot be determined. Record the property address with its state." }
   }
   const policy = STATE_CLOSING_POLICIES[state] ?? null
   if (!policy) {
@@ -303,7 +303,7 @@ const SETTLEMENT_WHO: Readonly<Record<string, string>> = {
  *   · a sourced policy above → `attorney_required` / `attorney_customary`, with the source's title and URL;
  *   · no sourced policy, but the published closing CONVENTION (lib/offers/regional-closing-costs.ts) says an attorney
  *     closes → `attorney_reported` — labelled a convention, never law;
- *   · otherwise the convention's title / escrow model → `title_or_escrow_typically`; no recognisable state → `unknown`.
+ *   · otherwise the convention's title / escrow model → `title_or_escrow_typically`; no recognizable state → `unknown`.
  *
  * `earlierClosing` is the state's sourced rule on an early closing under "on or before", or `null` — and `null` is
  * said as "no sourced requirement", never as "none exists". It is the ONLY way a state can make an earlier closing

@@ -408,6 +408,7 @@ async function sendPostCallFollowUp(svc: any, call: any, summary: string, intent
         contactId: call.contact_id,
         agentId: call.agent_id ?? undefined,
         systemSource: "ai_isa",
+        channelPurpose: "conversation", // D11 (157R.1): the follow-up to the call the person just had
         metadata: { voice_call_id: call.id, source: "ai_isa_post_call" },
       })
       if (r?.success) channel = "sms"

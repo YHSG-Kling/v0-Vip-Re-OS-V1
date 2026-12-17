@@ -210,13 +210,13 @@ export default function LearnClient({ contactId, initialFeed, agentId, contactFi
       {/* Filter Tabs */}
       <Tabs value={filter} onValueChange={(v) => setFilter(v as FilterTab)}>
         <TabsList>
-          <TabsTrigger value="all" className="min-h-[44px]">
+          <TabsTrigger value="all" className="min-h-touch">
             All
             <Badge variant="secondary" className="ml-2">
               {currentFeed.totalCount}
             </Badge>
           </TabsTrigger>
-          <TabsTrigger value="unread" className="min-h-[44px]">
+          <TabsTrigger value="unread" className="min-h-touch">
             Unread
             {unreadCount > 0 && (
               <Badge className="ml-2 bg-primary">
@@ -224,7 +224,7 @@ export default function LearnClient({ contactId, initialFeed, agentId, contactFi
               </Badge>
             )}
           </TabsTrigger>
-          <TabsTrigger value="completed" className="min-h-[44px]">
+          <TabsTrigger value="completed" className="min-h-touch">
             Completed
             <Badge variant="secondary" className="ml-2">
               {currentFeed.completedCount}

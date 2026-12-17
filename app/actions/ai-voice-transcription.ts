@@ -2,7 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
-import { authorizeForAgent } from "@/lib/auth/require-caller"
+import { authorizeForAgent, getStaffAgentContext } from "@/lib/auth/require-caller"
 import { bookedGenerateObject } from "@/lib/ai/generate"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { z } from "zod"
@@ -345,7 +345,7 @@ export async function generateCallSummaryEmail(params: {
   agentId: string
 }) {
   // Tenant for the AI cost ledger — SESSION, never `params.agentId` (§4).
-  const spendActor = await getAgentContext()
+  const spendActor = await getStaffAgentContext()
   // WAVE 155 (lane 155S2): THE GATE, before the read and the model — no session, no draft; the analysis is read INSIDE
   // the session's tenant (another tenant's analysis id finds nothing).
   if (!spendActor.isAuthenticated || !spendActor.brokerageId) return { success: false, error: "Not authenticated" }
@@ -544,7 +544,7 @@ export async function transcribeAudio(params: {
   audioUrl: string
   language?: string
 }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Not authenticated" }
   }

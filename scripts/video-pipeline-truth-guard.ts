@@ -56,7 +56,7 @@ import { TENANT_POLICY_SETTINGS_KEYS } from "../lib/kernel/tenant-policy"
 import { MAINTENANCE_DOMAINS } from "../lib/kernel/manager-registry"
 import {
   NON_LISTING_PUBLIC_VIDEO_TYPES, LISTING_VIDEO_TYPES, VIDEO_STAGES, stagedPublicationVerdict, stageVideoForPublication,
-  approveStagedVideo, listStagedVideos,
+  approveStagedVideo, listStagedVideos, recordOnCameraRelease, ON_CAMERA_RELEASE_TEXT_VERSION,
 } from "../lib/video/video-staging"
 
 const ROOT = process.cwd()
@@ -201,6 +201,24 @@ async function main() {
   const emitted = [...new Set(RENDER_FAILURE_SIGNATURES.map((s) => s.bucket))]
   check(`the integrator's SQL names every bucket the code classifies (${emitted.length} derived from the signatures — one vocabulary)`, emitted.length >= 15 && emitted.every((b) => LIVE_RENDER_FAILURE_CENSUS_SQL.includes(`'${b}'`)) && /from remotion_composition_renders/.test(LIVE_RENDER_FAILURE_CENSUS_SQL))
   check("CONTROL: the derivation would catch a bucket the SQL forgot", !LIVE_RENDER_FAILURE_CENSUS_SQL.replace("'browser_network'", "'x'").includes("'browser_network'") && emitted.includes("browser_network"))
+  // WAVE 157 — 504 and 429 are STATUS CODES in the SQL too. The signatures already bound them (`\b504\b`, `\b429\b`); the integrator's
+  // SQL matched the bare digits, so an error that merely quoted an id containing them was bucketed function_timeout / provider by
+  // the SQL and something else by the code. `\y` is PostgreSQL's word boundary. Read on the live project 2026-12-01 (PostgreSQL 17.6,
+  // constants only): 'HTTP 504' and '(504)' match `\y504\y`; an id '3f504a12-…' and 'job 1504 of 5040' do not; the bare pattern matched all.
+  {
+    const patterns = [...LIVE_RENDER_FAILURE_CENSUS_SQL.matchAll(/~\* '((?:[^']|'')*)'/g)].map((m) => m[1])
+    // A status code (4xx / 5xx, not part of a longer number) that is NOT wrapped in `\\y … \\y` on both sides.
+    const bareStatus = (p: string) => [...p.matchAll(/(?<!\d)[45]\d\d(?!\d)/g)].filter((m) => !(p.slice(Math.max(0, m.index! - 2), m.index!) === "\\y" && p.slice(m.index! + 3, m.index! + 5) === "\\y")).map((m) => m[0])
+    const loose = patterns.flatMap((p) => bareStatus(p).map((d) => `${d} in '${p.slice(0, 40)}…'`))
+    check(`the integrator's SQL bounds every status code it names with PostgreSQL's word boundary (${patterns.length} patterns read; \\y504\\y and \\y429\\y present)`,
+      patterns.length >= 15 && loose.length === 0 && LIVE_RENDER_FAILURE_CENSUS_SQL.includes("\\y504\\y") && LIVE_RENDER_FAILURE_CENSUS_SQL.includes("\\y429\\y"), loose.join("; "))
+    check("POSITIVE CONTROL: that finder sees a bare status code in a pattern (the SQL as it was) and a half-bounded one", bareStatus("timed out|ETIMEDOUT|504|maxDuration").length > 0 && bareStatus("D-ID|elevenlabs|429|rate limit").length > 0 && bareStatus("x|\\y503|y").length > 0 && bareStatus("timed out|\\y504\\y|maxDuration").length === 0)
+    const ID_504 = "render 3f504a12-7c1e-4b2a-9d3e-0a1b2c3d4e5f failed: bad frame", ID_429 = "asset e7d2b429-11aa-4c55-8f00-9d3e0a1b2c3d is missing"
+    check("…and the CODE agrees with it: a named 504 is function_timeout and a named 429 is provider; an error that merely quotes an id containing those digits is neither",
+      classifyRenderFailure("the function answered HTTP 504").bucket === "function_timeout" && classifyRenderFailure("upstream answered 429").bucket === "provider"
+      && classifyRenderFailure(ID_504).bucket !== "function_timeout" && classifyRenderFailure(ID_429).bucket !== "provider" && /504/.test(ID_504) && /429/.test(ID_429),
+      JSON.stringify([classifyRenderFailure(ID_504).bucket, classifyRenderFailure(ID_429).bucket]))
+  }
   check("the browser_network signature records the MEASURED root cause (the module-scope font load that failed every composition) and the real-render evidence", (() => { const s = RENDER_FAILURE_SIGNATURES.find((x) => x.bucket === "browser_network"); return !!s && /MODULE scope/.test(s.rootCause) && /remotion-real-render-probe/.test(s.evidence) && /ProductPromoReel/.test(s.evidence) })())
   const promo = code("remotion/ProductPromoReel.tsx")
   check("THE FIX HOLDS: remotion/ProductPromoReel.tsx requests the Inter font only when the composition renders — no module-scope loadFont (it failed every composition's bundle)", /let interFamily: string \| null = null/.test(promo) && /function loadedInter\(\)/.test(promo) && !/^const \{[^}]*\} = loadFont\(/m.test(promo) && !/^loadFont\(/m.test(promo))
@@ -553,7 +571,11 @@ async function main() {
       const mem = seedNL({ video_type: "testimonial" })
       const st = await stageVideoForPublication(mem, { brokerageId: B, videoId: NLV }, { approverFor, brand: brandOk })
       check("RIGHTS: a testimonial without the client's verified consent on record is BLOCKED (and nobody is asked to approve it)", st.ok && st.staged && st.blockers.some((b) => /verified consent/.test(b)) && mem.tables.notifications.length === 0)
-      mem.tables.ai_video_projects[0].video_metadata = { ...mem.tables.ai_video_projects[0].video_metadata, testimonial_consent: { verified: true, recorded_at: "2026-10-20" } }
+      // WAVE 159 (lane ZV): the consent is the RECORDED on-camera release (lib/video/video-staging.ts recordOnCameraRelease — the
+      // survivor of the writerless `testimonial_consent` flag), written through its own door and referenced from the video.
+      const rel = await recordOnCameraRelease(mem, { brokerageId: B, recordedByUserId: APPROVER, subjectName: "Pat Client", signedName: "Pat Client", isMinor: false, usesOrganic: true, usesPaid: false, signatureMethod: "typed_name", releaseTextVersion: ON_CAMERA_RELEASE_TEXT_VERSION, videoProjectId: NLV })
+      if (!rel.ok) throw new Error(`fixture release refused: ${rel.error}`)
+      mem.tables.ai_video_projects[0].video_metadata = { ...mem.tables.ai_video_projects[0].video_metadata, on_camera_subjects: [{ release_id: rel.releaseId, name: "Pat Client" }] }
       const st2 = await stageVideoForPublication(mem, { brokerageId: B, videoId: NLV }, { approverFor, brand: brandOk })
       check("…with the consent recorded the rights check passes and the approver is told", st2.ok && st2.staged && st2.blockers.length === 0 && mem.tables.notifications.length === 1)
     }

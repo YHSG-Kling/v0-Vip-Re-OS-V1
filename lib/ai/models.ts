@@ -204,7 +204,7 @@ export const AI_TASK_ROUTING: Record<string, {
   // unchanged.
   inbound_intent_classification:   { model: "claude-haiku",  fallback: "gpt-4o-mini", reason: "Inbound message intent + urgency classification (lib/intelligence/intent-classifier.ts) — a LABEL decision (intent, urgency) on every inbound message, the table's own definition of the Haiku lane. Was pinned to Sonnet by lane 86D only to preserve what the raw call used, not by a quality ruling (see the pinning note above); lane 90C routes it by the rule. DISTINCT from intent_classification (gpt-4o-mini), which is the voice/command-bar router. Not a compliance lane: the fair-housing scan (compliance_check) is untouched." },
   conversation_insight_extraction: { model: "claude-sonnet", fallback: "gpt-4o", reason: "Structured insight extraction over a whole agent/contact thread (lib/intelligence/conversation-insights.ts) — long context, feeds conversation_insights" },
-  feedback_theme_analysis:         { model: "claude-haiku",  fallback: "gpt-4o-mini", reason: "Top themes across negative feedback (lib/intelligence/feedback-aggregator.ts) — an INTERNAL short summary over rows already in the database, feeding ai_improvement_metrics; never client-facing. Same posture as communication_summary_generation (lane 90C; the Sonnet pin was lane 86D's behaviour-preserving migration, not a ruling)" },
+  feedback_theme_analysis:         { model: "claude-haiku",  fallback: "gpt-4o-mini", reason: "Top themes across negative feedback (lib/intelligence/feedback-aggregator.ts) — an INTERNAL short summary over rows already in the database, feeding ai_improvement_metrics; never client-facing. Same posture as communication_summary_generation (lane 90C; the Sonnet pin was lane 86D's behavior-preserving migration, not a ruling)" },
   prompt_calibration:              { model: "claude-sonnet", fallback: "gpt-4o", reason: "System-prompt improvement suggestions from feedback themes (lib/intelligence/prompt-calibrator.ts) — writes model_retraining_log" },
   market_insight_narrative:        { model: "claude-sonnet", fallback: "gpt-4o", reason: "Narrates market rows ALREADY in the database (lib/intelligence/market-insight-generator.ts). DISTINCT from market_insight_generation (perplexity-sonar-pro): that one needs live web search, this one needs none — which is exactly why the call site pinned sonnet rather than perplexity." },
 
@@ -212,7 +212,7 @@ export const AI_TASK_ROUTING: Record<string, {
   // pinning rule: each already passed anthropic/claude-sonnet-4-20250514.
   buyer_stage_coaching:            { model: "claude-sonnet", fallback: "gpt-4o", reason: "Per-stage buyer-journey coaching for the agent (lib/intelligence/coaching-engine.ts). DISTINCT from coaching_insight (claude-haiku), which is the nightly internal nudge." },
   seller_stage_coaching:           { model: "claude-sonnet", fallback: "gpt-4o", reason: "Per-stage seller-journey coaching for the listing agent (lib/seller-coaching/coaching-generator.ts) — the seller twin of buyer_stage_coaching" },
-  buyer_prediction:                { model: "claude-sonnet", fallback: "gpt-4o", reason: "Predicts a buyer's likely offer price band / type / timeline from behaviour signals (lib/behavior-learning/prediction-engine.ts). DISTINCT from behavioral_pattern_detect (claude-haiku), which only classifies a signal." },
+  buyer_prediction:                { model: "claude-sonnet", fallback: "gpt-4o", reason: "Predicts a buyer's likely offer price band / type / timeline from behavior signals (lib/behavior-learning/prediction-engine.ts). DISTINCT from behavioral_pattern_detect (claude-haiku), which only classifies a signal." },
 
   // ── RESEARCH + LIVE DATA (needs internet) ─────────────────────────────────
   market_insight_generation: { model: "perplexity-sonar", fallback: "claude-sonnet", reason: "Live market data + neighborhood stats — requires web search" },
@@ -340,13 +340,13 @@ export const AI_TASK_ROUTING: Record<string, {
   // `model` field is IGNORED — each author believed they had pinned the
   // cheapest model and actually ran on the Sonnet default. The fair-housing
   // scan (lib/application/compliance-monitoring.ts) now rides the existing
-  // compliance_check row; the open-house draft gets the row below, honouring
+  // compliance_check row; the open-house draft gets the row below, honoring
   // the pin its author wrote. The ignored `model:` argument is gone from both.
-  open_house_followup_draft: { model: "gpt-4o-mini",   fallback: "claude-haiku", reason: "Sub-100-word open-house follow-up DRAFT staged for the agent (lib/kernel/open-house.ts) with a generic fallback; honours the gpt-4o-mini the call site always intended" },
+  open_house_followup_draft: { model: "gpt-4o-mini",   fallback: "claude-haiku", reason: "Sub-100-word open-house follow-up DRAFT staged for the agent (lib/kernel/open-house.ts) with a generic fallback; honors the gpt-4o-mini the call site always intended" },
   // Wave 97 (lane 97C) — booked onto the routed lane at the SAME model each call site pinned, so the
   // ledger changes and the cost does not (cost discipline: routing never silently upgrades a draft).
-  social_content_draft:      { model: "gpt-4o-mini",   fallback: "claude-haiku", reason: "Agent-reviewed social post DRAFT (app/actions/social-publishing.ts generateSocialContent); honours the gpt-4o-mini the call site pinned" },
-  negotiation_reply_draft:   { model: "gpt-4o-mini",   fallback: "claude-haiku", reason: "Counter / repair response DRAFT the agent edits before anything sends (app/actions/negotiation-copilot.ts, repair-negotiation-copilot.ts); honours the gpt-4o-mini the call sites pinned" },
+  social_content_draft:      { model: "gpt-4o-mini",   fallback: "claude-haiku", reason: "Agent-reviewed social post DRAFT (app/actions/social-publishing.ts generateSocialContent); honors the gpt-4o-mini the call site pinned" },
+  negotiation_reply_draft:   { model: "gpt-4o-mini",   fallback: "claude-haiku", reason: "Counter / repair response DRAFT the agent edits before anything sends (app/actions/negotiation-copilot.ts, repair-negotiation-copilot.ts); honors the gpt-4o-mini the call sites pinned" },
 
   unspecified:               { model: "claude-sonnet", fallback: "gpt-4o",     reason: "Unknown feature — default to best general model" },
 }
@@ -975,7 +975,7 @@ function gatewayProviderOptions(fallback: AIModel): { gateway: { models: string[
  * instead of paying full price every turn. Non-Anthropic lanes (gpt-5-mini,
  * gemini-flash, perplexity) get the plain string back unchanged — the
  * `cacheControl` key is Anthropic-specific and other providers ignore an
- * unrecognised providerOptions namespace, but there is nothing to cache there
+ * unrecognized providerOptions namespace, but there is nothing to cache there
  * without an Anthropic-shaped model anyway.
  */
 function withAnthropicCaching(

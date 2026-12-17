@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { recordPredictionOutcome } from "@/lib/intelligence/pattern-detector"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 export interface PatternDetectionWithDetails {
@@ -205,7 +206,7 @@ export async function recordOutcome(
   predictionId: string,
   outcome: "correct" | "incorrect"
 ): Promise<{ success: boolean; error?: string }> {
-  const { agentId, brokerageId } = await getAgentContext()
+  const { agentId, brokerageId } = await getStaffAgentContext()
 
   if (!agentId || !brokerageId) return { success: false, error: "Missing agent or brokerage context" }
 

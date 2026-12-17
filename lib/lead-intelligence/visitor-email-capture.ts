@@ -29,7 +29,7 @@
  */
 
 import { persistContactConsent } from "@/lib/kernel/compliance/require-contact-consent"
-import { decideVisitorLink } from "@/lib/lead-intelligence/visitor-link-decision"
+import { resolveFirstPartyIdentity } from "@/lib/lead-intelligence/visitor-identity-resolver"
 
 type Client = { from: (table: string) => any }
 
@@ -54,10 +54,8 @@ export function visitorEmailCaptureVerdict(input: { email: unknown; consented: u
   return { ok: true, email }
 }
 
-/** PostgREST ilike takes `%` / `_` as wildcards — an address is matched literally. */
-function ilikeLiteral(s: string): string {
-  return s.replace(/[\\%_]/g, (c) => `\\${c}`)
-}
+// WAVE 157 (lane 157I): ilikeLiteral moved with the match into THE one resolver
+// (lib/lead-intelligence/visitor-identity-resolver.ts) — the same literal-match rule, one copy.
 
 // ── The identify match (the survivor, moved here from resolveIdentity) ───────────────────────────
 
@@ -95,20 +93,20 @@ export async function resolveSignalIdentity(client: Client, input: ResolveSignal
   // Only match within the caller's brokerage.
   // WAVE 156 (lane 156F): two rows, not one — an address two contacts share (a household inbox) is not a person, and
   // `.limit(1)` used to link the visit to whichever came first. decideVisitorLink suppresses it (no_contact_match).
-  const { data: contactRows, error: contactErr } = await client
-    .from("contacts")
-    .select("*")
-    .eq("brokerage_id", input.brokerageId)
-    .ilike("email", ilikeLiteral(email))
-    .limit(2)
-  if (contactErr) return { identified: false, reason: "read_refused", error: contactErr.message }
-  const rows = (contactRows ?? []) as Array<Record<string, any>>
-  const verdict = decideVisitorLink([{ ids: rows.map((r) => String(r.id)), refused: false }])
-  if (!verdict.link) {
-    if (verdict.reason !== "no_match") console.warn(`[visitor-email-capture] visitor match suppressed: ${verdict.reason}`)
+  // WAVE 157 (lane 157I): the match runs in THE one resolver (lib/lead-intelligence/visitor-identity-resolver.ts,
+  // credential `consented_email`): same literal ilike, same two-row read, same decideVisitorLink — plus the consent
+  // artifact id is REQUIRED and a person who opted out of website recognition is never linked. The identify route and the
+  // personal QR grant ask the same function.
+  const resolved = await resolveFirstPartyIdentity(client, {
+    brokerageId: input.brokerageId,
+    credential: { kind: "consented_email", email, consentEventId: (signal.consent_event_id as string | null) ?? null },
+  })
+  if (!resolved.ok) {
+    if (resolved.reason === "lookup_refused") return { identified: false, reason: "read_refused", error: "contact match read refused" }
+    if (resolved.reason !== "no_match") console.warn(`[visitor-email-capture] visitor match suppressed: ${resolved.reason}`)
     return { identified: false, reason: "no_contact_match" }
   }
-  const contact = rows[0] as Record<string, any> & { id: string }
+  const contact = { ...(resolved.row ?? {}), id: resolved.subject.id } as Record<string, any> & { id: string }
 
   const { data: linked, error: identifyErr } = await client
     .from("behavioral_signals")

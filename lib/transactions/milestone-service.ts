@@ -379,6 +379,24 @@ export async function completeMilestone(params: CompleteMilestoneParams): Promis
   } catch (err) {
     console.error("[completeMilestone] fan-out failed (non-blocking)", err)
   }
+
+  // A RECORDED walkthrough is at least as real as a scheduled one (wave 157, lane 157N round 2): every completion door —
+  // the walkthrough door, the generic complete, a document upload (milestone-auto-trigger) — reaches the SAME closing-gift
+  // handoff, idempotent on the deal's one task. Best-effort: the completion above is the record.
+  if (milestoneName === "final_walkthrough_scheduled") {
+    try {
+      // Only a milestone that IS recorded completed on this deal counts (the update above does not count its rows; a deal
+      // with no walkthrough milestone matched nothing and must not open a gift task on a fabricated walkthrough).
+      const { data: wt, error: wtErr } = await supabase.from("transaction_milestones").select("id")
+        .eq("transaction_id", transactionId).eq("brokerage_id", brokerageId).eq("milestone_name", milestoneName).eq("status", "completed").limit(1)
+      if (wtErr || !wt || wt.length === 0) throw new Error(wtErr ? `walkthrough milestone unreadable: ${wtErr.message}` : "no recorded walkthrough milestone on this deal — no gift handoff")
+      const { onFinalWalkthroughScheduled } = await import("@/lib/gifting/closing-gift-handoff")
+      const gift = await onFinalWalkthroughScheduled(supabase, { brokerageId, transactionId, walkthroughDate: new Date().toISOString().slice(0, 10), actorUserId: completedBy, recorded: "completed" })
+      if (gift.outcome === "unreadable") console.error(`[completeMilestone] closing-gift handoff could not run: ${gift.error}`)
+    } catch (err) {
+      console.error("[completeMilestone] closing-gift handoff failed (the walkthrough is recorded):", err)
+    }
+  }
 }
 
 /**

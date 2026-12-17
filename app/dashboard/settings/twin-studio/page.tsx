@@ -15,7 +15,23 @@ import Link from "next/link"
 import { listMyTwins, listPendingApprovals } from "@/app/actions/twin-studio"
 import { resolveActingContext } from "@/lib/platform/acting-context"
 import { TwinStudioClient } from "./twin-studio-client"
+import {
+  VOICE_CONSENT_WORDING, TWIN_GRANT_WORDING, TWIN_CHANNELS, TWIN_CHANNEL_LABELS, TWIN_RECIPIENT_CLASSES, TWIN_RECIPIENT_CLASS_LABELS,
+  TWIN_SCRIPT_CLASSES, TWIN_SCRIPT_CLASS_LABELS, DG02_PURPOSES,
+} from "@/lib/did/contract"
+import type { TwinGrantVocabulary } from "./components/twin-grant-panel"
+
+/** Wave 159 (Y8, DG-02): the grant vocabulary, read on the server and handed to the client as a prop. */
+const GRANT_VOCABULARY: TwinGrantVocabulary = {
+  wording: TWIN_GRANT_WORDING,
+  consentVersion: VOICE_CONSENT_WORDING.version,
+  channels: TWIN_CHANNELS.map((value) => ({ value, label: TWIN_CHANNEL_LABELS[value] })),
+  recipients: TWIN_RECIPIENT_CLASSES.map((value) => ({ value, label: TWIN_RECIPIENT_CLASS_LABELS[value] })),
+  scripts: TWIN_SCRIPT_CLASSES.map((value) => ({ value, label: TWIN_SCRIPT_CLASS_LABELS[value] })),
+  purposes: Object.entries(DG02_PURPOSES).map(([key, p]) => ({ key, label: p.label, uses: [...p.uses], channels: [...p.channels] })),
+}
 import { LiveFaceBackupCard } from "./live-face-backup-card"
+import { liveAgentSpeaksThroughOurKey, voiceSourceRows } from "@/lib/did/speech-route"
 import { getLiveFaceProviderSettingAction } from "@/app/actions/settings/brokerage-column-settings"
 import { Skeleton } from "@/app/components/ui/skeleton"
 
@@ -75,8 +91,27 @@ export default async function TwinStudioPage() {
           twins={data.twins}
           pending={data.pending}
           canApprove={data.canApprove}
+          consentWording={VOICE_CONSENT_WORDING}
+          grantVocabulary={GRANT_VOCABULARY}
         />
       </Suspense>
+
+      {/* WAVE 159 (lane ZD2 — gate Z15): WHERE THE VOICE COMES FROM, per path, for this agent's state. Each path leaves its own
+          receipt and bills the voice once at most (lib/did/speech-route.ts speechReceiptPlan) — said here in plain words, with
+          no vendor name. "Your own voice" only when a twin's clone has a LIVE recorded consent. */}
+      <section className="mt-10 rounded-lg border p-4" aria-labelledby="voice-source-heading">
+        <h2 id="voice-source-heading" className="text-sm font-medium">Where your twin&apos;s voice comes from</h2>
+        <ul className="mt-3 grid gap-2">
+          {voiceSourceRows({
+            ownVoice: data.twins.some((t) => liveAgentSpeaksThroughOurKey(t.voiceId) && t.voiceConsent === "live"),
+            backupFaceOn: (data.liveFace?.order?.length ?? 0) > 1,
+          }).map((r) => (
+            <li key={r.key} className="text-sm">
+              <span className="font-medium">{r.title}:</span> <span className="text-muted-foreground">{r.label}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {data.liveFace && <LiveFaceBackupCard initial={data.liveFace} />}
       {data.liveFaceError && (

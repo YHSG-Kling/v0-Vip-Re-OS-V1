@@ -10,7 +10,7 @@
 // table; posts are audited in superadmin_audit_log.
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { notifyPlatformStaff, PLATFORM_ANNOUNCEMENT_TYPE } from "@/lib/notifications/platform-staff"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
@@ -33,12 +33,16 @@ export async function postPlatformAnnouncementAction(input: {
   const { data: me } = await svc.from("users").select("email, first_name, last_name").eq("id", gate.userId).maybeSingle()
   const author = [(me as any)?.first_name, (me as any)?.last_name].filter(Boolean).join(" ") || (me as any)?.email || "Platform staff"
 
-  const notified = await notifyPlatformStaff(svc, {
-    type: PLATFORM_ANNOUNCEMENT_TYPE,
-    title,
-    body: `${body}\n— ${author}`,
-    priority,
-  })
+  // D22 (wave 157, lane 157O.2): a platform-wide notice is PRIVILEGED_HUMAN_CONTROLLED — only this staff member's own session holding
+  // 'announcements' with WRITE access (re-read at execution) posts it; an AI draft or a manager never does (lib/kernel/approval-tiers.ts).
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
+  const governed = await governPlatformSessionAct(
+    "server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction", { type: "platform_announcement", id: null },
+    () => notifyPlatformStaff(svc, { type: PLATFORM_ANNOUNCEMENT_TYPE, title, body: `${body}\n— ${author}`, priority }),
+    { client: svc, succeeded: (n) => n > 0, summarize: (n) => ({ title, priority, notified: n }) },
+  )
+  if (!governed.ok) return { ok: false, error: governed.error }
+  const notified = governed.result
   if (notified === 0) return { ok: false, error: "Announcement was not delivered — no platform staff resolved or the write failed" }
 
   try {

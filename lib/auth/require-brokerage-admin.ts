@@ -23,8 +23,8 @@
  *     public.is_brokerage_admin() admits {admin, broker, broker_owner}, and
  *     m457 gates global_settings writes on exactly that. So the OWNER of a
  *     brokerage was permitted by RLS and refused by app code — and because
- *     get-global-settings.ts swallows the refusal into DEFAULT_GLOBAL_SETTINGS,
- *     they were shown the PRODUCT's name as though it were their own brokerage's
+ *     getGlobalSettings (app/actions/settings/global-settings-actions.ts, where lane 159P merged get-global-settings.ts)
+ *     swallows the refusal into DEFAULT_GLOBAL_SETTINGS, they were shown the PRODUCT's name as though it were their own brokerage's
  *     configured settings. The database was correctly broader than the app.
  *
  * (2) THE `superadmin` BRANCH WAS DEAD CODE. MEASURED on the live database:

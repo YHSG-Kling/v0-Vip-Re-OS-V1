@@ -1,4 +1,4 @@
-import { getDefaultCommissionStructure } from "@/lib/brokerage"
+import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
 
 export interface CalculateCommissionInput {
   agentId: string

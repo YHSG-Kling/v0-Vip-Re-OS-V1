@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport } from 'ai'
 // C15 (wave 148, lane 148B): the ONE consent component — this widget no longer renders its own consent checkbox.
-import { ConsentBoxes, useConsentBoxes } from '@/app/components/forms/ConsentBoxes'
+import { AutomatedAssistantNotice, ConsentBoxes, useConsentBoxes } from '@/app/components/forms/ConsentBoxes'
+// WAVE 159 (159I, OC-27): "Powered by" credits the COMPANY by its one spelling (as the unsubscribe pages do), never "VIP Re OS".
+import { PLATFORM_CONTROLLER_NAME } from '@/lib/kernel/compliance/consent-component'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -22,7 +24,7 @@ interface CaptureFormData {
   phone: string
   /** THE SEPARATE EMAIL-CONSENT BOX (wave 104, lane 104E; owner answer 1, 2026-10-05). Sent as
    *  `email_consent` ONLY from a ticked box — the server refuses an email without it (fail closed).
-   *  The phone rule ("phone provided = TCPA consent") is unchanged. */
+   *  A phone number is never consent: since wave 148 only a ticked C15 box is (see the ConsentBoxes below). */
 }
 
 type CaptureState = 'none' | 'prompted' | 'captured'
@@ -248,6 +250,8 @@ export function WidgetChatClient({
           <span className="widget-brokerage-name">{config.brokerageName}</span>
         </div>
       </header>
+      {/* WAVE 159 (159E1): the header shows a chosen name and picture, so the chat says it is automated before anyone types. */}
+      <AutomatedAssistantNotice brandName={config.brokerageName} className="widget-ai-notice" />
 
       {/* Messages */}
       <main className="widget-messages" aria-live="polite" aria-label="Chat messages">
@@ -384,8 +388,8 @@ export function WidgetChatClient({
       </footer>
 
       {/* Powered-by */}
-      <div className="widget-powered-by" aria-label="Powered by VIP Re OS">
-        Powered by VIP Re OS
+      <div className="widget-powered-by" aria-label={`Powered by ${PLATFORM_CONTROLLER_NAME}`}>
+        Powered by {PLATFORM_CONTROLLER_NAME}
       </div>
 
       <style>{`
@@ -468,6 +472,16 @@ export function WidgetChatClient({
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
+        }
+
+        .widget-ai-notice {
+          margin: 0;
+          padding: 6px 12px;
+          font-size: 11px;
+          line-height: 1.4;
+          color: #374151;
+          background: #f9fafb;
+          border-bottom: 1px solid #e5e7eb;
         }
 
         /* Messages */

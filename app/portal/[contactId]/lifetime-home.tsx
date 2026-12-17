@@ -35,6 +35,8 @@ import {
   FileText,
   Star,
 } from "lucide-react"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel } from "@/app/components/layout/plain-label"; import { VENDOR_CATEGORY_LABELS } from "@/lib/kernel/vendor-categories" // QZ FL: the one vendor-category map
 
 interface LifetimeHomeProps {
   contactId: string
@@ -159,7 +161,7 @@ export default async function LifetimeHome({ contactId }: LifetimeHomeProps) {
       {/* Milestone-gated education for post-close contacts. Lifetime
           customers see wealth + home-care lessons (set_refi_alerts,
           home_value_tracking, annual_market_update, etc.). Hides on empty. */}
-      <MilestoneEducationPanel contactId={contactId} />
+      <MilestoneEducationPanel contactId={contactId} view="lifetime" />
         <EducationTutorCard contactId={contactId} />
 
       {/* Header */}
@@ -346,7 +348,7 @@ export default async function LifetimeHome({ contactId }: LifetimeHomeProps) {
                         {v.name}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {v.category}
+                        {plainLabel(VENDOR_CATEGORY_LABELS, v.category)}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">

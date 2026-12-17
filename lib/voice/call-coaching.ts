@@ -267,5 +267,25 @@ export async function writeCallCoachingInsights(
     .insert(rows)
     .select("id")
   if (error) return { written: 0, skipped: false, error: error.message }
+
+  // WAVE 159 (Y4, addendum §2B) — THE MOMENT EMISSION. The objections the caller voiced are TEACHABLE MOMENTS for this agent:
+  // route each to the agent's own help (assigned mentor, an Academy course with a quiz, a proven template). Best-effort and
+  // after the insight rows landed — a refused routing never un-writes them. The call's id rides the AGENT's own moment as
+  // evidence; nothing about the caller (name, number, words) travels with it. lib/kernel/agent-coaching.ts owns the routing.
+  try {
+    const { momentKindsFromCallFacts, routeTeachableMoment } = await import("@/lib/kernel/agent-coaching")
+    const kinds = momentKindsFromCallFacts({ objections: params.facts.objections })
+    if (kinds.length > 0) {
+      const { data: ag, error: agErr } = await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
+      const agentUserId = (ag as { user_id?: string | null } | null)?.user_id
+      if (agErr || !agentUserId) console.error(`[call-coaching] teachable moment not routed — agent ${agentId} has no user to coach${agErr ? `: ${agErr.message}` : ""}`)
+      else for (const kind of kinds) {
+        const r = await routeTeachableMoment(svc, { brokerageId, agentUserId, kind, sourceRef: callAnalysisId })
+        if (!r.ok) console.error(`[call-coaching] teachable moment ${kind} not routed: ${r.error}`)
+      }
+    }
+  } catch (e) {
+    console.error("[call-coaching] teachable-moment routing failed (insights stand):", e instanceof Error ? e.message : e)
+  }
   return { written: (inserted ?? []).length, skipped: false }
 }

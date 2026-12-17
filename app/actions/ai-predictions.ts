@@ -1,5 +1,6 @@
 "use server"
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { bestEffort } from "@/lib/db/best-effort"
 import { createClient } from "@/lib/supabase/server"
 // `bestEffort` import REMOVED with the dead try/catch fallback in
@@ -7,7 +8,7 @@ import { createClient } from "@/lib/supabase/server"
 // below). SURVIVOR for that call: the affected-row count on the update itself.
 import { generateAIJSON } from "@/lib/ai"
 import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure" // the MODULE, not the barrel (proxy-graph budget, wave 150)
-import { LIFETIME_CONTACT_TYPES } from "@/lib/contact-types"
+import { LIFETIME_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
 import { resolveLeadVisibilityForSession } from "@/lib/auth/lead-visibility"
 import { authorizeForAgent } from "@/lib/auth/require-caller"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
@@ -59,7 +60,7 @@ async function requirePredictionAgent(agentId: string) {
 // row would be lost, not just the attribution (§3, PGRST/FK trap).
 //
 // FAILS TO NULL, NOT TO A GUESS: an unreadable or unowned entity yields null,
-// which is exactly the desk-wide behaviour every row has today. Attribution
+// which is exactly the desk-wide behavior every row has today. Attribution
 // improves; nothing regresses.
 // ─────────────────────────────────────────────────────────────────────────────
 async function resolveInsightOwnerAgentId(
@@ -680,7 +681,9 @@ export async function getTopConversionCandidates(limit = 10) {
 
   const { data, error } = await supabase
     .from("predictive_lead_scores")
-    .select("*, leads(*), contacts(*)")
+    // predictive_lead_scores has ONE foreign key besides the tenant (lead_id -> leads); the former `contacts(*)` embed had no
+    // path (PGRST200) and PostgREST refuses the whole read, so this answered [] for everyone. Nothing reads `.contacts`.
+    .select("*, leads(*)")
     .eq("brokerage_id", readerBrokerageId)
     .order("conversion_probability", { ascending: false })
     .limit(limit)
@@ -1547,7 +1550,7 @@ Provide ACTIONABLE coaching. Respond with JSON:
     // last_contacted_at and nothing else, and this lane is wiring the CONDITION,
     // not widening the write. (`contacts.lead_temperature` does exist — verified
     // live against information_schema, so PGRST204 is not the reason; mirroring
-    // the temperature onto contacts would be a behaviour change and belongs to
+    // the temperature onto contacts would be a behavior change and belongs to
     // whoever owns that column's writers, not here.)
     if (!leadTempError && (leadTempRows ?? []).length === 0) {
       const { data: contactStampRows, error: contactStampError } = await supabase
@@ -1868,7 +1871,7 @@ ${savedProps
 
 PROPERTIES VIEWED BUT NOT SAVED: NOT AVAILABLE. The only viewed-not-saved record
 in this system is keyed to the pre-conversion identity class, so a contact has no
-such record — not an empty one, none at all. Treat browsing behaviour as UNKNOWN
+such record — not an empty one, none at all. Treat browsing behavior as UNKNOWN
 and widen your confidence accordingly; do NOT read this as "they viewed nothing".
 
 FAMILY RATINGS (${familyRatings?.length || 0}):
@@ -1885,7 +1888,7 @@ ${(familyRatings || [])
 
 STATED PREFERENCES: NOT AVAILABLE. This deployment has no stated-preference
 record for a contact (the table the old prompt read is absent from the live
-schema), so there is nothing here to compare behaviour against. Say the
+schema), so there is nothing here to compare behavior against. Say the
 stated-vs-actual comparison is unavailable rather than reporting "none specified",
 which reads as a client who stated no requirements.
 
@@ -3431,7 +3434,7 @@ export async function optimizeShowingRoute(data: {
     teamId: routeTeamId,
   })
   const routeSource = resolveListingSource({
-    hasIdx: routeEligibility.idx.status === "connected",
+    hasIdx: routeEligibility.idx.status === CREDENTIAL_FOUND,
     hasRentcast: routeEligibility.eligible,
   })
 
@@ -3958,7 +3961,10 @@ export async function mineSphereOfInfluence(agentId: string) {
     // WAS a fifth inline copy of the post-close roster, naming `past_client` and
     // `lifetime` — two values m539 retired, so two of its five members matched nothing.
     // Survivor: lib/contact-types.ts:LIFETIME_CONTACT_TYPES.
-    .in("contact_type", [...LIFETIME_CONTACT_TYPES])
+    // WAVE 159 (lane CT — m1361): the SPHERE miner means the relationship book, not only past clients, and since m1361
+    // the sphere is a TAG (contacts.tags ∋ 'sphere'), not a contact_type — so it reads THE LIFETIME ROSTER: lifetime_customer
+    // by type, or tagged 'sphere' (lib/contact-types.ts LIFETIME_ROSTER). The type list alone would have dropped every sphere contact.
+    .or(contactRosterOrFilter(LIFETIME_ROSTER))
 
   if (pastClientsError) {
     console.error("[ai-predictions] mineSphereOfInfluence: past-client sweep refused:", pastClientsError.message)
@@ -4082,7 +4088,7 @@ listings, and they are not competitors' listings. Nothing here names an agent,
 attributes a listing to a brokerage, counts total market inventory, or reports any
 sold price.
 
-Consequences you MUST honour:
+Consequences you MUST honor:
 - You CANNOT identify competitor agents. Return "competitorRankings": [].
 - You CANNOT compute market share. Return "marketShare": null wherever it appears.
 - You CANNOT call a listing overpriced or underpriced: that needs sold comparable

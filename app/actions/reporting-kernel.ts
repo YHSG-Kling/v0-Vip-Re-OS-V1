@@ -6,6 +6,7 @@
 // NO DB logic lives here — only actor context resolution and kernel delegation.
 // All mutations are handled by the kernel layer.
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { createClient } from "@/lib/supabase/server"
 import { pickUserOffice } from "@/lib/kernel/resolve-user-office"
 import {
@@ -21,6 +22,7 @@ import {
   exportReportPdf,
   emailReport,
 } from "@/lib/kernel/reporting"
+import { closedWithoutCommissionNote } from "@/lib/finance/commission-leak-policy"
 // TOMBSTONE: GenerateTeamPerformanceInput, GenerateFinancialSummaryInput,
 // ExportReportCsvInput, ExportReportPdfInput and EmailReportInput were imported
 // here and never used — the four actions below that could have used them take no
@@ -47,6 +49,8 @@ import type {
 // ─── ACTOR CONTEXT RESOLVER ──────────────────────────────────────────────────
 
 async function resolveActorContext(): Promise<ReportingActorContext | null> {
+  // wave 159 (159F6): the staff-seat floor — reports are a brokerage staff surface; a client or vendor seat gets no context
+  if (!(await requireStaffCaller()).ok) return null
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
@@ -296,7 +300,8 @@ export async function emailReportAction(opts: {
     const result = await generateSourcePerformanceReport({ ctx, dateFrom })
     if (result.success && result.data) {
       const d = result.data
-      summary += `Source Performance\nTotal Sources: ${d.summary.total_sources}\nTotal Revenue: $${d.summary.total_revenue.toLocaleString()}`
+      const uncounted = closedWithoutCommissionNote(d.summary.closed_without_commission)
+      summary += `Source Performance\nTotal Sources: ${d.summary.total_sources}\nTotal Revenue (recorded commission): $${d.summary.total_revenue.toLocaleString()}${uncounted ? `\n${uncounted}` : ""}`
     }
   } else if (reportType === "campaign") {
     const result = await generateCampaignROIReport({ ctx, dateFrom })

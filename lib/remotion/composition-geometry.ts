@@ -84,6 +84,9 @@ export const COMPOSITION_GEOMETRY: Record<string, RegisteredGeometry> = {
   DoorHanger: { width: 1350, height: 3375, fps: 30, duration_frames: 1 },
   EquityReportReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2430 },
   ExplainerAnimReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2880 },
+  // Wave 159 (159V) — the CAP (551 s: the listing_presentation_full body max of 540 s + 11 s of cards and call to action), not the length: calculateMetadata sets the real duration from the
+  // planned timeline (lib/video/full-presentation-composition.ts). Row: m1355 (OWNER SQL PACKET, not applied).
+  FullListingPresentation: { width: 1920, height: 1080, fps: 30, duration_frames: 16530 },
   JustListedReel: { width: 1080, height: 1920, fps: 30, duration_frames: 1500 },
   JustListedReelHorizontal: { width: 1920, height: 1080, fps: 30, duration_frames: 1530 },
   JustListedReelSquare: { width: 1080, height: 1080, fps: 30, duration_frames: 1470 },
@@ -134,4 +137,51 @@ export function compositionSeconds(g: { duration_frames: number; fps: number }):
 /** Geometry for a composition id, or null when the id is not registered. */
 export function geometryFor(compositionId: string): RegisteredGeometry | null {
   return COMPOSITION_GEOMETRY[compositionId] ?? null
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § THE AD PLACEMENT SET — one master, four frames (wave 159, lane ZV)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The four frames one paid/organic video master is exported to. A registered
+ * composition keeps its registered geometry (the table above, mirrored live);
+ * a render that names a `placement` in its props is re-framed to that
+ * placement's size by `durationMetadata` (lib/video/duration-model.ts) — the
+ * Remotion `calculateMetadata` hook, so ONE composition renders every ratio
+ * and no second composition (or second registry row) exists per ratio.
+ *
+ * The placement is a frame-relevant prop, so it is part of the render cache's
+ * frame key (lib/remotion/composition-cache.ts framePropsOf) — a 9:16 render
+ * can never be served from a 1:1 cache entry.
+ *
+ * Sizes are the platforms' published upload specs (1080-wide for the three
+ * feed/story frames, 1920×1080 for in-stream). Where each placement shows is
+ * the platforms' call, not ours; `surfaces` names the usual destination so a
+ * person reading a package can tell them apart.
+ */
+export const AD_PLACEMENT_IDS = ["vertical_9x16", "portrait_4x5", "square_1x1", "landscape_16x9"] as const
+export type AdPlacementId = (typeof AD_PLACEMENT_IDS)[number]
+
+export interface AdPlacementGeometry {
+  id: AdPlacementId
+  /** What a person reads ("9:16") — never the id. */
+  ratio: "9:16" | "4:5" | "1:1" | "16:9"
+  width: number
+  height: number
+  /** The usual surfaces, in plain words. */
+  surfaces: string
+}
+
+export const AD_PLACEMENTS: Record<AdPlacementId, AdPlacementGeometry> = {
+  vertical_9x16:  { id: "vertical_9x16",  ratio: "9:16", width: 1080, height: 1920, surfaces: "Reels, Stories, Shorts and short-video feeds" },
+  portrait_4x5:   { id: "portrait_4x5",   ratio: "4:5",  width: 1080, height: 1350, surfaces: "Facebook and Instagram feeds" },
+  square_1x1:     { id: "square_1x1",     ratio: "1:1",  width: 1080, height: 1080, surfaces: "Feeds, LinkedIn and email" },
+  landscape_16x9: { id: "landscape_16x9", ratio: "16:9", width: 1920, height: 1080, surfaces: "YouTube in-stream, connected TV and web pages" },
+}
+
+/** The placement a render's props name, or null (an unknown name is null — the registered geometry stands). */
+export function adPlacementOf(props: Record<string, unknown> | null | undefined): AdPlacementGeometry | null {
+  const raw = props?.placement
+  return typeof raw === "string" && (AD_PLACEMENT_IDS as readonly string[]).includes(raw) ? AD_PLACEMENTS[raw as AdPlacementId] : null
 }

@@ -72,12 +72,12 @@ function dimensionsFor(m: ManagerKey): DimensionCoverage[] {
   const dims: DimensionCoverage[] = []
 
   // Scope creep / unauthorized action — ZERO-TOLERANCE, every manager. Enforced by the ownership +
-  // signal-integrity + egress-coverage guards (a manager can only own its tables, publish catalogued
+  // signal-integrity + egress-coverage guards (a manager can only own its tables, publish cataloged
   // signals from≠to, and act on domains it owns).
   dims.push({
     dimension: "scope_creep",
     status: "enforced",
-    enforcedBy: ["manager-ownership guard (TABLE_MANAGER)", "signal-integrity guard (from≠to + catalogued)", "egress-coverage guard"],
+    enforcedBy: ["manager-ownership guard (TABLE_MANAGER)", "signal-integrity guard (from≠to + cataloged)", "egress-coverage guard"],
     supervisoryAnchor: "FINRA 2026 autonomous-agent framework §scope",
     enforcementType: "structural",
     releaseBlocking: true,

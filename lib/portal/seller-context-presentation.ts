@@ -18,7 +18,6 @@
 
 // signal-mapping is a PURE leaf (no kernel, no Supabase, no server-only) — safe here.
 import { isPositiveShowingInterest, isNegativeShowingInterest } from "@/lib/behavior-learning/signal-mapping"
-import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 
 export interface ListingData {
   id: string
@@ -34,9 +33,16 @@ export interface ListingData {
   listing_status: string | null
   listing_date: string | null
   go_live_date: string | null
-  /** Computed DOM (days on market) — derived from go_live_date when this
-   *  row is hydrated. Materialized here so consumers can read it directly
-   *  without re-computing. NULL when go_live_date is unset. */
+  /** The MLS live-date evidence (lib/listings/compute-dom.ts MlsLiveDateColumns) — readSellerListing selects all five so a
+   *  feed-verified listing can say "Live on the MLS" (wave 159 QZ, lane FP2 — review C). Optional: other hydrators omit them. */
+  mls_live_date_actual?: string | null
+  go_live_confirmed_at?: string | null
+  go_live_confirmed_source?: string | null
+  mls_live_date_basis?: string | null
+  mls_live_timezone?: string | null
+  /** Computed DOM (days on market) — computeDaysOnMarketForListing: from the verified MLS live date, else the planned
+   *  go_live_date. Materialized here so consumers can read it directly
+   *  without re-computing. NULL when neither date is set. */
   dom: number | null
   bedrooms: number | null
   bathrooms: number | null
@@ -151,9 +157,11 @@ export function deriveOverallSentiment(
   return 'neutral'
 }
 
-export function calculateDOM(listingDate: string | null): number {
-  return computeDaysOnMarket(listingDate) ?? 0
-}
+// calculateDOM DELETED (Wave 159 round QZ, orphan doctrine §1.3 — the function already lives elsewhere). It was
+// `computeDaysOnMarket(listingDate) ?? 0`, byte-for-byte the survivor lib/listings/compute-dom.ts:45
+// `computeDaysOnMarketOrZero`. Its last caller, app/components/portal/ListingStatsCard.tsx, now reads
+// app/components/features/portal/portal-facts.ts:116 `listingMarketLine` (over the same compute-dom.ts), which prints NO
+// count when no live date is known instead of a fabricated 0.
 
 // formatPrice DELETED (duplicates round 5, lane 59C) — byte-identical to
 // lib/format/money.ts:148 `usdOrNAOnNullish()`. Survivor: lib/format/money.ts:148.

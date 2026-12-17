@@ -15,6 +15,10 @@ import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
 import { fetchRssFeed } from "@/lib/content-intel/rss-scraper"
 import { intakeTopicIdeas } from "@/lib/content-intel/topic-intake"
+import { rowOwnerScope, rowOwnerBrokerageId, type RowOwnerScope } from "@/lib/kernel/tenant-scope"
+
+/** Why the platform owns a source row with no brokerage_id (lib/kernel/tenant-scope.ts rowOwnerScope's named branch). */
+const PLATFORM_SOURCE = "a platform RSS topic source (brokerage_id IS NULL) — the platform's own, shared topic pool"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -41,9 +45,17 @@ export async function GET(req: NextRequest) {
     .eq("is_active", true)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  const results: Array<{ source_id: string; feed: string; fetched: number; inserted: number; updated: number }> = []
+  const results: Array<{ source_id: string; feed: string; fetched: number; inserted: number; updated: number; error?: string }> = []
 
   for (const s of (sources ?? []) as SourceRow[]) {
+    // WAVE 159 (one rule for every content_topic_sources cron, the one content-intel-reddit / -apify use): THE SOURCE ROW'S
+    // OWN OWNER, read first — a tenant, or the platform's own source (brokerage_id IS NULL, the named branch). A blank or
+    // missing value is REFUSED here, before any fetch or write; it was handed to the intake as a tenant id before.
+    let owner: RowOwnerScope
+    try { owner = rowOwnerScope(s.brokerage_id, "content-intel-rss source", PLATFORM_SOURCE) } catch (e) {
+      results.push({ source_id: s.id, feed: s.source_config?.feed_url ?? "", fetched: 0, inserted: 0, updated: 0, error: (e as Error).message })
+      continue
+    }
     // A local-intelligence feed is NOT also a generic topic (wave 144 — lane 144G Outside-lane 6): ingesting it here too would
     // ping-pong categories / raw_data with the local pass on an RSS-format feed.
     if (s.source_config?.local_intel) continue // lib/content-intel/local-intel.ts owns it
@@ -62,7 +74,7 @@ export async function GET(req: NextRequest) {
       // for source quality and freshness, never audience demand.
       const now = new Date()
       const r = await intakeTopicIdeas(svc, {
-        brokerageId: s.brokerage_id, now,
+        brokerageId: rowOwnerBrokerageId(owner), now,
         ideas: items.map((it) => ({
           sourceKind: "news_article", sourceId: s.id, title: it.title,
           angle: "Explain what this means for local buyers and sellers in ORIGINAL words; credit and link the source — never copy it.",

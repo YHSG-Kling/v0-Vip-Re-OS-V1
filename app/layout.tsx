@@ -1,13 +1,21 @@
 import React from "react"
 import type { Metadata, Viewport } from 'next'
-import { Geist, Geist_Mono } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/next'
+import { Geist, Geist_Mono, Newsreader } from 'next/font/google'
 import { Providers } from '@/components/providers'
+// WAVE 159 (159E1): Vercel Web Analytics now loads INSIDE the website acknowledgment banner, and only while the visitor's
+// analytics choice is on (Global Privacy Control honored) — app/components/forms/ConsentBoxes.tsx SiteConsentBanner.
+import { SiteConsentBanner } from '@/app/components/forms/ConsentBoxes'
 import { AppShell } from '@/app/components/layout/app-shell'
 import './globals.css'
 
-const _geist = Geist({ subsets: ["latin"] });
-const _geistMono = Geist_Mono({ subsets: ["latin"] });
+// WAVE 159 · ROUND Z · LANE ZC — the platform's three faces, self-hosted and subset by next/font (OFL-licensed Google fonts):
+// Geist for every workflow, Geist Mono for code-like figures, and Newsreader — an editorial display serif with an optical-size
+// axis — for titles (`font-display`). Each publishes a CSS variable on <html> that app/globals.css @theme reads. Before this
+// the two Geist instances were created and never applied, so `font-sans` named a family no stylesheet had loaded and every
+// screen rendered in the browser's fallback face.
+const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans", display: "swap" })
+const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono", display: "swap" })
+const newsreader = Newsreader({ subsets: ["latin"], variable: "--font-newsreader", style: ["normal", "italic"], axes: ["opsz"], display: "swap" })
 
 // The platform's NAME is a setting (platform_settings.product_brand), never
 // hardcoded — the root metadata resolves it per request and gives every child
@@ -27,12 +35,13 @@ export async function generateMetadata(): Promise<Metadata> {
 // Mobile viewport (Next 15 viewport export): edge-to-edge on notched phones
 // (viewport-fit=cover) so safe-area-inset-* env() values work — the mobile
 // bottom nav pads itself with env(safe-area-inset-bottom). themeColor matches
-// the manifest / default brand primary (see app/manifest.ts).
+// the manifest / default brand primary (see app/manifest.ts). Wave 159 round Z (lane ZC): the platform's midnight, the colour
+// of the navigation rail beneath the browser bar (--vip-midnight in app/globals.css).
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#0F172A',
+  themeColor: '#10263A',
 }
 
 const baseMetadata: Metadata = {
@@ -63,12 +72,12 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className="font-sans antialiased bg-white text-gray-900">
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable}`} suppressHydrationWarning>
+      <body className="font-sans antialiased bg-background text-foreground">
         <Providers>
           <AppShell>{children}</AppShell>
         </Providers>
-        <Analytics />
+        <SiteConsentBanner />
       </body>
     </html>
   )

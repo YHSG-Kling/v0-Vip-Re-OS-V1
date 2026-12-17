@@ -51,7 +51,16 @@ const T1 = "11111111-1111-4111-8111-111111111111", T2 = "22222222-2222-4222-8222
 const MARKET = "33333333-3333-4333-8333-333333333333", AGENT = "44444444-4444-4444-8444-444444444444"
 const CONTACT = "55555555-5555-4555-8555-555555555555", LEAD = "66666666-6666-4666-8666-666666666666"
 const SIG = "77777777-7777-4777-8777-777777777777", RAW = "88888888-8888-4888-8888-888888888888", PM = "99999999-9999-4999-8999-999999999999"
-const NOW = new Date("2026-11-09T12:00:00Z")
+// THIS PROOF RUNS ON THE RUN'S OWN CLOCK. NOW was the calendar instant 2026-11-09T12:00:00Z, handed to every play's `now`
+// seam — but each play ends in THE one producer (lib/kernel/scraping.ts ingestRawSourceBatch, passed below as the plays'
+// own `ingest`), which has no clock seam and judges a page's age on the real clock. So the plays said "ten days old" and
+// the producer said "ten days plus however long ago 2026-11-09 was". Measured with a shifted clock on the tree before
+// this change: red from 2026-12-09, when the probate notice dated thirty days before NOW left the producer's filing
+// window (section D — the estate row was no longer written); under a 2032 clock thirteen checks across sections B, C, D
+// and the webhook failed the same way (`skipped_stale`). A calendar date in a freshness fixture is a waypoint
+// (CLAUDE.md §2). Every date below is derived from NOW, so the plays and the producer now read ONE clock; the
+// producer's own age rule is asserted as a rule at the end of section B.
+const NOW = new Date()
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString()
 const market = { id: MARKET, brokerage_id: T1, name: "Pensacola", city: "Pensacola", state: "FL", zip_codes: ["32501", "32502"], counties: ["Escambia"], agent_id: AGENT }
 const marketRow = { ...market, is_active: true, enabled_sources: ["exa"], monthly_budget_usd: 100, spend_this_month: 0, max_records_per_run: 100, priority: 1, last_scraped_at: null }
@@ -66,7 +75,7 @@ const signalRecorder = (calls: any[]) => async (input: any, client: any) => {
   const { data, error } = await client.from("manager_signals").insert({ brokerage_id: input.brokerageId, from_manager: input.fromManager, to_manager: input.toManager, signal_type: input.signalType, message: input.message, entity_type: input.entityType ?? null, entity_id: input.entityId ?? null, contact_id: input.contactId ?? null, payload: input.payload ?? {}, status: "open" }).select("id").single()
   return error ? { ok: false, reason: error.message } : { ok: true, signalId: data.id }
 }
-const twinFixture = { brokerageId: T1, asOf: "2026-11-09", zips: [{ zip: "32501", asOf: "2026-11-08", listing: { activeListings: { value: 140 }, medianAskingPrice: { value: 365000 } } }], marketGap: { monthsOfSupply: 2.4, asOf: "2026-11-08", source: "idx_feed", reason: "months of supply from the MLS/IDX feed" }, demandGap: { segments: [], suppressedSegments: 0, consentedBuyers: 0, staleInventoryExcluded: 0, freshInventory: 0 }, notes: [], blindSpots: [] }
+const twinFixture = { brokerageId: T1, asOf: NOW.toISOString().slice(0, 10), zips: [{ zip: "32501", asOf: daysAgo(1).slice(0, 10), listing: { activeListings: { value: 140 }, medianAskingPrice: { value: 365000 } } }], marketGap: { monthsOfSupply: 2.4, asOf: "2026-11-08", source: "idx_feed", reason: "months of supply from the MLS/IDX feed" }, demandGap: { segments: [], suppressedSegments: 0, consentedBuyers: 0, staleInventoryExcluded: 0, freshInventory: 0 }, notes: [], blindSpots: [] }
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(join(ROOT, dir))) {
@@ -158,6 +167,20 @@ async function main() {
     const pool = freshDb()
     const r3 = await quiet(() => corridor.runMovingCorridorPlay(pool, { market: { ...market, brokerage_id: null }, hunt: null, results: [p1], now: NOW, activate: true }, deps))
     check("a platform-pool territory (no tenant) ingests the cited evidence but briefs nobody and activates nothing", r3.status === "acted" && (pool.tables.raw_scraped_leads as any[]).length === 1 && r3.actions.every((x) => x.kind === "ingest_evidence") && /platform-pool/.test(r3.blindSpots.join()))
+    // THE RULE THE CALENDAR DATE RAN INTO, as a rule: the producer measures a page's age from the REAL now, whatever `now`
+    // the play was handed. A play whose clock LAGS sees an announcement one day past the corridor window as two days old
+    // and admits it; the producer (handed the play's own window, CORRIDOR_MAX_AGE_DAYS, as recencyDays) still refuses it.
+    const W = corridor.CORRIDOR_MAX_AGE_DAYS
+    const announcement = (id: string, days: number) => norm(page({ id, url: `https://www.example-employer.com/news/${id}`, title: "Gulf Works to add 400 jobs in Pensacola", publishedDate: daysAgo(days), highlights: ["Gulf Works will add 400 jobs at a new Pensacola plant."], summary: { is_announcement: true, employer: "Gulf Works", event_type: "expansion", headcount: 400, city: "Pensacola", state: "FL" } }))
+    const lagDb = freshDb()
+    const past = await quiet(() => corridor.runMovingCorridorPlay(lagDb, { market, hunt: null, results: [announcement("w-past", W + 1)], now: new Date(NOW.getTime() - (W - 1) * 86_400_000) }, deps))
+    const pastIng = past.actions.find((x) => x.kind === "ingest_evidence")?.detail as any
+    check("THE AGE RULE IS THE REAL CLOCK'S: an announcement published one day PAST the corridor window is refused as stale by the one producer (nothing written) even when the play was handed a lagging `now` that made it look two days old",
+      pastIng?.inserted === 0 && pastIng?.skipped_stale === 1 && (lagDb.tables.raw_scraped_leads as any[]).length === 0, JSON.stringify(pastIng ?? past.blindSpots))
+    const inside = await quiet(() => corridor.runMovingCorridorPlay(lagDb, { market, hunt: null, results: [announcement("w-inside", W - 1)], now: NOW }, deps))
+    const insideIng = inside.actions.find((x) => x.kind === "ingest_evidence")?.detail as any
+    check("POSITIVE CONTROL: the same announcement one day INSIDE the window is written through the same play and producer (the window is the corridor's, not 'anything recent')",
+      insideIng?.inserted === 1 && insideIng?.skipped_stale === 0 && (lagDb.tables.raw_scraped_leads as any[]).length === 1, JSON.stringify(insideIng ?? inside.blindSpots))
   }
 
   section("C. public requests — a person only by their own published contact point on a permitted page; nobody is deanonymized")

@@ -116,7 +116,9 @@ console.log("\n── TV 4 · the video_ready handoff has a reader now ──")
 check("manager-signals still raises launch_ad_campaign with a video_project_id and no campaign", /source: "video_ready", video_project_id: signal\.entityId/.test(SIGNALS))
 check("the executor stages a TV draft from that video instead of failing", /input\.video_project_id\)[\s\S]{0,300}stageCtvCampaignForVideo\(\{ brokerageId, videoProjectId/.test(MANAGER))
 check("staging is idempotent per video", /\.contains\("targeting_config", \{ video_project_id: input\.videoProjectId \}\)/.test(CTV))
-check("geography only: ZIP + city, then the brokerage city — no age/gender", /targeting\.zips = \[listing\.zip\]/.test(CTV) && !/\b(age|ages|gender|genders|ethnicit\w*|religio\w*)\b/i.test(CTV.slice(CTV.indexOf("stageCtvCampaignForVideo"))))
+// 159F5 (R2D-06): the auto-stage targets the listing's CITY — a ZIP is refused on every housing channel by the one rule
+// (lib/ads/connectors/ad-payload.ts housingTargetingViolations), so the old pin on `targeting.zips = [listing.zip]` asserted the defect.
+check("geography only: the listing's city, then the brokerage city — no ZIP, no age/gender", /targeting\.cities = \[listing\.city\]/.test(CTV) && !/targeting\.zips\s*=/.test(CTV) && !/\b(age|ages|gender|genders|ethnicit\w*|religio\w*)\b/i.test(CTV.slice(CTV.indexOf("stageCtvCampaignForVideo"))))
 check("agents.id crosses to users.id through the resolver (§3)", /stageCtvCampaignForVideo[\s\S]*resolveAgentRecordToUserId\(agentRecordId\)/.test(CTV))
 
 console.log("\n── TV 5 · the sweep proposes launches ──")
@@ -189,8 +191,12 @@ check("the landing page records utm_source on the visit/lead", /utm_source/.test
 console.log("\n── GPT 10 · the human half end-to-end ──")
 check("the creative rides the one approval queue as a draft", /ad_creative_variations"\)\.insert\([\s\S]{0,400}generated_from: "chatgpt_lane", approval_status: "draft"/.test(GPT))
 check("mark-launched counts the UPDATE and records external_campaign_id", /external_campaign_id: input\.externalCampaignId/.test(GPT) && /if \(!flipped\?\.length\) return \{ success: false/.test(GPT))
-check("the CSV import lands in ad_performance via the one mapper + the history series",
-  /toAdPerformanceRow\(input\.brokerageId, input\.campaignId, row\)/.test(GPT) && /recordAdPerformanceSnapshot\(\{ brokerageId: input\.brokerageId, adCampaignId: input\.campaignId/.test(GPT))
+// WAVE 159 round QZ (lane QV, gate RA07): the imported report no longer appends the history series the Ads Manager ROTATES
+// creative on — a CSV a person uploaded is not a reading the platform reported. It lands in ad_performance (the person's view)
+// and records itself as imported (performance_provenance, stamped before the reading). The driven proof is
+// scripts/wave159-qv-guard.ts §RA07.
+check("the CSV import lands in ad_performance via the one mapper, is recorded as IMPORTED, and does not feed the rotation series",
+  /toAdPerformanceRow\(input\.brokerageId, input\.campaignId, row\)/.test(GPT) && /stampReadingProvenance\([\s\S]{0,200}source: "report_import"/.test(GPT) && !/recordAdPerformanceSnapshot\(/.test(GPT))
 check("…skipping an export's Total row and refusing an unrecognisable file", /\^total\/i/.test(GPT) && /if \(iImp < 0 && iClk < 0 && iSpend < 0\) return null/.test(GPT))
 // 2026-09-09: the session gate MOVED out of the action file — the SAME-BODY census merged the
 // local requireActor onto lib/auth/require-caller.ts::requireAdsActor (§1/§6), so pinning

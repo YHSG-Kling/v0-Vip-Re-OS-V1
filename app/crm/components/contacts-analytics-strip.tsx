@@ -33,10 +33,14 @@
  */
 
 import { useCallback, useEffect, useState } from "react"
-import { BarChart3, Loader2, RefreshCw } from "lucide-react"
+import { AlertTriangle, BarChart3, Loader2, RefreshCw } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+// §6 — ONE contact-type vocabulary: the book's "by type" keys are shown with the same label the row chip and the type
+// tabs use (lib/contact-types.ts), never the raw key ("Both" beside "Buyer and Seller" was one idea spelled two ways).
+import { contactTypeLabel } from "@/lib/contact-types"
 // §6 — ONE VOCABULARY. types/contact.ts already declares the exact shape
 // /api/contacts/analytics returns, and it sat orphaned for the same reason the
 // route did: nothing read either half. Declaring a local twin here would have
@@ -51,7 +55,39 @@ function humanize(key: string): string {
   return key.replace(/_/g, " ")
 }
 
-function Breakdown({ label, counts }: { label: string; counts: Record<string, number> }) {
+// ─── THE CONTACTS READ STATES (wave 159 · round QZ · lane FH) ────────────────────────────────────────────────────────
+// Shared by the contact list (app/crm/page.tsx) and this strip, so a refused read says the same plain sentence in both
+// places. They live in this module — already on the CRM page's graph — rather than a new one.
+//
+// A refused read is NOT a count: the list header used to keep printing "0 contacts" under two red failure panels, and both
+// panels printed the raw database message ("permission denied for table contacts"). The count line now names the failure,
+// and the card says what is true in plain words with a real "Try again" button.
+
+/** PURE — the line under the H1: a count only when the read SUCCEEDED. */
+export function contactsCountLabel(s: { loading: boolean; error: string | null; count: number }): string {
+  if (s.loading) return "Loading…"
+  if (s.error) return "Couldn't load contacts"
+  return `${s.count} contact${s.count !== 1 ? "s" : ""}`
+}
+
+/** The failure card: what failed, that nothing changed, and one real button. The raw reason is never shown. */
+export function ContactsReadFailure({ title, onRetry, retrying = false }: { title: string; onRetry: () => void; retrying?: boolean }) {
+  return (
+    <Alert variant="destructive" data-read-failure="contacts">
+      <AlertTriangle className="h-4 w-4" />
+      <AlertTitle className="line-clamp-none">{title}</AlertTitle>
+      <AlertDescription>
+        <p>Nothing has been changed. Try again, or tell your broker if it keeps happening.</p>
+        <Button size="sm" variant="outline" className="mt-2 min-h-touch sm:min-h-0" onClick={onRetry} disabled={retrying}>
+          {retrying ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 mr-1.5" />}
+          Try again
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function Breakdown({ label, counts, labelFor = humanize }: { label: string; counts: Record<string, number>; labelFor?: (key: string) => string }) {
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1])
   return (
     <div className="space-y-1.5">
@@ -61,8 +97,8 @@ function Breakdown({ label, counts }: { label: string; counts: Record<string, nu
       ) : (
         <div className="flex flex-wrap gap-1.5">
           {entries.map(([key, n]) => (
-            <Badge key={key} variant="secondary" className="text-[11px] font-normal capitalize">
-              {humanize(key)} · {n}
+            <Badge key={key} variant="secondary" className={`text-[11px] font-normal ${labelFor === humanize ? "capitalize" : ""}`}>
+              {labelFor(key)} · {n}
             </Badge>
           ))}
         </div>
@@ -71,7 +107,9 @@ function Breakdown({ label, counts }: { label: string; counts: Record<string, nu
   )
 }
 
-export function ContactsAnalyticsStrip() {
+/** `onRefresh` — the page's own list reload, run with the book's: ONE refresh control for the screen (wave 159 round QZ,
+ *  lane FQ4 — the CRM header carried a second "Refresh" beside this one). */
+export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void } = {}) {
   const [analytics, setAnalytics] = useState<ContactAnalytics | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -87,10 +125,10 @@ export function ContactsAnalyticsStrip() {
       const payload = await res.json().catch(() => null)
       if (!res.ok || !payload?.success || !payload?.analytics) {
         setAnalytics(null)
-        setError(
-          (payload && typeof payload.error === "string" && payload.error) ||
-            `Your book could not be read (HTTP ${res.status}).`,
-        )
+        // The reason is kept for the console, not shown: it is the database's own words, not the agent's.
+        const reason = (payload && typeof payload.error === "string" && payload.error) || `HTTP ${res.status}`
+        console.warn("[contacts-analytics] book read refused:", reason)
+        setError(reason)
         return
       }
       setAnalytics(payload.analytics as ContactAnalytics)
@@ -121,13 +159,13 @@ export function ContactsAnalyticsStrip() {
               the type tabs below.
             </CardDescription>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => void load()} disabled={loading}>
+          <Button variant="ghost" size="sm" className="min-h-touch sm:min-h-0" onClick={() => { void load(); onRefresh?.() }} disabled={loading}>
             {loading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}
-            <span className="sr-only">Refresh book analytics</span>
+            <span className="sr-only">{onRefresh ? "Refresh your contacts and book analytics" : "Refresh book analytics"}</span>
           </Button>
         </div>
       </CardHeader>
@@ -135,9 +173,7 @@ export function ContactsAnalyticsStrip() {
         {loading ? (
           <p className="text-sm text-muted-foreground">Counting your book…</p>
         ) : error ? (
-          <p className="text-sm text-destructive">
-            No number below is a reading of your book: {error}
-          </p>
+          <ContactsReadFailure title="We couldn't count your book just now." onRetry={() => void load()} retrying={loading} />
         ) : !analytics ? null : analytics.total === 0 ? (
           <p className="text-sm text-muted-foreground">
             No contacts on record yet — this is an empty book, not a failed read.
@@ -161,7 +197,7 @@ export function ContactsAnalyticsStrip() {
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Breakdown label="By type" counts={analytics.by_type} />
+              <Breakdown label="By type" counts={analytics.by_type} labelFor={contactTypeLabel} />
               <Breakdown label="By status" counts={analytics.by_status} />
               <Breakdown label="By persona" counts={analytics.by_persona} />
               <Breakdown label="By timeline" counts={analytics.by_timeline} />

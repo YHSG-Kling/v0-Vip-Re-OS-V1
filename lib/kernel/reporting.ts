@@ -49,7 +49,8 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "./events"
 import { resolveReportScope } from "./reporting-scope"
-import { TRANSACTION_STATUSES, isOpenDeal } from "@/lib/transactions/transaction-status"
+import { TRANSACTION_STATUSES, isOpenDeal, inPipelineColumn } from "@/lib/transactions/transaction-status"
+import { recordedCommission } from "@/lib/finance/commission-leak-policy"
 import { tenantPaidLeadSpend } from "@/lib/lead-pipeline/source-conversion-learning"
 
 /** The live "still working this deal" status set, derived through the canonical predicate
@@ -136,7 +137,10 @@ export interface SourcePerformanceReport {
     source_family:  string
     contact_count:  number
     transaction_count: number
+    /** The RECORDED commission on this source's closed deals (recordedCommission) — never derived from the price. */
     revenue:        number
+    /** Closed deals with no commission recorded: 0 in `revenue`, counted here so the surface says so in words. */
+    closed_without_commission: number
     roi_multiple:   number
     cost_per_contact: number
     close_rate:     number
@@ -145,6 +149,8 @@ export interface SourcePerformanceReport {
     total_sources:    number
     total_contacts:   number
     total_revenue:    number
+    /** Closed deals with no commission recorded, across every source (not in total_revenue). */
+    closed_without_commission: number
     top_roi_source:   string | null
     top_volume_source: string | null
   }
@@ -197,7 +203,10 @@ export interface TransactionPipelineReport {
   }>
   totalPipelineValue: number
   closedYTD:         number
+  /** The RECORDED commission on this year's closed deals (recordedCommission) — never derived from the price. */
   closedYTDValue:    number
+  /** This year's closed deals with no commission recorded: 0 in closedYTDValue, counted here so the surface says so. */
+  closedYTDWithoutCommission: number
 }
 
 // ── generateTeamPerformanceReport ────────────────────────────────────────────
@@ -554,6 +563,7 @@ export async function generateSourcePerformanceReport(
       contact_count: number
       transaction_count: number
       revenue: number
+      closed_without_commission: number
       total_spend: number
       close_rate: number
       roi_multiple: number
@@ -564,7 +574,7 @@ export async function generateSourcePerformanceReport(
       const k = `${src}::${fam}`
       if (!map.has(k)) map.set(k, {
         source: src, source_family: fam,
-        contact_count: 0, transaction_count: 0, revenue: 0,
+        contact_count: 0, transaction_count: 0, revenue: 0, closed_without_commission: 0,
         total_spend: 0, close_rate: 0, roi_multiple: 0, cost_per_contact: 0,
       })
       return map.get(k)!
@@ -581,8 +591,12 @@ export async function generateSourcePerformanceReport(
     for (const t of txs ?? []) {
       const b = get(t.source ?? "unknown", t.source_family ?? "lead")
       b.transaction_count++
-      if (t.status === "closed" || t.status === "completed") {
-        b.revenue += t.commission_amount ?? (t.purchase_price ? t.purchase_price * 0.03 : 0)
+      // CLOSED is the canonical pipeline column (closed + funded). Revenue is the RECORDED commission only (owner
+      // ruling: no figure nobody entered); a closed deal with none recorded adds 0 and is counted instead.
+      if (inPipelineColumn(t.status, "closed")) {
+        const recorded = recordedCommission(t.commission_amount)
+        if (recorded != null) b.revenue += recorded
+        else b.closed_without_commission++
       }
     }
 
@@ -607,6 +621,7 @@ export async function generateSourcePerformanceReport(
           total_sources:      sources.length,
           total_contacts:     sources.reduce((s, x) => s + x.contact_count, 0),
           total_revenue:      totalRevenue,
+          closed_without_commission: sources.reduce((s, x) => s + x.closed_without_commission, 0),
           top_roi_source:     topRoi,
           top_volume_source:  topVolume,
         },
@@ -701,7 +716,7 @@ export async function generateTransactionPipelineReport(
     } else if (rs.agentIds) {
       // location / team / own-work scope. Empty members ⇒ the report is legitimately empty.
       if (rs.agentIds.length === 0) {
-        return { success: true, data: { byStage: [], totalPipelineValue: 0, closedYTD: 0, closedYTDValue: 0 } }
+        return { success: true, data: { byStage: [], totalPipelineValue: 0, closedYTD: 0, closedYTDValue: 0, closedYTDWithoutCommission: 0 } }
       }
       q = q.in("agent_id", rs.agentIds)
     }
@@ -713,7 +728,7 @@ export async function generateTransactionPipelineReport(
     // Group by stage
     const stageMap = new Map<string, { count: number; total_value: number; days: number[] }>()
     const ytdStart_ = new Date(`${currentYear()}-01-01`)
-    let closedYTD = 0, closedYTDValue = 0
+    let closedYTD = 0, closedYTDValue = 0, closedYTDWithoutCommission = 0
 
     for (const t of txs ?? []) {
       const stage = t.stage ?? t.status ?? "unknown"
@@ -725,10 +740,14 @@ export async function generateTransactionPipelineReport(
         const days = Math.round((Date.now() - new Date(t.created_at).getTime()) / (1000 * 60 * 60 * 24))
         bucket.days.push(days)
       }
-      if ((t.status === "closed" || t.status === "completed") && t.close_date) {
+      // CLOSED is the canonical pipeline column (closed + funded). The value is the RECORDED commission only (owner
+      // ruling: no figure nobody entered); a closed deal with none recorded adds 0 and is counted instead.
+      if (inPipelineColumn(t.status, "closed") && t.close_date) {
         if (new Date(t.close_date) >= ytdStart_) {
           closedYTD++
-          closedYTDValue += t.commission_amount ?? (t.purchase_price ? t.purchase_price * 0.03 : 0)
+          const recorded = recordedCommission(t.commission_amount)
+          if (recorded != null) closedYTDValue += recorded
+          else closedYTDWithoutCommission++
         }
       }
     }
@@ -746,7 +765,7 @@ export async function generateTransactionPipelineReport(
       .filter(b => !["closed", "completed", "cancelled", "lost"].includes(b.stage))
       .reduce((s, b) => s + b.total_value, 0)
 
-    return { success: true, data: { byStage, totalPipelineValue, closedYTD, closedYTDValue } }
+    return { success: true, data: { byStage, totalPipelineValue, closedYTD, closedYTDValue, closedYTDWithoutCommission } }
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : "generateTransactionPipelineReport failed" }
   }

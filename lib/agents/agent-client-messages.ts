@@ -30,11 +30,15 @@ export interface ProposeClientMessageInput {
   /** the one-word WHY for this touch (concierge A.9; lib/kernel/outreach-reasons).
    *  Omitted = inferred from rationale/subject, honestly null when unclear. */
   outreachReason?:       string | null
+  /** WAVE 159 round QZ (lane QA): "authority" routes the proposal through THE ONE ACTOR SELECTION at once
+   *  (lib/kernel/approval-authority.ts selectDecisionActor, recorded as a route — or a durable escalation when nobody may) and
+   *  rings the person it is routed to; omitted keeps the responsible-agent alert below (the sweep routes it later). */
+  routeBy?:              "authority" | null
 }
 
 export async function proposeClientMessage(
   input: ProposeClientMessageInput, client?: ReturnType<typeof createServiceClient>,
-): Promise<{ ok: boolean; id?: string; error?: string }> {
+): Promise<{ ok: boolean; id?: string; error?: string; routedTo?: string | null; escalated?: boolean }> {
   const supabase = client ?? createServiceClient()
   if (!input.brokerageId || !input.body?.trim()) return { ok: false, error: "brokerageId + body required" }
 
@@ -82,10 +86,23 @@ export async function proposeClientMessage(
   // (the approval-push cron remains the safety net + 4h manager escalation). Best-effort
   // and idempotent (the cron's alreadyNotified check covers the same key), so a failure
   // here never fails the proposal.
+  let routedTo: string | null = null, escalated = false
   try {
     const { resolveResponsibleAgentUserId } = await import("@/lib/intelligence/mobile-approval-queue")
     const { MANAGERS } = await import("@/lib/kernel/manager-registry")
-    const agentUserId = await resolveResponsibleAgentUserId(supabase, {
+    let selected: string | null | undefined
+    if (input.routeBy === "authority") {
+      const { selectDecisionActor } = await import("@/lib/kernel/approval-authority")
+      const sel = await selectDecisionActor(supabase as never, { brokerageId: input.brokerageId, domain: "routine_message", resource: { kind: "client_message", id: messageId }, record: "route" }).catch(() => null)
+      if (sel && sel.ok) {
+        selected = sel.decided?.userId ?? null
+        routedTo = sel.decided ? `${sel.decided.name} (${sel.decided.seatWords})` : null
+        escalated = sel.escalated
+      }
+    }
+    // The selection's answer when it ran (null = nobody available: the escalation row it wrote is the bell); the legacy
+    // responsible-agent alert only where it did not run.
+    const agentUserId = selected !== undefined ? selected : await resolveResponsibleAgentUserId(supabase, {
       recipient_contact_id: input.recipientContactId ?? null,
       entity_type: input.entityType ?? null,
       entity_id: input.entityId ?? null,
@@ -105,7 +122,57 @@ export async function proposeClientMessage(
     console.error("[proposeClientMessage] real-time approval alert failed:", e)
   }
 
-  return { ok: true, id: messageId }
+  return { ok: true, id: messageId, routedTo, escalated }
+}
+
+/**
+ * THE AI ISA'S OWN MESSAGE TO A CLIENT — SENT UNDER A GRANT, OR HELD FOR A PERSON (wave 159 round QZ, lane QA; owner DIRECTIVE §2:
+ * "AI ISA is a machine actor under explicit scoped policy grants … never self-grants", and the fail-closed rule). `send` is the
+ * real dispatcher call; its autonomy gate (lib/providers/dispatch.ts autonomyGate → machineGrantCoversSend) decides whether a
+ * standing grant a person recorded covers this channel, purpose and client. Covered: the send continues through the grant's
+ * other gates (suppression, consent, quiet hours, de-conflict, spend) and its result is returned as it is. HELD: the draft is NOT
+ * dropped — it becomes a proposal (agent_kind "ai_isa") routed by the one actor selection to the person who decides it (the
+ * assigned agent or human ISA first), who approves, edits or rejects it on their decision card; approving sends it as a person's
+ * decision. Any other refusal is returned as the refusal — never logged as a send. Nothing here creates a grant.
+ */
+export async function sendOrHoldMachineMessage(
+  input: {
+    brokerageId: string
+    contactId: string
+    channel: "email" | "sms" | "portal"
+    audience: "buyer" | "seller"
+    subject?: string | null
+    /** The draft a person would read — plain text. */
+    body: string
+    /** Why the AI ISA drafted it, in words (shown on the card). */
+    why: string
+    outreachReason?: string | null
+    send: () => Promise<{ success: boolean; providerKey?: string; error?: string; messageId?: string }>
+  },
+  client?: ReturnType<typeof createServiceClient>,
+): Promise<
+  | { outcome: "sent"; providerKey: string | null; messageId: string | null }
+  | { outcome: "held"; proposalId: string; routedTo: string | null; escalated: boolean; heldBecause: string }
+  | { outcome: "refused"; providerKey: string | null; error: string }
+> {
+  const r = await input.send()
+  if (r.success) return { outcome: "sent", providerKey: r.providerKey ?? null, messageId: r.messageId ?? null }
+  if (r.providerKey !== "autonomy_gate") return { outcome: "refused", providerKey: r.providerKey ?? null, error: r.error ?? "the send was refused" }
+  const heldBecause = String(r.error ?? "held for a person").replace(/^Outbound held:\s*/, "")
+  // One card per client and channel: while an earlier held draft still waits for its person, a later engagement does not stack a
+  // second one on them (the stale-contact sweep runs daily). A refused read files the new draft — a duplicate card, never a drop.
+  const supabase = client ?? createServiceClient()
+  const { data: waiting, error: waitErr } = await supabase.from("agent_client_messages").select("id")
+    .eq("brokerage_id", input.brokerageId).eq("recipient_contact_id", input.contactId).eq("agent_kind", "ai_isa").eq("channel", input.channel).eq("status", "proposed")
+    .limit(1).maybeSingle()
+  if (!waitErr && waiting) return { outcome: "held", proposalId: (waiting as { id: string }).id, routedTo: null, escalated: false, heldBecause: `${heldBecause} (an earlier draft for this client is still waiting for a person)` }
+  const proposed = await proposeClientMessage({
+    brokerageId: input.brokerageId, agentKind: "ai_isa", entityType: "contact", entityId: input.contactId, recipientContactId: input.contactId,
+    audience: input.audience, subject: input.subject ?? null, body: input.body, channel: input.channel, outreachReason: input.outreachReason ?? null,
+    rationale: `${input.why} Held for a person: ${heldBecause}`.slice(0, 1500), routeBy: "authority",
+  }, supabase)
+  if (!proposed.ok || !proposed.id) return { outcome: "refused", providerKey: "autonomy_gate", error: `held, and the draft could not be filed for a person (${proposed.error ?? "insert failed"})` }
+  return { outcome: "held", proposalId: proposed.id, routedTo: proposed.routedTo ?? null, escalated: proposed.escalated === true, heldBecause }
 }
 
 export interface ClientMessageResult { status: "sent" | "skipped" | "failed"; result: Record<string, unknown> }
@@ -130,8 +197,12 @@ export async function approveClientMessage(
   messageId: string, approverUserId: string | null, editedBody?: string,
   client?: ReturnType<typeof createServiceClient>,
   ledgerOpts?: { reasonCode?: import("@/lib/kernel/action-ledger").ActionReasonCode; reasonDetail?: string },
+  /** WAVE 159 (lane 159A0b, §7.1 item 1): the SESSION tenant of a human door. Given, the claim matches only a message of that
+   *  brokerage, so a message id from another tenant claims nothing and sends nothing. The door asks reach first; this is the floor. */
+  pin?: { brokerageId: string },
 ): Promise<ClientMessageResult> {
   const supabase = client ?? createServiceClient()
+  if (pin && !pin.brokerageId) return { status: "failed", result: { error: "no session brokerage — nothing was claimed" } }
   // ACTION LEDGER (wave 98, lane 98B): the proposal IS the unit of "once" — whoever releases it
   // (a human in the Command Center, the lead-plan governor, a voice delegation) and however many
   // times, it sends at most once. WHY: the caller's reason, else HUMAN_REQUESTED when a person
@@ -143,8 +214,10 @@ export async function approveClientMessage(
   }
   const patch: Record<string, unknown> = { status: "approved", approved_by: approverUserId ?? null, approved_at: new Date().toISOString() }
   if (editedBody?.trim()) patch.body = editedBody
-  const { data: claimed, error: claimErr } = await supabase.from("agent_client_messages")
+  let claim = supabase.from("agent_client_messages")
     .update(patch).eq("id", messageId).in("status", ["proposed", "approved"])
+  if (pin) claim = claim.eq("brokerage_id", pin.brokerageId)
+  const { data: claimed, error: claimErr } = await claim
     .select("brokerage_id, entity_type, entity_id, recipient_contact_id, recipient_lead_id, audience, subject, body, channel").single()
   if (claimErr) return { status: "failed", result: { error: `Could not claim the message for sending: ${claimErr.message}` } }
   if (!claimed) return { status: "skipped", result: { reason: "not in proposed/approved state" } }
@@ -230,6 +303,8 @@ export async function approveClientMessage(
         .select(`email, phone, first_name, ${CONTACT_PREFERENCE_COLUMN}, ${CONTACT_CONSENT_COLUMNS}`).eq("id", m.recipient_contact_id ?? "").maybeSingle()
       const contact = c as ({ email?: string | null; phone?: string | null; first_name?: string | null; preferred_channel?: string | null } & import("@/lib/compliance/contact-channel-gate").ContactConsentState) | null
       if (!contact) return await fail(supabase, messageId, "no recipient contact for this channel")
+      // Wave 159 (159E1, G159-14 follow-up — addendum §J): the gate reads the evidence-backed answer, never the flag alone.
+      if (channel !== "email") contact.phone_consent_evidence = await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(supabase as any, { brokerageId: m.brokerage_id, contactId: m.recipient_contact_id, phone: contact.phone ?? null })
 
       // HARD pre-dispatch compliance gate — blocks before any provider is called.
       const gate = canDispatchToContact(contact, channel as import("@/lib/compliance/contact-channel-gate").DispatchChannel)
@@ -245,7 +320,7 @@ export async function approveClientMessage(
         if (!contact.phone) return await fail(supabase, messageId, "contact has no phone")
         if (channel === "sms") {
           const { dispatchSms } = await import("@/lib/providers/dispatch")
-          const r = await dispatchSms({ brokerageId: m.brokerage_id, contactId: m.recipient_contact_id ?? undefined, to: contact.phone, message: m.body, systemSource: "agent_client_message", ledger })
+          const r = await dispatchSms({ brokerageId: m.brokerage_id, contactId: m.recipient_contact_id ?? undefined, to: contact.phone, message: m.body, systemSource: "agent_client_message", channelPurpose: "update", ledger }) // D11 (157R.1): the client's own matter, as its email twin states
           if (!r.success) return await fail(supabase, messageId, r.error ?? "sms send failed")
         } else {
           // voice_drop: deliver a ringless voicemail when the manager supplied a preset.
@@ -416,13 +491,18 @@ export async function rejectClientMessage(
   /** WHY the human said no — one sentence stored on the rejection ("agent feedback: …").
    *  Outcome learning reads it so the managers learn direction, not just a score. */
   reason?: string,
+  /** WAVE 159 (lane 159A0b, §7.1 item 1): the SESSION tenant of a human door — the reject matches only that brokerage's message. */
+  pin?: { brokerageId: string },
 ): Promise<{ ok: boolean }> {
   const supabase = client ?? createServiceClient()
+  if (pin && !pin.brokerageId) return { ok: false }
   const patch: Record<string, unknown> = { status: "rejected", approved_by: approverUserId, approved_at: new Date().toISOString() }
   if (reason?.trim()) patch.send_error = `agent feedback: ${reason.trim().slice(0, 300)}`
-  const { data, error: rejectErr } = await supabase.from("agent_client_messages")
+  let rej = supabase.from("agent_client_messages")
     .update(patch)
-    .eq("id", messageId).eq("status", "proposed").select("id, brokerage_id, entity_type, entity_id").maybeSingle()
+    .eq("id", messageId).eq("status", "proposed")
+  if (pin) rej = rej.eq("brokerage_id", pin.brokerageId)
+  const { data, error: rejectErr } = await rej.select("id, brokerage_id, entity_type, entity_id").maybeSingle()
   if (rejectErr) return { ok: false }
   // WAVE 107B — rejecting a procurement approval DECLINES the request (requested → cancelled).
   const r = data as { brokerage_id?: string; entity_type?: string; entity_id?: string | null } | null
@@ -432,4 +512,57 @@ export async function rejectClientMessage(
     if (!d.ok && !d.notProcurement) console.error(`[agent-client-messages] procurement decline refused for booking ${r.entity_id}: ${d.error}`)
   }
   return { ok: !!data }
+}
+
+/**
+ * WAVE 159 round QZ (lane QA, directive §2 — "AI ISA may prepare, edit, approve/release low-risk routine communications when a
+ * recorded standing policy permits it and all consent, rights, brand, quiet hours, spend and audience gates pass"): the AI ISA's
+ * RELEASE of a routine client message, as a MACHINE actor. The kernel gathers every fact live and decides
+ * (lib/kernel/approval-authority.ts gatherMachineReleaseFacts → decideMachineRelease); this sender then releases through
+ * approveClientMessage with approved_by EMPTY — the machine never stamps a person's approval — and the grant, its digest and
+ * revision, the message version, the purpose and the machine identity on the ledger receipt. The release takes the SAME claim
+ * key a person's decision card takes (decideWithClaim), so a person and the machine deciding at once produce one decision. A
+ * held release is ledgered with every reason and the message stays waiting for a person. `actor.kind` other than "ai_isa" (a
+ * scheduler, a cron, a person) is refused: a scheduler is never an approver.
+ */
+export async function releaseClientMessageAsMachine(input: {
+  brokerageId: string; messageId: string; actor: { kind: string }; stampApprovedBy?: string | null; preparedRevision?: string | null; now?: Date
+}, client?: ReturnType<typeof createServiceClient>): Promise<{ ok: true; status: ClientMessageResult["status"]; grantId: string; revision: string } | { ok: false; reasons: string[] }> {
+  const supabase = client ?? createServiceClient()
+  const now = input.now ?? new Date()
+  const authority = await import("@/lib/kernel/approval-authority")
+  const gathered = await authority.gatherMachineReleaseFacts(supabase, { ...input, now })
+  if (!gathered.ok) return { ok: false, reasons: gathered.reasons }
+  const decision = authority.decideMachineRelease(gathered.facts)
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  if (decision.decision === "held") {
+    const holdReceipt = await withActionLedger({
+      brokerageId: input.brokerageId, action: authority.MACHINE_GRANT_ACTIONS.held, actor: { type: "manager", managerKey: "ai_isa" },
+      subject: { type: "agent_client_message", id: input.messageId },
+      idempotencyKey: `authority:machine_hold:${input.messageId}:${decision.revision}:${authority.approvalFingerprint({ r: decision.reasons, a: input.actor.kind })}`,
+      reasonCode: "NO_ACTION_NEEDED", reasonDetail: decision.reasons.join("; ").slice(0, 500),
+      detail: { revision: decision.revision, reasons: decision.reasons, asked_by: input.actor.kind, held_for: "a person on the decision card" },
+    }, async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }), {
+      settle: () => ({ status: "skipped", outcome: "held_for_a_person" }),
+      // A refused claim is not a recorded hold — the reasons say the hold left no receipt.
+      replay: (claim) => (claim.kind === "refused" ? { ok: false, error: claim.error } : { ok: true }),
+    }, { client: supabase, now })
+    if (holdReceipt && holdReceipt.ok === false) return { ok: false, reasons: [...decision.reasons, `the hold could not be recorded on the action ledger (${holdReceipt.error ?? "refused"})`] }
+    return { ok: false, reasons: decision.reasons }
+  }
+  const REASON: Record<string, import("@/lib/kernel/action-ledger").ActionReasonCode> = { deal_coordinator: "TRANSACTION_MILESTONE", listing_concierge: "SERVICE_NOTICE", shopping_agent: "BUYER_PROPERTY_MATCH" }
+  const claimed = await authority.decideWithClaim(supabase, {
+    brokerageId: input.brokerageId, actor: { type: "manager", managerKey: "ai_isa" },
+    resource: { kind: "client_message", id: input.messageId, revision: decision.revision }, verdict: "approve", action: authority.MACHINE_GRANT_ACTIONS.release,
+    detail: { grant_id: decision.grantId, grant_digest: decision.grantDigest, grant_revision: decision.grantRevision, machine_user_id: decision.machineUserId, purpose: gathered.message.agentKind, approved_by: null },
+    now,
+  }, async () => {
+    const res = await approveClientMessage(input.messageId, null, undefined, supabase, {
+      reasonCode: REASON[String(gathered.message.agentKind ?? "")] ?? "SERVICE_NOTICE",
+      reasonDetail: `AI ISA release under standing grant ${decision.grantId} (revision ${decision.grantRevision}) for message version ${decision.revision}`,
+    }, { brokerageId: input.brokerageId })
+    return { ok: res.status === "sent", status: res.status }
+  })
+  if (!claimed.ok) return { ok: false, reasons: [claimed.reason] }
+  return { ok: true, status: claimed.result.status, grantId: decision.grantId, revision: decision.revision }
 }

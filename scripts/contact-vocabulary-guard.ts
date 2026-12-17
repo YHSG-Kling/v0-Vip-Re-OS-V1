@@ -52,11 +52,17 @@ import { walkTs, rootRuntimeFiles } from "./runtime-roots"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
-import { stripComments } from "./strip-comments"
+import { blankStrings, stripComments } from "./strip-comments"
 import {
   CONTACT_TYPES,
+  CONTACT_TYPE_CHOICES,
   LIFETIME_CONTACT_TYPES,
   SPHERE_CONTACT_TYPES,
+  LIFETIME_ROSTER,
+  SPHERE_ROSTER,
+  contactRosterOrTerms,
+  isOnContactRoster,
+  classifyContactType,
   RETIRED_CONTACT_TYPES,
   LIFETIME_CUSTOMER_TYPE,
   canonicalContactType,
@@ -148,6 +154,50 @@ check("SPHERE_CONTACT_TYPES is entirely storable and is a superset of the lifeti
   SPHERE_CONTACT_TYPES.every(isStorableContactType)
   && LIFETIME_CONTACT_TYPES.every((t) => (SPHERE_CONTACT_TYPES as readonly string[]).includes(t)))
 
+// m1361 (APPLIED 2026-12-16; wave 159, lane CT): the owner's four ARE the CHECK — what a writer may produce
+// (CONTACT_TYPE_CHOICES) and what the database admits (CONTACT_TYPES) are one list, not two.
+check("CONTACT_TYPE_CHOICES (what a writer may produce) is EXACTLY CONTACT_TYPES (what the database admits)",
+  same(CONTACT_TYPE_CHOICES, CONTACT_TYPES),
+  `choices=[${[...CONTACT_TYPE_CHOICES].sort().join(",")}] types=[${[...CONTACT_TYPES].sort().join(",")}]`)
+
+console.log("\n[1a · the relationship rosters — a TYPE half and a TAG half (m1361)]")
+// m1361 moved sphere / referral_partner off contact_type onto a contacts.tags TAG. A roster is therefore two halves, and
+// each half is held to the thing that WRITES it: the type half to the CHECK, the tag half to the spelling the ONE
+// classifier (classifyContactType, which captureContact runs) files a legacy type as.
+const tagWrittenByClassifier = (tag: string) => {
+  const r = classifyContactType(tag)
+  return r.type === null && r.tags.includes(tag)
+}
+for (const [name, roster] of [["LIFETIME_ROSTER", LIFETIME_ROSTER], ["SPHERE_ROSTER", SPHERE_ROSTER]] as const) {
+  check(`${name}: every TYPE is storable (${roster.types.join(",")})`,
+    roster.types.length > 0 && roster.types.every(isStorableContactType),
+    roster.types.filter((t) => !isStorableContactType(t)).join(",") || "—")
+  check(`${name}: every TAG is the spelling classifyContactType files a legacy type as (${roster.tags.join(",")})`,
+    roster.tags.length > 0 && roster.tags.every(tagWrittenByClassifier),
+    roster.tags.filter((t) => !tagWrittenByClassifier(t)).join(",") || "—")
+  const terms = contactRosterOrTerms(roster)
+  const typeTerms = terms.filter((t) => t.startsWith("contact_type."))
+  const termTypes = typeTerms.flatMap((t) => /^contact_type\.in\.\(([^)]*)\)$/.exec(t)?.[1].split(",") ?? ["<unparsed>"])
+  check(`${name}: its PostgREST or-terms name only storable types and exactly its tags`,
+    termTypes.length === roster.types.length && termTypes.every(isStorableContactType)
+    && same(terms.filter((t) => t.startsWith("tags.cs.")).map((t) => t.slice("tags.cs.{".length, -1)), roster.tags)
+    && terms.length === typeTerms.length + roster.tags.length,
+    terms.join(" | "))
+}
+check("SPHERE_ROSTER is a superset of LIFETIME_ROSTER on both halves",
+  LIFETIME_ROSTER.types.every((t) => SPHERE_ROSTER.types.includes(t)) && LIFETIME_ROSTER.tags.every((t) => SPHERE_ROSTER.tags.includes(t)))
+check("isOnContactRoster: a lifetime_customer by TYPE, a 'sphere' TAG with type NULL, and a legacy 'sphere' TYPE are all on the lifetime roster",
+  isOnContactRoster(LIFETIME_ROSTER, { contact_type: LIFETIME_CUSTOMER_TYPE, tags: [] })
+  && isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: ["sphere"] })
+  && isOnContactRoster(LIFETIME_ROSTER, { contact_type: "sphere", tags: null }))
+check("POSITIVE CONTROL — isOnContactRoster refuses a buyer, an untagged NULL, and a referral partner on the LIFETIME roster",
+  !isOnContactRoster(LIFETIME_ROSTER, { contact_type: "buyer", tags: ["vip"] })
+  && !isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: null })
+  && !isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: ["referral_partner"] })
+  && isOnContactRoster(SPHERE_ROSTER, { contact_type: null, tags: ["referral_partner"] }))
+check("POSITIVE CONTROL — the tag-half check rejects a tag the classifier does not write ('buyer', 'vip')",
+  !tagWrittenByClassifier("buyer") && !tagWrittenByClassifier("vip"))
+
 console.log("\n[1b · the reader stays tolerant, the writer does not]")
 check("canonicalContactType maps every retired spelling onto its survivor",
   retired.every((r) => canonicalContactType(r) === RETIRED_CONTACT_TYPES[r]))
@@ -169,8 +219,20 @@ check("isLifetimeCustomerType agrees with each retired spelling's OWN mapping",
 check("isLifetimeCustomerType is false for a buyer/seller",
   !isLifetimeCustomerType("buyer") && !isLifetimeCustomerType("seller") && !isLifetimeCustomerType(null))
 check("isLifetimeRelationshipType covers the whole roster, and no more",
-  LIFETIME_CONTACT_TYPES.every(isLifetimeRelationshipType)
+  LIFETIME_CONTACT_TYPES.every((t) => isLifetimeRelationshipType(t))
   && !isLifetimeRelationshipType("buyer") && !isLifetimeRelationshipType("lead"))
+// m1361 (lane CT): the sphere left contact_type for contacts.tags, so the row predicate reads the ROSTER's two halves —
+// lifetime_customer by TYPE, or the 'sphere' TAG (from the row's tags, or the tag a legacy 'sphere' TYPE spelling reads as).
+// The legacy spelling keeps its pre-m1361 answer WITHOUT being mapped onto a type (canonicalContactType stays null).
+check("m1361: a legacy 'sphere' TYPE spelling still reads lifetime — through the TAG half, never as a type",
+  isLifetimeRelationshipType("sphere") && canonicalContactType("sphere") === null
+  && classifyContactType("sphere").type === null && classifyContactType("sphere").tags.includes("sphere"))
+check("m1361: a stored tag-only sphere contact (contact_type NULL, tags ∋ sphere) is lifetime when its tags are passed",
+  isLifetimeRelationshipType(null, ["sphere"]) && isLifetimeRelationshipType(undefined, ["vip", "sphere"]))
+check("m1361 CONTROL: the predicate is not 'any tag' — referral_partner / other tags / no tags are not lifetime",
+  !isLifetimeRelationshipType(null, ["referral_partner"]) && !isLifetimeRelationshipType("referral_partner")
+  && !isLifetimeRelationshipType(null, ["vip"]) && !isLifetimeRelationshipType(null, null)
+  && !isLifetimeRelationshipType("buyer", []) && !isLifetimeRelationshipType("other"))
 // Same §2 rewrite as above: a legacy row is not orphaned means each retired
 // spelling resolves as a lifetime relationship IFF its survivor is one — an
 // investor-typed legacy row resolves as a buyer, which is not orphaned either,
@@ -207,17 +269,25 @@ export interface RetiredHit { file: string; line: number; kind: "write" | "filte
  * of the database against a legacy spelling is the tolerant-reader behaviour this
  * vocabulary deliberately keeps.
  */
-export function scanRetiredContactTypes(rawSrc: string, file: string): RetiredHit[] {
+export function scanRetiredContactTypes(rawSrc: string, file: string, spellings: readonly string[] = retired): RetiredHit[] {
   const src = stripComments(rawSrc)
+  // A SPECIMEN IS NOT A CALL SITE (CLAUDE.md §2 — wave 159, lane CT): the filter/mutation CALL token (`.insert(`, `.eq(` …)
+  // must be CODE. Another guard's positive-control fixture holds the whole defect inside a string literal
+  // (scripts/doc-kernel-simulator.ts PASS 9 feeds its sweep 'await svc.from("contacts").insert({ … contact_type: "other" })'),
+  // and reading that as a live write accuses a guard of the very defect it exists to catch. The VALUES are still read
+  // from `src` — they are string literals by nature. `code` is the same text with string contents blanked, offsets intact.
+  const code = blankStrings(src)
+  const isCode = (i: number) => code[i] === src[i]
   const out: RetiredHit[] = []
   const lineOf = (i: number) => src.slice(0, i).split("\n").length
-  const alt = retired.map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
+  const alt = spellings.map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
   if (!alt) return out
 
   // Payload key inside a mutation argument.
   const writeRe = new RegExp(`\\.(?:insert|update|upsert)\\s*\\(([\\s\\S]{0,900}?)\\)`, "g")
   let m: RegExpExecArray | null
   while ((m = writeRe.exec(src))) {
+    if (!isCode(m.index)) continue
     const payload = m[1]
     const keyRe = new RegExp(`\\bcontact_type\\s*:\\s*["'](${alt})["']`, "g")
     let k: RegExpExecArray | null
@@ -229,10 +299,11 @@ export function scanRetiredContactTypes(rawSrc: string, file: string): RetiredHi
 
   // Filters.
   const eqRe = new RegExp(`\\.(?:eq|neq)\\(\\s*["']contact_type["']\\s*,\\s*["'](${alt})["']\\s*\\)`, "g")
-  while ((m = eqRe.exec(src))) out.push({ file, line: lineOf(m.index), kind: "filter", value: m[1], text: m[0] })
+  while ((m = eqRe.exec(src))) if (isCode(m.index)) out.push({ file, line: lineOf(m.index), kind: "filter", value: m[1], text: m[0] })
 
   const inRe = /\.in\(\s*["']contact_type["']\s*,\s*\[([^\]]*)\]/g
   while ((m = inRe.exec(src))) {
+    if (!isCode(m.index)) continue
     const litRe = new RegExp(`["'](${alt})["']`, "g")
     let l: RegExpExecArray | null
     while ((l = litRe.exec(m[1]))) out.push({ file, line: lineOf(m.index), kind: "filter", value: l[1], text: m[0] })
@@ -240,11 +311,12 @@ export function scanRetiredContactTypes(rawSrc: string, file: string): RetiredHi
 
   const orRe = /\.or\(\s*["'`]([^"'`\n]*)["'`]/g
   while ((m = orRe.exec(src))) {
+    if (!isCode(m.index)) continue
     for (const clause of m[1].split(",")) {
       const parts = clause.split(".")
       if (parts.length >= 3 && parts[0] === "contact_type" && (parts[1] === "eq" || parts[1] === "neq")) {
         const v = parts.slice(2).join(".")
-        if (retired.includes(v)) out.push({ file, line: lineOf(m.index), kind: "filter", value: v, text: clause })
+        if (spellings.includes(v)) out.push({ file, line: lineOf(m.index), kind: "filter", value: v, text: clause })
       }
     }
   }
@@ -264,7 +336,7 @@ check("accepts the SURVIVOR in all four shapes",
   scanRetiredContactTypes(
     `svc.from("contacts").update({ contact_type: "lifetime_customer" })\n` +
     `q.eq("contact_type", "lifetime_customer")\n` +
-    `q.in("contact_type", ["lifetime_customer", "sphere"])\n` +
+    `q.in("contact_type", ["lifetime_customer", "buyer"])\n` +
     `q.or("contact_type.eq.lifetime_customer")`, "t").length === 0)
 check("does NOT flag a tolerant READER comparing a stored value to a legacy spelling",
   scanRetiredContactTypes(`if (c.contact_type === "past_client") return "homeowner"`, "t").length === 0)
@@ -272,6 +344,9 @@ check("does NOT flag nurture_status, which is a different column with no CHECK",
   scanRetiredContactTypes(`q.or("nurture_status.eq.past_client")`, "t").length === 0)
 check("never reads its own documentation",
   scanRetiredContactTypes(`// q.eq("contact_type", "past_client")`, "t").length === 0)
+check("never reads a SPECIMEN held in a string literal — and the same text as code IS read (positive control)",
+  scanRetiredContactTypes(`check(scan('svc.from("contacts").update({ contact_type: "past_client" })'))`, "t").length === 0
+  && scanRetiredContactTypes(`svc.from("contacts").update({ contact_type: "past_client" })`, "t").length === 1)
 
 const files: string[] = []
 for (const d of ["app", "lib", "services", "scripts", "components", "hooks", "contexts", "constants", "workflows"]) {
@@ -296,6 +371,38 @@ console.log(`    variable rather than a literal is invisible here, as is one ass
 check(`no retired contact_type spelling reaches Postgres (${hits.length} found)`,
   hits.length === 0,
   hits.slice(0, 10).map((h) => `${h.file}:${h.line} ${h.kind} "${h.value}"`).join("; "))
+
+// m1361 (wave 159, lane CT): the four spellings m1361 took OUT of the CHECK without a survivor TYPE (sphere and
+// referral_partner became a TAG, vendor a not-a-consumer refusal, other NULL — lib/contact-types.ts' m1361 tombstone).
+// They are not RETIRED spellings (RETIRED maps a spelling onto a type; these map onto none), so the scan above cannot see
+// them — yet a write of one is refused (23514) and a filter on one matches nothing, both resolved in silence. Same finder,
+// same two shapes. The list is held to the live cache below, so a value the database still admits cannot sit in it.
+const M1361_NO_TYPE = ["sphere", "referral_partner", "vendor", "other"] as const
+check("every m1361 no-type spelling is REFUSED by the live CHECK (the list cannot read as enforced while admitted)",
+  M1361_NO_TYPE.every((v) => !liveContactType.includes(v) && !isStorableContactType(v)),
+  M1361_NO_TYPE.filter((v) => liveContactType.includes(v) || isStorableContactType(v)).join(",") || "—")
+check("every m1361 no-type spelling is still READ (classifyContactType: type NULL — a tag, a refusal, or nothing)",
+  M1361_NO_TYPE.every((v) => classifyContactType(v).type === null))
+check("POSITIVE CONTROL · the same finder flags an m1361 no-type spelling in a write, an .eq, an .in and an .or",
+  scanRetiredContactTypes(
+    `svc.from("contacts").insert({ contact_type: "sphere" })\n` +
+    `q.eq("contact_type", "vendor")\n` +
+    `q.in("contact_type", ["lifetime_customer", "referral_partner"])\n` +
+    `q.or("contact_type.eq.other,nurture_status.eq.closed")`, "t", M1361_NO_TYPE).length === 4)
+check("does NOT flag the roster's TAG arm, which is the survivor (tags.cs.{sphere})",
+  scanRetiredContactTypes(`q.or("contact_type.in.(lifetime_customer),tags.cs.{sphere}")`, "t", M1361_NO_TYPE).length === 0)
+const noTypeHits: RetiredHit[] = []
+for (const f of files) {
+  let src = ""
+  try { src = readFileSync(f, "utf8") } catch { continue }
+  const rel = relative(ROOT, f).replace(/\\/g, "/")
+  if (rel === "scripts/contact-vocabulary-guard.ts") continue
+  if (!/sphere|referral_partner|vendor|other/.test(src)) continue
+  noTypeHits.push(...scanRetiredContactTypes(src, rel, M1361_NO_TYPE))
+}
+check(`no m1361 no-type contact_type spelling reaches Postgres (${noTypeHits.length} found, same ${files.length}-file corpus)`,
+  noTypeHits.length === 0,
+  noTypeHits.slice(0, 10).map((h) => `${h.file}:${h.line} ${h.kind} "${h.value}"`).join("; "))
 
 // ─── 3. the lifetime-customer promotion invariant ────────────────────────────
 console.log("\n[3 · promotion writers — contact_type and lifecycle_state are one fact in two columns]")
@@ -376,22 +483,21 @@ check("EVERY ads-eligible persona ships a template — luxury is not a special c
 check("POSITIVE CONTROL — the template finder reports a MISS for a persona that has none",
   !FB_AUDIENCE_TEMPLATES.some((t) => t.id === "persona_not_a_persona"))
 
-// The two axes overlap in exactly ONE place, by design: both vocabularies carry the
-// catch-all `other`, which names the absence of an answer on whichever axis it sits on
-// rather than a shared meaning. Every OTHER collision would be the m531 defect — a
-// contact TYPE stored in the persona column — so the assertion is written to allow that
-// one word and nothing else.
-const AXIS_CATCH_ALL = "other"
-check("the two axes do not overlap, apart from the shared catch-all `other`",
-  CAMPAIGN_PERSONAS.every((p) => p === AXIS_CATCH_ALL || !(CONTACT_TYPES as readonly string[]).includes(p)),
-  CAMPAIGN_PERSONAS.filter((p) => p !== AXIS_CATCH_ALL && (CONTACT_TYPES as readonly string[]).includes(p)).join(",") || "—")
-// The control runs on a SYNTHETIC list, not on [...CAMPAIGN_PERSONAS, "sphere"]
+// The two axes do not overlap AT ALL. Until m1361 they shared one word by design — the catch-all `other`, which both
+// vocabularies carried — and this assertion allowed that one word and nothing else. m1361 (APPLIED 2026-12-16) took
+// `other` out of contact_type (an unknown type is NULL, "Type not set"), so the allowance had nothing left to allow and
+// is gone: the assertion is now STRICTER, not weaker. Any collision is the m531 defect — a contact TYPE stored in the
+// persona column.
+check("the two axes do not overlap (m1361 removed the one shared catch-all, `other`, from contact_type)",
+  CAMPAIGN_PERSONAS.every((p) => !(CONTACT_TYPES as readonly string[]).includes(p)),
+  CAMPAIGN_PERSONAS.filter((p) => (CONTACT_TYPES as readonly string[]).includes(p)).join(",") || "—")
+// The control runs on a SYNTHETIC list, not on [...CAMPAIGN_PERSONAS, <a type>]
 // (§2 — that spelling derived the expected count from the live rosters, so any
 // real overlap the assertion above reports also broke the control, and a broken
 // control reads as a broken finder). The finder is proven on fixed input.
 check("POSITIVE CONTROL — that overlap scanner catches a contact TYPE wearing a persona label",
-  (["first_time", "sphere", AXIS_CATCH_ALL] as readonly string[])
-    .filter((p) => p !== AXIS_CATCH_ALL && (CONTACT_TYPES as readonly string[]).includes(p)).length === 1)
+  (["first_time", "lifetime_customer"] as readonly string[])
+    .filter((p) => (CONTACT_TYPES as readonly string[]).includes(p)).length === 1)
 
 // ─── 5. the four subscription tiers ──────────────────────────────────────────
 console.log("\n[5 · the FOUR subscription tiers — all paying, seats 2/5/50/unlimited]")

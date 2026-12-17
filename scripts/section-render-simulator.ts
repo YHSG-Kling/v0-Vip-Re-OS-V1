@@ -6,7 +6,7 @@
  *
  *   Layer 2 (live, gated): seed a CMA report + comparables + a listing
  *   presentation, materialize the drip (which auto-renders the CMA section),
- *   and assert the CMA section carries a queued CMAReel render whose input_props
+ *   and assert the CMA section carries a queued pre-meeting ListingSectionReel (wave 158; was CMAReel) whose input_props
  *   are SELLER-SAFE (no suggested-price leak). Also proves the
  *   'start_prelisting_drip' marketing-agent action type is accepted (the
  *   Command-Center trigger). Self-cleans via FK cascade + explicit deletes.
@@ -83,17 +83,18 @@ async function main() {
     check("most sections got an animated render attached", withRender.length >= 5, `${withRender.length}/${secs.length}`)
     for (const s of withRender) cleanup.push({ table: "remotion_composition_renders", col: "id", val: s.render_id! })
 
-    // CMA section → seller-safe CMAReel.
+    // CMA section → WAVE 158 (158E): the PRE-MEETING ListingSectionReel (counts, sale dates, days on market — no price).
+    // The priced CMAReel is the meeting's (renderMeetingCmaReelForPresentation) and is never attached to a touch.
     const cmaSection = secs.find((s) => s.section_key === "cma")
     check("CMA section rendered", !!cmaSection?.render_id)
     renderId = cmaSection?.render_id ?? null
     if (renderId) {
       const { data: render } = await svc.from("remotion_composition_renders")
         .select("composition_id, render_status, input_props").eq("id", renderId).single()
-      check("CMA section render targets CMAReel + queued", (render as any)?.composition_id === "CMAReel" && (render as any)?.render_status === "queued")
+      check("CMA section render is the pre-meeting ListingSectionReel (not the priced CMAReel) + queued", (render as any)?.composition_id === "ListingSectionReel" && (render as any)?.render_status === "queued")
       const props = (render as any)?.input_props ?? {}
       check("CMA section render is SELLER-SAFE (no price leak)", findSuggestedPriceLeaks(props).length === 0, JSON.stringify(findSuggestedPriceLeaks(props)))
-      check("CMA section render omits the subject value bar", Array.isArray(props.comps) && props.comps.every((c: any) => c.isSubject !== true))
+      check("CMA section render carries no comparable rows at all (no comps array, so no sale/list/adjusted price)", props.comps === undefined)
     }
 
     // A non-CMA section → branded ListingSectionReel.

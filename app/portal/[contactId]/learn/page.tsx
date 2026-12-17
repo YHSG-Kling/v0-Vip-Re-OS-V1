@@ -25,7 +25,6 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { getLessonFeed } from "@/app/actions/portal-education"
 import { logPortalAccess } from "@/lib/kernel/portal"
-import { getPersonaMessagingGuidelines } from "@/lib/buyer-search/persona-inference"
 import LearnClient from "./learn-client"
 import { Skeleton } from "@/app/components/ui/skeleton"
 import { BookOpen } from "lucide-react"
@@ -81,10 +80,10 @@ export default async function LearnPage({ params, searchParams }: LearnPageProps
     redirect("/portal?error=contact_not_found")
   }
 
-  // Derive persona guidelines for tone-aware framing
-  const personaGuidelines = contact.contact_persona
-    ? getPersonaMessagingGuidelines(contact.contact_persona as any)
-    : getPersonaMessagingGuidelines("first_time_buyer")
+  // WAVE 159 QZ20 — TOMBSTONE: a "Focus area:" line here printed getPersonaMessagingGuidelines' first WRITER emphasis
+  // (lib/buyer-search/persona-inference.ts:221), defaulting to 'first_time_buyer', so a buyer who never said so read "Focus
+  // area: neighborhood safety". The person's focus is said from their own kernel persona in PortalPersonaGuide
+  // (app/components/portal/milestone-education-panel.tsx:56); the lessons below are gated by their milestone.
 
   // Map buyer_stage to a plain-language stage label
   const STAGE_LABEL_MAP: Record<string, string> = {
@@ -107,9 +106,6 @@ export default async function LearnPage({ params, searchParams }: LearnPageProps
     STAGE_LABEL_MAP[contact.contact_type ?? ""] ||
     "Your Journey"
 
-  // Persona emphasis line — first emphasis item if available
-  const personaEmphasis = personaGuidelines.emphasisOn?.[0] ?? null
-
   // Get initial lesson feed
   const feed = await getLessonFeed(contactId)
 
@@ -126,11 +122,6 @@ export default async function LearnPage({ params, searchParams }: LearnPageProps
         <p className="text-muted-foreground mt-1">
           {stageLabel} — Here&apos;s what you need to know
         </p>
-        {personaEmphasis && (
-          <p className="text-xs text-primary/70 mt-1">
-            Focus area: {personaEmphasis}
-          </p>
-        )}
       </div>
 
       <Suspense fallback={<LearnSkeleton />}>

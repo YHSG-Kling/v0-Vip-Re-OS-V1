@@ -7,10 +7,14 @@
 // status moves draft → live ONLY through the human mark-as-launched action.
 
 import { createClient } from "@/lib/supabase/server"
+import { createServiceClient } from "@/lib/supabase/service"
 import {
   stageCtvCampaign,
   launchCtvCampaignOnVibe,
   launchTvCampaign,
+  ctvLaunchPolicyCheck,
+  forkCtvCampaignToCompliantGeography,
+  approveCtvCampaignVersion,
   CTV_TV_PLATFORMS,
   type CtvLaunchPackage,
   type CtvTargeting,
@@ -104,13 +108,24 @@ export async function markCtvCampaignLaunchedAction(
   if (campaign.status !== "draft") {
     return { success: false, error: `Campaign status is '${campaign.status}', only drafts can be marked launched` }
   }
+  // DG-07 (wave 159, lane Y10 — G159-N21): this door flipped ANY draft to live, so a legacy ZIP-targeted spot — refused by
+  // every provider door — could still be recorded as broadcasting, and a corrected version could ride the earlier spot's
+  // approval. It now asks the SAME launch policy the provider doors and the schedule door ask (the housing rule on the
+  // staged geography; a forked version's own approval of its current revision). Gate first (the session above), then the
+  // service client for the approval read.
+  const policy = await ctvLaunchPolicyCheck({ campaignId, brokerageId: actor.brokerageId, client: createServiceClient() })
+  if (!policy.ok) return { success: false, error: `Not marked launched: ${policy.reason}` }
 
-  const { error: updateError } = await supabase
+  // An UPDATE that matches nothing also resolves (§3): count what came back, and only a draft moves.
+  const { data: flipped, error: updateError } = await supabase
     .from("ad_campaigns")
     .update({ status: "live", updated_at: new Date().toISOString() })
     .eq("id", campaignId)
     .eq("brokerage_id", actor.brokerageId)
+    .eq("status", "draft")
+    .select("id")
   if (updateError) return { success: false, error: updateError.message }
+  if (!flipped || flipped.length !== 1) return { success: false, error: "The campaign was not marked launched — it is no longer a draft, or your access to it changed" }
 
   const kernelEmit = await import("@/lib/kernel/emit")
   const { error: eventError } = kernelEmit.asWriteResult(await kernelEmit.emitKernelEvent({
@@ -178,4 +193,48 @@ export async function dispatchCtvCampaignAction(
     actorUserId: actor.userId,
     launchedVia: "provider_api",
   })
+}
+
+/**
+ * DG-07 (wave 159, lane Y10 — G159-N21): make a city/region VERSION of a legacy TV spot that still targets ZIP codes. The
+ * original stays exactly as it is (and stays refused); the new draft runs the housing rule again and needs its own approval
+ * (approveCtvCampaignVersionAction) before any launch door broadcasts it. Tenant and person are the session's.
+ */
+export async function forkCtvCampaignAction(input: {
+  campaignId: string
+  dmas?: string[]
+  cities?: string[]
+  campaignName?: string
+}): Promise<{ success: boolean; error?: string; campaignId?: string; version?: number; approvers?: string }> {
+  const { actor, error } = await requireActor()
+  if (!actor) return { success: false, error }
+  // Ownership with the user-scoped client first (the caller must be able to SEE the spot), then the service path.
+  const supabase = await createClient()
+  const { data: seen, error: seenErr } = await supabase
+    .from("ad_campaigns").select("id").eq("id", input.campaignId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (seenErr) return { success: false, error: seenErr.message }
+  if (!seen) return { success: false, error: "Campaign not found" }
+  const r = await forkCtvCampaignToCompliantGeography({
+    campaignId: input.campaignId, brokerageId: actor.brokerageId, actorUserId: actor.userId,
+    targeting: { dmas: input.dmas ?? [], cities: input.cities ?? [] }, campaignName: input.campaignName,
+  })
+  if (!r.ok) return { success: false, error: r.reason }
+  return { success: true, campaignId: r.campaignId, version: r.version, approvers: r.approvers }
+}
+
+/**
+ * DG-07: the signed-in person approves THIS revision of a corrected TV spot version — refused unless the approval rule
+ * (lib/kernel/approval-authority.ts requirePublishApprover, asset kind tv_spot) admits them. The approver is the session's
+ * user, never an input.
+ */
+export async function approveCtvCampaignVersionAction(campaignId: string): Promise<{ success: boolean; error?: string }> {
+  const { actor, error } = await requireActor()
+  if (!actor) return { success: false, error }
+  const supabase = await createClient()
+  const { data: seen, error: seenErr } = await supabase
+    .from("ad_campaigns").select("id").eq("id", campaignId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (seenErr) return { success: false, error: seenErr.message }
+  if (!seen) return { success: false, error: "Campaign not found" }
+  const r = await approveCtvCampaignVersion({ campaignId, brokerageId: actor.brokerageId, approverUserId: actor.userId })
+  return r.ok ? { success: true } : { success: false, error: r.reason }
 }

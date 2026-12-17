@@ -34,7 +34,7 @@ function fmtLastLogin(iso: string | null): string {
   return `${Math.round(ms / 86_400_000)}d ago`
 }
 
-export function TenantUsersPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantUsersPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const router = useRouter()
   const [users, setUsers] = useState<TenantUserRow[]>([])
   const [invites, setInvites] = useState<TenantInviteRow[]>([])
@@ -52,18 +52,18 @@ export function TenantUsersPanel({ brokerageId }: { brokerageId: string }) {
   const [searching, setSearching] = useState(false)
 
   function refresh() {
-    listTenantUsersAction(brokerageId).then((r) => {
+    listTenantUsersAction(brokerageId, grantId).then((r) => {
       if (r.ok) { setUsers(r.users); setInvites(r.invites); setTeams(r.teams); setPlanTier(r.planTier) } else setErr(r.error)
       setLoading(false)
     })
   }
-  useEffect(refresh, [brokerageId])
+  useEffect(refresh, [brokerageId, grantId])
 
   async function runSearch() {
     setSearchErr(null)
     setSearching(true)
     try {
-      const r = await searchUsersByEmailAction(searchQ)
+      const r = await searchUsersByEmailAction(searchQ, { brokerageId, grantId })
       if (r.ok) setSearchHits(r.hits)
       else { setSearchHits(null); setSearchErr(r.error) }
     } finally {
@@ -73,11 +73,11 @@ export function TenantUsersPanel({ brokerageId }: { brokerageId: string }) {
 
   function setStatus(userId: string, status: "active" | "suspended") {
     setErr(null)
-    startTransition(async () => { const r = await setTenantUserStatusAction({ userId, status }); if (!r.ok) setErr(r.error ?? "Failed"); refresh() })
+    startTransition(async () => { const r = await setTenantUserStatusAction({ userId, status, brokerageId, grantId }); if (!r.ok) setErr(r.error ?? "Failed"); refresh() })
   }
   function invite(action: "resend" | "revoke", id: string) {
     setErr(null)
-    startTransition(async () => { const r = action === "resend" ? await resendTenantInviteAction(id) : await revokeTenantInviteAction(id); if (!r.ok) setErr(r.error ?? "Failed"); refresh() })
+    startTransition(async () => { const r = action === "resend" ? await resendTenantInviteAction(id, { brokerageId, grantId }) : await revokeTenantInviteAction(id, { brokerageId, grantId }); if (!r.ok) setErr(r.error ?? "Failed"); refresh() })
   }
   // User-granular impersonation. The server action resolves the landing route:
   // staff targets land on /dashboard (entry router); a user_type='contact' target
@@ -85,10 +85,9 @@ export function TenantUsersPanel({ brokerageId }: { brokerageId: string }) {
   function enterAs(userId: string, mode: "full" | "read_only") {
     setErr(null)
     startTransition(async () => {
-      const r = await enterTenantAction({
-        brokerageId, targetUserId: userId, mode,
-        reason: mode === "read_only" ? "god-console view-as-user" : "god-console enter-as-user",
-      })
+      // WAVE 159 ROUND QZ (QP, QZ06): no hard-coded reason ("god-console view-as-user" / "god-console enter-as-user" used to
+      // be the whole record). The page's recorded support grant goes instead; the server writes the reason from it.
+      const r = await enterTenantAction({ brokerageId, targetUserId: userId, mode, grantId })
       if (!r.ok) { setErr(r.error ?? "Failed to start impersonation"); return }
       router.push(r.redirectTo ?? "/dashboard")
     })
@@ -100,7 +99,7 @@ export function TenantUsersPanel({ brokerageId }: { brokerageId: string }) {
       // produces: sent only where the question is asked (inviteProductionQuestion,
       // wave 82E) — the action has read it since 79A/80A; the form never sent it.
       const q = inviteProductionQuestion(addForm.userType, planTier)
-      const r = await createTenantUserAction({ brokerageId, email: addForm.email, firstName: addForm.firstName, lastName: addForm.lastName, userType: addForm.userType, ...(q.asked ? { produces: !addForm.nonProducing } : {}) })
+      const r = await createTenantUserAction({ brokerageId, email: addForm.email, firstName: addForm.firstName, lastName: addForm.lastName, userType: addForm.userType, grantId, ...(q.asked ? { produces: !addForm.nonProducing } : {}) })
       if (!r.ok) { setErr(r.error ?? "Failed to create user") } else {
         setAddOk(`Invited ${addForm.email} as ${addForm.userType}`)
         setAddForm({ email: "", firstName: "", lastName: "", userType: "agent", nonProducing: false })

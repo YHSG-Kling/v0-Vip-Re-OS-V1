@@ -2,7 +2,7 @@
 //
 // THE TV-AD-READY SPECIFICATION AND ITS EVALUATOR (wave 143, lane 143F; owner 2026-10-22: "videos are also created
 // for TV ads"). PURE — no I/O, no ffmpeg, no server-only — so the numbers are proven without rendering a frame.
-// The measuring half is lib/video/tv-spot-measure.ts and the mastering half lib/video/tv-spot-master.ts; the door that records the result on the asset is
+// The measuring half is lib/remotion/music-mixer.ts (measureTvSpotFile) and the mastering half lib/video/tv-spot-master.ts; the door that records the result on the asset is
 // lib/video/tv-spot-produce.ts.
 //
 // WHAT "TV-READY" MEANS HERE, AND WHAT IT DOES NOT. A finished social/web reel is mastered for the feed: -14 LUFS

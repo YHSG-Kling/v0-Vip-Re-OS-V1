@@ -77,7 +77,7 @@ OUTPUT CONTRACT (typed JSON — the schema you were given)
 - call_to_action: one concrete, low-pressure offer.
 
 COMPLIANCE BOUNDARY (Fair Housing Act — this is public housing marketing)
-Describe homes, prices, supply and pace — never people. Do not describe or imply the race, colour, religion, national origin,
+Describe homes, prices, supply and pace — never people. Do not describe or imply the race, color, religion, national origin,
 sex, disability or familial status of residents or buyers; no "family-friendly", "great for young professionals", "ideal for
 retirees", "exclusive", "safe neighbourhood", school quality or ratings, religious landmarks, or crime. Name a school district
 only as "within <District>" if it is in the facts (it never is here — so don't). No guarantees, no forecasts stated as fact

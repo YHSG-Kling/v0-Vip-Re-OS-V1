@@ -97,7 +97,7 @@ const WRAPPED: Record<string, string> = {
   "app/actions/settings/manage-notification-rules.ts#editRule": "tenant.notification_rule.update",
   "app/actions/settings/manage-notification-rules.ts#removeRule": "tenant.notification_rule.delete",
   "app/actions/settings/update-global-settings.ts#updateGlobalSettings": "tenant.global_settings.update",
-  "app/actions/settings/update-notification-rules.ts#updateNotificationRules": "tenant.notification_rule.toggle",
+  "app/actions/settings/manage-notification-rules.ts#updateNotificationRules": "tenant.notification_rule.toggle", // wave 159 (159P): merged here
 }
 /** A row whose write is reached THROUGH another export / function that carries the receipt (row → [file#fn, its action]). */
 const DELEGATE: Record<string, [string, string]> = {
@@ -105,16 +105,17 @@ const DELEGATE: Record<string, [string, string]> = {
   "app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts#runBatchReadinessCheck": ["app/actions/campaign-readiness.ts#batchEvaluateContentReadiness", "marketing.readiness_evaluation.record_batch"],
   "app/actions/content-approval-workflow.ts#evaluateContentWorkflow": ["app/actions/content-approval-workflow.ts#evaluateContentApproval", "content.approval_signal.record"],
   // The settings READS write only the once-per-brokerage seed — its receipt sits on the seed insert (getGlobalSettings → kernel).
-  "app/actions/settings/get-global-settings.ts#getGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"],
+  "app/actions/settings/global-settings-actions.ts#getGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"], // wave 159 (159P): get-global-settings.ts merged here
   "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"],
 }
-/** What the delegate row calls by name (the kernel barrel names the seed's caller `getGlobalSettings`). */
+/** What the delegate row calls by name. Wave 159 (159P): both settings doors now run ONE reader, readActingGlobalSettings, which
+ *  calls the kernel's getGlobalSettings (imported as kernelGetGlobalSettings); the runtime block below still drives the seed. */
 const DELEGATE_CALLS: Record<string, string> = {
   "app/actions/portal-buyer-financial.ts#uploadBuyerFinancialFromPortalAction": "uploadFinancialVerificationDocument",
   "app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts#runBatchReadinessCheck": "batchEvaluateContentReadiness",
   "app/actions/content-approval-workflow.ts#evaluateContentWorkflow": "evaluateContentApproval",
-  "app/actions/settings/get-global-settings.ts#getGlobalSettings": "kernelGetGlobalSettings",
-  "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": "getGlobalSettings",
+  "app/actions/settings/global-settings-actions.ts#getGlobalSettings": "readActingGlobalSettings",
+  "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": "readActingGlobalSettings",
 }
 const ROW_COUNT = 57
 const NAME_RE = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/
@@ -228,6 +229,11 @@ stubModule("@/lib/ai", `export * from ${JSON.stringify(pathToFileURL(join(ROOT, 
 stubModule("@/lib/kernel/notification-engine", `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/notification-engine.ts")).href)}; export async function processKernelEvent() { globalThis.__R19.event++; return { ok: true } }`)
 stubModule("next/cache", "export const revalidatePath = () => {}; export const revalidateTag = () => {}; export const unstable_cache = (f) => f; export const unstable_noStore = () => {}")
 stubModule("next/headers", "export const cookies = async () => ({ get: () => undefined, getAll: () => [], has: () => false, set: () => {}, delete: () => {} }); export const headers = async () => new Headers()")
+// THE INVITATION SENDER (wave 159, integrator): since lane 159X2 (X2-06) sendOpenHouseInvites marks a row sent — and succeeds —
+// only when the ONE invitation sender returns a provider message id. That sender's own gates (consent, suppression, the CAN-SPAM
+// footer) are driven in test:wave159-x2; HERE only the provider leg is simulated and counted, so this driver still measures what it
+// exists for: one visible receipt per call. A REAL send refused by its gates settles the receipt failed — see X2's guard.
+stubModule("@/lib/communications/send-invitation", `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/communications/send-invitation.ts")).href)}; export async function sendOpenHouseInvitation(p) { const s = globalThis.__R19; s.invites = (s.invites ?? 0) + 1; return { success: true, email: { delivered: true, messageId: "SIMULATED-INV-" + String(p?.contactId ?? "").slice(-4) } } }`)
 
 const B = "b1550000-0000-4000-8000-0000000000f9"
 const B2 = "b2550000-0000-4000-8000-0000000000f9" // another tenant, for the negatives
@@ -291,7 +297,7 @@ const DRIVERS: Driver[] = [
     seed: { client_documents: [] }, patch: okStorage, call: (m) => m.uploadFinancialVerificationDocument({ contactId: C, fileName: "preapproval.pdf", contentType: "application/pdf", base64: Buffer.from("%PDF-1.4 canary").toString("base64"), docCategory: "pre_approval_letter" }), failCol: { client_documents: ["doc_category"] } },
   { module: "app/actions/settings/manage-notification-rules.ts", label: "createRule", action: "tenant.notification_rule.create", risk: "LOW_RISK_WRITE", subject: "",
     seed: { notification_rules: [] }, call: (m) => m.createRule({ rule_name: "Hot lead", trigger_event: "lead_created", notification_type: "email", recipient_role: "agent", is_active: true }), failCol: { notification_rules: ["rule_name"] } },
-  { module: "app/actions/settings/update-notification-rules.ts", label: "updateNotificationRules", action: "tenant.notification_rule.toggle", risk: "LOW_RISK_WRITE", subject: X,
+  { module: "app/actions/settings/manage-notification-rules.ts", label: "updateNotificationRules", action: "tenant.notification_rule.toggle", risk: "LOW_RISK_WRITE", subject: X,
     seed: { notification_rules: [{ id: X, brokerage_id: B, rule_name: "Hot lead", trigger_event: "lead_created", notification_type: "email", recipient_role: "agent", is_active: true }] }, call: (m) => m.updateNotificationRules(X, { is_active: false }), failCol: { notification_rules: ["is_active"] } },
   { module: "app/actions/onboarding/onboarding-steps-admin-actions.ts", label: "createBrokerageStep", action: "onboarding.brokerage_step.create", risk: "LOW_RISK_WRITE", subject: "",
     seed: { onboarding_steps: [] }, call: (m) => m.createBrokerageStep({ day_number: 1, step_order: 1, step_key: `k-${Math.random().toString(36).slice(2, 8)}`, step_name: "Read the handbook", category: "training", required: true }), failCol: { onboarding_steps: ["step_name"] } },
@@ -305,7 +311,7 @@ const DRIVERS: Driver[] = [
     seed: { listing_marketing_tiers: [{ id: X, brokerage_id: B, tier_name: "Core", min_price: null, max_price: null, is_active: true, description: null }], tier_budgets: [{ id: "tb-1", tier_id: X, channel_type: "social", default_budget: 250 }] },
     call: (m) => m.assignTierToListing(L, B, U), failCol: { listings: ["marketing_budget"] } },
   { module: "app/actions/marketing-studio.ts", label: "createCampaign", action: "marketing.campaign.create", risk: "LOW_RISK_WRITE", subject: "",
-    seed: { marketing_campaigns: [] }, call: (m) => m.createCampaign({ campaignName: "Spring", campaignType: "brand" }), failCol: { marketing_campaigns: ["campaign_name"] } },
+    seed: { marketing_campaigns: [] }, call: (m) => m.createCampaign({ campaignName: "Spring", campaignType: "social" /* a type the live CHECK accepts — "brand" never was one, and the door now refuses it in words before the insert (wave 159) */ }), failCol: { marketing_campaigns: ["campaign_name"] } },
   { module: "app/actions/portal-buyer-financial.ts", label: "uploadBuyerFinancialFromPortalAction (the buyer, through the shared door)", action: "buyer.financial_document.upload", risk: "LOW_RISK_WRITE", subject: C,
     seed: { users: [{ id: U, brokerage_id: null, user_type: "client", platform_role: null, email: "client@wave140-canary.test" }], contacts: [{ id: C, brokerage_id: B, agent_id: A, contact_user_id: U, email: "client@wave140-canary.test", first_name: "Cleo", last_name: "Client" }], client_documents: [] },
     patch: okStorage, call: (m) => m.uploadBuyerFinancialFromPortalAction({ contactId: C, fileName: "pof.pdf", contentType: "application/pdf", base64: Buffer.from("%PDF-1.4 canary").toString("base64"), docCategory: "proof_of_funds" }), failCol: { client_documents: ["doc_category"] } },
@@ -398,7 +404,7 @@ async function driven(): Promise<void> {
 
   // ── the settings seed: two READS of a fresh brokerage → ONE receipt (the seed happens once); a refused seed settles failed ──
   {
-    const m = await import(join(ROOT, "app/actions/settings/get-global-settings.ts"))
+    const m = await import(join(ROOT, "app/actions/settings/global-settings-actions.ts")) // wave 159 (159P): get-global-settings.ts merged here
     const svc = canaryClient({ ...baseSeed(), global_settings: [] })
     setSvc(svc); setSessionUser(svc, U)
     await settle(() => m.getGlobalSettings()); await settle(() => m.getGlobalSettings())
@@ -416,7 +422,7 @@ async function driven(): Promise<void> {
     await settle(() => f.fetchGlobalSettings()); await settle(() => m.getGlobalSettings())
     const viaFetch = ledger(fresh, "tenant.global_settings.seed")
     check("fetchGlobalSettings then getGlobalSettings on a fresh brokerage → ONE seed receipt between them", viaFetch.length === 1 && viaFetch[0].status === "executed", `rows=${viaFetch.length}`)
-    drivenModules.add("lib/kernel/global-settings.ts"); drivenModules.add("app/actions/settings/get-global-settings.ts"); drivenModules.add("app/actions/settings/global-settings-actions.ts")
+    drivenModules.add("lib/kernel/global-settings.ts"); drivenModules.add("app/actions/settings/global-settings-actions.ts")
   }
 
   // ── the gate FIXES, each with its negative ──

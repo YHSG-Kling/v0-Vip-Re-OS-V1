@@ -11,10 +11,7 @@ import { resolveTenantAdmin } from "@/lib/auth/resolve-user-role"
 // (resolveTenantAdmin) is unchanged and evaluates the IMPERSONATED identity —
 // the investigator inherits that seat's authority, never exceeds it.
 import { resolveActingContext, resolveWriteContext } from "@/lib/platform/acting-context"
-import {
-  getGlobalSettings,
-  type GlobalSettingsRow,
-} from "@/lib/kernel"
+import { getGlobalSettings as kernelGetGlobalSettings, type GlobalSettingsRow } from "@/lib/kernel/global-settings"
 
 export interface WidgetScope {
   owner_type: "brokerage" | "team" | "agent"
@@ -22,14 +19,67 @@ export interface WidgetScope {
   display_name: string
 }
 
-export async function fetchGlobalSettings(): Promise<GlobalSettingsRow> {
+// ─── THE BROKERAGE'S GLOBAL SETTINGS — ONE READ, TWO FAILURE CONTRACTS ──────────────────────────────────────────────────────
+// MERGED (orphan doctrine §1.1, CLAUDE.md §6, architectural law 2 "one canonical path"; wave 159, lane 159P).
+// app/actions/settings/get-global-settings.ts was a second door to this same read: resolveActingContext, then the kernel's
+// brokerage-scoped getGlobalSettings with the EFFECTIVE user id and the acting db (the kernel self-seeds the row on first
+// access). The file is deleted and its one export, getGlobalSettings, lives here with everything it carried:
+//   - its read-side act-as seam (resolveActingContext, never the write seam — a read_only grant may still look);
+//   - DEFAULT_GLOBAL_SETTINGS, word for word, returned when there is no session or the read fails, so the settings pages
+//     render read-only defaults instead of erroring;
+//   - its error log on a failed read.
+// The two exports differ ONLY in how they fail, and each has live callers that depend on it: fetchGlobalSettings throws the
+// seam's own error (app/components/settings/ChatWidgetScopeCard.tsx); getGlobalSettings never throws (the General and
+// Branding settings pages and NotificationChannelsCard). Both now run the one read below.
+// Parity: scripts/wave159-p-guard.ts §6 drives both doors through this file; scripts/ledger-receipts-visible-guard.ts drives
+// the seed receipt through both.
+
+// Default settings returned when the caller cannot load a real, brokerage-scoped
+// row (e.g. not signed in, or not an admin/broker). The settings pages that use
+// this render read-only defaults in that case rather than erroring.
+const DEFAULT_GLOBAL_SETTINGS = {
+  // WAVE 159 (159I, owner OC-27): app_name is the TENANT's client-facing name (lib/kernel/global-settings.ts seeds it from the
+  // brokerage's own name). With no session there is no tenant to name — empty, never the platform's or a subscriber's name.
+  app_name: '',
+  app_logo_url: null,
+  primary_color: '#2563eb',
+  secondary_color: '#1e40af',
+  font_family: 'Inter',
+  fiscal_year_start: 1,
+  timezone: 'America/New_York',
+  date_format: 'MM/DD/YYYY',
+  currency_symbol: '$',
+  email_notifications_enabled: true,
+  sms_notifications_enabled: false,
+  push_notifications_enabled: false,
+}
+
+/** THE ONE READ behind both doors: the EFFECTIVE identity's brokerage row, through the kernel (single source of truth). */
+async function readActingGlobalSettings(): Promise<{ ok: true; row: GlobalSettingsRow } | { ok: false; error: string }> {
   const ctx = await resolveActingContext()
+  if (!ctx.ok) return { ok: false, error: ctx.error ?? "Not authenticated" }
+  return { ok: true, row: await kernelGetGlobalSettings({ userId: ctx.userId, db: ctx.db }) }
+}
 
-  if (!ctx.ok) {
-    throw new Error(ctx.error)
+/** The throwing door: no session is an error the caller shows. */
+export async function fetchGlobalSettings(): Promise<GlobalSettingsRow> {
+  const read = await readActingGlobalSettings()
+  if (!read.ok) {
+    throw new Error(read.error)
   }
+  return read.row
+}
 
-  return await getGlobalSettings({ userId: ctx.userId, db: ctx.db })
+/** The never-throwing door: no session or a failed read renders the read-only defaults. */
+export async function getGlobalSettings() {
+  try {
+    const read = await readActingGlobalSettings()
+    if (!read.ok) return DEFAULT_GLOBAL_SETTINGS
+    return read.row
+  } catch (error) {
+    console.error('[settings] Error fetching global settings:', error)
+    return DEFAULT_GLOBAL_SETTINGS
+  }
 }
 
 // ─── REMOVED in the orphan burn-down (w2s3) ─────────────────────────────────
@@ -247,6 +297,77 @@ export async function setByoCarrierPolicy(allowUserByo: boolean): Promise<{ ok: 
     .eq("id", settingsRow.id)
   if (error) return { ok: false, error: "Failed to save" }
   return { ok: true }
+  })
+  return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This change was not recorded — nothing was saved" }
+}
+
+// ─── THE BROKERAGE'S STATE — ONE CANONICAL VALUE, DISAGREEMENTS SHOWN AND FIXABLE ──────────────────────────────────────────
+// WAVE 157 (lane 157R.1, owner ruling D03: "verified canonical brokerage state for account … flag inconsistencies"). The
+// account record (brokerages.state, edited on the Brokerage Info card) is canonical; the two settings values
+// (additional_settings.primary_state and compliance_levels.state_code — this file is their writer) are candidates. The card
+// shows any disagreement with where each value came from, and ONE action makes the settings agree with the account record —
+// it never changes the account record and never picks a settings value over it.
+
+export interface BrokerageStateAgreement {
+  state: string | null
+  source: "brokerage_record" | "settings" | null
+  inconsistent: boolean
+  candidates: Array<{ source: string; label: string; value: string }>
+  flag: string | null
+  canAlign: boolean
+}
+
+const STATE_SOURCE_LABEL: Record<string, string> = {
+  brokerage_record: "Brokerage Info (account record)",
+  settings_primary_state: "Workspace settings: primary state",
+  settings_compliance_state_code: "Workspace settings: compliance state",
+}
+
+/** Read the brokerage's canonical state and every disagreeing candidate (any member of the tenant may read it). */
+export async function getBrokerageStateAgreementAction(): Promise<{ ok: true; agreement: BrokerageStateAgreement } | { ok: false; error: string }> {
+  const ctx = await resolveActingContext()
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false, error: "Sign in to see your brokerage's state." }
+  const { readCanonicalBrokerageState } = await import("@/lib/brokerage/get-brokerage-settings")
+  const c = await readCanonicalBrokerageState(ctx.brokerageId, { client: createServiceClient() })
+  if (c.readError) return { ok: false, error: "Your brokerage's state could not be read right now. Try again in a moment." }
+  return {
+    ok: true,
+    agreement: {
+      state: c.state, source: c.source, inconsistent: c.inconsistent, flag: c.flag,
+      candidates: c.candidates.map((x) => ({ source: x.source, label: STATE_SOURCE_LABEL[x.source] ?? x.source, value: x.value })),
+      canAlign: c.source === "brokerage_record" && c.candidates.some((x) => x.source !== "brokerage_record" && x.value !== c.state),
+    },
+  }
+}
+
+/** Make the settings candidates agree with the ACCOUNT RECORD. Tenant admin only; the account record is never changed here. */
+export async function alignBrokerageStateSettingsAction(): Promise<{ ok: boolean; state?: string; error?: string }> {
+  const ctx = await resolveWriteContext()
+  if (!ctx.ok) return { ok: false, error: ctx.error }
+  if (!ctx.brokerageId) return { ok: false, error: "Brokerage not found" }
+  const admin = await resolveTenantAdmin(ctx.db, ctx.userId, { user_type: ctx.userType, brokerage_id: ctx.brokerageId })
+  if (!admin.ok) return { ok: false, error: `Could not resolve your permissions: ${admin.error}` }
+  if (!admin.isTenantAdmin) return { ok: false, error: "Only a broker or an admin on this brokerage can change its settings." }
+  const brokerageId = ctx.brokerageId
+  const svc = createServiceClient()
+  const { readCanonicalBrokerageState } = await import("@/lib/brokerage/get-brokerage-settings")
+  const c = await readCanonicalBrokerageState(brokerageId, { client: svc })
+  if (c.readError) return { ok: false, error: "Your brokerage's state could not be read, so nothing was changed." }
+  if (c.source !== "brokerage_record" || !c.state) return { ok: false, error: "Set the state on the Brokerage Info card first — the account's state is what the settings are matched to." }
+  const target = c.state
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const lr = await ledgerSessionAction<{ ok: boolean; state?: string; error?: string }>({ brokerageId, action: "tenant.brokerage_state.align", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "brokerage", id: brokerageId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { state: target, candidates: c.candidates } }, async () => {
+    const { data: row, error: readErr } = await svc.from("global_settings").select("id, additional_settings").eq("brokerage_id", brokerageId).maybeSingle()
+    if (readErr) return { ok: false, error: "Your workspace settings could not be read, so nothing was changed." }
+    if (!row) return { ok: true, state: target } // no settings row → no settings candidate to disagree
+    const existing = ((row as { additional_settings?: Record<string, unknown> | null }).additional_settings ?? {}) as Record<string, unknown>
+    const levels = (existing.compliance_levels && typeof existing.compliance_levels === "object" ? existing.compliance_levels : null) as Record<string, unknown> | null
+    const next: Record<string, unknown> = { ...existing, primary_state: target }
+    if (levels && levels.state_code != null) next.compliance_levels = { ...levels, state_code: target }
+    const { data: written, error } = await svc.from("global_settings").update({ additional_settings: next }).eq("id", (row as { id: string }).id).eq("brokerage_id", brokerageId).select("id")
+    if (error) return { ok: false, error: "Failed to save" }
+    if ((written ?? []).length !== 1) return { ok: false, error: "Your workspace settings were not updated — nothing matched. Refresh and try again." }
+    return { ok: true, state: target }
   })
   return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This change was not recorded — nothing was saved" }
 }

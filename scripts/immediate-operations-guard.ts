@@ -164,7 +164,7 @@ console.log("\n━━━ C · the consumer ━━━")
   // C4 — malformed payload → a human, still consumed
   belled.length = 0
   const a4 = await handleOperationFailureEscalated({ id: "sig-x", payload: { operation: "nonsense" }, entityType: null, entityId: null }, ctx, spies)
-  ok(!!a4 && /unrecognised operation/.test(a4) && belled.length === 1, "a malformed payload is consumed by a HUMAN, never acted on")
+  ok(!!a4 && /unrecognized operation/.test(a4) && belled.length === 1, "a malformed payload is consumed by a HUMAN, never acted on")
   // C5 — the DEFAULT engine is the real evaluateTenantReadiness (a non-uuid tenant → every check BLOCKED → escalated, fail closed)
   belled.length = 0
   const a5 = await handleOperationFailureEscalated(sig("tenant_creation"), { brokerageId: "not-a-uuid", supabase: svc }, spies)

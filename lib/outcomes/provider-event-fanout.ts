@@ -52,6 +52,7 @@ import {
   resolveTenantScope,
   type TenantScope,
 } from "@/lib/kernel/tenant-scope"
+import { countCampaignDeliveryEvidence } from "@/lib/outcomes/reconciliation"
 
 type Svc = {
   from: (table: string) => any
@@ -351,4 +352,54 @@ export async function recordSequenceReply(
     .select("id")
   if (writeError) return { updated: 0, refusal: `sequence_step_executions: ${writeError.message}` }
   return { updated: (updated ?? []).length, refusal: null }
+}
+
+/**
+ * WAVE 159 (lane 159K2, follow-up 2) — AN E-MAIL CAMPAIGN'S DELIVERED NUMBER IS THE MAIL PROVIDER'S, COUNTED.
+ *
+ * email_campaigns.delivered_count used to be written by the sender as the number of messages the mail provider ACCEPTED, and the
+ * Command Center read `delivered_count > 0` as "Delivered" — a hand-over shown as a delivery. The sender no longer writes it.
+ * This is its ONE writer now, reached only from the provider's own event webhook (app/api/webhooks/sendgrid-events): it COUNTS
+ * the campaign's outcome claims the provider CONFIRMED (a delivered / open / click event — TRUTH_SOURCES.email in
+ * lib/outcomes/reconciliation.ts) and stores that count. Counting rather than adding 1 is what makes a replayed event count once,
+ * and a bounce, a drop or a spam report never count (they make the claim contradicted, not confirmed).
+ *
+ * TENANCY: the brokerage is the CLAIM's — the ledger row is the authority on whose touch it was — never the payload's. The update
+ * carries it as a predicate and COUNTS what it changed (CLAUDE.md §3: an UPDATE that matches nothing resolves too), so a claim of
+ * one tenant naming another tenant's campaign changes nothing and says so.
+ *
+ * HANDED OVER has no column of its own (OWNER SQL PACKET supabase/migrations/m1360, NOT APPLIED). Until it exists, the number the
+ * provider ACCEPTED is DERIVED from the same ledger — every claim the campaign opened at dispatch — and returned here; it is never
+ * written into delivered_count. BLIND SPOT, said aloud: only a message SendGrid carried opens a claim (a send through an agent's
+ * own connected mailbox emits no provider events), so such a campaign stays "handed to the mail provider, delivery not confirmed
+ * yet" — which is the truth about it. The counts are exact head counts (no row cap); a client that cannot return a count makes this
+ * refuse rather than guess.
+ */
+export async function rollUpEmailCampaignDelivery(
+  svc: Svc,
+  args: { brokerageId: string; campaignId: string },
+): Promise<{ ok: boolean; delivered: number | null; handedOver: number | null; updated: number; refusal: string | null }> {
+  if (!args.brokerageId || !args.campaignId) {
+    return { ok: false, delivered: null, handedOver: null, updated: 0, refusal: "no tenant or no campaign named — nothing counted, nothing written" }
+  }
+  // Follow-up 3: counted through THE ONE campaign-evidence count (lib/outcomes/reconciliation.ts countCampaignDeliveryEvidence),
+  // the same one the newsletter analytics and the topic ROI brief read — exact head counts, a refusal is never a zero.
+  const evidence = await countCampaignDeliveryEvidence(svc, { brokerageId: args.brokerageId, campaignId: args.campaignId })
+  if (!evidence.ok) {
+    return { ok: false, delivered: null, handedOver: null, updated: 0, refusal: `${evidence.refusal} — nothing written` }
+  }
+  const delivered = evidence.confirmed
+  const handedOver = evidence.handedOver
+  const { data: changed, error: writeError } = await svc
+    .from("email_campaigns")
+    .update({ delivered_count: delivered })
+    .eq("id", args.campaignId)
+    .eq("brokerage_id", args.brokerageId)
+    .select("id")
+  if (writeError) return { ok: false, delivered, handedOver, updated: 0, refusal: `email_campaigns: ${writeError.message}` }
+  const updated = (changed ?? []).length
+  if (updated === 0) {
+    return { ok: false, delivered, handedOver, updated: 0, refusal: "no e-mail campaign of the claim's own tenant has this id — nothing written" }
+  }
+  return { ok: true, delivered, handedOver, updated, refusal: null }
 }

@@ -24,7 +24,27 @@ async function requireAdmin() {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false as const, reason: "Unauthorized" }
   if (!ADMIN_ROLES.has(ctx.role)) return { ok: false as const, reason: "Forbidden — admin only" }
-  return { ok: true as const, brokerageId: ctx.brokerageId, actorUserId: ctx.userId }
+  return { ok: true as const, brokerageId: ctx.brokerageId, actorUserId: ctx.userId, userType: ctx.userType || ctx.role }
+}
+
+/**
+ * WHICH TEAMS AND AGENTS AN ADMIN RUNS CHALLENGES FOR (wave 159, lane 159A4 — "owners tenant wide, brokers per location").
+ * ADMIN_ROLES is a list of seat types, not a reach: an office-1 broker created challenges on office-2 teams, enrolled
+ * office-2 agents and read every team's standings. The ONE list scope (lib/auth/agent-work-oversight.ts) now answers it:
+ * a team's challenge is administered by a seat whose scope holds the team; a brokerage-wide challenge (team_id NULL) is
+ * tenant config — created only by a tenant-wide seat, though every member still sees and joins it as before.
+ * `null` = the scope could not be read: the caller refuses (fail closed).
+ */
+async function adminChallengeScope(svc: ReturnType<typeof createServiceClient>, viewer: { userId: string; brokerageId: string; userType: string }) {
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, viewer)
+  return listed.ok ? listed.scope : null
+}
+async function teamInChallengeScope(scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope, teamId: string | null): Promise<boolean> {
+  if (scope.kind === "tenant") return true
+  if (!teamId) return false
+  const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  return agentWorkInListScope(scope, { teamId })
 }
 
 const CHALLENGE_TYPES: ChallengeType[] = ["most_points", "most_transactions", "most_contacts", "most_referrals", "custom"]
@@ -46,6 +66,15 @@ export async function createChallenge(input: {
   if (!input.title?.trim()) return { ok: false, error: "Title is required" }
   if (!CHALLENGE_TYPES.includes(input.challengeType)) return { ok: false, error: "Unknown challenge type" }
   if (Date.parse(input.startsAt) >= Date.parse(input.endsAt)) return { ok: false, error: "End must be after start" }
+  // Reach before the ledger (wave 159, lane 159A4): the challenge's team must be one this admin runs; a brokerage-wide one is
+  // the tenant-wide seat's.
+  {
+    const scope = await adminChallengeScope(createServiceClient(), { userId: auth.actorUserId, brokerageId: auth.brokerageId, userType: auth.userType })
+    if (!scope) return { ok: false, error: "Your offices and teams could not be read — nothing was created." }
+    if (!scope.canWrite || !(await teamInChallengeScope(scope, input.teamId ?? null))) {
+      return { ok: false, error: input.teamId ? "That team is outside the teams you manage." : "A brokerage-wide challenge is set by the brokerage owner." }
+    }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const lr = await ledgerSessionAction<{ ok: boolean; id?: string; error?: string }>({ brokerageId: auth.brokerageId, action: "recruiting.challenge.create", actor: { type: "user", userId: auth.actorUserId }, subject: input.teamId ? { type: "team", id: input.teamId } : { type: "brokerage", id: auth.brokerageId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { challenge_type: input.challengeType, prize_points: Math.max(0, Math.floor(input.prizePoints ?? 0)) } }, async () => {
 
@@ -89,7 +118,8 @@ export async function enrollInChallenge(input: { challengeId: string; agentId?: 
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
 
-  const { data: challenge } = await svc.from("challenges").select("id, brokerage_id, team_id, status").eq("id", input.challengeId).maybeSingle()
+  const { data: challenge, error: challengeErr } = await svc.from("challenges").select("id, brokerage_id, team_id, status").eq("id", input.challengeId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (challengeErr) return { ok: false, error: "We could not load that challenge right now." }
   if (!challenge || (challenge as any).brokerage_id !== ctx.brokerageId) return { ok: false, error: "Challenge not found" }
   if ((challenge as any).status === "ended" || (challenge as any).status === "cancelled") return { ok: false, error: "Challenge is closed" }
 
@@ -107,8 +137,18 @@ export async function enrollInChallenge(input: { challengeId: string; agentId?: 
   const targetAgentId = input.agentId && ADMIN_ROLES.has(ctx.role) ? input.agentId : ctx.agentId
   if (!targetAgentId) return { ok: false, error: "No agent to enroll" }
 
-  const { data: agentRow } = await svc.from("agents").select("id").eq("id", targetAgentId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  const { data: agentRow, error: agentErr } = await svc.from("agents").select("id").eq("id", targetAgentId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (agentErr) return { ok: false, error: "We could not confirm that agent right now." }
   if (!agentRow) return { ok: false, error: "Agent not in this brokerage" }
+  // An admin enrolling SOMEONE ELSE, or administering a team's challenge (wave 159, lane 159A4): the agent and the challenge's
+  // team must both sit in this admin's scope. Enrolling oneself is unchanged.
+  if (ADMIN_ROLES.has(ctx.role) && (targetAgentId !== ctx.agentId || challengeTeamId)) {
+    const scope = await adminChallengeScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType || ctx.role })
+    if (!scope) return { ok: false, error: "Your offices and teams could not be read — nobody was enrolled." }
+    const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    if (targetAgentId !== ctx.agentId && (!scope.canWrite || !agentWorkInListScope(scope, { agentId: targetAgentId }))) return { ok: false, error: "That agent is outside the offices and teams you manage." }
+    if (challengeTeamId && ctx.teamId !== challengeTeamId && !(await teamInChallengeScope(scope, challengeTeamId))) return { ok: false, error: "Challenge not found" }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const lr = await ledgerSessionAction<{ ok: boolean; error?: string }>({ brokerageId: ctx.brokerageId, action: "recruiting.challenge.enroll", actor: { type: "user", userId: ctx.impersonatorUserId ?? ctx.userId }, subject: { type: "challenge", id: input.challengeId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { agent_id: targetAgentId } }, async () => {
 
@@ -187,6 +227,15 @@ export async function getChallenges(): Promise<{ challenges: ChallengeView[] }> 
     challengeQuery = ctx.teamId
       ? challengeQuery.or(`team_id.is.null,team_id.eq.${ctx.teamId}`)
       : challengeQuery.is("team_id", null)
+  } else {
+    // WAVE 159 (lane 159A4): an admin administers the teams in their scope, not every team of the tenant — the brokerage-wide
+    // challenges, their own team's, and the teams their list scope holds (a tenant-wide seat: all). Unreadable scope → the
+    // brokerage-wide ones only (fail closed: it never widens to every team).
+    const scope = await adminChallengeScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType || ctx.role })
+    if (!scope || scope.kind !== "tenant") {
+      const teams = [...new Set([...(scope?.teamIds ?? []), ...(ctx.teamId ? [ctx.teamId] : [])])].filter((t) => /^[0-9a-f-]{36}$/i.test(t))
+      challengeQuery = teams.length ? challengeQuery.or(`team_id.is.null,team_id.in.(${teams.join(",")})`) : challengeQuery.is("team_id", null)
+    }
   }
   const { data: rows, error: challengesError } = await challengeQuery
     .order("starts_at", { ascending: false }).limit(50)

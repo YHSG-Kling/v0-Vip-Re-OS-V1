@@ -16,6 +16,7 @@ import { inviteTenantMember } from "@/lib/kernel/users"
 import { invitationLandingUrl } from "@/lib/platform/site-url"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { bestEffort } from "@/lib/db/best-effort"
+import { recruitSeatReadiness } from "@/lib/recruiting/stale-recruit-policy"
 
 export async function POST(req: Request) {
   try {
@@ -115,6 +116,13 @@ export async function POST(req: Request) {
       }, { status: 409 })
     }
 
+    // WAVE 159 (lane 159I): the last step of the recruit journey (prospect → applicant → screened candidate → approved agent seat)
+    // checks the License. A seat used to be created with license_state null; now the state must be on file and is stamped as the
+    // checked, upper-case code. Asked after the membership refusals above (a suspended or another tenant's person is refused as such)
+    // and before the seat gate, so a refusal here spends nothing. The invitation they accept (inviteTenantMember below) is their own consent to the seat.
+    const seatReadiness = recruitSeatReadiness({ status: recruit.status, provisioned: recruit.provisioned, email: recruit.email, licenseState: recruit.license_state })
+    if (!seatReadiness.ready) return NextResponse.json({ error: seatReadiness.reason }, { status: 422 })
+
     // ── SEATS ─────────────────────────────────────────────────────────────────
     // A provisioned recruit becomes user_type 'agent' — a working seat — and this
     // route had no tier or seat check at all, so recruiting was a way past the
@@ -187,7 +195,7 @@ export async function POST(req: Request) {
         .from("agents")
         .update({
           years_experience: recruit.years_experience ?? 0,
-          license_state: recruit.license_state ?? null,
+          license_state: seatReadiness.licenseState,
           updated_at: new Date().toISOString(),
         })
         .eq("id", agentId)

@@ -32,6 +32,14 @@
  * UP is sellers' good news; for days-on-market UP is buyers' good
  * news. The composition trusts the caller's direction choice and
  * just renders.
+ *
+ * WAVE 159 (round Z, lane ZV) — the ad cut. `hook` (one of the beat
+ * sheet's hooks) is the cover's headline; `sourceLine` prints on every
+ * stat card ("Source: …, as of …" — the PROOF beat's citation; a figure
+ * with no source is held upstream by assessVideoAdBeatSheet); `placement`
+ * re-frames to 9:16 / 4:5 / 1:1 / 16:9 and adds the brokerage identity
+ * line (AdPlacementChrome); `brand.licenseLine` joins the end-card
+ * disclosure.
  */
 import React from "react"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
@@ -46,6 +54,8 @@ import { QrOutroBadge } from "./components/QrOutroBadge"
 import { AvatarPIP } from "./components/AvatarPIP"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
+import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
+import { adPlacementOf } from "../lib/remotion/composition-geometry"
 
 export type StatDirection = "up_good" | "up_bad" | "down_good" | "down_bad" | "flat"
 
@@ -94,7 +104,15 @@ export interface MarketUpdateReelProps {
     logoUrl?:       string
     brokerageName:  string
     showEhoMark?:   boolean
+    /** WAVE 159 (lane ZV) — the license line many states require on advertising (end-card disclosure). */
+    licenseLine?:   string
   }
+  /** WAVE 159 (lane ZV) — the beat sheet's hook for THIS variant. Present → it is the cover's headline. */
+  hook?:          string | null
+  /** WAVE 159 (lane ZV) — where the three figures come from, and as of when. Printed on every stat card. */
+  sourceLine?:    string | null
+  /** WAVE 159 (lane ZV) — an ad placement id (AD_PLACEMENTS). Present → re-framed + identity line. */
+  placement?:     string | null
   /** Tracked outro QR (lib/video/video-qr → mintVideoQr). Default-off: absent → no badge. */
   qrCodeDataUrl?: string | null
   qrCaption?:     string
@@ -206,6 +224,16 @@ const StatCard: React.FC<{
   )
 }
 
+/** WAVE 159 (lane ZV) — the figures' citation, under the area chip, on the caption step. */
+const SourceNote: React.FC<{ text: string; top: number; left: number; right: number; fontSize: number }> = ({ text, top, left, right, fontSize }) => (
+  <div style={{
+    position: "absolute", top, left, right,
+    color: "rgba(255,255,255,0.86)", fontSize, fontWeight: 500, letterSpacing: 0.5, lineHeight: 1.3,
+  }}>
+    <span style={{ padding: "4px 10px", borderRadius: 4, backgroundColor: "rgba(0,0,0,0.45)" }}>{text}</span>
+  </div>
+)
+
 const AreaChip: React.FC<{ areaName: string; period: string; accentColor: string; top: number; left: number }> = ({
   areaName, period, accentColor, top, left,
 }) => (
@@ -229,6 +257,7 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
   areaName, period, stats, ctaLabel, agentName, agentPhone,
   avatarVideoUrl, agentPhotoUrl, brand, captionsCues, captionScript,
   qrCodeDataUrl, qrCaption, mlsClean, avatarDurationSeconds, bodyVisualPlan, avatarVideoTransparent,
+  hook, sourceLine, placement,
 }) => {
   const frame     = useCurrentFrame()
   const upColor   = brand.upColor   ?? "#22C55E"
@@ -236,7 +265,17 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
   const showEho   = brand.showEhoMark ?? true
   const finalCta  = ctaLabel ?? "Want my take on your block?"
   const { durationInFrames, width, height } = useVideoConfig()
-  const { safe } = cinemaFrame(width, height)
+  const { safe, type } = cinemaFrame(width, height)
+  const hookLine = typeof hook === "string" && hook.trim() ? hook.trim() : null
+  const source   = typeof sourceLine === "string" && sourceLine.trim() ? sourceLine.trim() : null
+  // With a placement the identity line takes the safe top inset; the area chip and the citation sit below it.
+  const chromeH  = adPlacementOf({ placement }) ? Math.round(type.caption * 1.5) + 12 : 0
+  // With a placement the presenter ring drops below that stack: in its top-right corner it sat on the identity
+  // line and the citation in every ratio (lane ZV renders, 9:16 / 4:5 / 1:1). The box widens for a keyed clip.
+  const pipBox   = avatarVideoTransparent === true && !!avatarVideoUrl ? 320 : 200
+  const adPip    = chromeH > 0
+    ? { left: width - safe.right - pipBox, top: safe.top + chromeH + (source ? 48 + Math.round(type.caption * 0.62 * 1.3) + 24 : 64) }
+    : null
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: COVER, outroFrames: CTA })
   const BODY  = timeline.body.durationInFrames
   // THE THREE STAT WINDOWS — BODY-relative, which is also the avatar track's
@@ -255,7 +294,7 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           padding: 64, textAlign: "center",
         }}>
-          {brand.logoUrl && (
+          {brand.logoUrl && !(hookLine && placement) && (
             <SafeImg src={brand.logoUrl} style={{
               height: 64, objectFit: "contain", marginBottom: 36,
               opacity: interpolate(frame, [0, 12], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
@@ -265,16 +304,20 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
             display: "inline-block", padding: "10px 24px", borderRadius: 6,
             backgroundColor: brand.accentColor, color: brand.primaryColor,
             fontSize: 18, fontWeight: 700, letterSpacing: 5, textTransform: "uppercase",
-            marginBottom: 28, opacity: interpolate(frame, [6, 22], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+            marginBottom: 28, opacity: interpolate(frame, hookLine ? [0, 8] : [6, 22], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
           }}>
-            Market update
+            {hookLine ? `Market update · ${areaName}` : "Market update"}
           </div>
-          <div style={{
-            fontSize: 80, fontWeight: 800, color: "#fff", lineHeight: 1.05,
-            opacity: interpolate(frame, [12, 30], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
-          }}>
-            {areaName}
-          </div>
+          {/* Lane ZV: with a hook, the hook is the headline (the ad's first frame says something);
+              the area and period ride beneath it. */}
+          {hookLine ? <HookHeadline text={hookLine} accentColor={brand.accentColor} /> : (
+            <div style={{
+              fontSize: 80, fontWeight: 800, color: "#fff", lineHeight: 1.05,
+              opacity: interpolate(frame, [12, 30], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+            }}>
+              {areaName}
+            </div>
+          )}
           <div style={{
             fontSize: 32, color: "#fff", opacity: interpolate(frame, [18, 36], [0, 0.7], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
             marginTop: 16,
@@ -306,11 +349,12 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
           <AbsoluteFill style={{ backgroundColor: brand.primaryColor }}>
             {/* Wave 81C — the plan's background per segment (solid / gradient / drift). */}
             <SegmentBackdrop plan={plan} primaryColor={brand.primaryColor} accentColor={brand.accentColor} frameOffset={COVER + p.from} />
-            <AreaChip areaName={areaName} period={period} accentColor={brand.accentColor} top={safe.top} left={safe.left} />
+            <AreaChip areaName={areaName} period={period} accentColor={brand.accentColor} top={safe.top + chromeH} left={safe.left} />
+            {source && <SourceNote text={source} top={safe.top + chromeH + 48} left={safe.left} right={safe.right} fontSize={Math.round(type.caption * 0.62)} />}
             {/* `startFrame`/`endFrame` are relative to the avatar track's own
                 start, not the composition's — the panel's BODY-relative window. */}
             <AvatarPIP {...{ avatarVideoUrl, agentPhotoUrl, agentName,
-              accentColor: brand.accentColor, primaryColor: brand.primaryColor,
+              accentColor: brand.accentColor, primaryColor: brand.primaryColor, placement: adPip,
               avatarDurationSeconds, avatarVideoTransparent, fps: FPS,
               startFrame: p.from, endFrame: p.from + p.durationInFrames }} />
             <StatCard stat={stats[i]} index={(i + 1) as 1 | 2 | 3} accentColor={brand.accentColor}
@@ -336,6 +380,12 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
               step (cinemaDisclosureStyle); it was 24 px from the edge in 14 px type. */}
           <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height) }}>
             {brand.brokerageName}{showEho && " · Equal Housing Opportunity"}
+            {brand.licenseLine && (
+              <>
+                <br/>
+                {brand.licenseLine}
+              </>
+            )}
           </div>
           <QrOutroBadge qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan for the full market report"}
             primaryColor={brand.primaryColor} accentColor={brand.accentColor} mlsClean={mlsClean} />
@@ -345,6 +395,10 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
       <Sequence from={durationInFrames - 1} durationInFrames={1}>
         <AbsoluteFill />
       </Sequence>
+
+      {/* THE AD IDENTITY LINE (lane ZV) — only when a placement is named; hidden on the end card. */}
+      <AdPlacementChrome placement={placement} brokerageName={brand.brokerageName} showEhoMark={showEho}
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} />
 
       {/* NO CAPTION OVER BRANDING (wave 57): clip the track before the CTA
           tile's EHO mark + QR code — see CaptionLayer.hiddenFromFrame.

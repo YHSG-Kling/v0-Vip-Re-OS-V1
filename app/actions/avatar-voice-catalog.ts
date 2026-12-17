@@ -37,13 +37,13 @@ export async function createTalkingPhotoVideo(params: {
   script: string
   voiceId: string
 }): Promise<{ success: boolean; videoId?: string; error?: string; requiresConfiguration?: boolean }> {
-  const didApiKey = process.env.DID_API_KEY
-  const elApiKey = process.env.ELEVENLABS_API_KEY
-  if (!didApiKey || !elApiKey) {
+  // D-ID only (wave 157, lane 157G): the voices this picker offers are ElevenLabs PREMADE voices, which D-ID speaks from
+  // its own integrated catalogue — our ElevenLabs key is neither needed nor sent (lib/did/speech-route.ts).
+  if (!(process.env.DID_API_KEY ?? "").trim()) {
     return {
       success: false,
       requiresConfiguration: true,
-      error: "Video provider (D-ID + ElevenLabs) not configured. Add DID_API_KEY and ELEVENLABS_API_KEY to environment variables.",
+      error: "Avatar video isn't available yet — the video provider is not connected for this platform.",
     }
   }
 
@@ -62,6 +62,9 @@ export async function createTalkingPhotoVideo(params: {
     voiceId: params.voiceId && params.voiceId !== "default" ? params.voiceId : undefined,
     avatarImageUrl: params.photoUrl,
     brokerageId,
+    // The session user speaks: a clone id in the body must be theirs (lib/did/speech-route.ts, wave 157 157G). Only
+    // when a voice was NAMED — "default" is the person's explicit pick of D-ID's default voice, honoured as chosen.
+    agentUserId: params.voiceId && params.voiceId !== "default" ? (user?.id ?? undefined) : undefined,
   })
   if (result.status === "error") {
     return { success: false, error: result.note ?? "D-ID render failed" }

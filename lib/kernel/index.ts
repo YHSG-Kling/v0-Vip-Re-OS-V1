@@ -1,7 +1,14 @@
 // lib/kernel/index.ts
-// Single entry-point for the kernel layer.
-// Import from '@/lib/kernel' — never from individual kernel files outside this layer.
+// A re-export map of the kernel layer: each name below, and the module that defines it.
 // No default exports.
+//
+// ONE IMPORT PATH (wave 159, lane 159P; architectural law 2 "one canonical path", OC-31). Product code imports a kernel
+// function from the module that DEFINES it (`@/lib/kernel/notification-engine`, `@/lib/kernel/calendar-sync`, ...). That was
+// already how 647 files in app/ imported the kernel; this barrel was a second door used by 29, and every app page or action
+// that opened it pulled every module it re-exports (45 of them) into its bundle for one or two names. Those 29 now
+// name the defining module. This file is KEPT: scripts and proof harnesses read it and stub it, and it is the readable
+// index of what the kernel exports. scripts/wave159-p-guard.ts §5 holds app/ and lib/ off it, and proves every re-pointed
+// name is the same export this file hands out.
 import "server-only"
 export { KernelEvent } from "./events"
 export { CalendarEventType } from "./calendar-types"

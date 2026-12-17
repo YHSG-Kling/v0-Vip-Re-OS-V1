@@ -131,11 +131,11 @@ export function isCampaignPersona(v: string | null | undefined): v is CampaignPe
  * first — so a legacy `past_client` row is still enrolled in the lifetime
  * sequence rather than being handed a first-time-buyer drip.
  */
-export function contactTypeForContact(contactType: string | null | undefined): CampaignContactType {
+export function contactTypeForContact(contactType: string | null | undefined, tags?: readonly string[] | null): CampaignContactType {
   const t = (contactType ?? "").trim().toLowerCase()
   if (t === "seller") return "seller"
   if (t === "both") return "both"
-  if (isLifetimeRelationshipType(t)) return LIFETIME_CUSTOMER_TYPE
+  if (isLifetimeRelationshipType(t, tags)) return LIFETIME_CUSTOMER_TYPE // tags: a tag-only sphere contact (m1361)
   return "buyer"
 }
 
@@ -182,6 +182,10 @@ const PERSONA_ALIASES: Record<string, CampaignPersona> = {
   upsizing: "upsize",
   relocation: "relocated",
   veteran: "military",
+  // WAVE 159 (lane 159T, OC-14): a PCS move is the military persona, never a contact type (the owner names "military/PCS").
+  pcs: "military",
+  military_pcs: "military",
+  relocating: "relocated",
   pre_foreclosure: "foreclosure",
   expired_listing: "expired",
   for_sale_by_owner: "fsbo",

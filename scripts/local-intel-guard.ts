@@ -342,7 +342,7 @@ async function main() {
   check("E5 a feed outside the tenant's active territories is not pulled at all (no robots, no fetch)", r1.feeds.outsideTerritory === 1 && !fetchCalls.some((u) => u.includes("faraway.example.org")))
   check("E6 a source without local_intel config is not a local feed (generic + platform feeds untouched)", !fetchCalls.some((u) => u.includes("industry.example") || u.includes("housingwire")))
   check("E7 robots 404 = no robots file → allowed; fetched feeds counted (ICS + RSS = 2)", r1.feeds.fetched === 2 && fetchCalls.includes("https://www.cedarhollow.example.com/news/rss"))
-  check("E8 the honest user agent names itself and its purpose", /^VipReOS-LocalIntel\/1\.0 \(.*honours robots\.txt\)$/.test(LOCAL_INTEL_USER_AGENT))
+  check("E8 the honest user agent names itself and its purpose", /^VipReOS-LocalIntel\/1\.0 \(.*honors robots\.txt\)$/.test(LOCAL_INTEL_USER_AGENT))
 
   console.log("\n[F · spend: platform-covered, booked through the real webSearch, gated]")
   const meterCalls: any[] = []
@@ -420,7 +420,14 @@ async function main() {
   check("I4 the newsletter writer grounds on loadLocalFacts + renderLocalFactsForPrompt and puts the block in the prompt",
     /localIntel\.loadLocalFacts\(supabase, brokerageId/.test(cc) && /localIntel\.renderLocalFactsForPrompt\(/.test(cc) && /\$\{localFactsBlock\}/.test(cc))
   check("I5 an unreadable fact read renders as 'none verified' (the writer names nothing), never as the raw facts", /renderLocalFactsForPrompt\(localRead\.error \? \[\] : localRead\.facts\)/.test(cc))
-  check("I6 the Insider events / civic / eats directions carry the grounding override (never invent one)", /GROUNDING OVERRIDE/.test(cc) && /Never invent one/.test(cc))
+  // I6 asserts the RULE, not the waypoint (CLAUDE.md §2): wave 159 round QZ lane QN moved the Insider's direction out of
+  // content-creators.ts onto lib/newsletter/insider-edit.ts insiderDirectionForPlan — a section with nothing planned is OMITTED
+  // instead of written around. The writer must route the Insider through that one direction, and the direction must still forbid
+  // an invented event / business / civic item. (The old literal "GROUNDING OVERRIDE … Never invent one" is the tombstoned text.)
+  const ie = code("lib/newsletter/insider-edit.ts")
+  const ieDirection = ie.slice(ie.indexOf("export function insiderDirectionForPlan"), ie.indexOf("export function insiderDirectionForPlan") + 1600)
+  check("I6 the Insider's events / civic / eats direction forbids an invented item (never invent one) — and the writer routes the Insider through it",
+    /insider\.insiderDirectionForPlan\(/.test(cc) && ie.includes("export function insiderDirectionForPlan") && /no invented event, business or civic item/.test(ieDirection) && /A section the plan does not list is not written/.test(ieDirection))
   const rendered = renderTopicsForPrompt([{ id: "t1", topic_title: "Alderbrook Fall Festival", value_angle: "Upcoming local event", source_url: "https://www.alderbrook.gov/events/fall-festival", categories: ["neighborhood", "local_intel"], engagement_score: 80, topic_posted_at: null, is_brokerage_local: true, geo_match: false }])
   const renderedPlain = renderTopicsForPrompt([{ id: "t2", topic_title: "Rates", value_angle: null, source_url: "https://x.example", categories: ["finance"], engagement_score: 50, topic_posted_at: null, is_brokerage_local: false, geo_match: false }])
   check("I7 every pickTopics consumer's prompt credits a local fact's source (and only a local fact's)", /Source \(credit \+ link, never copy\): https:\/\/www\.alderbrook\.gov/.test(rendered) && !/Source \(credit/.test(renderedPlain))

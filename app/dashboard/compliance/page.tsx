@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
-import { AlertTriangle, Shield, Award, ClipboardCheck, ExternalLink, FileWarning, ScrollText, BookMarked, FileBarChart, Plus } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Shield, Award, ClipboardCheck, ExternalLink, FileWarning, ScrollText, BookMarked, FileBarChart, Plus } from "lucide-react"
 import Link from "next/link"
 import { getPendingApprovals, getComplianceViolations, generateComplianceReport, trackCertificationExpiration } from "@/app/actions/compliance-monitoring"
 import { getAllTransactionComplianceLogs } from "@/app/actions/transaction-compliance"
@@ -59,8 +59,10 @@ export default async function ComplianceDashboardPage() {
     }),
     getAllTransactionComplianceLogs({ limit: 100 }),
     user ? trackCertificationExpiration(user.id).catch(() => null) : Promise.resolve(null),
-    user ? calculateComplianceRiskScore(user.id).catch(() => null) : Promise.resolve(null),
-    getComplianceOfficerDashboard().catch(() => ({ pendingReviews: [], recentViolations: [] })),
+    // The BROKERAGE's score, scoped by the session inside the action — never the officer's users.id passed as an agent id.
+    user ? calculateComplianceRiskScore().catch(() => ({ ok: false as const, error: "The risk score could not be computed." })) : Promise.resolve(null),
+    // A thrown read is a FAILED read, not an empty queue: it carries `error`, and the page says so.
+    getComplianceOfficerDashboard().catch(() => ({ pendingReviews: [], recentViolations: [], error: "The review queue could not be read." })),
   ])
 
   // Document access audit — the reader for document_audit_trail (wave 46 lane
@@ -96,6 +98,7 @@ export default async function ComplianceDashboardPage() {
 
   // Resolve brokerage for the AI brief
   let brokerageId: string | null = null
+  let brokerageName: string | null = null
   if (user) {
     const { data: userRow } = await supabase
       .from("users")
@@ -104,6 +107,14 @@ export default async function ComplianceDashboardPage() {
       .maybeSingle()
     brokerageId = userRow?.brokerage_id ?? null
   }
+  if (brokerageId) {
+    const { data: tenantRow } = await createServiceClient().from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+    brokerageName = (tenantRow as { name?: string | null } | null)?.name?.trim() || null
+  }
+  const officerLedgerError = (officerLedger as { error?: string }).error ?? null
+  const riskScore = complianceRiskScore && complianceRiskScore.ok ? complianceRiskScore : null
+  const riskScoreError = complianceRiskScore && !complianceRiskScore.ok ? complianceRiskScore.error : null
+  const unread: string[] = []
 
   // Regulatory changes — the review UI over the weekly regulatory watcher
   // (reg_change_observations is a compliance-officer/data-steward ledger, read
@@ -112,12 +123,13 @@ export default async function ComplianceDashboardPage() {
   let regChanges: RegChangeRow[] = []
   if (brokerageId) {
     const svc = createServiceClient()
-    const { data: regRows } = await svc
+    const { data: regRows, error: regError } = await svc
       .from("reg_change_observations")
       .select("id, title, source, url, severity_tier, effective_date, affected_surfaces, surface_detail, escalated_at, observed_at")
       .eq("brokerage_id", brokerageId)
       .order("observed_at", { ascending: false })
       .limit(15)
+    if (regError) unread.push("Regulatory changes")
     regChanges = (regRows ?? []).map((r: any) => ({
       id: r.id,
       title: r.title ?? "Regulatory change",
@@ -140,13 +152,16 @@ export default async function ComplianceDashboardPage() {
       })
     : null
 
-  const complianceRate =
+  // NOBODY CHECKED IS NOT CHECKED-AND-FINE (CLAUDE.md §4 fail closed). With no communication reviewed in the window there is
+  // no rate to report: null, which every surface below renders as "not measured" — never a vacuous 100%.
+  const complianceRate: number | null =
     monthlyReport.totalCommunications > 0
       ? Math.round((monthlyReport.compliantCommunications / monthlyReport.totalCommunications) * 100)
-      : 100
+      : null
 
   // Process transaction compliance logs for OS panels
   const allLogs = transactionComplianceLogs.logs || []
+  const logsUnread = !!transactionComplianceLogs.error
   
   // Flagged files: fail or needs_review status
   const flaggedFiles = allLogs.filter(
@@ -175,12 +190,13 @@ export default async function ComplianceDashboardPage() {
   ))
 
   // Get audit events from transaction timeline (compliance-related)
-  const { data: auditEvents } = await supabase
+  const { data: auditEvents, error: auditError } = await supabase
     .from("transaction_timeline")
     .select("id, activity_type, description, created_at, metadata")
     .in("activity_type", ["compliance_check_updated", "compliance_checks_seeded", "compliance_batch_pass"])
     .order("created_at", { ascending: false })
     .limit(20)
+  if (auditError) unread.push("Audit feed")
 
   // Retention schedule — document_retention rows for the caller's brokerage
   // (same tenant anchor as the AI brief above: users.brokerage_id), purge-due first.
@@ -194,12 +210,13 @@ export default async function ComplianceDashboardPage() {
   }> = []
   const retentionDocNames: Record<string, string> = {}
   if (brokerageId) {
-    const { data: retention } = await supabase
+    const { data: retention, error: retentionError } = await supabase
       .from("document_retention")
       .select("id, document_id, retention_category, retention_years, delete_after_date, transaction_close_date")
       .eq("brokerage_id", brokerageId)
       .order("delete_after_date", { ascending: true })
       .limit(25)
+    if (retentionError) unread.push("Retention schedule")
     retentionRows = retention ?? []
 
     const retentionDocIds = retentionRows.map((r) => r.document_id).filter(Boolean)
@@ -260,8 +277,8 @@ export default async function ComplianceDashboardPage() {
         .order("due_date", { ascending: true })
         .limit(10),
     ])
-    if (checksError) console.error("[compliance] compliance_checks read refused:", checksError.message)
-    if (tasksError) console.error("[compliance] compliance_tasks read refused:", tasksError.message)
+    if (checksError) { console.error("[compliance] compliance_checks read refused:", checksError.message); unread.push("Document scans") }
+    if (tasksError) { console.error("[compliance] compliance_tasks read refused:", tasksError.message); unread.push("Field obligations") }
     scanRows = (checks ?? []) as typeof scanRows
 
     const taskRows = (tasks ?? []) as Array<{ id: string; task_type: string | null; description: string | null; due_date: string | null; status: string | null; agent_id: string | null }>
@@ -287,20 +304,51 @@ export default async function ComplianceDashboardPage() {
     }))
   }
 
+  // ── ONE "NOTHING OPEN" LINE INSTEAD OF A WALL OF EMPTY CARDS ─────────────────────────────────────────────────────────
+  // Each area with records gets its card; each area that was READ and holds nothing is named once in the "Nothing open in"
+  // line; each area whose read FAILED is named in "Couldn't load" — never folded into the clear list (fail closed).
+  if (logsUnread) unread.push("Flagged files", "Pending disclosures", "Exceptions")
+  if (documentAccessAudit.error) unread.push("Document access")
+  const show = {
+    reg: regChanges.length > 0,
+    flagged: !logsUnread && flaggedFiles.length > 0,
+    disclosures: !logsUnread && missingDisclosures.length > 0,
+    exceptions: !logsUnread && exceptions.length > 0,
+    audit: !auditError && (auditEvents?.length ?? 0) > 0,
+    retention: retentionRows.length > 0,
+    scans: scanRows.length > 0,
+    tasks: openTasks.length > 0,
+    access: !documentAccessAudit.error && documentAccessAudit.rows.length > 0,
+  }
+  const AREA: Array<[keyof typeof show, string]> = [
+    ["flagged", "Flagged files"], ["disclosures", "Pending disclosures"], ["exceptions", "Exceptions"], ["audit", "Audit feed"],
+    ["reg", "Regulatory changes"], ["retention", "Retention schedule"], ["scans", "Document scans"], ["tasks", "Field obligations"],
+    ["access", "Document access"],
+  ]
+  const nothingOpenIn = AREA.filter(([k, label]) => !show[k] && !unread.includes(label)).map(([, label]) => label)
+
   return (
-    <div className="container mx-auto p-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold flex items-center gap-2">
-            <Shield className="w-8 h-8 text-primary" />
-            Compliance Command Center
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            Risk-first compliance monitoring and content moderation
-          </p>
-        </div>
+    <div className="container mx-auto p-4 sm:p-6 space-y-6">
+      {/* Header — whose compliance this is */}
+      <div className="min-w-0">
+        {brokerageName && <p className="text-sm font-medium text-muted-foreground">{brokerageName} · whole brokerage</p>}
+        <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-2">
+          <Shield className="w-7 h-7 text-primary shrink-0" aria-hidden />
+          Compliance Command Center
+        </h1>
+        <p className="text-muted-foreground mt-1">
+          Risk-first compliance monitoring and content moderation
+        </p>
       </div>
+
+      {/* OS Command Strip - Priority Action: the one thing to do first */}
+      <ComplianceCommandStrip
+        pendingApprovalsCount={pendingApprovals.length}
+        criticalViolations={monthlyReport.criticalViolations}
+        complianceRate={complianceRate}
+        totalCommunications={monthlyReport.totalCommunications}
+        blockingIssues={blockingIssues}
+      />
 
       {/* Governance & records — the single hub for the compliance workflow
           pages (the standalone /compliance dashboard was retired and now
@@ -356,76 +404,94 @@ export default async function ComplianceDashboardPage() {
           staff_onboarding. Hides when no module qualifies. */}
       {user && <LearnThisWeekCard actorKind="staff" actorId={user.id} />}
 
-      {/* OS Command Strip - Priority Action */}
-      <ComplianceCommandStrip
-        pendingApprovalsCount={pendingApprovals.length}
-        criticalViolations={monthlyReport.criticalViolations}
-        complianceRate={complianceRate}
-        blockingIssues={blockingIssues}
-      />
-
-      {/* Compliance Risk Score Card */}
-      {complianceRiskScore && (
+      {/* Compliance Risk Score Card — the BROKERAGE's, and an unmeasured part is said to be unmeasured */}
+      {riskScoreError && (
+        <Card className="border-amber-200">
+          <CardContent className="p-4 text-sm text-amber-900" role="status">
+            The brokerage risk score isn&apos;t available right now: {riskScoreError}
+          </CardContent>
+        </Card>
+      )}
+      {riskScore && (
         <Card className={
-          complianceRiskScore.riskLevel === "low"
+          riskScore.riskLevel === "low"
             ? "border-green-200 bg-green-50/50"
-            : complianceRiskScore.riskLevel === "medium"
+            : riskScore.riskLevel === "medium"
             ? "border-yellow-200 bg-yellow-50/50"
             : "border-red-200 bg-red-50/50"
         }>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium flex items-center gap-2">
               <Shield className={
-                complianceRiskScore.riskLevel === "low"
+                riskScore.riskLevel === "low"
                   ? "h-4 w-4 text-green-600"
-                  : complianceRiskScore.riskLevel === "medium"
+                  : riskScore.riskLevel === "medium"
                   ? "h-4 w-4 text-yellow-700"
                   : "h-4 w-4 text-red-600"
-              } />
-              Compliance Risk Score
+              } aria-hidden />
+              Brokerage Compliance Risk Score
             </CardTitle>
-            <CardDescription>Based on violations, unapproved content, and communication patterns (last 30 days)</CardDescription>
+            <CardDescription>
+              Whole brokerage, last 30 days — {riskScore.commScore === null
+                ? "based on violations and unapproved content (communication is not measured yet)"
+                : "based on violations, unapproved content and communication quality"}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="flex items-end gap-4">
               <div>
                 <div className={
                   "text-4xl font-bold " + (
-                    complianceRiskScore.riskLevel === "low"
+                    riskScore.riskLevel === "low"
                       ? "text-green-700"
-                      : complianceRiskScore.riskLevel === "medium"
+                      : riskScore.riskLevel === "medium"
                       ? "text-yellow-700"
                       : "text-red-700"
                   )
                 }>
-                  {complianceRiskScore.overallScore}
+                  {riskScore.overallScore}
                 </div>
                 <div className="text-xs text-muted-foreground mt-0.5">out of 100</div>
               </div>
               <Badge variant={
-                complianceRiskScore.riskLevel === "low" ? "secondary"
-                : complianceRiskScore.riskLevel === "medium" ? "outline"
+                riskScore.riskLevel === "low" ? "secondary"
+                : riskScore.riskLevel === "medium" ? "outline"
                 : "destructive"
               } className="mb-1">
-                {complianceRiskScore.riskLevel.charAt(0).toUpperCase() + complianceRiskScore.riskLevel.slice(1)} Risk
+                {riskScore.riskLevel.charAt(0).toUpperCase() + riskScore.riskLevel.slice(1)} Risk
               </Badge>
             </div>
-            <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
+            <div className="grid grid-cols-1 gap-3 mt-4 text-sm sm:grid-cols-3">
               <div className="text-center p-2 rounded bg-muted">
-                <div className="font-semibold">{complianceRiskScore.violationScore}</div>
-                <div className="text-xs text-muted-foreground">Violation Score</div>
-                <div className="text-xs text-muted-foreground mt-0.5">{complianceRiskScore.violationsCount} flag{complianceRiskScore.violationsCount !== 1 ? "s" : ""}</div>
+                <div className="font-semibold">{riskScore.violationScore}</div>
+                <div className="text-xs text-muted-foreground">Violation score</div>
+                <div className="text-xs text-muted-foreground mt-0.5">{riskScore.violationsCount} flag{riskScore.violationsCount !== 1 ? "s" : ""}</div>
               </div>
               <div className="text-center p-2 rounded bg-muted">
-                <div className="font-semibold">{complianceRiskScore.contentScore}</div>
-                <div className="text-xs text-muted-foreground">Content Score</div>
-                <div className="text-xs text-muted-foreground mt-0.5">{complianceRiskScore.unapprovedContentCount} pending</div>
+                <div className="font-semibold">{riskScore.contentScore}</div>
+                <div className="text-xs text-muted-foreground">Content score</div>
+                <div className="text-xs text-muted-foreground mt-0.5">{riskScore.unapprovedContentCount} pending</div>
               </div>
               <div className="text-center p-2 rounded bg-muted">
-                <div className="font-semibold">{complianceRiskScore.avgThemFirst}</div>
-                <div className="text-xs text-muted-foreground">Comm. Score</div>
+                <div className="font-semibold">{riskScore.commScore === null ? "Not measured" : riskScore.commScore}</div>
+                <div className="text-xs text-muted-foreground">Communication score</div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  {riskScore.commScore === null ? "No analyzed conversations — left out of the total" : `${riskScore.commMeasuredCount} conversation${riskScore.commMeasuredCount !== 1 ? "s" : ""} analyzed`}
+                </div>
               </div>
             </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* The officer ledger could not be READ: say so, never an empty "nothing blocked" */}
+      {officerLedgerError && (
+        <Card className="border-red-200">
+          <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" role="alert">
+            <p className="text-sm text-red-800">
+              Couldn&apos;t load the review queue — blocked actions and flagged content are not shown. {officerLedgerError}
+            </p>
+            <Link href="/dashboard/compliance" className="shrink-0 text-sm font-medium text-red-800 underline underline-offset-2">Try again</Link>
           </CardContent>
         </Card>
       )}
@@ -484,7 +550,7 @@ export default async function ComplianceDashboardPage() {
                 <Badge variant="outline" className="text-xs">{flaggedContent.length}</Badge>
               </CardTitle>
               <CardDescription>
-                compliance_flags awaiting a review decision
+                Flagged content awaiting a review decision
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 max-h-80 overflow-y-auto">
@@ -520,48 +586,61 @@ export default async function ComplianceDashboardPage() {
         </div>
       )}
 
+      {/* Areas with nothing open, named once; areas that could not be read, named as such */}
+      {(nothingOpenIn.length > 0 || unread.length > 0) && (
+        <Card>
+          <CardContent className="p-4 space-y-2 text-sm">
+            {nothingOpenIn.length > 0 && (
+              <p className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 shrink-0" aria-hidden />
+                <span><span className="font-medium">Nothing open in:</span> {nothingOpenIn.join(" · ")}</span>
+              </p>
+            )}
+            {unread.length > 0 && (
+              <p className="flex items-start gap-2 text-red-800" role="alert">
+                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden />
+                <span>
+                  <span className="font-medium">Couldn&apos;t load:</span> {unread.join(" · ")} — not counted as clear.{" "}
+                  <Link href="/dashboard/compliance" className="underline underline-offset-2">Try again</Link>
+                </span>
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Regulatory changes — review UI over the weekly regulatory watcher */}
-      <RegulatoryChangesPanel changes={regChanges} />
+      {show.reg && <RegulatoryChangesPanel changes={regChanges} />}
 
-      {/* OS Intelligence Grid - 3 Column Layout */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Left Column: Risk Radar + Flagged Files */}
-        <div className="space-y-6">
-          <ComplianceRiskRadar
-            flaggedFiles={flaggedFiles.length}
-            openExceptions={openExceptions}
-            missingDisclosures={missingDisclosures.length}
-            criticalPressure={criticalPressure}
-            reviewBacklog={reviewBacklog}
-            complianceRate={complianceRate}
-          />
-          <FlaggedFilesPanel flaggedFiles={flaggedFiles} />
+      {/* OS Intelligence — balanced columns (no blank well under a short card); empty areas live in the line above */}
+      <div className="columns-1 gap-6 lg:columns-3 [&>*]:mb-6 [&>*]:break-inside-avoid">
+        <ComplianceRiskRadar
+          flaggedFiles={flaggedFiles.length}
+          openExceptions={openExceptions}
+          missingDisclosures={missingDisclosures.length}
+          criticalPressure={criticalPressure}
+          reviewBacklog={reviewBacklog}
+          complianceRate={complianceRate}
+        />
+        {show.flagged && <FlaggedFilesPanel flaggedFiles={flaggedFiles} />}
+        {show.disclosures && <MissingDisclosuresPanel missingDisclosures={missingDisclosures} />}
+        {show.exceptions && <ExceptionReviewPanelWrapper exceptions={exceptions} />}
+        {/* id target for command-palette-items.ts "View pending CDAs" → /dashboard/compliance#cda-queue (anchor-census 4a) */}
+        <div id="cda-queue">
+          <CdaReviewPanel />
         </div>
-
-        {/* Center Column: Missing Disclosures + Exception Review + CDA Approval Queue */}
-        <div className="space-y-6">
-          <MissingDisclosuresPanel missingDisclosures={missingDisclosures} />
-          <ExceptionReviewPanelWrapper exceptions={exceptions} />
-          {/* id target for command-palette-items.ts "View pending CDAs" → /dashboard/compliance#cda-queue (anchor-census 4a) */}
-          <div id="cda-queue">
-            <CdaReviewPanel />
-          </div>
-        </div>
-
-        {/* Right Column: Audit Feed + AI Review + Reporting */}
-        <div className="space-y-6">
-          <AuditFeedPanel auditEvents={auditEvents || []} />
-          <AIComplianceReviewPanel />
-          <PolicyReportingPanel
-            complianceRate={complianceRate}
-            totalViolations={monthlyReport.totalViolations}
-            criticalViolations={monthlyReport.criticalViolations}
-            totalCommunications={monthlyReport.totalCommunications}
-          />
-        </div>
+        {show.audit && <AuditFeedPanel auditEvents={auditEvents || []} />}
+        <AIComplianceReviewPanel />
+        <PolicyReportingPanel
+          complianceRate={complianceRate}
+          totalViolations={monthlyReport.totalViolations}
+          criticalViolations={monthlyReport.criticalViolations}
+          totalCommunications={monthlyReport.totalCommunications}
+        />
       </div>
 
       {/* Retention Schedule — document_retention rows, purge-due first */}
+      {show.retention && (
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -611,10 +690,13 @@ export default async function ComplianceDashboardPage() {
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* Document scan verdicts + open field obligations — the readers for
           compliance_checks.check_type/findings and compliance_tasks.agent_id */}
+      {(show.scans || show.tasks) && (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {show.scans && (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -665,7 +747,9 @@ export default async function ComplianceDashboardPage() {
             )}
           </CardContent>
         </Card>
+        )}
 
+        {show.tasks && (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -704,10 +788,13 @@ export default async function ComplianceDashboardPage() {
             )}
           </CardContent>
         </Card>
+        )}
       </div>
+      )}
 
       {/* Document Access Audit — the reader for document_audit_trail
           (action/document_id/document_source/notes/performed_by_type) */}
+      {show.access && (
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -757,6 +844,7 @@ export default async function ComplianceDashboardPage() {
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* Alert Banner */}
       <Alert>
@@ -769,7 +857,10 @@ export default async function ComplianceDashboardPage() {
 
       {/* Main Content Tabs - Preserved from Original */}
       <Tabs defaultValue="pending" className="space-y-4">
-        <TabsList>
+        {/* The strip scrolls sideways on a phone; the fade on the right edge says there is more. */}
+        <div className="relative">
+        <div className="overflow-x-auto pb-1">
+        <TabsList className="inline-flex w-max">
           <TabsTrigger value="submit">Submit Content</TabsTrigger>
           <TabsTrigger value="pending" id="pending">
             Pending Approvals
@@ -805,6 +896,9 @@ export default async function ComplianceDashboardPage() {
             )}
           </TabsTrigger>
         </TabsList>
+        </div>
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background to-transparent sm:hidden" />
+        </div>
 
         <TabsContent value="submit" className="space-y-4">
           <Card>

@@ -57,7 +57,7 @@ import { finishForVideo, type VideoFinish } from "./finish-spec"
 import { compositionBookends, compositionPurposes, type VideoPurpose } from "./duration-model"
 import { COMPOSITION_TREATMENTS, safeInsets, type BodyTreatment, type BodyVisualPlan, type SafeInsets } from "./body-visual-model"
 import { kenBurnsPlan, type KenBurnsClip } from "./ken-burns-plan"
-import { DEFAULT_MUSIC_FADE_IN_SECONDS, DEFAULT_MUSIC_FADE_OUT_SECONDS } from "../remotion/music-filter-graph"
+// (wave 159, lane 159P: the DEFAULT_MUSIC_FADE_* import left with cinemaMusicFades — see § AUDIO's tombstone.)
 
 // ── § EASING — one set of curves ────────────────────────────────────────────
 
@@ -503,29 +503,12 @@ export function cinemaCameraStreakPx(
 
 // ── § DELIVERY SPEC — what every moving render leaves the renderer as ────────
 //
-// WAVE 86 (lane 86B — the stitch). Three renderMedia call sites (render-
-// composition, render-just-listed, render-newsletter-video) each spelled
-// `codec: "h264"` and nothing else, so the file handed to the bookend stitch,
-// the narration mux and the music pass was whatever Remotion defaulted to.
-// MEASURED (lane 86B, @remotion/renderer 4.0.521, a silent PhotoWalkthroughReel):
-//   · the COLOUR MATRIX came out BT.601 (bt470bg) while stock clips and D-ID
-//     renders arrive BT.709 — a colour shift at every stitched join. The spec
-//     renders BT.709 (measured: bt709).
-//   · a silent composition DID still carry a silent AAC track (2.048 s, 48 kHz)
-//     — so `enforceAudioTrack` is not fixing a measured defect today; it PINS
-//     that behaviour, because every ffmpeg pass after the render reads `[0:a]`
-//     and a renderer default is not a contract.
-// ONE spec, spread at every site: yuv420p, BT.709, an audio track always present,
-// AAC at the stitch's 48 kHz.
-export const DELIVERY_RENDER_OPTIONS = {
-  codec: "h264",
-  pixelFormat: "yuv420p",
-  colorSpace: "bt709",
-  enforceAudioTrack: true,
-  audioCodec: "aac",
-  audioBitrate: "192k",
-  sampleRate: 48000,
-} as const
+// TOMBSTONE (orphan doctrine §1.3, CLAUDE.md §6 — wave 159, lane 159P): DELIVERY_RENDER_OPTIONS MOVED,
+// with its wave-86 measurement notes, to its survivor lib/video/stitch-graph.ts:81 — beside the stitch's
+// own conform and encode (stitchEncodeArgs), so the renderer's half and the stitch's half of ONE delivery
+// format live in one file and the sample rate is STITCH_SAMPLE_RATE, not a second 48000 literal. The three
+// server render routes (app/api/internal/remotion/render-*) spread it from there; importing it from here
+// compiled this whole Remotion-side layer — and the Ken Burns planner — into every one of them.
 
 // ── § TYPOGRAPHY + SAFE AREAS ────────────────────────────────────────────────
 
@@ -809,21 +792,51 @@ export function cinemaSlideFooterStack(width: number, height: number, disclosure
   }
 }
 
-// ── § AUDIO — fades derived from the composition, loudness from the master ──
+/** WAVE 159 (lane ZD2 — Z14): the portrait arrangement's brand band height (the presenter circle and chapter number live in it). */
+export function deckBandHeight(height: number, isCard: boolean): number {
+  return Math.round(height * (isCard ? 0.36 : 0.31))
+}
 
 /**
- * Music fades DERIVED from the composition's own bookends: the bed swells under
- * the cover card (fade-in ≈ 80 % of the intro, 0.8-2 s) and resolves across the
- * outro card (fade-out = the outro, 1.5-3 s) — the voice ends, the music carries
- * the last picture out (an L-cut on the bed). An unregistered composition keeps
- * the mixer's defaults.
+ * WAVE 159 (lane ZD2 — Z14). THE PORTRAIT FIT: the content under the band must END above the caption band, with nothing hidden.
+ * Measured, not hoped: each block's height is estimated from its own type size and the column width (an average glyph of
+ * 0.5 em for the body face, 0.46 em for the italic display face — conservative for both), and the whole type set scales down
+ * by ONE factor until it fits. `fits` is false only below the floor scale (0.6), and then the slide drops its last point
+ * rather than clip it. Pure — the guard drives it.
  */
-export function cinemaMusicFades(compositionId: string, fps = 30): { fadeInSeconds: number; fadeOutSeconds: number } {
-  const { introFrames, outroFrames } = compositionBookends(compositionId)
-  const f = fps > 0 ? fps : 30
-  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
-  return {
-    fadeInSeconds: introFrames > 0 ? Number(clamp((introFrames / f) * 0.8, 0.8, 2).toFixed(2)) : DEFAULT_MUSIC_FADE_IN_SECONDS,
-    fadeOutSeconds: outroFrames > 0 ? Number(clamp(outroFrames / f, 1.5, 3).toFixed(2)) : DEFAULT_MUSIC_FADE_OUT_SECONDS,
+export function deckPortraitFit(a: { width: number; height: number; isCard: boolean; title: string; subtitle?: string | null; points: string[]; eyebrow?: boolean; logo?: boolean; disclosure?: string | null }): { scale: number; needed: number; available: number; fits: boolean; points: string[] } {
+  const { safe, type } = cinemaFrame(a.width, a.height)
+  const u = type.body / 40
+  const bandH = deckBandHeight(a.height, a.isCard)
+  const available = Math.max(0, a.height - cinemaSlideFooterStack(a.width, a.height, a.disclosure ?? null).bodyBottom - (bandH + Math.round(48 * u)))
+  const colW = Math.max(1, a.width - safe.left - safe.right)
+  const lines = (text: string, fs: number, em: number) => Math.max(1, Math.ceil((text.length * fs * em) / colW))
+  const need = (k: number, pts: string[]) => {
+    const tfs = (a.isCard ? 84 : 68) * u * k, pfs = 36 * u * k
+    // Single-line blocks at the browser's normal line height (1.25 em, conservative for both faces).
+    let h = (a.logo ? 60 : 26 * 1.25) * u * k
+    if (a.eyebrow) h += (24 * 1.25 + 16) * u * k
+    h += lines(a.title, tfs, 0.46) * tfs * 1.08
+    h += (5 + 52) * u * k
+    if (a.subtitle) h += lines(a.subtitle, 32 * u * k, 0.5) * 32 * 1.25 * u * k + 12 * u * k
+    for (const p of pts) h += lines(p, pfs, 0.5) * pfs * 1.35 + 12 * u * k
+    return Math.ceil(h)
+  }
+  let pts = a.points.slice()
+  for (;;) {
+    for (let k = 1; k >= 0.6 - 1e-9; k -= 0.05) {
+      const needed = need(k, pts)
+      if (needed <= available) return { scale: Math.round(k * 100) / 100, needed, available, fits: true, points: pts }
+    }
+    if (pts.length === 0) return { scale: 0.6, needed: need(0.6, pts), available, fits: false, points: pts }
+    pts = pts.slice(0, -1)
   }
 }
+
+// ── § AUDIO — fades derived from the composition, loudness from the master ──
+
+// TOMBSTONE (orphan doctrine §1.3 — wave 159, lane 159P): cinemaMusicFades MOVED to its survivor,
+// lib/remotion/music-filter-graph.ts:38 — the AUDIO MASTER's own file (this header's § AUDIO MASTER line
+// already named it), beside DEFAULT_MUSIC_FADE_IN/OUT_SECONDS. Same body, same name. The music pass
+// (lib/remotion/render-coordinator.ts) was its only server caller, and importing it from here compiled
+// this whole Remotion-side layer — and the Ken Burns planner behind its blur windows — into the app.

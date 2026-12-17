@@ -198,7 +198,7 @@ export default async function MobileAssistantPage() {
             <h1 className="text-lg font-semibold">{agentFirstName}</h1>
             <p className="text-xs text-muted-foreground">Mobile Assistant</p>
           </div>
-          <Link href="/notifications" className="p-2 min-h-[44px] min-w-[44px] flex items-center justify-center">
+          <Link href="/notifications" className="p-2 min-h-touch min-w-touch flex items-center justify-center">
             <Badge variant="destructive" className="h-6 w-6 rounded-full p-0 flex items-center justify-center text-xs">
               3
             </Badge>
@@ -242,7 +242,7 @@ export default async function MobileAssistantPage() {
         <section id="todays-schedule">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium">Today&apos;s Schedule</h2>
-            <Link href="/dashboard/calendar" className="text-xs text-primary min-h-[44px] flex items-center">
+            <Link href="/dashboard/calendar" className="text-xs text-primary min-h-touch flex items-center">
               View All
             </Link>
           </div>
@@ -269,7 +269,7 @@ export default async function MobileAssistantPage() {
         <section>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium">Active Listings</h2>
-            <Link href="/dashboard/listings" className="text-xs text-primary min-h-[44px] flex items-center">
+            <Link href="/dashboard/listings" className="text-xs text-primary min-h-touch flex items-center">
               View All
             </Link>
           </div>
@@ -326,9 +326,9 @@ export default async function MobileAssistantPage() {
                 <Input
                   name="address"
                   placeholder="Enter property address..."
-                  className="flex-1 min-h-[44px]"
+                  className="flex-1 min-h-touch"
                 />
-                <Button type="submit" size="icon" className="min-h-[44px] min-w-[44px]" aria-label="Search">
+                <Button type="submit" size="icon" className="min-h-touch min-w-touch" aria-label="Search">
                   <Search className="h-4 w-4" />
                 </Button>
               </form>

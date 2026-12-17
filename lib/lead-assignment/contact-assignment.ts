@@ -30,14 +30,14 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { teamScopeAllows, pickAgentForRule } from "./rule-matcher"
-import { selectAgentByCapacity, resolveBrokerageMaxLoad } from "./capacity-pick"
+import { teamScopeAllows, pickAgentForRule, decideTerritoryAssignment, territoryZip, type ClientNeeds } from "./rule-matcher"
+import { selectAgentByCapacity, resolveBrokerageMaxLoad, type ClientPickReport } from "./capacity-pick"
 // TOMBSTONE (orphan doctrine §1.3 — functionality already lives elsewhere).
 // `toRoutingProfiles`, `ROUTING_PROFILE_COLUMNS` and the type `AgentProfileForRouting`
 // were imported here and read by NOTHING in this file. The one shared profile loader,
 // lib/lead-assignment/routing-profiles.ts:19 (loadRoutingProfiles), owns all three and
 // is the survivor; this file calls it below. Deleting the leftover binding loses nothing.
-import { loadRoutingProfiles } from "./routing-profiles"
+import { loadRoutingProfiles, loadTerritoryClaimFacts } from "./routing-profiles"
 import { assignByDefaultMethod } from "./default-assignment"
 import { resolveSoloAgentOwner } from "./solo-agent"
 import { resolvePlanTier } from "@/lib/billing/plan-tier"
@@ -51,6 +51,13 @@ export interface ResolveAgentForContactInput {
   /** Hints used by rule evaluation. Optional. */
   source?: string | null
   propertyZipCode?: string | null
+  /** Wave 159 ZL — THE CLIENT'S OWN NEEDS, read by the them-first pick (never to exclude anybody): the language the client
+   *  STATED (contacts.preferred_language — never inferred from a locale or a name), their timeline bucket, what they are
+   *  (contacts.contact_type) and their property type. */
+  preferredLanguage?: string | null
+  timeline?: string | null
+  contactType?: string | null
+  propertyType?: string | null
   /**
    * Wave 148 (lane 148B — the captureContact injected-client contract): the client every assignment read rides. The door's
    * own gated client (service / session / a proof's in-memory client). Omitted → the service client (unchanged).
@@ -64,6 +71,8 @@ export interface ResolveAgentForContactResult {
     | "owner"
     | "solo_agent"
     | "rule"
+    /** An admin-approved agent ZIP territory took it (wave 159 Y5, G159-N11). */
+    | "territory"
     | "team_load_balance"
     | "team_lead"
     | "load_balance"
@@ -71,6 +80,8 @@ export interface ResolveAgentForContactResult {
     | "none"
   ruleId?: string | null
   teamId?: string | null
+  /** Wave 159 ZL — why this agent (or why nobody), in words, for the capture's assignment record. */
+  reason?: string
 }
 
 
@@ -95,6 +106,16 @@ export async function resolveAgentForContact(
   const supabase = (input.client ?? createServiceClient()) as ReturnType<typeof createServiceClient>
   const { brokerageId, ownerAgentId, source, propertyZipCode } = input
   let teamHint: string | null = input.teamId ?? null
+  const needs: ClientNeeds = {
+    property_zip_code: propertyZipCode ?? null,
+    preferred_language: input.preferredLanguage ?? null,
+    timeline: input.timeline ?? null,
+    contact_type: input.contactType ?? null,
+    property_type: input.propertyType ?? null,
+  }
+  const hints = { source, ...needs }
+  /** A refusal inside a default-method pick is a refusal here too (the wave-150 contract above): thrown, never a guess. */
+  const refusedPick = (error: string): never => { throw new Error(`resolveAgentForContact: ${error} (no agent picked on a guess)`) }
 
   // 1. Caller-specified owner — verify it belongs to the brokerage before honoring.
   if (ownerAgentId) {
@@ -105,7 +126,7 @@ export async function resolveAgentForContact(
       .eq("brokerage_id", brokerageId)
       .maybeSingle())
     if (ownerAgent?.id && ownerAgent.is_active) {
-      return { agentId: ownerAgent.id, method: "owner", teamId: ownerAgent.team_id ?? null }
+      return { agentId: ownerAgent.id, method: "owner", teamId: ownerAgent.team_id ?? null, reason: "the agent who already owns this person keeps them" }
     }
     // Owner unavailable (left / deactivated) — the contact stays with the
     // owner's TEAM: keep their team as the affinity for the steps below.
@@ -117,7 +138,7 @@ export async function resolveAgentForContact(
   //    lead side too; see lib/lead-assignment/solo-agent.ts.
   const soloOwner = await resolveSoloAgentOwner(supabase, brokerageId)
   if (soloOwner) {
-    return { agentId: soloOwner, method: "solo_agent" }
+    return { agentId: soloOwner, method: "solo_agent", reason: "the brokerage's single agent owns every contact" }
   }
 
   // The tier is still needed below for the single-team shortcut.
@@ -133,6 +154,30 @@ export async function resolveAgentForContact(
       .is("deleted_at", null)
       .limit(2))
     if (onlyTeam?.length === 1) teamHint = onlyTeam[0].id
+  }
+
+  // 2c. TERRITORY (wave 159 round Y, lane Y5, G159-N11) — the SAME rung the lead resolver runs (tier-routing.ts territoryRung):
+  //     an admin-approved agent ZIP territory, within the contact's team affinity when it has one. One loader, one pure decider
+  //     (./routing-profiles.ts loadTerritoryClaimFacts, ./rule-matcher.ts decideTerritoryAssignment), so a lead and a contact
+  //     in the same ZIP cannot come to different answers. A refused read throws (assignmentRead's rule: no pick on a guess);
+  //     anything the territory cannot decide falls through to the rules below.
+  {
+    const facts = await loadTerritoryClaimFacts(supabase, brokerageId, propertyZipCode, { teamId: teamHint })
+    if (!facts.ok) throw new Error(`resolveAgentForContact: ${facts.error} (no agent picked on a guess)`)
+    const territory = decideTerritoryAssignment({ zip: propertyZipCode, onDate: new Date().toISOString().slice(0, 10), claims: facts.claims })
+    if (territory.kind === "assign") return { agentId: territory.agentId, method: "territory", teamId: teamHint, reason: territory.reason }
+    // Wave 159 ZL (Z11 territory collision) — the same deterministic tie-break the lead resolver uses (tier-routing territoryRung):
+    // the tenant's default method among ONLY the tied agents, them-first; a Manual default keeps the fall-through.
+    if (territory.kind === "fall_through" && territory.why === "overlap" && (territory.tiedAgentIds?.length ?? 0) > 1) {
+      const tie = await assignByDefaultMethod(supabase, brokerageId, hints, territory.tiedAgentIds)
+      if (tie.error) refusedPick(tie.error)
+      if (tie.agentId) {
+        return {
+          agentId: await coveredBy(supabase, tie.agentId), method: "territory", teamId: teamHint,
+          reason: `territory collision: ZIP ${territoryZip(propertyZipCode)} is in ${territory.tiedAgentIds!.length} agents' approved territories at the same priority; the brokerage's default method broke the tie among only those agents — ${tie.reason ?? "picked by the default method"}`,
+        }
+      }
+    }
   }
 
   // 3. Assignment rules — evaluate in priority order. We have limited hints
@@ -183,23 +228,26 @@ export async function resolveAgentForContact(
     // ZIP (no score or persona yet), so an expertise rule will usually find no
     // match and fall back to capacity — which is the honest outcome, and still
     // far better than always handing the contact to the first agent listed.
-    const pick = pickAgentForRule(
-      rule as never,
-      pool,
-      { source, property_zip_code: propertyZipCode },
-      await loadRoutingProfiles(supabase, brokerageId, pool),
-    )
+    const profiles = await loadRoutingProfiles(supabase, brokerageId, pool)
+    const pick = pickAgentForRule(rule as never, pool, hints, profiles)
 
     if (pick.kind === "manual") {
       return { agentId: null, method: "manual_hold", ruleId: rule.id, teamId: rule.team_id ?? teamHint }
     }
 
-    const candidate = pick.kind === "agent"
-      ? pick.agentId
-      : await selectAgentByCapacity(
-          supabase, brokerageId, pick.candidates,
-          await resolveBrokerageMaxLoad(supabase, brokerageId),
-        )
+    // Wave 159 ZL — the shared capacity picker asked them-first (the client's needs before agent load), with its words.
+    const chosen: ClientPickReport & { agentId: string | null } = pick.kind === "agent"
+      ? { agentId: pick.agentId, explanation: "round robin — the next agent in the rule's rotation", unreadable: [] }
+      : { agentId: null, explanation: "", unreadable: [] }
+    if (pick.kind !== "agent") {
+      chosen.agentId = await selectAgentByCapacity(
+        supabase, brokerageId, pick.candidates,
+        await resolveBrokerageMaxLoad(supabase, brokerageId),
+        { needs, profiles, report: chosen },
+      )
+    }
+    if (!chosen.agentId && chosen.unreadable.length > 0) refusedPick(chosen.explanation)
+    const candidate = chosen.agentId
     if (!candidate) continue
 
     // Verify the candidate is an active agent in the brokerage.
@@ -211,7 +259,7 @@ export async function resolveAgentForContact(
       .eq("is_active", true)
       .maybeSingle())
     if (confirmed?.id) {
-      return { agentId: confirmed.id, method: "rule", ruleId: rule.id, teamId: rule.team_id ?? teamHint }
+      return { agentId: await coveredBy(supabase, confirmed.id), method: "rule", ruleId: rule.id, teamId: rule.team_id ?? teamHint, reason: `matched an assignment rule — ${chosen.explanation}` }
     }
   }
 
@@ -238,14 +286,15 @@ export async function resolveAgentForContact(
       // silently switching to load balancing just because the contact has a
       // team affinity.
       const teamPick = await assignByDefaultMethod(
-        supabase, brokerageId, { source, property_zip_code: propertyZipCode },
+        supabase, brokerageId, hints,
         teamAgents.map((a) => a.id),
       )
+      if (teamPick.error) refusedPick(teamPick.error)
       if (teamPick.held) {
-        return { agentId: null, method: "manual_hold", teamId: teamHint }
+        return { agentId: null, method: "manual_hold", teamId: teamHint, reason: "the default method is Manual — held for a person to place" }
       }
       if (teamPick.agentId) {
-        return { agentId: teamPick.agentId, method: "team_load_balance", teamId: teamHint }
+        return { agentId: await coveredBy(supabase, teamPick.agentId), method: "team_load_balance", teamId: teamHint, reason: `the default method, within the team — ${teamPick.reason ?? ""}`.trim() }
       }
     }
 
@@ -264,7 +313,7 @@ export async function resolveAgentForContact(
         .eq("is_active", true)
         .maybeSingle())
       if (leadAgent?.id) {
-        return { agentId: leadAgent.id, method: "team_lead", teamId: teamHint }
+        return { agentId: leadAgent.id, method: "team_lead", teamId: teamHint, reason: "no routable team member — the team lead takes it" }
       }
     }
     // Team has nobody routable — fall through to brokerage-wide load balance.
@@ -275,20 +324,30 @@ export async function resolveAgentForContact(
   //    deciding MOST assignments (every contact no rule matched) was the one the
   //    admin could not configure. It still defaults to load_balance, so
   //    behaviour is unchanged until someone chooses otherwise in Settings.
-  const fallback = await assignByDefaultMethod(
-    supabase, brokerageId, { source, property_zip_code: propertyZipCode },
-  )
+  const fallback = await assignByDefaultMethod(supabase, brokerageId, hints)
+  if (fallback.error) refusedPick(fallback.error)
 
   if (fallback.held) {
     // The admin chose 'manual': hold for a person. This deliberately breaks the
     // old "no contact is ever left unrouted" invariant — it is a policy, so it
     // is reported as one rather than as a routing failure.
-    return { agentId: null, method: "manual_hold" }
+    return { agentId: null, method: "manual_hold", reason: "the default method is Manual — held for a person to place" }
   }
 
   return fallback.agentId
-    ? { agentId: fallback.agentId, method: "load_balance" }
-    : { agentId: null, method: "none" }
+    ? { agentId: await coveredBy(supabase, fallback.agentId), method: "load_balance", reason: fallback.reason ?? "the brokerage's default method" }
+    : { agentId: null, method: "none", reason: "no active agent could take this person" }
+}
+
+/**
+ * AVAILABILITY (wave 159, round Z, lane ZL — Z10 "… round-robin and availability"). An agent on leave never silently collects a
+ * new contact: the same one-hop coverage redirect the lead path applies (lib/agents/coverage-mode.ts redirectForCoverage — an
+ * ACTIVE cover in the SAME brokerage, else the original pick). Not applied to the owner rung: a person's existing agent keeps them.
+ */
+async function coveredBy(supabase: { from: (table: string) => any }, agentId: string): Promise<string> {
+  const { redirectForCoverage } = await import("@/lib/agents/coverage-mode")
+  const redirected = await redirectForCoverage(supabase as never, agentId)
+  return redirected || agentId
 }
 
 // Only condition types that have useful values at contact-creation time.

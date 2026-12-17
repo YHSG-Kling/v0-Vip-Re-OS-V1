@@ -5,8 +5,39 @@
 // dispatches and refreshes.
 import { useState, useTransition } from "react"
 import { Button } from "@/components/ui/button"
-import { approveProposalAction, rejectProposalAction, revertProposalAction, applyConfigAlternateAction } from "@/app/actions/superadmin/connector-healing"
+import { approveProposalAction, rejectProposalAction, revertProposalAction, applyConfigAlternateAction, runFieldPilotAction } from "@/app/actions/superadmin/connector-healing"
 import { useRouter } from "next/navigation"
+
+/** Wave 159 resume (159H, G159-16) — the owner-capped field pilot's run button. Every check is the server's: the button is only
+ *  disabled when the page's own read of the gate already says no, and a click while it says no is refused before anything runs. */
+export function FieldPilotRun({ authorized }: { authorized: boolean }) {
+  const [size, setSize] = useState("5")
+  const [lines, setLines] = useState<string[]>([])
+  const [pending, startTransition] = useTransition()
+  const router = useRouter()
+  const usd = (n: number | null) => (n === null ? "unknown" : `$${n.toFixed(4)}`)
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <div className="flex items-center gap-2">
+        <input aria-label="Subjects in this run (1 to 25)" type="number" min={1} max={25} value={size} onChange={(e) => setSize(e.target.value)} className="w-20 rounded border px-2 py-1 bg-background" disabled={pending || !authorized} />
+        <Button size="sm" variant="outline" className="text-xs" disabled={pending || !authorized}
+          onClick={() => startTransition(async () => {
+            const r = await runFieldPilotAction({ sampleSize: Number(size) })
+            if (!r.ok) setLines([r.error, ...(r.reasons ?? [])])
+            else setLines([
+              `${r.subjects} subject(s) · reached the provider ${r.run.reachedProvider} time(s) · booked $${r.run.spentUsd} of the owner's $${r.run.capUsd}${r.run.stoppedBecause ? ` · stopped: ${r.run.stoppedBecause}` : ""}`,
+              ...r.run.arms.map((a) => `${a.provider}: ${a.attempts} attempt(s), ${a.answered} answered, ${a.correct} matched the county record — cost per correct result ${usd(a.costPerCorrectResult.usd)}${a.belowMinimumAttempts ? " (fewer than 30 attempts: noise, not a measurement)" : ""}`),
+              ...(r.armsWithoutTransport.length ? [`Not called (no reviewed pilot transport or no credential): ${r.armsWithoutTransport.join(", ")}`] : []),
+            ])
+            router.refresh()
+          })}>
+          {pending ? "Running…" : authorized ? "Run the field pilot" : "Field pilot refused — the owner's cap is blank"}
+        </Button>
+      </div>
+      {lines.length > 0 && <ul className="list-disc pl-5 text-muted-foreground">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
+    </div>
+  )
+}
 
 /** C25 (wave 148, lane 148I) — apply a DECLARED configuration alternate through the governed path (tested by the live probe;
  *  reverted at once if the probe fails). Reason required. */

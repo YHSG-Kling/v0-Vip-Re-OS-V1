@@ -8,6 +8,17 @@ import { useEffect, useState, useTransition } from "react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { getNetworkBenchmarksBeside, setNetworkBenchmarksOptIn } from "@/app/actions/network-intelligence"
+import { plainLabel, CHANNEL_LABEL } from "@/app/components/layout/plain-label"
+
+// WAVE 159 (159K1, COPY-AUDIT): the benchmark metrics (lib/intelligence/network-benchmarks.ts NETWORK_BENCHMARK_METRICS) in words,
+// and the market band (a two-letter state code, or the unknown band — marketBandForState) as a person would say it.
+const METRIC_LABEL: Record<string, string> = {
+  seller_campaign_conversion: "Seller campaigns that convert", brokerage_conversion: "Contacts who go on to transact",
+  strategy_conversion: "Strategies that convert", provider_reliability: "Provider reliability", channel_response: "Replies by channel",
+  content_performance: "Content performance", education_effectiveness: "Training that sticks",
+}
+const bandWords = (band: string) => (/^[a-z]{2}$/.test(band) ? `${band.toUpperCase()} market` : "Market not recorded")
+const segmentWords = (segment: string) => (segment === "all" ? "all" : segment.split(" · ").map((p) => (/^[a-z]{2}$/.test(p) ? p.toUpperCase() : plainLabel(CHANNEL_LABEL, p))).join(" · "))
 
 type View = Extract<Awaited<ReturnType<typeof getNetworkBenchmarksBeside>>, { ok: true }>
 
@@ -33,7 +44,7 @@ export function NetworkBenchmarksCard() {
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-sm font-semibold">Network benchmarks — you vs. the network</h2>
         <span className="text-xs text-muted-foreground">
-          {view ? `${view.marketBand.replace(/_/g, " ")} · cells need ≥ ${view.minTenants} brokerages and ≥ ${view.minEvents} events${view.periodEnd ? ` · as of ${view.periodEnd}` : " · not published yet"}` : "loading…"}
+          {view ? `${bandWords(view.marketBand)} · cells need ≥ ${view.minTenants} brokerages and ≥ ${view.minEvents} events${view.periodEnd ? ` · as of ${view.periodEnd}` : " · not published yet"}` : "loading…"}
         </span>
       </div>
       <Card className="p-3 space-y-2">
@@ -44,7 +55,7 @@ export function NetworkBenchmarksCard() {
         {error && <div className="text-xs text-red-700">{error}</div>}
         {view && view.rows.length === 0 ? <div className="text-xs text-muted-foreground">No measurable activity yet.</div> : view?.rows.slice(0, 24).map((r) => (
           <div key={`${r.metric}|${r.segment}`} className="flex justify-between gap-2 text-xs">
-            <span className="truncate">{r.metric.replace(/_/g, " ")} · {r.segment}</span>
+            <span className="truncate">{plainLabel(METRIC_LABEL, r.metric)} · {segmentWords(r.segment)}</span>
             <span className="tabular-nums">you {pct(r.own?.rate)}{r.own ? ` (n=${r.own.sample})` : ""} · network {r.network ? `${pct(r.network.rate)} (${r.network.tenantCount} brokerages)` : "suppressed"}</span>
           </div>
         ))}

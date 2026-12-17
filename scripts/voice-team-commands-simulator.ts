@@ -68,8 +68,11 @@ async function main() {
   check("isTeamCommand recognizes the bullpen", isTeamCommand("team_query") && isTeamCommand("morning_standup") && !isTeamCommand("lookup_contact"))
 
   const { data: brokerage } = await supabase.from("brokerages").select("id").limit(1).maybeSingle()
+  // WAVE 159 (lane 159A0b — tool-call row team_query): a spoken name is matched only among the contacts the SPEAKER reaches
+  // (lib/kernel/voice-delegation.ts speakerReach reads the speaker's users row), so the speaker must be a real seat: an agent
+  // row that names its user. The seeded contact below is that agent's own.
   const { data: agent } = brokerage
-    ? await supabase.from("agents").select("id, user_id").eq("brokerage_id", (brokerage as any).id).limit(1).maybeSingle()
+    ? await supabase.from("agents").select("id, user_id").eq("brokerage_id", (brokerage as any).id).not("user_id", "is", null).limit(1).maybeSingle()
     : { data: null }
   if (!brokerage || !agent) { console.log("  ⏭  Skipped — need a real brokerage + agent."); return report() }
   const brokerageId = (brokerage as any).id

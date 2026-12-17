@@ -89,8 +89,10 @@ export function HomeValueClient({ branding }: { branding: BrandingProps }) {
   async function submitLead(e: React.FormEvent) {
     e.preventDefault()
     setSubmitError(null)
+    // Wave 159 round Y (Y9): no consent box is required — sending the form is the request (the notice above the boxes), and
+    // Box A, Box B and marketing email stay optional and unchecked. A name and one way to reach the person are needed.
     if (!fullName.trim() || (!email.trim() && !phone.trim()) || !consent.serviceGiven) {
-      setSubmitError("Name, contact info, and the first consent box are all required.")
+      setSubmitError("Please enter your name and an email address or phone number.")
       return
     }
     setSubmitting(true)
@@ -323,7 +325,7 @@ function ResultsStage(props: {
   fullName: string; setFullName: (v: string) => void
   email: string; setEmail: (v: string) => void
   phone: string; setPhone: (v: string) => void
-  consentBoxes: Pick<ConsentBoxesProps, "door" | "brandName" | "value" | "onChange" | "offered">
+  consentBoxes: Pick<ConsentBoxesProps, "door" | "brandName" | "value" | "onChange" | "offered" | "onTick">
   submitting: boolean
   submitError: string | null
   onSubmit: (e: React.FormEvent) => void
@@ -509,8 +511,9 @@ function ResultsStage(props: {
               </div>
             </div>
 
-            {/* C15 — the ONE consent component (service delivery required; marketing optional, per channel). */}
-            <ConsentBoxes {...props.consentBoxes} idPrefix="hv-agent-consent" compact className="pt-1" />
+            {/* C15 — the ONE consent component: the request notice, then Box A, Box B and the marketing-email and mail choices,
+                each optional and unchecked, in readable type (wave 159 round Y — not the compact widget size). */}
+            <ConsentBoxes {...props.consentBoxes} idPrefix="hv-agent-consent" className="pt-1" />
 
             {props.submitError && (
               <p className="text-xs text-red-600">{props.submitError}</p>

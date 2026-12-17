@@ -464,6 +464,8 @@ export default function PortalSettingsPage({ contact, contactId, languageOptions
                   {isSaving ? "Saving..." : "Save Changes"}
                 </Button>
               </div>
+              {/* WAVE 158 (158J): the notice at collection for the details you keep here. */}
+              <p className="pt-2 text-right text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="portal">Privacy notice and requests</a></p>
             </CardContent>
           </Card>
 

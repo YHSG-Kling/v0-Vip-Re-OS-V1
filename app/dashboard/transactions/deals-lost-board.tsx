@@ -11,9 +11,10 @@
  * Server component: the transactions list page is server-rendered and the board
  * has no controls, so the read happens once, gate-first, on the server.
  *
- * HONESTY: the empty state says "no completed autopsies" (the lane may simply
+ * HONESTY: the empty state says "no lost deals reviewed yet" (the lane may simply
  * not have run), and a REFUSED read renders as the refusal — it never renders
- * as "no deals lost".
+ * as "no deals lost". The refusal is said in plain words (wave 159 round QZ,
+ * lane FH): the raw database message is not shown to the agent.
  */
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -54,13 +55,12 @@ export async function DealsLostBoard() {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <CardTitle className="text-lg flex items-center gap-2">
             <HeartCrack className="h-5 w-5 text-red-500" />
-            Deals Lost — why they died
+            Lost deals — what went wrong
           </CardTitle>
-          {res.success && <Badge variant="secondary">{res.observations.length} autopsied</Badge>}
+          {res.success && <Badge variant="secondary">{res.observations.length} reviewed</Badge>}
         </div>
         <p className="text-sm text-muted-foreground">
-          Every lost deal gets a post-mortem: the failure reason is classified from the deal&apos;s
-          real record (lender status, contingencies, appraisal gap, title issues) — never guessed.
+          Each lost deal is reviewed from its own record (lender status, contingencies, appraisal gap, title) — never guessed.
         </p>
       </CardHeader>
       <CardContent className="p-0">
@@ -68,20 +68,18 @@ export async function DealsLostBoard() {
           // A gate refusal or a refused read is a refusal — NOT "no deals lost".
           <Alert variant="destructive" className="m-4 w-auto">
             <AlertTriangle className="h-4 w-4" />
-            <AlertTitle>The autopsy ledger could not be read</AlertTitle>
-            <AlertDescription>{res.error}</AlertDescription>
+            <AlertTitle>We couldn&apos;t load your lost-deal reviews just now.</AlertTitle>
+            <AlertDescription>Nothing has been changed. Reload the page to try again.</AlertDescription>
           </Alert>
         ) : res.observations.length === 0 ? (
-          <p className="px-4 py-8 text-sm text-muted-foreground text-center">
-            No completed autopsies yet. The post-mortem runs when a deal is marked lost — an empty
-            board means no autopsy has run, not necessarily that no deal was ever lost.
+          <p className="px-4 py-6 text-sm text-muted-foreground text-center">
+            No lost deals reviewed yet. A review runs when a deal is marked lost.
           </p>
         ) : (
           <>
             {res.addressLookupError && (
               <p className="px-4 pt-3 text-xs text-amber-700">
-                Property labels unavailable — the transactions lookup was refused:{" "}
-                {res.addressLookupError}
+                Property addresses unavailable right now — some deals below show their name instead.
               </p>
             )}
             <div className="overflow-x-auto">
@@ -89,7 +87,7 @@ export async function DealsLostBoard() {
                 <thead className="bg-muted/50">
                   <tr>
                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Deal</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Why it died</th>
+                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">What went wrong</th>
                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Type</th>
                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Price</th>
                     <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">Days under contract</th>

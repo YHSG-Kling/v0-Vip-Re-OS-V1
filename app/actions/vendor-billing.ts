@@ -101,7 +101,7 @@ export async function createVendorSubscriptionCheckout(tier: VendorTier, opts?: 
         currency: "usd",
         recurring: { interval: "month" },
         unit_amount: monthlyPriceUsd * 100,
-        product_data: { name: `VIP Agents Vendor — ${cap.tier} tier` },
+        product_data: { name: `${(await import("@/lib/kernel/compliance/consent-component")).PLATFORM_CONTROLLER_NAME} Vendor — ${cap.tier} tier` },
       },
       quantity: 1,
     }],

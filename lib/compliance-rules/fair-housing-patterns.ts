@@ -143,6 +143,76 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
     fix: "Use 'accessible' and describe the specific accessible feature",
     reference: "Fair Housing Amendments Act of 1988 — disability",
   },
+
+  // ── WAVE 158 (lane 158E follow-up 4) — THE PHRASE CLASSES THIS SCREEN DID NOT KNOW ──────────────────────────────────────
+  // Measured before this block: "a young couple without kids" passed every gate that calls this list (familial status). One
+  // entry per gap, one protected class each, every `phrase` matched by its own pattern. Positive AND negative examples for all
+  // seven Fair Housing Act classes are driven by scripts/wave158-e-guard.ts §K. Deliberately NOT here: "older persons" / 55+
+  // wording — lawful for verified housing for older persons and judged by lib/compliance/fair-housing-older-persons.ts — and
+  // bare colour or nationality words, which describe kitchens and restaurants far more often than people.
+  {
+    pattern: /\b(?:without|w\/o)\s+(?:any\s+)?(?:young\s+|small\s+)?(?:kids|children)\b|\bchild(?:less|[\s-]free)\b|\bkid[\s-]free\b/gi,
+    phrase: "without kids",
+    severity: "high",
+    fix: "Describe the home's features, not who may live there",
+    reference: "Fair Housing Act § 3604(c) — familial status",
+  },
+  {
+    pattern: /\byoung\s+(?:married\s+)?couples?\b/gi,
+    phrase: "young couple",
+    severity: "high",
+    fix: "Describe the home, not the ideal occupant",
+    reference: "Fair Housing Act § 3604(c) — familial status",
+  },
+  {
+    pattern: /\b(?:great|ideal|perfect)\s+(?:starter\s+)?(?:home\s+)?for\s+(?:a\s+)?(?:young\s+)?(?:couples?|newlyweds?|bachelors?)\b/gi,
+    phrase: "ideal for newlyweds",
+    severity: "high",
+    fix: "Describe the home, not the ideal occupant",
+    reference: "Fair Housing Act § 3604(c) — familial status",
+  },
+  {
+    pattern: /\b(?:white|black|asian|hispanic|latino|latina|caucasian|african[\s-]american)\s+(?:neighbou?rhoods?|communit(?:y|ies)|families|buyers|residents|people|tenants)\b|\b(?:predominantly|mostly|all)[\s-](?:white|black|asian|hispanic|latino)\b/gi,
+    phrase: "white neighborhood",
+    severity: "high",
+    fix: "Describe the home and its amenities, never who lives nearby",
+    reference: "Fair Housing Act § 3604(c) — race",
+  },
+  {
+    pattern: /\bpeople\s+of\s+colou?r\b|\b(?:light|dark)[\s-]skinned\b/gi,
+    phrase: "people of color",
+    severity: "high",
+    fix: "Describe the home and its amenities, never who lives nearby",
+    reference: "Fair Housing Act § 3604(c) — color",
+  },
+  {
+    pattern: /\b(?:christian|catholic|jewish|muslim|hindu|mormon|protestant|evangelical)\s+(?:neighbou?rhoods?|communit(?:y|ies)|families|buyers|residents|people|tenants|area)\b/gi,
+    phrase: "christian neighborhood",
+    severity: "high",
+    fix: "Close to community amenities",
+    reference: "Fair Housing Act § 3604(c) — religion",
+  },
+  {
+    pattern: /\b(?:females?|males?|women|men|ladies|gentlemen)\s+only\b|\b(?:ideal|perfect|great)\s+for\s+(?:a\s+)?(?:single\s+)?(?:man|woman|lady|gentleman|bachelorette)\b/gi,
+    phrase: "women only",
+    severity: "high",
+    fix: "Describe the home, not the occupant's sex",
+    reference: "Fair Housing Act § 3604(c) — sex",
+  },
+  {
+    pattern: /\b(?:english[\s-]speaking|native[\s-]born)\s+(?:only|neighbou?rhoods?|communit(?:y|ies)|buyers|residents|tenants|families)\b|\bno\s+(?:immigrants|foreigners)\b|\bamericans?\s+only\b|\b(?:mexican|chinese|indian|korean|vietnamese|italian|irish|polish|russian|arab|african|european)\s+(?:neighbou?rhoods?|communit(?:y|ies)|families|buyers|residents|people|tenants)\b/gi,
+    phrase: "english-speaking neighborhood",
+    severity: "high",
+    fix: "Describe the home and its amenities, never who lives nearby",
+    reference: "Fair Housing Act § 3604(c) — national origin",
+  },
+  {
+    pattern: /\bno\s+(?:wheelchairs?|disabled|handicapped)\b|\b(?:not\s+suitable|unsuitable)\s+for\s+(?:the\s+)?(?:disabled|handicapped)\b|\b(?:mentally|physically)\s+(?:ill|handicapped|disabled)\b|\bable[\s-]bodied\b/gi,
+    phrase: "able-bodied",
+    severity: "high",
+    fix: "Describe the specific features of the home",
+    reference: "Fair Housing Amendments Act of 1988 — disability",
+  },
 ]
 
 /**

@@ -28,6 +28,8 @@ interface AgentHotLeadsPanelProps {
   loading?: boolean
 }
 
+// WAVE 159 QZ09 (lane QM1): every row here is a CONTACT (a contact's score, app/actions/ai-auto-response.ts getHotLeads), and an
+// agent works contacts, never leads — so the panel says "Hot Contacts Now". Agents see no lead KPI.
 export function AgentHotLeadsPanel({
   hotLeads,
   agentId,
@@ -42,7 +44,7 @@ export function AgentHotLeadsPanel({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Zap className="h-5 w-5 text-amber-600" />
-            Hot Leads Now
+            Hot Contacts Now
           </CardTitle>
           <CardDescription>These contacts are showing real buying signals right now.</CardDescription>
         </CardHeader>
@@ -61,7 +63,7 @@ export function AgentHotLeadsPanel({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Zap className="h-5 w-5 text-amber-600" />
-            Hot Leads Now
+            Hot Contacts Now
           </CardTitle>
           <CardDescription>These contacts are showing real buying signals right now.</CardDescription>
         </CardHeader>
@@ -84,7 +86,7 @@ export function AgentHotLeadsPanel({
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Zap className="h-5 w-5 text-amber-600" />
-          Hot Leads Now
+          Hot Contacts Now
         </CardTitle>
         <CardDescription>These contacts are showing real buying signals right now.</CardDescription>
       </CardHeader>

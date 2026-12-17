@@ -47,6 +47,7 @@ import { revalidatePath } from "next/cache"
 // listing-appt-prep chain calls it directly (this action's cookie gate refused
 // every unattended run "Unauthorized"); this action stays the SESSION door.
 import { generateCmaReport, type CMAParams } from "@/lib/cma/ai-cma-report"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /** WAVE 155 (lane 155R12): ONE action-ledger receipt per user-initiated write, through the one helper (lib/kernel/action-ledger.ts
  *  ledgerSessionAction) with NO key — recording only, so a second save runs again and leaves a second receipt. Tenant and actor are
@@ -119,7 +120,7 @@ export async function updateCMAReport(cmaId: string, updates: Partial<any>) {
 
   // Auth gate — previously open. Any caller could mutate any CMA in the
   // database (the price-strategy / valuation report that goes to sellers).
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -215,7 +216,7 @@ export async function getAIPriceAdjustmentRecommendation(
   }
 
   // Auth gate — burns paid AI inference and reads sensitive CMA data.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }

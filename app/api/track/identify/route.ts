@@ -61,8 +61,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { decidePublicDoor, callerIpFrom } from '@/lib/security/public-rate-limit'
-import { processKernelEvent } from '@/lib/kernel'
+import { processKernelEvent } from '@/lib/kernel/notification-engine'
 import { KernelEvent } from '@/lib/kernel/events'
+import { normalizeVisitorEmail, normalizeVisitorPhone, readGpcSignal, resolveFirstPartyIdentity } from '@/lib/lead-intelligence/visitor-identity-resolver'
 
 export const dynamic = 'force-dynamic'
 
@@ -70,32 +71,15 @@ type IdentifyBody = {
   sessionId: string
   email?: string | null
   phone?: string | null
+  /** WAVE 157 (157I): the sealed personal grant a personal link to the tenant's site carried (SITE_LINK_GRANT_PARAM). */
+  grant?: string | null
 }
 
 /** A constant answer. See note 3 above — nothing reads this body. */
 const OPAQUE_OK = { ok: true } as const
 
-/**
- * Accept only a shape that cannot carry PostgREST filter grammar. `,` `.` `(`
- * `)` and whitespace are the separators `.or()` parses, and a plain `.eq()` is
- * used regardless — this is belt-and-braces, and it also stops a junk value
- * costing a round trip.
- */
-function normalizeEmail(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const v = raw.trim().toLowerCase()
-  if (v.length < 5 || v.length > 254) return null
-  if (!/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) return null
-  return v
-}
-
-/** Digits only, and only if the count is plausibly a phone number. */
-function normalizePhone(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const digits = raw.replace(/\D+/g, '')
-  if (digits.length < 10 || digits.length > 15) return null
-  return digits
-}
+// WAVE 157 (lane 157I): the two input normalizers moved to THE one resolver
+// (lib/lead-intelligence/visitor-identity-resolver.ts normalizeVisitorEmail / normalizeVisitorPhone) — same rules, one copy.
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   let body: IdentifyBody
@@ -110,11 +94,16 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
-  const email = normalizeEmail(body?.email)
-  const phone = normalizePhone(body?.phone)
+  const email = normalizeVisitorEmail(body?.email)
+  const phone = normalizeVisitorPhone(body?.phone)
+  // A sealed grant is opaque text the resolver opens (one verifier); anything absurdly long is not ours.
+  const grant = typeof body?.grant === 'string' && body.grant.length > 0 && body.grant.length <= 4096 ? body.grant : null
 
   if (!sessionId || sessionId.length > 128) return NextResponse.json(OPAQUE_OK)
-  if (!email && !phone) return NextResponse.json(OPAQUE_OK)
+  if (!email && !phone && !grant) return NextResponse.json(OPAQUE_OK)
+  // WAVE 157 (lane 157I) — GLOBAL PRIVACY CONTROL. A browser that sends `Sec-GPC: 1` creates no person link (the policy and
+  // its "pending counsel" status: VISITOR_PRIVACY_POLICY in the resolver). Checked before any read — nothing is looked up.
+  if (readGpcSignal(req.headers)) return NextResponse.json(OPAQUE_OK)
 
   const supabase = createServiceClient()
 
@@ -153,37 +142,31 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const brokerageId = visitor.brokerage_id as string
 
-  // ── Step 1: contacts, then Step 2: active leads ─────────────────────────────
-  // One `.eq()` per identifier rather than one `.or()` string — see note 2.
+  // ── Step 1: contacts, then Step 2: active leads — THROUGH THE ONE RESOLVER ─
+  // WAVE 156 (lane 156F) made a low-confidence match suppressed, never guessed (decideVisitorLink: every identifier the
+  // visitor typed must resolve to exactly ONE row, all to the SAME row; an uncertain contact match never falls through to
+  // the leads table; a refused read links nothing). WAVE 157 (lane 157I): that match moved, unchanged, into
+  // resolveFirstPartyIdentity (lib/lead-intelligence/visitor-identity-resolver.ts) — the one resolver the consented
+  // capture and the personal QR grant also use — which adds the person's own opt-out (a record marked
+  // `website_tracking` / `all` is never linked). One `.eq()` per identifier, no filter grammar (note 2).
   //
-  // WAVE 156 (lane 156F) — A LOW-CONFIDENCE MATCH IS SUPPRESSED, NEVER GUESSED. This read `.limit(1).maybeSingle()`
-  // and took whichever row came first: a household phone or a shared family inbox held by TWO contacts linked the
-  // session to an arbitrary one of them, and a form that carried one person's email and ANOTHER person's phone (a
-  // "send to a friend" form, a co-buyer field) linked it to whichever identifier was read first. That is a guessed
-  // identity. The rule is now decideVisitorLink (lib/lead-intelligence/visitor-link-decision.ts): every identifier
-  // the visitor typed must resolve to exactly ONE row, and all of them to the SAME row — or nothing is linked. A
-  // refused read is not "no match", it is "cannot decide": nothing is linked (fail closed).
-  const { decideVisitorLink } = await import('@/lib/lead-intelligence/visitor-link-decision')
-  let suppressed = false
-  async function matchIn(table: 'contacts' | 'leads'): Promise<string | null> {
-    if (suppressed) return null
-    const found: Array<{ ids: string[]; refused: boolean }> = []
-    for (const [column, value] of [['email', email], ['phone', phone]] as const) {
-      if (!value) continue
-      let q = supabase.from(table).select('id').eq('brokerage_id', brokerageId).eq(column, value)
-      if (table === 'leads') q = q.eq('is_active', true)
-      const { data, error } = await q.limit(2)
-      if (error) console.error(`[track/identify] ${table}.${column} lookup refused:`, error.message)
-      found.push({ ids: ((data ?? []) as Array<{ id: string }>).map((r) => r.id), refused: !!error })
-    }
-    const verdict = decideVisitorLink(found)
-    // An uncertain contact match does not fall through to the leads table — that would be a second guess.
-    if (!verdict.link && verdict.reason !== 'no_match') { suppressed = true; console.warn(`[track/identify] ${table} match suppressed:`, verdict.reason) }
-    return verdict.link ? verdict.id : null
+  // A PERSONAL LINK (wave 157, 157I — owner rulings 1–2 "email-link / login"): a link the product placed in the Contact's own
+  // email / SMS, or the signed-in portal's hand-off, carries the SAME sealed per-recipient grant as the personal QR, under the
+  // site-link scope (lib/marketing/tracked-qr.ts SITE_LINK_GRANT_SCOPE) — opened by the same verifier inside the same resolver.
+  // FORWARDING-SAFE: a link proves the mailbox, not the person. A browser already linked returned above (never overwritten);
+  // a grant already bound on ANOTHER browser binds no second one (the binding below is one ledger claim per grant) — the holder
+  // is ambiguous, so nobody is linked. A form entry, when the same beacon carries both, is not consulted: one credential.
+  const sealer = grant ? await (async () => { const c = await import('@/lib/security/secret-crypto'); return { seal: c.encryptSecret, open: c.decryptSecret, isSealed: c.isEncrypted } })() : null
+  const { SITE_LINK_GRANT_SCOPE } = await import('@/lib/marketing/tracked-qr')
+  const resolved = grant && sealer
+    ? await resolveFirstPartyIdentity(supabase, { brokerageId, credential: { kind: 'personal_grant', grant, qrCodeId: SITE_LINK_GRANT_SCOPE, sealer } })
+    : await resolveFirstPartyIdentity(supabase, { brokerageId, credential: { kind: 'form_entry', email, phone } })
+  if (!resolved.ok) {
+    if (resolved.reason !== 'no_match') console.warn('[track/identify] link suppressed:', resolved.reason)
+    return NextResponse.json(OPAQUE_OK)
   }
-
-  const contactId = await matchIn('contacts')
-  const leadId = contactId ? null : await matchIn('leads')
+  const contactId = resolved.subject.kind === 'contact' ? resolved.subject.id : null
+  const leadId = resolved.subject.kind === 'lead' ? resolved.subject.id : null
 
   if (!contactId && !leadId) return NextResponse.json(OPAQUE_OK)
 
@@ -211,11 +194,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // visitor row. The receipt names only WHICH kind matched — never the Lead's id (Leads belong to the tenant; CLAUDE.md §5).
   // No key: the early return above (already linked) is this act's own at-most-once. A refusing ledger changes nothing.
   const { withActionLedger } = await import('@/lib/kernel/action-ledger')
+  // ONE BROWSER PER GRANT: a personal link binds the first browser that presents it and no other — its own once-only claim
+  // (lib/lead-intelligence/personal-site-link.ts claimPersonalGrantBinding), made BEFORE the stamp. A second browser (forwarded,
+  // or a second device) is ambiguous and is linked to nobody; a ledger that cannot record refuses too.
+  if (grant) {
+    const { claimPersonalGrantBinding } = await import('@/lib/lead-intelligence/personal-site-link')
+    const bind = await claimPersonalGrantBinding({ brokerageId, visitorId: visitor.id, grant })
+    if (!bind.bound) { console.warn('[track/identify] personal link not bound:', bind.why); return NextResponse.json(OPAQUE_OK) }
+  }
   type Stamp = { stamped: true } | { stamped: false; why: string }
   const stamp = await withActionLedger<Stamp>({
     brokerageId: door.brokerageId ?? brokerageId, action: 'marketing.website_visitor.identify', actor: { type: 'system', userId: null },
     subject: { type: 'website_visitor', id: visitor.id }, riskClass: 'LOW_RISK_WRITE', reasonCode: 'CONVERSATION_RESPONSE',
-    channel: 'web', systemSource: 'website_pixel', detail: { matched: contactId ? 'contact' : 'lead', door: door.basis },
+    channel: 'web', systemSource: 'website_pixel', detail: { matched: contactId ? 'contact' : 'lead', door: door.basis, credential: resolved.credential },
   }, async (): Promise<Stamp> => {
   const { data: stamped, error: updateError } = await supabase
     .from('website_visitors')

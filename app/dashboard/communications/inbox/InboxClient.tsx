@@ -1,9 +1,9 @@
 "use client"
 
 import { useState, useCallback, useTransition, useEffect, useRef } from "react"
-import { ChevronLeft } from "lucide-react"
+import { ChevronLeft, Mail, Phone, MessageSquare, Radio, AtSign } from "lucide-react"
 import ConversationList from "./components/ConversationList"
-import MessageThread from "./components/MessageThread"
+import { cn } from "@/lib/utils" // for MessageThread, defined at the end of this file (MOVED from ./components/MessageThread.tsx, wave 159 QZ lane FK)
 import ComposeBar from "./components/ComposeBar"
 import ContactDetailPane from "./components/ContactDetailPane"
 import {
@@ -49,6 +49,18 @@ type Conversation = {
   party?: "lead"
   lead_id?: string
   lead_name?: string
+  /** Wave 159 round Z (ZD3, P7): whether this thread was answered, and the owning manager's explanation (getConversations). */
+  outcome?: { status: string; label: string; owner: string | null; explanation: string; evidence: string[] } | null
+  /** Wave 159 round Z (ZD3 phase 2): a LEAD thread's next action as the arbiter PROPOSES it — words only; nothing is sent by it. */
+  proposal?: { action: string; why: string[]; when: string; notChosen: Array<{ option: string; why: string }> } | null
+}
+
+/** The outcome box's left edge, in the same tones as the list's outcome chip (ConversationList OUTCOME_TONE). */
+const OUTCOME_ACCENT: Record<string, string> = {
+  verified: "border-l-emerald-500",
+  open: "border-l-sky-500",
+  overdue: "border-l-red-500",
+  unknown: "border-l-amber-500",
 }
 
 const PLATFORM_NICE: Record<string, string> = {
@@ -97,6 +109,8 @@ interface InboxClientProps {
   assistantName: string
   /** Optional: show AI Reply Coach panel. Defaults to true. */
   showReplyCoach?: boolean
+  /** Wave 159 round Z (ZD3 phase 2): why this seat's lead threads could not be shown (an empty lead lane was NOT checked). */
+  leadLaneNotice?: string | null
 }
 
 export default function InboxClient({
@@ -108,6 +122,7 @@ export default function InboxClient({
   role,
   assistantName,
   showReplyCoach = true,
+  leadLaneNotice = null,
 }: InboxClientProps) {
   const [conversations, setConversations] = useState<Conversation[]>(initialConversations)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -483,6 +498,11 @@ export default function InboxClient({
         md:flex md:w-[300px] lg:w-[340px] shrink-0
         ${mobileView === "list" ? "flex w-full" : "hidden"}
       `}>
+        {leadLaneNotice && (
+          <p className="mx-3 mt-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+            Lead threads are not shown: {leadLaneNotice}
+          </p>
+        )}
         <ConversationList
           conversations={conversations}
           selectedId={selectedId}
@@ -546,6 +566,32 @@ export default function InboxClient({
                 Analyze
               </Button>
             </div>
+
+            {/* WAVE 159 round Z (ZD3, P7): the thread's verified outcome and why — read from the obligation the inbound path opened.
+                Phase 2: a LEAD thread carries one too (the same rule, over the obligation the lead door opens). */}
+            {selectedConvo.outcome && (
+              <div className={`mx-4 mt-2 rounded-md border border-border border-l-4 bg-muted/30 p-2 text-xs space-y-1 ${OUTCOME_ACCENT[selectedConvo.outcome.status] ?? "border-l-border"}`}>
+                <p className="text-foreground"><span className="font-medium">{selectedConvo.outcome.label}</span>{selectedConvo.outcome.owner ? ` · ${selectedConvo.outcome.owner}` : ""}</p>
+                <p className="text-muted-foreground">{selectedConvo.outcome.explanation}</p>
+                {selectedConvo.outcome.evidence.length > 0 && (
+                  <ul className="list-disc pl-4 text-muted-foreground">{selectedConvo.outcome.evidence.map((e) => <li key={e}>{e}</li>)}</ul>
+                )}
+              </div>
+            )}
+            {/* Phase 2: the arbiter's PROPOSED next action for a lead thread — a proposal a person acts on; the inbox sends nothing. */}
+            {isLeadThread && selectedConvo.proposal && (
+              <div className="mx-4 mt-2 rounded-md border border-dashed border-border bg-background p-2 text-xs space-y-1">
+                <p className="text-foreground"><span className="text-muted-foreground">Proposed next action:</span> <span className="font-medium">{selectedConvo.proposal.action}</span></p>
+                <p className="text-muted-foreground">Why: {selectedConvo.proposal.why.join("; ")}. When: {selectedConvo.proposal.when}.</p>
+                {selectedConvo.proposal.notChosen.length > 0 && (
+                  <details className="text-muted-foreground">
+                    <summary className="cursor-pointer">Not proposed ({selectedConvo.proposal.notChosen.length})</summary>
+                    <ul className="list-disc pl-4">{selectedConvo.proposal.notChosen.map((n) => <li key={n.option}>{n.option}: {n.why}</li>)}</ul>
+                  </details>
+                )}
+                <p className="text-muted-foreground italic">Nothing is sent until a person acts on it.</p>
+              </div>
+            )}
 
             <MessageThread
               messages={messages}
@@ -639,6 +685,170 @@ export default function InboxClient({
           />
         </div>
       )}
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MOVED FROM app/dashboard/communications/inbox/components/MessageThread.tsx (wave 159 QZ lane FK, import budget) — the
+// inbox's message thread (one bubble per message, a channel icon each, call transcripts folded in, scrolled to the newest).
+// Its only importer was this file; it is a local component now (was the file's default export), otherwise byte-for-byte.
+// useEffect / useRef, its icons and cn are imported above. Appended here so the lines cited above do not move.
+type Message = {
+  id: string
+  body?: string
+  content?: string
+  message_content?: string
+  direction?: "inbound" | "outbound"
+  sender_type?: string
+  created_at: string
+  channel?: string
+  type?: string
+  /** true for synthetic call-transcript rows folded into the thread (getMessageThread) */
+  is_call_transcript?: boolean
+}
+
+interface MessageThreadProps {
+  messages: Message[]
+  contactName: string
+  loading: boolean
+}
+
+/** Per-message channel icon — folds social_dm_* and in_app/in-app spellings. */
+function channelIcon(channel?: string): React.ReactNode {
+  const c = (channel ?? "").toLowerCase()
+  if (c.startsWith("social")) return <AtSign size={12} />
+  if (c === "voice" || c === "call") return <Phone size={12} />
+  if (c === "sms") return <MessageSquare size={12} />
+  if (c === "in_app" || c === "in-app" || c === "chat") return <Radio size={12} />
+  if (c === "email") return <Mail size={12} />
+  return null
+}
+
+function formatTime(iso: string) {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+}
+
+function formatDate(iso: string) {
+  const d = new Date(iso)
+  const now = new Date()
+  if (d.toDateString() === now.toDateString()) return "Today"
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday"
+  return d.toLocaleDateString([], { month: "short", day: "numeric" })
+}
+
+function MessageThread({ messages, contactName, loading }: MessageThreadProps) {
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" })
+  }, [messages])
+
+  if (loading) {
+    return (
+      <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">
+        Loading messages...
+      </div>
+    )
+  }
+
+  if (messages.length === 0) {
+    return (
+      <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">
+        No messages in this conversation yet.
+      </div>
+    )
+  }
+
+  // Group by date
+  const grouped: { date: string; msgs: Message[] }[] = []
+  let lastDate = ""
+  for (const msg of messages) {
+    const d = formatDate(msg.created_at)
+    if (d !== lastDate) {
+      grouped.push({ date: d, msgs: [] })
+      lastDate = d
+    }
+    grouped[grouped.length - 1].msgs.push(msg)
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+      {grouped.map(group => (
+        <div key={group.date}>
+          {/* Date divider */}
+          <div className="flex items-center gap-2 my-3">
+            <div className="flex-1 h-px bg-border" />
+            <span className="text-[10px] text-muted-foreground font-medium">{group.date}</span>
+            <div className="flex-1 h-px bg-border" />
+          </div>
+
+          <div className="space-y-2">
+            {group.msgs.map(msg => {
+              // Call transcript — render as a distinct full-width call card, not a
+              // chat bubble, so the unified thread reads "here's the call" at a glance.
+              if (msg.is_call_transcript || msg.type === "voice") {
+                return (
+                  <div key={msg.id} className="my-1">
+                    <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-indigo-700 mb-1">
+                        <Phone className="h-3.5 w-3.5" />
+                        Call transcript
+                        <span className="ml-auto font-normal text-[10px] text-muted-foreground">
+                          {formatTime(msg.created_at)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-foreground whitespace-pre-wrap leading-relaxed">
+                        {msg.body ?? msg.content ?? ""}
+                      </p>
+                    </div>
+                  </div>
+                )
+              }
+              const isOutbound = msg.direction === "outbound" || msg.sender_type === "agent" || msg.sender_type === "ai_assistant"
+              // body is the primary column written by sendMessage; content/message_content are fallbacks
+              const text = msg.body ?? msg.content ?? msg.message_content ?? ""
+              const isAI = msg.sender_type === "ai_assistant"
+              // Resolve channel for icon: prefer msg.channel, fall back to msg.type
+              const msgChannel = msg.channel ?? msg.type
+
+              return (
+                <div key={msg.id} className={cn("flex gap-2", isOutbound ? "justify-end" : "justify-start")}>
+                  {/* Inbound avatar */}
+                  {!isOutbound && (
+                    <div className="shrink-0 w-7 h-7 rounded-full bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground">
+                      {(contactName[0] ?? "?").toUpperCase()}
+                    </div>
+                  )}
+
+                  <div className={cn("max-w-[70%] space-y-1", isOutbound ? "items-end" : "items-start")}>
+                    <div
+                      className={cn(
+                        "px-3 py-2 rounded-2xl text-sm leading-relaxed",
+                        isOutbound
+                          ? isAI
+                            ? "bg-indigo-600 text-white rounded-br-sm"
+                            : "bg-primary text-primary-foreground rounded-br-sm"
+                          : "bg-muted text-foreground rounded-bl-sm"
+                      )}
+                    >
+                      {text || <em className="opacity-50">Empty message</em>}
+                    </div>
+                    <div className={cn("flex items-center gap-1 text-[10px] text-muted-foreground", isOutbound ? "flex-row-reverse" : "flex-row")}>
+                      <span>{formatTime(msg.created_at)}</span>
+                      {isAI && <span className="bg-indigo-100 text-indigo-700 px-1 rounded text-[9px] font-medium">AI</span>}
+                      {channelIcon(msgChannel)}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+      <div ref={bottomRef} />
     </div>
   )
 }

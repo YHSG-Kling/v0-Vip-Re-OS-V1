@@ -11,7 +11,7 @@ import {
 } from "@/app/actions/cron-kernel"
 import { verifyCronAuth } from "@/lib/cron-auth"
 import { decideCronRun } from "@/lib/kernel/cron-logging"
-import { LIFETIME_CONTACT_TYPES } from "@/lib/contact-types"
+import { LIFETIME_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
 
 export const dynamic = "force-dynamic"
 
@@ -45,6 +45,10 @@ export const dynamic = "force-dynamic"
 //     seller 1, with zero rows on `client` and zero on `sphere`, so this cron
 //     forecasts over the same single row it did before. The narrowing is real in
 //     code and will bite only once a tenant has volume.
+//   · at m1361 (wave 159, lane CT) 'sphere' left contact_type for contacts.tags. The
+//     population does NOT move: this cron reads THE LIFETIME ROSTER
+//     (lib/contact-types.ts LIFETIME_ROSTER — lifetime_customer by type, or tagged
+//     'sphere'), the same people the type list named before m1361.
 
 export async function GET(request: NextRequest) {
   // Cron auth — see lib/cron-auth.ts
@@ -77,16 +81,23 @@ export async function GET(request: NextRequest) {
       summary.brokerages_processed += 1
 
       // Step 1 — score every lifetime/sphere contact in this brokerage
-      const { data: contacts } = await svc
+      const { data: contacts, error: contactsError } = await svc
         .from("contacts")
         .select("id")
         .eq("brokerage_id", b.id)
-        .in("contact_type", LIFETIME_CONTACT_TYPES)
+        .or(contactRosterOrFilter(LIFETIME_ROSTER))
         .is("deleted_at", null)
+      // CLAUDE.md §3 — a refused roster read scores nobody; it is COUNTED as an error, never read as "no lifetime contacts".
+      if (contactsError) {
+        console.error(`[lifetime-npv-rollup] brokerage ${b.id}: lifetime roster read refused:`, contactsError.message)
+        summary.errors += 1
+      }
 
+      // One read of each agent's own commission history per brokerage run (the referral value's only basis).
+      const historyCache = new Map()
       for (const c of (contacts ?? []) as Array<{ id: string }>) {
         try {
-          await scoreContactNpv({ contactId: c.id, brokerageId: b.id })
+          await scoreContactNpv({ contactId: c.id, brokerageId: b.id, historyCache })
           summary.contacts_scored += 1
         } catch (e) {
           console.error(`[lifetime-npv-rollup] contact ${c.id}:`, e)

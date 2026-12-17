@@ -2,7 +2,6 @@
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { bookedGenerateObject } from "@/lib/ai/generate"
 import { resolveModel } from "@/lib/ai/resolve-model"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
@@ -10,6 +9,7 @@ import { z } from "zod"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { revalidatePath } from "next/cache"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_property_matching")
@@ -40,7 +40,7 @@ export async function generatePropertyMatches(params: {
   maxResults?: number
   includeOffMarket?: boolean
 }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -229,7 +229,7 @@ export async function analyzePropertyForBuyer(params: {
   propertyId: string
   agentId?: string // ignored — derived from session
 }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -272,6 +272,26 @@ export async function analyzePropertyForBuyer(params: {
     const maxBudget = criteria?.maxPrice ?? null
     const preferredFeatures = criteria?.mustHaveFeatures ?? []
 
+    // THE STORED MATCH IS READ BACK (lane 159U — the reader the cached analysis columns never had). generatePropertyMatches
+    // stores, per buyer and property, the match model's own score, priority factors and recommended actions
+    // (property_matches.match_score / priority_factors / recommended_actions, ai_generated = true). A fresh assessment that
+    // ignored them could contradict the score the agent already sees; so they ground this one. A row with ai_generated = false is
+    // a market-watch REFERENCE (an external listing carrying only a criteria-fit score, no model analysis) and is not used.
+    // A refused read is logged and the assessment proceeds without it (§3 — never a silent empty, never a blocked analysis).
+    const { data: storedMatch, error: storedMatchError } = await supabase
+      .from("property_matches")
+      .select("match_score, priority_factors, recommended_actions, ai_generated")
+      .eq("contact_id", params.contactId)
+      .eq("property_id", params.propertyId)
+      .eq("brokerage_id", ctx.brokerageId)
+      .maybeSingle()
+    if (storedMatchError) console.error("[analyzePropertyForBuyer] stored property match read refused:", storedMatchError.message)
+    const storedLines = (v: unknown): string => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("; ") : typeof v === "string" ? v : "")
+    const stored = storedMatch && storedMatch.ai_generated === true ? storedMatch : null
+    const storedBlock = stored
+      ? `\nPRIOR MATCH ANALYSIS (stored when this buyer's matches were generated — stay consistent with it unless the facts below contradict it):\n- Stored match score: ${stored.match_score ?? "n/a"}\n- Priority factors: ${storedLines(stored.priority_factors) || "none stored"}\n- Recommended actions: ${storedLines(stored.recommended_actions) || "none stored"}\n`
+      : ""
+
     const { text: analysis } = await generateText({
       brokerageId: ctx.brokerageId,
       userId: ctx.userId,
@@ -288,7 +308,7 @@ PROPERTY: ${property.address}
 - Beds/Baths: ${property.bedrooms}/${property.bathrooms}
 - Sqft: ${property.square_feet}
 - Features: ${property.features?.join(", ")}
-
+${storedBlock}
 Provide:
 1. Overall match assessment (score 0-100)
 2. Key pros for this buyer
@@ -311,7 +331,7 @@ export async function notifyNewMatches(params: {
   agentId?: string // ignored — derived from session
   threshold?: number
 }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -338,13 +358,20 @@ export async function notifyNewMatches(params: {
 
     // Get high-score matches from today
     const today = new Date().toISOString().split("T")[0]
-    const { data: newMatches } = await supabase
+    // property_matches has no foreign key to listings (its FKs: brokerages, contacts), so the former `listings(*)` embed was
+    // refused whole (PGRST200) and the unread error read as "no matches today". Only the COUNT is used below.
+    const { data: newMatches, error: newMatchesError } = await supabase
       .from("property_matches")
-      .select("*, listings(*)")
+      .select("id")
       .eq("contact_id", params.contactId)
       .eq("brokerage_id", ctx.brokerageId)
       .gte("match_score", threshold)
       .gte("generated_at", today)
+
+    if (newMatchesError) {
+      console.error("[notifyNewMatches] property_matches read failed:", newMatchesError.message)
+      return { success: false, error: "Could not read today's property matches" }
+    }
 
     if (!newMatches || newMatches.length === 0) {
       return { success: true, notified: false, message: "No high-score matches today" }
@@ -402,7 +429,7 @@ export async function learnFromBuyerFeedback(params: {
   reasons?: string[]
   agentId?: string // ignored — derived from session
 }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }

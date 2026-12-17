@@ -31,6 +31,10 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
 import { resolveWidgetTenant, widgetCallOriginAllowed } from "@/lib/widget/resolve-widget-tenant"
 import { trackBehavior } from "@/lib/lead-intelligence/track-behavior"
+// WAVE 159 (lane 159E1): the visitor's website choices (the banner's cookie) and Global Privacy Control — the SAME pure decision
+// the banner, the QR scan door and the QR form make.
+import { siteChoicesFromCookieHeader, siteTrackingChoices } from "@/lib/kernel/compliance/consent-component"
+import { readGpcSignal } from "@/lib/lead-intelligence/visitor-identity-resolver"
 
 /**
  * WAVE 156 (lane 156F) — THE HIT IS BOUND TO THE TENANT'S OWN WIDGET PAGE. The slug is a PUBLIC handle, and
@@ -104,6 +108,15 @@ export async function POST(req: NextRequest) {
 
     if (!visitor_id || !page_visited) {
       return NextResponse.json({ error: "visitor_id and page_visited are required" }, { status: 400 })
+    }
+
+    // WAVE 159 (lane 159E1) — ANALYTICS OFF RECORDS NO VISIT. A page view is site analytics: when the visitor's analytics choice
+    // is off, or the browser sends Global Privacy Control, nothing is written and the page keeps working. The ONE exception is the
+    // visitor's own identifying act — an email they typed WITH the consent box ticked — which still goes through the consent door.
+    const siteChoice = siteTrackingChoices({ cookieValue: siteChoicesFromCookieHeader(req.headers.get("cookie")), gpc: readGpcSignal(req.headers) })
+    const consentedEmail = typeof email === "string" && !!email.trim() && tcpa_consent === true
+    if (!siteChoice.analytics && !consentedEmail) {
+      return NextResponse.json({ ok: true, recorded: false })
     }
 
     const supabase = createServiceClient()

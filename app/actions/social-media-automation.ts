@@ -1254,8 +1254,8 @@ export async function retryFailedPost(postId: string, userId: string) {
   if (!auth.ok) return { success: false, error: auth.error }
   if (userId && userId !== auth.userId) return { success: false, error: "Forbidden" }
 
+  { const gate = await (await import("@/lib/social/coordinated-posting")).reconcileBeforeResend(createServiceClient(), auth.brokerageId, postId); if (!gate.resend) { revalidatePath("/dashboard/social"); return { success: false, error: gate.why } } } // WAVE 157 (157C, D17 ruling 4): an UNKNOWN publish outcome is reconciled with the provider BEFORE a person's retry — already live → recorded, not re-sent; unaskable → held for a person; proven absent → retried once (lib/social/coordinated-posting.ts reconcileBeforeResend). One line: the file:line pins below stay true.
   const supabase = await createClient()
-
   try {
     const { data: post, error } = await supabase
       .from("social_posts")

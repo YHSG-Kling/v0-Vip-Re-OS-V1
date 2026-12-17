@@ -3,6 +3,9 @@
 import { useEffect, useState, useTransition } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { VISITOR_IDENTITY_KINDS } from "@/lib/lead-intelligence/visitor-identity-kinds"
+import { personIdentificationSupplierStatus } from "@/lib/lead-intelligence/person-identification-supplier"
+import { SITE_VISITOR_ID_MAX_AGE_DAYS } from "@/lib/kernel/compliance/consent-component"
 
 type VisitorRow = {
   id: string
@@ -142,19 +145,65 @@ export default function VisitorTrackingPage() {
   // the traffic a brokerage site sees. The reader turns on with no change the
   // moment rows carry a measured value.
   //
+  // ── WAVE 157 (lane 157I): NO COVERT FORM LISTENER, AND GPC IS HONOURED ─────
+  //
+  // The listener used to lift an email / phone off ANY form on the installer's
+  // site — the "event listener" shape the wiretap cases are about, running on
+  // forms whose own notice said nothing about it. It now reads ONLY a form the
+  // tenant deliberately marked `data-vip-identify` (the form where the tenant
+  // shows its notice), and a browser sending Global Privacy Control
+  // (navigator.globalPrivacyControl) sends nothing at all. The identify route
+  // refuses `Sec-GPC: 1` on its own as well, so the rule holds even for an old
+  // copy of this snippet. website_visitors held 0 live rows when this changed
+  // (WAVE156-VISITOR-IDENTITY-DECISION.md), so no installed site lost a working
+  // link. Policy status: VISITOR_PRIVACY_POLICY — pending counsel.
+  //
+  // ── WAVE 157 (lane 157I, round 2): A PERSONAL LINK ───────────────────────
+  //
+  // A link the product put in a Contact's own email / SMS, or the portal's
+  // "visit our website" hand-off, lands here carrying `vipg` — the sealed
+  // per-recipient grant (lib/lead-intelligence/personal-site-link.ts). The
+  // snippet removes it from the address bar FIRST (so it never reaches the
+  // pixel, the referrer of the next page, or a shared screenshot), and only
+  // after the pixel answered (the session row now exists) beacons it to the
+  // identify route — never under Global Privacy Control. The route links the
+  // browser only if nothing else is linked to it and the grant was not bound on
+  // another browser already (forwarding-safe).
+  //
+  // ── WAVE 159 (lane 159E1): THE SESSION ID EXPIRES ────────────────────────
+  //
+  // `_vip` was drawn once and kept forever in the installer site's storage.
+  // It now stores `<id>.<time drawn in ms, base 36>` and is redrawn after
+  // SITE_VISITOR_ID_MAX_AGE_DAYS (lib/kernel/compliance/consent-component.ts);
+  // an undated value (every copy stored before this change), a future date or
+  // an older one is replaced. Only the id part is ever sent. Proof:
+  // scripts/wave159-e1-guard.ts runs these three lines against a stand-in
+  // storage.
+  //
   // Note the doubled backslashes: this is a TS template literal, so `\\D` here
   // is the single `\D` the pasted script needs. A bare `\D` would collapse to a
   // literal "D" and the phone test would silently match nothing.
   const snippet = profile && trackingOrigin
     ? `<script>
 (function(b,a,o){
-  var s=localStorage.getItem('_vip')||Math.random().toString(36).slice(2);
-  localStorage.setItem('_vip',s);
-  new Image().src=o+'/api/track/pixel?b='+b+'&a='+a+'&s='+s
+  var n=Date.now(),L=${SITE_VISITOR_ID_MAX_AGE_DAYS}*864e5,r=(localStorage.getItem('_vip')||'').split('.'),s=r[0],t=parseInt(r[1]||'',36);
+  if(!s||!(t>0)||t>n||n-t>L){s=Math.random().toString(36).slice(2);t=n;}
+  localStorage.setItem('_vip',s+'.'+t.toString(36));
+  var g=null;
+  try{var u=new URL(location.href);g=u.searchParams.get('vipg');if(g){u.searchParams.delete('vipg');history.replaceState(null,'',u.pathname+u.search+u.hash);}}catch(x){}
+  var im=new Image();
+  im.onload=function(){
+    if(!g||navigator.globalPrivacyControl)return;
+    var d=JSON.stringify({sessionId:s,grant:g});
+    try{if(navigator.sendBeacon&&navigator.sendBeacon(o+'/api/track/identify',new Blob([d],{type:'text/plain'})))return;}catch(x){}
+    try{fetch(o+'/api/track/identify',{method:'POST',mode:'no-cors',keepalive:true,body:d});}catch(x){}
+  };
+  im.src=o+'/api/track/pixel?b='+b+'&a='+a+'&s='+s
     +'&p='+encodeURIComponent(location.href)
     +'&'+location.search.replace(/^\\?/,'');
   function send(e,p){
     if(!e&&!p)return;
+    if(navigator.globalPrivacyControl)return;
     if(localStorage.getItem('_vipid')===s)return;
     localStorage.setItem('_vipid',s);
     var d=JSON.stringify({sessionId:s,email:e,phone:p});
@@ -166,6 +215,7 @@ export default function VisitorTrackingPage() {
   document.addEventListener('submit',function(ev){
     var f=ev.target;
     if(!f||!f.querySelectorAll)return;
+    if(!f.hasAttribute||!f.hasAttribute('data-vip-identify'))return;
     var n=f.querySelectorAll('input,textarea'),e=null,p=null;
     for(var i=0;i<n.length;i++){
       var ty=(n[i].type||'').toLowerCase();
@@ -245,8 +295,10 @@ export default function VisitorTrackingPage() {
             rather than as a working feature. */}
         <p className="text-sm text-muted-foreground mt-1">
           A session becomes <span className="font-medium text-foreground">Identified</span> when
-          someone submits a form on your site using an email or phone number this brokerage
-          already has on file. Only that email or phone is sent back, once per session.
+          someone submits a form you marked on your site using an email or phone number this brokerage
+          already has on file. Only that email or phone is sent back, once per session. From then on, that
+          browser&apos;s visits are recorded as that person&apos;s activity — unless they asked not to be
+          recognized, or their browser sends Global Privacy Control.
         </p>
         {/* WAVE 156 (lane 156F): capability truth — docs/operations/WAVE156-VISITOR-IDENTITY-DECISION.md. No provider
             qualified, so the product does not de-anonymize anyone, and this page says so in words. */}
@@ -255,6 +307,22 @@ export default function VisitorTrackingPage() {
           a location or a data provider, and a match that could fit more than one person is not linked. The counts
           above show which pages hold readers — not who they are.
         </p>
+        {/* WAVE 157 (lane 157I): the seven identity kinds, never interchangeable — docs/operations/
+            WAVE157-VISITOR-IDENTITY-DECISION.md. Rendered from the one vocabulary (visitor-identity-kinds.ts), and the
+            outside-supplier line from the dormant contract's own status, so this page cannot call it connected. */}
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer text-muted-foreground">How this page knows who a visitor is</summary>
+          <ul className="mt-2 space-y-1.5">
+            {Object.entries(VISITOR_IDENTITY_KINDS).map(([key, k]) => (
+              <li key={key} className="text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">{k.label}</span>
+                {' — '}{k.truthState === 'ALREADY VERIFIED FIRST-PARTY' ? 'used' : k.truthState === 'LICENSED PROVIDER PILOT REQUIRED' ? 'not connected' : 'not possible, never claimed'}
+                {'. '}{k.whatItIs}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-muted-foreground">{personIdentificationSupplierStatus(profile?.brokerage_id ?? null).plainLanguage}</p>
+        </details>
       </div>
 
       {/* Stats */}
@@ -321,10 +389,19 @@ export default function VisitorTrackingPage() {
               ad-blocker on the browser you tested with.
             </p>
             <p>
-              The same snippet also handles identification: when a visitor submits any form on
-              your site, it sends just the email or phone from that form so the session can be
-              matched to a lead or contact you already have. It never creates anyone new, and it
-              sends nothing else from the form.
+              The same snippet also handles identification, only on forms you mark: add
+              {' '}<code className="text-[11px]">data-vip-identify</code> to a form (for example your contact or
+              home-value form, next to your privacy notice). When a visitor submits that form, the snippet sends
+              just the email or phone from it so the session can be matched to a lead or contact you already have.
+              It never creates anyone new, sends nothing else from the form, reads no other form, and sends nothing
+              when the visitor&apos;s browser has Global Privacy Control turned on.
+            </p>
+            <p>
+              Personal links work the same way: a link to your website that the product puts in a contact&apos;s own
+              email or text, or the &quot;Visit our website&quot; button in their portal, recognizes that contact on your
+              site. A link opened in a browser that is already recognized as someone else, or a link already opened in
+              another browser (it may have been forwarded), recognizes nobody. Your privacy notice must say that
+              personal links do this — that wording is pending legal review and is not provided here.
             </p>
           </div>
         )}

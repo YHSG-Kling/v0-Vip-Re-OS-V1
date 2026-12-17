@@ -2,17 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
-import {
-  linkCalendarProvider,
-  pushCalendarEventToProvider,
-  pullCalendarEventsFromProvider,
-  listProviderAccounts,
-  listSyncLogs,
-  listSyncMappings,
-  type CalendarProviderType,
-  type CalendarProviderAccountRow,
-  type CalendarSyncLogRow,
-} from "@/lib/kernel"
+import { linkCalendarProvider, pushCalendarEventToProvider, pullCalendarEventsFromProvider, listProviderAccounts, listSyncLogs, listSyncMappings, type CalendarProviderType, type CalendarProviderAccountRow, type CalendarSyncLogRow } from "@/lib/kernel/calendar-sync"
 
 /**
  * calendar_provider_accounts.provider_type CHECK, read live from project
