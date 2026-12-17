@@ -790,7 +790,7 @@ Classes: `loop-complete` 755 · `read-surface` 434 · `partial` 229 · `writes-u
 | `connector_gateway_never_throws` | loop-complete | cron `api/cron/health-check` (+1) | R | `connector-gateway.ts` +4 | api_response_logs | 4 reader(s) | — | ✓ | — | `test:connector-gateway` |
 | `consented_intake` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `contact-capture.ts` +6 | ad_manager_actions, ai_isa_activities, ai_video_projects +15 | 984 reader(s) | ✓ | — | ✓ | `test:consented-intake` |
 | `consult_outcome_resolver` | loop-complete | action `actions/listings-kernel.ts` (+1) | G | `consensus-memory.ts` +2 | manager_signals | 61 reader(s) | ✓ | — | — | `test:consult-outcome-resolver` |
-| `contact_type_four_values_ct` | loop-complete | cron `api/cron/lead-action-plan` (+1) | EG | `followup-policy.ts` +4 | notifications | 86 reader(s) | ✓ | — | ✓ | `test:wave159-ct` |
+| `contact_type_four_values_ct` | loop-complete | cron `api/cron/lead-action-plan` (+1) | EG | `followup-policy.ts` +5 | notifications | 86 reader(s) | ✓ | — | ✓ | `test:wave159-ct` |
 | `contract_terms_storage_orphans` | loop-complete | cron `api/cron/storage-orphan-sweep` (+1) | — | `orphan-sweeper.ts` +3 | activities, offers, storage_orphaned_objects +2 | 495 reader(s) | ✓ | ✓ | — | `test:contract-terms-storage-orphans` |
 | `credential_migration` | loop-complete | action `actions/superadmin/secret-migration.ts` | — | `secret-migration.ts` +6 | superadmin_audit_log | 9 reader(s) | ✓ | ✓ | — | `test:credential-migration` |
 | `crm_boundaries` | loop-complete | action `actions/lead-import/crm-pull-actions.ts` | — | `crm-pull-actions.ts` +6 | agent_api_credentials, brokerage_integrations, lead_imports +1 | 62 reader(s) | ✓ | ✓ | — | `test:crm-boundaries` |

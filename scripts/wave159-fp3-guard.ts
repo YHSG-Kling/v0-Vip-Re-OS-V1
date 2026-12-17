@@ -691,6 +691,31 @@ async function partPhone() {
   const s3 = (await quiet(() => readSpend(F.db, BA, 1))).r
   F.refuseOp = null
   check("FP1-B12 NEGATIVE (fail closed) the claims in flight cannot be read → refused in words (nothing bought on a guess)", s3?.ok === false && /nothing was bought/.test(String(s3?.error ?? "")), s3)
+  // THE REVIEW OF 4d50bbdd2: another purchase saves its number and settles its claim BETWEEN the gate's two reads (claims, active
+  // count). The hook finishes it the moment the SECOND of those two tables is first touched — whatever order the reader uses — so the
+  // first read saw it one way and the second sees it the other. Counted first and claims read second, it fell between both reads
+  // and this purchase was allowed over the cap; read claims-first, it is held or active (or both — the conservative side).
+  fresh({ capCents: 300, ledger: [claim(1, 60_000)] })
+  let firstRead: string | null = null
+  let settledBetween = false
+  F.refuseOp = (t: string, m: string) => {
+    if (m !== "select" || (t !== "tenant_phone_numbers" && t !== "agent_action_ledger")) return false
+    if (firstRead === null) { firstRead = t; return false }
+    if (t !== firstRead && !settledBetween) {
+      settledBetween = true
+      const nums = T("tenant_phone_numbers")
+      nums.push({ ...nums[0], id: id("e", 9), phone_number: "+15125550199", phone_digits: "+15125550199", is_active: true })
+      const c = T("agent_action_ledger").find((r) => r.idempotency_key === "fp3-inflight-1")
+      if (c) c.status = "executed"
+    }
+    return false
+  }
+  const s4 = (await quiet(() => readSpend(F.db, BA, 1))).r
+  F.refuseOp = null
+  check("FP1-B12 POSITIVE (control) the scenario really finished the other purchase between the two reads (its number saved, its claim settled)",
+    settledBetween && T("tenant_phone_numbers").length === 2 && T("agent_action_ledger").some((r) => r.idempotency_key === "fp3-inflight-1" && r.status === "executed"), { firstRead, settledBetween })
+  check("FP1-B12 NEGATIVE (review of 4d50bbdd2) a purchase that settles BETWEEN the gate's reads is still counted: this second paid number is refused (it was allowed — missed by both reads)",
+    s4?.ok === true && s4.verdict?.allowed === false && firstRead === "agent_action_ledger", { firstRead, s4 })
 
   section("FP1-B12 · two purchases pressed at once under a cap that fits ONE are never both bought (the door, a counted provider seam)")
   fresh({ capCents: 300 })

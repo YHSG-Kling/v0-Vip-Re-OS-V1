@@ -36,6 +36,8 @@ export interface ContactLite {
   first_name?: string | null
   last_name?: string | null
   contact_type?: string | null
+  /** Since m1361 the sphere is a TAG — a caller that holds the row passes its tags too. */
+  tags?: readonly string[] | null
   lifecycle_state?: string | null
   buyer_stage?: string | null
   nurture_status?: string | null
@@ -48,7 +50,7 @@ export function isReengageableLifetime(c: ContactLite): boolean {
     (c.lifecycle_state ?? "") === "lifetime_customer" ||
     c.buyer_stage === "BUYER_CLOSED" ||
     c.buyer_stage === "BUYER_LIFETIME" ||
-    isLifetimeRelationshipType(c.contact_type)
+    isLifetimeRelationshipType(c.contact_type, c.tags ?? null)
   )
 }
 
@@ -292,7 +294,7 @@ export async function runReturningCustomerReengagement(
 
     const { data: contact } = await supabase
       .from("contacts")
-      .select("id, first_name, last_name, contact_type, lifecycle_state, buyer_stage, nurture_status")
+      .select("id, first_name, last_name, contact_type, tags, lifecycle_state, buyer_stage, nurture_status")
       .eq("id", sig.contact_id)
       .maybeSingle()
 

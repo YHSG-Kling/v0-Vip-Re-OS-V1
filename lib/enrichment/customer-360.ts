@@ -397,7 +397,7 @@ export async function customer360For(
     let row: Record<string, any>
     let table: "contacts" | "leads"
     if (partyRead.type === "contact") {
-      const cols = [...CONTACT_CORE, ...CONTACT_DEMOGRAPHIC_CANDIDATES].join(", ")
+      const cols = [...CONTACT_CORE, "tags", ...CONTACT_DEMOGRAPHIC_CANDIDATES].join(", ") // tags: the sphere half (m1361)
       const { data, error } = await svc.from("contacts").select(cols).eq("id", partyRead.id).eq("brokerage_id", brokerageId).maybeSingle()
       if (error) return { ok: false, reason: `contact read refused: ${error.message}` }
       if (!data) return { ok: false, reason: "contact not in this brokerage" }
@@ -408,7 +408,7 @@ export async function customer360For(
       row = leadRow as Record<string, any>
       table = "leads"
     }
-    const subjectClass: Customer360["subjectClass"] = partyRead.type === "lead" ? "lead" : isLifetimeRelationshipType(row.contact_type ?? null) ? "lifetime" : "contact"
+    const subjectClass: Customer360["subjectClass"] = partyRead.type === "lead" ? "lead" : isLifetimeRelationshipType(row.contact_type ?? null, Array.isArray(row.tags) ? row.tags : null) ? "lifetime" : "contact"
     const profile = row.enrichment_profile && typeof row.enrichment_profile === "object" ? (row.enrichment_profile as Record<string, unknown>) : null
     const stamps = fieldProvenanceOf(profile)
 

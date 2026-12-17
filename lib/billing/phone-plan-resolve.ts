@@ -265,12 +265,6 @@ export async function readTelephoneSpend(
   const plan = await readTenantPhoneAllowance(svc, brokerageId)
   if (!plan.ok) return { ok: false, error: `${plan.error.charAt(0).toUpperCase()}${plan.error.slice(1)} — nothing was bought.` }
   const { allowance } = plan
-  const { count, error: countErr } = await svc
-    .from("tenant_phone_numbers")
-    .select("id", { count: "exact", head: true })
-    .eq("brokerage_id", brokerageId)
-    .eq("is_active", true)
-  if (countErr) return { ok: false, error: `Your active numbers could not be counted (${countErr.message}) — nothing was bought.` }
   const { data: b, error: bErr } = await svc.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle()
   if (bErr || !b) return { ok: false, error: `Your telephone spending cap could not be read${bErr ? ` (${bErr.message})` : ""} — nothing was bought.` }
   // The numbers OTHER purchases have reserved and not yet saved (the reservation above).
@@ -294,6 +288,15 @@ export async function readTelephoneSpend(
     if (now.getTime() - Math.max(at(c.created_at), at(c.updated_at)) > TELEPHONE_RESERVATION_HOLD_MINUTES * 60_000) continue
     heldNumbers += n
   }
+  // ORDER (review of 4d50bbdd2): the in-flight claims are read BEFORE the active numbers are counted. A purchase saves its number
+  // row and only then settles its claim, so one that finishes between the two reads is still seen — held in the first read or
+  // active in the second (at worst both: the conservative side). Counted the other way round, it fell between them and was missed.
+  const { count, error: countErr } = await svc
+    .from("tenant_phone_numbers")
+    .select("id", { count: "exact", head: true })
+    .eq("brokerage_id", brokerageId)
+    .eq("is_active", true)
+  if (countErr) return { ok: false, error: `Your active numbers could not be counted (${countErr.message}) — nothing was bought.` }
   const activeNumbers = count ?? 0
   const verdict = judgeTelephoneSpend({
     activeNumbers: activeNumbers + heldNumbers, includedNumbers: allowance.includedNumbers, overageNumberCents: allowance.overageNumberCents,

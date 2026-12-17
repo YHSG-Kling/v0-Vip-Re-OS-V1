@@ -563,7 +563,7 @@ export async function classifyAndRouteInbound(
     try {
       const { data: c } = await svc
         .from("contacts")
-        .select("contact_type, lifecycle_state, buyer_stage, nurture_status")
+        .select("contact_type, tags, lifecycle_state, buyer_stage, nurture_status")
         .eq("id", contactId)
         .maybeSingle()
       const { isReengageableLifetime } = await import("@/lib/kernel/returning-customer")
