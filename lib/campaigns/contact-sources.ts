@@ -131,11 +131,11 @@ export function isCampaignPersona(v: string | null | undefined): v is CampaignPe
  * first — so a legacy `past_client` row is still enrolled in the lifetime
  * sequence rather than being handed a first-time-buyer drip.
  */
-export function contactTypeForContact(contactType: string | null | undefined): CampaignContactType {
+export function contactTypeForContact(contactType: string | null | undefined, tags?: readonly string[] | null): CampaignContactType {
   const t = (contactType ?? "").trim().toLowerCase()
   if (t === "seller") return "seller"
   if (t === "both") return "both"
-  if (isLifetimeRelationshipType(t)) return LIFETIME_CUSTOMER_TYPE
+  if (isLifetimeRelationshipType(t, tags)) return LIFETIME_CUSTOMER_TYPE // tags: a tag-only sphere contact (m1361)
   return "buyer"
 }
 

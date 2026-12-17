@@ -2613,12 +2613,13 @@ export async function respondToLifeChangeSignal(
     } else subjectClass = "contact"
     let contactType: string | null = null
     if (subject.type === "contact") {
-      const { data, error } = await svc.from("contacts").select("id, contact_type").eq("id", subject.id).eq("brokerage_id", input.brokerageId).maybeSingle()
+      const { data, error } = await svc.from("contacts").select("id, contact_type, tags").eq("id", subject.id).eq("brokerage_id", input.brokerageId).maybeSingle()
       if (error) return refused(`contact read refused: ${error.message}`)
       if (!data) return refused("contact not in this brokerage")
       contactType = (data as { contact_type?: string | null }).contact_type ?? null
       const { isLifetimeRelationshipType } = await import("@/lib/contact-types")
-      subjectClass = isLifetimeRelationshipType(contactType) ? "lifetime" : "contact"
+      // Since m1361 the sphere is a TAG: the row's tags go with its type, or a tag-only sphere contact read as an ordinary one.
+      subjectClass = isLifetimeRelationshipType(contactType, (data as { tags?: string[] | null }).tags ?? null) ? "lifetime" : "contact"
     }
 
     const day = now.toISOString().slice(0, 10)

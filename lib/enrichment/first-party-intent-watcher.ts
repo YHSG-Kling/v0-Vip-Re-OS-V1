@@ -146,11 +146,12 @@ export async function watchFirstPartyIntent(
       }
     }
     const contactType = new Map<string, string | null>()
+    const contactTags = new Map<string, string[] | null>() // since m1361 the sphere is a TAG — read with the type
     const uniqContacts = [...new Set(contactIds)]
     if (uniqContacts.length > 0) {
-      const { data, error } = await svc.from("contacts").select("id, contact_type, deleted_at").eq("brokerage_id", brokerageId).in("id", uniqContacts)
+      const { data, error } = await svc.from("contacts").select("id, contact_type, tags, deleted_at").eq("brokerage_id", brokerageId).in("id", uniqContacts)
       if (error) out.errors.push(`contacts read refused: ${error.message}`)
-      for (const c of (error ? [] : (data ?? [])) as Array<Record<string, any>>) if (!c.deleted_at) contactType.set(String(c.id), c.contact_type ?? null)
+      for (const c of (error ? [] : (data ?? [])) as Array<Record<string, any>>) if (!c.deleted_at) { contactType.set(String(c.id), c.contact_type ?? null); contactTags.set(String(c.id), Array.isArray(c.tags) ? c.tags : null) }
     }
     const partyOf = (h: Hit): Party | null => {
       if (h.key === "contact_id") return contactType.has(h.id) ? { type: "contact", id: h.id } : null
@@ -164,7 +165,7 @@ export async function watchFirstPartyIntent(
       const party = partyOf(h)
       if (!party) { out.outOfDomain++; continue }
       const k = `${h.family}:${party.type}:${party.id}`
-      const c = cands.get(k) ?? { family: h.family, party, latestAt: h.at, tables: new Set<string>(), lifetime: party.type === "contact" && isLifetimeRelationshipType(contactType.get(party.id) ?? null), page: null }
+      const c = cands.get(k) ?? { family: h.family, party, latestAt: h.at, tables: new Set<string>(), lifetime: party.type === "contact" && isLifetimeRelationshipType(contactType.get(party.id) ?? null, contactTags.get(party.id) ?? null), page: null }
       if (h.page && (!c.page || h.at > c.page.at)) c.page = { ...h.page, at: h.at }
       c.latestAt = newer(c.latestAt, h.at) ?? c.latestAt
       c.tables.add(h.table)

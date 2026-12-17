@@ -1116,12 +1116,12 @@ async function subjectClassFor(svc: Svc, brokerageId: string, s: MovementSubject
     else if ((data as { is_active?: boolean | null }).is_active === false) return { ok: false, reason: "inactive lead — out of every domain" }
     else return { ok: true, cls: "lead", contactId: null, leadId, agentId: null, zip: null }
   }
-  const { data, error } = await svc.from("contacts").select("id, contact_type, agent_id, zip_code").eq("id", contactId).eq("brokerage_id", brokerageId).is("deleted_at", null).maybeSingle()
+  const { data, error } = await svc.from("contacts").select("id, contact_type, tags, agent_id, zip_code").eq("id", contactId).eq("brokerage_id", brokerageId).is("deleted_at", null).maybeSingle()
   if (error) return { ok: false, reason: `contact read refused: ${error.message}` }
   if (!data) return { ok: false, reason: "contact not in this brokerage" }
-  const c = data as { contact_type?: string | null; agent_id?: string | null; zip_code?: string | null }
+  const c = data as { contact_type?: string | null; tags?: string[] | null; agent_id?: string | null; zip_code?: string | null }
   const { isLifetimeRelationshipType } = await import("@/lib/contact-types")
-  return { ok: true, cls: isLifetimeRelationshipType(c.contact_type ?? null) ? "lifetime" : "contact", contactId, leadId, agentId: c.agent_id ?? null, zip: c.zip_code ? String(c.zip_code).slice(0, 5) : null }
+  return { ok: true, cls: isLifetimeRelationshipType(c.contact_type ?? null, c.tags ?? null) ? "lifetime" : "contact", contactId, leadId, agentId: c.agent_id ?? null, zip: c.zip_code ? String(c.zip_code).slice(0, 5) : null }
 }
 
 /** Read the subject's open movement rows inside the window (+ its territory's context) and the tenant's learned weights. */
