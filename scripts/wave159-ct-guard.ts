@@ -257,7 +257,8 @@ async function main() {
     check("isLifetimeRelationshipType(NULL type, ['sphere']) is lifetime; with no tags it is not (the gap a one-argument caller falls into)",
       ct.isLifetimeRelationshipType(null, ["sphere"]) === true && ct.isLifetimeRelationshipType(null) === false)
     check("contactTypeForContact(NULL, ['sphere']) enrols the lifetime sequence; POSITIVE CONTROL — untagged NULL is still a buyer",
-      cs.contactTypeForContact(null, ["sphere"]) === "lifetime_customer" && cs.contactTypeForContact(null) === "buyer")
+      cs.contactTypeForContact(null, ["sphere"]) === "lifetime_customer" && cs.contactTypeForContact(null) === "buyer"
+      && cs.contactTypeForSource(cs.CONTACT_SOURCE_LEAD_MAGNET, null, ["sphere"]) === "lifetime_customer" && cs.contactTypeForSource(cs.CONTACT_SOURCE_LEAD_MAGNET, null) === "buyer")
     const { execSync } = await import("node:child_process")
     const files = execSync("git ls-files lib app", { cwd: ROOT, encoding: "utf8" }).split("\n").filter((f) => /\.(ts|tsx)$/.test(f) && !/\.test\./.test(f))
     const argCount = (code: string, open: number): number => {
@@ -273,27 +274,29 @@ async function main() {
     }
     const oneArgCalls = (code: string): number => {
       let k = 0
-      for (const m of code.matchAll(/\b(isLifetimeRelationshipType|contactTypeForContact)\(/g)) {
+      for (const m of code.matchAll(/\b(isLifetimeRelationshipType|contactTypeForContact|contactTypeForSource)\(/g)) {
         if (/function\s+$/.test(code.slice(Math.max(0, m.index! - 12), m.index!))) continue
-        if (argCount(code, m.index! + m[0].length - 1) === 1) k++
+        const need = m[1] === "contactTypeForSource" ? 3 : 2 // the tags argument is the last one
+        const got = argCount(code, m.index! + m[0].length - 1)
+        if (got >= 0 && got < need) k++
       }
       return k
     }
-    // The one exemption, with its reason: contactTypeForSource resolves a FRESH capture (lead magnet, home value) — the contact the
-    // capture creates carries no stored sphere tag yet, so there are no tags to hand over.
-    const ONE_ARG_ALLOWED: Record<string, number> = { "lib/campaigns/contact-sources.ts": 1 }
+    // NO exemption (review of 8ff653bff): a capture MERGES into a returning contact, so even the source-keyed enroller holds a stored
+    // row — the lead-magnet read-back selects tags and contactTypeForSource hands them on.
+    const ONE_ARG_ALLOWED: Record<string, number> = {}
     let calls = 0
     const offenders: string[] = []
     for (const rel of files) {
       const code = blankStrings(stripComments(readFileSync(join(ROOT, rel), "utf8")))
-      calls += (code.match(/\b(isLifetimeRelationshipType|contactTypeForContact)\(/g) ?? []).length
+      calls += (code.match(/\b(isLifetimeRelationshipType|contactTypeForContact|contactTypeForSource)\(/g) ?? []).length
       const k = oneArgCalls(code)
       if (k > (ONE_ARG_ALLOWED[rel] ?? 0)) offenders.push(`${rel}: ${k} call(s) without tags`)
     }
-    console.log(`    census: ${calls} call sites (definitions included) across ${files.length} lib/app files; exemption: contact-sources.ts ×1 (fresh capture)`)
+    console.log(`    census: ${calls} call sites (definitions included) across ${files.length} lib/app files; no exemption`)
     check("no stored-contact reader classifies lifetime from contact_type alone (every call hands over the row's tags)", offenders.length === 0 && calls >= 10, offenders)
     check("POSITIVE CONTROL — the census sees a one-argument call and passes a two-argument one and a definition",
-      oneArgCalls(`const a = isLifetimeRelationshipType(c.contact_type)\nconst b = contactTypeForContact(t, c.tags)\nexport function isLifetimeRelationshipType(x) {}`) === 1)
+      oneArgCalls(`const a = isLifetimeRelationshipType(c.contact_type)\nconst b = contactTypeForContact(t, c.tags)\nexport function isLifetimeRelationshipType(x) {}\nconst s = contactTypeForSource(k, t)\nconst u = contactTypeForSource(k, t, c.tags)`) === 2)
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE159_CT_PASS" : " ❌ WAVE159_CT_FAIL"}`)

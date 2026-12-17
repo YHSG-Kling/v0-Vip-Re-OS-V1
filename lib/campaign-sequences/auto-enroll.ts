@@ -56,6 +56,8 @@ export interface AutoEnrollInput {
   source: string | null | undefined
   /** contacts.contact_type — buyer | seller | both | lifetime. */
   contactType?: string | null
+  /** contacts.tags read back off the row — since m1361 the sphere is a TAG, so a returning sphere contact (type NULL) stays lifetime. */
+  contactTags?: readonly string[] | null
   /** contacts.contact_persona — the SITUATION (first_time, divorce, probate, …). */
   contactPersona?: string | null
   /** agents.id of the enrolling agent, when the capture knows it. */
@@ -142,7 +144,7 @@ export async function autoEnrollContact(
     const sourceKey: CampaignKeyedSource | null = normalizeContactSource(input.source)
     if (!sourceKey) return { enrolled: false, reason: `source '${input.source ?? ""}' is not campaign-keyed` }
 
-    const contactType = contactTypeForSource(sourceKey, input.contactType)
+    const contactType = contactTypeForSource(sourceKey, input.contactType, input.contactTags ?? null)
     const persona = normalizeContactPersona(input.contactPersona)
 
     // Fetch every keyed sequence for this source and let pickSequence rank them.
