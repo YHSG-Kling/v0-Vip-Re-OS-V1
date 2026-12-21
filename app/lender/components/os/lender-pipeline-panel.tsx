@@ -63,6 +63,7 @@ const EMPTY_METRICS: PipelineMetrics = {
 
 /** PURE — the pipeline figures from this lender's application rows (wave 159 QZ, lane R5: extracted from the panel's loader
  *  so a guard can prove "no decision yet" reads as null, not 0%). An empty list is EMPTY_METRICS. */
+/** @proofSeam scripts/wave159-r5-s7-guard.ts drives this pure measure by name: approval rate and days-to-decision from decided applications only, "—" when none is decided. */
 export function lenderPipelineMetrics(applications: any[]): PipelineMetrics {
   if (applications.length === 0) return EMPTY_METRICS
   const totalApplications = applications.length
@@ -203,6 +204,7 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
 }
 
 /** PRESENTATIONAL — the measured states of the panel (no I/O), exported so a guard renders them without a browser. */
+/** @proofSeam scripts/wave159-r5-s7-guard.ts renders this view by name to hold the "—" and "No application has been approved or denied yet" empty state. */
 export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetrics }) {
 
   // No application at all: ONE line, not a card of zeros ("Approval Rate 0%", "$0", "0.0 days") that reads as a measured,

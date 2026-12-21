@@ -63,7 +63,7 @@ export function titleFileBuckets(files: readonly TitleFileFacts[]): TitleFileBuc
 /** Files still being worked — every bucket that is not closed or inactive. */
 export const openFileCount = (b: TitleFileBuckets) => b.issue + b.pending + b.ready + b.inProgress
 
-export const pluralFiles = (n: number) => `${n} ${n === 1 ? "file" : "files"}`
+const pluralFiles = (n: number) => `${n} ${n === 1 ? "file" : "files"}`
 
 export interface TitleBanner {
   tone: "urgent" | "warning" | "info" | "clear" | "unknown"

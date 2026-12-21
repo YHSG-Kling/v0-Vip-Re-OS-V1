@@ -19,7 +19,7 @@ Rows: **3218** — working **3092** · partial **0** · missing **58** · owner-
 | http | 126 |
 | webhook | 28 |
 | server_action | 2062 |
-| server_action (read-only, not rows) | 1209 |
+| server_action (read-only, not rows) | 1210 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
 | runtime files scanned | 5551 |
@@ -370,7 +370,7 @@ Per row: 953 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:report_generated` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `server_action:app/actions/admin/manager-evals.ts#completeRegionalConventionReview` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (au | session actor (getAgentContext @ app/actions/admin/manager-evals.ts:90 | app/actions/admin/manager-evals.ts:901 |
 | `server_action:app/actions/admin/manager-evals.ts#overrideDeliberationWinner` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (ma | session actor (getAgentContext @ app/actions/admin/manager-evals.ts:77 | app/actions/admin/manager-evals.ts:764 |
-| `server_action:app/actions/communications.ts#notifyBrokerageAgentsAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (no | session actor (getAgentContext @ app/actions/communications.ts:654) | app/actions/communications.ts:618 |
+| `server_action:app/actions/communications.ts#notifyBrokerageAgentsAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (no | session actor (getAgentContext @ app/actions/communications.ts:661) | app/actions/communications.ts:625 |
 
 ## 8. Blind spots (published beside the numbers, CLAUDE.md §2)
 
