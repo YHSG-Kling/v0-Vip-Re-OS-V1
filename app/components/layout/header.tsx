@@ -65,7 +65,9 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
   const transactions = findTransactionsNavItem(navigation?.sidebarItems)
   const page = shellPageContext(pathname, navigation?.sidebarItems ?? [], roles, badgeCounts?.pending_approvals ?? null)
   const chip = navScopeChip(badgeCounts ? scope ?? null : { kind: 'unknown', narrowed: true }, roles, { scope: scopeName })
-  const current = page.crumbs[page.crumbs.length - 1]?.label
+  // The page's name (wave 159 round QZ, lane SH — SH1): its own menu's words, else its name in the one route → label source
+  // (navigation-config.ts pageTitleFor, through shellPageContext) — a refused page reads its own name, not "Workspace".
+  const current = page.title ?? page.crumbs[page.crumbs.length - 1]?.label
 
   return (
     <header className="border-b border-border bg-card">
@@ -112,23 +114,24 @@ export function Header({ navigation, userContext, badgeCounts, scope, scopeName,
               </ol>
             </nav>
           )}
-          <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden">
             <p title={current ?? 'Workspace'} className="min-w-0 line-clamp-2 break-words text-sm font-semibold leading-tight text-foreground sm:text-base">{current ?? 'Workspace'}</p>
-            {/* The chip shows at every width now that the title has a row of its own below 768px; a long office or team
-                name shortens with an ellipsis (its full name and the sentence behind it are the tooltip and the
-                screen-reader text) rather than pushing the title out. Hidden on a denial (globals.css, [data-role-gate]). */}
+            {/* The chip shows at every width now that the title has a row of its own below 768px. When the title and the chip
+                do not fit side by side (768px: "AI Command C…" beside "Whole broke…"), the chip WRAPS under the title and its
+                words wrap inside it — never an ellipsis (wave 159 round QZ, lane SH — SH3). Its sentence is the tooltip and
+                the screen-reader text. Hidden on a denial (globals.css, [data-role-gate]). */}
             {chip && (
               <p
                 data-scope-chip={chip.state}
                 title={`${chip.label} — ${chip.detail}`}
                 className={
                   chip.state === 'known'
-                    ? 'inline-flex min-w-0 max-w-[55%] shrink-[3] items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground'
-                    : 'inline-flex min-w-0 max-w-[55%] shrink-[3] items-center rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning'
+                    ? 'inline-flex min-w-0 max-w-full items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground'
+                    : 'inline-flex min-w-0 max-w-full items-center rounded-full border border-warning/40 bg-warning/10 px-2.5 py-0.5 text-xs font-medium text-warning'
                 }
               >
                 <span className="sr-only">Viewing: </span>
-                <span className="truncate">{chip.label}</span>
+                <span className="break-words">{chip.label}</span>
                 <span className="sr-only">. {chip.detail}</span>
               </p>
             )}

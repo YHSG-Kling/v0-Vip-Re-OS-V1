@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
@@ -47,6 +47,57 @@ const containsHref = (item: NavItem, href: string | null): boolean =>
   !!href && (item.href === href || (item.children ?? []).some((c) => containsHref(c, href)))
 
 /**
+ * PURE — the sub-menu items the rail leaves out because the page on screen already links to the same destination (wave 159
+ * round QZ, lane SH — SH9: on Communications the rail's open group listed Inbox, AI Outreach and Comm Intelligence right beside
+ * the page's own buttons to them). One destination is listed once per screen; none becomes unreachable, because the page's
+ * own link is right there and the item returns on every other page. Never a top-level item, never a group, never the current
+ * page, and never the last visible child of a group (a group is not left empty).
+ * @proofSeam scripts/wave159-sh-guard.ts drives it on fixture menus; production caller: Sidebar (this file).
+ */
+/** Returns the PATHS of the sub-menu items left out (an item is keyed by where it goes, not by its id: two groups may reuse an id). */
+export function sidebarItemsShownOnPage(items: readonly NavItem[], pageHrefs: ReadonlySet<string>, activeHref: string | null): Set<string> {
+  const hidden = new Set<string>()
+  if (pageHrefs.size === 0) return hidden
+  const visit = (list: readonly NavItem[] | undefined) => {
+    for (const item of list ?? []) {
+      const kids = (item.children ?? []).filter((c) => !c.divider)
+      if (kids.length > 0) {
+        const onPage = kids.filter((c) => !!c.href && !c.children?.length && c.href !== activeHref && pageHrefs.has(pathOf(c.href)))
+        if (onPage.length < kids.length) onPage.forEach((c) => hidden.add(pathOf(c.href!)))
+        visit(kids)
+      }
+    }
+  }
+  visit(items)
+  return hidden
+}
+
+/** The same-origin paths the page itself links to, in links a person can see (an anchor with a box on screen) — read from
+ *  #main-content as the page renders, so a page's own buttons are known without the page telling the shell anything. */
+function usePageLinkPaths(pathname: string | null): ReadonlySet<string> {
+  const [paths, setPaths] = useState<ReadonlySet<string>>(() => new Set())
+  useEffect(() => {
+    const main = typeof document === 'undefined' ? null : document.getElementById('main-content')
+    if (!main) return
+    let frame = 0
+    const read = () => {
+      frame = 0
+      const next = new Set<string>()
+      main.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((a) => {
+        if (a.getClientRects().length === 0) return
+        try { const u = new URL(a.href, window.location.href); if (u.origin === window.location.origin) next.add(pathOf(u.pathname)) } catch { /* not a URL */ }
+      })
+      setPaths((prev) => (prev.size === next.size && [...next].every((p) => prev.has(p)) ? prev : next))
+    }
+    read()
+    const observer = new MutationObserver(() => { if (!frame) frame = window.requestAnimationFrame(read) })
+    observer.observe(main, { childList: true, subtree: true })
+    return () => { observer.disconnect(); if (frame) window.cancelAnimationFrame(frame) }
+  }, [pathname])
+  return paths
+}
+
+/**
  * The workspace menu (wave 159, lane 159K1): the person's ONE navigation (getNavigationForRole → scopeNavigation, decided by
  * AppShell) drawn on the navy rail under the seven journeys, Home first and Your account last. Grouping never adds or
  * removes an item — app/config/navigation-config.ts groupNavigationByJourney is lossless and scripts/wave159-k1-guard.ts
@@ -62,6 +113,8 @@ export function Sidebar({ navigation, userContext, badgeCounts = {}, tenantName 
     () => new Set(items.filter((i) => i.children?.length && containsHref(i, activeHref)).map((i) => i.id)),
   )
   const sections = groupNavigationByJourney(items, userContext.roles as readonly string[] | undefined)
+  // A sub-menu destination the page on screen already links to is listed once — by the page (SH9).
+  const shownOnPage = sidebarItemsShownOnPage(items, usePageLinkPaths(pathname), activeHref)
 
   const toggleExpanded = (itemId: string) => {
     const next = new Set(expandedItems)
@@ -94,6 +147,7 @@ export function Sidebar({ navigation, userContext, badgeCounts = {}, tenantName 
 
   const renderNavItem = (item: NavItem, depth = 0): ReactNode => {
     if (item.divider) return null
+    if (depth > 0 && !!item.href && shownOnPage.has(pathOf(item.href))) return null
     const hasChildren = !!item.children?.length
     const isExpanded = expandedItems.has(item.id)
     const isActive = !!item.href && item.href === activeHref
@@ -175,7 +229,11 @@ export function Sidebar({ navigation, userContext, badgeCounts = {}, tenantName 
           {tenantName ? (
             <>
               <p data-tenant-name="" className="line-clamp-2 break-words text-sm font-semibold text-sidebar-accent-foreground">{tenantName}</p>
-              <p className="line-clamp-2 break-words text-xs text-sidebar-muted-foreground">{name ? `${name} · ${DEFAULT_PRODUCT_BRAND.name}` : DEFAULT_PRODUCT_BRAND.name}</p>
+              {/* The person and the product each keep a line of their own: on the 16rem rail "Dana Whitfield · Real Estate OS"
+                  broke the product's name across two lines ("Real Estate / OS"). The product's name never breaks (wave 159
+                  round QZ, lane SH — SH2). */}
+              {name && <p className="truncate text-xs text-sidebar-muted-foreground" title={name}>{name}</p>}
+              <p data-product-name="" className="whitespace-nowrap text-xs text-sidebar-muted-foreground">{DEFAULT_PRODUCT_BRAND.name}</p>
             </>
           ) : (
             <>

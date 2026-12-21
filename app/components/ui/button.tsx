@@ -6,8 +6,13 @@ import { cva, type VariantProps } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
 
+// DISABLED (wave 159 round QZ, lane SH — SH11: the reviewer could not read a disabled button). It used to be the enabled look at
+// opacity 50%, which left a disabled primary's white label at 2.8:1 on its washed navy and an outline's border near-invisible.
+// Now every variant, disabled, is the SAME quiet grey control: the muted surface, muted-foreground text (4.5:1 or better on it,
+// both themes) and an inset ring in the input-border grey (3:1 or better against the card) — legible, and plainly not the
+// enabled look (no fill color, no shadow, no hover, no pointer). The `!` wins over a variant's own fill or text color.
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:pointer-events-none disabled:bg-muted! disabled:text-muted-foreground! disabled:shadow-none! disabled:ring-1 disabled:ring-inset disabled:ring-input disabled:no-underline [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
   {
     variants: {
       variant: {
