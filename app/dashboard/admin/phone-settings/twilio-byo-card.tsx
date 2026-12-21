@@ -67,7 +67,7 @@ export function TwilioByoCard({
   }
 
   return (
-    <Card className="mx-6">
+    <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-sm flex items-center gap-2">
           <PhoneCall className="h-4 w-4" />

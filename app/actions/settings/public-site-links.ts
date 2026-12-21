@@ -104,7 +104,29 @@ export async function getWebsiteTelephoneBoardAction(): Promise<WebsiteTelephone
     const tone = a.uiState === "AVAILABLE" ? "good" : a.uiState === "PENDING_REGISTRATION" ? "waiting" : a.uiState === "ACTION_REQUIRED" ? "action" : "stopped"
     // "Business profile: EIN (federal tax ID)" × N reads as one sentence: a count, then the items without their shared prefix.
     const prefix = a.needs.length > 1 && a.needs.every((n) => n.startsWith(a.needs[0].split(": ")[0] + ": ")) ? a.needs[0].split(": ")[0] + ": " : ""
-    const { BUSINESS_REGISTRATION_SETTINGS_PATH } = await import("@/lib/branding/business-registration")
+    const { BUSINESS_REGISTRATION_SETTINGS_PATH, registrationBlockers, REGISTRATION_NUMBER_BLOCKER } = await import("@/lib/branding/business-registration")
+    // Wave 159 (lane R4): with no number the carrier loop never reads the business profile, so this card named ONE blocker
+    // while the branding card named four. Read the profile here (read-only — nothing is filed) and print the ONE list the
+    // phone settings' registration card prints too. A refused read is said, never counted as "nothing missing".
+    let blockers: string[] | null = null
+    if (a.phase === "no_numbers") {
+      const { resolveA2pProfile } = await import("@/lib/voice/a2p-registration")
+      const p = await resolveA2pProfile(s.svc, s.actor.brokerageId).catch(() => null)
+      blockers = registrationBlockers({ hasNumber: false, profileMissing: p ? (p.ok ? [] : p.missing) : null })
+    }
+    const rest = blockers ? blockers.filter((b) => b !== REGISTRATION_NUMBER_BLOCKER) : []
+    const restForAll = rest.length === 1 && /could not be checked/.test(rest[0]) ? rest : rest.length ? [`${rest.length} business registration ${rest.length === 1 ? "detail" : "details"}`] : []
+    if (blockers) {
+      texting = {
+        tone, label: a.uiLabel,
+        reason: `Nothing can be filed with the carriers yet — ${blockers.length} ${blockers.length === 1 ? "thing is" : "things are"} missing.`,
+        // The detail names go to the seat that may add them (as below); everyone else sees the number and a count.
+        needs: s.actor.finance ? blockers : [REGISTRATION_NUMBER_BLOCKER, ...restForAll],
+        stepOwner: a.readiness.owner === "platform" ? "Platform support" : "Compliance officer or brokerage owner",
+        nextHref: s.actor.finance && rest.length ? BUSINESS_REGISTRATION_SETTINGS_PATH : null,
+      }
+      return { ok: true, board, texting, textingError }
+    }
     texting = {
       tone, label: a.uiLabel,
       reason: a.needs.length ? `The business registration is missing ${a.needs.length} ${a.needs.length === 1 ? "detail" : "details"}${prefix ? ` in the ${prefix.slice(0, -2).toLowerCase()}` : ""} — nothing can be filed with the carriers until they are added.` : a.reason,

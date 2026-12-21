@@ -1192,3 +1192,9 @@ export function readEmbedDomainClaim(handle: unknown, brokerageId: string, now: 
   const token = mac(key, "token", payload).toString("base64url")
   return { host: c.h, method: c.m as DomainProofMethod, challenge: mintDomainOwnershipChallenge(c.m as DomainProofMethod, token, new Date(c.i)) }
 }
+
+/** Wave 159 (lane R4): the same state, said BEFORE any domain is entered — ROUTING_UNAVAILABLE_TENANT_NOTE speaks of "the DNS records below",
+ *  which do not exist until a domain row does, so a tenant with no domain was pointed at nothing. */
+export const ROUTING_UNAVAILABLE_BEFORE_DOMAIN_NOTE =
+  "Custom-domain routing isn't switched on for this workspace yet. Enter your domain below and the DNS records to add appear " +
+  "here; they take effect once routing is enabled. Your website stays live at its platform address meanwhile."

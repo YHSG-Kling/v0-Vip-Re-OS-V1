@@ -201,6 +201,10 @@ export default function VideoCreatePage() {
 
   // Business context state (Step 0)
   const [selectedPurpose, setSelectedPurpose] = useState<VideoPurpose | null>(null)
+  // ONE start on step 1 (wave 159 round QZ, lane R4): the purpose tiles, plus two more tiles in the same grid — "Describe
+  // your own video" and "Teammate explainer". Each of those is a whole flow of its own (it plans, checks and sends for
+  // approval itself), so picking one shows its card in place of the steps below; picking a purpose goes back to the steps.
+  const [startWith, setStartWith] = useState<"purpose" | "describe" | "teammate">("purpose")
   const [selectedContextId, setSelectedContextId] = useState<string>("")
   const [selectedContextType, setSelectedContextType] = useState<"listing" | "contact" | "homeowner" | "market" | "none">("none")
   const [selectedContextData, setSelectedContextData] = useState<any>(null)
@@ -1266,12 +1270,18 @@ export default function VideoCreatePage() {
           </Button>
           <h1 className="text-3xl font-bold text-foreground">Create AI Video</h1>
           <p className="text-muted-foreground mt-1">
-            Generate professional avatar videos with kernel governance
+            Every video is checked and approved before it&apos;s posted.
           </p>
         </div>
 
-        {/* Progress Steps */}
+        {/* Progress Steps — numbered 1–5 for people (the state stays 0-based). Below sm a single line replaces the
+            five circles, which ran off a 390 px screen (lane R4). Hidden while a self-contained start is open. */}
+        {startWith === "purpose" && (
         <div className="mb-8">
+          <p className="text-sm font-medium sm:hidden" aria-live="polite">
+            Step {currentStep + 1} of {steps.length} · {steps[currentStep]?.label}
+          </p>
+          <div className="hidden sm:block">
           <div className="flex items-center justify-between">
             {steps.map((step, index) => (
               <div key={step.number} className="flex items-center">
@@ -1285,12 +1295,12 @@ export default function VideoCreatePage() {
                         : "bg-muted text-muted-foreground"
                   )}
                 >
-                  {currentStep > step.number ? <Check className="h-5 w-5" /> : step.number}
+                  {currentStep > step.number ? <Check className="h-5 w-5" /> : step.number + 1}
                 </div>
                 {index < steps.length - 1 && (
                   <div
                     className={cn(
-                      "w-16 md:w-24 h-1 mx-2",
+                      "w-8 md:w-24 h-1 mx-2",
                       currentStep > step.number ? "bg-green-600" : "bg-muted"
                     )}
                   />
@@ -1311,7 +1321,9 @@ export default function VideoCreatePage() {
               </span>
             ))}
           </div>
+          </div>
         </div>
+        )}
 
         {/* Error Alert */}
         {error && (
@@ -1331,26 +1343,27 @@ export default function VideoCreatePage() {
                 <div>
                   <h2 className="text-xl font-semibold mb-2">What video do you want to create?</h2>
                   <p className="text-muted-foreground">
-                    Select a business purpose and we will generate the right script and delivery options
+                    Pick one. A purpose video is presented by you or your twin; &ldquo;Describe your own&rdquo; uses a stock AI voice unless you choose your twin.
                   </p>
                 </div>
 
-                {/* TEAMMATE VIDEO lane — avatar explainer (D-ID + ElevenLabs +
-                    Remotion brand frames). Self-contained: commissions via
-                    app/actions/avatar-video onto the existing Director rail +
-                    unified approval queue. */}
-                <TeammateExplainerCard />
-
-                {/* DESCRIBE A VIDEO (wave 81C) — any real-estate video, planned
-                    by archetype rule and commissioned through the Director
-                    rail (app/actions/custom-video). */}
-                <DescribeVideoCard />
-
-                {/* Purpose Picker */}
+                {/* Purpose Picker — the ONE start. The two self-contained flows are tiles in the same grid. */}
                 <VideoBusinessPurposePicker
-                  selectedPurpose={selectedPurpose}
-                  onSelectPurpose={setSelectedPurpose}
+                  selectedPurpose={startWith === "purpose" ? selectedPurpose : null}
+                  onSelectPurpose={(p) => { setStartWith("purpose"); setSelectedPurpose(p) }}
+                  extraTiles={[
+                    { id: "describe", label: "Describe your own", description: "Any real-estate video, in your words", icon: Wand2, selected: startWith === "describe", onSelect: () => { setStartWith("describe"); setSelectedPurpose(null) } },
+                    { id: "teammate", label: "Teammate explainer", description: "Your twin explains one topic on camera", icon: Users, selected: startWith === "teammate", onSelect: () => { setStartWith("teammate"); setSelectedPurpose(null) } },
+                  ]}
                 />
+
+                {/* DESCRIBE A VIDEO (wave 81C) — any real-estate video, planned by archetype rule and commissioned through
+                    the Director rail (app/actions/custom-video). */}
+                {startWith === "describe" && <DescribeVideoCard />}
+
+                {/* TEAMMATE VIDEO lane — the twin's explainer, commissioned via app/actions/avatar-video onto the
+                    existing Director rail + unified approval queue. */}
+                {startWith === "teammate" && <TeammateExplainerCard />}
 
                 {/* Context Picker (shows based on purpose) */}
                 {selectedPurpose && (
@@ -2408,9 +2421,9 @@ export default function VideoCreatePage() {
                 {/* Compliance Notice */}
                 <Alert>
                   <Shield className="h-4 w-4" />
-                  <AlertTitle>Kernel Governance</AlertTitle>
+                  <AlertTitle>Checked before it&apos;s posted</AlertTitle>
                   <AlertDescription>
-                    Your video will be processed through kernel governance. Ensure your script is approved and branding assets are validated before generation.
+                    Your script is checked for compliance and the finished video waits in the approval queue. Nothing is posted until it is approved.
                   </AlertDescription>
                 </Alert>
 
@@ -2424,7 +2437,7 @@ export default function VideoCreatePage() {
                   {isSubmitting ? (
                     <>
                       <Loader2 className="h-5 w-5 mr-2 animate-spin" />
-                      Submitting to D-ID...
+                      Submitting…
                     </>
                   ) : (
                     <>
@@ -2438,8 +2451,8 @@ export default function VideoCreatePage() {
           </CardContent>
         </Card>
 
-        {/* Navigation */}
-        {currentStep < 4 && (
+        {/* Navigation — not shown while a self-contained start (describe / teammate) is open: each has its own button. */}
+        {currentStep < 4 && startWith === "purpose" && (
           <div className="flex items-center justify-between">
             <Button
               variant="outline"
@@ -2451,7 +2464,7 @@ export default function VideoCreatePage() {
             </Button>
 
             <Button onClick={() => setCurrentStep((s) => s + 1)} disabled={!canProceed()}>
-              {currentStep === 0 ? "Continue to Script" : "Next"}
+              {currentStep === 0 ? "Continue to script" : "Next"}
               <ArrowRight className="h-4 w-4 ml-2" />
             </Button>
           </div>

@@ -293,6 +293,29 @@ export const STUDIO_AI_PRESENTER_DISCLOSURE = "AI presenter: a computer-generate
 /** Shown beside a street-interview video — each person on camera signed a release (lib/video/video-staging.ts verifyOnCameraReleases). */
 export const STUDIO_STREET_TALK_DISCLOSURE = "Real people interviewed on camera, each with a signed on-camera release."
 
+/**
+ * MAY THE AGENT'S TWIN PRESENT A VIDEO? (wave 159 round QZ, lane R4 — owner: "a twin needs the provider's spoken consent
+ * first"; "most videos will be done using ai with stock faces and voices or twin avatar".) PURE — the facts are the twins
+ * listMyTwins returns (app/actions/twin-studio.ts: status, approval, and the RECORDED consent behind the cloned voice).
+ * A twin presents only when one is finished, approved AND its spoken consent is live; `null` (the twins could not be
+ * read) is never ready — "nobody checked" is not "consented". The create screens offer the twin only when this says ready,
+ * and the Describe-a-video door refuses an on-camera twin otherwise (app/actions/custom-video.ts avatarReadiness).
+ */
+export interface TwinPresenterFacts {
+  status: string
+  approvalStatus: string
+  voiceConsent?: string | null
+}
+export function twinPresenterReadiness(twins: ReadonlyArray<TwinPresenterFacts> | null): { ready: boolean; reason: string } {
+  if (twins === null) return { ready: false, reason: "Your twin could not be checked right now, so it stays off until it can be." }
+  if (twins.length === 0) return { ready: false, reason: "You have no twin yet. Set one up in Twin Studio, starting with your recorded consent." }
+  const made = twins.filter((t) => t.status === "ready" && t.approvalStatus === "approved")
+  if (made.length === 0) return { ready: false, reason: "Your twin is still being made or is waiting for approval." }
+  if (made.some((t) => t.voiceConsent === "live")) return { ready: true, reason: "Your twin is ready, and your recorded consent is on file." }
+  if (made.some((t) => t.voiceConsent === "unknown")) return { ready: false, reason: "Your consent could not be checked right now, so your twin stays off until it can be." }
+  return { ready: false, reason: "Your twin needs your recorded spoken consent first. Record it in Twin Studio." }
+}
+
 /** Who fronts the video, as the I/O half resolved it (checkTwinGrant for a twin or a stock voice; releases for street interviews). */
 export interface StudioPresenter {
   mode: StudioPresenterMode

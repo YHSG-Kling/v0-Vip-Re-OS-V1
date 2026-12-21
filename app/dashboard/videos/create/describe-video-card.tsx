@@ -48,15 +48,21 @@ import { CUSTOM_VIDEO_ARCHETYPES, archetypeHosts, type CustomVideoArchetype } fr
 import { ARCHETYPE_HEADLINES, GUIDE_FIELD_SPECS, SUGGEST_DEBOUNCE_MS, type GuideField } from "@/lib/video/video-guide"
 import {
   previewDescribedVideoAction, createDescribedVideoAction, listVideoTopicPoolAction, getVideoGuideAction, suggestVideoWordingAction,
-  type DescribeVideoInput, type DescribeVideoPreview, type DescribeVideoResult,
+  getDescribeVideoSetupAction,
+  type DescribeVideoInput, type DescribeVideoPreview, type DescribeVideoResult, type DescribeVideoSetup,
   type VideoTopicOption, type VideoGuideResult, type WordingSuggestionResult,
 } from "@/app/actions/custom-video"
 
-const HOST_LABELS: Record<DescribeVideoInput["host"], string> = {
-  voiceover: "Your voice over pictures (your cloned voice)",
-  avatar: "You on camera (your digital twin)",
-  silent: "Words on screen only, no voice",
-}
+// WHO CARRIES IT (wave 159 round QZ, lane R4). Owner: "most videos will be done using ai with stock faces and voices or twin
+// avatar" and "a twin needs the provider's spoken consent first". The default is a stock AI voice; the twin is offered only
+// when the server says it is ready (getDescribeVideoSetupAction → twinPresenterReadiness) and the door refuses it otherwise.
+// A clone speaks only under its recorded consent — the voice gate refuses it before any audio is made
+// (lib/voice/elevenlabs-tts.ts), so the label never promises "your cloned voice".
+const HOST_OPTIONS: Array<{ host: DescribeVideoInput["host"]; label: string; hint: string }> = [
+  { host: "voiceover", label: "AI stock voice over pictures", hint: "The default. A stock AI voice reads your words over photos and titles; your own cloned voice is used only with your recorded consent." },
+  { host: "avatar", label: "Your twin on camera", hint: "Your face and voice. Needs your twin and your recorded spoken consent." },
+  { host: "silent", label: "Words on screen only", hint: "No voice: titles and captions carry it." },
+]
 
 function lines(text: string): string[] {
   return text.split(/\n+/).map((s) => s.trim()).filter(Boolean)
@@ -135,6 +141,17 @@ export function DescribeVideoCard() {
   const [busy, setBusy] = useState<"preview" | "create" | null>(null)
   const [preview, setPreview] = useState<DescribeVideoPreview | null>(null)
   const [result, setResult] = useState<DescribeVideoResult | null>(null)
+  const [setup, setSetup] = useState<DescribeVideoSetup | null>(null)
+
+  // The twin's readiness and the listings by address — read once, from the session (never a body field).
+  useEffect(() => {
+    let live = true
+    getDescribeVideoSetupAction()
+      .then((r) => { if (live) setSetup(r) })
+      .catch(() => { if (live) setSetup({ success: false, error: "Your video setup could not be loaded.", twin: { ready: false, reason: "Your twin could not be checked right now, so it stays off until it can be." }, listings: [], listingsError: "Your listings could not be loaded." }) })
+    return () => { live = false }
+  }, [])
+  const twinReady = setup?.twin.ready === true
 
   const ctx: GuideContext = { archetype: archetypeHint, goal, audience, topicTitle: topic?.title ?? null }
 
@@ -143,8 +160,12 @@ export function DescribeVideoCard() {
   useEffect(() => {
     if (!archetypeHint) return
     const hosts = archetypeHosts(archetypeHint as CustomVideoArchetype)
-    if (hosts.length > 0 && !hosts.includes(host)) setHost(hosts[0])
-  }, [archetypeHint, host])
+    // Never move the person onto the twin when it is not ready — the door would refuse it.
+    const usable = hosts.filter((h) => h !== "avatar" || twinReady)
+    if (hosts.length > 0 && !hosts.includes(host)) setHost(usable[0] ?? hosts[0])
+  }, [archetypeHint, host, twinReady])
+  // A twin that turns out not to be ready never stays selected.
+  useEffect(() => { if (host === "avatar" && setup && !twinReady) setHost("voiceover") }, [host, setup, twinReady])
 
   // WHAT YOU'LL NEED — whenever the kind (or the picked topic) changes.
   useEffect(() => {
@@ -283,17 +304,25 @@ export function DescribeVideoCard() {
           <Textarea id="dv-goal" rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Invite them to our Saturday first-time-buyer workshop · Explain closing costs in three steps · Thank my clients for the year" />
           <WordingHelp field="goal" value={goal} ctx={ctx} onUse={setGoal} />
         </div>
-        <div className="space-y-1">
-          <Label>Who carries it?</Label>
-          <div className="flex flex-wrap gap-4 text-sm">
-            {(Object.keys(HOST_LABELS) as Array<DescribeVideoInput["host"]>).map((h) => (
-              <label key={h} className="flex items-center gap-2">
-                <input type="radio" name="dv-host" value={h} checked={host === h} onChange={() => setHost(h)} />
-                {HOST_LABELS[h]}
-              </label>
-            ))}
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Who carries it?</legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {HOST_OPTIONS.map((o) => {
+              const off = o.host === "avatar" && !twinReady
+              return (
+                <label key={o.host} className={`flex items-start gap-2 rounded-md border p-2 text-sm ${host === o.host ? "border-primary bg-muted/40" : ""} ${off ? "opacity-70" : "cursor-pointer"}`}>
+                  <input type="radio" name="dv-host" value={o.host} checked={host === o.host} disabled={off} onChange={() => setHost(o.host)} className="mt-1" />
+                  <span className="min-w-0">
+                    <span className="block font-medium">{o.label}</span>
+                    <span className="block text-xs text-muted-foreground">{off ? (setup ? setup.twin.reason : "Checking your twin…") : o.hint}</span>
+                    {off && setup ? <a href="/dashboard/settings/twin-studio" className="text-xs font-medium underline underline-offset-2">Set up in Twin Studio</a> : null}
+                  </span>
+                </label>
+              )
+            })}
           </div>
-        </div>
+          <p className="text-xs text-muted-foreground">Every AI voice and presenter is disclosed as AI. Nothing is posted until it is approved.</p>
+        </fieldset>
         <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="dv-script">{GUIDE_FIELD_SPECS.script.label} (checked for compliance before it is made)</Label>
@@ -324,8 +353,14 @@ export function DescribeVideoCard() {
             <Textarea id="dv-stats" rows={2} value={stats} onChange={(e) => setStats(e.target.value)} placeholder="Median price: $742,500&#10;Days on market: 19" />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="dv-listing">Listing id (optional — a listing video also gets an MLS version)</Label>
-            <Input id="dv-listing" value={listingId} onChange={(e) => setListingId(e.target.value)} placeholder="uuid" />
+            <Label htmlFor="dv-listing">Listing (optional — a listing video also gets an MLS version)</Label>
+            {/* Picked by address — never a typed id (owner: no raw IDs; lane R4). */}
+            <select id="dv-listing" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={listingId} onChange={(e) => setListingId(e.target.value)} disabled={!setup}>
+              <option value="">{setup ? "No listing" : "Loading your listings…"}</option>
+              {(setup?.listings ?? []).map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+            </select>
+            {setup?.listingsError ? <p className="text-xs text-muted-foreground">{setup.listingsError} You can still make this video without one.</p> : null}
+            {setup && !setup.listingsError && setup.listings.length === 0 ? <p className="text-xs text-muted-foreground">No active listings yet — this video can be made without one.</p> : null}
           </div>
         </div>
 
@@ -346,8 +381,7 @@ export function DescribeVideoCard() {
             <CheckCircle2 className="h-4 w-4" />
             <AlertTitle className="flex flex-wrap items-center gap-2">
               <Badge>{preview.archetype?.replace(/_/g, " ")}</Badge>
-              <Badge variant="outline">{preview.purpose}</Badge>
-              <Badge variant="outline">{preview.compositionId}</Badge>
+              <Badge variant="outline">{preview.purpose?.replace(/_/g, " ")}</Badge>
               <Badge variant="outline">{preview.targetSeconds}s of {preview.band?.minSeconds}-{preview.band?.maxSeconds}s</Badge>
               {preview.cuts?.map((c) => <Badge key={c} variant="secondary">{c} cut</Badge>)}
             </AlertTitle>
@@ -358,7 +392,7 @@ export function DescribeVideoCard() {
           <Alert variant="destructive"><AlertTriangle className="h-4 w-4" /><AlertTitle>Not made yet</AlertTitle><AlertDescription>{result.error}{result.violations?.length ? ` — ${result.violations.join(", ")}` : ""}</AlertDescription></Alert>
         ) : null}
         {result && result.success ? (
-          <Alert><CheckCircle2 className="h-4 w-4" /><AlertTitle>Sent for approval ({result.status})</AlertTitle><AlertDescription>{result.archetype?.replace(/_/g, " ")} on {result.compositionId}; project {result.videoProjectId}{result.mlsVideoProjectId ? `, MLS version ${result.mlsVideoProjectId}` : ""}. Nothing is posted until it is approved.</AlertDescription></Alert>
+          <Alert><CheckCircle2 className="h-4 w-4" /><AlertTitle>Sent for approval</AlertTitle><AlertDescription>Your {result.archetype?.replace(/_/g, " ") ?? "video"}{result.mlsVideoProjectId ? " and its MLS version are" : " is"} waiting for review in <a href="/dashboard/marketing/video-staging" className="font-medium underline underline-offset-2">Video staging</a>. Nothing is posted until it is approved.</AlertDescription></Alert>
         ) : null}
       </CardContent>
     </Card>
