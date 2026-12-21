@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useTransition } from "react"
+import { useEffect, useState, useTransition, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { ExternalLink, Copy, Check, Globe, RefreshCw, Trash2, Plus } from "lucide-react"
 import {
@@ -132,9 +132,9 @@ export function YourWebsiteCard() {
       </p>
       <ul className="space-y-2">
         {entries.map((e) => (
-          <li key={e.url} className="flex items-center gap-2 text-sm">
-            <span className="text-gray-500 w-36 shrink-0 text-xs">{e.label}</span>
-            <a href={e.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline truncate flex items-center gap-1">
+          <li key={e.url} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+            <span className="text-gray-500 w-full shrink-0 text-xs sm:w-36">{e.label}</span>
+            <a href={e.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline break-all min-w-0 flex items-center gap-1">
               {e.url.replace(/^https?:\/\//, "")}
               <ExternalLink className="h-3 w-3 shrink-0" />
             </a>
@@ -161,13 +161,20 @@ export function YourWebsiteCard() {
                 Your website is already live at the platform address above. If you own a domain
                 (bought at GoDaddy, Cloudflare, Namecheap, Squarespace Domains or any DNS provider),
                 point it here — add the apex (yourbrokerage.com) and www if you want both to work,
-                up to {panel.cap} domains. We don&apos;t sell or register domains; the domain stays
+                {` up to ${panel.cap} ${panel.cap === 1 ? "domain" : "domains"}. `}We don&apos;t sell or register domains; the domain stays
                 yours.
               </p>
 
-              {!panel.routingAvailable && panel.routingNote && (
+              {/* The server's note speaks of "the DNS records below" — true only once a domain row (and its records) exists.
+                  With no domain yet it said that over an empty form (wave 159, lane R4), so the card says what will happen. */}
+              {!panel.routingAvailable && panel.routingNote && panel.domains.length > 0 && (
                 <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
                   {panel.routingNote}
+                </p>
+              )}
+              {!panel.routingAvailable && panel.routingNoteBeforeDomain && panel.domains.length === 0 && (
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                  {panel.routingNoteBeforeDomain}
                 </p>
               )}
 
@@ -296,18 +303,19 @@ export function YourWebsiteCard() {
               })}
 
               {panel.canManage && panel.domains.length < panel.cap && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                   <input
                     value={domainInput}
+                    aria-label="Your domain"
                     onChange={(e) => setDomainInput(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") onAdd() }}
                     placeholder="www.yourbrokerage.com"
-                    className="flex-1 rounded border border-gray-300 px-2 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="w-full min-w-0 flex-1 rounded border border-gray-300 px-2 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   />
                   <button
                     onClick={onAdd}
                     disabled={busy !== null || !domainInput.trim()}
-                    className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {busy === "add" ? "Connecting…" : "Connect domain"}
@@ -352,11 +360,22 @@ const STATE_TONE: Record<PresenceState, string> = {
 }
 const TEXTING_TONE = { good: "bg-vip-success/10 text-vip-success", waiting: "bg-vip-blue/10 text-vip-marine", action: "bg-vip-caution/10 text-vip-ink", stopped: "bg-vip-caution/15 text-vip-ink" }
 
+/** The words on a line's next-step button, by where it goes — never a bare "Open". */
+function nextStepLinkLabel(href: string): string {
+  if (href.startsWith("/dashboard/admin/phone-settings")) return "Go to phone settings"
+  if (href.startsWith("/settings/branding")) return "Go to branding settings"
+  if (href.startsWith("/dashboard/settings/offices")) return "Go to offices"
+  return "Go there"
+}
+
+/** A domain of its own is optional (every such line says so) — it is counted and labeled apart from the required gaps. */
+const isOptionalGap = (l: PresenceLine) => l.channel === "domain" && l.state === "not_set_up"
+
 function StateChip({ state, label }: { state: PresenceState; label: string }) {
   return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${STATE_TONE[state]}`}>{label}</span>
 }
 
-export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) {
+export function WebsiteTelephoneBoard({ view, beside }: { view: WebsiteTelephoneView; beside?: ReactNode }) {
   const router = useRouter()
   const [pending, start] = useTransition()
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
@@ -378,6 +397,14 @@ export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) 
     if (!owners.has(k)) owners.set(k, { owner: l.owner, name: l.ownerName, lines: [] })
     owners.get(k)!.lines.push(l)
   }
+  // The one blocking item first: the brokerage's main number, when it is not answering yet and this viewer may pick it.
+  const mainNumber = board.lines.find((l) => l.owner === "tenant" && l.channel === "telephone" && l.state !== "live" && l.nextHref)
+  // The cost most lines share is said once (under Numbers and spending); a line repeats its cost only when it differs.
+  const spendCounts = new Map<string, number>()
+  for (const l of board.lines) spendCounts.set(l.spend, (spendCounts.get(l.spend) ?? 0) + 1)
+  const commonSpend = [...spendCounts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null
+  const requiredGaps = board.counts.not_set_up - board.optionalNotSetUp
+  const besideShownWithBrokerage = !!beside && board.lines.some((l) => l.owner === "tenant")
   return (
     <div className="space-y-6" data-testid="website-telephone-board">
       <header className="rounded-xl bg-vip-midnight px-5 py-5 text-vip-porcelain sm:px-6">
@@ -387,10 +414,17 @@ export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) 
           {board.brokerageName}&apos;s websites, numbers and domains — set up when you subscribed. Showing: {board.reach.toLowerCase()}. Nothing here is bought or changed until a person confirms it.
         </p>
         <ul className="mt-4 flex flex-wrap gap-2 text-xs" aria-label="Where things stand">
-          {(["live", "pending", "held", "not_set_up"] as PresenceState[]).map((s) => (
+          {(["live", "pending", "held"] as PresenceState[]).map((s) => (
             <li key={s} className="rounded-full border border-vip-blue px-3 py-1">{board.stateLabels[s]}: {board.counts[s]}</li>
           ))}
+          <li className="rounded-full border border-vip-blue px-3 py-1">{board.stateLabels.not_set_up}, required: {requiredGaps}</li>
+          <li className="rounded-full border border-vip-blue/60 px-3 py-1 text-vip-porcelain/80">Optional domains not added: {board.optionalNotSetUp}</li>
         </ul>
+        {mainNumber?.nextHref && (
+          <a href={mainNumber.nextHref} className="mt-4 inline-flex min-h-10 items-center rounded-md bg-vip-champagne px-4 text-sm font-semibold text-vip-midnight hover:bg-vip-porcelain focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">
+            Pick your main number
+          </a>
+        )}
       </header>
 
       {notice && <p role={notice.ok ? "status" : "alert"} className={`rounded-md px-3 py-2 text-sm ${notice.ok ? "bg-vip-success/10 text-vip-success" : "bg-vip-caution/10 text-vip-ink"}`}>{notice.text}</p>}
@@ -399,6 +433,7 @@ export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) 
         <section aria-labelledby="telephone-plan" className="rounded-lg border border-vip-sand bg-white p-4">
           <h2 id="telephone-plan" className="font-display text-lg font-semibold text-vip-midnight">Numbers and spending</h2>
           <p className="mt-1 text-sm text-vip-ink">{board.telephone.summary}</p>
+          {commonSpend && <p className="mt-1 text-xs text-muted-foreground">Cost, unless a line says otherwise: {commonSpend}</p>}
           {board.telephone.officeNumbers === "held" && board.lines.some((l) => l.owner === "location") && <p className="mt-2 text-xs text-muted-foreground">Office numbers are not switched on yet — office lines show On hold until they are.</p>}
           {board.canSetCap && <TelephoneCapForm current={board.telephone.capCents} pending={pending} run={run} />}
         </section>
@@ -410,7 +445,7 @@ export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) 
               <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${TEXTING_TONE[texting.tone]}`}>{texting.label}</span>
               <p className="text-vip-ink">{texting.reason}</p>
               {texting.needs.length > 0 && <p className="text-vip-ink"><span className="font-medium">Still needed:</span> {texting.needs.join(", ")}</p>}
-              {texting.stepOwner && <p className="text-xs text-muted-foreground">Next step: {texting.stepOwner}{texting.nextHref ? <> <a href={texting.nextHref} className="font-medium text-vip-blue underline-offset-2 hover:underline">Add the details</a></> : null}</p>}
+              {texting.stepOwner && <p className="text-xs text-muted-foreground">Next step: {texting.stepOwner}{texting.nextHref ? <> <a href={texting.nextHref} className="font-medium text-vip-blue underline-offset-2 hover:underline">Complete business registration</a></> : null}</p>}
             </div>
           ) : (
             <p role="alert" className="mt-2 text-sm text-vip-ink">{textingError ?? "The registration could not be read — it is not shown as ready."}</p>
@@ -434,7 +469,7 @@ export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) 
                       <li key={l.key} className="grid gap-2 px-4 py-3 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
                         <div className="flex items-center gap-2 sm:flex-col sm:items-start">
                           <span className="text-sm font-medium text-vip-ink">{CHANNEL_LABEL[l.channel]}</span>
-                          <StateChip state={l.state} label={board.stateLabels[l.state]} />
+                          <StateChip state={l.state} label={isOptionalGap(l) ? "Optional" : board.stateLabels[l.state]} />
                         </div>
                         <div className="min-w-0 space-y-1 text-sm">
                           {l.address && (l.channel === "website"
@@ -442,9 +477,12 @@ export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) 
                             : <p className="break-all font-medium text-vip-midnight">{l.address}</p>)}
                           <p className="text-vip-ink">{l.status}</p>
                           {l.nextStep && (
-                            <p className="text-vip-ink"><span className="font-medium">Next step:</span> {l.nextStep}{l.stepOwner ? <span className="text-muted-foreground"> — {l.stepOwner}</span> : null}{l.nextHref ? <> <a href={l.nextHref} className="font-medium text-vip-blue underline-offset-2 hover:underline">Open</a></> : null}</p>
+                            <p className="text-vip-ink"><span className="font-medium">Next step:</span> {l.nextStep}{l.stepOwner ? <span className="text-muted-foreground"> — {l.stepOwner}</span> : null}</p>
                           )}
-                          <p className="text-xs text-muted-foreground">Cost: {l.spend}</p>
+                          {l.nextHref && (
+                            <a href={l.nextHref} className="inline-flex min-h-9 items-center rounded-md bg-vip-midnight px-3 text-xs font-medium text-vip-porcelain hover:bg-vip-marine focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue">{nextStepLinkLabel(l.nextHref)}</a>
+                          )}
+                          {l.spend !== commonSpend && <p className="text-xs text-muted-foreground">Cost: {l.spend}</p>}
                           {(l.proofRecord || proofs[l.key]) && <ProofRecord proof={proofs[l.key] ?? null} record={l.proofRecord ?? null} />}
                           <LineActions line={l} pending={pending} open={open === l.key} field={field} setField={setField} setOpen={(v) => { setOpen(v ? l.key : null); setField("") }} run={run} onProof={(p) => setProofs((x) => ({ ...x, [l.key]: p }))} />
                         </div>
@@ -453,10 +491,12 @@ export function WebsiteTelephoneBoard({ view }: { view: WebsiteTelephoneView }) 
                   </ul>
                 </article>
               ))}
+              {kind === "tenant" && besideShownWithBrokerage && <div className="min-w-0">{beside}</div>}
             </div>
           </section>
         )
       })}
+      {beside && !besideShownWithBrokerage && beside}
     </div>
   )
 }
@@ -486,7 +526,7 @@ function LineActions({ line, pending, open, field, setField, setOpen, run, onPro
   return (
     <div className="flex flex-wrap items-end gap-2 pt-1">
       {a.includes("create_website") && (
-        <button type="button" className={btn} disabled={pending} onClick={() => run(() => createPresenceWebsiteAction({ owner: line.owner, ownerId: line.ownerId }), (r) => `${line.ownerName}'s website is live at ${r.path}.`)}>Create website</button>
+        <button type="button" className={ghost} disabled={pending} onClick={() => run(() => createPresenceWebsiteAction({ owner: line.owner, ownerId: line.ownerId }), (r) => `${line.ownerName}'s website is live at ${r.path}.`)}>Create website</button>
       )}
       {a.includes("check_domain") && line.requestId && (
         <button type="button" className={btn} disabled={pending} onClick={() => run(async () => { const r = await checkPresenceDomainProofAction(line.requestId as string); if (r.ok) onProof(r.proof); return r }, (r) => r.proof.message)}>Check</button>

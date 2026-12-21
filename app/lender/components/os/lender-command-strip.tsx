@@ -174,8 +174,8 @@ export function LenderCommandStrip({ lenderId }: LenderCommandStripProps) {
     return (
       <Card className="border-green-500/20 bg-gradient-to-r from-green-500/5 to-transparent">
         <CardContent className="flex items-center gap-3 p-4">
-          <CheckCircle className="h-5 w-5 text-green-600" />
-          <span className="font-medium text-green-700">Pipeline clear - no pending actions</span>
+          <CheckCircle className="h-5 w-5 text-green-600" aria-hidden="true" />
+          <span className="font-medium text-green-700">No loan application is waiting on you</span>
         </CardContent>
       </Card>
     )
@@ -206,7 +206,7 @@ export function LenderCommandStrip({ lenderId }: LenderCommandStripProps) {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {primaryAction.applicationUrl && (
               <a href={primaryAction.applicationUrl} target="_blank" rel="noopener noreferrer">
                 <Button variant="outline" size="sm">

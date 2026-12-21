@@ -3,7 +3,7 @@
 // app/dashboard/campaigns/ads/ads-dashboard-client.tsx
 // Layer 9.5 — Full Ads Dashboard with Campaigns, Audiences, and Performance Tabs
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -94,6 +94,7 @@ import {
 } from "@/lib/ads/audience-exclusion"
 import { CtvLane, type CtvEligibleVideo, type CtvCampaignRow } from "./ctv-lane"
 import { ChatgptLane, type ChatgptEligibleListing, type ChatgptCampaignRow } from "./chatgpt-lane"
+import type { AdsKpiKey, AdsKpiTile } from "@/lib/kernel/ads"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -173,6 +174,10 @@ interface AdsDashboardClientProps {
   agentName: string
   campaigns: AdCampaign[]
   performanceData: AdPerformance[]
+  /** The KPI tiles, worded on the server from the kernel's ONE summary (lib/kernel/ads.ts presentAdsKpis) — printed, never recomputed. */
+  kpis?: { tiles: AdsKpiTile[]; note: string | null } | null
+  /** The "tell me the ad you want" prompt, rendered under the page title (the title comes first). */
+  assistant?: ReactNode
   audiences: Audience[]
   adConnections?: Array<{ platform: string; connected: boolean; truth?: ConnectionTruth; accountId: string | null }>
   audienceTemplates?: AudienceTemplate[]
@@ -284,6 +289,23 @@ const AD_PLATFORM_META: Record<string, { label: string; provider: string }> = {
 }
 // Wave 157 (lane 157L — provider truth): the badge reads the ONE three-way truth (lib/connections/connection-truth.ts);
 // "Connected" only for an account the provider confirmed, "Waiting for confirmation" for one saved but unconfirmed.
+const KPI_ICON: Record<AdsKpiKey, typeof DollarSign> = {
+  spend: DollarSign, impressions: Eye, clicks: MousePointer, ctr: BarChart3, leads: Target, cpl: DollarSign,
+}
+
+// Wave 159 round QZ (lane R4): the Connect control IS the link to the OAuth start route (Button asChild → one <a>). It was
+// a <button> with no handler inside an <a>, which a keyboard user (and the capture's dead-control probe) reached as a
+// button that does nothing. The label names the platform, so two "Connect" links are told apart by a screen reader.
+function adAccountConnectHref(platform: string): string | null {
+  const meta = AD_PLATFORM_META[platform]
+  return meta ? `/api/integrations/oauth/${meta.provider}` : null
+}
+
+/** Is any ad account the provider CONFIRMED connected? (Same three-way truth the badges read.) */
+function anyAdAccountConnected(connections: Array<{ platform: string; connected: boolean; truth?: ConnectionTruth }>): boolean {
+  return connections.some((c) => (c.truth ?? (c.connected ? "confirmed" : "not_configured")) === "confirmed")
+}
+
 function AdAccountConnectCard({ connections }: { connections: Array<{ platform: string; connected: boolean; truth?: ConnectionTruth; accountId: string | null }> }) {
   const all = ["facebook", "google"].map((p) => {
     const c = connections.find((x) => x.platform === p) ?? { platform: p, connected: false, accountId: null }
@@ -293,24 +315,25 @@ function AdAccountConnectCard({ connections }: { connections: Array<{ platform: 
   return (
     <Card className="mb-6">
       <CardHeader className="pb-3">
-        <CardTitle className="text-base">Ad Accounts</CardTitle>
+        <CardTitle className="text-base">Ad accounts</CardTitle>
         <CardDescription>Connect Meta &amp; Google so the Ads Manager can publish, sync audiences, and pull performance. Campaigns can&apos;t launch on a disconnected platform.</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-wrap gap-3">
+      <CardContent className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         {all.map((c) => {
           const meta = AD_PLATFORM_META[c.platform]
+          const href = adAccountConnectHref(c.platform) as string
           return (
-            <div key={c.platform} className="flex items-center gap-3 rounded-md border p-3 min-w-[280px]">
+            <div key={c.platform} className="flex w-full flex-wrap items-center gap-3 rounded-md border p-3 sm:w-auto sm:min-w-[280px]">
               <Badge className={c.connected ? "bg-green-100 text-green-800" : c.truth === "saved_unconfirmed" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}>
                 {CONNECTION_TRUTH_LABEL[c.truth]}
               </Badge>
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium truncate">{meta.label}</div>
+                <div className="text-sm font-medium break-words">{meta.label}</div>
                 {c.connected && c.accountId && <div className="text-[11px] text-muted-foreground truncate">Account {c.accountId}</div>}
               </div>
-              <a href={`/api/integrations/oauth/${meta.provider}`}>
-                <Button size="sm" variant={c.connected ? "outline" : "default"}>{c.connected ? "Reconnect" : "Connect"}</Button>
-              </a>
+              <Button asChild size="sm" variant={c.connected ? "outline" : "default"}>
+                <a href={href} aria-label={`${c.connected ? "Reconnect" : "Connect"} ${meta.label}`}>{c.connected ? "Reconnect" : "Connect"}</a>
+              </Button>
             </div>
           )
         })}
@@ -334,6 +357,8 @@ export function AdsDashboardClient({
   chatgptEligibleListings = [],
   openaiAdsConnected = false,
   organicLift = [],
+  kpis: kpisProp = null,
+  assistant = null,
 }: AdsDashboardClientProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -463,14 +488,11 @@ export function AdsDashboardClient({
   const [currentPrediction, setCurrentPrediction] = useState<PredictionData | null>(null)
   const [isPredicting, setIsPredicting] = useState(false)
 
-  // Calculate aggregate metrics
-  const totalSpend = performanceData.reduce((sum, p) => sum + (p.spend || 0), 0)
-  const totalImpressions = performanceData.reduce((sum, p) => sum + (p.impressions || 0), 0)
-  const totalClicks = performanceData.reduce((sum, p) => sum + (p.clicks || 0), 0)
-  const totalConversions = performanceData.reduce((sum, p) => sum + (p.conversions || 0), 0)
-  const totalLeads = performanceData.reduce((sum, p) => sum + (p.leads || 0), 0)
-  const avgCtr = totalImpressions > 0 ? (totalClicks / totalImpressions) * 100 : 0
-  const avgCpl = totalLeads > 0 ? totalSpend / totalLeads : 0
+  // The KPI row prints the tiles the page worded from the kernel's one summary (lib/kernel/ads.ts presentAdsKpis) — "—"
+  // when nothing has been measured yet, never a computed 0.00% / $0.00 (wave 159 round QZ, lane R4). The second in-client
+  // reduce of the same rows is gone. With no tiles handed down (a caller that passed none) the row says it was not read.
+  const kpis = kpisProp ?? { tiles: [] as AdsKpiTile[], note: "Ad results could not be read." }
+  const accountConnected = anyAdAccountConnected(adConnections)
 
   // Filter campaigns
   const filteredCampaigns = campaigns.filter((c) => {
@@ -863,82 +885,49 @@ export function AdsDashboardClient({
   return (
     <TooltipProvider>
       <div className="container mx-auto py-6 px-4 max-w-7xl">
+        {/* Header — the page title comes first (wave 159 round QZ, lane R4); the assistant prompt and the account
+            connections sit under it. */}
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-foreground">Ad campaigns</h1>
+            <p className="text-muted-foreground">Plan ads, audiences and results. Nothing spends or goes live until you approve it.</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => router.refresh()}>
+            <RefreshCw className="h-4 w-4 mr-2" />
+            Refresh
+          </Button>
+        </div>
+        {assistant ? <div className="mb-4">{assistant}</div> : null}
         <AdAccountConnectCard connections={adConnections} />
-        {/* Header */}
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-2xl font-bold text-foreground">Ad Campaigns</h1>
-            <p className="text-muted-foreground">Manage your advertising campaigns, audiences, and performance</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button variant="outline" size="sm" onClick={() => router.refresh()}>
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Refresh
-            </Button>
-          </div>
-        </div>
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-4 mb-6">
-          <Card>
-            <CardContent className="pt-4">
-              <div className="flex items-center gap-2">
-                <DollarSign className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">Total Spend</span>
-              </div>
-              <div className="text-2xl font-bold">${totalSpend.toLocaleString()}</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4">
-              <div className="flex items-center gap-2">
-                <Eye className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">Impressions</span>
-              </div>
-              <div className="text-2xl font-bold">{totalImpressions.toLocaleString()}</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4">
-              <div className="flex items-center gap-2">
-                <MousePointer className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">Clicks</span>
-              </div>
-              <div className="text-2xl font-bold">{totalClicks.toLocaleString()}</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4">
-              <div className="flex items-center gap-2">
-                <BarChart3 className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">Avg CTR</span>
-              </div>
-              <div className="text-2xl font-bold">{avgCtr.toFixed(2)}%</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4">
-              <div className="flex items-center gap-2">
-                <Target className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">Leads</span>
-              </div>
-              <div className="text-2xl font-bold">{totalLeads.toLocaleString()}</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4">
-              <div className="flex items-center gap-2">
-                <DollarSign className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">CPL</span>
-              </div>
-              <div className="text-2xl font-bold">${avgCpl.toFixed(2)}</div>
-            </CardContent>
-          </Card>
-        </div>
+        {/* Results — the kernel's summary, worded by presentAdsKpis: "—" until an ad has produced a result. */}
+        <section aria-label="Ad results" className="mb-6">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+            {kpis.tiles.map((t) => {
+              const Icon = KPI_ICON[t.key]
+              return (
+                <Card key={t.key}>
+                  <CardContent className="pt-4">
+                    <div className="flex items-center gap-2">
+                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="text-sm text-muted-foreground">{t.label}</span>
+                    </div>
+                    <div className={`text-2xl font-bold ${t.measured ? "" : "text-muted-foreground"}`}>
+                      {t.value}
+                      {!t.measured && <span className="sr-only"> (not measured yet)</span>}
+                    </div>
+                  </CardContent>
+                </Card>
+              )
+            })}
+          </div>
+          {kpis.note && <p className="mt-2 text-xs text-muted-foreground">{kpis.note}</p>}
+        </section>
 
         {/* Main Tabs */}
         <Tabs value={mainTab} onValueChange={setMainTab}>
-          <TabsList className="mb-4">
+          {/* At 390 the tab strip scrolls inside itself — the page never scrolls sideways (lane R4). */}
+          <TabsList className="mb-4 flex h-auto w-full justify-start overflow-x-auto sm:w-auto">
             <TabsTrigger value="campaigns">
               <Megaphone className="h-4 w-4 mr-2" />
               Ad Campaigns ({campaigns.length})
@@ -962,16 +951,17 @@ export function AdsDashboardClient({
           {/* ═══════════════════════════════════════════════════════════════════ */}
           <TabsContent value="campaigns" className="space-y-4">
             {/* Campaign Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <Input
                   placeholder="Search campaigns..."
+                  aria-label="Search campaigns"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-64"
+                  className="w-full sm:w-64"
                 />
                 <Select value={platformFilter || "all"} onValueChange={(v) => setPlatformFilter(v === "all" ? null : v)}>
-                  <SelectTrigger className="w-40">
+                  <SelectTrigger className="w-full sm:w-40" aria-label="Platform">
                     <SelectValue placeholder="All Platforms" />
                   </SelectTrigger>
                   <SelectContent>
@@ -984,15 +974,20 @@ export function AdsDashboardClient({
                   </SelectContent>
                 </Select>
               </div>
-              <Button onClick={() => setIsCreateCampaignOpen(true)}>
-                <Plus className="h-4 w-4 mr-2" />
-                New Campaign
-              </Button>
+              {/* No ad account connected → connecting is the first step (the primary buttons above); a new campaign
+                  is still allowed (it is a draft, nothing spends), so it stays — as the secondary action, with the hint. */}
+              <div className="flex flex-col items-start gap-1 sm:items-end">
+                <Button variant={accountConnected ? "default" : "outline"} onClick={() => setIsCreateCampaignOpen(true)}>
+                  <Plus className="h-4 w-4 mr-2" />
+                  New campaign
+                </Button>
+                {!accountConnected && <span className="text-xs text-muted-foreground">Connect an ad account first to launch one.</span>}
+              </div>
             </div>
 
             {/* Status Tabs */}
             <Tabs value={statusFilter} onValueChange={setStatusFilter}>
-              <TabsList>
+              <TabsList className="flex h-auto w-full justify-start overflow-x-auto sm:w-auto">
                 <TabsTrigger value="all">All ({statusCounts.all})</TabsTrigger>
                 <TabsTrigger value="draft">Draft ({statusCounts.draft})</TabsTrigger>
                 <TabsTrigger value="approved">Approved ({statusCounts.approved})</TabsTrigger>
@@ -1004,12 +999,16 @@ export function AdsDashboardClient({
                 {filteredCampaigns.length === 0 ? (
                   <Card>
                     <CardContent className="py-8 text-center text-muted-foreground">
-                      <Megaphone className="h-12 w-12 mx-auto mb-4 opacity-30" />
-                      <p>No campaigns found</p>
-                      <Button variant="outline" className="mt-4" onClick={() => setIsCreateCampaignOpen(true)}>
-                        <Plus className="h-4 w-4 mr-2" />
-                        Create Your First Campaign
-                      </Button>
+                      <Megaphone className="h-12 w-12 mx-auto mb-4 opacity-30" aria-hidden />
+                      {/* One start per state (lane R4): the empty workspace states the next step instead of a third
+                          "create" button; a filter that matches nothing says so. */}
+                      {campaigns.length === 0 ? (
+                        <p className="mx-auto max-w-md">
+                          No ad campaigns yet. {accountConnected ? "Describe the ad above, or start a new campaign." : "Connect Meta or Google, then describe the ad."} Nothing spends or goes live until you approve it.
+                        </p>
+                      ) : (
+                        <p>No campaigns match this filter.</p>
+                      )}
                     </CardContent>
                   </Card>
                 ) : (

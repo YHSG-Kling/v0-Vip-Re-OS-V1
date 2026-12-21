@@ -141,7 +141,7 @@ function managerOf(item: Pick<ExceptionItem, "category" | "managers">): string {
  *  managerOf, the hero's "Assigned manager" and the table's Manager column — so the evidence line and the hero can never name
  *  two managers for the same work (wave 159 round QZ, fix lane FQ1: the hero said Campaign Orchestrator while this line said
  *  "checked by Deal Coordinator" for the same pending client message). With nothing ranked it names the area's checker. */
-export function areaLine(c: { key: ExceptionCategoryKey; label: string; count: number }, ranked: ReadonlyArray<Pick<ExceptionItem, "category" | "managers">>): string {
+function areaLine(c: { key: ExceptionCategoryKey; label: string; count: number }, ranked: ReadonlyArray<Pick<ExceptionItem, "category" | "managers">>): string {
   const owner = MANAGERS[EXCEPTION_CATEGORIES[c.key].owner].label
   if (c.count === 0) return `${c.label}: nothing needs you · checked by ${owner}`
   const assigned = [...new Set(ranked.filter((x) => x.category === c.key).map(managerOf))]
@@ -802,7 +802,7 @@ function OpenEscalations({ escalations }: { escalations: NonNullable<AuthorityIn
 /** PURE — the one badge a person's row carries, from the judge's own answer: "May decide" (the whole question), "May decide · clients
  *  in their office" (the judge admits them for their own office or team — DecisionCandidate.within, wave 159 round QZ lane FQ1), or
  *  "May not". Never "May not" beside a rule that names their office or team. */
-export function mayBadge(p: { may: boolean; away: boolean; within?: string | null }): string {
+function mayBadge(p: { may: boolean; away: boolean; within?: string | null }): string {
   const away = p.away ? " · away" : ""
   if (p.may) return `May decide${away}`
   if (p.within) return `May decide · ${p.within}${away}`
@@ -810,7 +810,7 @@ export function mayBadge(p: { may: boolean; away: boolean; within?: string | nul
 }
 
 /** PURE — the inspector's "You" line, from the same answer: the whole question, the part of the brokerage that is yours, or not. */
-export function youLine(g: { you: { may: boolean; why: string; within?: string | null }; askWho?: string | null }): string {
+function youLine(g: { you: { may: boolean; why: string; within?: string | null }; askWho?: string | null }): string {
   const why = g.you.why.replace(/\.$/, "")
   if (g.you.may) return `You may decide this — ${why}.`
   if (g.you.within) return `You may decide this for ${g.you.within} — ${why}.${g.askWho ? ` Ask ${g.askWho} about the rest of the brokerage.` : ""}`

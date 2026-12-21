@@ -2123,7 +2123,7 @@ export function AuthorityControls({ me, backupChoices, maySignGrants, grants, pu
  *  them is SLA-breached, lib/intelligence/manager-weekly-exec-plan.ts) or any move the plan scores at the breach urgency reads
  *  "Overdue — act today"; otherwise the dollar figure when there is an honest one, else the band in words — never the stored
  *  value. */
-export function execMoveChip(mv: { kind: string; urgency: number; estimatedImpactCents: number | null; impactBand: "high" | "medium" | "low" }): { text: string; tone: "urgent" | "high" | "medium" | "low" } {
+function execMoveChip(mv: { kind: string; urgency: number; estimatedImpactCents: number | null; impactBand: "high" | "medium" | "low" }): { text: string; tone: "urgent" | "high" | "medium" | "low" } {
   if (mv.kind === "approval_backlog" || mv.urgency >= 90) {
     return { text: mv.estimatedImpactCents ? `Overdue — act today · $${Math.round(mv.estimatedImpactCents / 100).toLocaleString("en-US")}` : "Overdue — act today", tone: "urgent" }
   }

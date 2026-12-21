@@ -142,9 +142,14 @@ console.log("\n── the three partner surfaces ask in the CHECK's spelling ─
     /\.eq\("category", VENDOR_CATEGORY_TITLE\)/.test(title))
   check("the title pipeline panel no longer asks for 'title'", !/"category", "title"/.test(title))
 
+  // Re-pinned (wave 159 round QZ, lane R5 — the same assertion, the new sentence): the title partner's dashboard no longer
+  // filters a vendors row itself; it takes its title seat from THE ONE GATE, lib/kernel/portal-auth.ts
+  // resolveTitleVendorActor, which keeps only seats whose category isTitleVendorCategory (the canonical VENDOR_CATEGORY_TITLE).
   const partner = src("app/title/dashboard/page.tsx")
-  check("the title partner's own dashboard filters on VENDOR_CATEGORY_TITLE",
-    /\.eq\('category', VENDOR_CATEGORY_TITLE\)/.test(partner))
+  const gate = src("lib/kernel/portal-auth.ts")
+  const gateBody = gate.slice(gate.indexOf("export async function resolveTitleVendorActor"), gate.indexOf("export async function requireTitleVendorActor"))
+  check("the title partner's own dashboard decides its title seat through the canonical category (portal-auth resolveTitleVendorActor → isTitleVendorCategory)",
+    /\bresolveTitleVendorActor\(supabase, null\)/.test(partner) && /isTitleVendorCategory\(v\.category\)/.test(gateBody))
   check("it no longer asks for 'title'", !/'category', 'title'/.test(partner))
 }
 

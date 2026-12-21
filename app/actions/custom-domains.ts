@@ -67,7 +67,7 @@ import {
   removeDomainFromProject,
   getVercelDomainsConfig,
   reportCustomDomainOutcome,
-  ROUTING_UNAVAILABLE_TENANT_NOTE,
+  ROUTING_UNAVAILABLE_TENANT_NOTE, ROUTING_UNAVAILABLE_BEFORE_DOMAIN_NOTE,
   isEmbedOnlyDomainRow,
   embedOriginHost,
   mintDomainOwnershipChallenge,
@@ -325,7 +325,7 @@ export interface CustomDomainsPanel {
   /** CAPABILITY STATUS ONLY (wave 141 ruling): can the platform attach + verify a domain automatically right now. */
   routingAvailable: boolean
   /** Tenant-safe note when routing is unavailable; null otherwise. */
-  routingNote: string | null
+  routingNote: string | null; /** wave 159 R4: the note for a panel with no domain yet (routingNote speaks of records "below") */ routingNoteBeforeDomain: string | null
   cap: number
   siteSlug: string | null
   domains: CustomDomainView[]
@@ -401,7 +401,7 @@ export async function getCustomDomainsPanel(): Promise<
       tierLabel: isCanonicalTier(tier) ? TIER_LABELS[tier] : "your current",
       canManage: ADMIN_TYPES.has(ctx.userType ?? ""),
       routingAvailable: routing,
-      routingNote: routing ? null : ROUTING_UNAVAILABLE_TENANT_NOTE,
+      routingNote: routing ? null : ROUTING_UNAVAILABLE_TENANT_NOTE, routingNoteBeforeDomain: routing ? null : ROUTING_UNAVAILABLE_BEFORE_DOMAIN_NOTE,
       cap: DOMAIN_CAP,
       siteSlug: (brk as any)?.slug ?? null,
       // Y7A: a host connected only for website embeds is not a storefront domain — it lives in Settings → Website Embeds.

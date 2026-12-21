@@ -5,6 +5,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import Link from "next/link"
+import type { PanelEmptyState } from "./response-pressure-panel"
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -32,12 +34,15 @@ interface SentimentUrgencyPanelProps {
   items: SentimentItem[]
   onViewConversation: (contactId: string) => void
   onPrioritize: (contactId: string) => void
+  /** The cause and the next step when there is nothing to read (see PanelEmptyState in response-pressure-panel). */
+  empty?: PanelEmptyState
 }
 
 export function SentimentUrgencyPanel({
   items,
   onViewConversation,
   onPrioritize,
+  empty,
 }: SentimentUrgencyPanelProps) {
   const getSentimentIcon = (sentiment: string) => {
     switch (sentiment) {
@@ -112,14 +117,19 @@ export function SentimentUrgencyPanel({
           </div>
         </div>
 
+        {items.length === 0 ? (
+          <div className="text-center py-4 text-sm text-muted-foreground space-y-3" data-panel-empty="sentiment">
+            <p>{empty?.line ?? "No message has been read for tone yet."}</p>
+            {empty?.action && (
+              <Button asChild size="sm" variant="outline" className="min-h-11">
+                <Link href={empty.action.href}>{empty.action.label}</Link>
+              </Button>
+            )}
+          </div>
+        ) : (
         <ScrollArea className="h-[300px]">
           <div className="space-y-3">
-            {items.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <Smile className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                <p>No sentiment data available yet.</p>
-              </div>
-            ) : (
+            {(
               items
                 .sort((a, b) => {
                   const urgencyOrder = { critical: 0, high: 1, medium: 2, low: 3 }
@@ -180,6 +190,7 @@ export function SentimentUrgencyPanel({
             )}
           </div>
         </ScrollArea>
+        )}
       </CardContent>
     </Card>
   )

@@ -37,9 +37,12 @@ export default function BrandingPage() {
 
   return (
     <div className="space-y-6">
+      {/* Wave 159 (lane R4): the page is the website, its domain, the brand and the business details — named so, and for whom
+          (app_name is the tenant's client-facing name, mirrored from brokerages.name; empty when there is no session). */}
       <div>
-        <h1 className="text-3xl font-bold text-gray-900">Branding Settings</h1>
-        <p className="text-gray-600 mt-2">Customize your app appearance</p>
+        {settings?.app_name ? <p className="text-sm font-medium text-gray-500">{settings.app_name}</p> : null}
+        <h1 className="text-3xl font-bold text-gray-900">Website &amp; branding</h1>
+        <p className="text-gray-600 mt-2">Your public website, your own domain, brand colors and logo, and the business details carriers need for texting.</p>
       </div>
       {/* The zero-hosting sites this branding feeds — live URLs, finally discoverable. */}
       <YourWebsiteCard />

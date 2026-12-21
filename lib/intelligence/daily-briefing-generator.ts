@@ -948,6 +948,7 @@ export async function markBriefingOpened(agentId: string): Promise<void> {
 }
 
 /** PURE — a task's due date in words for a briefing line: "Overdue — was due Dec 14" / "Due Dec 17" / "No due date set". */
+/** @proofSeam scripts/wave159-r1-fq13-guard.ts (R11) calls this pure wording helper by name to hold "Overdue — was due …" / "Due …" / "No due date set"; the briefing also calls it in-file. */
 export function taskDueWords(dueDate: string | null | undefined, today: string): string {
   if (!dueDate) return "No due date set"
   const due = new Date(dueDate)

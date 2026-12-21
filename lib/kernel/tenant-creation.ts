@@ -2115,6 +2115,9 @@ export interface PresenceBoard {
     officeNumbers: "switched_on" | "held" | "unknown"
   }
   counts: Record<PresenceState, number>
+  /** Wave 159 (lane R4): of counts.not_set_up, the lines that are OPTIONAL — a domain of its own, which every such line says
+   *  is optional. The owner's checklist shows required gaps and optional extras apart, never one number for both. */
+  optionalNotSetUp: number
   /** The state words (PRESENCE_STATE_LABELS) — the screen prints these, never a second spelling of its own. */
   stateLabels: Record<PresenceState, string>
   /** The heading for each owner kind (PRESENCE_OWNER_LABELS) — the same rule as stateLabels. */
@@ -2197,6 +2200,11 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
   const lines: PresenceLine[] = []
   const nm = (userId: string | null | undefined, role: string) => (userId && f.names[userId] ? `${f.names[userId]} (${role})` : role)
   const admin = nm(f.brokerage.ownerUserId, "brokerage owner") === "brokerage owner" ? "Brokerage owner or admin" : `${nm(f.brokerage.ownerUserId, "brokerage owner")} or an admin`
+  // Wave 159 (lane R4): a step whose role nobody holds still has an owner — the brokerage owner (named when on record), and
+  // the line says the role is vacant. A bare role ("— team lead") left the step with no one to do it.
+  const ownerOnRecord = nm(f.brokerage.ownerUserId, "brokerage owner")
+  const headOr = (userId: string | null | undefined, role: string) =>
+    userId && f.names[userId] ? `${f.names[userId]} (${role})` : `${ownerOnRecord === "brokerage owner" ? "Brokerage owner or admin" : ownerOnRecord}; no ${role} assigned`
   const spendNext = presenceNumberSpend(f)
   const openReq = (channel: "telephone" | "domain", owner: PresenceOwnerKind, ownerId: string) =>
     f.requests.find((r) => r.channel === channel && r.owner === owner && r.owner_id === ownerId && r.state !== "cancelled") ?? null
@@ -2249,7 +2257,7 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
   for (const o of f.offices.filter((x) => (x.status ?? "active") === "active")) {
     const r = presenceReach(actor, f, "location", o.id)
     if (!r.see) continue
-    const head = nm(o.headUserId, "office manager")
+    const head = headOr(o.headUserId, "office manager")
     const path = sitePath && o.officeCode ? `${sitePath}?office=${encodeURIComponent(o.officeCode)}` : null
     push({ owner: "location", ownerId: o.id, ownerName: o.name, channel: "website", state: path ? "live" : "pending", address: path, status: path ? "The brokerage website, showing this office and its agents." : !sitePath ? "Waits on the brokerage website." : "The office has no office code yet, so it has no page of its own.", nextStep: path ? null : sitePath ? "Give the office a code in Offices." : null, stepOwner: path ? null : sitePath ? admin : "Platform support", nextHref: path ? null : sitePath ? "/dashboard/settings/offices" : null, spend: "Included in your plan.", actions: [], requestId: null })
     telephoneLine("location", o.id, o.name, f.numbers.filter((n) => n.scope === "brokerage" && n.locationId === o.id), r.manage, false, head)
@@ -2260,7 +2268,7 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
   for (const tm of f.teams) {
     const r = presenceReach(actor, f, "team", tm.id)
     if (!r.see) continue
-    const lead = nm(tm.leadUserId, "team lead")
+    const lead = headOr(tm.leadUserId, "team lead")
     push({ owner: "team", ownerId: tm.id, ownerName: tm.name, channel: "website", state: tm.publicSlug ? "live" : "not_set_up", address: tm.publicSlug ? `/team/${tm.publicSlug}` : null, status: tm.publicSlug ? "The team's website is live." : "No team website yet.", nextStep: tm.publicSlug ? null : "Create the team website — one click, no charge.", stepOwner: tm.publicSlug ? null : lead, nextHref: null, spend: "Included in your plan.", actions: !tm.publicSlug && r.manage ? ["create_website"] : [], requestId: null })
     telephoneLine("team", tm.id, tm.name, f.numbers.filter((n) => n.scope === "team" && n.teamId === tm.id), r.manage, false, lead)
     domainLine("team", tm.id, tm.name, r.manage, false, lead)
@@ -2272,7 +2280,7 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
     if (!r.see) continue
     const team = a.teamId ? f.teams.find((x) => x.id === a.teamId) ?? null : null
     const office = a.locationId ? f.offices.find((x) => x.id === a.locationId) ?? null : null
-    const runner = team ? nm(team.leadUserId, "team lead") : office ? nm(office.headUserId, "office manager") : admin
+    const runner = team ? headOr(team.leadUserId, "team lead") : office ? headOr(office.headUserId, "office manager") : admin
     push({ owner: "agent", ownerId: a.id, ownerName: a.name, channel: "website", state: a.publicSlug ? "live" : "not_set_up", address: a.publicSlug ? `/p/${a.publicSlug}` : null, status: a.publicSlug ? "The agent's profile website is live." : "No profile website yet.", nextStep: a.publicSlug ? null : "Create the profile website — one click, no charge.", stepOwner: a.publicSlug ? null : runner, nextHref: null, spend: "Included in your plan.", actions: !a.publicSlug && r.manage ? ["create_website"] : [], requestId: null })
     telephoneLine("agent", a.id, a.name, f.numbers.filter((n) => n.scope === "agent" && n.agentUserId === a.userId), r.manage, r.own, r.own ? `${a.name} (agent)` : runner)
     domainLine("agent", a.id, a.name, r.manage, r.own, r.own ? `${a.name} (agent)` : runner)
@@ -2280,13 +2288,14 @@ export function buildPresenceBoard(f: PresenceFacts, actor: PresenceActor | null
 
   const counts = { live: 0, pending: 0, held: 0, not_set_up: 0 } as Record<PresenceState, number>
   for (const l of lines) counts[l.state]++
+  const optionalNotSetUp = lines.filter((l) => l.channel === "domain" && l.state === "not_set_up").length
   const a = f.allowance
   const summary = !a
     ? "Your plan's numbers could not be read — no number is bought until they can be."
     : `${a.activeNumbers} of ${a.includedNumbers} included numbers in use. ${a.overageNumberCents === null ? "Numbers beyond those have no price set, so none can be bought." : `Each number beyond those is ${money(a.overageNumberCents)} a month.`} ${f.capCents === null ? "No monthly telephone spending cap is set, so a paid number is refused." : `Paid numbers are capped at ${money(f.capCents)} a month.`}`
   const reach = !actor ? "Provisioning plan" : actor.scope.aggregate ? "The whole brokerage" : actor.scope.kind === "offices" ? "Your offices, their teams and agents" : actor.scope.kind === "teams" ? "Your team and its agents" : "Your own website and number"
   return {
-    brokerageId: f.brokerage.id, brokerageName: f.brokerage.name, lines, counts, reach, stateLabels: { ...PRESENCE_STATE_LABELS }, ownerLabels: { ...PRESENCE_OWNER_LABELS },
+    brokerageId: f.brokerage.id, brokerageName: f.brokerage.name, lines, counts, optionalNotSetUp, reach, stateLabels: { ...PRESENCE_STATE_LABELS }, ownerLabels: { ...PRESENCE_OWNER_LABELS },
     // The same rule as the door (app/actions/phone-provisioning.ts setTelephoneSpendCapAction): the brokerage's finance seat.
     canSetCap: !!actor && actor.finance,
     telephone: { includedNumbers: a?.includedNumbers ?? null, activeNumbers: a?.activeNumbers ?? null, overageNumberCents: a?.overageNumberCents ?? null, capCents: f.capCents, summary, officeNumbers: f.officeNumbersSwitchedOn === true ? "switched_on" : f.officeNumbersSwitchedOn === false ? "held" : "unknown" },

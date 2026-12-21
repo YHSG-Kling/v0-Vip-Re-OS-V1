@@ -428,3 +428,39 @@ export async function loadBusinessRegistrationSources(svc: any, brokerageId: str
     owner: oRes?.error ? null : pickRepresentative((Array.isArray(oRes?.data) ? oRes.data : []) as RepresentativeSeat[]),
   }
 }
+
+/** The number half of the registration blockers, in the words the carrier loop uses for a tenant with no number. */
+export const REGISTRATION_NUMBER_BLOCKER = "A phone number — pick a local number or port yours"
+
+/**
+ * PURE (wave 159, lane R4). The ONE list of what stands between the brokerage and a carrier filing for business texting:
+ * a number to register, then every business-registration detail resolveA2pProfile names as missing. The telephone board's
+ * texting card and the phone settings' carrier-registration card both print THIS list, so they cannot give two answers
+ * for one registration. `null` for either half = it could not be read — said as such, never counted as "nothing missing".
+ */
+export function registrationBlockers(a: { hasNumber: boolean | null; profileMissing: ReadonlyArray<string> | null }): string[] {
+  return [
+    ...(a.hasNumber === false ? [REGISTRATION_NUMBER_BLOCKER] : a.hasNumber === null ? ["Whether the brokerage has a phone number could not be checked"] : []),
+    ...(a.profileMissing === null ? ["The business registration details could not be checked"] : a.profileMissing),
+  ]
+}
+
+const OPTION_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
+  USA_AND_CANADA: "USA and Canada",
+  FAST_MOVING_CONSUMER_GOODS: "Fast-moving consumer goods",
+  NOT_FOR_PROFIT: "Not-for-profit",
+  non_profit: "Non-profit",
+}
+
+/**
+ * PURE (wave 159, lane R4). A stored registration code as the words a person reads: "REAL_ESTATE" → "Real estate",
+ * "USA_AND_CANADA" → "USA and Canada", "non_profit" → "Non-profit". Only the LABEL changes — the option's value stays the
+ * stored code the filing sends. Words that are already written for people ("Corporation", "GM", "CEO") pass through.
+ */
+export function registrationOptionLabel(code: string): string {
+  if (OPTION_LABEL_OVERRIDES[code]) return OPTION_LABEL_OVERRIDES[code]
+  const isCode = code.includes("_") || /^[a-z]+$/.test(code) || (/^[A-Z]+$/.test(code) && code.length > 3)
+  if (!isCode) return code
+  const words = code.split("_").filter(Boolean).join(" ").toLowerCase()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}

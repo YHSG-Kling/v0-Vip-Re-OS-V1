@@ -206,17 +206,18 @@ export function ExternalDocStatusPanel({
   const completedRequired = documents.filter((d) => d.required && (d.status === "approved" || d.status === "uploaded")).length
   const progressPercent = requiredCount > 0 ? Math.round((completedRequired / requiredCount) * 100) : 100
 
-  // Partner-specific document title per Kernel OS contract
+  // Partner-specific document title per Kernel OS contract. Not "Required …": no caller models requiredness (every row
+  // arrives `required: false`), so a heading that promised a checklist sat over a list that is only what is on file.
   const getDocumentTitle = () => {
     switch (partnerType) {
       case "vendor":
-        return "Required Vendor Documents"
+        return "Vendor documents"
       case "lender":
-        return "Required Lender Documents"
+        return "Lender documents"
       case "title":
-        return "Required Title Company Documents"
+        return "Title company documents"
       default:
-        return "Document Status"
+        return "Document status"
     }
   }
 
@@ -228,12 +229,16 @@ export function ExternalDocStatusPanel({
             <FileText className="h-4 w-4" />
             {getDocumentTitle()}
           </CardTitle>
-          <span className="text-xs text-muted-foreground">
-            {completedCount}/{documents.length} Complete
-          </span>
+          {/* "0/0 Complete" claimed a checklist with nothing on it. The count says what is ON FILE; the required share is
+              shown only when a caller marks a document required. */}
+          {documents.length > 0 && (
+            <span className="text-xs text-muted-foreground">
+              {requiredCount > 0 ? `${completedRequired}/${requiredCount} required uploaded` : `${completedCount} of ${documents.length} on file`}
+            </span>
+          )}
         </div>
-        {/* With nothing requested, a full bar and "100% uploaded" would claim a check that never ran. */}
-        {documents.length > 0 && (
+        {/* With nothing marked required, a full bar and "100% uploaded" would claim a check that never ran. */}
+        {requiredCount > 0 && (
           <div className="mt-2">
             <Progress value={progressPercent} className="h-2" />
             <p className="text-xs text-muted-foreground mt-1">
@@ -246,7 +251,8 @@ export function ExternalDocStatusPanel({
         {documents.length === 0 ? (
           <div className="text-center py-6 text-muted-foreground">
             <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">No documents have been requested on this file yet.</p>
+            {/* "on this file" named a file the dashboard never selected — it aggregates every file the partner is on. */}
+            <p className="text-sm">No documents are on your files yet. Documents you or the agent upload to a file appear here.</p>
           </div>
         ) : (
           <div className="space-y-2">

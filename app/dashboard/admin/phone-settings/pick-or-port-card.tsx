@@ -83,7 +83,7 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
   }
 
   return (
-    <Card className="mx-6">
+    <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-sm flex items-center gap-2">
           <PhoneIncoming className="h-4 w-4" />
@@ -96,7 +96,7 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={mode === "pick" ? "default" : "outline"} onClick={() => setMode("pick")}>Pick a local number</Button>
           <Button size="sm" variant={mode === "port" ? "default" : "outline"} onClick={() => setMode("port")}>Port my number</Button>
         </div>
@@ -108,7 +108,7 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
               Toll-free is optional and off by default.
             </p>
             <Button size="sm" variant="outline" onClick={() => document.getElementById("pick-a-number")?.scrollIntoView({ behavior: "smooth" })}>
-              Find local numbers
+              Go to the number search below
             </Button>
           </div>
         )}

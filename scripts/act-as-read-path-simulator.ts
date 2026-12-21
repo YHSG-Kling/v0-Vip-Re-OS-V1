@@ -464,6 +464,8 @@ async function main() {
         "@/lib/branding/business-registration": `
         exports.redactDraftForClient = (d) => ({ ...(d || {}) })
         exports.BUSINESS_REGISTRATION_SETTINGS_PATH = "/settings/branding#business-registration"
+        // wave 159 (lane R4): the status read now lists its blockers from the one rule (a number, then missing details)
+        exports.registrationBlockers = (a) => [...(a.hasNumber === false ? ["A phone number"] : []), ...((a && a.profileMissing) || [])]
       `,
         "@/lib/voice/a2p-registration": `
         exports.validateA2pProfile = () => ({ ok: true, value: {} })

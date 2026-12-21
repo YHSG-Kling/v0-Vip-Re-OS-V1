@@ -60,6 +60,9 @@ export interface OnboardingRoster {
   avgDaysToComplete: number
   avgCompletion: number
   certifiedAgents: number
+  /** Set when the anchor read (agent_onboarding) was REFUSED — the zeros beside it are then "not read", never "no agents"
+   *  (wave 159 round QZ, lane R5: supabase-js resolves a refusal, and this loader used to hand it back as an empty roster). */
+  readFailed?: string | null
 }
 
 const EMPTY: OnboardingRoster = {
@@ -100,11 +103,12 @@ export async function loadOnboardingRoster(
   brokerageId: string,
   now: Date = new Date(),
 ): Promise<OnboardingRoster> {
-  const { data: onboardings } = await db
+  const { data: onboardings, error: onboardingsError } = await db
     .from("agent_onboarding")
     .select("id, agent_id, user_id, status, completion_percentage, current_day, start_date, certified_at, updated_at")
     .eq("brokerage_id", brokerageId)
 
+  if (onboardingsError) return { ...EMPTY, readFailed: onboardingsError.message ?? "agent onboarding could not be read" }
   if (!onboardings || onboardings.length === 0) return EMPTY
 
   const agentIds: string[] = onboardings.map((o: any) => o.agent_id).filter(Boolean)

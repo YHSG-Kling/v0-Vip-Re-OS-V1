@@ -132,7 +132,8 @@ export function BehaviorPatternsPanel({
                       href={getEntityLink(pattern.entityType, pattern.entityId)}
                       className="text-xs text-primary hover:underline"
                     >
-                      {pattern.entityName || `${pattern.entityType} ${pattern.entityId.slice(0, 8)}`}
+                      {/* A name, never a fragment of the raw id (wave 159 QZ, lane R5 — no raw IDs on screen). */}
+                      {pattern.entityName || `Unnamed ${pattern.entityType}`}
                     </Link>
                   </div>
                 </div>

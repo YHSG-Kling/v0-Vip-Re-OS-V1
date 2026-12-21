@@ -443,7 +443,9 @@ console.log("\n═══ 5. The last eight — where the fix and the bug were on
   const onb = code(read("app/dashboard/onboarding/page.tsx"))
   ok("onboarding passes the agents id or refuses — the old fallback fired ONLY\n    for the non-agent roles that have no agent curriculum, so it substituted a\n    users id precisely when there was nothing to show",
     /agentId,\n/.test(onb) && !/agentId: agentId \?\? user\.id/.test(onb) &&
-    /does not have an agent curriculum/.test(onb))
+    // Re-pinned (wave 159 QZ, lane R5): the refusal's sentence changed from "Your role (<raw key>) does not have an agent
+    // curriculum" to the plain "has no curriculum of its own" — same honest notice, no fallback, role shown in words.
+    /has no curriculum of its own/.test(onb))
 }
 
 console.log("\n═══ 6. The site that exposed the false zero ═══")
