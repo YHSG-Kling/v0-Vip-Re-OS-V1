@@ -120,7 +120,10 @@ function GrantCard() {
             <label className="grid gap-1 text-xs font-medium text-foreground">Access ends on
               <Input type="date" className="w-[160px]" value={expires} onChange={(e) => setExpires(e.target.value)} />
             </label>
-            <Button size="sm" onClick={() => void grant()}>Grant</Button>
+            {/* round QZ pass 2 (lane FQ2): a full touch target, its foot on the date field's line (it was a ~32 px button sitting
+                ~10 px above the field it belongs to — reviewers S1, S2), and an OUTLINE button: delegation is a side tool on the
+                Command tab, and its filled button competed with the page's own primaries (reviewer S2, studio-create-choice) */}
+            <Button variant="outline" onClick={() => void grant()} className="min-h-touch self-end">Grant</Button>
           </div>
         )}
         {board.canSetReview && (

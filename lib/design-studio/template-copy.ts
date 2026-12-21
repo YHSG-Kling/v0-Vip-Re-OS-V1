@@ -450,7 +450,9 @@ export const LISTING_TRIFOLD_COPY = Object.freeze({
   flapTitle: "The home in brief",
   // round QZ (lane QT): the flap's lower half — when to come and what to ask for (the integrator scored the flap's three facts in
   // tall empty bands 21)
-  flapVisitLabel: "Open house",
+  // round QZ pass 2 (lane FQ2): "OPEN HOUSE · Come in and look around" promised an open house with no day on a listing whose desk set
+  // none (the held line never invents one). The label names the visit, so the line under it reads true with a date or without one.
+  flapVisitLabel: "Visit",
   flapAskLabel: "Ask for",
   flapAsk: ["The seller's disclosures", "The floor plan", "Recent sales nearby"],
   backEyebrow: "Plan your visit",

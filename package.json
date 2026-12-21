@@ -1367,6 +1367,7 @@
     "test:wave159-ql": "tsx --conditions=react-server scripts/wave159-ql-guard.ts",
     "test:wave159-qt": "tsx scripts/wave159-qt-guard.ts",
     "test:wave159-fd": "tsx scripts/wave159-fd-guard.ts",
+    "test:wave159-fq2": "tsx scripts/wave159-fq2-guard.ts",
     "test:wave159-qb": "tsx scripts/wave159-qb-guard.ts",
     "test:wave159-qu": "tsx scripts/wave159-qu-guard.ts",
     "test:wave159-za2": "tsx --conditions=react-server scripts/wave159-za2-guard.ts",

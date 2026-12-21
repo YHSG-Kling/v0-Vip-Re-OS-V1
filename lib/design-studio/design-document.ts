@@ -978,7 +978,25 @@ function imprintText(layer: Pick<ImprintLayer, "disclaimers">, brand: DesignBran
   const who = [brand.displayName && brand.displayName !== brand.brokerageName ? `${brand.displayName}, brokered by ${brand.brokerageName}` : brand.brokerageName, brand.agentName, brand.licenseLine, brand.brokerageLicenseLine && brand.brokerageLicenseLine !== brand.licenseLine ? brand.brokerageLicenseLine : null, brand.phone]
     .filter((x) => typeof x === "string" && x.trim()).join(" · ")
   const fh = brand.fairHousing && /equal housing/i.test(brand.fairHousing) ? brand.fairHousing : `Equal Housing Opportunity. ${brand.fairHousing ?? ""}`.trim()
-  return [who, fh, ...layer.disclaimers.map((k) => DESIGN_DISCLAIMERS[k])].filter(Boolean).join(" ")
+  return imprintSentencesOnce([fh, ...layer.disclaimers.map((k) => DESIGN_DISCLAIMERS[k])], who)
+}
+/** PURE — the fine print says each sentence ONCE (wave 159 round QZ pass 2, lane FQ2: the brand kit's fair-housing line "Equal Housing
+ *  Opportunity. All information deemed reliable but not guaranteed." and the listing disclaimer "Information deemed reliable but not
+ *  guaranteed. Buyers should verify…" printed the same sentence twice on every listing piece). A sentence is dropped when an earlier
+ *  one already said it — compared without case, punctuation, a leading "all" or "the", and "is" (so "All information is deemed…" and
+ *  "Information deemed…" are one sentence). The brokerage line is kept whole; only the fair-housing line and disclaimers are split. */
+function imprintSentencesOnce(parts: readonly string[], who: string): string {
+  const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(is|are)\b/g, " ").replace(/\s+/g, " ").trim().replace(/^(all|the) /, "")
+  const seen = new Set<string>()
+  // each part keeps its own spelling between kept sentences (raw segments are concatenated, so "U.S." or "Inc." is never respaced)
+  const kept = parts.map((part) => (part ?? "").match(/[^.!?]+[.!?]+["”’)]*|[^.!?]+$/g)?.filter((s) => {
+    const k = key(s)
+    if (!k) return true
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  }).join("").trim() ?? "")
+  return [who, ...kept].filter(Boolean).join(" ")
 }
 /** The equal-housing mark is drawn at the imprint's left, this many font-sizes wide. */
 const IMPRINT_MARK_EM = 2.2
@@ -1218,8 +1236,10 @@ interface SvgContext {
   /** image layer id → what to draw (a data URI on export; the media URL in the editor). Missing = the editor's placeholder. */
   images?: Record<string, { href: string; width: number; height: number } | undefined>
   /** "editor" draws placeholders for an unchosen photo, an unplaced QR and an unbound field; "export" never reaches them
-   *  (the store refuses first). */
-  mode: "editor" | "export"
+   *  (the store refuses first). "preview" (the gallery's thumbnail, round QZ pass 2) draws what export draws, except that an
+   *  unplaced QR code draws the SAME designed slot the editor shows (qrSlotSvg) — a preview never promises a scannable code the
+   *  design does not carry, and never prints the editor's instructions. */
+  mode: "editor" | "export" | "preview"
   /** THE DISPLAY FACE AS OUTLINES (ZT2): given, every display-face line is drawn as the font's own glyph outlines at the same
    *  advances the layout measured (an absolute path; null = draw it as text). The PNG export passes the embedded font's outliner
    *  (lib/documents/artifact-pdf.ts trueTypeOutliner), so the raster equals the PDF on any server; the editor draws text. */
@@ -1286,6 +1306,40 @@ function layerSvg(l: DesignLayer, ctx: SvgContext): string {
   if (!r && !blend) return body
   return `<g${r ? ` transform="rotate(${num(r)} ${num(l.x + l.w / 2)} ${num(l.y + l.h / 2)})"` : ""}${blend ? ` style="mix-blend-mode:${blend}"` : ""}>${body}</g>`
 }
+/** The words inside an unplaced QR code's slot (the editor's canvas and the gallery's preview draw the same slot). */
+const QR_SLOT_WORDS = "Your QR code"
+/** PURE — THE QR SLOT (wave 159 round QZ pass 2, lane FQ2). Reviewer S2: the gallery's Feature flyer and Tri-fold previews showed a
+ *  FINISHED, scannable sample code, and the design opened from them carried an empty "QR: place it from the panel" box that the print
+ *  check counted as a failure — the preview promised what the design did not contain. Both now draw this one slot: the code's square
+ *  with its three position marks and the words "Your QR code". Placing the real code stays a deliberate act in the panel (it mints a
+ *  tracked code), and the print check says so; neither surface invents one. */
+function qrSlotSvg(l: Pick<QrLayer, "x" | "y" | "w" | "h">): string {
+  const side = Math.min(l.w, l.h), inset = side * 0.08, f = side * 0.24, m = f / 7
+  const ink = "#5b6474"
+  const mark = (x: number, y: number) => `<rect x="${num(x)}" y="${num(y)}" width="${num(f)}" height="${num(f)}" fill="${ink}"/><rect x="${num(x + m)}" y="${num(y + m)}" width="${num(f - 2 * m)}" height="${num(f - 2 * m)}" fill="#ffffff"/><rect x="${num(x + 2 * m)}" y="${num(y + 2 * m)}" width="${num(f - 4 * m)}" height="${num(f - 4 * m)}" fill="${ink}"/>`
+  const fs = Math.max(6, side / 10)
+  const words = placeLines(layoutText(QR_SLOT_WORDS, fs, side - 2 * inset), { x: l.x + inset, y: l.y + side / 2 - fs * 0.6, w: side - 2 * inset }, fs, "center")
+  return `<g data-qr-slot="unplaced"><rect x="${num(l.x)}" y="${num(l.y)}" width="${num(side)}" height="${num(side)}" fill="#ffffff" stroke="#9aa3b2" stroke-dasharray="4 3"/>${mark(l.x + inset, l.y + inset)}${mark(l.x + side - inset - f, l.y + inset)}${mark(l.x + inset, l.y + side - inset - f)}${textSvg(words, ink)}</g>`
+}
+/** The words inside an empty photo slot in the gallery's preview. */
+const PHOTO_SLOT_WORDS = "Your photo"
+/** PURE — AN EMPTY PHOTO SLOT AS THE GALLERY PREVIEWS IT (wave 159 round QZ pass 2, lane FQ2): the slot's own outline (its mask, when
+ *  it has one), a photograph glyph — a frame, a hill and a sun — and "Your photo" under it. Never on an export (the store refuses an
+ *  empty slot first) and never in the editor (which says "Choose a photo"). */
+function photoSlotSvg(l: Pick<ImageLayer, "x" | "y" | "w" | "h" | "mask" | "maskRadius" | "role">): string {
+  const ink = "#5b6474"
+  const framed = l.mask && l.mask !== "rect" && (IMAGE_MASKS as readonly string[]).includes(l.mask)
+  const outline = framed
+    ? `<path d="${maskOutline(l as ImageLayer)}" fill="#eef1f5" stroke="#9aa3b2" stroke-dasharray="6 4"/>`
+    : `<rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="#eef1f5" stroke="#9aa3b2" stroke-dasharray="6 4"/>`
+  const s = Math.max(12, Math.min(l.w, l.h) * 0.24), fs = Math.max(8, Math.min(28, s * 0.4))
+  const gx = l.x + l.w / 2 - s / 2, gy = l.y + l.h / 2 - (s * 0.75 + fs * 1.3) / 2, gh = s * 0.75, sw = Math.max(1, s / 18)
+  const glyph = `<rect x="${num(gx)}" y="${num(gy)}" width="${num(s)}" height="${num(gh)}" rx="${num(s / 10)}" fill="none" stroke="${ink}" stroke-width="${num(sw)}"/>`
+    + `<path d="M${num(gx + s * 0.12)} ${num(gy + gh * 0.82)}L${num(gx + s * 0.4)} ${num(gy + gh * 0.45)}L${num(gx + s * 0.6)} ${num(gy + gh * 0.66)}L${num(gx + s * 0.72)} ${num(gy + gh * 0.55)}L${num(gx + s * 0.88)} ${num(gy + gh * 0.82)}Z" fill="${ink}"/>`
+    + `<circle cx="${num(gx + s * 0.72)}" cy="${num(gy + gh * 0.28)}" r="${num(s * 0.08)}" fill="${ink}"/>`
+  const words = placeLines(layoutText(PHOTO_SLOT_WORDS, fs, Math.max(8, l.w - 8)), { x: l.x + 4, y: gy + gh + fs * 0.35, w: Math.max(8, l.w - 8) }, fs, "center")
+  return `<g data-photo-slot="empty">${outline}${glyph}${textSvg(words, ink)}</g>`
+}
 function layerBodySvg(l: DesignLayer, ctx: SvgContext): string {
   const col = (c: DesignColor | null | undefined) => resolveColor(c ?? null, ctx.brand)
   const alpha = layerAlpha(l)
@@ -1332,8 +1386,18 @@ function layerBodySvg(l: DesignLayer, ctx: SvgContext): string {
       const img = ctx.images?.[l.id]
       const href = l.role === "logo" ? img?.href ?? null : img?.href ?? l.src
       if (!href || !SAFE_HREF.test(href)) {
-        if (ctx.mode !== "editor") return ""
-        const label = l.role === "logo" ? (ctx.brand.logoUrl ? "Brand logo" : "No logo in your brand kit") : "Choose a photo"
+        if (ctx.mode === "export") return ""
+        // round QZ pass 2 (lane FQ2): an empty LOGO slot printed "No logo in your brand kit" on the brochure itself (reviewer S2,
+        // studio-editor). The words now belong to the print check (printQaFindings "logo_missing": add a logo in Brand, or hide the
+        // layer — the same refusal the export makes); on the page the slot is a quiet guide frame only, and the gallery's preview
+        // draws nothing there. (A design made for a kit with no logo starts with the slot hidden — designWithoutMissingLogo; this
+        // frame is for a design made before that, or a slot someone showed again.)
+        if (l.role === "logo") return ctx.mode === "editor" ? `<rect data-logo-slot="empty" x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="none" stroke="#9aa3b2" stroke-dasharray="6 4"/>` : ""
+        // round QZ pass 2 (lane FQ2): the gallery's preview drew NOTHING in a photo slot it had no sample for, so the cover read as a
+        // bare white-to-brand gradient — a broken render (reviewer S2, studio-gallery). It now draws the slot itself: a framed
+        // photograph glyph and the words "Your photo", the cue that a picture goes here.
+        if (ctx.mode === "preview") return photoSlotSvg(l)
+        const label = "Choose a photo"
         const framed = l.role === "photo" && l.mask && l.mask !== "rect" && (IMAGE_MASKS as readonly string[]).includes(l.mask)
         return `<g>${framed ? `<path d="${maskOutline(l)}" fill="#e7eaf0" stroke="#9aa3b2" stroke-dasharray="6 4"/>` : `<rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="#e7eaf0" stroke="#9aa3b2" stroke-dasharray="6 4"/>`}${textSvg(placeLines(layoutText(label, Math.max(10, Math.min(28, l.h / 6)), l.w - 8), { x: l.x + 4, y: l.y + l.h / 2 - Math.min(28, l.h / 6) / 2, w: l.w - 8 }, Math.max(10, Math.min(28, l.h / 6)), "center"), "#5b6474")}</g>`
       }
@@ -1347,8 +1411,8 @@ function layerBodySvg(l: DesignLayer, ctx: SvgContext): string {
     case "qr": {
       const side = Math.min(l.w, l.h)
       if (!l.scanUrl) {
-        if (ctx.mode !== "editor") return ""
-        return `<g><rect x="${num(l.x)}" y="${num(l.y)}" width="${num(side)}" height="${num(side)}" fill="#ffffff" stroke="#9aa3b2" stroke-dasharray="6 4"/>${textSvg(placeLines(layoutText("QR: place it from the panel", Math.max(8, side / 9), side - 8), { x: l.x + 4, y: l.y + side / 2 - side / 9, w: side - 8 }, Math.max(8, side / 9), "center"), "#5b6474")}</g>`
+        if (ctx.mode === "export") return ""
+        return qrSlotSvg(l)
       }
       const q = qrModules(l.scanUrl)
       const m = side / (q.n + QR_QUIET * 2)
@@ -1643,7 +1707,7 @@ const SCREEN_TEXT_MIN_PX = MIN_IMPRINT_PX
 
 export type PrintQaCode =
   | "fold_cross" | "trim_cross" | "canvas_clip" | "mark_fold" | "face_fold" | "qr_quiet" | "fine_print"
-  | "qr_unplaced" | "qr_small" | "photo_missing" | "field_empty" | "license_missing" | "low_ppi"
+  | "qr_unplaced" | "qr_small" | "photo_missing" | "logo_missing" | "field_empty" | "license_missing" | "low_ppi"
   | "fold_near" | "trim_near" | "text_overflow" | "word_broken" | "art_sliver" | "contrast" | "focus_fold" | "panel_empty" | "imprint_panel"
   | "text_covered" | "text_collide" | "photo_text"
 export interface PrintQaFinding { level: "blocker" | "warning"; area: "layout" | "content"; code: PrintQaCode; page: number; layerId: string | null; layer: string | null; message: string }
@@ -1827,6 +1891,10 @@ function printQaFindings(doc: DesignDocument, brand: DesignBrand | null, opts: Q
       if (opts.blockersOnly) return
       // ── content the export will refuse ──
       if (l.kind === "image" && l.role === "photo" && (!l.assetRef || !l.src)) add("blocker", "content", "photo_missing", pi, l, `${name}: choose a photo from your media library (or remove the layer) — an empty slot prints as a hole.`)
+      // round QZ pass 2 (lane FQ2): a SHOWN logo slot when the brand kit has no logo. The export refuses it (design-store.ts
+      // prepareExport: "your brand kit has no logo"), but the check did not name it — so "N to fix" was one short of what the export
+      // refuses, and the canvas printed the reason on the piece instead (reviewer S2, studio-editor). The check says it now.
+      if (mark && brand && !(typeof brand.logoUrl === "string" && brand.logoUrl.trim())) add("blocker", "content", "logo_missing", pi, l, `${name}: your brand kit has no logo — add one in Brand, or hide this layer. An empty logo slot prints nothing.`)
       if (l.kind === "image" && l.role === "photo" && size.print) {
         const s = opts.imageSizes?.[l.id] ?? (l.naturalWidth && l.naturalHeight ? { width: l.naturalWidth, height: l.naturalHeight } : undefined)
         if (s && s.width > 0 && s.height > 0) {
@@ -2032,28 +2100,34 @@ export function printQaPanelHtml(doc: DesignDocument, brand: DesignBrand, opts: 
   const r = printQa(doc, brand, { listing: opts.listing ?? null, facts: opts.facts ?? null })
   const fm = foldMap(doc)
   const tone = (t: string) => `hsl(var(--${t}))`
+  // Round QZ pass 2 (lane FQ2): the quiet lines (the heading, the fold measurements, the captions, "Checked …") were the THEME's
+  // muted gray, and the editor's panel is navy in either theme — gray on navy (reviewer S2, studio-editor). They now take the
+  // panel's own text color, softened, so they read on whatever surface mounts the panel.
+  const quiet = "opacity:.8"
   const pill = r.blockers.length ? [tone("destructive"), `${r.blockers.length} to fix before export`] : r.warnings.length ? [tone("warning"), `Ready — ${r.warnings.length} to look at`] : [tone("success"), "Ready to print"]
   const row = (f: PrintQaFinding) => `<li style="margin:0"><button type="button" data-qa-page="${f.page}" data-qa-layer="${esc(f.layerId ?? "")}" data-qa-code="${f.code}" data-qa-level="${f.level}" data-qa-area="${f.area}" style="display:flex;gap:6px;width:100%;text-align:left;padding:4px 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer"><span aria-hidden="true" style="flex:none;margin-top:5px;width:7px;height:7px;border-radius:9999px;background:${f.level === "blocker" ? tone("destructive") : tone("warning")}"></span><span><span style="font-weight:600">${f.level === "blocker" ? "Fix" : "Check"}:</span> ${esc(f.message)}</span></button></li>`
   const list = [...r.blockers, ...r.warnings]
   const shown = list.slice(0, 14)
-  const folded = fm.length >= 2 ? `<p style="margin:6px 0 0;color:${tone("muted-foreground")}">${fm.slice(0, 2).map((s) => `${s.side === "outside" ? "Outside" : "Inside"}: ${s.panels.map((pn) => `${esc(pn.label)} ${pn.widthIn.toFixed(4).replace(/0+$/, "")} in`).join(" · ")}`).join("<br/>")}<br/>Folds: outside at ${fm[0].folds.map((f) => `${(f / 72).toFixed(4).replace(/0+$/, "")} in`).join(" and ")}; inside at ${fm[1].folds.map((f) => `${(f / 72).toFixed(4).replace(/0+$/, "")} in`).join(" and ")} — mirrored, so the narrower flap tucks in.</p>` : ""
+  const folded = fm.length >= 2 ? `<p style="margin:6px 0 0;${quiet}">${fm.slice(0, 2).map((s) => `${s.side === "outside" ? "Outside" : "Inside"}: ${s.panels.map((pn) => `${esc(pn.label)} ${pn.widthIn.toFixed(4).replace(/0+$/, "")} in`).join(" · ")}`).join("<br/>")}<br/>Folds: outside at ${fm[0].folds.map((f) => `${(f / 72).toFixed(4).replace(/0+$/, "")} in`).join(" and ")}; inside at ${fm[1].folds.map((f) => `${(f / 72).toFixed(4).replace(/0+$/, "")} in`).join(" and ")} — mirrored, so the narrower flap tucks in.</p>` : ""
   let previews = ""
   if (fm.length >= 2) {
     const ctx: SvgContext = { brand, listing: opts.listing ?? null, facts: opts.facts ?? null, images: editorImages(doc, brand), mode: "editor" }
-    previews = `<div style="display:flex;gap:8px;margin-top:8px;overflow-x:auto" aria-label="Folded previews">${TRIFOLD_LETTER_SHEET.foldedViews.map((v, i) => `<figure style="margin:0;flex:none"><div style="border-radius:4px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.25)">${trifoldPreviewSvg(doc, i, ctx, { pixelHeight: 120 }) ?? ""}</div><figcaption style="margin-top:3px;font-size:11px;color:${tone("muted-foreground")}">${esc(v.label)}</figcaption></figure>`).join("")}</div>`
+    // (round QZ pass 2, lane FQ2: the four folded views WRAP to the column — the row scrolled sideways with no cue, and "Cover
+    // opened" sat cut off at the card's right edge; reviewer S2)
+    previews = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px" aria-label="Folded previews">${TRIFOLD_LETTER_SHEET.foldedViews.map((v, i) => `<figure style="margin:0;flex:none"><div style="border-radius:4px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.25)">${trifoldPreviewSvg(doc, i, ctx, { pixelHeight: 120 }) ?? ""}</div><figcaption style="margin-top:3px;font-size:11px;${quiet}">${esc(v.label)}</figcaption></figure>`).join("")}</div>`
     // the page being edited, UNFOLDED as the printer sees it: bleed, trim, each panel's safe zone and this side's own creases
     const pi = Math.max(0, Math.min(doc.pages.length - 1, Math.trunc(Number(opts.pageIndex ?? 0)) || 0))
     const sideName = fm.find((s) => s.page === pi)?.side === "inside" ? "Inside" : "Outside"
     // Wave 159 round QZ (lane FD): the spread is drawn at 300 px but the panel's column is narrower (261 px at 1440 — reviewer B saw
     // its right 39 px, the cover panel, cut off). The SVG carries a viewBox, so it SCALES to its column: width 100%, height auto.
-    previews += `<figure style="margin:8px 0 0" aria-label="Unfolded preview"><div style="border-radius:4px;overflow:hidden">${printSpreadSvg(doc, pi, ctx, { pixelWidth: 300 }).replace(/^<svg /, '<svg style="display:block;width:100%;max-width:100%;height:auto" ')}</div><figcaption style="margin-top:3px;font-size:11px;color:${tone("muted-foreground")}">Unfolded — ${sideName}, with the bleed, the trim, each panel's safe zone and its creases</figcaption></figure>`
+    previews += `<figure style="margin:8px 0 0" aria-label="Unfolded preview"><div style="border-radius:4px;overflow:hidden">${printSpreadSvg(doc, pi, ctx, { pixelWidth: 300 }).replace(/^<svg /, '<svg style="display:block;width:100%;max-width:100%;height:auto" ')}</div><figcaption style="margin-top:3px;font-size:11px;${quiet}">Unfolded — ${sideName}, with the bleed, the trim, each panel's safe zone and its creases</figcaption></figure>`
   }
   return `<section aria-label="Print check" style="border:1px solid ${tone("border")};border-radius:12px;padding:12px;font-size:12px;line-height:1.4">`
-    + `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h4 style="margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:${tone("muted-foreground")}">Print check</h4><span style="border-radius:9999px;padding:1px 8px;font-weight:600;color:${pill[0]};border:1px solid ${pill[0]}">${esc(pill[1])}</span></div>`
+    + `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h4 style="margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;${quiet}">Print check</h4><span style="border-radius:9999px;padding:1px 8px;font-weight:600;color:${pill[0]};border:1px solid ${pill[0]}">${esc(pill[1])}</span></div>`
     + folded + previews
     + (shown.length ? `<ul style="list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px">${shown.map(row).join("")}</ul>` : `<p style="margin:8px 0 0">Nothing crosses a fold or the trim, every code has its quiet zone and the fine print is legible.</p>`)
-    + (list.length > shown.length ? `<p style="margin:4px 0 0;color:${tone("muted-foreground")}">and ${list.length - shown.length} more</p>` : "")
-    + `<p style="margin:8px 0 0;color:${tone("muted-foreground")}">Checked ${r.checked.layers} layers on ${r.checked.pages} page${r.checked.pages === 1 ? "" : "s"}${r.checked.folds ? ` and ${r.checked.folds} folds` : ""}. Not checked here: ${esc(r.notChecked.join("; "))}.</p>`
+    + (list.length > shown.length ? `<p style="margin:4px 0 0;${quiet}">and ${list.length - shown.length} more</p>` : "")
+    + `<p style="margin:8px 0 0;${quiet}">Checked ${r.checked.layers} layers on ${r.checked.pages} page${r.checked.pages === 1 ? "" : "s"}${r.checked.folds ? ` and ${r.checked.folds} folds` : ""}. Not checked here: ${esc(r.notChecked.join("; "))}.</p>`
     + `</section>`
 }
 
@@ -3145,8 +3219,12 @@ function listingTrifoldPages(t: DesignTemplate): DesignPage[] {
  *  the rule system that carries one story across the panels. Returns the column, to go on stacking beneath. */
 function chapterHead(n: number, label: string, x: number, y: number, w: number, onDark = false) {
   const nfs = 22, c = column(x, y, w)
-  c.push(txt(`Chapter ${n}`, String(n).padStart(2, "0"), x, y, 34, Math.ceil(nfs * 1.12), nfs, { ...SERIF, color: onDark ? "brand:secondary" : "brand:accent", lineHeight: 1.05 }),
-    shp(`Chapter ${n} rule`, "rect", x + 38, y + nfs * 0.55, w - 38, 0.6, onDark ? "white" : "muted", { opacity: 0.55 }))
+  // round QZ pass 2 (lane FQ2): on a light panel the numeral was set in the ACCENT, and with the default brand kit (amber #F59E0B on
+  // white) the template failed its own print check out of the box — "Chapter 2" and "Chapter 3" at 2.1:1. The numeral now takes the
+  // brand primary (the color every heading on the panel already reads in) and the accent moves to the hairline, a shape the eye
+  // reads as ornament and the contrast rule rightly does not judge.
+  c.push(txt(`Chapter ${n}`, String(n).padStart(2, "0"), x, y, 34, Math.ceil(nfs * 1.12), nfs, { ...SERIF, color: onDark ? "brand:secondary" : "brand:primary", lineHeight: 1.05 }),
+    shp(`Chapter ${n} rule`, "rect", x + 38, y + nfs * 0.55, w - 38, 0.6, onDark ? "white" : "brand:accent", { opacity: onDark ? 0.55 : 0.9 }))
   return c.gap(Math.ceil(nfs * 1.12) + 8).label(label, 7.5, onDark ? "white" : "brand:primary")
 }
 
@@ -4281,7 +4359,8 @@ export function designGalleryOrder<T extends { artifactType: DesignArtifactType 
 
 /** THE GALLERY'S SAMPLE (round QZ, lane QT — the integrator scored the gallery 19–20: every thumbnail showed "Choose a photo",
  *  "[Listing address]" and no logo). A thumbnail now previews the piece FINISHED: the tenant's brand kit and logo, the listing the
- *  gallery was opened for (else a sample listing that says it is one), sample photographs, and a sample code. Every sample is
+ *  gallery was opened for (else a sample listing that says it is one), sample photographs and sample market figures (round QZ pass 2:
+ *  no longer a sample QR code — an unplaced code previews as the editor's slot). Every sample is
  *  LABELED as one where it is shown (the gallery's "Sample" tag), never saved: a design created from the template starts from
  *  the template, not from this preview. The photographs are synthetic images that carry their generator's provenance in their own
  *  metadata (IPTC digital source type "trainedAlgorithmicMedia") — no stock or third-party photograph is used. */
@@ -4290,12 +4369,32 @@ export const DESIGN_GALLERY_SAMPLE = {
     description: "Sample description. A bright, open plan with a renovated kitchen, a covered porch and a fenced yard, set on a quiet street.", openHouse: null } satisfies DesignListingFacts,
   photos: [{ path: "/modern-house-exterior.png", width: 1024, height: 612 }, { path: "/modern-house-with-pool.png", width: 1024, height: 680 }],
   portrait: { path: "/professional-real-estate-agent.png", width: 1024, height: 680 },
-  scanUrl: "https://example.com/sample",
+  // Round QZ pass 2 (lane FQ2): the newsletter's "The numbers" panel previewed four labels over empty rules (reviewer S2). A market
+  // reading exists only for a bound listing's ZIP, so the preview fills the four figures with SAMPLE figures, labeled "Sample
+  // figures" on the card (sampleFigures below) and named as sample in the source line itself — never saved into a design.
+  market: { zip: "00000", asOf: "this preview", source: "Sample figures for the preview, not a market reading",
+    figures: { median_asking_price: "$462,500", active_listings: "128", new_listings_30d: "41", avg_days_on_market: "27" } } satisfies DesignMarketFacts,
 } as const
+/** PURE — a design as the studio CREATES it for this brand kit (round QZ pass 2, lane FQ2; reviewer S2 on studio-editor: a dashed gray
+ *  box reading "No logo in your brand kit" sat on the brochure itself). A kit with no logo cannot print one, and the export never
+ *  draws a stand-in (it refuses a shown logo layer — design-store.ts prepareExport), so a design started for such a kit starts with
+ *  every logo slot HIDDEN, and the white "Logo plate" behind each with it. Hidden, not removed: the layers stay in Layers, and once the
+ *  kit has a logo the agent shows them again. The gallery's preview reads the same function, so the preview and the design opened from
+ *  it are the same page. A kit WITH a logo gets the document back unchanged. */
+export function designWithoutMissingLogo(doc: DesignDocument, brand: Pick<DesignBrand, "logoUrl">): DesignDocument {
+  if (typeof brand.logoUrl === "string" && brand.logoUrl.trim()) return doc
+  const slot = (l: DesignLayer) => (l.kind === "image" && l.role === "logo") || (l.kind === "shape" && /^logo plate$/i.test(String(l.name ?? "")))
+  if (!doc.pages.some((p) => p.layers.some((l) => slot(l) && !l.hidden))) return doc
+  return { ...doc, pages: doc.pages.map((p) => ({ ...p, layers: p.layers.map((l) => (slot(l) && !l.hidden ? { ...l, hidden: true } : l)) })) }
+}
 /** PURE — a template's thumbnail, finished: the page as `pageSvg` draws it for print (no editor placeholder anywhere), with the
- *  brand kit's logo, the given listing's facts (else the sample listing), sample photographs at `origin` and a sample code.
- *  `sample` says what the caller must label: true whenever any sample stands in (a sample photo always does). */
-export function designGalleryThumbnail(doc: DesignDocument, brand: DesignBrand, o: { listing: DesignListingFacts | null; origin: string; pixelWidth: number; pageIndex?: number; samplePhotos?: { photos: readonly string[]; portrait: string | null } | null }): { svg: string; sampleListing: boolean; samplePhotos: boolean } {
+ *  brand kit's logo, the given listing's facts (else the sample listing), sample photographs at `origin`, sample market figures, and
+ *  an unplaced QR code drawn as the SAME slot the editor shows (round QZ pass 2: a sample code promised what the design lacks).
+ *  The flags say what the caller must label, each true only when that sample is DRAWN: `sampleListing` when the sample listing
+ *  changes the picture (a newsletter that prints no listing is not tagged "Sample listing" — reviewer S2), `sampleFigures` when
+ *  the sample market figures print, `samplePhotos` when a sample photograph is drawn. */
+export function designGalleryThumbnail(doc: DesignDocument, brand: DesignBrand, o: { listing: DesignListingFacts | null; origin: string; pixelWidth: number; pageIndex?: number; samplePhotos?: { photos: readonly string[]; portrait: string | null } | null }): { svg: string; sampleListing: boolean; samplePhotos: boolean; sampleFigures: boolean } {
+  doc = designWithoutMissingLogo(doc, brand)
   const pi = Math.max(0, Math.min(doc.pages.length - 1, o.pageIndex ?? 0))
   const origin = /^https:\/\/[^\s"'<>/]+$/.test(o.origin) ? o.origin : null
   // Wave 159 round QZ (lane FD): reviewer B saw "Previews use … sample photos" over blank photo slots — the photographs are drawn
@@ -4316,11 +4415,19 @@ export function designGalleryThumbnail(doc: DesignDocument, brand: DesignBrand, 
     // (a hidden photo slot is not drawn, so it is not claimed)
     if (href) { images[l.id] = { href, width: p.width, height: p.height }; if (!l.hidden) photos++ }
   }
-  // A white "Logo plate" behind a logo the kit does not have printed as an empty white box (the newsletter's masthead): with no
-  // logo drawn, the preview leaves the plate out. Only the preview — the template and every design made from it keep the plate.
-  const shown: DesignDocument = { ...doc, pages: doc.pages.map((p, i) => i !== pi ? p : { ...p, layers: p.layers.filter((l) => logoDrawn || !(l.kind === "shape" && /^logo plate$/i.test(l.name))).map((l) => (l.kind === "qr" && !l.scanUrl ? { ...l, scanUrl: DESIGN_GALLERY_SAMPLE.scanUrl } : l)) }) }
+  // A white "Logo plate" behind a logo the kit does not have printed as an empty white box (the newsletter's masthead). A kit with no
+  // logo already hid both (designWithoutMissingLogo — the design made from this template starts the same way); a kit whose logo is
+  // not a drawable https file still leaves the plate out of the preview.
+  const shown: DesignDocument = { ...doc, pages: doc.pages.map((p, i) => i !== pi ? p : { ...p, layers: p.layers.filter((l) => logoDrawn || !(l.kind === "shape" && /^logo plate$/i.test(l.name))) }) }
   const listing = o.listing ?? DESIGN_GALLERY_SAMPLE.listing
-  return { svg: pageSvg(shown, pi, { brand, listing, images, mode: "export" }, { pixelWidth: o.pixelWidth }), sampleListing: !o.listing, samplePhotos: photos > 0 }
+  // sample market figures print only where the page sets a market field (the newsletter's "The numbers"); a bound reading is never
+  // replaced — the gallery has none to hand
+  const figures = shown.pages[pi].layers.some((l) => l.kind === "field" && !l.hidden && l.field.startsWith("market.") && l.field !== "market.source")
+  const facts: DesignBoundFacts | null = figures ? { market: DESIGN_GALLERY_SAMPLE.market } : null
+  const svg = pageSvg(shown, pi, { brand, listing, facts, images, mode: "preview" }, { pixelWidth: o.pixelWidth })
+  // the sample listing is CLAIMED only when it changes the picture: the same page drawn with no listing at all is compared
+  const sampleListing = !o.listing && svg !== pageSvg(shown, pi, { brand, listing: null, facts, images, mode: "preview" }, { pixelWidth: o.pixelWidth })
+  return { svg, sampleListing, samplePhotos: photos > 0, sampleFigures: figures }
 }
 
 /** The kinds the editor's "Add" menu offers (round Z adds the vector shapes, the frame, the line and the brand gradient scrim). */

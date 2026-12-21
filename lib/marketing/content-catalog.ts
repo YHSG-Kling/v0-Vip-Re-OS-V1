@@ -102,7 +102,7 @@ function mailCampaignWords(stage: "handed_over" | "delivered", e: Record<string,
 }
 
 /** PURE. The lifecycle stage of one catalog row, from its status, its receipts and its schedule against `nowIso`. */
-function catalogLifecycle(row: { status: CatalogStatus; receipts: Array<{ kind: string; ref: string | null; at: string | null }>; scheduledAt: string | null; artifact?: string; engagement?: Record<string, number> | null }, nowIso: string): CatalogLifecycle {
+function catalogLifecycle(row: { status: CatalogStatus; receipts: Array<{ kind: string; ref: string | null; at: string | null }>; scheduledAt: string | null; artifact?: string; engagement?: Record<string, number> | null; channels?: readonly string[] }, nowIso: string): CatalogLifecycle {
   const receipts = row.receipts ?? []
   const failures = receipts.filter((r) => FAILURE_RECEIPT.test(r.kind))
   const successes = receipts.filter((r) => !FAILURE_RECEIPT.test(r.kind))
@@ -140,9 +140,20 @@ function catalogLifecycle(row: { status: CatalogStatus; receipts: Array<{ kind: 
     case "failed": return L("failed", failures.length ? `It failed: ${said(failures)}.` : "The record reports a failure.")
     case "rejected": return L("stopped", "It was rejected and will not be sent.", "Rejected")
     case "cancelled": return L("stopped", "It was cancelled or retired.", "Cancelled")
-    case "outcome_unknown": return L("unknown", "No receipt proves what happened. It is being checked, not assumed delivered.")
+    case "outcome_unknown":
+      // Round QZ pass 2 (lane FQ2): a piece that rides NO delivery channel and carries no record of going anywhere (only a
+      // production record, or none) was never sent — there is no send outcome to be unknown. The appointment slide deck read
+      // "Outcome unknown" over its own "Channels: none yet" (reviewer S1). What IS unknown is its own status: the record does not
+      // carry one the reader maps. It sits with the pieces that have not gone out, and says so; it is never called approved.
+      if (Array.isArray(row.channels) && row.channels.length === 0 && !failures.length && successes.every((x) => MADE_ONLY_RECEIPT.has(x.kind)))
+        return L("draft", `Its record does not say where it stands${successes.length ? ` (${said(successes)})` : ""}. It rides no delivery channel and nothing records it going anywhere, so it has not been sent and there is no send outcome to wait for.`, "Not sent, status not recorded")
+      return L("unknown", "No receipt proves what happened. It is being checked, not assumed delivered.")
   }
 }
+/** A receipt that records the piece being MADE, never it going anywhere (catalogLifecycle's not-sent reading). */
+const MADE_ONLY_RECEIPT: ReadonlySet<string> = new Set(["produced", "generated", "provider_job"])
+/** @proofSeam scripts/wave159-fq2-guard.ts drives catalogLifecycle on fixture rows; its production caller is readContentCatalog below. */
+export const contentCatalogProofSeam = { catalogLifecycle }
 
 /** PURE: a stored key (snake_case, a dotted action) as plain words — the fallback when no label exists. Never shows ids. */
 function humanizeKey(key: string | null | undefined): string {

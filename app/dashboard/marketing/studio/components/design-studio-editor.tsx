@@ -1161,7 +1161,9 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
         </header>
         <div className="space-y-4 p-4">
           {/* round QZ (lane FD): the width rule FIRST — it was the last line, below the fold, so nobody learned why nothing here edits */}
-          <p className="flex items-start gap-2 rounded-lg border border-vip-champagne/30 bg-vip-champagne/[0.07] p-3 text-xs text-white/85"><Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden />Editing needs a screen at least 1024 px wide. Here you can read the design, check it, export it and send it for approval.</p>
+          {/* round QZ pass 2 (lane FQ2): the banner said "export it" directly above "6 to fix before it can export" (reviewer S2) —
+              what this screen can do now follows the export gate's own number (exportBlockers, the one ExportControls reads) */}
+          <p className="flex items-start gap-2 rounded-lg border border-vip-champagne/30 bg-vip-champagne/[0.07] p-3 text-xs text-white/85"><Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden /><span>{REVIEW_WIDTH_RULE} {reviewCanDo(exportBlockers)}</span></p>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1"><span className={`h-2 w-2 rounded-full ${pill[saveState].dot}`} aria-hidden />{pill[saveState].text}</span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1"><BadgeCheck className="h-3.5 w-3.5 text-vip-champagne" aria-hidden />{approvalWord}</span>
@@ -1182,7 +1184,9 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
             {issues.length ? <ul className="mt-2 space-y-1 text-sm text-white/80">{issues.slice(0, 8).map((x, i) => <li key={i} className="flex gap-2"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-vip-champagne" aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : printBlockers ? <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><TriangleAlert className="h-4 w-4 shrink-0 text-red-300" aria-hidden />The print check lists {printBlockers} to fix before it can export:</p> : <p className="mt-2 flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
             {/* round QZ (lane FD): the blockers themselves (the same printQa findings the editor's panel lists), not a bare count */}
             {/* (shown whenever the print check is what gates the export — also under warnings, which do not block it) */}
-            {!check?.errors.length && printBlockerList.length ? <>{issues.length ? <p className="mt-3 text-sm text-white/80">The print check lists {printBlockers} to fix before it can export:</p> : null}<ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-white/80">{printBlockerList.map((f, i) => <li key={i}>{doc.pages.length > 1 ? `Page ${f.page + 1}: ` : ""}{f.message}</li>)}</ol></> : null}
+            {/* round QZ pass 2 (lane FQ2): "Page 1: Page 1 (outside), …" — the list prefixed the page the message already names;
+                each line now names its side once, as a label, then says what to do */}
+            {!check?.errors.length && printBlockerList.length ? <>{issues.length ? <p className="mt-3 text-sm text-white/80">The print check lists {printBlockers} to fix before it can export:</p> : null}<ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-white/80">{printBlockerList.map((f, i) => { const b = blockerLine(f.message, doc.pages.length > 1); return <li key={i}>{b.where ? <><span className="font-semibold text-white/90">{b.where}</span> · </> : null}{b.text}</li> })}</ol></> : null}
             <div className="mt-4 grid gap-2">
               {/* not the gold primary while the export has blockers: there is nothing to approve that could be produced */}
               <button type="button" onClick={() => void doApproval()} disabled={!!busy || opened.approval === "awaiting_approval"} className={`${exportBlockers ? btnGhost : btnPrimary} min-h-touch justify-center`}><Send className="h-4 w-4" aria-hidden />Request approval</button>
@@ -1666,8 +1670,11 @@ export default function DesignStudioEditor({ initialDesignId, initialGallery = n
       </PanelSection>
       {/* round QZ (lane FD): "Fix N issues" in the top bar scrolls here and focuses it */}
       <div id="ds-export-check" tabIndex={-1} className="scroll-mt-4 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-vip-champagne">
-      <PanelSection title={errorCount ? `Before it can export · ${errorCount}` : printBlockers ? `Before it can export · ${printBlockers} in the print check` : issues.length ? `Notes · ${issues.length}` : "Ready to export"}>
-        {issues.length ? <ul className="space-y-1.5">{issues.slice(0, 10).map((x, i) => <li key={i} className="flex gap-2 text-xs leading-relaxed text-white/80"><TriangleAlert className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${i < errorCount ? "text-red-300" : "text-vip-champagne"}`} aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : printBlockers ? <p className="flex items-center gap-2 text-xs text-white/75"><TriangleAlert className="h-3.5 w-3.5 shrink-0 text-red-300" aria-hidden />The print check below lists {printBlockers} to fix before it can export.</p> : <p className="flex items-center gap-2 text-xs text-white/75"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
+      {/* round QZ pass 2 (lane FQ2): the blocker count was said four times at 1440 ("Fix 6 issues", this heading, this sentence and
+          the print check's pill — reviewer S2). It is said by the top bar's Fix button and the print check's pill; here the heading
+          and the sentence point to the list */}
+      <PanelSection title={errorCount ? `Before it can export · ${errorCount}` : printBlockers ? "Before it can export" : issues.length ? `Notes · ${issues.length}` : "Ready to export"}>
+        {issues.length ? <ul className="space-y-1.5">{issues.slice(0, 10).map((x, i) => <li key={i} className="flex gap-2 text-xs leading-relaxed text-white/80"><TriangleAlert className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${i < errorCount ? "text-red-300" : "text-vip-champagne"}`} aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : printBlockers ? <p className="flex items-center gap-2 text-xs text-white/75"><TriangleAlert className="h-3.5 w-3.5 shrink-0 text-red-300" aria-hidden />The print check below lists what to fix before it can export.</p> : <p className="flex items-center gap-2 text-xs text-white/75"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
         {/* PRINT QA (round Z, lane ZT): the same findings the save, the approval and the export read; a click jumps to the layer. */}
         {doc && brand ? <div className="mt-3" onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-qa-page]"); if (b) { setPageIndex(Number(b.getAttribute("data-qa-page")) || 0); const lid = b.getAttribute("data-qa-layer"); setSel(lid ? [lid] : []) } }} dangerouslySetInnerHTML={{ __html: qaHtml }} /> : null}
       </PanelSection>
@@ -2039,6 +2046,26 @@ const menuItem = `flex w-full items-start gap-3 rounded-lg px-2.5 py-2 text-left
  *  description; the export door refuses the same blockers (design-store prepareExport), so this only stops a click that would be
  *  refused. With none, Export is the primary. ONE component for the top bar and the review view, so the two cannot disagree.
  *  The review view (below 1024 px) has no "Fix" — nothing can be edited there — and says where it can be. */
+/** The review view's width rule (below 1024 px), said first and once. */
+const REVIEW_WIDTH_RULE = "Editing needs a screen at least 1024 px wide."
+/** PURE — what the review view can do NOW (round QZ pass 2, lane FQ2; reviewer S2 at 390: "Here you can read the design, check it,
+ *  export it and send it for approval" sat directly above "The print check lists 6 to fix before it can export", and the fixes need
+ *  the editor). It reads the export gate's own number, so it can never offer an export the gate refuses; the count itself is said
+ *  once, by the Review list below. */
+function reviewCanDo(exportBlockers: number): string {
+  return exportBlockers > 0
+    ? "Here you can read the design, check it and send it for approval. Export unlocks once the items under Review are fixed on a wider screen."
+    : "Here you can read the design, check it, export it and send it for approval."
+}
+/** PURE — one print-check blocker as the review list shows it: the side (or page) named ONCE as a label, then what to do. The print
+ *  check's message begins with its own place ("Page 1 (outside), "QR code": …"), so the list's old "Page 1: " prefix printed the page
+ *  twice (reviewer S2: "Page 1: Page 1 (outside), …"). A message with no place (the License # line) is shown as it is. */
+function blockerLine(message: string, multiPage: boolean): { where: string | null; text: string } {
+  const m = /^Page (\d+)(?: \((outside|inside)\))?, ([\s\S]+)$/.exec(message)
+  if (!m) return { where: null, text: message }
+  const where = m[2] ? `${m[2] === "outside" ? "Outside" : "Inside"} (page ${m[1]})` : multiPage ? `Page ${m[1]}` : null
+  return { where, text: m[3] }
+}
 function ExportControls({ layout, blockers, busy, print, pageNumber, onFix, onExport, menuOpen = false, onMenu, last = null }: {
   layout: "bar" | "review"; blockers: number; busy: string | null; print: boolean; pageNumber: number; onFix?: () => void
   onExport: (format: "pdf" | "png") => void; menuOpen?: boolean; onMenu?: (open: boolean) => void; last?: string | null
@@ -2046,7 +2073,8 @@ function ExportControls({ layout, blockers, busy, print, pageNumber, onFix, onEx
   const blocked = blockers > 0
   const issues = `${blockers} ${blockers === 1 ? "issue" : "issues"}`
   const whyId = `ds-export-why-${layout}`
-  const why = blocked ? (layout === "review" ? `Export is off until the ${issues} below ${blockers === 1 ? "is" : "are"} fixed — editing needs a screen at least 1024 px wide.` : `Export is off until the ${issues} in the print check ${blockers === 1 ? "is" : "are"} fixed.`) : null
+  // (round QZ pass 2, lane FQ2: the review view's reason no longer repeats the width rule — its banner says it first, once)
+  const why = blocked ? (layout === "review" ? `Export is off until the ${issues} below ${blockers === 1 ? "is" : "are"} fixed.` : `Export is off until the ${issues} in the print check ${blockers === 1 ? "is" : "are"} fixed.`) : null
   const spin = busy === "pdf" || busy === "png" ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />
   if (layout === "review") {
     return (
@@ -2127,7 +2155,9 @@ function Swatches({ label, value, brand, allowNone, onChange }: { label: string;
         {custom ? <span role="radio" aria-checked="true" aria-label={`Custom ${custom}`} tabIndex={rovingStop(at, opts.length - 1)} onKeyDown={keys(opts.length - 1)} className={`h-6 w-6 rounded-full outline outline-2 outline-offset-2 outline-vip-champagne ${ringCls}`} style={{ background: custom }} /> : null}
       </div>
       <div className="mt-1.5 flex gap-1">
-        <input value={hex} onChange={(e) => setHex(e.target.value)} placeholder="#1a2b3c" aria-label={`${label}: custom color (hex)`} className={`${inputCls} h-7 font-mono text-xs`} />
+        {/* round QZ pass 2 (lane FQ2): the field's hint was a fixed "#1a2b3c" beside "Background · White", read as the color in use
+            (reviewer S2) — it now shows the chosen color's own hex, so the row says one color */}
+        <input value={hex} onChange={(e) => setHex(e.target.value)} placeholder={(value ? resolveColor(value, brand) : null)?.toUpperCase() ?? "#RRGGBB"} aria-label={`${label}: custom color (hex)`} className={`${inputCls} h-7 font-mono text-xs`} />
         <button type="button" disabled={!isDesignColor(hex.trim())} onClick={() => onChange(hex.trim().toLowerCase() as DesignColor)} className={`${btnSmall} max-lg:h-10`}>Use</button>
       </div>
     </div>
@@ -2250,6 +2280,49 @@ function inertOutside(node: InertNode): () => void {
   }
   return () => { for (const s of set) s.removeAttribute("inert") }
 }
+/** HOLD the inert walk for as long as a modal is open (round QZ pass 2, lane FQ2 — reviewer S2 left the conflict and restore
+ *  dialogs' focus trap UNRESOLVED: the keyboard walk hit its 60-stop cap). inertOutside marks what is outside the dialog WHEN it opens;
+ *  anything the page adds outside it afterwards (a status line, a toast, a launcher that mounts late) would be focusable. `opened` is
+ *  the release of the walk made at open; `watch` calls back on every change to the page (watchPageChanges in the browser) and each
+ *  change re-applies the walk to what is new — inertOutside skips what is already inert, so nothing is marked twice and every
+ *  release clears only its own. Returns the release of all of them. */
+function holdInertOutside(node: InertNode, opened: () => void, watch: (onChange: () => void) => () => void): () => void {
+  const releases: Array<() => void> = [opened]
+  const stop = watch(() => { releases.push(inertOutside(node)) })
+  return () => { stop(); for (const r of releases.splice(0)) r() }
+}
+/** The browser's page watch for holdInertOutside: every node added or removed anywhere under <body> (attribute changes — the inert
+ *  marks themselves — are not watched, so a re-walk never wakes the watch). */
+function watchPageChanges(onChange: () => void): () => void {
+  if (typeof MutationObserver === "undefined" || typeof document === "undefined") return () => undefined
+  const mo = new MutationObserver(onChange)
+  mo.observe(document.body, { childList: true, subtree: true })
+  return () => mo.disconnect()
+}
+/** The modals open now, oldest first — only the topmost one moves Tab (a second dialog opened over the first owns the keyboard). */
+const openModals: object[] = []
+/** The slice of an element the dialog's Tab order reads (so its guard, scripts/wave159-fq2-guard.ts, drives it on plain objects). */
+type TabCandidate = { tabIndex: number; hidden?: boolean; disabled?: boolean; closest(sel: string): unknown; getClientRects(): ArrayLike<unknown> }
+/** PURE over the dialog's subtree — its SEQUENTIAL focus stops, in document order: tabIndex 0 or more (a roving radio group's
+ *  unselected radios, tabindex -1, are not stops), not disabled, not inside anything inert or hidden, and laid out. */
+function dialogTabStops<T extends TabCandidate>(dialog: { querySelectorAll(sel: string): ArrayLike<T> }): T[] {
+  return Array.from(dialog.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex], [contenteditable='true']"))
+    .filter((el) => el.tabIndex >= 0 && !el.disabled && !el.hidden && !el.closest("[inert], [hidden], [aria-hidden='true']") && el.getClientRects().length > 0)
+}
+/** PURE — where Tab (or Shift+Tab) goes in a dialog whose stops are `stops`: the next (previous) stop, wrapping at either end. From
+ *  focus OUTSIDE the stops — the page behind, <body>, the dialog's own container — it goes to the first stop that FOLLOWS the
+ *  focused element (`follows(a, b)`: b comes after a in the document), else the first stop (Shift+Tab: the last that precedes it,
+ *  else the last stop). null only when the dialog has no stop at all. */
+function nextDialogStop<T>(stops: readonly T[], active: T | null, back: boolean, follows: (a: T, b: T) => boolean): T | null {
+  if (!stops.length) return null
+  const i = active ? stops.indexOf(active) : -1
+  if (i >= 0) return stops[(i + (back ? stops.length - 1 : 1)) % stops.length]
+  if (active) {
+    if (!back) { const after = stops.find((s) => follows(active, s)); if (after) return after }
+    else { const before = [...stops].reverse().find((s) => follows(s, active)); if (before) return before }
+  }
+  return back ? stops[stops.length - 1] : stops[0]
+}
 function Modal({ label, onClose, size = "md", focusFirst = true, children }: { label: string; onClose: () => void; size?: "md" | "lg" | "xl"; focusFirst?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const overlayRef = useRef<HTMLDivElement | null>(null)
@@ -2258,21 +2331,37 @@ function Modal({ label, onClose, size = "md", focusFirst = true, children }: { l
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const el = ref.current
     // everything behind the dialog is inert while it is open, so Tab can only cycle the dialog's own controls
-    const release = overlayRef.current ? inertOutside(overlayRef.current as unknown as InertNode) : () => undefined
+    // (round QZ pass 2: and HELD — whatever the page adds outside the dialog while it is open is made inert too)
+    const release = overlayRef.current ? holdInertOutside(overlayRef.current as unknown as InertNode, inertOutside(overlayRef.current as unknown as InertNode), watchPageChanges) : () => undefined
     const first = focusFirst ? el?.querySelector<HTMLElement>("button, input, select, textarea") : null
     ;(first ?? el)?.focus()
-    return () => { release(); if (opener?.isConnected) opener.focus() }
+    // THE TAB ORDER IS THE DIALOG'S OWN (round QZ pass 2, lane FQ2). The trap used to be an onKeyDown on the overlay: it acted only
+    // while focus was ALREADY inside, only on the last control, and its list counted every <button> — a roving radio's
+    // tabindex="-1" buttons too. A Tab pressed from anywhere outside (a node mounted outside after the dialog opened, focus
+    // parked at the top of the page) went wherever the browser's order went. The capture's keyboard walk on both editor dialogs
+    // (after-07e7: 60 distinct stops, never wrapping, against a dialog of 2–4 stops) is that leak. Every Tab now goes to the
+    // dialog's next stop (nextDialogStop over dialogTabStops), from wherever focus is, and wraps — the topmost modal only.
+    const token = {}
+    openModals.push(token)
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || openModals[openModals.length - 1] !== token || !ref.current) return
+      e.preventDefault()
+      const stops = dialogTabStops<HTMLElement>(ref.current)
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      const next = nextDialogStop(stops, active, e.shiftKey, (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))
+      ;(next ?? ref.current).focus()
+    }
+    document.addEventListener("keydown", onTab, true)
+    return () => {
+      document.removeEventListener("keydown", onTab, true)
+      const at = openModals.indexOf(token)
+      if (at >= 0) openModals.splice(at, 1)
+      release()
+      if (opener?.isConnected) opener.focus()
+    }
   }, [focusFirst])
-  // keep Tab inside the dialog while it is open
-  const trap = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Tab" || !ref.current) return
-    const f = [...ref.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")]
-    if (!f.length) return
-    const first = f[0], last = f[f.length - 1]
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { e.preventDefault(); last.focus() } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
-  }
   return (
-    <div ref={overlayRef} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onKeyDown={(e) => { e.stopPropagation(); trap(e); if (e.key === "Escape") onClose() }}
+    <div ref={overlayRef} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onClose() }}
       // a press on the backdrop keeps focus in the dialog (it used to fall to <body>, and Tab then left for the editor behind)
       onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); ref.current?.focus() } }}>
       <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-white/10 bg-vip-ink p-6 text-vip-porcelain shadow-2xl shadow-black/60 focus:outline-none ${size === "xl" ? "max-w-5xl" : size === "lg" ? "max-w-3xl" : "max-w-2xl"}`}>{children}</div>
@@ -2310,39 +2399,54 @@ type SamplePhotos = { photos: string[]; portrait: string | null }
  *  null until all are ready (or when any fails), and the gallery then claims no sample photos. Same-origin files only. */
 function useSampleGalleryPhotos(enabled: boolean): SamplePhotos | null {
   const [made, setMade] = useState<SamplePhotos | null>(null)
-  const started = useRef(false)
-  useEffect(() => {
-    if (!enabled || started.current || typeof document === "undefined") return
-    started.current = true
-    let live = true
-    const toData = (path: string) => new Promise<string | null>((resolve) => {
-      const img = new window.Image()
-      img.onload = () => {
-        try {
-          const w = 360, h = Math.max(1, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w))
-          const c = document.createElement("canvas"); c.width = w; c.height = h
-          const g = c.getContext("2d")
-          if (!g) return resolve(null)
-          g.drawImage(img, 0, 0, w, h)
-          resolve(c.toDataURL("image/jpeg", 0.72))
-        } catch { resolve(null) }
-      }
-      img.onerror = () => resolve(null)
-      img.src = path
-    })
-    void Promise.all([...DESIGN_GALLERY_SAMPLE.photos.map((p) => toData(p.path)), toData(DESIGN_GALLERY_SAMPLE.portrait.path)]).then((r) => {
-      if (!live) return
-      const photos = r.slice(0, -1)
-      if (photos.every((x): x is string => typeof x === "string")) setMade({ photos, portrait: r[r.length - 1] ?? null })
-    })
-    return () => { live = false }
-  }, [enabled])
+  useEffect(() => sampleGalleryPhotosEffect(enabled, loadSampleGalleryPhotos, setMade), [enabled])
   return made
+}
+/** The sample photographs, made ONCE per page load and shared by every mount (a failed attempt is forgotten, so the next mount tries
+ *  again). */
+let sampleGalleryPhotosOnce: Promise<SamplePhotos | null> | null = null
+function loadSampleGalleryPhotos(): Promise<SamplePhotos | null> {
+  if (typeof document === "undefined") return Promise.resolve(null)
+  if (sampleGalleryPhotosOnce) return sampleGalleryPhotosOnce
+  const toData = (path: string) => new Promise<string | null>((resolve) => {
+    const img = new window.Image()
+    img.onload = () => {
+      try {
+        const w = 360, h = Math.max(1, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w))
+        const c = document.createElement("canvas"); c.width = w; c.height = h
+        const g = c.getContext("2d")
+        if (!g) return resolve(null)
+        g.drawImage(img, 0, 0, w, h)
+        resolve(c.toDataURL("image/jpeg", 0.72))
+      } catch { resolve(null) }
+    }
+    img.onerror = () => resolve(null)
+    img.src = path
+  })
+  const made = Promise.all([...DESIGN_GALLERY_SAMPLE.photos.map((p) => toData(p.path)), toData(DESIGN_GALLERY_SAMPLE.portrait.path)]).then((r): SamplePhotos | null => {
+    const photos = r.slice(0, -1)
+    return photos.every((x): x is string => typeof x === "string") ? { photos, portrait: r[r.length - 1] ?? null } : null
+  })
+  sampleGalleryPhotosOnce = made
+  void made.then((r) => { if (!r && sampleGalleryPhotosOnce === made) sampleGalleryPhotosOnce = null })
+  return made
+}
+/** THE EFFECT BODY of useSampleGalleryPhotos, pure over its three inputs (round QZ pass 2, lane FQ2). The gallery's previews showed
+ *  bare white-to-teal gradients where every photograph belonged (reviewer S2, studio-gallery): the old effect set a `started` ref
+ *  on its first run and returned early on any later one, and React's development double-run (reactStrictMode: true — mount, cleanup,
+ *  mount) cancelled the first run's result in its cleanup and then skipped the second, so the photographs never arrived. Every run
+ *  now asks the shared loader again (it loads once) and only a run that is still mounted sets the state. Returns the cleanup.
+ *  @proofSeam test:wave159-fq2 drives it through mount → cleanup → mount (designStudioEditorProofSeam.sampleGalleryPhotosEffect). */
+function sampleGalleryPhotosEffect(enabled: boolean, load: () => Promise<SamplePhotos | null>, set: (v: SamplePhotos) => void): (() => void) | undefined {
+  if (!enabled) return undefined
+  let live = true
+  void load().then((r) => { if (live && r) set(r) })
+  return () => { live = false }
 }
 function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick, listings, onListing, listingsError = null, samplePhotos = null }: { brand: DesignBrand; listing: DesignListingFacts | null; purpose: DesignGalleryPurpose | null; onPurpose: (p: DesignGalleryPurpose | null) => void; busy: boolean; onPick: (id: string) => void
   /** round QZ (lane FD): "Which listing?" — shown when the studio passes the seat's listings and a chooser */
   listings?: DesignListingFacts[]; onListing?: (id: string | null) => void; listingsError?: string | null; samplePhotos?: SamplePhotos | null }) {
-  const items = (ts: typeof DESIGN_TEMPLATES) => ts.map((t) => ({ id: t.id, label: t.label, sub: `${DESIGN_ARTIFACT_TYPES[t.artifactType].label} · ${DESIGN_SIZES[t.size].label}`, doc: t.build() }))
+  const items = (ts: typeof DESIGN_TEMPLATES) => ts.map((t) => ({ id: t.id, label: t.label, sub: galleryCardSub(DESIGN_ARTIFACT_TYPES[t.artifactType].label, DESIGN_SIZES[t.size].label), doc: t.build() }))
   const { first, rest } = designGalleryOrder(DESIGN_TEMPLATES, purpose)
   const chips: Array<[DesignGalleryPurpose | null, string]> = [[null, "All templates"], ...(Object.entries(DESIGN_GALLERY_PURPOSES) as Array<[DesignGalleryPurpose, { label: string }]>).map(([k, v]) => [k, v.label] as [DesignGalleryPurpose, string])]
   // the copy claims sample photographs only where they are drawn: a data URI made here, or an https page (designGalleryThumbnail)
@@ -2374,8 +2478,10 @@ function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick, listing
       {listing ? (
         <p role="status" className="rounded-xl border border-border bg-muted/40 p-3 text-sm">Listing pieces start filled in with <span className="font-semibold">{[listing.address, listing.city].filter(Boolean).join(", ") || "this listing"}</span>: its address, price and facts.</p>
       ) : null}
-      {/* one horizontal scroller below sm (seven chips took three rows at 390), wrapping from sm up */}
-      <div role="group" aria-label="Show templates for" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible">
+      {/* one horizontal scroller below sm (seven chips took three rows at 390), wrapping from sm up. Round QZ pass 2 (lane FQ2):
+          the row ran off the right edge at 390 with no cue that it scrolls (reviewer S2) — the last chip now fades out under the
+          edge, the cue a phone reader knows, and the fade goes where the row wraps */}
+      <div role="group" aria-label="Show templates for" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 pr-8 [-webkit-mask-image:linear-gradient(to_right,#000_calc(100%_-_3rem),transparent)] [mask-image:linear-gradient(to_right,#000_calc(100%_-_3rem),transparent)] sm:flex-wrap sm:overflow-visible sm:pr-1 sm:[-webkit-mask-image:none] sm:[mask-image:none]">
         {chips.map(([k, label]) => (
           <button key={k ?? "all"} type="button" aria-pressed={purpose === k} onClick={() => onPurpose(k)} className={`min-h-touch shrink-0 whitespace-nowrap rounded-full border px-3 text-sm ${purpose === k ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:border-primary"} ${focusRing}`}>{label}</button>
         ))}
@@ -2397,6 +2503,24 @@ function GalleryView({ brand, listing, purpose, onPurpose, busy, onPick, listing
   )
 }
 
+/** PURE — a gallery card's second line (round QZ pass 2, lane FQ2; reviewer S2: "Story or reel cover · Story / reel cover 1080×1920"
+ *  said the same thing twice, and "Tri-fold on Letter landscape (roll fold, 3.625 in tuck panel)" was printer jargon on a
+ *  choose-a-template card). The piece's type, then its size without the printer's parenthesis; where the size's own words repeat
+ *  the type's, only its measurements. The fold geometry stays where it is used: the editor's fold map and print check. */
+function galleryCardSub(typeLabel: string, sizeLabel: string): string {
+  const size = sizeLabel.replace(/\s*\([^)]*\)\s*/g, " ").trim()
+  const dims = /\d[\d.]*\s*[×:x]\s*\d[\d.]*(\s*in)?$/.exec(size)?.[0] ?? null
+  const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4)
+  const typeWords = new Set(words(typeLabel))
+  const repeats = words(size.replace(dims ?? "", "")).some((w) => typeWords.has(w))
+  return `${typeLabel} · ${repeats && dims ? dims.trim() : size}`
+}
+/** PURE — the card's sample tag: every sample the thumbnail DREW, named once ("Sample listing and photos"); none drawn, no tag. */
+function galleryTag(t: { sampleListing: boolean; sampleFigures?: boolean; samplePhotos: boolean }): string | null {
+  const parts = [t.sampleListing ? "listing" : null, t.sampleFigures ? "figures" : null, t.samplePhotos ? "photos" : null].filter((x): x is string => !!x)
+  if (!parts.length) return null
+  return `Sample ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`}`
+}
 function TemplateGrid({ items, brand, listing, busy, onPick, samplePhotos = null }: { items: Array<{ id: string; label: string; sub: string; doc: DesignDocument }>; brand: DesignBrand; listing: DesignListingFacts | null; busy: boolean; onPick: (id: string) => void; samplePhotos?: SamplePhotos | null }) {
   const origin = typeof window === "undefined" ? "" : window.location.origin
   return (
@@ -2419,7 +2543,9 @@ function TemplateGrid({ items, brand, listing, busy, onPick, samplePhotos = null
               <span className="text-xs text-muted-foreground">{t.sub}</span>
               {/* the tag sits under the piece, never over it, so it cannot hide a heading */}
               {/* round QZ (lane FD): the tag says "Sample photos" only when a sample photograph was drawn in this card */}
-              {thumb.sampleListing || thumb.samplePhotos ? <span className="mt-auto w-fit rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{thumb.sampleListing ? "Sample listing" : "Sample photos"}</span> : null}
+              {/* round QZ pass 2 (lane FQ2): it names EVERY sample the card draws and nothing it does not — the newsletter, which prints
+                  no listing, was tagged "Sample listing" under a banner naming the real one (reviewer S2) */}
+              {galleryTag(thumb) ? <span className="mt-auto w-fit rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{galleryTag(thumb)}</span> : null}
             </button>
           </li>
         )
@@ -2430,10 +2556,13 @@ function TemplateGrid({ items, brand, listing, busy, onPick, samplePhotos = null
 
 // ── the round Z review repairs, driven by their guard (C2 merge base, C4 restore conflict, C8 radio keys, C7 slider token) ──────
 /** The conflict rules and two controls this editor renders, handed to scripts/wave159-zrc-guard.ts so it drives the SAME code.
- *  @proofSeam test:wave159-zrc (wave 159 round Z review repair), test:wave159-qt (round QZ, the gallery) and test:wave159-fd (round QZ, the export gate and the modal) drive designStudioEditorProofSeam directly on fixture inputs; its production caller is in this file. */
+ *  @proofSeam test:wave159-zrc (wave 159 round Z review repair), test:wave159-qt (round QZ, the gallery) and test:wave159-fd (round QZ, the export gate and the modal) and test:wave159-fq2 (round QZ pass 2, the gallery photos, tags and review banner) drive designStudioEditorProofSeam directly on fixture inputs; its production caller is in this file. */
 export const designStudioEditorProofSeam = { mergeForConflict, conflictAfterRefusal, restoreConflict, conflictChoices, CHOICE_LABEL, radioKeyDown, rovingStop, Seg, Slider, Swatches,
   // round QZ (lane QT): the gallery as the studio shows it — test:wave159-qt renders it to static markup and reads its thumbnails
   GalleryView,
   // round QZ (lane FD): test:wave159-fd renders the export controls with and without blockers, and drives the modal's inert walk
   // on a plain object tree
-  ExportControls, inertOutside }
+  ExportControls, inertOutside,
+  // round QZ pass 2 (lane FQ2): test:wave159-fq2 drives the sample-photo effect through React's development double-run, the card's
+  // second line and sample tag, the review view's width banner and its blocker lines, and the dialogs' own Tab order
+  sampleGalleryPhotosEffect, galleryCardSub, galleryTag, reviewCanDo, blockerLine, holdInertOutside, dialogTabStops, nextDialogStop }

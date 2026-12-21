@@ -18,6 +18,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, FileText, Home, BarChart, Megaphone, Calendar, ListChecks } from "lucide-react"
+// round QZ pass 2 (lane FQ2): the TITLED cover reads the two rules that already exist — the masthead's palette (the tenant's primary
+// with whichever ink reads better on it, else the neutral) and the tenant's initials when no logo is on file — never a third copy
+import { mastheadPalette } from "@/lib/kernel/newsletter/section-types"
+import { brandTileInitials, DEFAULT_PRODUCT_BRAND } from "@/lib/platform/product-brand"
 
 export interface Presentation {
   id:                 string
@@ -71,7 +75,13 @@ export interface Presentation {
   /** WAVE 159 (159K3): the seller's PRIVATE plan link (signed for this seller and kit version); null when it cannot be issued. */
   sellerShareUrl?: string | null
   sellerShareNote?: string | null
+  /** round QZ pass 2 (lane FQ2): what to do when no link can be issued (a status with no next step left the agent stuck) */
+  sellerShareNext?: { label: string; href: string } | null
+  /** round QZ pass 2 (lane FQ2): the brokerage's own color and https logo for the TITLED cover; null = not on file */
+  brandColor?: string | null
+  brandLogoUrl?: string | null
 }
+
 
 /** WAVE 159 (159K3): the agent's actions on this plan — the buyer's pack (buyer consultation) or the seller's private link. */
 function PresentationActions({ presentation }: { presentation: Presentation }) {
@@ -91,7 +101,12 @@ function PresentationActions({ presentation }: { presentation: Presentation }) {
       </div>
     )
   }
-  if (!presentation.sellerShareUrl) return presentation.sellerShareNote ? <span className="text-xs text-muted-foreground">{presentation.sellerShareNote}</span> : null
+  if (!presentation.sellerShareUrl) return presentation.sellerShareNote ? (
+    <span className="text-xs text-muted-foreground">
+      {presentation.sellerShareNote}
+      {presentation.sellerShareNext ? <> <Link href={presentation.sellerShareNext.href} className="font-medium text-primary underline underline-offset-2">{presentation.sellerShareNext.label}</Link></> : null}
+    </span>
+  ) : null
   return (
     <div className="flex items-center gap-2">
       <Button size="sm" variant="secondary" onClick={() => { void navigator.clipboard?.writeText(presentation.sellerShareUrl!).then(() => setNote("Copied. Send it only to the seller.")).catch(() => setNote("Copy failed — select the link instead.")) }}>
@@ -177,19 +192,27 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
       )}
 
       {/* Slide */}
-      {/* WAVE 159 QZ (lane FF): on a phone the slide is shorter and less padded (min-h 40vh, p-5) so the Back / Next row
-          lands on the first screen instead of under the bottom nav and the launchers; sm and up keep 60vh and p-12. The
-          end of the page clears the bottom nav and launchers through the shell's own clearance (app-shell.tsx). */}
+      {/* WAVE 159 QZ (lane FF): on a phone the slide is less padded (p-5) so the Back / Next row lands on the first screen
+          instead of under the bottom nav and the launchers; sm and up keep p-12. The end of the page clears the bottom nav
+          and launchers through the shell's own clearance (app-shell.tsx).
+          Round QZ pass 2 (lane FQ2): the frame keeps a SLIDE's shape — 16:9 (aspect-video), growing only when a slide's content
+          needs more — instead of a viewport-height box (min-h 60vh made the cover ~1,570 px tall in a tall window, 80% blank;
+          reviewer S3). The cover is TITLED: the brokerage's color, its logo or initials, the address, who prepared it. */}
       <div className={presentMode ? "px-8 py-12 max-w-5xl mx-auto" : "max-w-5xl mx-auto px-4 py-4 sm:py-8"}>
-        <Card className={presentMode ? "border-slate-700 bg-slate-800 text-white" : ""}>
-          <CardContent className={presentMode ? "p-8 sm:p-12 min-h-[60vh]" : "p-5 sm:p-12 min-h-[40vh] sm:min-h-[60vh]"} data-slide-card>
-            <div className="flex items-center gap-2 mb-6">
-              <Icon className={presentMode ? "h-5 w-5 text-emerald-400" : "h-5 w-5 text-emerald-600"} />
-              <h2 className={`text-xl sm:text-2xl font-semibold ${presentMode ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>
-                {slide.title}
-              </h2>
-            </div>
-            <SlideContent slide={slide} presentation={presentation} presentMode={presentMode} />
+        <Card className={`overflow-hidden ${presentMode ? "border-slate-700 bg-slate-800 text-white" : ""}`}>
+          <CardContent className={`flex aspect-video flex-col ${presentMode ? "p-8 sm:p-12" : "p-5 sm:p-12"}`} data-slide-card
+            style={slide.layout === "title" ? { background: mastheadPalette(presentation.brandColor).bg, color: mastheadPalette(presentation.brandColor).ink } : undefined}>
+            {slide.layout === "title" ? <TitleCover slide={slide} presentation={presentation} /> : (
+              <>
+                <div className="flex items-center gap-2 mb-6">
+                  <Icon className={presentMode ? "h-5 w-5 text-emerald-400" : "h-5 w-5 text-emerald-600"} />
+                  <h2 className={`text-xl sm:text-2xl font-semibold ${presentMode ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>
+                    {slide.title}
+                  </h2>
+                </div>
+                <SlideContent slide={slide} presentation={presentation} presentMode={presentMode} />
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -225,6 +248,36 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
   )
 }
 
+// ─── The cover ─────────────────────────────────────────────────────────────
+/** The TITLED cover (round QZ pass 2, lane FQ2): it fills the 16:9 frame in the brokerage's color — the brokerage's logo or its
+ *  initials, the deck's title, the address, the subtitle, who prepared it. Nothing on it is invented: no photo is drawn (the
+ *  presentation row carries no photo with a recorded right to use it), and a brokerage with no logo shows its initials. */
+function TitleCover({ slide, presentation }: { slide: Presentation["slideDeck"][number]; presentation: Presentation }) {
+  const c = (slide.content ?? {}) as { propertyAddress?: string; subtitle?: string }
+  const { ink } = mastheadPalette(presentation.brandColor)
+  // the tenant's initials — none at all (never the product's letter, never the agent's) when no brokerage name was read
+  const initials = presentation.brokerageName ? brandTileInitials(presentation.brokerageName, DEFAULT_PRODUCT_BRAND.name) : null
+  const address = c.propertyAddress ?? presentation.propertyAddress ?? ""
+  return (
+    <div className="flex flex-1 flex-col justify-between gap-6" data-title-cover>
+      <div className="flex items-center gap-3">
+        {presentation.brandLogoUrl ? (
+          <img src={presentation.brandLogoUrl} alt={`${presentation.brokerageName ?? "Brokerage"} logo`} className="h-10 w-auto max-w-[45%] rounded bg-white/95 object-contain p-1.5 sm:h-14" />
+        ) : initials ? (
+          <span aria-hidden className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 text-base font-semibold sm:h-14 sm:w-14 sm:text-lg" style={{ borderColor: ink }}>{initials}</span>
+        ) : null}
+        {presentation.brokerageName ? <span className="text-sm font-medium sm:text-base">{presentation.brokerageName}</span> : null}
+      </div>
+      <div className="space-y-2">
+        {c.subtitle ? <p className="text-xs font-semibold uppercase tracking-wider opacity-90">{c.subtitle}</p> : null}
+        <h2 className="text-2xl font-semibold leading-tight sm:text-4xl">{slide.title}</h2>
+        {address ? <p className="text-base sm:text-2xl">{address}</p> : null}
+      </div>
+      <p className="text-sm opacity-90">Prepared by {presentation.agentName ?? "your agent"}{presentation.brokerageName ? ` · ${presentation.brokerageName}` : ""}</p>
+    </div>
+  )
+}
+
 // ─── Slide content layouts ─────────────────────────────────────────────────
 
 function SlideContent({
@@ -237,21 +290,8 @@ function SlideContent({
   const muted = presentMode ? "text-slate-300" : "text-muted-foreground"
 
   switch (slide.layout) {
-    case "title": {
-      const c = slide.content as { propertyAddress?: string; subtitle?: string }
-      return (
-        <div className="text-center py-6 sm:py-12">
-          <p className={`text-xs uppercase tracking-wider ${muted}`}>{c.subtitle ?? ""}</p>
-          <p className={`text-3xl sm:text-4xl font-semibold mt-3 ${presentMode ? "text-white" : ""}`}>
-            {c.propertyAddress ?? presentation.propertyAddress ?? ""}
-          </p>
-          <p className={`mt-6 text-sm ${muted}`}>
-            Prepared by {presentation.agentName ?? "your agent"}{presentation.brokerageName ? ` · ${presentation.brokerageName}` : ""}
-          </p>
-        </div>
-      )
-    }
-
+    // TOMBSTONE (round QZ pass 2, lane FQ2): the "title" layout no longer renders here — the cover is TitleCover above (the viewer
+    // draws it in place of the icon row and SlideContent), titled in the brokerage's color with its logo or initials.
     case "value-range": {
       const c = slide.content as { low: number; mid: number; high: number; narrative: string }
       return (
