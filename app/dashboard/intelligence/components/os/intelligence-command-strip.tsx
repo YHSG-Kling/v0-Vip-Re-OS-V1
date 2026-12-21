@@ -2,15 +2,10 @@
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import Link from "next/link"
+import { pluralize } from "@/lib/utils"
 import {
   Brain,
-  BarChart3,
-  Users,
-  Trophy,
-  Sparkles,
   AlertTriangle,
-  TrendingUp,
   Filter,
   RefreshCw,
 } from "lucide-react"
@@ -22,7 +17,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 
 interface IntelligenceCommandStripProps {
-  trustCapitalScore: number
+  /** null = not enough data to score yet (or this seat has no agent book) — said in words, never a default 50/100. */
+  trustCapitalScore: number | null
   activePatternCount: number
   onRefresh?: () => void
   onFilterChange?: (filter: string) => void
@@ -46,26 +42,30 @@ export function IntelligenceCommandStrip({
 
   return (
     <div className="flex flex-col gap-4 rounded-lg border bg-card p-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-            <Brain className="h-5 w-5 text-primary" />
+      {/* <640 px the header STACKS — title full width, the trust line below it, then the actions — so nothing squeezes
+          into a column or runs over the card's edge (wave 159 QZ, lane R5). */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+            <Brain className="h-5 w-5 text-primary" aria-hidden="true" />
           </div>
-          <div>
-            <h2 className="text-lg font-semibold">Intelligence Center</h2>
-            <p className="text-sm text-muted-foreground">
-              Trust Capital: <span className="font-medium text-foreground">{trustCapitalScore}/100</span>
-              {" | "}
-              <span className="text-amber-700">{activePatternCount} active patterns</span>
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold">Intelligence</h1>
+            <p className="text-sm text-muted-foreground" data-trust-capital={trustCapitalScore ?? "none"}>
+              Trust capital:{" "}
+              <span className="font-medium text-foreground">
+                {trustCapitalScore === null ? "not enough data yet" : `${trustCapitalScore}/100`}
+              </span>
+              {" · "}
+              <span className="text-amber-700">{pluralize(activePatternCount, "active pattern")}</span>
             </p>
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-2">
-                <Filter className="h-4 w-4" />
+              <Button variant="outline" size="sm" className="gap-2 min-h-11 sm:min-h-9">
+                <Filter className="h-4 w-4" aria-hidden="true" />
                 {filterOptions.find(f => f.value === currentFilter)?.label || "Filter"}
               </Button>
             </DropdownMenuTrigger>
@@ -81,54 +81,26 @@ export function IntelligenceCommandStrip({
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-
           {onRefresh && (
-            <Button variant="outline" size="sm" onClick={onRefresh}>
-              <RefreshCw className="h-4 w-4" />
+            <Button variant="outline" size="sm" onClick={onRefresh} aria-label="Refresh intelligence" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9">
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Link href="/dashboard/analytics">
-          <Button variant="outline" size="sm" className="gap-2">
-            <BarChart3 className="h-4 w-4" />
-            Analytics
-          </Button>
-        </Link>
-        <Link href="/dashboard/patterns">
-          <Button variant="outline" size="sm" className="gap-2">
-            <TrendingUp className="h-4 w-4" />
-            Patterns
-          </Button>
-        </Link>
-        <Link href="/dashboard/motivation">
-          <Button variant="outline" size="sm" className="gap-2">
-            <Trophy className="h-4 w-4" />
-            Leaderboard
-          </Button>
-        </Link>
-        <Link href="/dashboard/ai-quality">
-          <Button variant="outline" size="sm" className="gap-2">
-            <Sparkles className="h-4 w-4" />
-            AI Quality
-          </Button>
-        </Link>
-        <Link href="/dashboard/team">
-          <Button variant="outline" size="sm" className="gap-2">
-            <Users className="h-4 w-4" />
-            Team Heatmap
-          </Button>
-        </Link>
-
-        {activePatternCount > 5 && (
-          <Badge variant="destructive" className="ml-auto gap-1">
-            <AlertTriangle className="h-3 w-3" />
-            {activePatternCount} patterns need review
-          </Badge>
-        )}
-      </div>
+      {/* TOMBSTONE (wave 159 QZ, lane R5): the five-button row (Analytics · Patterns · Leaderboard · AI Quality · Team
+          Heatmap) is gone — a third navigation layer over the tabs below and the panels' own footers. Every destination
+          survives as a panel footer link: /dashboard/analytics → operational-insights-panel.tsx ("View Full Analytics"),
+          /dashboard/patterns → behavior-patterns-panel.tsx ("View All Patterns"), /dashboard/motivation →
+          leaderboard-panel.tsx and motivation-rail.tsx, /dashboard/ai-quality → ai-quality-panel.tsx, /dashboard/team →
+          team-heatmap-panel.tsx ("View Full Team Heatmap"). */}
+      {activePatternCount > 5 && (
+        <Badge variant="destructive" className="w-fit gap-1">
+          <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+          {activePatternCount} patterns need review
+        </Badge>
+      )}
     </div>
   )
 }

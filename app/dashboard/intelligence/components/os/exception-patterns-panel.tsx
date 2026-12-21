@@ -36,6 +36,11 @@ interface ExceptionPattern {
 
 interface ExceptionPatternsPanelProps {
   exceptions: ExceptionPattern[]
+  /** Did a pattern check ever run for this brokerage? true = the detector has written findings here before, so "no active
+   *  exception" is a result; false = no check on record ("Not checked yet"); null = that could not be read. "All clear" is
+   *  shown ONLY for true — "nobody checked" never renders as "checked and fine" (wave 159 QZ, lane R5). Omitted = true,
+   *  the old behavior, for a caller that has not been told. */
+  checked?: boolean | null
   // TOMBSTONE (orphan doctrine §1.2, hidden-wire census category c, wave 50):
   // `onResolve?: (exceptionId) => void` declared, destructured, never called
   // here or by the one caller — this panel already resolves exceptions itself
@@ -45,6 +50,7 @@ interface ExceptionPatternsPanelProps {
 
 export function ExceptionPatternsPanel({
   exceptions,
+  checked = true,
 }: ExceptionPatternsPanelProps) {
   const router = useRouter()
   const activeExceptions = exceptions.filter(e => e.status === "active")
@@ -117,19 +123,31 @@ export function ExceptionPatternsPanel({
             <Badge variant="secondary" className="text-xs">
               {activeExceptions.length} active
             </Badge>
-          ) : (
-            <Badge variant="outline" className="text-xs text-green-700">
+          ) : checked === true ? (
+            <Badge variant="outline" className="text-xs text-green-700" data-exceptions-badge="clear">
               All clear
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="text-xs text-muted-foreground" data-exceptions-badge={checked === null ? "unknown" : "unchecked"}>
+              {checked === null ? "Status unknown" : "Not checked yet"}
             </Badge>
           )}
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
         {activeExceptions.length === 0 ? (
-          <div className="py-4 text-center text-sm text-muted-foreground">
-            <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-green-600" />
-            No exceptions detected
-          </div>
+          checked === true ? (
+            <div className="py-4 text-center text-sm text-muted-foreground">
+              <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-green-600" aria-hidden="true" />
+              No exceptions detected
+            </div>
+          ) : (
+            <div className="py-4 text-center text-sm text-muted-foreground">
+              {checked === null
+                ? "Whether a pattern check has run could not be read just now — this is not an all-clear."
+                : "No pattern check has run for your brokerage yet. Exceptions appear here once the pattern detector reviews your pipeline."}
+            </div>
+          )
         ) : (
           activeExceptions.slice(0, 3).map((exception) => (
             <div

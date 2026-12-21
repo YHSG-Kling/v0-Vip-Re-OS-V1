@@ -191,7 +191,9 @@ export async function generateLenderBrief(params: {
       title: `Closing in ${days}d: ${c.property_address ?? "transaction"}`,
       body: `Currently in ${c.stage} — confirm CD ready and clear-to-close on file`,
       severity: days <= 2 ? "critical" : days <= 5 ? "high" : "medium",
-      ctas: [{ label: "Open transaction", href: `/dashboard/transactions/${c.id}` }],
+      // The lender's OWN door to the file (app/lender/underwriting/[transactionId], gated by requireLenderVendorActor).
+      // /dashboard/transactions/<id> is the brokerage staff's deal page — a vendor seat is turned away from it.
+      ctas: [{ label: "Open closing file", href: `/lender/underwriting/${c.id}` }],
     })
   }
 
@@ -531,7 +533,8 @@ async function persistBrief(
 const QUIET_DAY_LINE: Readonly<Record<string, string>> = {
   "compliance officer": "Quiet day — nothing is waiting on a compliance decision. Good time to review policies or upcoming certification renewals.",
   "transaction coordinator": "Quiet day — no deadline or document needs you right now. Good time to get ahead on next week's closings.",
-  lender: "Quiet day — no loan condition or referral needs you right now. Good time to follow up on open pre-approvals.",
+  // It said "Good time to follow up on open pre-approvals" to a lender with none — the quiet line claims nothing it did not read.
+  lender: "Quiet day — no loan condition, closing or referral needs you right now.",
   vendor: "Quiet day — no job or request needs you right now. Good time to update your availability and service area.",
 }
 

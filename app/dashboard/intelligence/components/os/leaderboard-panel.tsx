@@ -82,6 +82,13 @@ export function LeaderboardPanel({
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
+        {/* An empty board SAYS so (wave 159 QZ, lane R5) — it rendered a title and a button with nothing between. */}
+        {rankings.length === 0 && !currentUserRank && (
+          <p className="py-2 text-center text-sm text-muted-foreground" data-leaderboard-empty="true">
+            No points earned {periodLabel.toLowerCase() === "this month" ? "this month" : `in ${periodLabel}`} yet. Points come
+            from closed listings, offers, referrals and vendor reviews.
+          </p>
+        )}
         {/* Top Rankings */}
         {rankings.slice(0, 5).map((entry) => (
           <div
@@ -157,6 +164,59 @@ export function LeaderboardPanel({
             <ArrowRight className="h-4 w-4" />
           </Button>
         </Link>
+      </CardContent>
+    </Card>
+  )
+}
+
+/**
+ * The right-rail card for a seat WITHOUT its own points (wave 159 QZ, lane R5). The broker owner was shown "Your Progress —
+ * 0 total points · Unranked · Progress to Bronze · Earn points by: Close a listing +100", an agent's gamification card for a
+ * person who never earns points. A tenant admin is shown the brokerage's top three agents of the period instead, from the
+ * same board the Leaderboard panel above reads (getLeaderboard, scope "brokerage"). Presentational: no I/O. It lives in this
+ * module, beside the panel whose rows it summarizes, rather than in a file of its own: the app import graph's union budget
+ * (scripts/proxy-graph-budget-guard.ts APP_UNION_GRAPH_BUDGET) stood at exactly its cap when this card was written.
+ */
+export function TopAgentsCard({
+  rankings,
+  periodLabel,
+}: {
+  rankings: ReadonlyArray<{ rank: number; agentId: string; agentName: string; points: number; metricValue: number }>
+  periodLabel: string
+}) {
+  const top = rankings.slice(0, 3)
+  const period = periodLabel.toLowerCase() === "this month" ? "this month" : `in ${periodLabel}`
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Trophy className="h-4 w-4 text-primary" aria-hidden="true" />
+          Top agents {period}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {top.length === 0 ? (
+          <p className="text-sm text-muted-foreground" data-top-agents-empty="true">
+            No points earned {period} yet. Agents earn points for closed listings, offers, referrals and vendor reviews.
+          </p>
+        ) : (
+          <ol className="space-y-2" data-top-agents="rows">
+            {top.map((r) => (
+              <li key={r.agentId} className="flex items-center justify-between gap-2 text-sm">
+                <span className="font-medium">
+                  #{r.rank} {r.agentName || "Unnamed agent"}
+                </span>
+                <span className="text-muted-foreground">{r.metricValue.toLocaleString()} pts</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        <Button asChild variant="outline" size="sm" className="w-full gap-2 min-h-11 sm:min-h-9">
+          <Link href="/dashboard/motivation">
+            Open the full leaderboard
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        </Button>
       </CardContent>
     </Card>
   )

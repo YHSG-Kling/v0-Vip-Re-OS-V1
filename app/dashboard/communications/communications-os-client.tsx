@@ -8,7 +8,7 @@ import { ResponsePressurePanel } from "@/app/dashboard/communications/components
 import { SentimentUrgencyPanel } from "@/app/dashboard/communications/components/os/sentiment-urgency-panel"
 import { SequenceExecutionPanel } from "@/app/dashboard/communications/components/os/sequence-execution-panel"
 import { AiReplyCoachPanel } from "@/app/dashboard/communications/components/os/ai-reply-coach-panel"
-
+import type { PanelEmptyState } from "@/app/dashboard/communications/components/os/response-pressure-panel"
 
 import { ConversationActionPanel } from "./components/os/conversation-action-panel"
 import { CommunicationHealthPanel } from "./components/os/communication-health-panel"
@@ -103,10 +103,12 @@ interface InboxStats {
   totalUnread: number
   emailUnread: number
   smsUnread: number
-  voicemailCount: number
+  /** null: voicemail is not tracked for this inbox — shown as "—", never as a reassuring 0. */
+  voicemailCount: number | null
   urgentCount: number
-  avgResponseTime: number
-  responseTimeTrend: "up" | "down" | "stable"
+  /** Minutes, from the messages ledger (lib/intelligence/conversation-insights.ts averageReplyMinutes); null when no reply was measured in the window. */
+  avgResponseTime: number | null
+  responseTimeTrend: "up" | "down" | "stable" | null
   oldestUnreadHours: number
   // Social media stats
   socialChannels?: SocialChannelCount[]
@@ -130,6 +132,8 @@ interface CommunicationsOSClientProps {
    *  messages ledger; null when the read was refused, rendered as unavailable
    *  rather than as zeros). */
   outboundStats?: { total: number; sms: number; email: number; call: number } | null
+  /** What each empty panel says — the cause and the next step, decided by the page from what it read. */
+  emptyStates?: { pressure?: PanelEmptyState; sentiment?: PanelEmptyState; sequences?: PanelEmptyState }
 }
 
 export function CommunicationsOSClient({
@@ -145,6 +149,7 @@ export function CommunicationsOSClient({
   inboxStats,
   connectedSocialAccounts = [],
   outboundStats = null,
+  emptyStates = {},
 }: CommunicationsOSClientProps) {
   const router = useRouter()
   const [selectedConversation, setSelectedConversation] = useState<PressureItem | null>(null)
@@ -332,7 +337,8 @@ export function CommunicationsOSClient({
         {/* Outbound volume strip — last 30 days, from the messages ledger */}
         {outboundStats && (
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border bg-card px-4 py-2 text-sm">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Sent (30d)</span>
+            {/* The ledger count is every message in the window, both directions — so it is labeled "messages", not "sent". */}
+            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Messages (30d)</span>
             <span><span className="font-semibold">{outboundStats.total}</span> total</span>
             <span className="text-muted-foreground">{outboundStats.email} email</span>
             <span className="text-muted-foreground">{outboundStats.sms} SMS</span>
@@ -348,6 +354,7 @@ export function CommunicationsOSClient({
             onReply={handleReply}
             onGenerateResponse={handleGenerateResponse}
             onMarkRead={handleMarkRead}
+            empty={emptyStates.pressure}
           />
 
           {/* Sentiment & Urgency Panel */}
@@ -355,6 +362,7 @@ export function CommunicationsOSClient({
             items={sentimentItems}
             onViewConversation={handleViewConversation}
             onPrioritize={handlePrioritize}
+            empty={emptyStates.sentiment}
           />
 
           {/* Sequence Execution Panel */}
@@ -365,6 +373,7 @@ export function CommunicationsOSClient({
             onSkipStep={handleSkipStep}
             onRemove={handleRemoveEnrollment}
             onViewSequence={handleViewSequence}
+            empty={emptyStates.sequences}
           />
         </div>
 
