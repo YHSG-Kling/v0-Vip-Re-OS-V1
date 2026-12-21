@@ -107,7 +107,7 @@ interface DerivedConversationAnalytics {
 // PURE: no I/O. A thread with no such transition has no measurement — the result is null, never 0.
 
 /** Message senders that are the AGENT side of a thread; every other sender (contact, client, lead, vendor) is the contact side. */
-export const AGENT_SIDE_SENDERS: ReadonlySet<string> = new Set(["agent", "ai_assistant", "system"])
+const AGENT_SIDE_SENDERS: ReadonlySet<string> = new Set(["agent", "ai_assistant", "system"])
 
 export interface ReplyGapMessage {
   sender_type?: string | null
@@ -117,14 +117,14 @@ export interface ReplyGapMessage {
 }
 
 /** The side a message is on. sender_type decides when recorded; otherwise an OUTBOUND message is the agent side. */
-export function isAgentSide(m: ReplyGapMessage): boolean {
+function isAgentSide(m: ReplyGapMessage): boolean {
   const sender = (m.sender_type ?? "").trim()
   if (sender) return AGENT_SIDE_SENDERS.has(sender)
   return m.direction === "outbound"
 }
 
 /** Seconds between each contact-side message and the agent-side message that directly follows it (one thread, oldest first). */
-export function replyGapsSeconds(thread: readonly ReplyGapMessage[]): number[] {
+function replyGapsSeconds(thread: readonly ReplyGapMessage[]): number[] {
   const gaps: number[] = []
   for (let i = 1; i < thread.length; i++) {
     const prev = thread[i - 1]

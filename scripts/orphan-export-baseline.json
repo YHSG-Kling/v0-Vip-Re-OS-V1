@@ -29,6 +29,7 @@
     "app/dashboard/isa/components/speed-to-lead-panel.tsx": 1,
     "app/dashboard/listings/[id]/showings/showings-client.tsx": 1,
     "app/leads/lead-desk-view.tsx": 1,
+    "app/lender/components/os/lender-pipeline-panel.tsx": 2,
     "app/newsletters/newsletters-client.tsx": 1,
     "app/newsletters/subscribers-panel.tsx": 1,
     "lib/acquisition-plays/moving-corridor.ts": 1,
@@ -237,6 +238,7 @@
     "lib/intelligence/brokerage-pnl.ts": 2,
     "lib/intelligence/career-architect.ts": 2,
     "lib/intelligence/curriculum-board.ts": 1,
+    "lib/intelligence/daily-briefing-generator.ts": 1,
     "lib/intelligence/decision-velocity.ts": 1,
     "lib/intelligence/deliverables-summary.ts": 2,
     "lib/intelligence/dry-run-cockpit.ts": 1,
@@ -668,7 +670,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14713,
+  "census": 14767,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -694,7 +696,7 @@
     "app/actions/admin/agent-360.ts": 3,
     "app/actions/admin/agent-assistant-tool-calls.ts": 2,
     "app/actions/admin/agent-profile.ts": 2,
-    "app/actions/admin/assignment-rules.ts": 3,
+    "app/actions/admin/assignment-rules.ts": 4,
     "app/actions/admin/billing.ts": 2,
     "app/actions/admin/brokerage-intelligence-doors.ts": 3,
     "app/actions/admin/commission-agreement.ts": 4,
@@ -918,7 +920,7 @@
     "app/actions/cron-kernel.ts": 5,
     "app/actions/ctv-ads.ts": 5,
     "app/actions/custom-domains.ts": 12,
-    "app/actions/custom-video.ts": 5,
+    "app/actions/custom-video.ts": 6,
     "app/actions/data-health.ts": 4,
     "app/actions/deal-autopsies.ts": 1,
     "app/actions/deal-health-actions.ts": 2,
@@ -1121,7 +1123,7 @@
     "app/actions/quarterly-review.ts": 1,
     "app/actions/recruiting-roi.ts": 10,
     "app/actions/referrals/agent-referral-actions.ts": 2,
-    "app/actions/referrals/referral-actions.ts": 7,
+    "app/actions/referrals/referral-actions.ts": 8,
     "app/actions/referrals/referral-appreciation.ts": 3,
     "app/actions/repair-negotiation-copilot.ts": 2,
     "app/actions/reporting-kernel.ts": 10,
@@ -1880,8 +1882,9 @@
     "app/components/features/offers/offer-document-panel.tsx": 1,
     "app/components/features/offers/offer-workspace.tsx": 1,
     "app/components/features/onboarding/AISetupAssistant.tsx": 1,
+    "app/components/features/portal/ai/PortalChatLauncher.tsx": 1,
     "app/components/features/portal/base/PortalNav.tsx": 1,
-    "app/components/features/portal/portal-facts.ts": 6,
+    "app/components/features/portal/portal-facts.ts": 9,
     "app/components/features/transactions/repair-copilot-panel.tsx": 1,
     "app/components/features/video/VideosDashboard.tsx": 4,
     "app/components/financials/CapProgressBar.tsx": 1,
@@ -1963,6 +1966,7 @@
     "app/components/portal/DealTeamCard.tsx": 1,
     "app/components/portal/DocumentUploadDialog.tsx": 1,
     "app/components/portal/FitBadge.tsx": 2,
+    "app/components/portal/HomeCover.tsx": 2,
     "app/components/portal/HomeValueReportCard.tsx": 1,
     "app/components/portal/LessonCard.tsx": 2,
     "app/components/portal/LessonDetailDrawer.tsx": 1,
@@ -2140,7 +2144,7 @@
     "app/dashboard/admin/command-center/command-center-client.tsx": 5,
     "app/dashboard/admin/command-center/coverage-card.tsx": 1,
     "app/dashboard/admin/command-center/earned-autonomy-panel.tsx": 1,
-    "app/dashboard/admin/command-center/exceptions-first-panel.tsx": 8,
+    "app/dashboard/admin/command-center/exceptions-first-panel.tsx": 9,
     "app/dashboard/admin/command-center/manager-activity-feed.tsx": 1,
     "app/dashboard/admin/command-center/manager-talk-feed.tsx": 1,
     "app/dashboard/admin/command-center/missions-card.tsx": 1,
@@ -2449,7 +2453,7 @@
     "app/dashboard/intelligence/components/os/behavior-patterns-panel.tsx": 1,
     "app/dashboard/intelligence/components/os/exception-patterns-panel.tsx": 1,
     "app/dashboard/intelligence/components/os/intelligence-command-strip.tsx": 1,
-    "app/dashboard/intelligence/components/os/leaderboard-panel.tsx": 1,
+    "app/dashboard/intelligence/components/os/leaderboard-panel.tsx": 2,
     "app/dashboard/intelligence/components/os/motivation-rail.tsx": 1,
     "app/dashboard/intelligence/components/os/operational-insights-panel.tsx": 1,
     "app/dashboard/intelligence/components/os/pattern-radar.tsx": 1,
@@ -2863,7 +2867,7 @@
     "app/leads/components/StaleLeadQueue.tsx": 1,
     "app/leads/lead-desk-view.tsx": 7,
     "app/lender/components/os/lender-command-strip.tsx": 1,
-    "app/lender/components/os/lender-pipeline-panel.tsx": 1,
+    "app/lender/components/os/lender-pipeline-panel.tsx": 3,
     "app/lender/documents/issuer-correction-button.tsx": 2,
     "app/lender/underwriting/[transactionId]/lender-closing-file-forms.tsx": 1,
     "app/lib/listing-utils.ts": 1,
@@ -3009,7 +3013,7 @@
     "app/team/[slug]/page.tsx": 1,
     "app/title/closing/new/closing-appointment-form.tsx": 1,
     "app/title/components/os/title-command-strip.tsx": 1,
-    "app/title/components/os/title-operations-panel.tsx": 1,
+    "app/title/components/os/title-operations-panel.tsx": 5,
     "app/title/orders/title-order-row.tsx": 1,
     "app/trust/page.tsx": 1,
     "app/types/auth.ts": 1,
@@ -3163,7 +3167,7 @@
     "lib/agreements/agent-agreements.ts": 11,
     "lib/agreements/referral-agreements.ts": 2,
     "lib/agreements/session-actor.ts": 1,
-    "lib/ai/ai-error.ts": 3,
+    "lib/ai/ai-error.ts": 4,
     "lib/ai/content-features.ts": 2,
     "lib/ai/cost-tracking.ts": 7,
     "lib/ai/fair-use.ts": 2,
@@ -3323,10 +3327,11 @@
     "lib/brand-template-registry/brand-requirements.ts": 5,
     "lib/brand-template-registry/registry-logger.ts": 8,
     "lib/brand-template-registry/template-classifier.ts": 5,
-    "lib/branding/business-registration.ts": 14,
+    "lib/branding/business-registration.ts": 16,
     "lib/branding/formality.ts": 1,
     "lib/branding/platform-rights-notice.ts": 2,
     "lib/branding/resolve-brand-context.ts": 1,
+    "lib/branding/tenant-mark.ts": 4,
     "lib/brokerage/compliance-identity.ts": 6,
     "lib/brokerage/get-brokerage-settings.ts": 22,
     "lib/brokerage/get-default-commission-structure.ts": 1,
@@ -3508,6 +3513,7 @@
     "lib/compliance/raise-offer-flag.ts": 4,
     "lib/compliance/required-doc-presets.ts": 3,
     "lib/compliance/required-documents.ts": 9,
+    "lib/compliance/review-coverage.ts": 1,
     "lib/compliance/signature-completeness.ts": 1,
     "lib/compliance/team-checklist-carry.ts": 2,
     "lib/compliance/trid-disclosure-clock-evidence.ts": 6,
@@ -3535,7 +3541,7 @@
     "lib/connections/zoom.ts": 24,
     "lib/constants/index.ts": 3,
     "lib/constants/us-states.ts": 1,
-    "lib/contact-pipeline/contact-capture.ts": 7,
+    "lib/contact-pipeline/contact-capture.ts": 10,
     "lib/contact-pipeline/staff-consent-attestation.ts": 3,
     "lib/contact-promotion/acquisition-cost.ts": 1,
     "lib/contact-promotion/contact-creator.ts": 3,
@@ -3605,7 +3611,7 @@
     "lib/db/best-effort.ts": 1,
     "lib/deal-health/category-weights.ts": 2,
     "lib/deal-health/health-scorer.ts": 1,
-    "lib/design-studio/design-document.ts": 72,
+    "lib/design-studio/design-document.ts": 73,
     "lib/design-studio/design-store.ts": 14,
     "lib/design-studio/gallery-link.ts": 2,
     "lib/design-studio/template-copy.ts": 2,
@@ -3621,7 +3627,7 @@
     "lib/did/live-session-metering.ts": 12,
     "lib/did/platform-live-agent.ts": 5,
     "lib/did/result-url-rehost-sweep.ts": 1,
-    "lib/did/speech-route.ts": 18,
+    "lib/did/speech-route.ts": 19,
     "lib/did/voice-consent.ts": 12,
     "lib/did/webhook.ts": 3,
     "lib/direct-mail/address-suppression.ts": 4,
@@ -3783,6 +3789,7 @@
     "lib/fatigue/recovery-generator.ts": 1,
     "lib/finance/accounting-egress.ts": 4,
     "lib/finance/auto-dispute.ts": 2,
+    "lib/finance/brokerage-books-figures.ts": 9,
     "lib/finance/brokerage-earnings-writer.ts": 2,
     "lib/finance/cap-crush.ts": 2,
     "lib/finance/cap-progress.ts": 2,
@@ -3892,9 +3899,9 @@
     "lib/intelligence/buyer-stall-predictor.ts": 1,
     "lib/intelligence/career-architect.ts": 3,
     "lib/intelligence/coaching-engine.ts": 1,
-    "lib/intelligence/conversation-insights.ts": 1,
+    "lib/intelligence/conversation-insights.ts": 2,
     "lib/intelligence/curriculum-board.ts": 2,
-    "lib/intelligence/daily-briefing-generator.ts": 2,
+    "lib/intelligence/daily-briefing-generator.ts": 3,
     "lib/intelligence/decision-receipts-runner.ts": 1,
     "lib/intelligence/decision-receipts.ts": 1,
     "lib/intelligence/decision-velocity.ts": 3,
@@ -4004,7 +4011,7 @@
     "lib/kernel/adapters/compliance.ts": 3,
     "lib/kernel/adapters/financial.ts": 1,
     "lib/kernel/addressing.ts": 1,
-    "lib/kernel/ads.ts": 8,
+    "lib/kernel/ads.ts": 9,
     "lib/kernel/agent-coaching.ts": 15,
     "lib/kernel/agent-identity-resolver.ts": 3,
     "lib/kernel/agent-identity.ts": 5,
@@ -4021,7 +4028,7 @@
     "lib/kernel/appointment-noshow-autopilot.ts": 4,
     "lib/kernel/appraisal-negotiation.ts": 1,
     "lib/kernel/appraiser-packet.ts": 2,
-    "lib/kernel/approval-authority.ts": 38,
+    "lib/kernel/approval-authority.ts": 39,
     "lib/kernel/approval-queue-aggregator.ts": 7,
     "lib/kernel/approval-sla.ts": 3,
     "lib/kernel/approval-sources.ts": 4,
@@ -4144,7 +4151,7 @@
     "lib/kernel/lead-acquisition-handlers.ts": 7,
     "lib/kernel/lead-intake-cockpit.ts": 6,
     "lib/kernel/lead-magnets.ts": 12,
-    "lib/kernel/lender-linkage.ts": 13,
+    "lib/kernel/lender-linkage.ts": 14,
     "lib/kernel/lifecycle-promo-policy.ts": 2,
     "lib/kernel/lifecycle.ts": 1,
     "lib/kernel/lifetime-conversion.ts": 6,
@@ -4225,7 +4232,7 @@
     "lib/kernel/reporting.ts": 11,
     "lib/kernel/reputation.ts": 5,
     "lib/kernel/resolve-event-contacts.ts": 1,
-    "lib/kernel/resolve-user-office.ts": 15,
+    "lib/kernel/resolve-user-office.ts": 16,
     "lib/kernel/resolve-user-team.ts": 6,
     "lib/kernel/resource-allocation.ts": 16,
     "lib/kernel/returning-customer.ts": 8,
@@ -4316,7 +4323,7 @@
     "lib/lead-assignment/default-assignment.ts": 1,
     "lib/lead-assignment/mailbox-owner-preference.ts": 3,
     "lib/lead-assignment/routing-profiles.ts": 2,
-    "lib/lead-assignment/rule-matcher.ts": 19,
+    "lib/lead-assignment/rule-matcher.ts": 21,
     "lib/lead-assignment/solo-agent.ts": 1,
     "lib/lead-assignment/stale-lead-detector.ts": 1,
     "lib/lead-assignment/tier-routing.ts": 1,
@@ -4869,6 +4876,7 @@
     "lib/referrals/referral-reciprocity.ts": 3,
     "lib/referrals/referral-record.ts": 1,
     "lib/referrals/referral-status.ts": 4,
+    "lib/referrals/referred-person.ts": 3,
     "lib/relocation/pcs-planner.ts": 1,
     "lib/relocation/pcs-portal-door.ts": 2,
     "lib/remotion/bundle-cache.ts": 1,
@@ -5023,6 +5031,7 @@
     "lib/transactions/contract-terms.ts": 4,
     "lib/transactions/coordination-status.ts": 3,
     "lib/transactions/deadline-monitor.ts": 2,
+    "lib/transactions/deal-health-band.ts": 2,
     "lib/transactions/deal-type-resolver.ts": 2,
     "lib/transactions/deal-vendor-notify.ts": 3,
     "lib/transactions/deal-vendor-targets.ts": 1,
@@ -5125,7 +5134,7 @@
     "lib/video/listing-promo-reactor.ts": 1,
     "lib/video/living-video-sweep.ts": 2,
     "lib/video/living-video.ts": 6,
-    "lib/video/media-variant-contract.ts": 7,
+    "lib/video/media-variant-contract.ts": 8,
     "lib/video/memory-video-composition.ts": 7,
     "lib/video/memory-video-gate.ts": 5,
     "lib/video/memory-video-render.ts": 1,
@@ -5168,7 +5177,7 @@
     "lib/video/video-plays.ts": 8,
     "lib/video/video-qr.ts": 2,
     "lib/video/video-render-hold.ts": 3,
-    "lib/video/video-staging.ts": 13,
+    "lib/video/video-staging.ts": 14,
     "lib/video/video-status.ts": 2,
     "lib/video/video-thumbnail-embed.ts": 1,
     "lib/video/viral-script-share.ts": 1,
@@ -5429,7 +5438,8 @@
     "app/actions/admin/assignment-rules.ts": [
       "saveAssignmentRuleAction",
       "toggleAssignmentRuleAction",
-      "deleteAssignmentRuleAction"
+      "deleteAssignmentRuleAction",
+      "previewFallbackAssigneeAction"
     ],
     "app/actions/admin/billing.ts": [
       "calculateOverageExposureAction",
@@ -6970,6 +6980,7 @@
       "checkPresenceDomainProofAction"
     ],
     "app/actions/custom-video.ts": [
+      "getDescribeVideoSetupAction",
       "previewDescribedVideoAction",
       "createDescribedVideoAction",
       "listVideoTopicPoolAction",
@@ -8408,7 +8419,8 @@
       "sendReferralThankYou",
       "createPartner",
       "deletePartner",
-      "listPartnersWithReferrals"
+      "listPartnersWithReferrals",
+      "listReferrerChoices"
     ],
     "app/actions/referrals/referral-appreciation.ts": [
       "setReferralAppreciationSettingAction",
@@ -11476,12 +11488,18 @@
     "app/components/features/onboarding/AISetupAssistant.tsx": [
       "AISetupAssistant"
     ],
+    "app/components/features/portal/ai/PortalChatLauncher.tsx": [
+      "CallMeBackButton"
+    ],
     "app/components/features/portal/base/PortalNav.tsx": [
       "activePortalNavHref"
     ],
     "app/components/features/portal/portal-facts.ts": [
       "bedsBathsOf",
+      "buyerCriteria",
       "buyerSearchFacts",
+      "homeFitForBuyer",
+      "sellerListingActivity",
       "fillWidgetsFromSearchFacts",
       "listingMarketLine",
       "sellerVendorTeam",
@@ -11744,6 +11762,10 @@
     "app/components/portal/FitBadge.tsx": [
       "fitBadgeStyle",
       "FitBadge"
+    ],
+    "app/components/portal/HomeCover.tsx": [
+      "TenantMarkBadge",
+      "HomeCover"
     ],
     "app/components/portal/HomeValueReportCard.tsx": [
       "HomeValueReportCard"
@@ -12322,6 +12344,7 @@
       "nextActionVerdictFor",
       "handledAutomaticallyFor",
       "workspaceSignals",
+      "setupLeadFor",
       "ExceptionsFirstPanel",
       "AuthorityInspectorPanel"
     ],
@@ -13264,7 +13287,8 @@
       "IntelligenceCommandStrip"
     ],
     "app/dashboard/intelligence/components/os/leaderboard-panel.tsx": [
-      "LeaderboardPanel"
+      "LeaderboardPanel",
+      "TopAgentsCard"
     ],
     "app/dashboard/intelligence/components/os/motivation-rail.tsx": [
       "MotivationRail"
@@ -14603,7 +14627,9 @@
       "LenderCommandStrip"
     ],
     "app/lender/components/os/lender-pipeline-panel.tsx": [
-      "LenderPipelinePanel"
+      "lenderPipelineMetrics",
+      "LenderPipelinePanel",
+      "LenderPipelineMetricsView"
     ],
     "app/lender/documents/issuer-correction-button.tsx": [
       "IssuerCorrectionButton",
@@ -15048,7 +15074,11 @@
       "TitleCommandStrip"
     ],
     "app/title/components/os/title-operations-panel.tsx": [
-      "TitleOperationsPanel"
+      "titleFileBucket",
+      "titleFileBuckets",
+      "titleBanner",
+      "TitleOperationsPanel",
+      "openFileCount"
     ],
     "app/title/orders/title-order-row.tsx": [
       "TitleOrderRow"
@@ -15755,7 +15785,8 @@
     "lib/ai/ai-error.ts": [
       "isAiBillingError",
       "isAiConfigError",
-      "friendlyAiError"
+      "friendlyAiError",
+      "plainAiOffLine"
     ],
     "lib/ai/content-features.ts": [
       "contentFeatureForType",
@@ -16925,7 +16956,9 @@
       "validateBusinessRegistrationInput",
       "pickRepresentative",
       "repTitleForUserType",
-      "loadBusinessRegistrationSources"
+      "loadBusinessRegistrationSources",
+      "registrationBlockers",
+      "registrationOptionLabel"
     ],
     "lib/branding/formality.ts": [
       "normalizeFormalityLevel"
@@ -16936,6 +16969,12 @@
     ],
     "lib/branding/resolve-brand-context.ts": [
       "resolveBrandContext"
+    ],
+    "lib/branding/tenant-mark.ts": [
+      "tenantInitials",
+      "safeBrandColor",
+      "readableTextOn",
+      "tenantMarkFrom"
     ],
     "lib/brokerage/compliance-identity.ts": [
       "resolveBrokerageComplianceIdentity",
@@ -18010,6 +18049,9 @@
       "loadChecklistRules",
       "checklistRulesForDeal"
     ],
+    "lib/compliance/review-coverage.ts": [
+      "complianceWindowReviewed"
+    ],
     "lib/compliance/signature-completeness.ts": [
       "evaluateExecution"
     ],
@@ -18201,7 +18243,10 @@
     ],
     "lib/contact-pipeline/contact-capture.ts": [
       "resolveCapturedLanguage",
+      "findCaptureCandidates",
       "captureContact",
+      "closeLeadsOntoContact",
+      "findOpenLeadsForPerson",
       "captureConsentedContact",
       "situationFromBody",
       "resolveConsentBrand",
@@ -18652,6 +18697,7 @@
       "mergeDesignDocuments",
       "diffDesignDocuments",
       "designGalleryOrder",
+      "designWithoutMissingLogo",
       "designGalleryThumbnail",
       "newLayer",
       "designFolds",
@@ -18787,7 +18833,8 @@
       "avatarRenderPath",
       "stampSpeechPlan",
       "planBooks",
-      "voiceSourceRows"
+      "voiceSourceRows",
+      "twinVoiceNow"
     ],
     "lib/did/voice-consent.ts": [
       "grantRowIsLive",
@@ -19796,6 +19843,17 @@
       "summarizeBlockerDiscrepancies",
       "autoDetectCommissionDispute"
     ],
+    "lib/finance/brokerage-books-figures.ts": [
+      "monthWord",
+      "monthTick",
+      "brokerageBooksFigures",
+      "brokerageBooksActions",
+      "bannerFromActions",
+      "ledgerProductionByOffice",
+      "sixMonthForecast",
+      "marginTrendPoints",
+      "expenseCell"
+    ],
     "lib/finance/brokerage-earnings-writer.ts": [
       "foldCommissionRows",
       "runBrokerageEarningsRollup"
@@ -20430,6 +20488,7 @@
       "getBuyerCoaching"
     ],
     "lib/intelligence/conversation-insights.ts": [
+      "averageReplyMinutes",
       "updateConversationMemory"
     ],
     "lib/intelligence/curriculum-board.ts": [
@@ -20438,7 +20497,8 @@
     ],
     "lib/intelligence/daily-briefing-generator.ts": [
       "generateDailyBriefing",
-      "markBriefingOpened"
+      "markBriefingOpened",
+      "taskDueWords"
     ],
     "lib/intelligence/decision-receipts-runner.ts": [
       "getContactDecisionReceipts"
@@ -20975,7 +21035,8 @@
       "syncAudience",
       "previewAudienceResolution",
       "createAudienceSegment",
-      "adCampaignLaunchCapability"
+      "adCampaignLaunchCapability",
+      "presentAdsKpis"
     ],
     "lib/kernel/agent-coaching.ts": [
       "composeCoachingBrief",
@@ -21133,6 +21194,7 @@
       "decideMachineRelease",
       "gatherMachineReleaseFacts",
       "machineGrantCoversSend",
+      "machineGrantSignerPermitted",
       "loadAuthorityControls",
       "marketingAssetFingerprint",
       "marketingScopeKey"
@@ -22058,6 +22120,7 @@
       "lenderVendorUserIds",
       "lenderVendorTransactionIds",
       "titleVendorTransactionIds",
+      "vendorAssignedTransactionIds",
       "resolveTitleVendorForTransaction",
       "linkLenderVendorToTransaction",
       "recordLenderReferral",
@@ -22690,6 +22753,7 @@
       "resolveViewerHierarchy",
       "resolveRecordGateScope",
       "resolveRecordOffice",
+      "resolveAssignedRecordOffice",
       "recordInScope",
       "loadOfficeDirectory",
       "resolveSeatPayer",
@@ -23421,6 +23485,8 @@
       "rankAgentsForClient",
       "effectiveAgentPool",
       "teamScopeAllows",
+      "routingStepsInForce",
+      "stepListWords",
       "previewRuleRouting",
       "parseTerritoryRoutingTerms",
       "parseTerritoryRoutingPolicy",
@@ -26829,6 +26895,11 @@
       "referralStatusBadgeClass",
       "canAdvanceReferral"
     ],
+    "lib/referrals/referred-person.ts": [
+      "landReferredPerson",
+      "referrerCustomerAgentId",
+      "promoteReferralLeadOnDirectContact"
+    ],
     "lib/relocation/pcs-planner.ts": [
       "planRelocation"
     ],
@@ -27705,6 +27776,10 @@
       "checkTransactionDeadlines",
       "raiseMilestoneOverdue"
     ],
+    "lib/transactions/deal-health-band.ts": [
+      "dealHealthBand",
+      "dealNeedsAttention"
+    ],
     "lib/transactions/deal-type-resolver.ts": [
       "buyerStageShowsRepresentation",
       "resolveDealType"
@@ -28324,6 +28399,7 @@
       "decidePlatformVariant",
       "mediaEgressVerdict",
       "planPlacementSet",
+      "twinPresenterReadiness",
       "planVideoStudio",
       "validateStudioCut",
       "studioCutOf"
@@ -28625,6 +28701,7 @@
       "stagedPublicationVerdict",
       "onCameraSubjectsOf",
       "verifyOnCameraReleases",
+      "readVideoAgentUserId",
       "recordOnCameraRelease",
       "readOnCameraReleaseOwnership",
       "revokeOnCameraRelease",
