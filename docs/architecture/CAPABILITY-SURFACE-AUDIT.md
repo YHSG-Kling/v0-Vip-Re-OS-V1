@@ -6,7 +6,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 
 **Verdicts.** BUILT — the screen reaches a data path. PARTIAL — it reaches one and says honestly that a part is not available / not configured. UNWIRED — interactive controls, no data path. STATIC — informational, no controls, no data (not a defect). REDIRECT — an alias that lands elsewhere. MISSING — no page serves the href. Dead CONTROLS inside a BUILT screen are `test:ui-wiring-census`'s (hard zero on every journey); page role gates are `test:page-role-gate-roster`'s; colour contrast is `test:ui-palette-contrast`'s.
 
-**Totals:** 913 role-surfaces — BUILT 809 · PARTIAL 87 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
+**Totals:** 914 role-surfaces — BUILT 810 · PARTIAL 87 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
 
 ## Role × domain (B = BUILT, P = PARTIAL, U = UNWIRED, S = STATIC, R = REDIRECT, M = MISSING; **GAP** = ruling 18 expects this level here and no surface exists; · = not expected, none)
 
@@ -29,7 +29,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 | compliance · approvals | B4 | · | B12 P2 S1 | B8 S1 | B3 | · | B4 | B12 P1 S1 | · | · |
 | financials · billing | B9 P1 | · | B11 P1 | B7 | B6 | · | · | · | B1 | B4 |
 | operations · managers · reports | B43 P8 R1 | · | B32 P6 | B7 P2 | B12 P2 | · | B2 | · | · | P1 |
-| settings · people · support | B7 P2 | · | B28 P6 S1 | B15 | B20 P3 | B3 | B4 | B5 P1 | B2 | B3 |
+| settings · people · support | B7 P2 | · | B28 P6 S1 | B15 | B20 P3 | B3 | B4 | B5 P1 | B2 | B4 |
 | (journey) agents & vendors | · | · | B2 | B2 | B2 | B1 | · | · | · | S1 |
 | (journey) compliance | B1 | · | B1 | B1 | B1 | B1 | B1 | B1 | · | · |
 | (journey) transactions & closing | · | · | · | · | · | · | · | · | · | S1 |
@@ -1268,7 +1268,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | transactions | portal ·/transaction/[transactionId] `/portal/[contactId]/transaction/[transactionId]` | `app/portal/[contactId]/transaction/[transactionId]/page.tsx` | app/actions/portal-loan-checklist.ts (loadBuyerLoanChecklist, BuyerLoanChecklist) · app/actions/transactions.ts (loadClientDashboard) | BUILT |
 | vendor marketplace | portal ·/vendors `/portal/[contactId]/vendors` | `app/portal/[contactId]/vendors/page.tsx` | app/actions/contact-vendor-booking.ts (requestContactVendorBooking, rateVendorBookingAsClient) · app/actions/vendor-respa.ts (acknowledgeVendorDisclosureAction) | BUILT |
 
-### vendors · partners (37)
+### vendors · partners (38)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
@@ -1295,6 +1295,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | portals · dashboards · login · onboarding | Title Dashboard `/title/dashboard` | `app/title/dashboard/page.tsx` | app/actions/title-portal.ts (getTitleTransactionDetail, batchConfirmTitleMilestones, batchSendTitleMilestonesToSettlement, …) · fetch /api/external-portal/documents/download | BUILT |
 | portals · dashboards · login · onboarding | Dashboard `/vendor/dashboard` | `app/vendor/dashboard/page.tsx` | app/actions/vendor-marketplace.ts (getAllVendorBookings) · app/actions/vendor-portal.ts (getVendorJobs) | BUILT |
 | settings · people · support | Settings `/lender/settings` | `app/lender/settings/page.tsx` (redirects → app/settings/general/page.tsx) | app/actions/privacy/privacy-notice.ts (getPrivacyNoticeStatusAction, recordPrivacyNoticeShownAction, acknowledgePrivacyNoticeAction, …) · app/actions/settings/global-settings-actions.ts (getGlobalSettings, getBrokerageStateAgreementAction, alignBrokerageStateSettingsAction, …) | BUILT |
+| settings · people · support | ↳ from Dashboard `/support` | `app/support/page.tsx` (redirects → app/dashboard/help/page.tsx) | app/actions/support.ts (searchHelp, listMyTickets, canRaisePlatformTicket, …) | BUILT |
 | settings · people · support | Settings `/title/settings` | `app/title/settings/page.tsx` (redirects → app/settings/general/page.tsx) | app/actions/privacy/privacy-notice.ts (getPrivacyNoticeStatusAction, recordPrivacyNoticeShownAction, acknowledgePrivacyNoticeAction, …) · app/actions/settings/global-settings-actions.ts (getGlobalSettings, getBrokerageStateAgreementAction, alignBrokerageStateSettingsAction, …) | BUILT |
 | settings · people · support | Settings `/vendor/settings` | `app/vendor/settings/page.tsx` (redirects → app/settings/general/page.tsx) | app/actions/privacy/privacy-notice.ts (getPrivacyNoticeStatusAction, recordPrivacyNoticeShownAction, acknowledgePrivacyNoticeAction, …) · app/actions/settings/global-settings-actions.ts (getGlobalSettings, getBrokerageStateAgreementAction, alignBrokerageStateSettingsAction, …) | BUILT |
 | transactions | Approvals `/lender/approvals` | `app/lender/approvals/page.tsx` | server-side read in the page tree | BUILT |

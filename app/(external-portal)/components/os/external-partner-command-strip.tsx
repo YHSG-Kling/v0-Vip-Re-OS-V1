@@ -14,6 +14,12 @@ import {
 import { useRouter } from "next/navigation"
 import { useState } from "react"
 
+const PORTAL_WORD: Record<ExternalPartnerCommandStripProps["partnerType"], string> = {
+  vendor: "Vendor portal",
+  lender: "Lender portal",
+  title: "Title portal",
+}
+
 interface ExternalPartnerCommandStripProps {
   partnerType: "vendor" | "lender" | "title"
   partnerId: string
@@ -61,11 +67,14 @@ export function ExternalPartnerCommandStrip({
     setTimeout(() => setRefreshing(false), 1000)
   }
 
+  // Below 640 px the strip STACKS and its buttons WRAP inside the card: at 390 px the one-line row pushed Pipeline /
+  // Documents / the icon buttons past the viewport (main scrolled sideways). The "Dashboard" button is gone — the strip
+  // is mounted only on the dashboard, so it linked to the page it sat on.
   return (
-    <div className="flex items-center justify-between gap-4 p-3 bg-card border rounded-lg">
-      <div className="flex items-center gap-2">
-        <LayoutDashboard className="h-4 w-4 text-muted-foreground" />
-        <span className="text-sm font-medium capitalize">{partnerType} Portal</span>
+    <div className="flex flex-col gap-2 p-3 bg-card border rounded-lg sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <LayoutDashboard className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        <span className="text-sm font-medium">{PORTAL_WORD[partnerType]}</span>
         {partnerName && (
           <Badge variant="outline" className="text-xs">
             {partnerName}
@@ -73,13 +82,7 @@ export function ExternalPartnerCommandStrip({
         )}
       </div>
 
-      <div className="flex items-center gap-1">
-        <Link href={baseRoutes[partnerType].dashboard}>
-          <Button variant="ghost" size="sm" className="h-8">
-            <LayoutDashboard className="h-4 w-4 mr-1" />
-            Dashboard
-          </Button>
-        </Link>
+      <div className="flex flex-wrap items-center gap-1">
 
         {partnerType === "vendor" && (
           <Link href={baseRoutes.vendor.jobs}>
@@ -132,9 +135,9 @@ export function ExternalPartnerCommandStrip({
         {/* /notifications is user-scoped (listNotifications keys on the signed-in
             user id), so it is the partner's own notification centre — no partner
             role gate to add, and it already exists. */}
-        <Link href="/notifications">
-          <Button variant="ghost" size="sm" className="h-8 relative" title="Notifications">
-            <Bell className="h-4 w-4" />
+        <Link href="/notifications" aria-label="Notifications">
+          <Button variant="ghost" size="sm" className="h-8 relative" title="Notifications" tabIndex={-1}>
+            <Bell className="h-4 w-4" aria-hidden="true" />
             {/* No count on the bell: pendingActions is the partner's PENDING WORK (closings /
                 jobs / orders — badged on the dashboard button above), not unread notifications,
                 and a "3" that opens an empty notification centre is a false signal. */}
@@ -148,13 +151,13 @@ export function ExternalPartnerCommandStrip({
             dashboard with messages={[]} and no onSendMessage. The control
             advertised an inbox the product does not have. */}
 
-        <Button variant="ghost" size="sm" className="h-8" onClick={handleRefresh} disabled={refreshing}>
-          <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+        <Button variant="ghost" size="sm" className="h-8" onClick={handleRefresh} disabled={refreshing} aria-label="Refresh">
+          <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
         </Button>
 
-        <Link href={baseRoutes[partnerType].settings}>
-          <Button variant="ghost" size="sm" className="h-8">
-            <Settings className="h-4 w-4" />
+        <Link href={baseRoutes[partnerType].settings} aria-label="Portal settings">
+          <Button variant="ghost" size="sm" className="h-8" tabIndex={-1}>
+            <Settings className="h-4 w-4" aria-hidden="true" />
           </Button>
         </Link>
       </div>

@@ -14,6 +14,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 // lib/crm/sync.ts syncContactCallToCRM on the tenant's own credential.
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
+import { averageReplyMinutes } from "@/lib/intelligence/conversation-insights"
 import { dispatchSms, dispatchEmail } from "@/lib/providers/dispatch"
 // Imported directly, NOT through an `as any` cast. The cast that used to sit here hid
 // five members this file calls that did not exist on the service at all — tsc could not
@@ -331,6 +332,10 @@ export async function getCommunicationStats(params?: { agentId?: string; startDa
 
     if (error) throw error
 
+    // Average reply time in the window — THE ONE reply-gap rule (lib/intelligence/conversation-insights.ts averageReplyMinutes). null when no reply was
+    // measured: the inbox says "no replies in this window", never a made-up minute count (it showed a constant 45).
+    const reply = averageReplyMinutes((data ?? []) as any[])
+
     // Calculate stats
     const stats = {
       total: data?.length || 0,
@@ -341,7 +346,9 @@ export async function getCommunicationStats(params?: { agentId?: string; startDa
         const day = new Date(c.created_at).toISOString().split('T')[0]
         acc[day] = (acc[day] || 0) + 1
         return acc
-      }, {})
+      }, {}),
+      avgResponseMinutes: reply.avgMinutes,
+      repliesMeasured: reply.replies,
     }
 
     return { success: true, stats }

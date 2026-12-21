@@ -1332,6 +1332,7 @@
     "test:wave159-fe": "tsx scripts/wave159-fe-guard.ts",
     "test:wave159-fj": "tsx scripts/wave159-fj-guard.ts",
     "test:wave159-fq7": "tsx scripts/wave159-fq7-guard.ts",
+    "test:wave159-r5-s7": "tsx scripts/wave159-r5-s7-guard.ts",
     "test:wave159-fh": "tsx scripts/wave159-fh-guard.ts",
     "test:wave159-fl": "tsx scripts/wave159-fl-guard.ts",
     "test:wave159-fb": "tsx scripts/wave159-fb-guard.ts",

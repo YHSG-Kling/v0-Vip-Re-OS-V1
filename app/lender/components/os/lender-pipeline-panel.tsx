@@ -34,14 +34,16 @@ interface PipelineApplication {
   createdAt: string | null
 }
 
-interface PipelineMetrics {
+export interface PipelineMetrics {
   totalApplications: number
   approved: number
   pending: number
   denied: number
-  approvalRate: number
+  /** null when no application has been decided yet — 0% would say every decision was a denial. */
+  approvalRate: number | null
   totalVolume: number
-  avgProcessingDays: number
+  /** null when no application has been approved yet — "0.0 days" would be a measurement of nothing. */
+  avgProcessingDays: number | null
   applications: PipelineApplication[]
   /** rows whose borrower could not be named — published beside the list, not hidden */
   unnamedBorrowers: number
@@ -52,11 +54,67 @@ const EMPTY_METRICS: PipelineMetrics = {
   approved: 0,
   pending: 0,
   denied: 0,
-  approvalRate: 0,
+  approvalRate: null,
   totalVolume: 0,
-  avgProcessingDays: 0,
+  avgProcessingDays: null,
   applications: [],
   unnamedBorrowers: 0,
+}
+
+/** PURE — the pipeline figures from this lender's application rows (wave 159 QZ, lane R5: extracted from the panel's loader
+ *  so a guard can prove "no decision yet" reads as null, not 0%). An empty list is EMPTY_METRICS. */
+export function lenderPipelineMetrics(applications: any[]): PipelineMetrics {
+  if (applications.length === 0) return EMPTY_METRICS
+  const totalApplications = applications.length
+  const approved = applications.filter((a: any) => a.status === "approved" || a.status === "funded").length
+  const pending = applications.filter((a: any) => ["pending", "processing", "underwriting"].includes(a.status)).length
+  const denied = applications.filter((a: any) => a.status === "denied").length
+  
+  const decisioned = approved + denied
+  const approvalRate = decisioned > 0 ? (approved / decisioned) * 100 : null
+
+  const totalVolume = applications
+    .filter((a: any) => a.status === "approved" || a.status === "funded")
+    .reduce((sum: any, a: any) => sum + (a.loan_amount || 0), 0)
+
+  // Calculate avg processing time for approved loans
+  const processedLoans = applications.filter((a: any) => a.approved_at && a.created_at)
+  const avgProcessingDays = processedLoans.length > 0
+    ? processedLoans.reduce((sum: any, a: any) => {
+        const days = (new Date(a.approved_at).getTime() - new Date(a.created_at).getTime()) / (1000 * 60 * 60 * 24)
+        return sum + days
+      }, 0) / processedLoans.length
+    : null
+
+  // PostgREST returns a to-one embed as an object; a defensive array unwrap
+  // keeps this honest if the relationship is ever re-declared to-many.
+  const one = (v: any) => (Array.isArray(v) ? v[0] ?? null : v ?? null)
+  const rows: PipelineApplication[] = (applications as any[]).map((a: any) => {
+    const c = one(a.contact)
+    const t = one(a.transaction)
+    const name = [c?.first_name, c?.last_name].filter(Boolean).join(" ").trim()
+    return {
+      id: a.id,
+      status: a.status,
+      loanAmount: a.loan_amount ?? null,
+      borrower: name.length > 0 ? name : null,
+      deal: t?.property_address || t?.deal_name || null,
+      applicationUrl: a.application_url ?? null,
+      createdAt: a.created_at ?? null,
+    }
+  })
+
+  return {
+    totalApplications,
+    approved,
+    pending,
+    denied,
+    approvalRate,
+    totalVolume,
+    avgProcessingDays,
+    applications: rows,
+    unnamedBorrowers: rows.filter((r) => !r.borrower).length,
+  }
 }
 
 export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
@@ -99,56 +157,7 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
         return
       }
 
-      const totalApplications = applications.length
-      const approved = applications.filter((a: any) => a.status === "approved" || a.status === "funded").length
-      const pending = applications.filter((a: any) => ["pending", "processing", "underwriting"].includes(a.status)).length
-      const denied = applications.filter((a: any) => a.status === "denied").length
-      
-      const decisioned = approved + denied
-      const approvalRate = decisioned > 0 ? (approved / decisioned) * 100 : 0
-
-      const totalVolume = applications
-        .filter((a: any) => a.status === "approved" || a.status === "funded")
-        .reduce((sum: any, a: any) => sum + (a.loan_amount || 0), 0)
-
-      // Calculate avg processing time for approved loans
-      const processedLoans = applications.filter((a: any) => a.approved_at && a.created_at)
-      const avgProcessingDays = processedLoans.length > 0
-        ? processedLoans.reduce((sum: any, a: any) => {
-            const days = (new Date(a.approved_at).getTime() - new Date(a.created_at).getTime()) / (1000 * 60 * 60 * 24)
-            return sum + days
-          }, 0) / processedLoans.length
-        : 0
-
-      // PostgREST returns a to-one embed as an object; a defensive array unwrap
-      // keeps this honest if the relationship is ever re-declared to-many.
-      const one = (v: any) => (Array.isArray(v) ? v[0] ?? null : v ?? null)
-      const rows: PipelineApplication[] = (applications as any[]).map((a: any) => {
-        const c = one(a.contact)
-        const t = one(a.transaction)
-        const name = [c?.first_name, c?.last_name].filter(Boolean).join(" ").trim()
-        return {
-          id: a.id,
-          status: a.status,
-          loanAmount: a.loan_amount ?? null,
-          borrower: name.length > 0 ? name : null,
-          deal: t?.property_address || t?.deal_name || null,
-          applicationUrl: a.application_url ?? null,
-          createdAt: a.created_at ?? null,
-        }
-      })
-
-      setMetrics({
-        totalApplications,
-        approved,
-        pending,
-        denied,
-        approvalRate,
-        totalVolume,
-        avgProcessingDays,
-        applications: rows,
-        unnamedBorrowers: rows.filter((r) => !r.borrower).length,
-      })
+      setMetrics(lenderPipelineMetrics(applications as any[]))
       setLoading(false)
     }
 
@@ -190,6 +199,29 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
   }
 
   if (!metrics) return null
+  return <LenderPipelineMetricsView metrics={metrics} />
+}
+
+/** PRESENTATIONAL — the measured states of the panel (no I/O), exported so a guard renders them without a browser. */
+export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetrics }) {
+
+  // No application at all: ONE line, not a card of zeros ("Approval Rate 0%", "$0", "0.0 days") that reads as a measured,
+  // failing book.
+  if (metrics.totalApplications === 0) {
+    return (
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-lg">Pipeline overview</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground">
+            No loan applications yet. When a buyer applies with you through a brokerage referral, the application and its
+            approval rate show here.
+          </p>
+        </CardContent>
+      </Card>
+    )
+  }
 
   const formatCurrency = (value: number) =>
     new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value)
@@ -205,9 +237,13 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium">Approval Rate</span>
-            <span className="text-sm font-bold">{metrics.approvalRate.toFixed(0)}%</span>
+            <span className="text-sm font-bold">{metrics.approvalRate === null ? "—" : `${metrics.approvalRate.toFixed(0)}%`}</span>
           </div>
-          <Progress value={metrics.approvalRate} className="h-2" />
+          {metrics.approvalRate === null ? (
+            <p className="text-xs text-muted-foreground">No application has been approved or denied yet.</p>
+          ) : (
+            <Progress value={metrics.approvalRate} className="h-2" />
+          )}
         </div>
 
         {/* Status Breakdown */}
@@ -243,7 +279,7 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
               <TrendingUp className="h-4 w-4 text-muted-foreground" />
               Avg Processing
             </span>
-            <Badge variant="outline">{metrics.avgProcessingDays.toFixed(1)} days</Badge>
+            <Badge variant="outline">{metrics.avgProcessingDays === null ? "None approved yet" : `${metrics.avgProcessingDays.toFixed(1)} days`}</Badge>
           </div>
         </div>
 

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import type { PanelEmptyState } from "./response-pressure-panel"
 import { 
   Users, 
   Play, 
@@ -37,6 +38,8 @@ interface SequenceExecutionPanelProps {
   onSkipStep: (enrollmentId: string) => Promise<void>
   onRemove: (enrollmentId: string) => Promise<void>
   onViewSequence: (sequenceId: string) => void
+  /** The cause and the next step when no contact is in a sequence (see PanelEmptyState in response-pressure-panel). */
+  empty?: PanelEmptyState
 }
 
 export function SequenceExecutionPanel({
@@ -46,6 +49,7 @@ export function SequenceExecutionPanel({
   onSkipStep,
   onRemove,
   onViewSequence,
+  empty,
 }: SequenceExecutionPanelProps) {
   const activeEnrollments = enrollments.filter(e => e.status === "active")
   const pausedEnrollments = enrollments.filter(e => e.status === "paused")
@@ -82,20 +86,20 @@ export function SequenceExecutionPanel({
         </div>
       </CardHeader>
       <CardContent>
+        {enrollments.length === 0 ? (
+          <div className="text-center py-4 text-sm text-muted-foreground space-y-3" data-panel-empty="sequences">
+            <p>{empty?.line ?? "No contact is in an active sequence. Enroll a contact in a sequence to see each step here."}</p>
+            {/* Had no handler: the one control on the empty state, and the
+                only way out of it, went nowhere. The sequences list lives at
+                /dashboard/campaigns/sequences. */}
+            <Button variant="outline" size="sm" className="min-h-11" asChild>
+              <Link href={empty?.action?.href ?? "/dashboard/campaigns/sequences"}>{empty?.action?.label ?? "Browse sequences"}</Link>
+            </Button>
+          </div>
+        ) : (
         <ScrollArea className="h-[350px]">
           <div className="space-y-3">
-            {enrollments.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <Users className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                <p>No active sequence enrollments.</p>
-                {/* Had no handler: the one control on the empty state, and the
-                    only way out of it, went nowhere. The sequences list lives at
-                    /dashboard/campaigns/sequences. */}
-                <Button variant="link" size="sm" className="mt-2" asChild>
-                  <Link href="/dashboard/campaigns/sequences">Browse Sequences</Link>
-                </Button>
-              </div>
-            ) : (
+            {(
               enrollments.map((enrollment) => (
                 <div
                   key={enrollment.id}
@@ -194,6 +198,7 @@ export function SequenceExecutionPanel({
             )}
           </div>
         </ScrollArea>
+        )}
       </CardContent>
     </Card>
   )

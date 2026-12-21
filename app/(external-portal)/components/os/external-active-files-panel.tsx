@@ -54,18 +54,29 @@ export function ExternalActiveFilesPanel({
     return ""
   }
 
+  // Each partner's OWN door to a file. The links here were /vendor/<id>/jobs/<id>, /lender/<id>/transactions/<id> and
+  // /title/<id>/orders/<id> — none of those routes exists, so every eye button opened a 404. A lender's file is its
+  // closing-file page (app/lender/underwriting/[transactionId]); a vendor's is its jobs list; a title company's
+  // files are its documents page (there is no per-file title route).
   const getDetailLink = (file: ActiveFile) => {
     switch (partnerType) {
       case "vendor":
-        return `/vendor/${partnerId}/jobs/${file.id}`
+        return "/vendor/jobs"
       case "lender":
-        return `/lender/${partnerId}/transactions/${file.transactionId}`
+        return `/lender/underwriting/${file.transactionId}`
       case "title":
-        return `/title/${partnerId}/orders/${file.transactionId}`
+        return "/title/documents"
       default:
         return "#"
     }
   }
+
+  const emptyLine =
+    partnerType === "vendor"
+      ? "No active jobs. When an agent books you, the job appears here."
+      : partnerType === "lender"
+        ? "No active files. When an agent adds you to a transaction, it appears here."
+        : "No open files. When an agent adds your title company to a transaction, it appears here."
 
   return (
     <Card>
@@ -86,7 +97,7 @@ export function ExternalActiveFilesPanel({
         {files.length === 0 ? (
           <div className="text-center py-6 text-muted-foreground">
             <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">No active files</p>
+            <p className="text-sm">{emptyLine}</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -119,9 +130,9 @@ export function ExternalActiveFilesPanel({
                     <Badge className={`text-xs ${getStatusColor(file.status)}`}>
                       {file.status.replace(/_/g, " ")}
                     </Badge>
-                    <Link href={getDetailLink(file)}>
-                      <Button variant="ghost" size="sm" className="h-9 w-9 p-0 md:h-7 md:w-7">
-                        <Eye className="h-4 w-4" />
+                    <Link href={getDetailLink(file)} aria-label={`Open ${file.propertyAddress || "this file"}`}>
+                      <Button variant="ghost" size="sm" className="h-11 w-11 p-0 md:h-7 md:w-7" tabIndex={-1}>
+                        <Eye className="h-4 w-4" aria-hidden="true" />
                       </Button>
                     </Link>
                   </div>

@@ -3,71 +3,113 @@ import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { DollarSign, TrendingUp, Clock, FileCheck } from 'lucide-react'
+import { TrendingUp, Clock, FolderOpen } from 'lucide-react'
 import Link from 'next/link'
 import { LenderCommandStrip } from '@/app/lender/components/os/lender-command-strip'; import { LenderPipelinePanel } from '@/app/lender/components/os/lender-pipeline-panel'
 import { TodaysFocusCard } from '@/app/components/shell/todays-focus-card'
 import { generateUserTypeBrief } from '@/lib/intelligence/user-type-briefs'
-import { ExternalPartnerCommandStrip } from '@/app/(external-portal)/components/os/external-partner-command-strip'
 import { ExternalActiveFilesPanel } from '@/app/(external-portal)/components/os/external-active-files-panel'
 import { ExternalDocStatusPanel } from '@/app/(external-portal)/components/os/external-doc-status-panel'
 import { ExternalCommunicationPanel } from '@/app/(external-portal)/components/os/external-communication-panel'
+import { SurfaceState } from '@/app/components/shared/role-gate-notice'
+import { resolveExternalPartnerIdentity } from '@/lib/kernel/portal-auth'
+import { lenderVendorForUser, vendorAssignedTransactionIds } from '@/lib/kernel/lender-linkage'
+import { TRANSACTION_STATUSES_TERMINAL } from '@/lib/transactions/transaction-status'
 
 
 import { getLenderTransactionDetail, sendLenderMessageToAgent } from '@/app/actions/lender-portal-actions'
 
 export const dynamic = 'force-dynamic'
 
+/** "under_contract" → "Under contract" — a status is read as words on this page, never as its stored key. */
+const words = (v: string | null | undefined) => {
+  const s = String(v ?? '').replace(/_/g, ' ').trim()
+  return s ? s[0].toUpperCase() + s.slice(1) : 'Not recorded'
+}
+
 export default async function LenderDashboardPage() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  // Lenders are vendors — resolve the caller's lender VENDOR, then the deals it's
-  // assigned to (vendor_assignments).
-  const { data: roleRows } = await supabase
-    .from('user_role_assignments')
-    .select('vendor_id, vendors!inner(id, name, brokerage_id, category)')
-    .eq('user_id', user.id)
-    .not('vendor_id', 'is', null)
-  const { isLenderVendorCategory, lenderVendorTransactionIds, lenderFilterIds } =
-    await import('@/lib/kernel/lender-linkage')
-  const lenderVendor = ((roleRows ?? []) as any[]).map((r) => r.vendors).find((v) => v && isLenderVendorCategory(v.category))
-  const lenderPortal = lenderVendor ? { id: lenderVendor.id, lender_company: lenderVendor.name, brokerage_id: lenderVendor.brokerage_id } : null
-  const lenderId = lenderPortal?.id ?? user.id
+  // GATE FIRST (CLAUDE.md §4 — a lender is a VENDOR CATEGORY on a vendor seat, never a user type). The session's partner
+  // identity comes from lib/kernel/portal-auth.ts, which READS a refused grant read instead of reporting "not a lender";
+  // the seat itself (company name, tenant) from the one resolver, lib/kernel/lender-linkage.ts lenderVendorForUser. The
+  // page used to hand-roll the user_role_assignments read and fall back to `user.id` as the lender id when no seat
+  // resolved — a users.id where every panel expects a vendors.id, so a non-lender saw an empty lender dashboard.
+  const identity = await resolveExternalPartnerIdentity(supabase)
+  if (!identity.ok && identity.reason === 'refused') {
+    return (
+      <div className="p-4 sm:p-6 space-y-4">
+        <h1 className="text-2xl font-bold">Lender dashboard</h1>
+        <SurfaceState kind="unknown" title="Your lender account could not be read just now"
+          detail="Nothing is shown rather than an empty pipeline that would look like you have no deals. Refresh in a moment."
+          next={{ label: 'Open loan pipeline', href: '/lender/pipeline' }} />
+      </div>
+    )
+  }
+  const seat = identity.ok && identity.identity.isLenderVendor ? await lenderVendorForUser(supabase, user.id) : null
+  if (!seat) {
+    return (
+      <div className="p-4 sm:p-6 space-y-4">
+        <h1 className="text-2xl font-bold">Lender dashboard</h1>
+        <SurfaceState kind="empty" title="This login is not linked to a lending company yet"
+          detail="A brokerage links your lending company to your login when it invites you from its vendor directory. Accept that invitation to see the deals you finance."
+          next={{ label: 'Contact support', href: '/support' }} />
+      </div>
+    )
+  }
+  const lenderId = seat.vendorId
+  const firm = seat.name?.trim() || 'Your lending company'
 
-  const txnIds = lenderFilterIds(lenderVendor ? await lenderVendorTransactionIds(supabase, lenderVendor.id, lenderVendor.brokerage_id) : [])
-  const { data: transactions } = await supabase
-    .from('transactions')
-    .select('id, property_address, status, contract_price:purchase_price, client_name, close_date, transaction_type:deal_type')
-    .in('id', txnIds)
-    .order('created_at', { ascending: false })
-    .limit(20)
+  // The brokerage whose deals these are — the seat's OWN tenant (vendors.brokerage_id), never a parameter.
+  const { data: brokerageRow, error: brokerageError } = await supabase
+    .from('brokerages').select('name').eq('id', seat.brokerageId).maybeSingle()
+  if (brokerageError) console.error('[lender/dashboard] brokerage name unreadable:', brokerageError.message)
+  const brokerageName = (brokerageRow?.name as string | undefined)?.trim() || null
 
-  const active = (transactions || []).filter((t: any) => !['closed', 'cancelled'].includes(t.status))
-  const closing = (transactions || []).filter((t: any) => t.status === 'pending')
+  // The deals this lender is ASSIGNED to (vendor_assignments), read with its refusal: "no deals are shared with you" is
+  // said only when the read succeeded and found none.
+  const assigned = await vendorAssignedTransactionIds(supabase, lenderId, seat.brokerageId)
+  let dealsError: string | null = assigned.ok ? null : assigned.error
+  let transactions: any[] = []
+  if (assigned.ok && assigned.ids.length > 0) {
+    // No purchase price is selected: the dashboard prints none, and a lender reads deal figures on its closing file.
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('id, property_address, status, client_name, close_date, transaction_type:deal_type')
+      .in('id', assigned.ids)
+      .order('created_at', { ascending: false })
+      .limit(20)
+    if (error) dealsError = `transactions read refused: ${error.message}`
+    else transactions = data ?? []
+  }
+  if (dealsError) console.error('[lender/dashboard] assigned deals unreadable:', dealsError)
 
-  // ExternalDocStatusPanel below was mounted on a hardcoded [] while
-  // getLenderTransactionDetail already returned the lender-visible documents
-  // (loan commitment / appraisal / CD / loan conditions) for every deal this
-  // lender is assigned to. Capped at the first 5 active files because the loader
-  // runs several queries per transaction.
-  const lenderTxWindow = active.slice(0, 5)
+  const terminal = TRANSACTION_STATUSES_TERMINAL as readonly string[]
+  const open = transactions.filter((t: any) => !terminal.includes(String(t.status ?? '')))
+  const now = Date.now()
+  const closingSoon = open.filter((t: any) => {
+    if (!t.close_date) return false
+    const days = (new Date(t.close_date).getTime() - now) / 86_400_000
+    return days >= 0 && days <= 14
+  })
+
+  // ExternalDocStatusPanel was mounted on a hardcoded [] while getLenderTransactionDetail already returned the
+  // lender-visible documents for every deal this lender is assigned to. Capped at the first 5 open files because the
+  // loader runs several queries per transaction; each one re-gates through portal-auth requireLenderVendorActor.
+  const lenderTxWindow = open.slice(0, 5)
   const lenderDetails = await Promise.all(
     lenderTxWindow.map(async (t: any) => {
       try {
         return await getLenderTransactionDetail(t.id)
       } catch {
-        // Throws unless the caller is the lender vendor assigned to this transaction —
-        // one unassigned deal drops out instead of failing the dashboard.
+        // Throws unless the caller is the lender vendor assigned to this transaction — one unassigned deal drops out
+        // instead of failing the dashboard.
         return null
       }
     })
   )
-
-  // Loader already aliases the columns (file_name ← doc_label, file_url ← storage_url).
-  // Its select does not include transaction_documents.status, and requiredness is not
-  // modelled, so status is the honest 'uploaded' and `required` stays false.
   const lenderDocuments = lenderDetails.flatMap((d, i) =>
     ((d?.documents || []) as any[]).map((doc) => ({
       id: doc.id,
@@ -77,137 +119,136 @@ export default async function LenderDashboardPage() {
       required: false,
       uploadedAt: doc.created_at,
       fileUrl: doc.file_url || undefined,
-      // Per-doc transaction, correlated by index (lenderDetails preserves
-      // lenderTxWindow's order) — lets ExternalDocStatusPanel's upload
-      // default send the lender to the RIGHT deal's upload page.
       transactionId: lenderTxWindow[i]?.id as string | undefined,
     }))
   )
 
-  // Today's AI brief for this lender
   const lenderBrief = await generateUserTypeBrief({
     userType: 'lender',
     userId: user.id,
-    brokerageId: lenderPortal?.brokerage_id ?? null,
+    brokerageId: seat.brokerageId,
   })
 
+  const dealsWord = brokerageName ? `${brokerageName} deals` : 'brokerage deals'
+
   return (
-    <div className="p-6 space-y-6">
-      <TodaysFocusCard brief={lenderBrief} />
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Lender Dashboard</h1>
-          <p className="text-gray-500 text-sm">Loan pipeline and transaction overview</p>
+    <div className="p-4 sm:p-6 space-y-6">
+      {/* WHO this is, first: the firm and the brokerage whose deals it sees. The h1 used to sit under a 470 px focus card,
+          and the firm's name appeared only as a small chip halfway down. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold">{firm} — {dealsWord}</h1>
+          <p className="text-muted-foreground text-sm">The loans you are on with {brokerageName ?? 'your brokerage partner'}, and what each one needs next.</p>
         </div>
-        <Link href="/lender/pipeline">
-          <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white">View Pipeline</Button>
+        <Link href="/lender/pipeline" className="self-start sm:self-auto">
+          <Button size="sm">View pipeline</Button>
         </Link>
       </div>
 
-      {/* OS Command Strip */}
-      <LenderCommandStrip lenderId={lenderId} />
-      <ExternalPartnerCommandStrip
-        partnerType="lender"
-        partnerId={lenderId}
-        partnerName={lenderPortal?.lender_company ?? undefined}
-        pendingActions={closing.length}
-      />
+      <TodaysFocusCard brief={lenderBrief} />
 
-      {/* OS Panel + Stats Grid */}
-      <div className="grid lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-1">
-          <LenderPipelinePanel lenderId={lenderId} />
-        </div>
-        <div className="lg:col-span-2">
-          <div className="grid grid-cols-2 gap-4">
+      {/* Loan applications (lender_applications) — these can exist before any deal is shared, so they show either way. */}
+      <LenderCommandStrip lenderId={lenderId} />
+
+      {dealsError ? (
+        <SurfaceState kind="unknown" title="Your shared deals could not be read just now"
+          detail="This is not an empty pipeline — the list of deals shared with you did not load. Refresh in a moment."
+          next={{ label: 'Open loan pipeline', href: '/lender/pipeline' }} />
+      ) : transactions.length === 0 ? (
+        // ONE empty state for the page. The page used to print five separate "nothing" cards (transactions, active
+        // files, documents, messages, four zero tiles) and none of them said why.
+        <SurfaceState kind="empty" title={`No ${dealsWord} are shared with you yet`}
+          detail={`When an agent adds ${firm} to a transaction, it appears here with its closing date and documents.`}
+          next={{ label: 'Open loan pipeline', href: '/lender/pipeline' }} />
+      ) : (
+        <>
+          {/* 'Pending Approvals' was a hardcoded 0 — a number nobody measured. It is gone; the pipeline panel counts
+              the applications that are actually pending. */}
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-4">
             {[
-              { label: 'Total in Pipeline', value: transactions?.length || 0, icon: TrendingUp, color: 'text-blue-600' },
-              { label: 'Active Loans', value: active.length, icon: DollarSign, color: 'text-green-700' },
-              { label: 'Closing Soon', value: closing.length, icon: Clock, color: 'text-orange-700' },
-              { label: 'Pending Approvals', value: 0, icon: FileCheck, color: 'text-purple-600' },
+              { label: 'Deals shared with you', value: transactions.length, icon: TrendingUp, color: 'text-blue-600' },
+              { label: 'Open files', value: open.length, icon: FolderOpen, color: 'text-green-700' },
+              { label: 'Closing in 14 days', value: closingSoon.length, icon: Clock, color: 'text-orange-700' },
             ].map((stat) => (
               <Card key={stat.label}>
                 <CardContent className="p-4 flex items-center gap-3">
-                  <stat.icon className={`w-8 h-8 ${stat.color}`} />
+                  <stat.icon className={`w-8 h-8 ${stat.color}`} aria-hidden="true" />
                   <div>
                     <p className="text-2xl font-bold">{stat.value}</p>
-                    <p className="text-xs text-gray-500">{stat.label}</p>
+                    <p className="text-xs text-muted-foreground">{stat.label}</p>
                   </div>
                 </CardContent>
               </Card>
             ))}
           </div>
-        </div>
-      </div>
 
-      <div className="grid lg:grid-cols-2 gap-6">
-        <Card>
-          <CardHeader><CardTitle className="text-base">Recent Transactions</CardTitle></CardHeader>
-          <CardContent>
-            {(!transactions || transactions.length === 0) ? (
-              <p className="text-sm text-gray-500 text-center py-4">No transactions in pipeline</p>
-            ) : (
-              <div className="space-y-2">
-                {transactions.slice(0, 5).map((t: any) => (
-                  <div key={t.id} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
-                    <div>
-                      <p className="text-sm font-medium">{t.property_address || 'Address TBD'}</p>
-                      <p className="text-xs text-gray-500">{t.client_name} · {t.transaction_type}</p>
+          <div className="grid lg:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader><CardTitle className="text-base">Recent transactions</CardTitle></CardHeader>
+              <CardContent>
+                <div className="space-y-2">
+                  {transactions.slice(0, 5).map((t: any) => (
+                    <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 p-2 bg-muted/50 rounded-lg">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium">{t.property_address || 'Address not recorded yet'}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {[t.client_name, t.transaction_type ? words(t.transaction_type) : null].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
+                      <Badge variant="outline">{words(t.status)}</Badge>
                     </div>
-                    <Badge variant="outline">{t.status}</Badge>
-                  </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader><CardTitle className="text-base">Quick actions</CardTitle></CardHeader>
+              {/* One column below 420 px, and labels wrap inside their buttons: "Assigned Transactions" ran past both
+                  edges of its button at 390 px. */}
+              <CardContent className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2">
+                {[
+                  { label: 'Loan pipeline', href: '/lender/pipeline' },
+                  { label: 'Assigned transactions', href: '/lender/transactions' },
+                  { label: 'Approvals', href: '/lender/approvals' },
+                  { label: 'Underwriting', href: '/lender/underwriting' },
+                  { label: 'Documents', href: '/lender/documents' },
+                ].map((action) => (
+                  <Link key={action.href} href={action.href}>
+                    <Button variant="outline" size="sm" className="w-full h-auto min-h-touch whitespace-normal text-center">{action.label}</Button>
+                  </Link>
                 ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><CardTitle className="text-base">Quick Actions</CardTitle></CardHeader>
-          <CardContent className="grid grid-cols-2 gap-2">
-            {[
-              { label: 'Loan Pipeline', href: '/lender/pipeline' },
-              { label: 'Assigned Transactions', href: '/lender/transactions' },
-              { label: 'Approvals', href: '/lender/approvals' },
-              { label: 'Underwriting', href: '/lender/underwriting' },
-              { label: 'Documents', href: '/lender/documents' },
-            ].map((action) => (
-              <Link key={action.href} href={action.href}>
-                <Button variant="outline" size="sm" className="w-full">{action.label}</Button>
-              </Link>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
+              </CardContent>
+            </Card>
+          </div>
 
-      {/* External Partner OS Panels */}
-      <div className="grid lg:grid-cols-2 gap-6">
-        <ExternalActiveFilesPanel partnerType="lender" partnerId={lenderId} files={active.map((t: any) => ({
-          id: t.id,
-          transactionId: t.id,
-          propertyAddress: t.property_address,
-          clientName: t.client_name,
-          status: t.status,
-          closeDate: t.close_date,
-          urgency: 'medium',
-          actionRequired: false,
-        }))} />
-        <ExternalDocStatusPanel partnerType="lender" partnerId={lenderId} documents={lenderDocuments} />
-      </div>
+          <div className="grid lg:grid-cols-2 gap-6">
+            <ExternalActiveFilesPanel partnerType="lender" partnerId={lenderId} files={open.map((t: any) => ({
+              id: t.id,
+              transactionId: t.id,
+              propertyAddress: t.property_address || 'Address not recorded yet',
+              clientName: t.client_name,
+              status: t.status,
+              closeDate: t.close_date,
+              urgency: 'medium',
+              actionRequired: false,
+            }))} />
+            <ExternalDocStatusPanel partnerType="lender" partnerId={lenderId} documents={lenderDocuments} />
+          </div>
 
-      {/* Reading a lender's own thread back still has no reader anywhere in the
-          codebase (every client_portal_messages reader is contact- or
-          agent-scoped) — messages stays [] until that's built. Sending is now
-          real: transactionId is the most recent active deal (an aggregate
-          dashboard has no single "current" transaction otherwise), and
-          onSendMessage posts through sendLenderMessageToAgent — the same
-          client_portal_messages lane flagLenderIssue already uses. */}
-      <ExternalCommunicationPanel
-        partnerType="lender"
-        partnerId={lenderId}
-        transactionId={lenderTxWindow[0]?.id as string | undefined}
-        messages={[]}
-        onSendMessage={sendLenderMessageToAgent}
-      />
+          {/* Sending is real: transactionId is the most recent open deal and onSendMessage is a server action
+              (sendLenderMessageToAgent) — the same client_portal_messages lane flagLenderIssue uses. Reading a lender's
+              own thread back has no reader yet, so messages stays []. */}
+          <ExternalCommunicationPanel
+            partnerType="lender"
+            partnerId={lenderId}
+            transactionId={lenderTxWindow[0]?.id as string | undefined}
+            messages={[]}
+            onSendMessage={sendLenderMessageToAgent}
+          />
+        </>
+      )}
+
+      <LenderPipelinePanel lenderId={lenderId} />
     </div>
   )
 }
