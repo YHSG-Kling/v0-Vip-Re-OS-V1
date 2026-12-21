@@ -250,7 +250,9 @@ async function main() {
       /Deadline 6 hours overdue/.test(owner.text) && /Not sent/.test(owner.text) && /Deadline Window closed; not sent/.test(owner.text) && /Deadline Due in 21 hours/.test(owner.text))
     check("Z01 POSITIVE Approve / Edit / Reject: Edit is offered exactly where the door takes an edited body (the client message, the expired hold) and nowhere else",
       (owner.text.match(/\bEdit\b/g) ?? []).length === 2 && /Approve &amp; send|Approve & send/.test(owner.text) && /Re-draft/.test(owner.text) && /\bResolve\b/.test(owner.text) && (owner.html.match(/>Reject</g) ?? []).length >= 1 && /\bDismiss\b/.test(owner.text))
-    check("Z01 POSITIVE the auto-approved status is stated (what ran without a person, and over which window)", /Handled automatically since your last visit: 48/.test(owner.text))
+    // Pin moved with the words (wave 159 round QZ, fix lane FQ1): the rail's own "Handled automatically …: 48" chip repeated the
+    // hero's number a third time on one screen; the count is now stated ONCE, in the hero's tile — same assertion, new sentence.
+    check("Z01 POSITIVE the auto-approved status is stated (what ran without a person, and over which window)", /Handled automatically 48 Actions since your last visit/.test(owner.text))
     const blocked = render("broker_owner", false, [RAIL_ACTIONS[3]])
     check("Z01 POSITIVE a compliance-blocked item cannot be approved (the button is disabled and the reason is visible text, not a tooltip) — reject still works",
       /<button[^>]*disabled=""[^>]*>Blocked<\/button>/.test(blocked.html) && /Approval is blocked by the compliance check/.test(blocked.text) && />Reject</.test(blocked.html))
@@ -341,14 +343,16 @@ async function main() {
     for (const [type, label] of [["compliance_officer", "compliance officer"], ["team_lead", "team lead"], ["broker_admin", "broker admin"], ["agent", "agent"]] as const) {
       const v = render(type, false, RAIL_ACTIONS)
       const leaked = DRAFTS.filter((d) => v.html.includes(d))
-      check(`Z02 NEGATIVE a ${label}'s rail is handed NO decision it may not act on — no card, no draft, recipient or reason, no Approve / Edit / Reject — only how many wait on a broker, how many are late and which managers drafted them`,
+      check(`Z02 NEGATIVE a ${label}'s rail is handed NO decision it may not act on — no card, no draft, recipient or reason, no Approve / Edit / Reject — only how many wait on someone else, how many are late and which managers drafted them`,
         v.rail.authority.mode === "review" && v.rail.actions.length === 0 && leaked.length === 0 && !/<article aria-labelledby="decision-/.test(v.html) &&
-          !/>(?:Approve &amp; send|Approve|Edit|Reject|Dismiss|Resolve|Re-draft)</.test(v.html) && /Waiting on a broker: 4/.test(v.text) && /Overdue: 2/.test(v.text) && /Deal Coordinator 2/.test(v.text),
+          !/>(?:Approve &amp; send|Approve|Edit|Reject|Dismiss|Resolve|Re-draft)</.test(v.html) && /Waiting on someone else: 4/.test(v.text) && /Overdue: 2/.test(v.text) && /Deal Coordinator 2/.test(v.text),
         { mode: v.rail.authority.mode, handed: v.rail.actions.length, leaked })
     }
     const reviewEmpty = render("team_lead", false, [], { ...VIEW, exceptions: [] })
     check("Z02 POSITIVE a review seat with nothing waiting is told so in words (what is counted here, and what ran automatically) — never a blank rail",
-      /Nothing in your scope is waiting on a broker/.test(reviewEmpty.text) && /handled automatically under your rules since your last visit/.test(reviewEmpty.text))
+      // Pin moved with the words (FQ1): "a broker" named one decider for a count that may be the team lead's, the officer's or
+      // the agent's own — the rail now says "someone else" / "anyone". Same assertion: told in words, never a blank rail.
+      /Nothing in your scope is waiting on anyone/.test(reviewEmpty.text) && /handled automatically under your rules since your last visit/.test(reviewEmpty.text))
     const plat = render("admin", true, RAIL_ACTIONS)
     const bodies = [BODY_A1, BODY_A2, "RATIONALE-ONE", "Fixture Buyer", "Subject one"]
     check("Z02 NEGATIVE platform staff receive COUNTS, never a tenant's draft: the rail's actions are empty, its markup holds no body, subject, recipient or rationale, and it points to audited act-as",

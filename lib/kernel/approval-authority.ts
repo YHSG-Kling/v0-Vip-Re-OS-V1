@@ -1321,6 +1321,14 @@ export interface DecisionCandidate {
   backups: string[]
   /** The desk standing that made them eligible here (lane QC1's responsibilities) — primary, backup, or none recorded. */
   standing?: "primary" | "backup" | null
+  /** THE GENERAL QUESTION ONLY (wave 159 round QZ, fix lane FQ1 — the reviewer: "Who may decide" stated the rule "an admin, team
+   *  lead or compliance officer whose office or team covers the client", then listed the office broker and the team lead as "May
+   *  not — this kind of decision covers the whole brokerage"). A person refused the WHOLE-brokerage question who decides it inside
+   *  their own scope: the part of the brokerage where they do, in words ("clients in their office", "clients of their team's
+   *  agents", "their own clients", "clients assigned to them"). Set only when THIS judge, asked about that narrower scope (each office
+   *  and team the person's own list scope holds), admits them — never a second rule. `eligible` stays false: the whole-brokerage
+   *  pick ("It would go to") is unchanged. Null/absent everywhere else. */
+  within?: string | null
 }
 
 export interface DecisionSelection {
@@ -1629,21 +1637,26 @@ async function judgeCandidate(ctx: AuthorityContext, domain: DecisionDomain, use
   if (resp.revoked) return no("every membership they held here was revoked")
   // Every responsibility is judged; the refusal a person reads is the one from the responsibility that came CLOSEST (its seat
   // decides this kind of thing and its membership covers the record — so "not assigned to them" outranks "other offices").
-  const reasons: Array<{ why: string; depth: number }> = []
-  const refuse = (why: string, depth: number) => { reasons.push({ why, depth }) }
+  // `scoped` marks a refusal that is about SCOPE alone (the seat decides this kind of thing, the act is not protected, nothing was
+  // unreadable) — only those may be answered by the narrower question below (withinOwnScope).
+  const reasons: Array<{ why: string; depth: number; scoped: boolean }> = []
+  const scopedOnly: Array<(typeof resp.list)[number]> = []
+  let current: (typeof resp.list)[number] | null = null
+  const refuse = (why: string, depth: number, scoped = false) => { reasons.push({ why, depth, scoped }); if (scoped && current) scopedOnly.push(current) }
   for (const r of resp.list) {
+    current = r
     if (!rule.seats.has(r.seat)) { refuse(`${aSeat(r.seat)} does not decide ${rule.label.toLowerCase()}`, 0); continue }
     if (f.act && rule.protectedActs.includes(f.act) && !rule.protectedSeats.has(r.seat)) { refuse(rule.protectedRule ?? `${aSeat(r.seat)} may not ${ACT_WORDS[f.act] ?? f.act}`, 1); continue }
     // A decision that names no office, team or record (the inspector's general question) covers the WHOLE brokerage — said so,
     // rather than "other offices", which read as if the decision belonged to some other office (wave 159 round QZ, lane FA).
-    if (r.bounded && !membershipCovers(r.rows, f)) { refuse(f.kind === "scope" && !f.officeId && !f.teamId && !f.ownerAgentId ? `as ${aSeat(r.seat)}, their membership covers their own offices or teams only, and this kind of decision covers the whole brokerage` : `as ${aSeat(r.seat)}, their membership covers other offices or teams`, 2); continue }
+    if (r.bounded && !membershipCovers(r.rows, f)) { refuse(isGeneralQuestion(f) ? `as ${aSeat(r.seat)}, their membership covers their own offices or teams only, and this kind of decision covers the whole brokerage` : `as ${aSeat(r.seat)}, their membership covers other offices or teams`, 2, true); continue }
     const covering = !!f.coveringUserId && f.coveringUserId === user.id && r.seat === "agent"
     const reach = covering ? { ok: true as const, reaches: true, assignedRecord: true } : await reachOf(ctx, user.id, r.seat, f)
     if (!reach.ok) { refuse(`as ${aSeat(r.seat)}, ${reach.error.replace(/^Your /, "their ").replace(/\.$/, "")}`, 3); continue }
-    if (!reach.reaches) { refuse(rule.assignedOnly.has(r.seat) ? `this ${f.kind === "client_message" ? "client" : "work"} is not assigned to them` : `this ${f.kind === "client_message" ? "client" : "work"} is outside their ${r.seat === "team_lead" ? "team" : "office"}`, 3); continue }
+    if (!reach.reaches) { refuse(rule.assignedOnly.has(r.seat) ? `this ${f.kind === "client_message" ? "client" : "work"} is not assigned to them` : `this ${f.kind === "client_message" ? "client" : "work"} is outside their ${r.seat === "team_lead" ? "team" : "office"}`, 3, true); continue }
     const assigned = covering || (r.seat === "agent" && !!f.ownerUserId && f.ownerUserId === user.id) || reach.assignedRecord ||
       (!!f.assignedTcUserId && f.assignedTcUserId === user.id) || (!!f.assignedComplianceUserId && f.assignedComplianceUserId === user.id)
-    if (rule.assignedOnly.has(r.seat) && !assigned) { refuse(`this ${f.kind === "client_message" ? "client" : "work"} is not assigned to them`, 4); continue }
+    if (rule.assignedOnly.has(r.seat) && !assigned) { refuse(`this ${f.kind === "client_message" ? "client" : "work"} is not assigned to them`, 4, true); continue }
     const why = covering ? `they are covering for ${f.ownerName}${f.coverageUntil ? ` until ${dayWords(f.coverageUntil)}` : ""}`
       : assigned ? (r.seat === "agent" ? "it is their own client" : r.seat === "compliance_officer" ? "they are the compliance officer assigned to this client" : `it is assigned to them as ${aSeat(r.seat)}`)
       // The compliance officer reviews the work of the scope the decision names — an office, a team, or (the general question,
@@ -1654,8 +1667,57 @@ async function judgeCandidate(ctx: AuthorityContext, domain: DecisionDomain, use
     const standing = standingFor(held, r.seat, f)
     return { ...base, eligible: true, assigned, standing, why: r.note && resp.list.length > 1 ? `${why} (${r.note})` : standing ? `${why} (the ${standing} ${seatWords(r.seat)} here)` : why }
   }
-  const closest = reasons.reduce<{ why: string; depth: number } | null>((best, x) => (!best || x.depth > best.depth ? x : best), null)
-  return no(closest?.why ?? "nothing they hold covers this")
+  const closest = reasons.reduce<{ why: string; depth: number; scoped: boolean } | null>((best, x) => (!best || x.depth > best.depth ? x : best), null)
+  const refused = no(closest?.why ?? "nothing they hold covers this")
+  // THE GENERAL QUESTION, refused for scope alone: ask this same judge about the person's own offices and teams (withinOwnScope).
+  if (!isGeneralQuestion(f) || !closest?.scoped) return refused
+  const within = await withinOwnScope(ctx, domain, user, f, scopedOnly)
+  return within ? { ...refused, within: within.words, why: within.why } : refused
+}
+
+/** The inspector's GENERAL question — a decision that names no office, team, agent or record: it covers the whole brokerage. */
+function isGeneralQuestion(f: DecisionFacts): boolean {
+  return f.kind === "scope" && !f.officeId && !f.teamId && !f.ownerAgentId
+}
+
+/**
+ * WHERE A PERSON REFUSED THE WHOLE-BROKERAGE QUESTION DOES DECIDE (wave 159 round QZ, fix lane FQ1). One judge, asked again: for
+ * each responsibility whose seat decides this kind of thing (and whose act, if any, it may take), the person's own office and team
+ * ids — their membership rows, and the list scope the canonical resolver gives that seat (resolveAgentWorkListScope, cached on the
+ * context with every other reach) — are each put to judgeCandidate as a scope question; the first that admits them names the part
+ * of the brokerage they decide. A seat that decides only ASSIGNED work (agent, coordinator, inside sales associate) is admitted by
+ * the rule itself for the records assigned to it — the judge refuses that seat a record only when it is not theirs. Nothing here
+ * widens a reach: `eligible` stays false, and every card and door still judges the record itself. Six offices and six teams at
+ * most (the lens's own bound).
+ */
+async function withinOwnScope(ctx: AuthorityContext, domain: DecisionDomain, user: SeatRow, f: DecisionFacts, list: ReadonlyArray<{ seat: string; rows: MembershipRow[] }>): Promise<{ words: string; why: string } | null> {
+  const rule = DECISION_DOMAINS[domain]
+  const message = domain === "routine_message"
+  for (const r of list) {
+    if (!rule.seats.has(r.seat)) continue
+    if (f.act && rule.protectedActs.includes(f.act) && !rule.protectedSeats.has(r.seat)) continue
+    if (rule.assignedOnly.has(r.seat)) {
+      const words = r.seat === "agent" ? (message ? "their own clients" : "their own work") : (message ? "clients assigned to them" : "work assigned to them")
+      return { words, why: `as ${aSeat(r.seat)}, they decide for ${words} (not the whole brokerage)` }
+    }
+    const key = `${user.id}|${r.seat}`
+    if (!ctx.scopes.has(key)) ctx.scopes.set(key, (async () => {
+      const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+      return resolveAgentWorkListScope(ctx.svc as any, { userId: user.id, brokerageId: ctx.brokerageId, userType: r.seat })
+    })())
+    const s = await ctx.scopes.get(key)!
+    const teamIds = new Set<string>([...r.rows.filter((m) => m.scope_kind === "team" && m.team_id).map((m) => String(m.team_id)), ...(s.ok ? s.scope.teamIds : [])])
+    const officeIds = new Set<string>([...r.rows.filter((m) => m.scope_kind === "location" && m.location_id).map((m) => String(m.location_id)), ...(s.ok ? s.scope.locationIds : [])])
+    for (const teamId of [...teamIds].slice(0, 6)) {
+      const j = await judgeCandidate(ctx, domain, user, scopeFacts({ kind: "scope", teamId, act: f.act }))
+      if (j.eligible) return { words: message ? "clients of their team's agents" : "their team's work", why: `${j.why} (not the whole brokerage)` }
+    }
+    for (const officeId of [...officeIds].slice(0, 6)) {
+      const j = await judgeCandidate(ctx, domain, user, scopeFacts({ kind: "scope", officeId, act: f.act }))
+      if (j.eligible) return { words: message ? "clients in their office" : "their office's work", why: `${j.why} (not the whole brokerage)` }
+    }
+  }
+  return null
 }
 
 /** PURE: rank eligible people — assignment (the primary holder of the desk before its backup, lane QC1), then availability, then
@@ -2020,10 +2082,12 @@ export interface AuthorityInspection {
   door: string
   resourceLabel: string
   ownerName: string
-  you: { may: boolean; why: string }
+  /** `within` (the general question only): where the viewer DOES decide it although the whole brokerage is not theirs — the
+   *  judge's own answer for their offices and teams (DecisionCandidate.within), addressed to them ("clients in your office"). */
+  you: { may: boolean; why: string; within?: string | null }
   decidedBy: string | null
   reason: string
-  people: Array<{ name: string; seatWords: string; may: boolean; why: string; away: boolean; assigned: boolean }>
+  people: Array<{ name: string; seatWords: string; may: boolean; why: string; away: boolean; assigned: boolean; within?: string | null }>
   /** Whose people the list may hold — the viewer's own lens (see inspectorLens). "brokerage": everyone (a tenant-wide seat);
    *  "scoped": the viewer's offices or teams plus the people their decisions escalate to; "withheld": the lens could not be
    *  resolved, so nobody is listed (fail closed). `words` says which, for the reader. Optional: an older caller omits it. */
@@ -2087,11 +2151,12 @@ export async function inspectDecisionAuthority(client: Db | undefined, session: 
   if (!sel.ok) return sel
   const all = [...sel.eligible, ...sel.excluded]
   const mine = all.find((c) => c.userId === session.userId)
-  const you = mine ? { may: mine.eligible, why: secondPerson(mine.why) } : { may: false, why: `your seat does not decide ${rule.label.toLowerCase()}` }
+  const you = mine ? { may: mine.eligible, why: secondPerson(mine.why), within: mine.within ? secondPerson(mine.within) : null } : { may: false, why: `your seat does not decide ${rule.label.toLowerCase()}`, within: null }
   if (!roster && !you.may && input.messageId) return { ok: false, reason: "this decision is outside your reach" }
   const lens = await inspectorLens(svc, session, String((meRow as { user_type?: string | null }).user_type ?? ""), input.domain, input.act ?? null, now)
   const inLens = (c: DecisionCandidate | null | undefined) => !!c && (lens.kind === "brokerage" || (lens.kind === "scoped" && lens.ids.has(c.userId)))
-  const people = (roster ? all : sel.eligible).filter((c) => inLens(c))
+  // A non-roster seat sees who may decide — whole-brokerage or within their own scope (DecisionCandidate.within) — never a refusal.
+  const people = (roster ? all : all.filter((c) => c.eligible || !!c.within)).filter((c) => inLens(c))
   // Who it goes to, and why, name a person only when that person is in the viewer's lens (and, after an away hand-off, the away
   // one too) — otherwise the line says only that it sits outside their offices and teams; the decision is still answered.
   const outside = "someone outside your offices and teams"
@@ -2106,7 +2171,7 @@ export async function inspectDecisionAuthority(client: Db | undefined, session: 
     decidedBy: sel.decided ? (named ? `${sel.decided.name} (${sel.decided.seatWords})` : outside) : null,
     reason: !sel.decided || named ? sel.reason : `it goes to ${outside}`,
     askWho: !you.may && sel.decided && named && sel.decided.userId !== session.userId ? `${sel.decided.name} (${sel.decided.seatWords})` : null,
-    people: people.slice(0, 40).map((c) => ({ name: c.name, seatWords: c.seatWords, may: c.eligible, why: c.why, away: !c.available, assigned: c.assigned })),
+    people: people.slice(0, 40).map((c) => ({ name: c.name, seatWords: c.seatWords, may: c.eligible, why: c.why, away: !c.available, assigned: c.assigned, within: c.within ?? null })),
     lens: { kind: lens.kind, words: lens.words },
     machineGrants: input.domain === "routine_message" ? grants.map((g) => ({ purposes: g.purposes, channels: g.channels, audiences: g.audiences, expiresAt: g.expires_at, inForce: !g.revoked_at && Date.parse(g.effective_from) <= now.getTime() && Date.parse(g.expires_at) > now.getTime() })) : [],
   }
@@ -2386,6 +2451,25 @@ function machineAudienceFor(contactType: string | null | undefined): "buyer" | "
  *  a grant (lib/ai-isa/resolve-isa-settings.ts readAiIsaSwitch answers a different question). */
 export const ROUTINE_AI_ISA_GRANT = { purposes: ["ai_isa"], channels: ["email", "sms", "portal"], audiences: ["buyer", "seller"], maxPerDay: 50, days: 90 } as const
 
+/**
+ * MAY THIS PERSON SIGN A STANDING GRANT FOR THE AI ISA? (wave 159 round QZ, fix lane FQ1 — the reviewer: the office broker was
+ * refused a routine decision for the whole brokerage, then offered "Grant a standing policy for routine AI ISA messages" for every
+ * buyer and seller client — a wider power than the one just refused.) A grant names no office or team: it covers every client of
+ * the tenant. So its signer must (1) hold a brokerage approver seat (standingPolicySignerPermitted), AND (2) be admitted by THE ONE
+ * JUDGE to decide routine client messages for the WHOLE brokerage (authorizeDecisionActor on the general question). An office
+ * broker or a team lead decides inside their own office or team, so they never sign a grant wider than that. Fail closed: a read
+ * that fails says no. The offer (loadAuthorityControls) and the record door (recordMachineGrantAction) ask this; revoking a grant
+ * only narrows what the machine may do, so it keeps the approver-seat rule.
+ */
+export async function machineGrantSignerPermitted(client: Db | undefined, brokerageId: string, userId: string, now?: Date): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const svc = await db(client)
+  const seat = await standingPolicySignerPermitted(svc, brokerageId, userId)
+  if (!seat.ok) return seat
+  const whole = await authorizeDecisionActor(svc, { brokerageId, userId, domain: "routine_message", resource: { kind: "scope" }, now })
+  if (!whole.ok) return { ok: false, reason: `a standing grant covers every client of the brokerage, and ${whole.unreadable ? `your reach could not be read (${whole.reason})` : whole.reason.replace(/^you may not decide this — /, "routine client messages across the whole brokerage are not yours to decide: ")}` }
+  return { ok: true }
+}
+
 // ─── THE CONTROLS — what a person may RECORD here: their own availability and backups, and (an approver seat) the AI ISA's grants
 
 /** The kinds of routine message a standing grant may cover, in the words a person picks from (the drafting manager's key is the
@@ -2406,7 +2490,8 @@ export interface AuthorityControlsView {
    *  never the person themselves. Whether a backup may decide a given item is still judged per item (a backup never widens reach). */
   backupChoices: Array<{ userId: string; name: string; seatWords: string }>
   domains: Array<{ key: string; label: string }>
-  /** Whether this person may record or revoke a standing grant for the AI ISA (standingPolicySignerPermitted). */
+  /** Whether this person may record a standing grant for the AI ISA (machineGrantSignerPermitted — an approver seat whose routine
+   *  reach is the whole brokerage); the one-click offer and the form are drawn only when it is true. */
   maySignGrants: boolean
   grants: Array<{ id: string; purposes: string[]; channels: string[]; audiences: string[]; maxPerDay: number; effectiveFrom: string; expiresAt: string; inForce: boolean; revoked: boolean }>
   purposeChoices: ReadonlyArray<{ key: string; label: string }>
@@ -2443,7 +2528,9 @@ export async function loadAuthorityControls(client: Db | undefined, session: { u
     .filter((u) => u.id !== session.userId && u.id !== machineUserId && !u.deleted_at && !INACTIVE_SEAT_STATUSES.has(String(u.status ?? "").toLowerCase()))
     .map((u) => ({ userId: u.id, name: personName(u), seatWords: seatWords(u.user_type) }))
     .sort((a, b) => a.name.localeCompare(b.name))
-  const signer = await standingPolicySignerPermitted(svc, session.brokerageId, session.userId)
+  // The offer and the record door ask the SAME question (machineGrantSignerPermitted): an approver seat whose routine reach is the
+  // whole brokerage — never an office broker offered a grant for every client after being refused the brokerage-wide decision.
+  const signer = await machineGrantSignerPermitted(svc, session.brokerageId, session.userId, now)
   const { data: st, error: stErr } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", session.brokerageId).maybeSingle()
   if (stErr) return { ok: false, reason: "the brokerage's settings could not be read" }
   const t = now.getTime()

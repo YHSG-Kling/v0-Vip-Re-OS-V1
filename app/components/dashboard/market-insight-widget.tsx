@@ -104,7 +104,10 @@ function ActionItemCard({
 
 // ─── Main Component ────────────────────────────────────────────────────────────
 
-export function MarketInsightWidget() {
+/** `hideWhenUnavailable`: on a page that already carries a market pulse line (the agent home's briefing strip), a reading that
+ *  could not be built renders nothing rather than a second "Market Pulse" card that only says it is unavailable (wave 159 round
+ *  QZ, fix lane FQ1 — the review read two market pulse modules, one of them an error). Elsewhere the error is shown as before. */
+export function MarketInsightWidget({ hideWhenUnavailable = false }: { hideWhenUnavailable?: boolean } = {}) {
   const [insights, setInsights] = useState<MarketInsightResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [regenerating, setRegenerating] = useState(false)
@@ -145,6 +148,7 @@ export function MarketInsightWidget() {
 
   // ── Error state ────────────────────────────────────────────────────────────
   if (error && !insights) {
+    if (hideWhenUnavailable) return null
     return (
       <Card className="border-destructive/30">
         <CardHeader className="pb-3">

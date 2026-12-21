@@ -1,6 +1,7 @@
 'use client'
 
 import { Badge } from '@/components/ui/badge'
+import { dealHealthBand, DEAL_HEALTH_BAND_WORDS } from '@/lib/transactions/deal-health-band'
 
 interface HealthScoreRingProps {
   score: number | null
@@ -19,19 +20,12 @@ export function HealthScoreRing({ score, size = 'md', showLabel = false }: Healt
   const circumference = 2 * Math.PI * config.radius
   const offset = score !== null ? circumference - (score / 100) * circumference : circumference
 
-  const getStrokeColor = (value: number | null) => {
-    if (value === null) return '#9ca3af'
-    if (value >= 70) return '#22c55e'
-    if (value >= 50) return '#f59e0b'
-    return '#ef4444'
-  }
+  // The bands are lib/transactions/deal-health-band.ts — the SAME rule the agent brief counts "Deals at risk" by (wave 159
+  // round QZ, fix lane FQ1: the ring's private thresholds said "At Risk" where the brief counted none).
+  const STROKE = { healthy: '#22c55e', at_risk: '#f59e0b', critical: '#ef4444', unknown: '#9ca3af' } as const
+  const getStrokeColor = (value: number | null) => STROKE[dealHealthBand(value)]
 
-  const getLabel = (value: number | null) => {
-    if (value === null) return 'Unknown'
-    if (value >= 70) return 'Healthy'
-    if (value >= 50) return 'At Risk'
-    return 'Critical'
-  }
+  const getLabel = (value: number | null) => DEAL_HEALTH_BAND_WORDS[dealHealthBand(value)]
 
   const strokeColor = getStrokeColor(score)
   const diameter = config.radius * 2 + config.strokeWidth * 2

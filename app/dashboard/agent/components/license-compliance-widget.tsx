@@ -150,14 +150,16 @@ export function LicenseComplianceWidget({ agentId }: Props) {
               const days = daysUntil(r.expiry)
               const variant = rowVariant(days, r.missingLabel)
               return (
-                <li key={i} className="flex items-center justify-between gap-2 text-sm">
-                  <div className="min-w-0">
-                    <p className="font-medium truncate">{r.label}</p>
+                // The requirement's name wraps instead of ending in "…" (wave 159 round QZ, fix lane FQ1: "NAR Ethics Traini…" at
+                // 360 / 390); the status drops under it when the row cannot hold both.
+                <li key={i} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium break-words">{r.label}</p>
                     {r.reference && (
                       <p className="text-xs text-muted-foreground truncate">#{r.reference}</p>
                     )}
                     {r.fixHref && (
-                      <Link href={r.fixHref} className="text-xs text-primary underline-offset-2 hover:underline">
+                      <Link href={r.fixHref} className="inline-flex min-h-touch items-center text-xs text-primary underline-offset-2 hover:underline">
                         {r.fixLabel ?? "Add it"}
                       </Link>
                     )}

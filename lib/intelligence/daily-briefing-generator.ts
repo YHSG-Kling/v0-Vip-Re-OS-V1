@@ -770,7 +770,9 @@ ${JSON.stringify(dataSnapshot, null, 2)}`
       top_priority_actions: tasks.slice(0, 3).map((t) => ({
         priority: t.priority === "high" ? "high" : "medium",
         action: t.title,
-        context: t.description || "Task requires attention",
+        // When the task has no description, say WHEN it is due — "Task requires attention" said nothing (wave 159 round QZ,
+        // fix lane FQ1). The overdue test is the one tasksOverdue above counts by.
+        context: t.description || taskDueWords(t.due_date, today),
       })) as PriorityAction[],
       market_pulse: "Review your active pipeline for opportunities.",
       hot_leads: leads.slice(0, 3).map((l) => ({
@@ -940,4 +942,13 @@ export async function markBriefingOpened(agentId: string): Promise<void> {
     .eq("user_id", briefingUserId)
     .eq("briefing_date", today)
     .is("opened_at", null), { table: "ai_daily_briefings", flow: "ai_daily_briefings_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+}
+
+/** PURE — a task's due date in words for a briefing line: "Overdue — was due Dec 14" / "Due Dec 17" / "No due date set". */
+export function taskDueWords(dueDate: string | null | undefined, today: string): string {
+  if (!dueDate) return "No due date set"
+  const due = new Date(dueDate)
+  if (Number.isNaN(due.getTime())) return "No due date set"
+  const words = due.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+  return due < new Date(today) ? `Overdue — was due ${words}` : `Due ${words}`
 }
