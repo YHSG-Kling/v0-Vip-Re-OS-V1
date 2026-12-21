@@ -275,7 +275,7 @@ export default function InboxClient({
           direction: m.direction,
           created_at: m.created_at,
           channel: m.channel,
-          sender_type: m.direction === "outbound" ? "ai_assistant" : undefined,
+          sender_type: m.direction === "outbound" ? "ai" : undefined,
         })))
       } else {
         setMessages([])
@@ -807,10 +807,10 @@ function MessageThread({ messages, contactName, loading }: MessageThreadProps) {
                   </div>
                 )
               }
-              const isOutbound = msg.direction === "outbound" || msg.sender_type === "agent" || msg.sender_type === "ai_assistant"
+              const isOutbound = msg.direction === "outbound" || msg.sender_type === "agent" || msg.sender_type === "ai"
               // body is the primary column written by sendMessage; content/message_content are fallbacks
               const text = msg.body ?? msg.content ?? msg.message_content ?? ""
-              const isAI = msg.sender_type === "ai_assistant"
+              const isAI = msg.sender_type === "ai"
               // Resolve channel for icon: prefer msg.channel, fall back to msg.type
               const msgChannel = msg.channel ?? msg.type
 

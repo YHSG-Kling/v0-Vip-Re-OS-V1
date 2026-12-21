@@ -107,7 +107,10 @@ interface DerivedConversationAnalytics {
 // PURE: no I/O. A thread with no such transition has no measurement — the result is null, never 0.
 
 /** Message senders that are the AGENT side of a thread; every other sender (contact, client, lead, vendor) is the contact side. */
-const AGENT_SIDE_SENDERS: ReadonlySet<string> = new Set(["agent", "ai_assistant", "system"])
+// "ai" is the one spelling for an AI-authored message (CLAUDE.md §6). "ai_assistant" was a second spelling written by
+// app/actions/ai-chat.ts and the call-transcript rows of app/actions/ai-communication-hub.ts; those writers now write "ai"
+// (live public.messages held 0 rows when they were merged, so no stored row carries the old spelling).
+const AGENT_SIDE_SENDERS: ReadonlySet<string> = new Set(["agent", "ai", "system"])
 
 export interface ReplyGapMessage {
   sender_type?: string | null

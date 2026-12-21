@@ -230,7 +230,7 @@ export async function createChatSession(data: {
     brokerage_id: identity.brokerageId,
     agent_id: identity.agentId,
     contact_id: session.contact_id,
-    sender_type: "ai_assistant",
+    sender_type: "ai",
     body: data.leadId
       ? `I'm ready to help you engage with this lead using them-first communication. I have their profile loaded and can suggest personalized approaches.`
       : `I'm here to assist you. What would you like help with today?`,
@@ -399,7 +399,7 @@ export async function sendChatMessage(data: {
         brokerage_id: identity.brokerageId,
         contact_id: conversation.contact_id,
         agent_id: identity.agentId,
-        sender_type: "ai_assistant",
+        sender_type: "ai",
         body: aiResponse.message,
         type: aiResponse.type,
         metadata: aiResponse.metadata,

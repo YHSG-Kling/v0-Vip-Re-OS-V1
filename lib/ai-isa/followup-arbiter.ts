@@ -1002,7 +1002,9 @@ const CONFIDENT_INTENT = 60
 const HUMAN_HANDOFF_RE = /\b(?:(?:speak|talk|chat)\s+(?:to|with)\s+(?:a|an|the|my|your|someone|somebody)?\s*(?:real\s+|actual\s+|live\s+)?(?:person|human|agent|realtor|someone|somebody|broker)|(?:real|actual|live)\s+(?:person|human)|(?:is\s+this|are\s+you|am\s+i\s+(?:talking|texting|chatting)\s+(?:to|with))\s+(?:a\s+|an\s+)?(?:bot|robot|ai|machine|computer|automated)|(?:have|can)\s+(?:\w+\s+){0,3}(?:call|phone)\s+me|call\s+me(?:\s+back)?|human\s+please|no\s+more\s+(?:bots?|automated))\b/i
 /** Sender types the AI writers stamp (lib/communications/inbound-reply-executors.ts, lib/social/inbound-social.ts, lib/workflow/adapters,
  *  app/actions/ai-chat.ts); any other outbound row in a thread was written by a person (lib/kernel/communications.ts writes none). */
-const AI_SENDER_TYPES: ReadonlySet<string> = new Set(["ai", "ai_assistant", "system", "automation"])
+//  "ai" is the one spelling (CLAUDE.md §6): the second, "ai_assistant", was merged onto it in app/actions/ai-chat.ts and
+//  app/actions/ai-communication-hub.ts (live public.messages held 0 rows at the merge).
+const AI_SENDER_TYPES: ReadonlySet<string> = new Set(["ai", "system", "automation"])
 /** Outbound `messages.type` values that are automated whatever the sender column says (app/actions/ai-auto-response.ts). */
 const AI_MESSAGE_TYPES: ReadonlySet<string> = new Set(["ai_auto_response"])
 
