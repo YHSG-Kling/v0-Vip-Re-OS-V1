@@ -38,7 +38,9 @@ export function SetupReadinessCardView({ readiness }: { readiness: SetupReadines
         <Link href={readiness.nextAction.href} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2 hover:bg-indigo-50">
           <div className="min-w-0">
             <p className="text-sm font-medium text-indigo-900">Next: {readiness.nextAction.label}</p>
-            <p className="truncate text-xs text-indigo-700/80">{readiness.nextAction.why}</p>
+            {/* Wraps instead of ending in "…" (wave 159 round QZ, lane R1: "You can't put a document out for signature until your
+                license is on file — the c…" at 360 / 390 on the agent home). */}
+            <p className="break-words text-xs text-indigo-700/80">{readiness.nextAction.why}</p>
           </div>
           <span className="shrink-0 text-sm font-semibold text-indigo-700">Go →</span>
         </Link>

@@ -56,7 +56,7 @@ export function EducationTutorCard({ contactId }: { contactId: string }) {
           <div className="flex flex-wrap gap-1.5">
             {SUGGESTIONS.map((s) => (
               <button key={s} onClick={() => { setQ(s); ask(s) }} disabled={busy}
-                className="text-xs px-2.5 py-1 rounded-full border text-muted-foreground hover:bg-muted disabled:opacity-50">
+                className="inline-flex min-h-touch items-center text-xs px-3 py-2 rounded-full border text-muted-foreground hover:bg-muted disabled:opacity-50">
                 {s}
               </button>
             ))}

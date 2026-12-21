@@ -38,7 +38,7 @@ export function AgentCommandStrip({ briefing, onRefreshBriefing, refreshing }: A
       <p className="min-w-0 text-sm text-blue-100">
         {briefing.market_pulse
           ? <><span className="font-semibold text-white">Market pulse: </span>{briefing.market_pulse.slice(0, 140)}{briefing.market_pulse.length > 140 ? "…" : ""}</>
-          : "Your full briefing has today's market pulse, contacts and deals in one place."}
+          : "Today's briefing has your contacts and deals in one place."}
       </p>
       <div className="flex shrink-0 items-center gap-2">
         <Link href="/dashboard/briefing" className="text-sm text-white underline hover:text-blue-200">

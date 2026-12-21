@@ -16,6 +16,9 @@ import { compareHomes, type ComparisonHomeInput } from "@/lib/buyer-offers/home-
 import { LoanAssumptionsFields, loanAssumptionsHint, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
 import { buyerPaymentFor } from "@/lib/calculators/buyer-payment"
 import { requestComparisonReview } from "@/app/actions/buyer-offer-tools"
+// Wave 159 round QZ (lane FQ3): each home's fit is judged against the buyer's OWN budget and areas — the same criteria the
+// page's "Target budget" card prints (portal-facts.ts buyerCriteria / homeFitForBuyer).
+import { homeFitForBuyer, type BuyerCriteria } from "@/app/components/features/portal/portal-facts"
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`
 
@@ -27,17 +30,23 @@ interface SavedHome {
   bathrooms?: number | null
   sqft?: number | null
   ai_match_score?: number | null
+  city?: string | null
+  /** The buyer passed on this home ("Too far from work") — it is not a finalist. */
+  dismissed?: boolean | null
 }
 
-export function CompareHomesCard({ contactId, savedHomes }: { contactId: string; savedHomes: SavedHome[] }) {
+export function CompareHomesCard({ contactId, savedHomes, criteria = null }: { contactId: string; savedHomes: SavedHome[]; criteria?: BuyerCriteria | null }) {
   const { toast } = useToast()
   const [pending, start] = useTransition()
+  // A home the buyer dismissed is not a finalist (lane FQ3: one sat FIRST in the row, pre-selected).
   const candidates = useMemo(
-    () => (savedHomes ?? []).filter((h) => h.id && typeof h.list_price === "number" && (h.list_price ?? 0) > 0),
+    () => (savedHomes ?? []).filter((h) => h.id && h.dismissed !== true && typeof h.list_price === "number" && (h.list_price ?? 0) > 0),
     [savedHomes],
   )
-  // Default to the first two finalists selected.
-  const [selected, setSelected] = useState<string[]>(() => candidates.slice(0, 2).map((h) => h.id))
+  const fitOf = (h: SavedHome) => homeFitForBuyer({ price: h.list_price, city: h.city, score: h.ai_match_score }, criteria)
+  // Default to the first two finalists selected — those inside the buyer's own budget and areas first.
+  const [selected, setSelected] = useState<string[]>(() =>
+    [...candidates].sort((a, b) => Number(fitOf(b).withinCriteria) - Number(fitOf(a).withinCriteria)).slice(0, 2).map((h) => h.id))
 
   function toggle(id: string) {
     setSelected((prev) =>
@@ -45,11 +54,14 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
     )
   }
 
+  // A home outside the buyer's budget or areas carries NO fit score into the comparison, so it cannot be crowned "Best fit
+  // for you" (lane FQ3: a $758,000 home won it over a $640,000 budget); its card says why instead.
+  const fits = new Map(candidates.map((h) => [h.id, fitOf(h)]))
   const inputs: ComparisonHomeInput[] = candidates
     .filter((h) => selected.includes(h.id))
     .map((h) => ({
       id: h.id, address: h.property_address ?? "Saved home", price: h.list_price as number,
-      bedrooms: h.bedrooms ?? null, bathrooms: h.bathrooms ?? null, sqft: h.sqft ?? null, matchScore: h.ai_match_score ?? null,
+      bedrooms: h.bedrooms ?? null, bathrooms: h.bathrooms ?? null, sqft: h.sqft ?? null, matchScore: fits.get(h.id)?.score ?? null,
     }))
   const loan = useLoanAssumptions()
   const comparison = useMemo(() => compareHomes(inputs, loan.values), [JSON.stringify(inputs), loan.values])
@@ -78,10 +90,10 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
   }
 
   return (
-    <Card className="border-teal-200">
+    <Card>
       <CardHeader>
         <CardTitle className="text-sm font-semibold flex items-center gap-2">
-          <Scale className="h-4 w-4 text-teal-600" /> Compare your finalists
+          <Scale className="h-4 w-4 text-primary" /> Compare your finalists
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -94,7 +106,7 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
                 key={h.id}
                 onClick={() => toggle(h.id)}
                 aria-pressed={on}
-                className={`max-w-full break-words text-left text-xs rounded-full px-3 py-1 border transition ${on ? "bg-teal-700 text-white border-teal-600" : "bg-background text-muted-foreground border-input hover:border-teal-300"}`}
+                className={`max-w-full break-words text-left text-xs rounded-full px-3 py-1 border transition ${on ? "bg-primary text-primary-foreground border-primary" : "bg-background text-muted-foreground border-input hover:border-primary/40"}`}
               >
                 {h.property_address ?? "Saved home"}
               </button>
@@ -102,10 +114,6 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
           })}
         </div>
         <p className="text-[11px] text-muted-foreground">Pick 2–4 homes to line them up. Estimates only — your agent and lender confirm the real numbers.</p>
-        <LoanAssumptionsFields values={loan.values} set={loan.set} idPrefix="compare" />
-        {paymentHint && comparison.homes.length > 0 && (
-          <p className="text-xs text-muted-foreground" data-compare-payment-hint="">{paymentHint}</p>
-        )}
 
         {/* Side-by-side. One column below 400 px (at 360 two columns were ~150 px and "Price$389,000" ran together); from 400 px
             one column per home. Each home is its own size container, so a narrow card stacks label over value. */}
@@ -125,6 +133,9 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
                 <Row label="Sq ft" value={h.sqft ? h.sqft.toLocaleString() : "—"} />
                 {h.matchScore != null && <Row label="Your fit" value={`${h.matchScore}/100`} />}
               </div>
+              {(fits.get(h.id)?.notes ?? []).map((note) => (
+                <p key={note} className="rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 whitespace-normal" data-fit-note="">{note}</p>
+              ))}
               {h.highlights.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-1">
                   {h.highlights.map((hl) => (
@@ -139,7 +150,19 @@ export function CompareHomesCard({ contactId, savedHomes }: { contactId: string;
           ))}
         </div>
 
-        <Button className="w-full bg-teal-700 hover:bg-teal-800 text-white" onClick={getAgentTake} disabled={pending || comparison.homes.length < 2}>
+        {/* The loan figures sit UNDER the homes, folded (lane FQ3: the page opened on six empty calculator fields above the
+            homes they compare). Payments stay "—" until the buyer adds their own figures — none is assumed (wave 156). */}
+        <details className="rounded-lg border p-3" data-compare-loan="">
+          <summary className="cursor-pointer text-sm font-medium">Compare monthly payments — add your loan figures</summary>
+          <div className="space-y-2 pt-3">
+            <LoanAssumptionsFields values={loan.values} set={loan.set} idPrefix="compare" />
+            {paymentHint && comparison.homes.length > 0 && (
+              <p className="text-xs text-muted-foreground" data-compare-payment-hint="">{paymentHint}</p>
+            )}
+          </div>
+        </details>
+
+        <Button className="w-full" onClick={getAgentTake} disabled={pending || comparison.homes.length < 2}>
           <Users className="h-4 w-4 mr-1" />{pending ? "Sending…" : "Get my agent's take on these"}
         </Button>
       </CardContent>

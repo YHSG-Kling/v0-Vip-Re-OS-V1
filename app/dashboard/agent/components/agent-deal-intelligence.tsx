@@ -24,10 +24,11 @@ interface AgentDealIntelligenceProps {
 }
 
 export function AgentDealIntelligence({ transactions, loading }: AgentDealIntelligenceProps) {
-  // Sort by health_score ASC (null treated as 0)
+  // Lowest health first; an UNSCORED deal sorts after the scored ones and reads "Unknown" — it used to be drawn as a score of 0
+  // ("Critical") (wave 159 round QZ, fix lane FQ1: one reading of the score, lib/transactions/deal-health-band.ts).
   const sortedTransactions = [...transactions].sort((a, b) => {
-    const scoreA = a.health_score ?? 0
-    const scoreB = b.health_score ?? 0
+    const scoreA = a.health_score ?? Number.POSITIVE_INFINITY
+    const scoreB = b.health_score ?? Number.POSITIVE_INFINITY
     return scoreA - scoreB
   })
 
@@ -119,7 +120,7 @@ export function AgentDealIntelligence({ transactions, loading }: AgentDealIntell
 
               {/* RIGHT */}
               <div className="flex shrink-0 items-center gap-3">
-                <HealthScoreRing score={tx.health_score ?? 0} size="sm" showLabel />
+                <HealthScoreRing score={tx.health_score ?? null} size="sm" showLabel />
                 <Link href={`/dashboard/transactions/${tx.id}`} className="text-xs text-primary hover:underline whitespace-nowrap">
                   Open Deal
                 </Link>

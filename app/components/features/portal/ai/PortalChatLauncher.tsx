@@ -28,6 +28,67 @@ interface PortalChatLauncherProps {
   agentHasDIDAvatar: boolean
 }
 
+/**
+ * "Call me back" — THE callback request, now INLINE beside "Your agent: …" in the portal header (app/portal/[contactId]/
+ * layout.tsx). Wave 159 round QZ (lane FQ3, measured on the running app): as a pill fixed at bottom-24 right-6 it covered the
+ * property-tax field at 390, its label at 360, "$758,000" at 768 and "77/100" at 1280 on the buyer's Properties page and the
+ * "Next for you" line on the seller's home. Beside the agent's name it covers nothing and says whom it calls.
+ *
+ * It also says what happened. The pill reported success only (`if (res.ok)`) and was silent on a refusal, and "No agent
+ * assigned" came back `ok: true` — so a request that reached nobody read "Callback requested ✓". Now: delivered → the
+ * confirmation; no agent → that, plainly; refused or unreachable → an error with the next move.
+ */
+export function CallMeBackButton({ contactId, agentFirstName }: { contactId: string; agentFirstName: string }) {
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle")
+
+  async function sendCallback() {
+    setState("sending")
+    try {
+      const res = await fetch("/api/portal/escalate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contactId, requestType: "callback" }),
+      })
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; note?: string; error?: string } | null
+      if (!res.ok || body?.ok !== true) {
+        toast.error(body?.error ?? "Your callback request didn't go through. Please try again, or send your agent a message.")
+        setState("idle")
+        return
+      }
+      if (body.note === "No agent assigned") {
+        toast.error("No agent is assigned to you yet, so there is no one to call you back. Send a message and the office will pick it up.")
+        setState("idle")
+        return
+      }
+      setState("sent")
+      toast.success(`Callback requested. ${agentFirstName} will reach out shortly.`)
+    } catch {
+      toast.error("Your callback request didn't go through. Check your connection and try again.")
+      setState("idle")
+    }
+  }
+
+  if (state === "sent") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-medium text-green-800" role="status">
+        <Phone className="h-3.5 w-3.5" aria-hidden="true" />Callback requested
+      </span>
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={sendCallback}
+      disabled={state === "sending"}
+      className="inline-flex min-h-8 items-center gap-1.5 rounded-full border bg-background px-3 py-1 text-xs font-medium hover:bg-muted transition-colors disabled:opacity-50"
+      data-call-me-back=""
+    >
+      <Phone className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+      {state === "sending" ? "Sending…" : "Call me back"}
+    </button>
+  )
+}
+
 export default function PortalChatLauncher({
   contact,
   contactId,
@@ -38,30 +99,11 @@ export default function PortalChatLauncher({
   agentHasDIDAvatar,
 }: PortalChatLauncherProps) {
   const [liveAgentOpen, setLiveAgentOpen] = useState(false)
-  const [callbackSent, setCallbackSent] = useState(false)
-  const [callbackSending, setCallbackSending] = useState(false)
   // wave 60 (§3.3 "fail over to text") — bumped when AgentsWidget's D-ID
   // session fails to mint or drops; PortalAIAssistant opens itself and shows
   // fallbackNotice once. Never a dead closed overlay.
   const [textFailoverSignal, setTextFailoverSignal] = useState<number | undefined>(undefined)
   const [textFailoverNotice, setTextFailoverNotice] = useState<string | null>(null)
-
-  async function sendCallback() {
-    setCallbackSending(true)
-    try {
-      const res = await fetch("/api/portal/escalate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contactId, requestType: "callback" }),
-      })
-      if (res.ok) {
-        setCallbackSent(true)
-        toast.success(`Callback requested! ${agentFirstName} will reach out shortly.`)
-      }
-    } finally {
-      setCallbackSending(false)
-    }
-  }
 
   return (
     <>
@@ -78,9 +120,11 @@ export default function PortalChatLauncher({
         fallbackNotice={textFailoverNotice}
       />
 
-      {/* Extra action buttons above the chat FAB */}
-      <div data-floating-launcher="" className="fixed bottom-24 right-6 z-50 flex flex-col items-end gap-2">
-        {agentHasDIDAvatar && !liveAgentOpen && (
+      {/* The "Live: <agent>" button above the chat FAB — only when the agent's video twin is ready (the gate in the layout).
+          "Call me back" LEFT this stack (lane FQ3): it now sits beside "Your agent: …" in the portal header — the survivor is
+          CallMeBackButton above, rendered by app/portal/[contactId]/layout.tsx. */}
+      {agentHasDIDAvatar && !liveAgentOpen && (
+        <div data-floating-launcher="" className="fixed bottom-24 right-6 z-50 flex flex-col items-end gap-2">
           <button
             onClick={() => setLiveAgentOpen(true)}
             className="flex items-center gap-2 bg-background border shadow-md rounded-full px-3 py-2 text-sm hover:bg-muted transition-colors"
@@ -89,25 +133,8 @@ export default function PortalChatLauncher({
             <Video className="h-4 w-4 text-primary" />
             <span>Live: {agentFirstName}</span>
           </button>
-        )}
-
-        {!callbackSent ? (
-          <button
-            onClick={sendCallback}
-            disabled={callbackSending}
-            className="flex items-center gap-2 bg-background border shadow-md rounded-full px-3 py-2 text-sm hover:bg-muted transition-colors disabled:opacity-50"
-            aria-label="Request callback"
-          >
-            <Phone className="h-4 w-4 text-primary" />
-            <span>{callbackSending ? "Sending…" : `Call me back`}</span>
-          </button>
-        ) : (
-          <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-full px-3 py-2 text-sm text-green-700">
-            <Phone className="h-4 w-4" />
-            <span>Callback requested ✓</span>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Live Agent overlay */}
       {liveAgentOpen && (

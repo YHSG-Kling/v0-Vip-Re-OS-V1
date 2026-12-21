@@ -80,6 +80,7 @@ import { AiInsightsFeedCard, type AiInsightRow } from "@/app/dashboard/agent/com
 import PresentationReadyBanner from "@/app/dashboard/agent/components/presentation-ready-banner"
 import { LearnThisWeekCard } from "@/app/components/learning/learn-this-week-card"
 import { NpsSurveyCard } from "./components/nps-survey-card"
+import { plainAiOffLine } from "@/lib/ai/ai-error"
 import { NegotiationCoPilotCard } from "@/app/components/negotiation/negotiation-copilot-card"
 
 // WAVE 159 (159K1, COPY-AUDIT): a deal milestone in words — the stored key (transaction_milestones.milestone_name) is never
@@ -760,7 +761,11 @@ export default function AgentDashboard() {
           />
         )}
 
-        <ApprovalsBanner />
+        {/* The approvals waiting on this agent are said ONCE (wave 159 round QZ, fix lane FQ1 — "2 items waiting for your approval"
+            appeared in Today's focus AND in this orange banner, both read through pendingApprovalsForViewer). The survivor is the
+            brief's "What needs your judgment" item (lib/intelligence/user-type-briefs/index.ts agentApprovalsPriority); the banner
+            stands in only while the brief is not there to say it. */}
+        {!userTypeBrief && <ApprovalsBanner />}
 
         {/* ONE setup meter (wave 159, lane FB). The personal checklist — what the agent still needs to configure to sell, with
             the next step named — while its required steps are unfinished; once they are done, the compact critical meter
@@ -948,7 +953,9 @@ export default function AgentDashboard() {
                       when the AI could not write the summary; the lists above are plain reads and still current. */}
                   {gameplan.ai_unavailable && (
                     <p role="status" className="md:col-span-3 pt-2 border-t text-xs text-muted-foreground">
-                      No AI summary today. {gameplan.ai_unavailable_reason ?? ""} The lists here are read directly from your deals and contacts.
+                      {/* The reason is said ONCE on this page (wave 159 round QZ, fix lane FQ1): an infrastructure reason is the
+                          Weekly Plan's one plain line above, so it is not repeated here; any other reason is shown as given. */}
+                      No AI summary today. {plainAiOffLine(gameplan.ai_unavailable_reason) ? "" : (gameplan.ai_unavailable_reason ?? "")} The lists here are read directly from your deals and contacts.
                     </p>
                   )}
                 </div>
@@ -1134,6 +1141,9 @@ export default function AgentDashboard() {
               loading={loading}
             />
             {agentId && <ThisWeekPreview agentId={agentId} />}
+            {/* In the wide column (wave 159 round QZ, fix lane FQ1): beside the deals it left 250–350px of blank left column at
+                1280/1440 while the narrow column ran long, and in the narrow column its rows wrapped onto three lines. */}
+            <AgentSystemReadiness />
           </div>
           <div className="space-y-6 min-w-0">
             <AgentSuperpowersPanel
@@ -1142,8 +1152,9 @@ export default function AgentDashboard() {
               hotLeadName={briefing?.hot_leads?.[0]?.name}
             />
 
-            {/* Market Pulse — AI-generated from agent's pipeline data */}
-            <MarketInsightWidget />
+            {/* Market Pulse — AI-generated from agent's pipeline data. When it cannot be built, the briefing strip's market pulse
+                line above is the one market module on this page (no second card that only says "unavailable"). */}
+            <MarketInsightWidget hideWhenUnavailable />
 
             {motivatedSellers.length > 0 && (
               <Card>
@@ -1177,7 +1188,6 @@ export default function AgentDashboard() {
                 </CardContent>
               </Card>
             )}
-            <AgentSystemReadiness />
 
             {/* AgentStaleContactsPanel removed — superseded by SmartQueue's
                 at_risk segment which now includes the same

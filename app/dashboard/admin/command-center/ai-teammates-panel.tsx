@@ -238,7 +238,7 @@ export function AiTeammatesPanel({
         )}
 
         {teammates.length === 0 && !form ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
+          <p className="py-1 text-sm text-muted-foreground">
             No custom teammates yet — create your first and the AI team starts answering in your people's names.
           </p>
         ) : (

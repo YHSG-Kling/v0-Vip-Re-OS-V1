@@ -33,7 +33,7 @@ import { plainScopeBasis } from "@/app/components/layout/plain-label"
 import { namedScopeLabel, basisOnce } from "@/app/components/layout/plain-label" // MOVED from ./words.ts (wave 159 QZ lane FK)
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, AuthorityInspectorPanel, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, setupLeadFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView } from "./exceptions-first-panel"
 import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
 import { toCanonicalRoles } from "@/lib/security/types"
 import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
@@ -382,11 +382,14 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
 
   // ACTING-AS LOG — the assumed-view audit trail made visible (last 14d).
   let actingAsRows: import("./acting-as-log").ActingAsRow[] = []
+  // A refused read is SAID (wave 159 round QZ, fix lane FQ1 — CLAUDE.md §3: supabase-js resolves refusals): it rendered as
+  // "No one assumed another member's view", the same words as a read that found nothing.
+  let actingAsRefused = false
   if (qbr?.ok && brokerageId) {
     try {
       const svc = createServiceClient()
       const since14 = new Date(Date.now() - 14 * 86_400_000).toISOString()
-      const { data: views } = await svc.from("lifecycle_events")
+      const { data: views, error: viewsError } = await svc.from("lifecycle_events")
         .select("actor_user_id, entity_type, entity_id, created_at")
         .eq("brokerage_id", brokerageId)
         .eq("event_type", "acting_as_view")
@@ -397,13 +400,15 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       const { data: names } = ids.length > 0
         ? await svc.from("users").select("id, first_name, last_name").in("id", ids)
         : { data: [] }
+      if (viewsError) actingAsRefused = true
       const nameById = new Map(((names ?? []) as any[]).map((u) => [u.id, [u.first_name, u.last_name].filter(Boolean).join(" ") || "Member"]))
       actingAsRows = ((views ?? []) as any[]).map((v) => ({
         actorName: nameById.get(v.actor_user_id) ?? "A principal",
-        targetLabel: v.entity_type === "agent" ? (nameById.get(v.entity_id) ?? "an agent") : `team ${String(v.entity_id).slice(0, 8)}`,
+        // Never a raw id on screen (the round-QZ rule): a team the log does not name reads "a team".
+        targetLabel: v.entity_type === "agent" ? (nameById.get(v.entity_id) ?? "an agent") : "a team",
         at: v.created_at,
       }))
-    } catch { /* visibility is additive */ }
+    } catch { actingAsRefused = true }
   }
 
   // MISSIONS (wave 104, lane 104F) — the durable objectives the OS owns, with the attention set
@@ -511,22 +516,22 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
   const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
   const decisionRail = <DecisionRail authority={rail.authority} heldSendTotals={isSuperadmin ? null : (data.heldSendTotals ?? null)} autoHandled={handledAutomaticallyFor(data.exceptionsFirst)} />
+  // UNFINISHED SETUP LEADS THE PAGE (wave 159 round QZ, fix lane FQ1): the same readiness the checklist renders gives the hero its
+  // "Finish setup — N of M done" and next step, and the checklist is the first card under the hero — it sat after the panel,
+  // below the fold, while an empty tenant's hero read "All clear".
+  const setupLead = setupLeadFor(setupReadiness)
+  const setupCard = setupLead && setupReadiness ? <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" /> : null
 
   return (
     <DecisionQueueProvider initial={rail.actions} live={rail.authority.mode === "decide"}>
       {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list (wave 159: always rendered, so a
           view the loader could not build is SAID, never a missing card). */}
       <div className="mx-4 mt-4 sm:mx-6">
-        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} />
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={decisionRail} verdict={verdict} queueWaiting={rail.actions.length} tenantName={tenantName} setup={setupLead} setupCard={setupCard} />
       </div>
       {tenantHalt?.halted && (
         <div className="mx-6 mt-4">
           <AutonomyHaltBanner reason={tenantHalt.reason} haltedAt={tenantHalt.haltedAt} />
-        </div>
-      )}
-      {setupReadiness && setupReadiness.overallPct < 100 && (
-        <div className="mx-6 mt-4">
-          <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" />
         </div>
       )}
       {inspector ? (
@@ -570,7 +575,7 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       )}
       {policyDecisions?.ok && policyDecisions.groups && (
         <div className="mx-6 mt-4">
-          <PolicyDecisionsPanel groups={policyDecisions.groups} />
+          <PolicyDecisionsPanel groups={policyDecisions.groups} whole={listScope?.kind === "tenant"} />
         </div>
       )}
       {autonomyAccuracy && (
@@ -593,8 +598,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
         </div>
       )}
       {qbr?.ok && (
-        <div className="mx-6 mt-4 grid gap-4 lg:grid-cols-2">
-          <ActingAsLog rows={actingAsRows} />
+        <div className="mx-6 mt-4 grid items-start gap-4 lg:grid-cols-2">
+          <ActingAsLog rows={actingAsRows} refused={actingAsRefused} />
           <CoverageCard agents={coverageAgents} active={activeCoverages} />
         </div>
       )}

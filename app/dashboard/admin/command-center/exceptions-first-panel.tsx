@@ -40,7 +40,7 @@ export type CommandCenterRoleShape = "platform" | "solo" | "team" | "brokerage" 
 const ROLE_SHAPE: Readonly<Record<CommandCenterRoleShape, { label: string; lens: string }>> = {
   platform: { label: "Platform staff", lens: "Totals across every brokerage — never a customer's private records." },
   solo: { label: "Solo agent and assistant", lens: "Your own book: your clients, your deals and what your AI team did for you." },
-  team: { label: "Team leader", lens: "Your team's board — what your agents and their AI managers need from you." },
+  team: { label: "Team lead", lens: "Your team's board — what your agents and their AI managers need from you." },
   brokerage: { label: "Brokerage with office staff", lens: "The whole brokerage: deals, people, money and compliance in one place." },
   multi_office_owner: { label: "Multi-office owner", lens: "Every office, with an office filter — narrow the view to one office, team or agent." },
   office_broker: { label: "Office broker", lens: "The offices your recorded access covers — other offices' details stay out of this view." },
@@ -135,6 +135,17 @@ function managerOf(item: Pick<ExceptionItem, "category" | "managers">): string {
   if (drafted.length === 0) return MANAGERS[EXCEPTION_CATEGORIES[item.category].owner].label
   const first = MANAGERS[drafted[0]].label
   return drafted.length === 1 ? first : `${first} + ${drafted.length - 1} more`
+}
+
+/** PURE — one checked area's line under "Handled automatically". With items ranked it names the managers ASSIGNED to them —
+ *  managerOf, the hero's "Assigned manager" and the table's Manager column — so the evidence line and the hero can never name
+ *  two managers for the same work (wave 159 round QZ, fix lane FQ1: the hero said Campaign Orchestrator while this line said
+ *  "checked by Deal Coordinator" for the same pending client message). With nothing ranked it names the area's checker. */
+export function areaLine(c: { key: ExceptionCategoryKey; label: string; count: number }, ranked: ReadonlyArray<Pick<ExceptionItem, "category" | "managers">>): string {
+  const owner = MANAGERS[EXCEPTION_CATEGORIES[c.key].owner].label
+  if (c.count === 0) return `${c.label}: nothing needs you · checked by ${owner}`
+  const assigned = [...new Set(ranked.filter((x) => x.category === c.key).map(managerOf))]
+  return `${c.label}: ${c.count} above · assigned to ${assigned.length ? assigned.join(", ") : owner}`
 }
 
 function usd(cents: number): string {
@@ -249,7 +260,10 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
   }
   if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat)) {
     return {
-      authority: { mode: "review", canDecide: false, line: REVIEW_LINE[seat] ?? "You see what is waiting. A broker or the brokerage owner decides it.", totals: railTotals(input.actions), actAsHref: null },
+      // Any other review seat (a coordinator, an inside sales associate…) is a delegated decider too (owner: "team lead, broker
+      // admin, compliance officer, agent, TC and ISA need the decision cards") — its line says a card arrives when one is its
+      // own, never that only a broker decides (wave 159 round QZ, lane R1: the rail's heading is "Decisions for you").
+      authority: { mode: "review", canDecide: false, line: REVIEW_LINE[seat] ?? "Nothing waiting is yours to decide right now — an item that is yours to decide appears here as a card.", totals: railTotals(input.actions), actAsHref: null },
       actions: [],
     }
   }
@@ -354,6 +368,25 @@ export interface ExceptionsFirstPanelProps {
   queueWaiting?: number | null
   /** The tenant's name (brokerages.name, read by the page with the plan tier) — the masthead says whose business this is. */
   tenantName?: string | null
+  /** The tenant's UNFINISHED setup (setupLeadFor over the same readiness the checklist renders). Given, it leads: with nothing
+   *  ranked the hero is "Finish setup — N of M done" and its next step, never "All clear"; the checklist (`setupCard`) is the
+   *  first card under the hero either way. Absent: setup is finished, or this seat is not shown the tenant's setup. */
+  setup?: SetupLead | null
+  /** The setup checklist itself (CriticalSetupMeter), placed as the first card under the hero. */
+  setupCard?: ReactNode
+}
+
+/** The tenant's unfinished setup, as the hero says it (wave 159 round QZ, fix lane FQ1 — the owner's empty tenant read "ALL CLEAR
+ *  — Nothing needs you right now, all 8 areas clear" while setup was 3 of 15 done with a step that stops new leads, and the
+ *  checklist sat below the fold). */
+export interface SetupLead { done: number; total: number; next: { title: string; why: string; href: string; label: string } | null }
+
+/** PURE — the hero's setup line from lib/onboarding/critical-setup.ts composeSetupReadiness: the SAME readiness the checklist
+ *  renders, so the hero and the checklist can never disagree. Null when there is none, or when every step is done. */
+export function setupLeadFor(r: { configuredItems: number; totalItems: number; nextGap: { title: string; why: string; settingHref: string; settingLabel: string } | null } | null | undefined): SetupLead | null {
+  if (!r || r.totalItems <= 0 || r.configuredItems >= r.totalItems) return null
+  const n = r.nextGap
+  return { done: r.configuredItems, total: r.totalItems, next: n ? { title: n.title, why: n.why, href: n.settingHref, label: n.settingLabel } : null }
 }
 
 /** The focus panel's rings — decoration only (aria-hidden), drawn in champagne at low opacity on midnight. */
@@ -368,7 +401,7 @@ function FocusRings() {
 const FOCUS_RING_DARK = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vip-porcelain focus-visible:ring-offset-2 focus-visible:ring-offset-vip-midnight"
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null }: ExceptionsFirstPanelProps) {
+export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null, now = new Date(), workspaces = null, rail = null, verdict = null, queueWaiting = null, tenantName = null, setup = null, setupCard = null }: ExceptionsFirstPanelProps) {
   const role = ROLE_SHAPE[shape]
   const exceptions: RankedException[] = view?.exceptions ?? []
   const top = exceptions[0] ?? null
@@ -390,6 +423,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
   // tiles, not eight per-area lines, and never "could not be read" (nothing failed: each check covers the whole brokerage, and the
   // kernel withholds it from a narrower view on purpose — lib/kernel/exceptions-first.ts composeExceptionsFirst, narrow scope).
   const scopeUnchecked = nothingChecked && unread.length === 0 && withheld.length > 0
+  // The areas this view did NOT check (could not be read, or withheld because each covers the whole brokerage). While any is
+  // unchecked the hero never says "All clear" (the round-QZ review, team lead: "ALL CLEAR — all 5 areas clear" above three
+  // areas nobody checked for the team) — it says how many were checked and how many were not.
+  const unchecked = [...unread, ...withheld]
+  const forThisScope = withheld.length === 0 ? "" : shape === "team" ? " for your team" : shape === "office_broker" ? " for your office" : ""
+  const checkedLine = nothingChecked
+    ? "No exception area could be checked for this view yet, so nothing is counted as clear."
+    : unchecked.length
+      ? `All ${pluralize(published.length, "area")} that could be read ${published.length === 1 ? "is" : "are"} clear. The ${pluralize(unchecked.length, "area")} listed below ${unchecked.length === 1 ? "was" : "were"} not checked${forThisScope}, so ${unchecked.length === 1 ? "it is" : "they are"} not counted as clear.`
+      : `Every area was checked: nothing in the ${pluralize(published.length, "area")} needs you.`
   const level = shape === "team" ? "Team" : "Office"
   const areaCount = view?.categories.length ?? 0
   const a = view?.activity
@@ -401,7 +444,9 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
       ? `The exception checks cover the whole brokerage, not one ${level.toLowerCase()}, so nothing in this view is counted as clear. Your own pages are linked below.`
       : nothingChecked
         ? `${activitySentence} No exception area could be checked in this view, so nothing here is counted as clear.`
-        : `${activitySentence} ${needsYouSentence(exceptions.length)}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}`
+        : setup && exceptions.length === 0
+          ? `${activitySentence} Your setup is ${setup.done} of ${setup.total} done — finish it first.`
+          : `${activitySentence} ${needsYouSentence(exceptions.length)}${unread.length ? ` ${unread.length === 1 ? "One area" : `${unread.length} areas`} could not be read and ${unread.length === 1 ? "is" : "are"} not counted as clear.` : ""}${withheld.length ? ` ${withheld.length === 1 ? "One area was" : `${withheld.length} areas were`} not checked${forThisScope}.` : ""}`
   const usablePages = (workspaces && !workspaces.platform ? workspaces.tiles : []).slice(0, 4)
 
   const stats: Array<{ label: string; value: string; hint: string }> = [
@@ -417,7 +462,9 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
       {/* The masthead — whose view this is, and the one sentence. */}
       <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
         <div className="min-w-0 max-w-3xl">
-          <p className="flex items-center gap-3 text-caption font-semibold uppercase tracking-[0.18em] text-brand-cyan">
+          {/* Wraps on a phone (the round-QZ review: at 360 / 390 "Command Center" and the brokerage's name were squeezed into two
+              narrow columns of wrapped words beside each other). */}
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-semibold uppercase tracking-[0.18em] text-brand-cyan">
             <span aria-hidden="true" className="h-px w-8 bg-vip-champagne" />
             Command Center
             {tenantName ? <><span aria-hidden="true">·</span><span className="normal-case tracking-normal" data-tenant-name>{tenantName}</span></> : null}
@@ -443,13 +490,16 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
         </p>
       )}
 
-      {/* The work, with the decision rail beside it on a wide screen. On a phone the rail comes straight after the numbers:
-          the left column dissolves (`contents`) so its pieces and the rail share one ordered column. */}
-      <div className={rail ? "grid gap-6 xl:grid-cols-[minmax(0,1fr)_25rem] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_27rem]" : "grid gap-6"}>
-        <div className={rail ? "contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6" : "flex min-w-0 flex-col gap-6"}>
+      {/* The work, with the decision rail beside it on a wide screen (wave 159 round QZ, fix lane FQ1). The rail FLOATS at the
+          right from 1280px, so the cards beside it narrow and every card after it runs the full width — the round-QZ review
+          measured 450–650px of blank right column under a rail that ended a third of the way down (a sticky rail kept it in
+          view, but the column under it stayed empty). One column on a phone, in reading order: the hero, the setup checklist,
+          your decisions, then the numbers. Every card is its own formatting context (flow-root, a container, or overflow
+          hidden) so it narrows beside the rail rather than running under it. */}
+      <div className={rail ? "flex flex-col gap-6 xl:flow-root xl:space-y-6" : "flex flex-col gap-6"} data-work-column="">
           {/* Next best action — the one thing to do first, on the page's one dark surface. */}
           {top ? (
-            <article aria-labelledby="next-best-action" className="@container relative isolate order-1 overflow-hidden rounded-panel bg-vip-midnight text-vip-porcelain shadow-lift">
+            <article aria-labelledby="next-best-action" className="@container relative isolate overflow-hidden rounded-panel bg-vip-midnight text-vip-porcelain shadow-lift">
               <div aria-hidden="true" className="absolute inset-0 -z-20 bg-[radial-gradient(130%_120%_at_100%_0%,var(--vip-marine)_0%,var(--vip-midnight)_58%)]" />
               <FocusRings />
               <div className="p-6 sm:p-8">
@@ -482,27 +532,52 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
                 </div>
               </div>
             </article>
+          ) : view && setup ? (
+            // UNFINISHED SETUP LEADS (wave 159 round QZ, fix lane FQ1): with nothing ranked, the owner's first job is the setup step
+            // that stops the business working — never "All clear" above a checklist at 3 of 15 with new leads blocked.
+            <article className="relative isolate overflow-hidden rounded-panel border border-vip-champagne/60 bg-card p-6 shadow-panel sm:p-8" data-hero="setup">
+              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">Setup not finished</p>
+              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">Finish setup — {setup.done} of {setup.total} done</h2>
+              {setup.next ? (
+                <p className="mt-2 max-w-2xl text-sm text-muted-foreground"><span className="font-medium text-foreground">Next: {setup.next.title}.</span> {setup.next.why}</p>
+              ) : null}
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{checkedLine}</p>
+              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+                {setup.next ? (
+                  <a href={setup.next.href} className={`inline-flex min-h-touch items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground ${FOCUS_RING}`}>{setup.next.label}<span aria-hidden="true">→</span></a>
+                ) : null}
+                {queueWaiting !== null && queueWaiting > 0 && (
+                  <a href="#approval-queue" className={`inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue ({pluralize(queueWaiting, "decision")} waiting)</a>
+                )}
+              </div>
+            </article>
           ) : (
-            <article className="relative isolate order-1 overflow-hidden rounded-panel border border-border bg-card p-6 shadow-panel sm:p-8">
-              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{!view ? "Not ranked" : scopeUnchecked ? `${level}-level view` : nothingChecked ? "Not checked" : "All clear where it was checked"}</p>
-              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{!view ? "Your priorities could not be loaded" : scopeUnchecked ? `Exception checks cover the whole brokerage` : nothingChecked ? "No area in this view could be checked" : "Nothing needs you right now"}</h2>
+            <article className="relative isolate overflow-hidden rounded-panel border border-border bg-card p-6 shadow-panel sm:p-8" data-hero={!view ? "unranked" : scopeUnchecked ? "scope-unchecked" : nothingChecked ? "unchecked" : unchecked.length ? "partial" : "clear"}>
+              <p className="text-caption font-semibold uppercase tracking-[0.14em] text-brand-cyan">{!view ? "Not ranked" : scopeUnchecked ? `${level}-level view` : nothingChecked ? "Not checked" : unchecked.length ? `${published.length} clear · ${unchecked.length} not checked${forThisScope}` : "All clear"}</p>
+              <h2 className="mt-3 font-display text-heading font-normal text-vip-ink">{!view ? "Your priorities could not be loaded" : scopeUnchecked ? `${level} checks not run yet` : nothingChecked ? "No area in this view could be checked" : unchecked.length ? `Nothing needs you right now in the ${pluralize(published.length, "area")} checked` : "Nothing needs you right now"}</h2>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
                 {!view
                   ? "The ranking could not be built for this load. The approval queue and the managers' work below still show what is waiting."
                   : scopeUnchecked
-                    ? `The ${pluralize(withheld.length, "area")} this page ranks — ${withheld.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")} — each cover${withheld.length === 1 ? "s" : ""} the whole brokerage, so ${withheld.length === 1 ? "it is" : "they are"} not checked for ${shape === "team" ? "one team" : "one office"} and nothing here is counted as clear. ${usablePages.length ? "Your own work is on these pages:" : "Your own work is on the pages in your menu."}`
+                    ? `The ${pluralize(withheld.length, "area")} this page ranks — ${withheld.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(", ")} — each cover${withheld.length === 1 ? "s" : ""} the whole brokerage, so ${withheld.length === 1 ? "it is" : "they are"} not checked for ${shape === "team" ? "one team" : "one office"} and nothing here is counted as clear. ${usablePages.length ? "Start with your own work:" : "Your own work is on the pages in your menu."}`
                     : nothingChecked
                       ? areaCount
                         ? `None of the ${pluralize(areaCount, "exception area")} could be read for this view, so none is counted as clear. Each one below says why.`
                         : "No exception area was offered for this view, so nothing is counted as clear."
-                      : `All ${pluralize(published.length, "area")} that could be read are clear.${unread.length || withheld.length ? " The areas listed below were not checked, so they are not counted as clear." : ""}`}
+                      : checkedLine}
               </p>
               {scopeUnchecked && usablePages.length > 0 && (
-                <ul className="mt-3 flex flex-wrap gap-2" aria-label="Pages you can use">
-                  {usablePages.map((t) => (
-                    <li key={t.key}><a href={t.href} className={`inline-flex min-h-touch items-center rounded-full border border-border px-4 text-sm font-medium text-foreground hover:border-vip-champagne ${FOCUS_RING}`}>{t.label}</a></li>
-                  ))}
-                </ul>
+                <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+                  {/* ONE first action (the review: "the hero is an apology with no first action"), the other pages as quiet links. */}
+                  <a href={usablePages[0].href} className={`inline-flex min-h-touch items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground ${FOCUS_RING}`}>Open {usablePages[0].label}<span aria-hidden="true">→</span></a>
+                  {usablePages.length > 1 && (
+                    <ul className="flex flex-wrap gap-x-4 gap-y-1" aria-label="Other pages you can use">
+                      {usablePages.slice(1).map((t) => (
+                        <li key={t.key}><a href={t.href} className={`inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>{t.label}</a></li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
               {queueWaiting !== null && queueWaiting > 0 && (
                 <a href="#approval-queue" className={`mt-4 inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open the approval queue ({pluralize(queueWaiting, "decision")} waiting)</a>
@@ -510,11 +585,18 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
             </article>
           )}
 
+          {/* The setup checklist — the first card under the hero whenever setup is unfinished (it sat below the fold, under the
+              rail and the workspaces, while the hero said "All clear"). */}
+          {setupCard ? <div className="min-w-0 xl:flow-root" data-setup-card="">{setupCard}</div> : null}
+
+          {/* The decision rail — beside the work from 1280px, straight after the hero and the setup on a phone. */}
+          {rail ? <div className="min-w-0 xl:float-right xl:ml-6 xl:w-[25rem] 2xl:w-[27rem]" data-decision-rail="">{rail}</div> : null}
+
           {/* The four numbers, on a hairline grid. The label comes first in the reading order, the figure under it. */}
           {/* The numbers size to the column they sit in (a container query), not the window: beside the rail on a 1280 screen the
               column is narrower than a phone in landscape, and four figures there would clip. */}
           {!scopeUnchecked && (
-          <div className="@container order-2">
+          <div className="@container xl:flow-root">
           <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-border bg-border shadow-panel @2xl:grid-cols-4" aria-label="At a glance">
             {stats.map((s) => {
               const figure = /^[$\d]/.test(s.value)
@@ -530,48 +612,41 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           </div>
           )}
 
-          {/* Workspaces — the tenant's own pages, one strip. */}
+          {/* Workspaces — the tenant's own pages, one strip. The tiles share each row (they grow to fill it), so seven or eight
+              pages never leave an empty slot at the end of a fixed grid. Only the pages this seat may open are listed; the menu
+              this seat does not have is not described here (the review read "Not in your role's menu: Listings" under a setup
+              step that opens Listings). */}
           {workspaces && (
-            <nav aria-labelledby="workspaces-heading" className="@container order-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <h2 id="workspaces-heading" className="font-display text-heading font-normal text-vip-ink">Your workspaces</h2>
-                {!workspaces.platform && <p className="text-caption text-muted-foreground">{workspaces.tiles.length} of {workspaces.tiles.length + workspaces.absent.length} open to your role</p>}
-              </div>
+            <nav aria-labelledby="workspaces-heading" className="@container xl:flow-root">
+              <h2 id="workspaces-heading" className="font-display text-heading font-normal text-vip-ink">Your workspaces</h2>
               {workspaces.platform ? (
                 <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
                   A tenant&apos;s workspaces are not opened from here. Platform staff enter one brokerage at a time through audited act-as — every step is recorded and the session ends on its own.{" "}
                   <a href={ACT_AS_HREF} className={`font-medium text-primary underline underline-offset-4 ${FOCUS_RING}`}>Open Brokerages</a>
                 </p>
               ) : (
-                <>
-                  <ol className="mt-4 grid grid-cols-2 gap-3 @lg:grid-cols-3 @4xl:grid-cols-5">
-                    {workspaces.tiles.map((t, i) => (
-                      <li key={t.key} className="min-w-0">
-                        <a href={t.href} className={`group flex h-full min-h-[7.5rem] flex-col rounded-2xl border border-border bg-card p-4 transition duration-200 ease-premium hover:-translate-y-0.5 hover:border-vip-champagne hover:shadow-panel ${FOCUS_RING}`}>
-                          <span className="flex items-start justify-between gap-2">
-                            <span aria-hidden="true" className="font-display text-sm italic tabular-nums text-brand-cyan">{String(i + 1).padStart(2, "0")}</span>
-                            <span aria-hidden="true" className="text-muted-foreground transition-transform duration-200 ease-premium group-hover:translate-x-0.5">→</span>
-                          </span>
-                          <span className="mt-2 font-semibold leading-snug text-vip-ink">{t.label}</span>
-                          <span className={t.signal ? "mt-auto pt-2 text-caption font-medium text-vip-ink" : "mt-auto pt-2 text-caption text-muted-foreground"}>{t.signal ?? t.blurb}</span>
-                          <span className="sr-only"> — opens {t.destination}</span>
-                        </a>
-                      </li>
-                    ))}
-                  </ol>
-                  {workspaces.absent.length > 0 && (
-                    <p className="mt-3 text-caption text-muted-foreground">
-                      Not in your role&apos;s menu, so not linked here: {workspaces.absent.join(", ")}.
-                    </p>
-                  )}
-                </>
+                <ol className="mt-4 flex flex-wrap gap-3">
+                  {workspaces.tiles.map((t, i) => (
+                    <li key={t.key} className="min-w-0 flex-[1_1_10rem]">
+                      <a href={t.href} className={`group flex h-full min-h-[7.5rem] flex-col rounded-2xl border border-border bg-card p-4 transition duration-200 ease-premium hover:-translate-y-0.5 hover:border-vip-champagne hover:shadow-panel ${FOCUS_RING}`}>
+                        <span className="flex items-start justify-between gap-2">
+                          <span aria-hidden="true" className="font-display text-sm italic tabular-nums text-brand-cyan">{String(i + 1).padStart(2, "0")}</span>
+                          <span aria-hidden="true" className="text-muted-foreground transition-transform duration-200 ease-premium group-hover:translate-x-0.5">→</span>
+                        </span>
+                        <span className="mt-2 font-semibold leading-snug text-vip-ink">{t.label}</span>
+                        <span className={t.signal ? "mt-auto pt-2 text-caption font-medium text-vip-ink" : "mt-auto pt-2 text-caption text-muted-foreground"}>{t.signal ?? t.blurb}</span>
+                        <span className="sr-only"> — opens {t.destination}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ol>
               )}
             </nav>
           )}
 
           {/* Decisions — every ranked item, with its manager, what you are asked for and its state. */}
           {exceptions.length > 0 && (
-            <section aria-labelledby="decisions-heading" className="@container order-5 overflow-hidden rounded-panel border border-border bg-card shadow-panel">
+            <section aria-labelledby="decisions-heading" className="@container overflow-hidden rounded-panel border border-border bg-card shadow-panel">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-4">
                 <h2 id="decisions-heading" className="font-display text-title font-normal text-vip-ink">Everything that needs a person</h2>
                 <p className="text-caption text-muted-foreground">Ranked by urgency, every area</p>
@@ -623,7 +698,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
 
           {/* Areas that were not checked — never shown as clear. */}
           {!scopeUnchecked && (unread.length > 0 || withheld.length > 0) && (
-            <ul className="order-6 space-y-1 text-sm" aria-label="Areas not checked">
+            <ul className="space-y-1 text-sm xl:flow-root" aria-label="Areas not checked">
               {unread.map((c) => (
                 <li key={c.key} className="text-destructive"><span className="font-medium">{c.label}</span> could not be read right now, so it is not counted as clear.</li>
               ))}
@@ -644,7 +719,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
 
           {/* Evidence — what the AI team and your people handled, and what was checked. */}
           {view && !scopeUnchecked && (
-            <details className="order-7 rounded-panel border border-border bg-card p-5 shadow-panel">
+            <div className="xl:flow-root">
+            <details className="rounded-panel border border-border bg-card p-5 shadow-panel">
               <summary className={`cursor-pointer rounded-md font-display text-title font-normal text-vip-ink ${FOCUS_RING}`}>
                 Handled automatically — {handledLine ?? "count unavailable"}
               </summary>
@@ -665,7 +741,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               )}
               <ul className="mt-3 space-y-0.5 text-caption text-muted-foreground">
                 {published.map((c) => (
-                  <li key={c.key}>{c.label}: {c.count === 0 ? "nothing needs you" : `${c.count} above`} · checked by {MANAGERS[EXCEPTION_CATEGORIES[c.key].owner].label}</li>
+                  <li key={c.key} data-area-line={c.key}>{areaLine(c, exceptions)}</li>
                 ))}
               </ul>
               <p className="mt-2 text-caption text-muted-foreground">
@@ -674,12 +750,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               </p>
               <p className="mt-1 text-caption text-muted-foreground">The managers&apos; standup is below, collapsed.</p>
             </details>
+            </div>
           )}
-        </div>
-
-        {/* The rail stays in view while the work column scrolls (wave 159 round QZ, lane QU0: it ended a third of the way
-            down and left the right column blank beside the workspaces). */}
-        {rail ? <div className="order-3 min-w-0 xl:sticky xl:top-4 xl:order-none">{rail}</div> : null}
       </div>
     </section>
   )
@@ -727,6 +799,24 @@ function OpenEscalations({ escalations }: { escalations: NonNullable<AuthorityIn
   )
 }
 
+/** PURE — the one badge a person's row carries, from the judge's own answer: "May decide" (the whole question), "May decide · clients
+ *  in their office" (the judge admits them for their own office or team — DecisionCandidate.within, wave 159 round QZ lane FQ1), or
+ *  "May not". Never "May not" beside a rule that names their office or team. */
+export function mayBadge(p: { may: boolean; away: boolean; within?: string | null }): string {
+  const away = p.away ? " · away" : ""
+  if (p.may) return `May decide${away}`
+  if (p.within) return `May decide · ${p.within}${away}`
+  return "May not"
+}
+
+/** PURE — the inspector's "You" line, from the same answer: the whole question, the part of the brokerage that is yours, or not. */
+export function youLine(g: { you: { may: boolean; why: string; within?: string | null }; askWho?: string | null }): string {
+  const why = g.you.why.replace(/\.$/, "")
+  if (g.you.may) return `You may decide this — ${why}.`
+  if (g.you.within) return `You may decide this for ${g.you.within} — ${why}.${g.askWho ? ` Ask ${g.askWho} about the rest of the brokerage.` : ""}`
+  return `You may not decide this — ${why}.${g.askWho ? ` Ask ${g.askWho}.` : ""}`
+}
+
 /** The people list is the viewer's LENS as the server resolved it (inspectDecisionAuthority → inspectorLens): everyone for a
  *  tenant-wide seat; an office broker's own office, a team lead's own team, each plus whom its decisions go up to; nobody when
  *  the lens could not be resolved (fail closed, said once). */
@@ -743,8 +833,8 @@ function InspectorPeople({ people, lens }: { people: import("@/lib/kernel/approv
             <p className="font-medium text-foreground">{p.name} <span className="font-normal text-muted-foreground">· {p.seatWords}</span></p>
             <p className="text-sm text-muted-foreground">{p.why.charAt(0).toUpperCase() + p.why.slice(1)}.</p>
           </div>
-          <p className="shrink-0 text-sm">
-            <span className={p.may ? "rounded-full bg-vip-sand px-2.5 py-0.5 font-medium text-vip-ink" : "rounded-full border border-border px-2.5 py-0.5 text-muted-foreground"}>{p.may ? (p.away ? "May decide · away" : "May decide") : "May not"}</span>
+          <p className="text-sm sm:max-w-[16rem] sm:shrink-0 sm:text-right">
+            <span data-may={p.may ? "yes" : p.within ? "within" : "no"} className={p.may || p.within ? "inline-block rounded-full bg-vip-sand px-2.5 py-0.5 font-medium text-vip-ink" : "inline-block rounded-full border border-border px-2.5 py-0.5 text-muted-foreground"}>{mayBadge(p)}</span>
           </p>
         </li>
       ))}
@@ -782,7 +872,7 @@ export function AuthorityInspectorPanel({ view }: { view: AuthorityInspectorView
         <div className="mt-4 space-y-4">
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-muted-foreground">Who decides</dt><dd className="text-foreground">{g.who}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">You</dt><dd className="text-foreground">{g.you.may ? "You may decide this" : "You may not decide this"} — {g.you.why}.{!g.you.may && g.askWho ? ` Ask ${g.askWho}.` : ""}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">You</dt><dd className="text-foreground" data-you={g.you.may ? "yes" : g.you.within ? "within" : "no"}>{youLine(g)}</dd></div>
             <div><dt className="text-xs text-muted-foreground">It would go to</dt><dd className="text-foreground">{g.decidedBy ?? "Nobody — it would be escalated, never left unowned and never sent to the owner by default"}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Why</dt><dd className="text-foreground">{g.reason.charAt(0).toUpperCase() + g.reason.slice(1)}.</dd></div>
             <div><dt className="text-xs text-muted-foreground">The AI ISA and other machines</dt><dd className="text-foreground">{g.machine}</dd></div>

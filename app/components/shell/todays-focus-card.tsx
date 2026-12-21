@@ -103,13 +103,22 @@ function outcomeLensFor(p: Pick<BriefPriority, "id" | "lens" | "manager">): Outc
   return p.manager ? "ai_can_do" : "today"
 }
 
+/** PURE — a "where it is stuck" count of zero says nothing is stuck: it is not shown as a figure, so the question reads its own
+ *  "nothing … stuck or overdue" sentence — and a non-zero one ("1 Tasks overdue") replaces that sentence (wave 159 round QZ,
+ *  fix lane FQ1: the agent home said "nothing stuck or overdue" in the stuck question while its metrics strip said 1 task
+ *  overdue). Any other figure, a zero included, is shown as given. */
+export function metricSaysSomething(m: Pick<BriefMetric, "lens" | "value">): boolean {
+  if (m.lens !== "stuck") return true
+  return !(m.value === 0 || m.value === "0")
+}
+
 /** PURE — the brief sorted under the five questions, in the fixed order above. Metrics marked `value` answer the last.
  * @proofSeam scripts/wave158-k-guard.ts calls sortBriefIntoOutcomes directly on fixture inputs; production caller in this file: TodaysFocusCard. */
 export function sortBriefIntoOutcomes(brief: Pick<UserTypeBrief, "priorities" | "metrics">): Array<{ lens: OutcomeLens; question: string; none: string; priorities: BriefPriority[]; metrics: BriefMetric[] }> {
   return OUTCOME_LENSES.map((l) => ({
     ...l,
     priorities: brief.priorities.filter((p) => outcomeLensFor(p) === l.lens),
-    metrics: brief.metrics.filter((m) => m.lens === l.lens),
+    metrics: brief.metrics.filter((m) => m.lens === l.lens && metricSaysSomething(m)),
   }))
 }
 
@@ -173,16 +182,11 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
     <Card className="rounded-panel border-border bg-card shadow-panel">
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10">
               <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
             </div>
-            <div>
-              <CardTitle className="text-base">Today&apos;s focus</CardTitle>
-              {brief.summary && (
-                <p className="mt-1 text-sm leading-snug text-foreground">{brief.summary}</p>
-              )}
-            </div>
+            <CardTitle className="text-base">Today&apos;s focus</CardTitle>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <Button
@@ -227,6 +231,11 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
             />
           )}
         </div>
+        {/* The summary runs the card's full width under the title row (wave 159 round QZ, fix lane FQ1: at 360 it sat in a
+            narrow column squeezed by the two icon buttons beside it). */}
+        {brief.summary && (
+          <p className="mt-2 text-sm leading-snug text-foreground">{brief.summary}</p>
+        )}
         {audioError && (
           <p role="status" className="ml-12 mt-1.5 text-xs text-warning">
             {audioError}
@@ -341,11 +350,11 @@ export function TodaysFocusCard({ brief, onRefresh, refreshing }: Props) {
           ))}
         </div>
 
-        {/* Metrics strip */}
-        {brief.metrics.some((m) => m.lens !== "value") && (
+        {/* Metrics strip — the plain KPIs. A figure that answers one of the questions above is shown there, once, not again here. */}
+        {brief.metrics.some((m) => !m.lens) && (
           <div className="border-t border-border pt-3">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {brief.metrics.filter((m) => m.lens !== "value").map((m) => {
+              {brief.metrics.filter((m) => !m.lens).map((m) => {
                 const inner = (
                   <div className="text-center">
                     <div className="text-lg font-semibold tabular-nums text-foreground">{m.value}</div>

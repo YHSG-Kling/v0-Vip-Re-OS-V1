@@ -42,7 +42,7 @@ export function CoverageCard({ agents, active }: { agents: CoverageAgentOption[]
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-sm flex items-center gap-2">
-          <Umbrella className="h-4 w-4 text-sky-700" /> Coverage mode
+          <Umbrella aria-hidden="true" className="h-4 w-4 text-sky-700" /> Cover an away agent&apos;s new leads
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-2">
@@ -51,25 +51,28 @@ export function CoverageCard({ agents, active }: { agents: CoverageAgentOption[]
             {active.map((c) => (
               <li key={c.awayAgentId} className="flex items-center gap-2">
                 <span><span className="font-medium">{c.awayName}</span> is covered by <span className="font-medium">{c.coveringName}</span> until {new Date(c.until).toLocaleDateString()}</span>
-                <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={pending} onClick={() => clear(c.awayAgentId)}>They're back</Button>
+                <Button size="sm" variant="outline" className="min-h-touch px-3 text-xs" disabled={pending} onClick={() => clear(c.awayAgentId)}>They're back</Button>
               </li>
             ))}
           </ul>
         )}
-        {active.length === 0 && <p className="text-xs text-muted-foreground">No one is away right now — set cover below when someone steps out.</p>}
+        {/* Not the same thing as "Your availability and stand-ins" above (the round-QZ review read the two as one): that card
+            routes YOUR decisions while you are away; this one routes an AGENT's new leads while they are. */}
+        <p className="text-xs text-muted-foreground">Routes an agent&apos;s new leads to a colleague while they are out. Your own decisions while you are away are set under Your availability and stand-ins.</p>
+        {active.length === 0 && <p className="text-xs text-muted-foreground">No agent is away right now.</p>}
         <div className="flex flex-wrap items-center gap-2">
           {/* Each control carries its own name: the first option ("Who's away…") is a value, not a label, so a screen reader
               announced the two selects and the date as unnamed fields (measured on the running app, wave 159 lane ZP). */}
-          <select aria-label="Who is away" value={away} onChange={(e) => setAway(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
+          <select aria-label="Who is away" value={away} onChange={(e) => setAway(e.target.value)} className="min-h-touch rounded-md border bg-background px-2 text-xs">
             <option value="">Who's away…</option>
             {agents.map((a) => <option key={a.agentId} value={a.agentId}>{a.name}</option>)}
           </select>
-          <select aria-label="Covered by" value={covering} onChange={(e) => setCovering(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
+          <select aria-label="Covered by" value={covering} onChange={(e) => setCovering(e.target.value)} className="min-h-touch rounded-md border bg-background px-2 text-xs">
             <option value="">Covered by…</option>
             {agents.filter((a) => a.agentId !== away).map((a) => <option key={a.agentId} value={a.agentId}>{a.name}</option>)}
           </select>
-          <input type="date" aria-label="Away until" value={until} onChange={(e) => setUntil(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs" />
-          <Button size="sm" className="h-7 text-xs" onClick={save} disabled={pending || !away || !covering || !until}>
+          <input type="date" aria-label="Away until" value={until} onChange={(e) => setUntil(e.target.value)} className="min-h-touch rounded-md border bg-background px-2 text-xs" />
+          <Button size="sm" className="min-h-touch text-xs" onClick={save} disabled={pending || !away || !covering || !until}>
             {pending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} Set coverage
           </Button>
         </div>

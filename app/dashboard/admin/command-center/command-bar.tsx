@@ -13,11 +13,14 @@ import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { runTeamCommand } from "@/app/actions/command-center"
 
+// Every example is GENERIC (wave 159 round QZ, fix lane FQ1): the chips named "the Hendersons", "44 Birch" and "12 Oak Street"
+// on every tenant — an empty brokerage included — so they read as records this brokerage holds. A chip is a shape of question,
+// never a client or an address the tenant does not have; the person types their own names.
 const EXAMPLES = [
   "What should I do today?",
-  "What do you know about the Hendersons?",
-  "Anything happening near 44 Birch?",
-  "Cut a reel for 12 Oak Street",
+  "Which deals are at risk this week?",
+  "Which past clients haven't we talked to lately?",
+  "Draft a reel for my newest listing",
 ]
 
 export function CommandBar() {

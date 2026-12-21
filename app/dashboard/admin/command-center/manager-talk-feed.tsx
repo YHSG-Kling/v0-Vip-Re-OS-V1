@@ -149,9 +149,11 @@ export function ManagerTalkFeed({ talk: initialTalk }: { talk: ManagerTalkLine[]
   // Wave 150 (lane 150DAC): an empty feed SAYS so — a section that vanished read as "not built".
   if (!talk || talk.length === 0) {
     return (
-      <section aria-label="Managers talking" className="space-y-1">
-        <h2 className="text-lg font-semibold">Managers talking</h2>
-        <p className="text-sm text-muted-foreground">No manager-to-manager messages yet in this view.</p>
+      // ONE line when there is nothing to list (wave 159 round QZ, fix lane FQ1).
+      <section aria-label="Managers talking">
+        {/* The label and the sentence are two parts of one line ("Managers talking · No … yet"), so the empty state is said in the
+            vocabulary scripts/command-center-surface-guard.ts recognises (lane R1). */}
+        <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Managers talking</span> · No manager-to-manager messages yet in this view.</p>
       </section>
     )
   }
