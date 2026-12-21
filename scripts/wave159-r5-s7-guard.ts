@@ -545,11 +545,11 @@ async function main() {
 
     const pp = await load("app/dashboard/communications/components/os/response-pressure-panel.tsx")
     const empty = { line: "No messages in the last 30 days. Connect your mailbox or phone number to see replies here.", action: { label: "Connect inbox", href: "/settings/connections" } }
-    const ph = pp.ResponsePressurePanel ? render(h(pp.ResponsePressurePanel, { items: [], onReply() {}, onGenerateResponse() {}, onMarkRead() {}, empty })) : ""
+    const ph = pp.ResponsePressurePanel ? render(h(pp.ResponsePressurePanel, { items: [], onReply() {}, onGenerateResponse() {}, onMarkRead() {}, empty } as any)) : ""
     check("an empty Response Pressure names the cause and links Connect inbox — no \"All caught up!\" and no 400px scroll box",
       /Connect your mailbox/.test(ph) && /href="\/settings\/connections"/.test(ph) && !/All caught up/.test(ph) && !/h-\[400px\]/.test(ph), visible(ph).slice(0, 300))
     const sp = await load("app/dashboard/communications/components/os/sentiment-urgency-panel.tsx")
-    const sh = sp.SentimentUrgencyPanel ? render(h(sp.SentimentUrgencyPanel, { items: [], onViewConversation() {}, onPrioritize() {}, empty })) : ""
+    const sh = sp.SentimentUrgencyPanel ? render(h(sp.SentimentUrgencyPanel, { items: [], onViewConversation() {}, onPrioritize() {}, empty } as any)) : ""
     check("an empty Sentiment panel says why and what to do", /Connect inbox/.test(sh) && !/No sentiment data available yet/.test(sh), visible(sh).slice(0, 200))
     const qp = await load("app/dashboard/communications/components/os/sequence-execution-panel.tsx")
     const qh = qp.SequenceExecutionPanel ? render(h(qp.SequenceExecutionPanel, { enrollments: [], onPause: async () => {}, onResume: async () => {}, onSkipStep: async () => {}, onRemove: async () => {}, onViewSequence() {} })) : ""
@@ -582,7 +582,7 @@ async function main() {
     check("an empty leaderboard says \"No points earned this month yet\"", /No points earned this month yet/.test(lh), lh.slice(0, 200))
 
     const cs = await load("app/dashboard/intelligence/components/os/intelligence-command-strip.tsx")
-    const ch = cs.IntelligenceCommandStrip ? render(h(cs.IntelligenceCommandStrip, { trustCapitalScore: null, activePatternCount: 0, onRefresh() {} })) : ""
+    const ch = cs.IntelligenceCommandStrip ? render(h(cs.IntelligenceCommandStrip, { trustCapitalScore: null, activePatternCount: 0, onRefresh() {} } as any)) : ""
     check("the header is an h1 \"Intelligence\", says trust is not scored, labels the refresh button, and carries no second nav row",
       /<h1[^>]*>Intelligence<\/h1>/.test(ch) && /not enough data yet/.test(ch) && /aria-label="Refresh intelligence"/.test(ch) && !/href="\/dashboard\/(analytics|patterns|motivation|ai-quality|team)"/.test(ch), visible(ch).slice(0, 300))
     const footers: Array<[string, string]> = [["operational-insights-panel", "/dashboard/analytics"], ["behavior-patterns-panel", "/dashboard/patterns"], ["leaderboard-panel", "/dashboard/motivation"], ["ai-quality-panel", "/dashboard/ai-quality"], ["team-heatmap-panel", "/dashboard/team"]]
