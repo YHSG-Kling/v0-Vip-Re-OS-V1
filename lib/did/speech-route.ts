@@ -959,3 +959,22 @@ export function voiceSourceRows(a: { ownVoice: boolean; backupFaceOn: boolean })
   if (a.backupFaceOn) rows.push({ key: "live_avatar_simli", title: "Live conversations on the backup face", label: speechReceiptPlan("live_avatar_simli", { ownVoice: a.ownVoice }).voiceSourceLabel })
   return rows
 }
+
+/** PURE (wave 159, lane R4). The one sentence above the Settings rows: which voice the twin uses NOW, and why. It reads the
+ *  same facts as the rows (a clone counts only with a LIVE recorded consent), so the list and the sentence cannot disagree.
+ *  `null` = the twins could not be read — said as such, never rendered as "no clone". */
+export function twinVoiceNow(
+  twins: ReadonlyArray<{ voiceId: string | null; voiceConsent?: string; voiceConsentRecord?: { confirmedAt: string | null } }> | null,
+): { ownVoice: boolean; label: string } {
+  if (twins === null) return { ownVoice: false, label: "Your twins could not be checked right now, so every path below uses a stock voice until they can." }
+  const clones = twins.filter((t) => liveAgentSpeaksThroughOurKey(t.voiceId))
+  const live = clones.find((t) => t.voiceConsent === "live")
+  if (live) {
+    const at = live.voiceConsentRecord?.confirmedAt ? new Date(live.voiceConsentRecord.confirmedAt) : null
+    const when = at && !Number.isNaN(at.getTime()) ? at.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : null
+    return { ownVoice: true, label: when ? `Your cloned voice — your spoken consent was recorded ${when}.` : "Your cloned voice — your spoken consent is on file." }
+  }
+  if (clones.some((t) => t.voiceConsent === "unknown")) return { ownVoice: false, label: "A stock voice for now — your recorded consent could not be checked, so your clone stays off until it can be." }
+  if (clones.length > 0) return { ownVoice: false, label: "A stock voice for now — your cloned voice stays off until you record your spoken consent." }
+  return { ownVoice: false, label: "A stock voice — you have no cloned voice yet." }
+}

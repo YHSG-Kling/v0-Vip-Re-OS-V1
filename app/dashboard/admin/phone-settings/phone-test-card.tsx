@@ -9,6 +9,7 @@ import { useEffect, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { PhoneCall } from "lucide-react"
 import { getPhoneTestReadinessAction, placePhoneTestCallAction } from "@/app/actions/phone-test-call"
 
@@ -31,7 +32,7 @@ export function PhoneTestCard() {
   const test = async () => {
     setBusy(true); setNote(null)
     const r = await placePhoneTestCallAction({ toNumber })
-    if (r.ok) setNote(`Ringing ${toNumber} from ${r.fromNumber} (call ${r.callSid}).`)
+    if (r.ok) setNote(`Ringing ${toNumber} from ${r.fromNumber}.`)
     else { setNote(r.error); if (r.readiness) setReadiness((prev) => prev ? { ...prev, ...r.readiness! } : prev) }
     setBusy(false)
     load()
@@ -41,10 +42,10 @@ export function PhoneTestCard() {
     <Card>
       <CardHeader>
         <CardTitle className="text-base flex items-center gap-2">
-          <PhoneCall className="h-4 w-4" /> Phone test — after business registration
+          <PhoneCall className="h-4 w-4" /> Test call
         </CardTitle>
         <CardDescription className="text-xs">
-          Registration starts automatically when a number is purchased or ported in. The test call is available once every lane your numbers need is carrier-registered; until then this card says exactly what is outstanding.
+          Rings your own phone from your business number. It opens once business texting registration is approved for every kind of number you have; until then this card says what is still outstanding.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
@@ -54,19 +55,23 @@ export function PhoneTestCard() {
             {readiness.lanes.length === 0 && <div className="text-xs text-amber-700">{readiness.reason}</div>}
             {readiness.lanes.map((l) => (
               <div key={l.lane} className="flex items-start gap-2 text-xs">
-                <span className={`rounded px-2 py-0.5 ${l.registered ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{l.lane === "10dlc" ? "10DLC" : "Toll-free"}</span>
+                <span className={`shrink-0 rounded px-2 py-0.5 ${l.registered ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{l.lane === "10dlc" ? "Local numbers" : "Toll-free"}</span>
                 <span className="text-muted-foreground">{l.statusLine}</span>
               </div>
             ))}
             {readiness.numbers.length > 0 && <div className="text-[11px] text-muted-foreground">Active numbers: {readiness.numbers.join(", ")}</div>}
           </div>
         )}
-        <div className="flex flex-wrap gap-2 items-center">
-          <Input className="max-w-[16rem]" placeholder="Your mobile, e.g. +1 512 555 0100" value={toNumber} onChange={(e) => setToNumber(e.target.value)} disabled={busy} />
+        <div className="flex flex-wrap gap-2 items-end">
+          <div className="w-full space-y-1 sm:w-64">
+            <Label htmlFor="phone-test-to" className="text-xs">Your mobile number</Label>
+            <Input id="phone-test-to" inputMode="tel" placeholder="+1 512 555 0100" value={toNumber} onChange={(e) => setToNumber(e.target.value)} disabled={busy} />
+          </div>
           <Button size="sm" onClick={test} disabled={busy || !readiness?.ready || toNumber.replace(/\D/g, "").length < 10}>
             {busy ? "Dialing…" : "Ring my phone"}
           </Button>
-          {readiness && !readiness.ready && <span className="text-xs text-amber-700">{readiness.reason}</span>}
+          {/* The reason is printed once: above when no lane is listed yet, here when lanes are listed but not all registered. */}
+          {readiness && !readiness.ready && readiness.lanes.length > 0 && <span className="text-xs text-amber-700">{readiness.reason}</span>}
         </div>
         {note && <div className="text-xs text-muted-foreground">{note}</div>}
       </CardContent>

@@ -31,7 +31,7 @@ const GRANT_VOCABULARY: TwinGrantVocabulary = {
   purposes: Object.entries(DG02_PURPOSES).map(([key, p]) => ({ key, label: p.label, uses: [...p.uses], channels: [...p.channels] })),
 }
 import { LiveFaceBackupCard } from "./live-face-backup-card"
-import { liveAgentSpeaksThroughOurKey, voiceSourceRows } from "@/lib/did/speech-route"
+import { liveAgentSpeaksThroughOurKey, voiceSourceRows, twinVoiceNow } from "@/lib/did/speech-route"
 import { getLiveFaceProviderSettingAction } from "@/app/actions/settings/brokerage-column-settings"
 import { Skeleton } from "@/app/components/ui/skeleton"
 
@@ -45,11 +45,11 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 async function loadData() {
   const ctx = await resolveActingContext()
   if (!ctx.ok) {
-    return { ok: false as const, twins: [], pending: [], canApprove: false }
+    return { ok: false as const, twins: [], twinsError: null, pending: [], canApprove: false }
   }
   const canApprove = isAdminOrBroker({ user_type: ctx.userType })
 
-  const [{ twins }, pendingRes, liveFaceRes] = await Promise.all([
+  const [{ twins, error: twinsError }, pendingRes, liveFaceRes] = await Promise.all([
     listMyTwins(),
     canApprove ? listPendingApprovals() : Promise.resolve({ twins: [] }),
     // Lane 86H — the brokerage's live-avatar fail-over. The action runs its own tenant-admin
@@ -59,7 +59,7 @@ async function loadData() {
 
   return {
     ok: true as const,
-    twins,
+    twins, twinsError: twinsError ?? null, // a refused read is said as such, never shown as "no twins yet"
     pending: pendingRes.twins,
     canApprove,
     userType: ctx.userType,
@@ -88,7 +88,7 @@ export default async function TwinStudioPage() {
 
       <Suspense fallback={<Skeleton className="h-64 w-full" />}>
         <TwinStudioClient
-          twins={data.twins}
+          twins={data.twins} twinsError={data.twinsError}
           pending={data.pending}
           canApprove={data.canApprove}
           consentWording={VOICE_CONSENT_WORDING}
@@ -100,7 +100,7 @@ export default async function TwinStudioPage() {
           receipt and bills the voice once at most (lib/did/speech-route.ts speechReceiptPlan) — said here in plain words, with
           no vendor name. "Your own voice" only when a twin's clone has a LIVE recorded consent. */}
       <section className="mt-10 rounded-lg border p-4" aria-labelledby="voice-source-heading">
-        <h2 id="voice-source-heading" className="text-sm font-medium">Where your twin&apos;s voice comes from</h2>
+        <h2 id="voice-source-heading" className="text-sm font-medium">Where your twin&apos;s voice comes from</h2><p className="mt-1 text-sm">Now: {twinVoiceNow(data.twinsError ? null : data.twins).label}</p>
         <ul className="mt-3 grid gap-2">
           {voiceSourceRows({
             ownVoice: data.twins.some((t) => liveAgentSpeaksThroughOurKey(t.voiceId) && t.voiceConsent === "live"),
@@ -133,6 +133,7 @@ export default async function TwinStudioPage() {
             The assistant is its own persona, not your twin. Pick its voice from the stock library
             and generate its headshot.
           </p>
+          <p className="mt-2 text-sm font-medium text-primary" aria-hidden="true">Open →</p>
         </Link>
         <Link
           href="/dashboard/settings/assistant"
@@ -143,6 +144,7 @@ export default async function TwinStudioPage() {
             Choose the voice your assistant uses when it talks to <em>you</em>, and which of your
             twins fronts your own brief.
           </p>
+          <p className="mt-2 text-sm font-medium text-primary" aria-hidden="true">Open →</p>
         </Link>
       </div>
     </div>

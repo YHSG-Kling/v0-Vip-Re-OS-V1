@@ -325,8 +325,8 @@ async function main() {
   const allPrinted = printed(vOwn)
   check("QZ08 POSITIVE — every step owner is a role with the person's name when one is on record, and no printed word is an id, a key or a snake_case state (0 uuids, 0 snake_case across every printed field)",
     allPrinted.length > 20 && !allPrinted.some((s) => UUID_RE.test(s)) && !allPrinted.some((s) => SNAKE_RE.test(s))
-      && line(vOwn, "location", L1, "domain")?.stepOwner === "Hank Head (office manager)" && line(vOwn, "location", L2, "domain")?.stepOwner === "office manager"
-      && line(vOwn, "agent", A2, "telephone")?.stepOwner === "office manager" && line(vOwn, "agent", A1, "telephone")?.stepOwner === "Lena Lead (team lead)",
+      && line(vOwn, "location", L1, "domain")?.stepOwner === "Hank Head (office manager)" && line(vOwn, "location", L2, "domain")?.stepOwner === "Olivia Owner (brokerage owner); no office manager assigned"
+      && line(vOwn, "agent", A2, "telephone")?.stepOwner === "Olivia Owner (brokerage owner); no office manager assigned" && line(vOwn, "agent", A1, "telephone")?.stepOwner === "Lena Lead (team lead)",
     { uuid: allPrinted.filter((s) => UUID_RE.test(s)), snake: allPrinted.filter((s) => SNAKE_RE.test(s)), steps: ownLines.filter((l) => l.channel !== "website").map((l) => `${l.ownerName}/${l.channel}: ${l.stepOwner}`) })
   check("QZ08 wiring POSITIVE CONTROL — the id and snake_case finders catch the specimens they were written for and pass plain words",
     UUID_RE.test(`Owner ${U_OWN}`) && SNAKE_RE.test("state: not_set_up") && !UUID_RE.test("(512) 555-0100") && !SNAKE_RE.test("Not set up — Lena Lead (team lead)"))

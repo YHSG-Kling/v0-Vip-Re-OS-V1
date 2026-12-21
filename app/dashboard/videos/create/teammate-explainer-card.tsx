@@ -31,21 +31,30 @@ import {
   type TeammateExplainerReadinessResult,
 } from "@/app/actions/avatar-video"
 
+// Capability words, never a vendor name (wave 159 round QZ, lane R4): what the agent will HEAR, and what can render.
+// The voice line is the voice the render will actually use (getAvatarExplainerReadiness's cascade), so the card's
+// description below is built from it too — it never promises "your voice clone" while a stock voice is what renders.
 const VOICE_LABELS: Record<string, string> = {
-  agent_clone: "Your ElevenLabs voice clone",
-  brokerage_assistant: "Brokerage assistant voice (ElevenLabs)",
-  stock_elevenlabs: "Stock ElevenLabs voice — no voice clone configured yet",
-  did_default: "D-ID default voice — ElevenLabs is not configured",
+  agent_clone: "Voice: your own cloned voice",
+  brokerage_assistant: "Voice: your brokerage's assistant voice",
+  stock_elevenlabs: "Voice: a stock AI voice (no clone on file)",
+  did_default: "Voice: the video service's standard voice",
+}
+const VOICE_PHRASE: Record<string, string> = {
+  agent_clone: "narrated in your own cloned voice",
+  brokerage_assistant: "narrated in your brokerage's assistant voice",
+  stock_elevenlabs: "narrated by a stock AI voice",
+  did_default: "narrated by the video service's standard voice",
 }
 
 const STATUS_LABELS: Record<string, string> = {
   remotion_pending: "Queued for rendering",
   rendering: "Rendering",
-  generating: "Avatar rendering (D-ID)",
+  generating: "Rendering on camera",
   completed: "Rendered — in approval queue",
   failed: "Failed",
-  awaiting_provider: "Awaiting provider (D-ID not configured)",
-  awaiting_presenter_setup: "Awaiting your avatar setup",
+  awaiting_provider: "Waiting for video rendering to be connected",
+  awaiting_presenter_setup: "Waiting for your twin to be set up",
 }
 
 export function TeammateExplainerCard() {
@@ -71,6 +80,8 @@ export function TeammateExplainerCard() {
   }, [])
 
   const readiness = readinessResult?.readiness
+  // The twin presents this video, so it is offered only under a live recorded consent (the server refuses it otherwise).
+  const twin = readinessResult?.twin ?? null
 
   const selectPreset = (p: AvatarExplainerPreset) => {
     setPresetId(p.id)
@@ -110,64 +121,63 @@ export function TeammateExplainerCard() {
           <CardTitle>Teammate explainer video</CardTitle>
         </div>
         <CardDescription>
-          Your AI teammate presents a short explainer on camera — script written in your brand
-          voice, narrated with your voice clone, framed with your brand kit. Every video waits in
-          the approval queue for your review before it can be published.
+          Your twin presents a short explainer on camera — the script written in your brand voice,
+          {" "}{readiness ? VOICE_PHRASE[readiness.voiceSource] ?? "narrated by a stock AI voice" : "narrated by the voice shown below"},
+          framed with your brand kit. Every video waits in the approval queue for your review before it can be published.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         {/* Provider posture — honest, never implied. */}
         {loadingReadiness ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" /> Checking avatar + voice providers…
+            <Loader2 className="h-4 w-4 animate-spin" /> Checking your twin and voice…
           </div>
         ) : readiness ? (
           <div className="flex flex-wrap gap-2">
-            <Badge variant={readiness.didConfigured ? "default" : "destructive"}>
-              {readiness.didConfigured ? "D-ID avatar engine: ready" : "D-ID avatar engine: not configured"}
+            <Badge variant={readiness.didConfigured ? "default" : "secondary"} className="h-auto whitespace-normal text-left">
+              {readiness.didConfigured ? "Video rendering: ready" : "Video rendering: not available yet"}
             </Badge>
-            <Badge variant={readiness.hasAvatar ? "default" : "secondary"}>
-              {readiness.hasAvatar
-                ? "Talking-head avatar: ready"
-                : readiness.presenterReady
-                  ? "Photo only (animated)"
-                  : "Your avatar: not set up"}
+            <Badge variant={twin?.ready ? "default" : "secondary"} className="h-auto whitespace-normal text-left">
+              {twin?.ready
+                ? (readiness.hasAvatar ? "On camera: your twin" : "On camera: your photo, animated")
+                : "On camera: your twin is not set up yet"}
             </Badge>
-            <Badge variant={readiness.voiceSource === "agent_clone" ? "default" : "secondary"}>
-              <Mic className="h-3 w-3 mr-1" />
-              {VOICE_LABELS[readiness.voiceSource] ?? readiness.voiceSource}
+            <Badge variant={readiness.voiceSource === "agent_clone" ? "default" : "secondary"} className="h-auto whitespace-normal text-left">
+              <Mic className="h-3 w-3 mr-1 shrink-0" />
+              {VOICE_LABELS[readiness.voiceSource] ?? "Voice: a stock AI voice"}
             </Badge>
           </div>
         ) : (
           <Alert variant="destructive">
             <AlertTriangle className="h-4 w-4" />
-            <AlertDescription>{readinessResult?.error ?? "Could not check provider status"}</AlertDescription>
+            <AlertDescription>{readinessResult?.error ?? "Your twin and voice could not be checked — nothing is queued until they can be."}</AlertDescription>
           </Alert>
         )}
 
         {readiness && !readiness.didConfigured && (
           <Alert>
             <Clock className="h-4 w-4" />
-            <AlertTitle>Avatar rendering unavailable right now</AlertTitle>
+            <AlertTitle>On-camera rendering is not available yet</AlertTitle>
             <AlertDescription>
-              The D-ID avatar provider is not configured. You can still queue this video — it will
-              wait in an honest &ldquo;awaiting provider&rdquo; state and start rendering
-              automatically once the provider is connected. Nothing is faked in the meantime.
+              You can still queue this video — it waits, clearly marked, and starts rendering
+              automatically once rendering is connected. Nothing is faked in the meantime.
             </AlertDescription>
           </Alert>
         )}
-        {readiness && readiness.didConfigured && !readiness.presenterReady && (
+        {readinessResult?.success && twin && !twin.ready && (
           <Alert>
             <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>Your twin presents this video</AlertTitle>
             <AlertDescription>
-              You have no avatar configured yet — finish Settings → Voice &amp; Avatar. If you queue
-              a video now it will park and you will be notified to complete setup.
+              {twin.reason}{" "}
+              <a href="/dashboard/settings/twin-studio" className="underline font-medium">Open Twin Studio</a>.
+              Until then, use another start on this page — most videos use a stock AI voice or presenter.
             </AlertDescription>
           </Alert>
         )}
         {/* Photo on file but no real talking-head avatar → the video will animate
             the still photo. Nudge the agent to set up the D-ID avatar. */}
-        {readiness && readiness.didConfigured && readiness.presenterReady && !readiness.hasAvatar && (
+        {twin?.ready && readiness && readiness.didConfigured && readiness.presenterReady && !readiness.hasAvatar && (
           <Alert>
             <AlertTriangle className="h-4 w-4" />
             <AlertTitle>Using your photo, not a talking-head avatar</AlertTitle>
@@ -175,7 +185,7 @@ export function TeammateExplainerCard() {
               Only a still photo is on file, so this explainer will animate the photo. For a true
               talking-head avatar, set it up in{" "}
               <a href="/dashboard/settings/twin-studio" className="underline font-medium">Twin Studio</a>{" "}
-              (upload a short video or photo → D-ID builds your avatar).
+              (upload a short video or photo and we build it).
             </AlertDescription>
           </Alert>
         )}
@@ -183,7 +193,7 @@ export function TeammateExplainerCard() {
         {/* Topic presets — TOPICS only; content is AI-authored per tenant. */}
         <div className="space-y-2">
           <Label>What should your teammate explain?</Label>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {AVATAR_EXPLAINER_PRESETS.map((p) => (
               <button
                 key={p.id}
@@ -195,7 +205,7 @@ export function TeammateExplainerCard() {
                 )}
               >
                 <div className="font-medium">{p.label}</div>
-                <div className="text-xs text-muted-foreground mt-1 line-clamp-2">{p.topicSeed}</div>
+                <div className="text-xs text-muted-foreground mt-1 sm:line-clamp-2">{p.topicSeed}</div>
               </button>
             ))}
           </div>
@@ -249,7 +259,7 @@ export function TeammateExplainerCard() {
             </AlertTitle>
             <AlertDescription>
               {success.status === "awaiting_provider"
-                ? "The script was written and staged. Rendering starts as soon as the D-ID provider is configured."
+                ? "The script was written and staged. Rendering starts as soon as on-camera rendering is connected."
                 : "The script was written in your brand voice. The avatar render and brand-kit framing run next; the finished video appears in your approval queue for review before anything can publish."}
               {success.warnings.length > 0 && (
                 <ul className="list-disc pl-4 mt-2">
@@ -260,7 +270,7 @@ export function TeammateExplainerCard() {
           </Alert>
         )}
 
-        <Button onClick={handleSubmit} disabled={submitting || topic.trim().length < 3} className="w-full">
+        <Button onClick={handleSubmit} disabled={submitting || topic.trim().length < 3 || !twin?.ready} className="w-full">
           {submitting ? (
             <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Writing script + queueing…</>
           ) : (

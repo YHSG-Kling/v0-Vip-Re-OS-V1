@@ -110,12 +110,54 @@ function toBrief(input: DescribeVideoInput, avatarReady: boolean): { ok: true; b
   }
 }
 
-async function avatarReadiness(brokerageId: string, agentUserId: string): Promise<boolean> {
+/** May the SESSION agent's twin carry an on-camera video? Its face must render AND a finished, approved twin must hold a
+ *  LIVE recorded consent (lib/video/media-variant-contract.ts twinPresenterReadiness — owner: "a twin needs the provider's
+ *  spoken consent first"). Any read that fails is "not ready" — never assumed (wave 159 round QZ, lane R4). */
+async function twinReadiness(brokerageId: string, agentUserId: string): Promise<{ ready: boolean; reason: string }> {
   try {
-    const { resolveAgentPresenterMedia } = await import("@/lib/video/presenter-media")
-    const p = await resolveAgentPresenterMedia({ agentUserId, brokerageId })
-    return p.canRender
-  } catch { return false }
+    const [{ resolveAgentPresenterMedia }, { listMyTwins }, { twinPresenterReadiness }] = await Promise.all([
+      import("@/lib/video/presenter-media"), import("@/app/actions/twin-studio"), import("@/lib/video/media-variant-contract"),
+    ])
+    const [p, mine] = await Promise.all([resolveAgentPresenterMedia({ agentUserId, brokerageId }), listMyTwins()])
+    const verdict = twinPresenterReadiness(mine.error ? null : mine.twins)
+    if (!verdict.ready) return verdict
+    return p.canRender ? verdict : { ready: false, reason: "Your twin's face is not ready to appear in a video yet. Finish it in Twin Studio." }
+  } catch { return { ready: false, reason: "Your twin could not be checked right now, so it stays off until it can be." } }
+}
+
+async function avatarReadiness(brokerageId: string, agentUserId: string): Promise<boolean> {
+  return (await twinReadiness(brokerageId, agentUserId)).ready
+}
+
+export interface DescribeVideoSetup {
+  success: boolean
+  error?: string
+  /** May "Your twin on camera" be picked — and, when not, why, in words. */
+  twin: { ready: boolean; reason: string }
+  /** The brokerage's live listings, by address — the card never asks a person to type an id. */
+  listings: Array<{ id: string; label: string }>
+  /** The listings read refused — said, never shown as "no listings". */
+  listingsError: string | null
+}
+
+/** What the Describe-a-video card offers this SESSION agent: the twin's readiness and the listings to pick from by address. */
+export async function getDescribeVideoSetupAction(): Promise<DescribeVideoSetup> {
+  const auth = await resolveCaller()
+  if (!auth.ok) return { success: false, error: auth.error, twin: { ready: false, reason: auth.error }, listings: [], listingsError: null }
+  const { userId, brokerageId } = auth.caller
+  const supabase = await createClient()
+  const [twin, listingsRes] = await Promise.all([
+    twinReadiness(brokerageId, userId),
+    supabase.from("listings").select("id, address, city, state").eq("brokerage_id", brokerageId)
+      .in("status", ["active", "coming_soon", "pending"]).order("created_at", { ascending: false }).limit(50),
+  ])
+  const rows = (listingsRes.data ?? []) as Array<{ id: string; address: string | null; city: string | null; state: string | null }>
+  return {
+    success: true,
+    twin,
+    listings: listingsRes.error ? [] : rows.filter((r) => r.address).map((r) => ({ id: r.id, label: [r.address, r.city, r.state].filter(Boolean).join(", ") })),
+    listingsError: listingsRes.error ? `Your listings could not be loaded (${listingsRes.error.message}).` : null,
+  }
 }
 
 export interface DescribeVideoPreview {

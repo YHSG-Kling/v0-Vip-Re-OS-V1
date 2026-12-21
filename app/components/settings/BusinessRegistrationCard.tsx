@@ -25,6 +25,7 @@ import {
   REGISTRATION_COMPANY_TYPES,
   REGISTRATION_JOB_POSITIONS,
   REGISTRATION_DEFAULTS,
+  registrationOptionLabel,
 } from '@/lib/branding/business-registration';
 
 type Field = { key: string; label: string; placeholder?: string; type?: string; options?: readonly string[]; hint?: string };
@@ -127,7 +128,7 @@ export function BusinessRegistrationCard() {
       {f.options ? (
         <select disabled={!canEdit} value={value} onChange={(e) => onChange(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg">
           <option value="">— choose —</option>
-          {f.options.map((o) => <option key={o} value={o}>{o.replace(/_/g, ' ')}</option>)}
+          {f.options.map((o) => <option key={o} value={o}>{registrationOptionLabel(o)}</option>)}
         </select>
       ) : (
         <input disabled={!canEdit} type={f.type ?? 'text'} value={value} placeholder={f.key === 'ein' && view.einOnFile ? `${view.einMasked} on file` : f.placeholder}

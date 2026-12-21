@@ -21,21 +21,30 @@ export default async function PhoneSettingsPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 p-4 sm:p-6">
-      <WebsiteTelephoneBoard view={board} />
-      <section aria-labelledby="own-phone" className="max-w-2xl space-y-3">
-        <div>
-          <h2 id="own-phone" className="font-display text-lg font-semibold text-vip-midnight">Your phone connection</h2>
-          <p className="text-sm text-muted-foreground">
-            Connect your own calling and texting line.
-            {status.ok && (status.scope === "agent" ? " This is your personal line." : " This is the brokerage line.")}
-          </p>
-        </div>
-        {!status.ok ? (
-          <div role="alert" className="text-sm text-vip-caution">{status.error}</div>
-        ) : (
-          <PhoneConnectForm connected={status.connected} />
-        )}
-      </section>
+      {/* Wave 159 (lane R4): the viewer's own connection sits in the column beside the Brokerage card (the board places it),
+          instead of below 30-odd rows with an empty column at its side. */}
+      <WebsiteTelephoneBoard
+        view={board}
+        beside={
+          <section aria-labelledby="own-phone" className="space-y-3 rounded-lg border border-vip-sand bg-white p-4">
+            <div>
+              <h2 id="own-phone" className="font-display text-lg font-semibold text-vip-midnight">Your phone connection</h2>
+              <p className="text-sm text-muted-foreground">
+                {!status.ok
+                  ? "Optional: use a phone provider account you already have."
+                  : status.scope === "agent"
+                    ? "Optional: use your own phone provider account. When connected, your calls and texts go out on it instead of the brokerage's line."
+                    : "Optional: use the brokerage's own phone provider account. When connected, it replaces the platform-provided line for the whole brokerage."}
+              </p>
+            </div>
+            {!status.ok ? (
+              <div role="alert" className="text-sm text-vip-caution">{status.error}</div>
+            ) : (
+              <PhoneConnectForm connected={status.connected} />
+            )}
+          </section>
+        }
+      />
     </div>
   )
 }

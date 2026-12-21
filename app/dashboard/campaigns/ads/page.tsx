@@ -20,7 +20,7 @@ import type { CtvEligibleVideo } from "./ctv-lane"
 import type { ChatgptEligibleListing } from "./chatgpt-lane"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { VIDEO_FINISHED_STATUSES } from "@/lib/video/video-pipeline-reaper-policy"
-import { loadAdsWorkspace } from "@/lib/kernel/ads"
+import { loadAdsWorkspace, presentAdsKpis } from "@/lib/kernel/ads"
 
 export const dynamic = "force-dynamic"
 
@@ -215,18 +215,17 @@ export default async function AdsCampaignsPage() {
   const openaiAdsConnected = await isOpenaiAdsConfigured(profile.brokerage_id)
 
   return (
-    <>
-    {/* C17 (wave 148D): say or type the ad you want — "create an ad for my new listing". */}
-    <div className="mx-auto w-full max-w-7xl px-4 pt-4">
-      <IntentAffordance screen="ads" title="Tell me the ad you want" />
-    </div>
+    // C17 (wave 148D): say or type the ad you want — "create an ad for my new listing". Rendered by the client UNDER the
+    // page title (wave 159 round QZ, lane R4: the title came third, below this prompt and the ad accounts).
     <AdsDashboardClient
+      assistant={<IntentAffordance screen="ads" title="Tell me the ad you want" />}
       userId={user.id}
       brokerageId={profile.brokerage_id}
       userRole={profile.user_type || "agent"}
       agentName={agentName}
       campaigns={workspace.campaigns}
       performanceData={workspace.performance}
+      kpis={presentAdsKpis(workspace.performanceSummary, workspace.performance.length)}
       audiences={workspace.audiences}
       adConnections={adConnections}
       audienceTemplates={audienceTemplates}
@@ -236,6 +235,5 @@ export default async function AdsCampaignsPage() {
       openaiAdsConnected={openaiAdsConnected}
       organicLift={workspace.organicLift}
     />
-    </>
   )
 }
