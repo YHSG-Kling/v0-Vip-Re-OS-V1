@@ -53,6 +53,7 @@ import {
   Newspaper,
   Truck,
   Activity,
+  Calculator,
 } from "lucide-react"
 import {
   getCampaigns,
@@ -1885,7 +1886,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           {/* round QZ (lane FD): three columns below sm (at 390 the active "Command Center" overflowed its quarter cell onto "Content Lab"),
               labels wrap inside their cell, and the active tab wears the app's primary token, not violet */}
-          <TabsList className="grid w-full grid-cols-3 sm:grid-cols-4 md:grid-cols-7 gap-1 h-auto bg-muted p-2 rounded-xl">
+          {/* round QZ pass 2 (lane FQ2): fifteen tabs (Calculators has its own now) — eight to a row from md, so two rows, not three */}
+          <TabsList className="grid w-full grid-cols-3 sm:grid-cols-4 md:grid-cols-8 gap-1 h-auto bg-muted p-2 rounded-xl">
             <TabsTrigger
               value="ad-os"
               className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
@@ -1982,14 +1984,29 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
               className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
             >
               <Search className="h-4 w-4" />
-              <span className="text-xs whitespace-normal leading-tight text-center">Command Center</span>
+              {/* round QZ pass 2 (lane FQ2): ONE name — the tab is the studio's Catalog (it was "Command Center" here and "Content &
+                  Channel Command Center" in its heading, colliding with the AI Command Center; reviewers S1, S2) */}
+              <span className="text-xs whitespace-normal leading-tight text-center">Catalog</span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="calculators"
+              className="min-w-0 flex-col gap-1 h-auto py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+            >
+              <Calculator className="h-4 w-4" />
+              <span className="text-xs whitespace-normal leading-tight text-center">Calculators</span>
             </TabsTrigger>
           </TabsList>
 
           {/* Content and Channel Command Center (wave 154, lane 154G2 — G7): one scoped index of every canonical content
               record, with each action calling its existing writer. Loaded on demand so the studio entry stays light. */}
           <TabsContent value="command" className="space-y-6">
-            {activeTab === "command" && <ContentCommandCenter initialGallery={initialGallery} onNewCampaign={openNewCampaign} onEmptyChange={setCommandEmpty} />}{activeTab === "command" && <ArtifactPdfStudio />}{activeTab === "command" && <CalculatorStudio />}
+            {activeTab === "command" && <ContentCommandCenter initialGallery={initialGallery} onNewCampaign={openNewCampaign} onEmptyChange={setCommandEmpty} />}{activeTab === "command" && <ArtifactPdfStudio />}
+          </TabsContent>
+
+          {/* Calculators (wave 156H) — its own tab (round QZ pass 2, lane FQ2: a ~30-field authoring form stacked under the catalog
+              and the PDF studio pushed the presentation's copy choice ~2,950 px down the page; reviewers S1, S2) */}
+          <TabsContent value="calculators" className="space-y-6">
+            {activeTab === "calculators" && <CalculatorStudio />}
           </TabsContent>
 
           {/* Content Lab — the legacy content-studio body, mounted (lane 85E). */}

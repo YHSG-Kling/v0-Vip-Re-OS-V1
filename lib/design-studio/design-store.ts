@@ -40,7 +40,7 @@
 import {
   DESIGN_SCHEMA, DESIGN_SIZES, DESIGN_ARTIFACT_TYPES, DESIGN_TEMPLATES, ICON_PATHS, PRINT_PPI_REFUSE, PRINT_PPI_WARN, designTemplateById, validateDesignStructure,
   designWords, designDigest, resolveField, imageRect, effectivePpi, shapePath, imprintLines, ehoMarkPath, placeLines, layoutText, resolveColor, pageSvg, bleedExtend,
-  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS, expandDesignLayers, withCurrentArtifactType,
+  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS, expandDesignLayers, withCurrentArtifactType, designWithoutMissingLogo,
   // round Z (lane ZS): the professional editor's model, drawn in the PDF exactly as pageSvg draws it
   isRichText, layoutRichText, layerAlpha, maskOutline, gradientGeometry, dashPattern, normAngle, ITALIC_SLANT_DEG, IMAGE_MASKS, DESIGN_BLEND_MODES,
   type DesignDocument, type DesignBrand, type DesignListingFacts, type DesignImageRights, type ImageLayer, type DesignLayer, type DesignArtifactType,
@@ -479,6 +479,12 @@ export async function createDesign(actor: DesignActor, input: { templateId: stri
   }
   if (!doc) return { ok: false, error: "That template is not in the gallery." }
   const now = (deps.now ?? new Date()).toISOString()
+  // Round QZ pass 2 (lane FQ2): a kit with no logo starts the design with its logo slots (and their white plates) HIDDEN — the export
+  // never prints a stand-in logo and refuses a shown slot, and the canvas printed "No logo in your brand kit" on the piece. The
+  // gallery's preview reads the same rule (designWithoutMissingLogo), so the two agree. A brand kit that cannot be read leaves the
+  // template as it is: the slot shows, and the export names the missing logo — nothing is hidden on a guess.
+  const kit = await (deps.brand ?? defaultBrand)(actor, actor.userId).catch(() => null)
+  if (kit) doc = designWithoutMissingLogo(doc, kit)
   const made: DesignDocument = bindTo.listing ? { ...doc, bindings: { ...doc.bindings, listingId: bindTo.listing.id } } : doc
   // The id is chosen here so the evidence row names the design it creates before the insert runs.
   const newId = (await import("node:crypto")).randomUUID()

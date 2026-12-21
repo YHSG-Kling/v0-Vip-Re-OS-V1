@@ -105,19 +105,37 @@ function StagePill({ r }: { r: CatalogRow }) {
   return <span className={`inline-flex max-w-full items-center rounded-2xl px-2.5 py-0.5 text-left text-xs font-semibold ${STAGE_TONE[r.lifecycle.stage]}`}>{r.lifecycle.label}</span>
 }
 
-/** The artifact's preview tile in the gallery: a picture when one exists, otherwise a plain label of what it is and why it cannot play. */
+/** PURE — what the piece's media IS, in words, or null when there is nothing to say beyond its artifact (round QZ pass 2: this used to
+ *  be printed in capitals inside an empty tinted box — "NEWSLETTER", "SCRIPT", "SLIDE DECK" — on every card without a picture). */
+function mediaCaption(r: Pick<CatalogRow, "media">): string | null {
+  const m = r.media
+  if (m.state === "secured") return "Secured document"
+  if (m.kind === "video") return m.state === "playable" ? "Video · plays" : m.state === "failed" ? "Video · render failed" : "Video · not rendered yet"
+  if (m.kind === "pdf") return m.href ? "Printable PDF" : "PDF · not produced yet"
+  if (m.kind === "audio") return m.state === "playable" ? "Audio · plays" : "Audio · not ready"
+  return null
+}
+/** The artifact's PICTURE in the gallery — its poster or thumbnail — and nothing when it has none. Round QZ pass 2 (lane FQ2): a
+ *  card with no picture showed a pale 112 px box holding only a type word (reviewers S1 and S2: placeholder art where a preview
+ *  belongs); a card without a picture is now a compact text card — title, what it says, where it stands, when it was made. */
+/** the poster the reader already routed through the document door (describeCatalogMedia) — never the raw stored thumbnail */
+function pictureOf(r: Pick<CatalogRow, "media">): string | null {
+  return r.media.state === "secured" ? null : r.media.poster ?? null
+}
 function MediaTile({ r }: { r: CatalogRow }) {
   const m = r.media
-  const dark = m.kind === "video"
-  const caption = m.state === "secured" ? "Secured document" : m.kind === "video" ? (m.state === "playable" ? "Video · plays" : m.state === "failed" ? "Video · render failed" : "Video · not rendered yet")
-    : m.kind === "pdf" ? (m.href ? "Printable PDF" : "PDF · not produced yet") : m.kind === "audio" ? (m.state === "playable" ? "Audio · plays" : "Audio · not ready") : r.artifactLabel
+  const picture = pictureOf(r)
+  if (!picture) return null
+  const caption = mediaCaption(r)
   return (
-    <div className={`relative flex h-28 items-center justify-center overflow-hidden ${dark ? "bg-gradient-to-br from-primary via-primary to-info text-primary-foreground" : m.kind === "pdf" ? "bg-gradient-to-br from-warning/10 to-muted text-foreground" : "bg-gradient-to-br from-info/10 to-muted text-foreground"}`}>
-      {m.poster && m.state !== "secured" ? <img src={m.poster} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover opacity-80" /> : null}
-      <span className={`relative inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide ${m.poster ? "bg-background/90 text-foreground" : ""}`}>
-        {m.state === "secured" ? <Lock className="h-3.5 w-3.5" aria-hidden /> : m.kind === "video" && m.state === "playable" ? <Play className="h-3.5 w-3.5" aria-hidden /> : m.kind === "pdf" ? <FileText className="h-3.5 w-3.5" aria-hidden /> : null}
-        {caption}
-      </span>
+    <div className="relative h-28 overflow-hidden bg-muted">
+      <img src={picture} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+      {caption ? (
+        <span className="absolute bottom-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-background/90 px-2.5 py-0.5 text-xs font-semibold text-foreground">
+          {m.kind === "video" && m.state === "playable" ? <Play className="h-3.5 w-3.5" aria-hidden /> : m.kind === "pdf" ? <FileText className="h-3.5 w-3.5" aria-hidden /> : null}
+          {caption}
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -137,8 +155,23 @@ function decisionsEmptyLine(awaitingApproval: number): string {
 function studioIsEmpty(s: { loaded: boolean; error: string | null; total: number; query: string }): boolean {
   return s.loaded && !s.error && s.total === 0 && !s.query.trim()
 }
-/** @proofSeam test:wave159-fd drives these on fixture rows; their production caller is ContentCommandCenter below. */
-export const contentCommandCenterProofSeam = { decisionsEmptyLine, studioIsEmpty }
+/** PURE — the grouping the catalog opens on (round QZ pass 2, lane FQ2: "By topic" opened on ONE bucket, "No topic (7)", for a
+ *  workspace whose pieces carry no topic — reviewer S1). A view the person chose is kept; until they choose, the catalog opens By
+ *  topic when any piece has one, else By status (where each piece stands — never a single empty bucket). */
+function catalogView(chosen: View | null, rows: ReadonlyArray<Pick<CatalogRow, "topics">>): View {
+  if (chosen) return chosen
+  return rows.some((r) => r.topics.length > 0) ? "topic" : "status"
+}
+/** PURE — step 06 of the flow (round QZ pass 2, lane FQ2): it counted every piece with ANY receipt — a production record included —
+ *  as "with a receipt", beside the strip's "Delivered 0" (reviewers S1, S2: two kinds of receipt under one word). It now counts the
+ *  pieces HANDED OFF (the sent, delivered and recovered stages the strip counts) and says how many a delivery receipt proves. */
+function handedOffStep(rows: ReadonlyArray<Pick<CatalogRow, "lifecycle">>): { count: number; unit: string } {
+  const handed = rows.filter((r) => r.lifecycle.stage === "sent" || r.lifecycle.stage === "delivered" || r.lifecycle.stage === "recovered").length
+  const delivered = rows.filter((r) => r.lifecycle.stage === "delivered" || r.lifecycle.stage === "recovered").length
+  return { count: handed, unit: handed === 0 ? "handed off" : `handed off · ${delivered} with a delivery receipt` }
+}
+/** @proofSeam test:wave159-fd and test:wave159-fq2 drive these on fixture rows; their production caller is ContentCommandCenter below. */
+export const contentCommandCenterProofSeam = { decisionsEmptyLine, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile }
 
 export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange }: {
   initialGallery?: { purpose: string | null; listingId: string | null } | null
@@ -158,7 +191,8 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   /** the committed query — a search runs on Enter / Search, not on every keystroke */
   const [query, setQuery] = useState("")
   const [stage, setStage] = useState<Stage | "all">("all")
-  const [view, setView] = useState<View>("topic")
+  // null until the person chooses — catalogView picks the opening grouping from the rows (never one empty bucket)
+  const [chosenView, setView] = useState<View | null>(null)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   // round QZ (lane QT): a gallery link from elsewhere in the app (a listing, a contact, the Academy, the brand kit) opens the studio
   // on its gallery, with that link's purpose and listing
@@ -206,11 +240,13 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
     for (const r of shown) if (r.recipientContactId && !m.has(r.recipientContactId)) m.set(r.recipientContactId, m.size + 1)
     return m
   }, [shown])
+  const view = catalogView(chosenView, rows)
   const groups = useMemo(() => {
     const m = new Map<string, CatalogRow[]>()
     for (const r of shown) { const k = groupKey(r, view, contactNo); m.set(k, [...(m.get(k) ?? []), r]) }
     return [...m.entries()]
   }, [shown, view, contactNo])
+  const handedOff = useMemo(() => handedOffStep(shown), [shown])
   const decisions = useMemo(() => shown.filter((r) => r.nextAction).sort((a, b) => Number(b.nextAction!.status === "proposed") - Number(a.nextAction!.status === "proposed")).slice(0, 6), [shown])
   const flow = useMemo(() => {
     const isPool = (r: CatalogRow) => r.artifact === "topic" || r.artifact === "idea"
@@ -223,10 +259,10 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
       { n: "03", step: "Content version", what: "Made: flyer, slide deck, booklet, blog, newsletter, avatar video, mail piece, email, QR, social post", count: shown.filter((r) => !isPool(r) && !isBrief(r)).length, unit: "pieces" },
       { n: "04", step: "Audience and sender", what: "Who it reaches and whose name it carries, approved first", count: shown.filter((r) => r.lifecycle.stage === "awaiting_approval").length, unit: "awaiting approval" },
       { n: "05", step: "Schedule", what: "Approved and waiting for its time", count: shown.filter((r) => r.lifecycle.stage === "scheduled").length, unit: "scheduled" },
-      { n: "06", step: "Send receipts", what: "Sent by email, text, social, portal, mail or website — with proof it was handed over or delivered", count: shown.filter((r) => r.receipts.length > 0).length, unit: "with a receipt" },
+      { n: "06", step: "Handed off", what: "Sent by email, text, social, portal, mail or website — handed over, and delivered only where a delivery receipt proves it", count: handedOff.count, unit: handedOff.unit },
       { n: "07", step: "Outcome", what: "Opens, views, scans and leads it earned", count: shown.filter((r) => r.engagement || r.attributedResults).length, unit: "with results" },
     ]
-  }, [shown])
+  }, [shown, handedOff])
   const selected = rows.find((r) => r.key === selectedKey) ?? null
   const stripStages = stages.filter((s) => MAIN_STAGES.includes(s.stage) || (stageCount.get(s.stage) ?? 0) > 0)
   // round QZ (lane FD): step 04's count IS the one the decisions card states (same rows, same filter) — read from `flow`
@@ -286,8 +322,10 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
     <div className="space-y-6">
       <section aria-labelledby="ccc-title" className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">One catalog · every format and delivery path</p>
-          <h2 id="ccc-title" className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Content &amp; Channel Command Center</h2>
+          {/* round QZ pass 2 (lane FQ2): ONE name — the page is the Marketing Studio, this tab is its Catalog (it was also called
+              "Command Center" in the tab bar and "Content & Channel Command Center" here, which collides with the AI Command Center) */}
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Every format and delivery path</p>
+          <h2 id="ccc-title" className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Catalog</h2>
           <p className="max-w-2xl text-sm text-muted-foreground">
             Start from the question your clients are asking, not from a posting schedule. Everything you can see is here — where it is going,
             who owns the next step, and what happened after it went out.
@@ -371,13 +409,16 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
         </section>
       ) : (
         <>
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-            <section aria-labelledby="ccc-flow" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+          {/* round QZ pass 2 (lane FQ2): the flow takes the full width (four to a row, the seventh step spans the slot it left empty)
+              and the decisions card moved into the right column ABOVE the piece's story — at 1440 the old two rows left ~400 px of
+              blank beside the flow and ~1,100 px under "Choose a piece" (reviewers S1, S2). DOM order is unchanged on a phone:
+              flow → decisions → artifacts → story. */}
+          <section aria-labelledby="ccc-flow" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
               <h3 id="ccc-flow" className="text-lg font-semibold text-foreground">From a client&apos;s question to a useful answer</h3>
               <p className="mt-1 text-sm text-muted-foreground">Counts come from the records below{stage === "all" ? "" : " (filtered)"} — nothing is estimated.</p>
-              <ol className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
+              <ol className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
                 {flow.map((f) => (
-                  <li key={f.n} className="rounded-xl border border-border bg-muted/40 p-3">
+                  <li key={f.n} className="rounded-xl border border-border bg-muted/40 p-3 last:col-span-2">
                     <p className="text-xs text-muted-foreground">{f.n}</p>
                     <p className="text-sm font-semibold text-foreground">{f.step}</p>
                     <p className="mt-0.5 text-xs text-muted-foreground">{f.what}</p>
@@ -385,10 +426,11 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                   </li>
                 ))}
               </ol>
-            </section>
+          </section>
 
-            {/* h-fit: the card is as tall as what it says (it stretched to the flow grid's 530 px around one line) */}
-            <section aria-labelledby="ccc-decisions" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
+            {/* h-fit: the card is as tall as what it says */}
+            <section aria-labelledby="ccc-decisions" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-start-2 lg:row-start-1">
               <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
               {decisions.length === 0 ? (
                 <p className="mt-3 text-sm text-muted-foreground">{decisionsEmptyLine(awaitingShown)}</p>
@@ -438,10 +480,8 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
               )}
               <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only from real receipts and outcomes we can attribute. Every step names who owns it and what happens next.</p>
             </section>
-          </div>
 
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_420px]">
-            <section aria-labelledby="ccc-artifacts" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+            <section aria-labelledby="ccc-artifacts" className="rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-start-1 lg:row-span-2 lg:row-start-1">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h3 id="ccc-artifacts" className="text-lg font-semibold text-foreground">Artifacts <span className="font-normal text-muted-foreground">(kept apart from channels)</span></h3>
@@ -466,7 +506,8 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                 <div className="mt-5 space-y-6">
                   {groups.map(([label, items]) => (
                     <div key={label} className="space-y-3">
-                      <h4 className="text-sm font-semibold text-foreground">{label} <span className="font-normal text-muted-foreground">({items.length})</span></h4>
+                      {/* one group says nothing the list does not (round QZ pass 2: "No topic (7)" over every card) — its heading shows only beside another */}
+                      {groups.length > 1 ? <h4 className="text-sm font-semibold text-foreground">{label} <span className="font-normal text-muted-foreground">({items.length})</span></h4> : null}
                       <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {items.map((r) => (
                           <li key={r.key}>
@@ -477,10 +518,11 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                                 <span className="flex items-start justify-between gap-2">
                                   <span className="font-semibold text-foreground">{r.secured ? <><Lock className="mr-1 inline h-3 w-3" aria-hidden /><span className="sr-only">Secured: </span></> : null}{r.title}</span>
                                 </span>
+                                {r.preview && !r.secured ? <span className="line-clamp-2 text-xs text-muted-foreground">{r.preview}</span> : null}
                                 <StagePill r={r} />
-                                <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Artifact:</span> {r.artifactLabel}</span>
-                                <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Channels:</span> {r.channelLabels.join(", ") || "none yet"}</span>
-                                {r.creatorName ? <span className="text-xs text-muted-foreground">By {r.creatorName}</span> : null}
+                                <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Artifact:</span> {r.artifactLabel}{!pictureOf(r) && mediaCaption(r) ? ` · ${mediaCaption(r)}` : ""}</span>
+                                <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Channels:</span> {r.channelLabels.join(", ") || "none"}</span>
+                                {r.creatorName || r.createdAt ? <span className="text-xs text-muted-foreground">{[r.creatorName ? `By ${r.creatorName}` : null, r.createdAt && day(r.createdAt) !== "unknown" ? `made ${day(r.createdAt)}` : null].filter(Boolean).join(" · ")}</span> : null}
                               </span>
                             </button>
                           </li>
@@ -492,7 +534,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
               )}
             </section>
 
-            <section aria-labelledby="ccc-detail" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:sticky lg:top-4">
+            <section aria-labelledby="ccc-detail" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:sticky lg:top-4 lg:col-start-2 lg:row-start-2">
               <h3 id="ccc-detail" ref={detailHeading} tabIndex={-1} className="text-lg font-semibold text-foreground focus:outline-none">{selected ? selected.title : "Choose a piece to see its story"}</h3>
               {!selected ? (
                 <p className="mt-2 text-sm text-muted-foreground">Where it is going, who approved it, whose name it carries, what it cost and what came back.</p>

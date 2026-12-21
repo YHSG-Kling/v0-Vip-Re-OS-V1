@@ -13,7 +13,7 @@ export const metadata = {
 const VALID_TABS = [
   "ad-os", "overview", "campaigns", "assets", "calendar",
   "newsletters", "qr", "mail", "blog",
-  "podcast", "omnichannel", "ops", "lab", "command",
+  "podcast", "omnichannel", "ops", "lab", "command", "calculators",
 ] as const
 // Wave 159 (159K2): a retired tab's old link lands on the tab that absorbed it. The Registry tab was merged into the Command
 // Center ("Link to a campaign"), so a bookmarked ?tab=registry opens the Command tab instead of falling back to the overview.

@@ -304,9 +304,13 @@ async function main() {
     })
     await t("D6 NEGATIVE · in the review view the width rule comes FIRST (it was the last line, below the fold) and is said once; the blocker list renders under the Review heading", () => {
       const ed = code(EDITOR)
-      const rule = "Editing needs a screen at least 1024 px wide. Here you can read the design, check it, export it and send it for approval."
-      const at = ed.indexOf(rule), review = ed.indexOf('aria-labelledby="ds-read-review"')
-      return [at > 0 && review > 0 && at < review && ed.split(rule).length === 2 && ed.indexOf("printBlockerList.map(", review) > review, { at, review }]
+      // Round QZ pass 2 (lane FQ2): the banner's second sentence now depends on the export state (it said "export it" while
+      // export was refused — reviewer S2), so the width rule is ONE constant rendered once, FIRST in the banner, and what the
+      // review can do follows it (reviewCanDo, driven in test:wave159-fq2). Same rule: first, said once, list under Review.
+      const rule = "Editing needs a screen at least 1024 px wide."
+      const banner = "<span>{REVIEW_WIDTH_RULE} {reviewCanDo(exportBlockers)}</span>"
+      const at = ed.indexOf(banner), review = ed.indexOf('aria-labelledby="ds-read-review"')
+      return [ed.includes(`const REVIEW_WIDTH_RULE = "${rule}"`) && ed.split(rule).length === 2 && ed.split("{REVIEW_WIDTH_RULE}").length === 2 && at > 0 && review > 0 && at < review && ed.indexOf("printBlockerList.map(", review) > review, { at, review }]
     })
   }
 
@@ -423,7 +427,7 @@ async function main() {
       httpPlain = view("http://localhost:3000", { listing, listings: [listing, { ...listing, id: L_OTHER_ACTIVE_NEWER, address: "3 Harbor Lane" }], onListing: () => {} })
       const txt = visible(httpPlain)
       const select = /<label[^>]*>Which listing\?\s*<select[^>]*>([\s\S]*?)<\/select>/.exec(httpPlain)?.[1] ?? ""
-      return [!/with sample photos/.test(txt) && /photo spaces stay empty until you choose your photos/.test(txt) && !/>Sample photos</.test(httpPlain) && /No listing — preview a sample listing/.test(select) && /12 Pier Road, Seaview · \$615,000/.test(visible(select)) && /3 Harbor Lane/.test(select) && /<option value="[^"]*" selected="">12 Pier Road/.test(select), { select: visible(select).slice(0, 200) }]
+      return [!/with sample photos/.test(txt) && /photo spaces stay empty until you choose your photos/.test(txt) && !/>Sample[^<]*\bphotos</.test(httpPlain) && /No listing — preview a sample listing/.test(select) && /12 Pier Road, Seaview · \$615,000/.test(visible(select)) && /3 Harbor Lane/.test(select) && /<option value="[^"]*" selected="">12 Pier Road/.test(select), { select: visible(select).slice(0, 200) }]
     })
     await t("G5 POSITIVE · with the browser's sample photos the gallery claims them and draws them; [control] with no chooser handed in there is no 'Which listing?'", () => {
       if (typeof GV !== "function") throw new Error("GalleryView absent")
