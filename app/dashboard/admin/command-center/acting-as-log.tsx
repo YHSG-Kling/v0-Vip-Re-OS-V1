@@ -23,7 +23,7 @@ export function ActingAsLog({ rows, refused = false }: { rows: ActingAsRow[]; re
         <Eye aria-hidden="true" className="h-4 w-4 shrink-0" />
         {refused
           ? "Assumed views could not be read right now, so they are not shown as none."
-          : "Assumed views: no one viewed the workspace as another member in the last 14 days."}
+          : <><span className="font-medium text-foreground">Assumed views</span> · No one viewed the workspace as another member in the last 14 days.</>}
       </p>
     )
   }

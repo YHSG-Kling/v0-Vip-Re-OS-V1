@@ -774,7 +774,10 @@ ${JSON.stringify(dataSnapshot, null, 2)}`
         // fix lane FQ1). The overdue test is the one tasksOverdue above counts by.
         context: t.description || taskDueWords(t.due_date, today),
       })) as PriorityAction[],
-      market_pulse: "Review your active pipeline for opportunities.",
+      // No market line is invented when the AI could not write one (wave 159 round QZ, lane R1): the constant "Review your
+      // active pipeline for opportunities." printed as "Market pulse:" on the agent home beside the real Market Pulse card —
+      // two market modules, one of them not about the market. Empty: the command strip says the pulse is not written today.
+      market_pulse: "",
       hot_leads: leads.slice(0, 3).map((l) => ({
         name: `${l.first_name || ""} ${l.last_name || ""}`.trim() || "Unknown",
         status: l.lead_stage || "new",

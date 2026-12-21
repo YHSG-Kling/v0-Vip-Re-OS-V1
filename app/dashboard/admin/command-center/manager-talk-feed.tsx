@@ -151,7 +151,9 @@ export function ManagerTalkFeed({ talk: initialTalk }: { talk: ManagerTalkLine[]
     return (
       // ONE line when there is nothing to list (wave 159 round QZ, fix lane FQ1).
       <section aria-label="Managers talking">
-        <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Managers talking:</span> no manager-to-manager messages yet in this view.</p>
+        {/* The label and the sentence are two parts of one line ("Managers talking · No … yet"), so the empty state is said in the
+            vocabulary scripts/command-center-surface-guard.ts recognises (lane R1). */}
+        <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Managers talking</span> · No manager-to-manager messages yet in this view.</p>
       </section>
     )
   }

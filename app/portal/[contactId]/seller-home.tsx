@@ -61,7 +61,7 @@ const SELLER_STAGE_MEANING: Record<
       "Your agent is preparing everything needed to bring your home to market.",
     whatNext:
       "Media capture, pricing review, and launch preparations are underway.",
-    responsible: "Your Agent",
+    responsible: "Your agent",
     forYou: "Get the home ready for photos and showings — your agent will confirm the dates with you.",
   },
   active: {
@@ -81,7 +81,7 @@ const SELLER_STAGE_MEANING: Record<
       "A buyer's offer has been accepted. Now comes inspections, appraisals, and closing prep.",
     whatNext:
       "Your agent and the transaction team are working through the contract milestones.",
-    responsible: "Your Agent + Transaction Team",
+    responsible: "Your agent and the transaction team",
     forYou: "Watch for the inspection and appraisal dates, and answer your agent's document requests quickly.",
   },
   under_contract: {
@@ -90,7 +90,7 @@ const SELLER_STAGE_MEANING: Record<
       "A buyer's offer has been accepted. Now comes inspections, appraisals, and closing prep.",
     whatNext:
       "Your agent and the transaction team are working through the contract milestones.",
-    responsible: "Your Agent + Transaction Team",
+    responsible: "Your agent and the transaction team",
     forYou: "Watch for the inspection and appraisal dates, and answer your agent's document requests quickly.",
   },
   closed: {
@@ -257,7 +257,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
     headline: "Your Listing",
     whatMeans: "Your agent is managing your listing and working to get you the best result.",
     whatNext: "Check in with your agent for the latest updates.",
-    responsible: "Your Agent",
+    responsible: "Your agent",
     forYou: "Ask your agent in Messages what they need from you this week.",
   }
   const sellerStageCtx = listingStatus === "active" && context.listing ? { ...stageMeaning, whatMeans: activity.activeLine } : stageMeaning

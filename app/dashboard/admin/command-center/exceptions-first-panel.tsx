@@ -260,7 +260,10 @@ export function decisionRailFor(input: { actions: readonly CommandCenterAction[]
   }
   if (!AGENT_ACTION_APPROVER_USER_TYPES.has(seat)) {
     return {
-      authority: { mode: "review", canDecide: false, line: REVIEW_LINE[seat] ?? "You see what is waiting. A broker or the brokerage owner decides it.", totals: railTotals(input.actions), actAsHref: null },
+      // Any other review seat (a coordinator, an inside sales associate…) is a delegated decider too (owner: "team lead, broker
+      // admin, compliance officer, agent, TC and ISA need the decision cards") — its line says a card arrives when one is its
+      // own, never that only a broker decides (wave 159 round QZ, lane R1: the rail's heading is "Decisions for you").
+      authority: { mode: "review", canDecide: false, line: REVIEW_LINE[seat] ?? "Nothing waiting is yours to decide right now — an item that is yours to decide appears here as a card.", totals: railTotals(input.actions), actAsHref: null },
       actions: [],
     }
   }

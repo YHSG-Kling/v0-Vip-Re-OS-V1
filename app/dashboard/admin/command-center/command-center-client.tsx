@@ -872,7 +872,8 @@ function SessionsSection({ sessions }: { sessions: CommandCenterSession[] }) {
               type="button"
               onClick={() => setFilter(f)}
               className={
-                "rounded-full border px-2.5 py-0.5 text-xs " +
+                // A finger-sized target (wave 159 round QZ, lane R1 — the six filters were ~20 px tall at 390).
+                "inline-flex min-h-9 items-center rounded-full border px-3 text-xs " +
                 (filter === f ? "bg-slate-900 text-white border-slate-900" : "text-muted-foreground hover:bg-muted")
               }
             >
@@ -1688,7 +1689,7 @@ function DecisionCard({ action, canDecide, onResolved }: { action: CommandCenter
   const status = isExpiredHold ? { text: "Not sent", cls: "bg-vip-caution text-white", edge: "bg-vip-caution" }
     : action.slaLevel === "breached" ? { text: "Overdue", cls: "bg-destructive text-destructive-foreground", edge: "bg-destructive" }
     : action.slaLevel === "due" ? { text: "Due soon", cls: "bg-vip-caution text-white", edge: "bg-vip-caution" }
-    : { text: canDecide ? "Waiting on you" : "Waiting on a broker", cls: "bg-vip-sand text-vip-ink", edge: "bg-vip-blue" }
+    : { text: canDecide ? "Waiting on you" : "Waiting on someone else", cls: "bg-vip-sand text-vip-ink", edge: "bg-vip-blue" }
 
   return (
     <article aria-labelledby={`${cardId}-title`} aria-busy={pending} className="relative overflow-hidden rounded-2xl border border-border bg-card p-4 pl-5 shadow-sm transition-shadow duration-200 ease-premium hover:shadow-panel sm:p-5 sm:pl-6">
