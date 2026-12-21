@@ -587,6 +587,25 @@ export interface RoutingPreviewResult {
 }
 
 /**
+ * THE STEPS OF THE PRECEDENCE CHAIN THAT ARE IN FORCE for a brokerage (wave 159 round QZ, lane FQ5 — the review: the empty
+ * state said "every qualified contact follows steps 1, 2, 4 and 5" while step 2 was labelled "not a solo plan — skipped" on the
+ * same screen). Derived, never written by hand: 1 (capture owner) always; 2 (solo shortcut) only on a solo plan, where it
+ * bypasses everything after it; 3 (rules) only when an active rule exists; 4 (team fallback) and 5 (default method) otherwise.
+ * PURE.
+ */
+export function routingStepsInForce(x: { soloPlan: boolean; activeRuleCount: number }): number[] {
+  if (x.soloPlan) return [1, 2]
+  return x.activeRuleCount > 0 ? [1, 3, 4, 5] : [1, 4, 5]
+}
+
+/** PURE — "step 1", "steps 1 and 2", "steps 1, 4 and 5". */
+export function stepListWords(steps: readonly number[]): string {
+  if (steps.length === 0) return "no step"
+  if (steps.length === 1) return `step ${steps[0]}`
+  return `steps ${steps.slice(0, -1).join(", ")} and ${steps[steps.length - 1]}`
+}
+
+/**
  * Dry-run step 3 of the precedence chain: evaluate active rules in priority order
  * against a sample lead. Pure — safe to run client-side in the settings UI.
  * Team-scoped rules sort ABOVE brokerage-wide rules of equal priority (the

@@ -32,6 +32,8 @@ import {
 } from "@/components/ui/table"
 import {
   previewRuleRouting,
+  routingStepsInForce,
+  stepListWords,
   RULE_TYPES,
   RULE_TYPE_LABELS,
   RULE_TYPE_HELP,
@@ -42,6 +44,7 @@ import {
   saveAssignmentRuleAction,
   toggleAssignmentRuleAction,
   deleteAssignmentRuleAction,
+  previewFallbackAssigneeAction,
 } from "@/app/actions/admin/assignment-rules"
 import { LEAD_SOURCE_LABELS, normalizeLeadSource } from "@/lib/constants"
 
@@ -153,10 +156,41 @@ export default function AssignmentRulesPage() {
   const [teamMembers, setTeamMembers] = useState<Record<string, string[]>>({})
   const [preview, setPreview] = useState(EMPTY_PREVIEW)
   const [leadSources, setLeadSources] = useState<string[]>([])
+  // The NAMED answer when no rule matches the test contact (lane FQ5): the server asks the engine's own default-method
+  // resolver (previewFallbackAssigneeAction → assignByDefaultMethod, read only) who would receive it.
+  const [fallback, setFallback] = useState<
+    | { state: "loading" }
+    | { state: "done"; agentName: string | null; method: string; reason: string | null; held: boolean }
+    | { state: "error"; error: string }
+    | null
+  >(null)
 
   useEffect(() => {
     void load()
   }, [])
+
+  useEffect(() => {
+    if (loading || planTier === "solo_agent") return
+    const hints = {
+      lead_score: preview.lead_score === "" ? null : Number(preview.lead_score),
+      property_zip_code: preview.property_zip_code || null,
+      source: preview.source === ANY ? null : preview.source,
+      urgency_level: preview.urgency_level === ANY ? null : preview.urgency_level,
+    }
+    if (previewRuleRouting(rules as unknown as MatchableRule[], hints, { teamMembers }).rule) return
+    let live = true
+    setFallback({ state: "loading" })
+    const t = setTimeout(async () => {
+      try {
+        const res = await previewFallbackAssigneeAction({ leadScore: hints.lead_score, zip: hints.property_zip_code, source: hints.source, urgency: hints.urgency_level })
+        if (!live) return
+        setFallback(res.ok ? { state: "done", agentName: res.agentName, method: res.method, reason: res.reason, held: res.held } : { state: "error", error: res.error })
+      } catch {
+        if (live) setFallback({ state: "error", error: "The default assignment could not be worked out right now." })
+      }
+    }, 300)
+    return () => { live = false; clearTimeout(t) }
+  }, [loading, planTier, rules, teamMembers, preview.lead_score, preview.property_zip_code, preview.source, preview.urgency_level])
 
   async function load() {
     setLoading(true)
@@ -314,7 +348,7 @@ export default function AssignmentRulesPage() {
   }
 
   function handleDelete(rule: AssignmentRule) {
-    if (!window.confirm(`Delete rule "${rule.name}"? Routing falls through to lower-priority rules / load-balance.`)) return
+    if (!window.confirm(`Delete rule "${rule.name}"? Contacts it would have routed fall through to lower-priority rules, then the brokerage's default method.`)) return
     startTransition(async () => {
       const res = await deleteAssignmentRuleAction(rule.id)
       if (!res.ok) window.alert(res.error)
@@ -354,12 +388,16 @@ export default function AssignmentRulesPage() {
       {/* HOW ASSIGNMENT RESOLVES — the canonical precedence chain, shown truthfully.
           Same order resolveAgentForContact / Engine 2 run: a contact created from a
           qualified lead (or captured from a form) is routed by the FIRST step that
-          produces an agent. */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">How assignment resolves</CardTitle>
-        </CardHeader>
-        <CardContent>
+          produces an agent. Behind a disclosure (lane FQ5): ~330px of rule prose sat above
+          Preview and Active Rules, pushing the rules list below the fold at 1440. */}
+      <Card className="py-0 gap-0">
+        <details className="group">
+          <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden px-6 py-4 text-base font-semibold leading-snug focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl">
+            <span aria-hidden className="mr-2 inline-block transition-transform group-open:rotate-90">›</span>
+            How routing works
+            <span className="ml-2 text-sm font-normal text-muted-foreground">— the five steps every qualified contact passes through</span>
+          </summary>
+        <CardContent className="pb-5">
           <ol className="space-y-2 text-sm">
             <li className="flex gap-3">
               <Badge variant="outline" className="shrink-0 self-start">1</Badge>
@@ -394,18 +432,19 @@ export default function AssignmentRulesPage() {
               <Badge variant="outline" className="shrink-0 self-start">4</Badge>
               <div>
                 <span className="font-medium">Team fallback</span>
-                <span className="text-muted-foreground"> — a contact with a team affinity (its capture owner's team) load-balances within that team first, then goes to the team lead, before ever leaving the team.</span>
+                <span className="text-muted-foreground"> — a contact with a team affinity (its capture owner's team) is placed by the brokerage's default method among that team's agents first, then goes to the team lead, before ever leaving the team.</span>
               </div>
             </li>
             <li className="flex gap-3">
               <Badge variant="outline" className="shrink-0 self-start">5</Badge>
               <div>
-                <span className="font-medium">Load-balance fallback</span>
-                <span className="text-muted-foreground"> — when nothing above fires, the active agent with the fewest contacts gets the assignment. No qualified contact is ever left without an agent.</span>
+                <span className="font-medium">Default method</span>
+                <span className="text-muted-foreground"> — when nothing above fires, the brokerage's default assignment method (set in Settings) picks among the active agents. No qualified contact is ever left without an agent unless that method is Manual.</span>
               </div>
             </li>
           </ol>
         </CardContent>
+        </details>
       </Card>
 
       {/* ROUTING PREVIEW — dry-runs step 3 with the EXACT matcher the engine uses
@@ -423,7 +462,7 @@ export default function AssignmentRulesPage() {
             </div>
             <div className="space-y-1">
               <Label htmlFor="pv-zip" className="text-xs text-muted-foreground">ZIP</Label>
-              <Input id="pv-zip" inputMode="numeric" placeholder="—" value={preview.property_zip_code}
+              <Input id="pv-zip" inputMode="numeric" placeholder="Any ZIP" value={preview.property_zip_code}
                 onChange={(e) => setPreview((p) => ({ ...p, property_zip_code: e.target.value }))} />
             </div>
             <div className="space-y-1">
@@ -461,7 +500,7 @@ export default function AssignmentRulesPage() {
             if (planTier === "solo_agent") {
               return (
                 <p className="text-sm">
-                  <Badge>solo-agent shortcut</Badge>
+                  <Badge>Solo-agent shortcut</Badge>
                   <span className="text-muted-foreground ml-2">This brokerage is on a solo plan — every contact routes to the solo agent before rules are consulted.</span>
                 </p>
               )
@@ -497,11 +536,31 @@ export default function AssignmentRulesPage() {
                 </p>
               )
             }
+            // No rule matched: say so plainly, then NAME who the engine's default method would pick (never a code token).
+            const methodKey = fallback?.state === "done" ? fallback.method.replace(/^default_/, "") : null
+            const methodWords = methodKey && methodKey in RULE_TYPE_LABELS ? RULE_TYPE_LABELS[methodKey as RuleType] : null
             return (
-              <p className="text-sm">
-                <Badge variant="secondary">load-balance fallback</Badge>
-                <span className="text-muted-foreground ml-2">No rule matches this contact — it goes to the active agent with the fewest contacts at the moment it is assigned.</span>
-              </p>
+              <div className="space-y-1 text-sm" data-testid="preview-fallback" aria-live="polite">
+                <p className="font-medium">
+                  {methodWords
+                    ? `No rule matched, so the brokerage's default method (${methodWords}) picks the agent.`
+                    : "No rule matched, so the brokerage's default method picks the agent."}
+                </p>
+                {fallback?.state === "done" && fallback.agentName ? (
+                  <p>
+                    → <span className="font-medium">{fallback.agentName}</span>
+                    {fallback.reason ? <span className="text-muted-foreground">{` (${fallback.reason})`}</span> : null}
+                  </p>
+                ) : fallback?.state === "done" && fallback.held ? (
+                  <p className="text-muted-foreground">Nobody is picked: the default method is Manual, so the contact waits for a person to assign it.</p>
+                ) : fallback?.state === "done" ? (
+                  <p className="text-muted-foreground">There is no active agent to receive it — add or reactivate an agent first.</p>
+                ) : fallback?.state === "error" ? (
+                  <p className="text-red-700" role="alert">{fallback.error}</p>
+                ) : (
+                  <p className="text-muted-foreground">Working out who would receive it…</p>
+                )}
+              </div>
             )
           })()}
         </CardContent>
@@ -515,8 +574,10 @@ export default function AssignmentRulesPage() {
           {rules.length === 0 ? (
             // Outside the table, so the sentence wraps at any width instead of
             // being clipped by a nine-column row.
-            <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-              <p>No rules yet, so every qualified contact follows steps 1, 2, 4 and 5 above.</p>
+            // The step list is DERIVED from the steps in force (lane FQ5: it said "steps 1, 2, 4 and 5" while step 2 read
+            // "not a solo plan — skipped" on the same screen).
+            <div className="px-6 pb-2 text-center text-sm text-muted-foreground">
+              <p>{`No rules yet, so every qualified contact follows ${stepListWords(routingStepsInForce({ soloPlan: planTier === "solo_agent", activeRuleCount: 0 }))} in “How routing works” above.`}</p>
               <Button variant="outline" size="sm" className="mt-3" onClick={openCreate}>+ Add your first rule</Button>
             </div>
           ) : (

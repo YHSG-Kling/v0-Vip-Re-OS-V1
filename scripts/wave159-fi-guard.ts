@@ -403,7 +403,10 @@ async function main() {
       /held for a person to assign \(manual rule\)/.test(manual) && !/→\s*\(this exact matcher/.test(manual), manual.match(/rule:.{0,120}/)?.[0])
     const emptyHtml = seeded([])
     check("E3 NEGATIVE (red at base) — the empty state sits OUTSIDE the table (a sentence that wraps), with a button to add the first rule",
-      /No rules yet, so every qualified contact follows steps 1, 2, 4 and 5 above/.test(visible(emptyHtml)) && !/<td[^>]*colSpan|<td[^>]*colspan/i.test(emptyHtml) && /\+ Add your first rule/.test(visible(emptyHtml)))
+      // Pinned sentence updated by lane FQ5 (same assertion — the empty state is a wrapping sentence outside the table with an
+      // add button): the step list is now DERIVED from the steps in force, so a non-solo tenant reads "steps 1, 4 and 5", not
+      // the old "steps 1, 2, 4 and 5" beside a step 2 the page itself labels "skipped".
+      /No rules yet, so every qualified contact follows steps 1, 4 and 5 in “How routing works” above/.test(visible(emptyHtml)) && !/<td[^>]*colSpan|<td[^>]*colspan/i.test(emptyHtml) && /\+ Add your first rule/.test(visible(emptyHtml)))
     check("E4 NEGATIVE (red at base) — below md each rule is a stacked card (Switch, Edit, Delete named); the nine-column table shows from md",
       /<ul class="divide-y md:hidden" aria-label="Assignment rules"/.test(unnamedHtml) && /<div class="hidden md:block"/.test(unnamedHtml) && /aria-label="Edit Hot zillow leads"/.test(unnamedHtml))
     check("E5 NEGATIVE (red at base) — the preview's fields hold no fake values (no 33133 / zillow / hot placeholders); source and urgency are choices; the tested contact is said",

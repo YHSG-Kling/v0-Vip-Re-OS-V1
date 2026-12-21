@@ -428,7 +428,7 @@ export function BusinessAdminHub({ ledger, billing, board, tenantName, notCounte
   // A workspace with nobody but its owner and one producer: the first job is to invite people, so it is said first.
   const sparse = !!summary && ledger.scope === "tenant" && summary.members <= 2
   const inviteButton = invite ? (
-    <InviteUserButton callerRole={invite.callerRole} brokerageId={invite.brokerageId} tier={invite.tier} storableUserTypes={invite.storableUserTypes} label="Invite someone" />
+    <InviteUserButton callerRole={invite.callerRole} brokerageId={invite.brokerageId} tier={invite.tier} storableUserTypes={invite.storableUserTypes} label="Invite someone" className="bg-blue-600 hover:bg-blue-700 text-white" />
   ) : null
 
   return (

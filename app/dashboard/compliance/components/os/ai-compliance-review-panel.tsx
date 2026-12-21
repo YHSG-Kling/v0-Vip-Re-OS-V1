@@ -423,7 +423,7 @@ export function AIComplianceReviewPanel() {
               ) : (
                 <>
                   <ShieldCheck className="mr-2 h-4 w-4 shrink-0" />
-                  Quick check (critical only — nothing recorded)
+                  Quick check for critical issues (not saved)
                 </>
               )}
             </Button>

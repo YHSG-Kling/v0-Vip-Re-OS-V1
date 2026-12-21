@@ -46,6 +46,12 @@ interface InviteUserButtonProps {
   storableUserTypes?: readonly string[] | null
   /** The button's words. Default "Invite User"; Business administration's hero says "Invite someone". */
   label?: string
+  /**
+   * Extra classes for the trigger. Omitted ⇒ the standard navy primary (the Button's default variant), as on User Management
+   * (wave 159 round QZ, lane FQ5 — the review: "Invite User is bright blue, unlike the navy primary used everywhere else").
+   * A caller that places the button on a dark surface passes its own contrast classes.
+   */
+  className?: string
 }
 
 // TOMBSTONE (wave 159 round QZ, lane QC1): the local ROLE_LABELS map moved, unchanged, to the ONE label map
@@ -70,7 +76,7 @@ function tierLockNote(tier: string | null | undefined): string | null {
   return `Your ${TIER_LABELS[tier]} plan includes ${count}. Only producing members (agents, team leads, producing brokers) use a seat — staff and vendors never do.${upgrade}`
 }
 
-export function InviteUserButton({ callerRole, brokerageId, tier, storableUserTypes, label = "Invite User" }: InviteUserButtonProps) {
+export function InviteUserButton({ callerRole, brokerageId, tier, storableUserTypes, label = "Invite User", className }: InviteUserButtonProps) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [inviting, setInviting] = useState(false)
@@ -141,7 +147,7 @@ export function InviteUserButton({ callerRole, brokerageId, tier, storableUserTy
     <>
       <Button
         size="sm"
-        className="bg-blue-600 hover:bg-blue-700 text-white"
+        className={className}
         onClick={handleOpen}
       >
         <Plus className="w-4 h-4 mr-2" aria-hidden="true" />
