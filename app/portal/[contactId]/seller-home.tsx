@@ -34,7 +34,7 @@ import {
   BarChart3,
   BookOpen,
   Briefcase,
-  Clock,
+  Calculator,
   Eye,
   FileText,
   MessageSquare,
@@ -44,7 +44,7 @@ import {
 } from "lucide-react"
 // WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
 import { plainLabel, STAGE_LABEL, STATUS_LABEL } from "@/app/components/layout/plain-label"
-import { listingMarketLine } from "@/app/components/features/portal/portal-facts"
+import { listingMarketLine, sellerListingActivity } from "@/app/components/features/portal/portal-facts"
 
 // ─── SELLER STAGE MEANING ─────────────────────────────────────────────────────
 
@@ -66,11 +66,13 @@ const SELLER_STAGE_MEANING: Record<
   },
   active: {
     headline: "Your Home Is Live",
+    // Replaced on the page by sellerListingActivity(...).activeLine (wave 159 round QZ, lane FQ3): the sentence follows the
+    // counts printed above it. The constant read "buyers are seeing it" beside 0 views, 0 showings and 0 inquiries.
     whatMeans:
-      "Your listing is active and buyers are seeing it. Showings may be requested soon.",
+      "Your listing is live.",
     whatNext:
       "Your agent will send updates after showings and when offers arrive.",
-    responsible: "Your Agent + Market",
+    responsible: "Your agent",
     forYou: "Keep the home ready for showings. Nothing else is needed from you today — your agent will tell you when an offer arrives.",
   },
   pending: {
@@ -233,7 +235,15 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   // Days on market — THE one reader (portal-facts.ts listingMarketLine), the same one the status card prints beside its date
   // line, so this tile can never show a count that the card above it does not (null when no live date is known).
   const daysOnMarket: number | null = context.listing ? listingMarketLine(context.listing).days : null
-  const dashboardOfferCount: number = offerSummary?.total ?? 0
+  // The listing's buyer activity, judged ONCE (portal-facts.ts sellerListingActivity) and handed to both the status card's
+  // counts and the "What this means" sentence, so the two cannot disagree. Showings come from the live showings read (the
+  // count the activity strip prints); views and inquiries from the listing_metrics rollup — "not measured" when it has no row.
+  const activity = sellerListingActivity({
+    metrics: context.metrics,
+    metricsUnavailable: !!dashboard.metricsUnavailable,
+    showings: context.listing ? { total: showingStats.total, unavailable: !!showingStats.unavailable } : null,
+    daysOnMarket,
+  })
 
   // Derived values from getShowingInsights
   const sentimentBreakdown = showingInsights?.sentimentBreakdown ?? null
@@ -243,13 +253,14 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
 
   // Derive seller stage meaning from listing status
   const listingStatus = context.listing?.status ?? "pre_listing"
-  const sellerStageCtx = SELLER_STAGE_MEANING[listingStatus] ?? {
+  const stageMeaning = SELLER_STAGE_MEANING[listingStatus] ?? {
     headline: "Your Listing",
     whatMeans: "Your agent is managing your listing and working to get you the best result.",
     whatNext: "Check in with your agent for the latest updates.",
     responsible: "Your Agent",
     forYou: "Ask your agent in Messages what they need from you this week.",
   }
+  const sellerStageCtx = listingStatus === "active" && context.listing ? { ...stageMeaning, whatMeans: activity.activeLine } : stageMeaning
 
   // OWNER RULING (wave 159 round QZ): sections with nothing new are not shown. Five empty cards (feedback, offers, market
   // position, messages, vendor assignments) took more room than the facts; each now renders only when it has something.
@@ -269,6 +280,12 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   const showingsUnavailable = !!showingStats?.unavailable
   const unreadSections = [showingsUnavailable && "showing activity", feedbackUnavailable && "showing feedback", offersUnavailable && "offers", messagesUnavailable && "messages"].filter(Boolean) as string[]
   const sayList = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`)
+  // A row of cards is as wide as the cards it HAS (wave 159 round QZ, lane FQ3): one card spans the row, two split it — the
+  // reviewer read an empty third column at 1440 beside "Seller Resources | Your Listing Team".
+  const rowCols = (n: number) => (n >= 3 ? "md:grid-cols-2 lg:grid-cols-3" : n === 2 ? "md:grid-cols-2" : "")
+  const mainCount = [hasFeedback, hasOffers, hasMarketPosition].filter(Boolean).length
+  const bottomCount = 1 + [hasMessages, showVendorAssignments].filter(Boolean).length
+  const showFeedbackLink = hasFeedback || showingStats.total > 0
 
   return (
     <div className="space-y-6">
@@ -280,6 +297,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
       <ListingStatsCard
         listing={context.listing}
         metrics={context.metrics}
+        activity={activity}
         contactId={contactId}
       />
 
@@ -335,35 +353,10 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           by the portal (a seller action is the agent's decision). */}
       <ClientActionCard contactId={contactId} audience="seller" />
 
-      {/* DAYS ON MARKET + OFFER COUNT STATS */}
-      {context.listing && (daysOnMarket !== null || dashboardOfferCount > 0) && (
-        <div className="grid grid-cols-2 gap-4">
-          {daysOnMarket !== null && (
-            <Card>
-              <CardContent className="py-4 text-center">
-                <div className="flex items-center justify-center gap-2 mb-1">
-                  <Clock className="h-4 w-4 text-muted-foreground" />
-                </div>
-                <p className="text-2xl font-semibold">{daysOnMarket}</p>
-                <p className="text-xs text-muted-foreground">Days on Market</p>
-              </CardContent>
-            </Card>
-          )}
-          {dashboardOfferCount > 0 && (
-            <Card>
-              <CardContent className="py-4 text-center">
-                <div className="flex items-center justify-center gap-2 mb-1">
-                  <FileText className="h-4 w-4 text-muted-foreground" />
-                </div>
-                <p className="text-2xl font-semibold">{dashboardOfferCount}</p>
-                <p className="text-xs text-muted-foreground">
-                  {dashboardOfferCount === 1 ? "Offer" : "Offers"} Received
-                </p>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-      )}
+      {/* TOMBSTONE (wave 159 round QZ, lane FQ3): the "Days on Market" / "Offers Received" tiles were removed — both repeated a
+          fact printed on this page by its survivor: the days on market by the status card (ListingStatsCard.tsx, its
+          `market.days` line, the same listingMarketLine reader), the offer count by SellerOfferCard (rendered below with
+          `total={offerSummary.total}`). With no offers the row was one tile in a two-column grid, its right half empty. */}
 
       {/* Agent Next Actions — transparency for seller */}
       {milestones.filter((m: any) => m.status === 'pending').length > 0 && (
@@ -479,7 +472,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
 
       {/* Main Content Grid — each card only when it has something (owner ruling above) */}
       {(hasFeedback || hasOffers || hasMarketPosition) && (
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+      <div className={`grid gap-6 ${rowCols(mainCount)}`.trim()}>
         {/* 3. SHOWING FEEDBACK SUMMARY */}
         {hasFeedback && (
         <ShowingFeedbackCard
@@ -538,7 +531,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
       />
 
       {/* Bottom Row */}
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+      <div className={`grid gap-6 ${rowCols(bottomCount)}`.trim()}>
         {/* 8. MESSAGES PREVIEW — only when there is a message (owner ruling above) */}
         {hasMessages && (
         <Card>
@@ -576,30 +569,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         </Card>
         )}
 
-        {/* 9. EDUCATION SPOTLIGHT */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <BookOpen className="h-4 w-4" />
-              Seller Resources
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-center py-4 space-y-3">
-              <p className="text-sm text-muted-foreground">
-                {hasCompletedLessons
-                  ? "Continue learning about the selling process"
-                  : "Tips and guides for selling your home"}
-              </p>
-              <Button variant="outline" size="sm" asChild>
-                <Link href={`/portal/${contactId}/learn`}>
-                  <BookOpen className="h-4 w-4 mr-2" />
-                  View Resources
-                </Link>
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+        {/* TOMBSTONE (wave 159 round QZ, lane FQ3): the "Seller Resources" card (~400 px tall for one sentence and one link) was
+            removed; its link survives as "Seller guides" in the Quick links card below (same /learn route, the same
+            completed-lessons wording). The guide itself renders at the end of the page (MilestoneEducationPanel). */}
 
         {/* 10a. VENDOR TOOLKIT — persona+stage-filtered marketplace preview. Titled by the LISTING's stage: the prep team
                   (stagers, photographers, cleaners — no lender or title company) before the home is listed, the sale team
@@ -648,26 +620,32 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         )}
       </div>
 
-      {/* 11. QUICK ACTIONS ROW */}
-      <Card>
-        <CardContent className="py-4">
-          <div className="flex flex-wrap gap-3 justify-center">
-            <Button variant="outline" asChild>
-              <Link href={`/portal/${contactId}/insights`}>
-                <Eye className="h-4 w-4 mr-2" />
-                View Showing Feedback
-              </Link>
-            </Button>
-            <Button variant="outline" asChild>
-              <Link href={`/portal/${contactId}/offers`}>
-                <FileText className="h-4 w-4 mr-2" />
-                See Offers
-              </Link>
-            </Button>
+      {/* 11. QUICK LINKS — headed, and only to pages that have something: "View Showing Feedback" once there is a showing or
+           feedback, "See Offers" once an offer exists (wave 159 round QZ, lane FQ3: two of six links led to empty pages). */}
+      <Card data-quick-links="">
+        <CardContent className="py-4 space-y-3">
+          <h2 className="text-sm font-semibold text-foreground">Quick links</h2>
+          <div className="flex flex-wrap gap-3">
+            {showFeedbackLink && (
+              <Button variant="outline" asChild>
+                <Link href={`/portal/${contactId}/insights`}>
+                  <Eye className="h-4 w-4 mr-2" />
+                  View Showing Feedback
+                </Link>
+              </Button>
+            )}
+            {hasOffers && (
+              <Button variant="outline" asChild>
+                <Link href={`/portal/${contactId}/offers`}>
+                  <FileText className="h-4 w-4 mr-2" />
+                  See Offers
+                </Link>
+              </Button>
+            )}
             <Button variant="outline" asChild>
               <Link href={`/portal/${contactId}/messages`}>
                 <MessageSquare className="h-4 w-4 mr-2" />
-                Message Agent
+                Message your agent
               </Link>
             </Button>
             <Button variant="outline" asChild>
@@ -675,7 +653,19 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
                 <FileText className="h-4 w-4 mr-2" />
                 View Documents
               </Link>
-            </Button>{" "}<Button variant="outline" asChild><Link href={`/portal/${contactId}/calculators`}>Estimate my net</Link></Button>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link href={`/portal/${contactId}/calculators`}>
+                <Calculator className="h-4 w-4 mr-2" />
+                Estimate my net
+              </Link>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link href={`/portal/${contactId}/learn`}>
+                <BookOpen className="h-4 w-4 mr-2" />
+                {hasCompletedLessons ? "Continue your seller guides" : "Seller guides"}
+              </Link>
+            </Button>
           </div>
         </CardContent>
       </Card>

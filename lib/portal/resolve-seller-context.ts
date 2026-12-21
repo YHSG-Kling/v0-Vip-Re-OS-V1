@@ -61,15 +61,19 @@ export async function resolveSellerContext(
   const { listing } = await readSellerListing(supabase, contactId)
 
   // Get listing metrics if listing exists
+  // A refused read is SAID (metricsUnavailable), never folded into "no row" — the status card prints "Unavailable" for one and
+  // "Not measured" for the other, and neither as 0 (wave 159 round QZ, lane FQ3; portal-facts.ts sellerListingActivity).
   let metrics: ListingMetrics | null = null
+  let metricsUnavailable = false
   if (listing) {
-    const { data: metricsData } = await supabase
+    const { data: metricsData, error: metricsError } = await supabase
       .from("listing_metrics")
       .select("id, listing_id, total_views:views, showing_count:showings, inquiry_count:inquiries, favorite_count:saves")
       .eq("listing_id", listing.id)
       .maybeSingle()
 
-    metrics = metricsData ?? null
+    metricsUnavailable = !!metricsError
+    metrics = metricsError ? null : (metricsData ?? null)
   }
 
   // Get seller's active transaction
@@ -91,6 +95,7 @@ export async function resolveSellerContext(
     contactName,
     listing,
     metrics,
+    metricsUnavailable,
     transactionId,
     agentId: contact?.agent_id ?? null,
   }

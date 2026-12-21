@@ -105,6 +105,9 @@ export interface SellerContext {
   contactName: string
   listing: ListingData | null
   metrics: ListingMetrics | null
+  /** True when the listing_metrics read was REFUSED — `metrics` is then null because nobody could read it, which is not
+   *  "no rollup row" (wave 159 round QZ, lane FQ3: the status card printed 0 views either way). Absent = not refused. */
+  metricsUnavailable?: boolean
   transactionId: string | null
   agentId: string | null
 }

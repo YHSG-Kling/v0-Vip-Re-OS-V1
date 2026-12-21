@@ -9,7 +9,8 @@ import type { LoanAssumptionInputs } from "@/lib/calculators/buyer-payment"
 
 const FIELDS: Array<{ key: keyof LoanAssumptionInputs; label: string; placeholder: string }> = [
   { key: "downPaymentPct", label: "Down payment (%)", placeholder: "your plan" },
-  { key: "ratePct", label: "Interest rate (%)", placeholder: "your lender's quote" },
+  // Lane FQ3: "your lender's quote" was cut to "your lender's quo" in the two-column grid at 360 and 390.
+  { key: "ratePct", label: "Interest rate (%)", placeholder: "lender's rate" },
   { key: "termYears", label: "Loan term (years)", placeholder: "e.g. 30" },
   { key: "propertyTaxRatePct", label: "Property-tax rate (%/yr)", placeholder: "your county's" },
   { key: "annualInsurance", label: "Insurance ($/yr)", placeholder: "from a quote" },

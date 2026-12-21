@@ -8,19 +8,19 @@ import { getBuyerPortalMatches } from "@/app/actions/buyer-portal-matches"
 import { CompareHomesCard } from "./CompareHomesCard"
 import { TopMatchesPanel } from "@/app/portal/[contactId]/components/TopMatchesPanel"
 import { buildPortalShowingFeed } from "@/lib/portal/portal-showing-feed"
+import { buyerCriteria } from "@/app/components/features/portal/portal-facts"
+import { resolveContactOwnerAgent } from "@/lib/identity/resolve-contact-owner"
+import { resolveBrandContext } from "@/lib/branding/resolve-brand-context"
+import { tenantMarkFrom } from "@/lib/branding/tenant-mark"
 
 export default async function PropertiesPage({ params }: { params: Promise<{ contactId: string }> }) {
   const { contactId } = await params
   const supabase = await createClient()
-
-  // Fetch contact with all details
   const { data: contact } = await supabase.from("contacts").select("*").eq("id", contactId).single()
 
   if (!contact) {
     redirect("/")
   }
-
-  // Get persona config for personalization
   const persona = contact.contact_persona || contact.persona || "first_time_buyer"
   const personaConfig = getPersonaConfig(persona)
 
@@ -238,24 +238,38 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     ? (() => { try { return JSON.parse(contact.metadata || "{}") } catch { return {} } })()
     : contact.metadata || {}
 
+  // THE BUYER'S OWN CRITERIA (wave 159 round QZ, lane FQ3) — the budget and areas from their saved searches, else what was
+  // learned (portal-facts.ts buyerCriteria). The reviewer read a $758,000 home crowned "Best fit for you" under the page's
+  // own "$380,000 – $640,000" budget card. The compare card and the top matches get THIS object; the dashboard is handed the
+  // same two inputs and reads them through the same function, so the budget card, every fit badge and the Coming Soon row
+  // agree.
+  const criteria = buyerCriteria({ smartSearches: buyerSmartSearches, inferredPrefs: buyerInferredPrefs })
+
+  // THE TENANT'S MARK for a home with no photo (a titled cover — HomeCover.tsx): the one brand cascade, called with the
+  // same arguments the portal layout uses (the contact's OWN brokerage, read through the session above; the contact's own
+  // agent for a multi-office tenant). A brand read that fails leaves the cover in the neutral color with no mark — never
+  // another tenant's.
+  const ownerAgent = contact.agent_id ? await resolveContactOwnerAgent(supabase, contact.agent_id).catch(() => null) : null
+  const brand = contact.brokerage_id
+    ? tenantMarkFrom(await resolveBrandContext({ brokerageId: contact.brokerage_id as string, agentUserId: ownerAgent?.user_id ?? null }).catch(() => null))
+    : null
+
   return (
     <>
       {/* WAVE 159 round QZ (lane FE, measured on the running app): the Properties page had no heading of its own — it opened
           on "Your top matches" and its only h1-sized title, "Property Search", sat three cards down. Every other portal page
-          names itself (My Tours, Your Offers, Home Search); this one now does too, and the dashboard's title is an h2. */}
-      <header className="max-w-6xl mx-auto px-4" data-portal-page-heading="">
+          names itself (My Tours, Your Offers, Home Search); this one now does too, and the dashboard's title is an h2.
+          Lane FQ3: no second container. The page already sits in the portal layout's <main className="container mx-auto
+          px-4">; a max-w-6xl wrapper inside it put the heading and the compare card 64 px right of the header and the
+          dashboard at 1440 (three left edges). Everything below now shares the layout's one edge and one gap. */}
+      <div className="space-y-6">
+      <header data-portal-page-heading="">
         <h1 className="text-3xl font-bold">Properties</h1>
         <p className="text-muted-foreground mt-1">Homes picked for you, the homes you saved, and your showings in one place.</p>
       </header>
-      {topMatches.length > 0 && (
-        <div className="max-w-6xl mx-auto px-4 pt-6">
-          <TopMatchesPanel contactId={contactId} matches={topMatches} />
-        </div>
-      )}
+      {topMatches.length > 0 && <TopMatchesPanel contactId={contactId} matches={topMatches} criteria={criteria} brand={brand} />}
       {showsBuyer && (savedProperties?.length ?? 0) >= 2 && (
-        <div className="max-w-6xl mx-auto px-4 pt-6">
-          <CompareHomesCard contactId={contactId} savedHomes={(savedProperties || []) as any} />
-        </div>
+        <CompareHomesCard contactId={contactId} savedHomes={(savedProperties || []) as any} criteria={criteria} />
       )}
       <PersonaPropertiesDashboard
         contact={contact}
@@ -280,7 +294,9 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
       buyerSmartSearches={buyerSmartSearches}
       buyerInferredPrefs={buyerInferredPrefs}
       sellerListing={sellerListing}
+      brand={brand}
       />
+      </div>
     </>
   )
 }

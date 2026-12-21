@@ -942,11 +942,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - ops/kernel: role gate per surface"
   },
-  "app/api/portal/escalate/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
   "app/api/videos/listing-voiceover/route.ts::POST": {
    "status": "OPEN",
    "rank": "c",

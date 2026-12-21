@@ -90,12 +90,25 @@ export default function PortalNav({ items }: PortalNavProps) {
     const el = scroller.current
     if (!el) return
     // Bring the active tab into view (scrolling the strip only, never the page) — at 360 "Properties" was off-screen.
-    const active = el.querySelector<HTMLElement>('[aria-current="page"]')
-    if (active) el.scrollLeft = Math.max(0, active.offsetLeft - (el.clientWidth - active.offsetWidth) / 2)
-    measure()
+    // Lane FQ3 (round QZ pass 2, measured on the running app): the strip still sat at 0 at 360 and 390. Assigning scrollLeft
+    // under `scroll-smooth` STARTS an animation (a capture, or a font swap that reflows the tabs, catches it at 0), and
+    // offsetLeft was measured against the padded container, not the strip. The tab is now centred from the rendered boxes,
+    // INSTANTLY, and again on the next frame and once the web fonts settle.
+    const center = () => {
+      const active = el.querySelector<HTMLElement>('[aria-current="page"]')
+      if (active && el.scrollWidth > el.clientWidth) {
+        const strip = el.getBoundingClientRect(), tab = active.getBoundingClientRect()
+        el.scrollTo({ left: Math.max(0, el.scrollLeft + (tab.left - strip.left) - (strip.width - tab.width) / 2), behavior: "instant" })
+      }
+      measure()
+    }
+    center()
+    const frame = requestAnimationFrame(center)
+    let live = true
+    document.fonts?.ready.then(() => { if (live) center() }).catch(() => {})
     el.addEventListener("scroll", measure, { passive: true })
     window.addEventListener("resize", measure)
-    return () => { el.removeEventListener("scroll", measure); window.removeEventListener("resize", measure) }
+    return () => { live = false; cancelAnimationFrame(frame); el.removeEventListener("scroll", measure); window.removeEventListener("resize", measure) }
   }, [measure, activeHref])
   const nudge = (dir: 1 | -1) => scroller.current?.scrollBy({ left: dir * Math.round((scroller.current?.clientWidth ?? 240) * 0.7), behavior: "smooth" })
 
