@@ -59,8 +59,8 @@ export function ComplianceCommandStrip({
     if (complianceRate === null) {
       return {
         urgency: "unmeasured" as const,
-        title: "Nothing checked yet this month",
-        reason: `${totalCommunications} communications reviewed in the last 30 days, so there is no compliance rate to report. Nothing is waiting on you.`,
+        title: "Nothing checked yet in the last 30 days",
+        reason: `No communication was reviewed in the last 30 days, so there is no compliance rate to report. Nothing is waiting on you.`,
         action: "Open the review queue",
         href: "#pending",
         icon: Shield,
@@ -118,7 +118,9 @@ export function ComplianceCommandStrip({
               <p className="text-sm text-muted-foreground">{priority.reason}</p>
             </div>
           </div>
-          <Button asChild className="w-full sm:w-auto shrink-0" variant={priority.urgency === "critical" ? "destructive" : priority.urgency === "high" ? "default" : "outline"}>
+          {/* The strip's action IS the next step, so it is the page's primary button (navy) — outline only when all is clear
+              (lane FQ5: "Open the review queue" was an outline button while it was the one thing to do). */}
+          <Button asChild className="w-full sm:w-auto shrink-0" variant={priority.urgency === "critical" ? "destructive" : priority.urgency === "low" ? "outline" : "default"}>
             <Link href={priority.href}>
               {priority.action}
               <ChevronRight className="ml-1 h-4 w-4" aria-hidden />

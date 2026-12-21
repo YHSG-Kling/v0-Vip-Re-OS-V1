@@ -74,7 +74,7 @@ export function ScopedExpenseEntry({ teams, canLogAgentScope, offices }: {
   }
 
   return (
-    <Card>
+    <Card id="log-expense" className="scroll-mt-24">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Receipt className="w-5 h-5 text-orange-600" />
@@ -85,7 +85,9 @@ export function ScopedExpenseEntry({ teams, canLogAgentScope, offices }: {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {/* Two fields a row at most: in a half-width card four a row clipped "Choose the office" to "Choose th" and the
+            date to "12/16/202" (wave 159 QZ, lane FQ5). One a row on a phone. */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label htmlFor="exp-scope">Scope</Label>
             <Select value={scope} onValueChange={(v) => setScope(v as ExpenseScope)}>

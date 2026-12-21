@@ -64,7 +64,7 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
           <Tooltip
             formatter={((value: number, name: string) => [
               formatTooltipCurrency(value),
-              name === "gci" ? "GCI" : name === "brokerageNet" ? "Brokerage Net" : "Agent Splits",
+              name === "gci" ? "GCI" : name === "brokerageNet" ? "Company dollar" : "Agent payouts",
             ]) as any}
             contentStyle={{
               backgroundColor: "hsl(var(--background))",
@@ -77,8 +77,8 @@ export function PLTrendChart({ data }: PLTrendChartProps) {
             height={36}
             formatter={(value) => {
               if (value === "gci") return "GCI"
-              if (value === "brokerageNet") return "Brokerage Net"
-              if (value === "agentSplits") return "Agent Splits"
+              if (value === "brokerageNet") return "Company dollar"
+              if (value === "agentSplits") return "Agent payouts"
               return value
             }}
           />

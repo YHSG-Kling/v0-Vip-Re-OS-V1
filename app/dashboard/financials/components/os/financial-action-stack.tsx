@@ -159,7 +159,8 @@ export function FinancialActionStack({
                           {action.priority}
                         </Badge>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">
+                      {/* Two lines, not one: at 390 a one-line clamp cut "7 active agents with pending payouts" mid-phrase (wave 159 QZ, lane FQ5). */}
+                      <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
                         {action.description}
                       </p>
                       {(action.value || action.dueDate) && (

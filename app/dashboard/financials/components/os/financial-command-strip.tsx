@@ -94,7 +94,7 @@ export function FinancialCommandStrip({
                     {priority.urgency}
                   </Badge>
                 </div>
-                <p className="text-sm text-muted-foreground line-clamp-1">
+                <p className="text-sm text-muted-foreground line-clamp-2">
                   {priority.description}
                 </p>
                 {priority.metric && (

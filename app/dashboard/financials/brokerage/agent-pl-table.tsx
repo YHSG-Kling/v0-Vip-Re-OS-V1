@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { TrendingUp, Brain, DollarSign, AlertTriangle } from "lucide-react"
 import type { AgentPLRow } from "@/app/actions/pl-truth-engine"
 import { usd } from "@/lib/format/money"
+import { monthWord } from "@/lib/finance/brokerage-books-figures"
 
 interface Props {
   rows: AgentPLRow[]
@@ -32,7 +33,8 @@ export function AgentPLTable({ rows, monthYear }: Props) {
     return (
       <Card>
         <CardContent className="pt-6 text-center text-sm text-muted-foreground">
-          No agent P&amp;L data for {monthYear}. Run the nightly brokerage-pl-rollup cron to populate.
+          {/* The owner's sentence, not the operator's (wave 159 QZ, lane FQ5): it named the cron job to run. */}
+          {`Agent P&L for ${monthWord(monthYear)} appears after tonight's update.`}
         </CardContent>
       </Card>
     )
@@ -62,7 +64,7 @@ export function AgentPLTable({ rows, monthYear }: Props) {
       </CardHeader>
       <CardContent className="p-0">
         {/* Summary strip */}
-        <div className="grid grid-cols-4 divide-x border-b bg-muted/20">
+        <div className="grid grid-cols-2 sm:grid-cols-4 sm:divide-x border-b bg-muted/20">
           <div className="px-4 py-3">
             <p className="text-xs text-muted-foreground">Total GCI</p>
             <p className="text-lg font-bold">{fmt(totals.gci)}</p>

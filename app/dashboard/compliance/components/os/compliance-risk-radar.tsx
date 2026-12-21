@@ -13,6 +13,11 @@ interface ComplianceRiskRadarProps {
   reviewBacklog: number
   /** null = nothing reviewed in the window: shown as not measured, never as a full bar. */
   complianceRate: number | null
+  /**
+   * false = nothing was reviewed in the window and no transaction compliance check exists (lib/compliance/review-coverage.ts):
+   * the radar says "Not measured", never a green "Stable" over zero inputs (lane FQ5). Omitted ⇒ measured (the old behaviour).
+   */
+  measured?: boolean
 }
 
 export function ComplianceRiskRadar({
@@ -22,6 +27,7 @@ export function ComplianceRiskRadar({
   criticalPressure,
   reviewBacklog,
   complianceRate,
+  measured = true,
 }: ComplianceRiskRadarProps) {
   const riskSignals = [
     {
@@ -63,6 +69,8 @@ export function ComplianceRiskRadar({
   }
 
   const overallRisk = criticalPressure > 50 ? "critical" : criticalPressure > 25 ? "warning" : "healthy"
+  // Every signal at zero: one sentence instead of four green zero tiles (the page already shows its counters once).
+  const allQuiet = riskSignals.every((s) => s.value === 0)
 
   return (
     <Card>
@@ -72,9 +80,13 @@ export function ComplianceRiskRadar({
             <Shield className="h-5 w-5 text-muted-foreground" />
             Compliance Risk Radar
           </CardTitle>
-          <Badge className={severityBadge[overallRisk]}>
-            {overallRisk === "critical" ? "High Risk" : overallRisk === "warning" ? "Elevated" : "Stable"}
-          </Badge>
+          {measured ? (
+            <Badge className={severityBadge[overallRisk]}>
+              {overallRisk === "critical" ? "High Risk" : overallRisk === "warning" ? "Elevated" : "Stable"}
+            </Badge>
+          ) : (
+            <Badge className="bg-slate-600 text-white">Not measured</Badge>
+          )}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -82,12 +94,16 @@ export function ComplianceRiskRadar({
         <div className="space-y-2">
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Critical Pressure</span>
-            <span className="font-medium">{criticalPressure}%</span>
+            {measured ? <span className="font-medium">{criticalPressure}%</span> : <span className="font-medium text-muted-foreground">Not measured</span>}
           </div>
-          <Progress 
-            value={criticalPressure} 
-            className={`h-2 ${criticalPressure > 50 ? "[&>div]:bg-destructive" : criticalPressure > 25 ? "[&>div]:bg-orange-500" : "[&>div]:bg-green-500"}`}
-          />
+          {measured ? (
+            <Progress
+              value={criticalPressure}
+              className={`h-2 ${criticalPressure > 50 ? "[&>div]:bg-destructive" : criticalPressure > 25 ? "[&>div]:bg-orange-500" : "[&>div]:bg-green-500"}`}
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">No compliance check has run on a file or a communication in the last 30 days.</p>
+          )}
         </div>
 
         {/* Compliance Rate */}
@@ -113,6 +129,11 @@ export function ComplianceRiskRadar({
         </div>
 
         {/* Risk Signals Grid */}
+        {allQuiet ? (
+          <p className="pt-2 text-sm text-muted-foreground" data-testid="radar-quiet">
+            No flagged files, open exceptions, missing disclosures or review backlog.
+          </p>
+        ) : (
         <div className="grid grid-cols-2 gap-3 pt-2">
           {riskSignals.map((signal) => {
             const Icon = signal.icon
@@ -130,6 +151,7 @@ export function ComplianceRiskRadar({
             )
           })}
         </div>
+        )}
       </CardContent>
     </Card>
   )

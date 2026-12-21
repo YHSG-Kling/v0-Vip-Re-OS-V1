@@ -31,6 +31,11 @@ import { AuditFeedPanel } from "@/app/dashboard/compliance/components/os/audit-f
 import { AIComplianceReviewPanel } from "@/app/dashboard/compliance/components/os/ai-compliance-review-panel"
 import { PolicyReportingPanel } from "@/app/dashboard/compliance/components/os/policy-reporting-panel"
 import { CdaReviewPanel } from "@/app/dashboard/compliance/components/os/cda-review-panel"
+import { complianceWindowReviewed, NOTHING_REVIEWED_SENTENCE } from "@/lib/compliance/review-coverage"
+// No enum token on screen (lane R3): a stored key (`broker_admin`, `fair_housing`, `high`) is read through the one
+// formatter for it — userTypeLabel for a role, formatFieldName for any other key — never printed raw.
+import { userTypeLabel } from "@/lib/kernel/tier-role-matrix"
+import { formatFieldName } from "@/lib/format/strings"
 
 
 
@@ -158,6 +163,16 @@ export default async function ComplianceDashboardPage() {
     monthlyReport.totalCommunications > 0
       ? Math.round((monthlyReport.compliantCommunications / monthlyReport.totalCommunications) * 100)
       : null
+
+  // ONE RULE for "was anything reviewed in the window" (lib/compliance/review-coverage.ts), so the banner, the score card, the
+  // radar and the report agree (lane FQ5: the banner said "Not measured" while the score said a green 100/100 "Low Risk", the
+  // radar "Stable" and the report offered an Export — all from zero inputs).
+  const windowReviewed = complianceWindowReviewed({
+    communicationsReviewed: monthlyReport.totalCommunications,
+    conversationsAnalyzed: riskScore?.commMeasuredCount ?? 0,
+    flagsRaised: riskScore?.violationsCount ?? 0,
+    contentPending: riskScore?.unapprovedContentCount ?? 0,
+  })
 
   // Process transaction compliance logs for OS panels
   const allLogs = transactionComplianceLogs.logs || []
@@ -334,7 +349,9 @@ export default async function ComplianceDashboardPage() {
         {brokerageName && <p className="text-sm font-medium text-muted-foreground">{brokerageName} · whole brokerage</p>}
         <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-2">
           <Shield className="w-7 h-7 text-primary shrink-0" aria-hidden />
-          Compliance Command Center
+          {/* The menu's name for this page, so the header bar and the h1 say the same words (lane R3-FQ5: the header read
+              "Compliance Command" over an h1 "Compliance Command Center"). */}
+          Compliance Command
         </h1>
         <p className="text-muted-foreground mt-1">
           Risk-first compliance monitoring and content moderation
@@ -412,7 +429,25 @@ export default async function ComplianceDashboardPage() {
           </CardContent>
         </Card>
       )}
-      {riskScore && (
+      {riskScore && !windowReviewed && (
+        <Card className="border-slate-300 bg-slate-50" data-testid="risk-score-not-scored">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <Shield className="h-4 w-4 text-slate-600" aria-hidden />
+              Brokerage Compliance Risk Score
+            </CardTitle>
+            <CardDescription>Whole brokerage, last 30 days</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-1">
+            <p className="text-base font-semibold text-slate-800">{NOTHING_REVIEWED_SENTENCE}</p>
+            <p className="text-sm text-muted-foreground">
+              No communication was reviewed, no conversation analyzed, no flag raised and no content is waiting — so there is
+              nothing to score yet. The score appears once the first review is recorded.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+      {riskScore && windowReviewed && (
         <Card className={
           riskScore.riskLevel === "low"
             ? "border-green-200 bg-green-50/50"
@@ -520,20 +555,20 @@ export default async function ComplianceDashboardPage() {
                   <div key={e.id} className="rounded-md border p-2.5 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-medium">
-                        {(e.gate_name ?? "gate").replace(/_/g, " ")}
+                        {formatFieldName(e.gate_name ?? "gate")}
                       </span>
                       {e.severity && (
-                        <Badge variant="outline" className="text-[10px] px-1.5 py-0">{e.severity}</Badge>
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0">{formatFieldName(e.severity)}</Badge>
                       )}
                       {e.actor_role && (
-                        <span className="text-[10px] text-muted-foreground">{e.actor_role}</span>
+                        <span className="text-[10px] text-muted-foreground">{userTypeLabel(e.actor_role)}</span>
                       )}
                     </div>
                     {e.blocked_reason && (
                       <p className="text-xs text-muted-foreground">{e.blocked_reason}</p>
                     )}
                     <p className="text-[10px] text-muted-foreground">
-                      {e.entity_type ?? "entity"}
+                      {e.entity_type ? formatFieldName(e.entity_type) : "Record"}
                       {e.created_at ? ` · ${new Date(e.created_at).toLocaleString()}` : ""}
                     </p>
                   </div>
@@ -561,13 +596,13 @@ export default async function ComplianceDashboardPage() {
                   <div key={f.id} className="rounded-md border p-2.5 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-medium">
-                        {(f.violation_type ?? "violation").replace(/_/g, " ")}
+                        {formatFieldName(f.violation_type ?? "violation")}
                       </span>
                       {f.severity && (
-                        <Badge variant="outline" className="text-[10px] px-1.5 py-0">{f.severity}</Badge>
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0">{formatFieldName(f.severity)}</Badge>
                       )}
                       {f.content_type && (
-                        <span className="text-[10px] text-muted-foreground">{f.content_type}</span>
+                        <span className="text-[10px] text-muted-foreground">{formatFieldName(f.content_type)}</span>
                       )}
                     </div>
                     {f.flagged_content && (
@@ -612,9 +647,12 @@ export default async function ComplianceDashboardPage() {
       {/* Regulatory changes — review UI over the weekly regulatory watcher */}
       {show.reg && <RegulatoryChangesPanel changes={regChanges} />}
 
-      {/* OS Intelligence — balanced columns (no blank well under a short card); empty areas live in the line above */}
-      <div className="columns-1 gap-6 lg:columns-3 [&>*]:mb-6 [&>*]:break-inside-avoid">
+      {/* OS Intelligence — balanced columns (no blank well under a short card); empty areas live in the line above. Two
+          columns, not three: with the usual four cards, three columns left the CDA card alone on a row at 1440 with two
+          thirds of the row blank beside it (lane FQ5); two columns pair them. */}
+      <div className="columns-1 gap-6 lg:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid">
         <ComplianceRiskRadar
+          measured={windowReviewed || allLogs.length > 0}
           flaggedFiles={flaggedFiles.length}
           openExceptions={openExceptions}
           missingDisclosures={missingDisclosures.length}
@@ -632,6 +670,7 @@ export default async function ComplianceDashboardPage() {
         {show.audit && <AuditFeedPanel auditEvents={auditEvents || []} />}
         <AIComplianceReviewPanel />
         <PolicyReportingPanel
+          measured={windowReviewed}
           complianceRate={complianceRate}
           totalViolations={monthlyReport.totalViolations}
           criticalViolations={monthlyReport.criticalViolations}
@@ -858,9 +897,11 @@ export default async function ComplianceDashboardPage() {
       {/* Main Content Tabs - Preserved from Original */}
       <Tabs defaultValue="pending" className="space-y-4">
         {/* The strip scrolls sideways on a phone; the fade on the right edge says there is more. */}
-        <div className="relative">
-        <div className="overflow-x-auto pb-1">
-        <TabsList className="inline-flex w-max">
+        {/* Every tab visible at every width: the strip WRAPS onto a second row on a phone instead of scrolling sideways
+            behind a fade (at 390 it was cut at "Approved l…", hiding five tabs with no scroller the reader could see). */}
+        <div>
+        <div className="pb-1">
+        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
           <TabsTrigger value="submit">Submit Content</TabsTrigger>
           <TabsTrigger value="pending" id="pending">
             Pending Approvals
@@ -897,7 +938,6 @@ export default async function ComplianceDashboardPage() {
           </TabsTrigger>
         </TabsList>
         </div>
-        <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background to-transparent sm:hidden" />
         </div>
 
         <TabsContent value="submit" className="space-y-4">
