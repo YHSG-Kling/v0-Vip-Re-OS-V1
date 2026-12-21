@@ -25,7 +25,7 @@ import { usd } from "@/lib/format/money"
 const dollars = (cents: number) => Math.round(cents) / 100
 
 /** "2026-12" for a date (UTC — the ledger's period key is the close_date's YYYY-MM). */
-export function monthKeyOf(now: Date): string {
+function monthKeyOf(now: Date): string {
   return now.toISOString().slice(0, 7)
 }
 

@@ -19,10 +19,10 @@ Rows: **3218** — working **3092** · partial **0** · missing **58** · owner-
 | http | 126 |
 | webhook | 28 |
 | server_action | 2062 |
-| server_action (read-only, not rows) | 1207 |
+| server_action (read-only, not rows) | 1209 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
-| runtime files scanned | 5545 |
+| runtime files scanned | 5551 |
 
 | trigger kind | rows | working | partial | missing |
 |---|---|---|---|---|
@@ -57,14 +57,14 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | plane | rows | working | partial | missing |
 |---|---|---|---|---|
 | P1 platform · billing · metering | 812 | 794 | 0 | 4 |
-| P2 tenant provisioning · seats · offices · websites | 393 | 380 | 0 | 3 |
+| P2 tenant provisioning · seats · offices · websites | 392 | 379 | 0 | 3 |
 | P3 command center · NL / voice · tasks · approvals | 771 | 755 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 533 | 513 | 0 | 17 |
-| P5 prospects · contacts · portal · conversation | 929 | 911 | 0 | 7 |
-| P6 marketing · content · channels · ads | 1023 | 1010 | 0 | 2 |
+| P5 prospects · contacts · portal · conversation | 928 | 910 | 0 | 7 |
+| P6 marketing · content · channels · ads | 1022 | 1009 | 0 | 2 |
 | P7 listings · shopping agent · MLS / IDX | 555 | 551 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 1001 | 992 | 0 | 1 |
-| P9 commission · settlement · brokerage finance | 480 | 471 | 0 | 6 |
+| P9 commission · settlement · brokerage finance | 501 | 492 | 0 | 6 |
 | P10 recruiting · gamification · support · ops | 1038 | 1010 | 0 | 7 |
 
 Unclassified rows (no plane matcher): 234.
@@ -74,21 +74,21 @@ Unclassified rows (no plane matcher): 234.
 | surface | rows | working | partial | missing | example working row / exact missing link |
 |---|---|---|---|---|---|
 | SaaS subscriber lifecycle | 355 | 349 | 0 | 3 | `server_action:app/actions/admin/subscription-agreement.ts#signSubscriptionAgreementAction` @ app/actions/admin/subscription-agreement.ts:213 |
-| Organization and membership | 127 | 120 | 0 | 6 | `server_action:app/actions/admin/invitations.ts#revokeInvitationAction` @ app/actions/admin/invitations.ts:208 |
+| Organization and membership | 126 | 119 | 0 | 6 | `server_action:app/actions/admin/invitations.ts#revokeInvitationAction` @ app/actions/admin/invitations.ts:208 |
 | Tenant website / landing / IDX | 263 | 254 | 0 | 4 | `http:/api/form-wizard/intake-notes` @ app/api/form-wizard/intake-notes/route.ts:20 |
 | Platform provider fabric | 248 | 242 | 0 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
 | Platform security | 416 | 399 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
 | Kernel supervisor / mission board | 162 | 154 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
-| Manager-to-manager bus | 917 | 909 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
+| Manager-to-manager bus | 921 | 913 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
 | Cron / scheduling / watchers | 285 | 282 | 0 | 3 | `cron:/api/cron/marketing-agent-weekly` @ app/api/cron/marketing-agent-weekly/route.ts:33 |
 | Natural-language and voice command | 319 | 315 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
-| Raw external research | 54 | 46 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
-| RawData and identity | 89 | 86 | 0 | 2 | `capability:vendor:lead_skip_trace` @ vendor manifest (buildFullActionManifest) |
-| Raw Lead to Lead | 94 | 94 | 0 | 0 | `server_action:app/actions/leads.ts#qualifyLead` @ app/actions/leads.ts:230 |
+| Raw external research | 55 | 47 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
+| RawData and identity | 88 | 85 | 0 | 2 | `capability:vendor:lead_skip_trace` @ vendor manifest (buildFullActionManifest) |
+| Raw Lead to Lead | 97 | 97 | 0 | 0 | `server_action:app/actions/leads.ts#qualifyLead` @ app/actions/leads.ts:230 |
 | Lead to Contact | 228 | 227 | 0 | 0 | `capability:app:agent_coaching_assign` @ lib/agentic-os/app-capability-registry.ts:229 |
-| Existing Contact / Customer 360 | 536 | 528 | 0 | 7 | `kernel_event:contact_channel_opt_out` @ lib/kernel/event-reactor.ts:1272 |
+| Existing Contact / Customer 360 | 535 | 527 | 0 | 7 | `kernel_event:contact_channel_opt_out` @ lib/kernel/event-reactor.ts:1272 |
 | Conversation / AI ISA | 178 | 177 | 0 | 1 | `server_action:app/actions/ai-communication-hub.ts#markConversationRead` @ app/actions/ai-communication-hub.ts:456 |
-| Consumer portals / stage education, collaboration | 320 | 319 | 0 | 1 | `orchestrator_event:journey.all_tasks_done` @ lib/orchestrator/internal.ts:313 |
+| Consumer portals / stage education, collaboration | 319 | 318 | 0 | 1 | `orchestrator_event:journey.all_tasks_done` @ lib/orchestrator/internal.ts:313 |
 | Shopping Agent / property search | 28 | 27 | 0 | 0 | `kernel_event:buyer_search_configured` @ lib/kernel/event-reactor.ts:260 |
 | Market Twin / intelligence graph | 56 | 54 | 0 | 0 | `server_action:app/actions/admin/brokerage-intelligence-doors.ts#seedFarmTerritoriesFromServiceAreaAction` @ app/actions/admin/brokerage-intelligence-doors.ts:39 |
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
@@ -354,7 +354,7 @@ Per row: 953 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:commission_updated` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:expense_created` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:referral_advanced` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
-| `kernel_event:referral_converted` | owner-held |  | listing_concierge | listing_concierge under policy:autonomyDecision @ lib/gamification/lif | lib/gamification/lifecycle-awards.ts:485 |
+| `kernel_event:referral_converted` | owner-held |  | listing_concierge | listing_concierge under policy:autonomyDecision @ lib/gamification/lif | lib/gamification/lifecycle-awards.ts:491 |
 
 ### P10 recruiting · gamification · support · ops — 11 not working
 

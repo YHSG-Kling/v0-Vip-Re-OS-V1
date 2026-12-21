@@ -107,7 +107,7 @@ function outcomeLensFor(p: Pick<BriefPriority, "id" | "lens" | "manager">): Outc
  *  "nothing … stuck or overdue" sentence — and a non-zero one ("1 Tasks overdue") replaces that sentence (wave 159 round QZ,
  *  fix lane FQ1: the agent home said "nothing stuck or overdue" in the stuck question while its metrics strip said 1 task
  *  overdue). Any other figure, a zero included, is shown as given. */
-export function metricSaysSomething(m: Pick<BriefMetric, "lens" | "value">): boolean {
+function metricSaysSomething(m: Pick<BriefMetric, "lens" | "value">): boolean {
   if (m.lens !== "stuck") return true
   return !(m.value === 0 || m.value === "0")
 }
