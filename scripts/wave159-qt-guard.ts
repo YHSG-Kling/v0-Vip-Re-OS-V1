@@ -431,7 +431,11 @@ async function main() {
   await t(`Z06 POSITIVE · every template (${T.length}), finished (photos chosen, codes placed, listing bound), under all three fixture brands passes the save-time structure rules and the print check reports no blocker`, () => {
     const bad: unknown[] = []
     for (const b of ["A", "B", "C"]) for (const tpl of T) {
-      const doc = finished(tpl.build()), v = D.validateDesignStructure(doc, BRANDS[b]), qa = D.printQaBlockerCount(doc, BRANDS[b], { listing: LISTING, facts: FACTS })
+      // (round QZ pass 2, lane FQ2: the design a user finishes is the one the store CREATES for that kit — createDesign hides the logo
+      // slots of a kit with no logo (designWithoutMissingLogo), and the print check now names a SHOWN empty logo slot, which the export
+      // always refused. Brand C has no logo, so its finished design starts from that; the assertion — no blocker — is unchanged.)
+      const made = typeof D.designWithoutMissingLogo === "function" ? D.designWithoutMissingLogo(tpl.build(), BRANDS[b]) : tpl.build()
+      const doc = finished(made), v = D.validateDesignStructure(doc, BRANDS[b]), qa = D.printQaBlockerCount(doc, BRANDS[b], { listing: LISTING, facts: FACTS })
       if (!v.ok || qa !== 0) bad.push([tpl.id, b, v.errors?.[0] ?? null, qa])
     }
     return [bad.length === 0, bad.slice(0, 6)]

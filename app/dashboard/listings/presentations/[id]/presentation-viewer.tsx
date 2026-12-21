@@ -18,6 +18,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, FileText, Home, BarChart, Megaphone, Calendar, ListChecks } from "lucide-react"
+// round QZ pass 2 (lane FQ2): the TITLED cover reads the two rules that already exist — the masthead's palette (the tenant's primary
+// with whichever ink reads better on it, else the neutral) and the tenant's initials when no logo is on file — never a third copy
+import { mastheadPalette } from "@/lib/kernel/newsletter/section-types"
+import { brandTileInitials, DEFAULT_PRODUCT_BRAND } from "@/lib/platform/product-brand"
 
 export interface Presentation {
   id:                 string
@@ -78,21 +82,6 @@ export interface Presentation {
   brandLogoUrl?: string | null
 }
 
-/** PURE — the cover's colors: the brokerage's primary (a 6-digit hex) or the neutral ink, and whichever of white or ink text reads
- *  better on it (WCAG relative luminance) — a light brand color never gets white type. */
-export function coverColors(hex: string | null | undefined): { bg: string; ink: string } {
-  const t = typeof hex === "string" ? hex.trim().replace(/^#/, "") : ""
-  const bg = /^[0-9a-f]{6}$/i.test(t) ? `#${t.toLowerCase()}` : "#0f172a"
-  const lin = (c: number) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
-  const lum = (h: string) => 0.2126 * lin(parseInt(h.slice(1, 3), 16)) + 0.7152 * lin(parseInt(h.slice(3, 5), 16)) + 0.0722 * lin(parseInt(h.slice(5, 7), 16))
-  const L = lum(bg), D = lum("#0f172a")
-  return { bg, ink: (1.05) / (L + 0.05) >= (L + 0.05) / (D + 0.05) ? "#ffffff" : "#0f172a" }
-}
-/** PURE — the brokerage's initials for a cover with no logo on file ("Larkhaven Realty Group" → "LR"); null with no name. */
-export function brandInitials(name: string | null | undefined): string | null {
-  const words = String(name ?? "").split(/[^A-Za-z0-9]+/).filter(Boolean)
-  return words.length ? words.slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") : null
-}
 
 /** WAVE 159 (159K3): the agent's actions on this plan — the buyer's pack (buyer consultation) or the seller's private link. */
 function PresentationActions({ presentation }: { presentation: Presentation }) {
@@ -212,7 +201,7 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
       <div className={presentMode ? "px-8 py-12 max-w-5xl mx-auto" : "max-w-5xl mx-auto px-4 py-4 sm:py-8"}>
         <Card className={`overflow-hidden ${presentMode ? "border-slate-700 bg-slate-800 text-white" : ""}`}>
           <CardContent className={`flex aspect-video flex-col ${presentMode ? "p-8 sm:p-12" : "p-5 sm:p-12"}`} data-slide-card
-            style={slide.layout === "title" ? { background: coverColors(presentation.brandColor).bg, color: coverColors(presentation.brandColor).ink } : undefined}>
+            style={slide.layout === "title" ? { background: mastheadPalette(presentation.brandColor).bg, color: mastheadPalette(presentation.brandColor).ink } : undefined}>
             {slide.layout === "title" ? <TitleCover slide={slide} presentation={presentation} /> : (
               <>
                 <div className="flex items-center gap-2 mb-6">
@@ -265,8 +254,9 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
  *  presentation row carries no photo with a recorded right to use it), and a brokerage with no logo shows its initials. */
 function TitleCover({ slide, presentation }: { slide: Presentation["slideDeck"][number]; presentation: Presentation }) {
   const c = (slide.content ?? {}) as { propertyAddress?: string; subtitle?: string }
-  const { ink } = coverColors(presentation.brandColor)
-  const initials = brandInitials(presentation.brokerageName) ?? brandInitials(presentation.agentName)
+  const { ink } = mastheadPalette(presentation.brandColor)
+  // the tenant's initials — none at all (never the product's letter, never the agent's) when no brokerage name was read
+  const initials = presentation.brokerageName ? brandTileInitials(presentation.brokerageName, DEFAULT_PRODUCT_BRAND.name) : null
   const address = c.propertyAddress ?? presentation.propertyAddress ?? ""
   return (
     <div className="flex flex-1 flex-col justify-between gap-6" data-title-cover>

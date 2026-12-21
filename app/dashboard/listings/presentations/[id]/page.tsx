@@ -26,10 +26,11 @@ interface PageProps {
 async function sellerShare(supabase: Awaited<ReturnType<typeof createClient>>, pres: Record<string, any>): Promise<{ sellerShareUrl: string | null; sellerShareNote: string | null; sellerShareNext?: { label: string; href: string } | null }> {
   const { isBuyerConsultationType, signSellerPlanShare, sellerPlanShareUrl } = await import("@/lib/listing-presentation/presell-policy")
   if (isBuyerConsultationType(pres.presentation_type)) return { sellerShareUrl: null, sellerShareNote: null }
-  // round QZ pass 2 (lane FQ2): "No seller on record — no private link." was a status with no next step (reviewer S3). The seller is
-  // linked when the listing appointment is booked for their contact (lib/workflow-orchestrator/chains/listing-appt-prep.ts fills
-  // contact_id), and the calendar is where that booking is made.
-  if (!pres.contact_id) return { sellerShareUrl: null, sellerShareNote: "No seller on record yet — book the listing appointment with the seller's contact and their private link is issued here.", sellerShareNext: { label: "Book it in the calendar", href: "/dashboard/calendar" } }
+  // round QZ pass 2 (lane FQ2): "No seller on record — no private link." was a status with no next step (reviewer S3). The link is
+  // signed for the seller ON this presentation (contact_id), and nothing on this screen can add one: a seller reaches a presentation
+  // through their listing appointment — booking it runs lib/workflow-orchestrator/chains/listing-appt-prep.ts, which makes (or
+  // completes) the presentation FOR that contact. So the note says why, and names the step that issues the link, in the calendar.
+  if (!pres.contact_id) return { sellerShareUrl: null, sellerShareNote: "No seller is linked to this presentation, so no private link can be sent. A seller's private link comes with the presentation made for their listing appointment.", sellerShareNext: { label: "Book the listing appointment", href: "/dashboard/calendar" } }
   const { readSellerPacketAccess } = await import("@/lib/listing-presentation/box-kit-pieces")
   const access = await readSellerPacketAccess(supabase as never, { presentationId: String(pres.id), linkVersion: null })
   if (!access.open || !access.currentVersion) return { sellerShareUrl: null, sellerShareNote: `No private link yet: ${access.reason}.` }

@@ -68,9 +68,11 @@ export const artifactPdfStudioProofSeam = { presentationOptionLabel, emptyShelfL
 
 export default function ArtifactPdfStudio() {
   const [data, setData] = useState<Studio | null>(null)
-  const [kind, setKind] = useState<Kind>("book")
-  // round QZ pass 2 (lane FQ2): choosing a kind brings its panel to the top of the screen (the presentation's copy choice sat
-  // ~2,950 px down the page under the catalog — reviewer S2)
+  // round QZ pass 2 (lane FQ2): NOTHING is open until the person chooses what to make. The panel sits under the Catalog's heading
+  // now (content-command-center.tsx createPanel), so on the studio's first screen it is one row — its title and three choices — and
+  // the choice opens its form right there; the presentation's copy choice sat ~2,950 px down the page under the whole catalog and a
+  // book form nobody had asked for (reviewers S1, S2). Choosing brings the panel's top into view.
+  const [kind, setKind] = useState<Kind | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const [bookId, setBookId] = useState("")
   const [presentationId, setPresentationId] = useState("")
@@ -120,15 +122,18 @@ export default function ArtifactPdfStudio() {
   const parsedSlides = outline.split(/\n\s*\n/).map((b) => b.split("\n").map((l) => l.replace(/^[-•*]\s*/, "").trim()).filter(Boolean)).filter((l) => l.length).map((l) => ({ title: l[0], points: l.slice(1) }))
 
   return (
-    <section className="mt-8 space-y-4 rounded-lg border p-4" aria-label="Create a book or presentation">
-      <div ref={panelRef} className="scroll-mt-4">
-        <h2 className="text-lg font-semibold">Create → Book / Presentation</h2>
-        <p className="text-sm text-muted-foreground">Print-ready PDFs in your brand: a book from your approved chapters, or a slide deck from your stored presentation or your own outline. Figures, dates and names come only from your records — nothing is invented, and a photo without a recorded right to use it is left out.</p>
+    <section className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5" aria-label="Create a book or presentation">
+      <div ref={panelRef} className="flex scroll-mt-4 flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 max-w-3xl">
+          <h2 className="text-lg font-semibold">Create → Book / Presentation</h2>
+          <p className="text-sm text-muted-foreground">Print-ready PDFs in your brand: a book from your approved chapters, or a slide deck from your stored presentation or your own outline. Figures, dates and names come only from your records — nothing is invented, and a photo without a recorded right to use it is left out.</p>
+        </div>
+        {kind ? <button type="button" className="min-h-touch rounded-md border px-3 text-sm hover:bg-muted" onClick={() => setKind(null)}>Close</button> : null}
       </div>
 
-      <div className="flex flex-wrap gap-2 text-sm" role="tablist">
+      <div className="flex flex-wrap gap-2 text-sm" role="tablist" aria-label="What to create">
         {([["book", "Book"], ["listing_deck", "Listing / CMA presentation"], ["education_deck", "Educational or consultation deck"]] as const).map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={kind === k} className={`min-h-touch rounded-md border px-3 py-1.5 ${kind === k ? "bg-primary text-primary-foreground" : ""}`} onClick={() => { setKind(k); requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start" })) }}>{label}</button>
+          <button key={k} role="tab" aria-selected={kind === k} className={`min-h-touch rounded-md border px-3 py-1.5 ${kind === k ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} onClick={() => { setKind(k); requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start" })) }}>{label}</button>
         ))}
       </div>
 
@@ -250,10 +255,12 @@ export default function ArtifactPdfStudio() {
 
       {message && <p className="text-sm" role="status">{message}</p>}
 
-      <div className="space-y-2">
+      {/* round QZ pass 2 (lane FQ2): the shelf shows when it holds a PDF, or under an open form (where its empty line names that form's
+          next step); a closed panel with nothing made says nothing more */}
+      {(data?.artifacts ?? []).length > 0 || kind ? <div className="space-y-2">
         <h3 className="font-medium">Your books and presentations</h3>
         {/* round QZ (lane FD): it said "Nothing created yet." under a stored presentation — the list is of PDFs made here */}
-        {(data?.artifacts ?? []).length === 0 && <p className="text-sm text-muted-foreground">{emptyShelfLine(kind)}</p>}
+        {(data?.artifacts ?? []).length === 0 && kind && <p className="text-sm text-muted-foreground">{emptyShelfLine(kind)}</p>}
         <ul className="space-y-2">
           {(data?.artifacts ?? []).map((a) => (
             <li key={a.documentId} className="rounded-md border p-3 text-sm">
@@ -327,7 +334,7 @@ export default function ArtifactPdfStudio() {
             </li>
           ))}
         </ul>
-      </div>
+      </div> : null}
     </section>
   )
 }

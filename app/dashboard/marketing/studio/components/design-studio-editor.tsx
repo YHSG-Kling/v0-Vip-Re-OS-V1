@@ -2299,6 +2299,30 @@ function watchPageChanges(onChange: () => void): () => void {
   mo.observe(document.body, { childList: true, subtree: true })
   return () => mo.disconnect()
 }
+/** The modals open now, oldest first — only the topmost one moves Tab (a second dialog opened over the first owns the keyboard). */
+const openModals: object[] = []
+/** The slice of an element the dialog's Tab order reads (so its guard, scripts/wave159-fq2-guard.ts, drives it on plain objects). */
+type TabCandidate = { tabIndex: number; hidden?: boolean; disabled?: boolean; closest(sel: string): unknown; getClientRects(): ArrayLike<unknown> }
+/** PURE over the dialog's subtree — its SEQUENTIAL focus stops, in document order: tabIndex 0 or more (a roving radio group's
+ *  unselected radios, tabindex -1, are not stops), not disabled, not inside anything inert or hidden, and laid out. */
+function dialogTabStops<T extends TabCandidate>(dialog: { querySelectorAll(sel: string): ArrayLike<T> }): T[] {
+  return Array.from(dialog.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex], [contenteditable='true']"))
+    .filter((el) => el.tabIndex >= 0 && !el.disabled && !el.hidden && !el.closest("[inert], [hidden], [aria-hidden='true']") && el.getClientRects().length > 0)
+}
+/** PURE — where Tab (or Shift+Tab) goes in a dialog whose stops are `stops`: the next (previous) stop, wrapping at either end. From
+ *  focus OUTSIDE the stops — the page behind, <body>, the dialog's own container — it goes to the first stop that FOLLOWS the
+ *  focused element (`follows(a, b)`: b comes after a in the document), else the first stop (Shift+Tab: the last that precedes it,
+ *  else the last stop). null only when the dialog has no stop at all. */
+function nextDialogStop<T>(stops: readonly T[], active: T | null, back: boolean, follows: (a: T, b: T) => boolean): T | null {
+  if (!stops.length) return null
+  const i = active ? stops.indexOf(active) : -1
+  if (i >= 0) return stops[(i + (back ? stops.length - 1 : 1)) % stops.length]
+  if (active) {
+    if (!back) { const after = stops.find((s) => follows(active, s)); if (after) return after }
+    else { const before = [...stops].reverse().find((s) => follows(s, active)); if (before) return before }
+  }
+  return back ? stops[stops.length - 1] : stops[0]
+}
 function Modal({ label, onClose, size = "md", focusFirst = true, children }: { label: string; onClose: () => void; size?: "md" | "lg" | "xl"; focusFirst?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const overlayRef = useRef<HTMLDivElement | null>(null)
@@ -2311,18 +2335,33 @@ function Modal({ label, onClose, size = "md", focusFirst = true, children }: { l
     const release = overlayRef.current ? holdInertOutside(overlayRef.current as unknown as InertNode, inertOutside(overlayRef.current as unknown as InertNode), watchPageChanges) : () => undefined
     const first = focusFirst ? el?.querySelector<HTMLElement>("button, input, select, textarea") : null
     ;(first ?? el)?.focus()
-    return () => { release(); if (opener?.isConnected) opener.focus() }
+    // THE TAB ORDER IS THE DIALOG'S OWN (round QZ pass 2, lane FQ2). The trap used to be an onKeyDown on the overlay: it acted only
+    // while focus was ALREADY inside, only on the last control, and its list counted every <button> — a roving radio's
+    // tabindex="-1" buttons too. A Tab pressed from anywhere outside (a node mounted outside after the dialog opened, focus
+    // parked at the top of the page) went wherever the browser's order went. The capture's keyboard walk on both editor dialogs
+    // (after-07e7: 60 distinct stops, never wrapping, against a dialog of 2–4 stops) is that leak. Every Tab now goes to the
+    // dialog's next stop (nextDialogStop over dialogTabStops), from wherever focus is, and wraps — the topmost modal only.
+    const token = {}
+    openModals.push(token)
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || openModals[openModals.length - 1] !== token || !ref.current) return
+      e.preventDefault()
+      const stops = dialogTabStops<HTMLElement>(ref.current)
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      const next = nextDialogStop(stops, active, e.shiftKey, (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))
+      ;(next ?? ref.current).focus()
+    }
+    document.addEventListener("keydown", onTab, true)
+    return () => {
+      document.removeEventListener("keydown", onTab, true)
+      const at = openModals.indexOf(token)
+      if (at >= 0) openModals.splice(at, 1)
+      release()
+      if (opener?.isConnected) opener.focus()
+    }
   }, [focusFirst])
-  // keep Tab inside the dialog while it is open
-  const trap = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Tab" || !ref.current) return
-    const f = [...ref.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")]
-    if (!f.length) return
-    const first = f[0], last = f[f.length - 1]
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { e.preventDefault(); last.focus() } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
-  }
   return (
-    <div ref={overlayRef} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onKeyDown={(e) => { e.stopPropagation(); trap(e); if (e.key === "Escape") onClose() }}
+    <div ref={overlayRef} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onClose() }}
       // a press on the backdrop keeps focus in the dialog (it used to fall to <body>, and Tab then left for the editor behind)
       onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); ref.current?.focus() } }}>
       <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-white/10 bg-vip-ink p-6 text-vip-porcelain shadow-2xl shadow-black/60 focus:outline-none ${size === "xl" ? "max-w-5xl" : size === "lg" ? "max-w-3xl" : "max-w-2xl"}`}>{children}</div>
@@ -2525,5 +2564,5 @@ export const designStudioEditorProofSeam = { mergeForConflict, conflictAfterRefu
   // on a plain object tree
   ExportControls, inertOutside,
   // round QZ pass 2 (lane FQ2): test:wave159-fq2 drives the sample-photo effect through React's development double-run, the card's
-  // second line and sample tag, the review view's width banner and its blocker lines
-  sampleGalleryPhotosEffect, galleryCardSub, galleryTag, reviewCanDo, blockerLine, holdInertOutside }
+  // second line and sample tag, the review view's width banner and its blocker lines, and the dialogs' own Tab order
+  sampleGalleryPhotosEffect, galleryCardSub, galleryTag, reviewCanDo, blockerLine, holdInertOutside, dialogTabStops, nextDialogStop }

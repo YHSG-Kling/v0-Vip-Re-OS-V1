@@ -240,16 +240,25 @@ async function main() {
   })
   await t("B3 POSITIVE · the page wires the Command Center's empty state: it passes onNewCampaign and onEmptyChange, and the hero's 'New Campaign' trigger steps aside while the Command tab is empty (the dialog stays mounted)", () => {
     const cl = code(CLIENT)
-    return [/<ContentCommandCenter initialGallery=\{initialGallery\} onNewCampaign=\{openNewCampaign\} onEmptyChange=\{setCommandEmpty\} \/>/.test(cl) && /\{activeTab === "command" && commandEmpty \? null : \(\s*<DialogTrigger asChild>/.test(cl) && /<Dialog open=\{isCreateCampaignOpen\}/.test(cl), "wiring"]
+    // (round QZ pass 2, lane FQ2: the mount also hands the Create panel in — createPanel={<ArtifactPdfStudio />} — so it sits under
+    // the Catalog heading; the pin allows that one trailing prop and holds the same empty-state wiring)
+    return [/<ContentCommandCenter initialGallery=\{initialGallery\} onNewCampaign=\{openNewCampaign\} onEmptyChange=\{setCommandEmpty\}(?: createPanel=\{<ArtifactPdfStudio \/>\})? \/>/.test(cl) && /\{activeTab === "command" && commandEmpty \? null : \(\s*<DialogTrigger asChild>/.test(cl) && /<Dialog open=\{isCreateCampaignOpen\}/.test(cl), "wiring"]
   })
 
   // ═══ C. LAYOUT ═══════════════════════════════════════════════════════════════════════════════════════════════════════
   section("C · layout at 390, the title said once, the date input's visible label (stripped source)")
-  await t("C1 NEGATIVE · the tab strip is three columns below sm (four overflowed 'Command Center' onto its neighbour at 390), labels wrap in their cell, and no tab wears violet", () => {
+  // Round QZ pass 2 (lane FQ2): the pin moved with the layout. Below md the strip is ONE row that scrolls sideways (five rows of three
+  // took ~350 px of a 390 phone's first screen — reviewer S2), so the rule this check holds — no label runs onto its neighbor (four to
+  // a row overflowed "Command Center" at 390), each label wraps inside its own cell, no tab wears violet — is read on that row: every
+  // cell has a FIXED width that does not shrink (w-[…] shrink-0 min-w-0), its label span wraps (whitespace-normal), and the list
+  // never lays four cells to a row on a phone (no bare grid-cols-4).
+  await t("C1 NEGATIVE · no tab label runs onto its neighbor at 390 (four to a row overflowed 'Command Center'): below md one scrolling row of FIXED-width cells whose labels wrap in their cell, a grid from md, and no tab wears violet", () => {
     const cl = code(CLIENT)
     const list = /<TabsList className="([^"]*)"/.exec(cl)?.[1] ?? ""
     const triggers = [...cl.matchAll(/<TabsTrigger\b[\s\S]*?className="([^"]*)"/g)].map((m) => m[1])
-    return [/\bgrid-cols-3\b/.test(list) && /\bsm:grid-cols-4\b/.test(list) && !/(^|\s)grid-cols-4\b/.test(list) && triggers.length >= 7 && triggers.every((c) => /min-w-0/.test(c) && !/violet/.test(c)), { list, violet: triggers.filter((c) => /violet/.test(c)).length }]
+    const labels = (cl.match(/<span className="text-xs whitespace-normal leading-tight text-center">/g) ?? []).length
+    return [/\bflex\b/.test(list) && /\boverflow-x-auto\b/.test(list) && /\bmd:grid\b/.test(list) && !/(^|\s)grid-cols-4\b/.test(list) && triggers.length >= 7 && labels >= triggers.length
+      && triggers.every((c) => /min-w-0/.test(c) && /\bw-\[[^\]]+\]/.test(c) && /\bshrink-0\b/.test(c) && !/violet/.test(c)), { list, labels, triggers: triggers.length, violet: triggers.filter((c) => /violet/.test(c)).length }]
   })
   await t("C2 NEGATIVE · the title is said once: the hero's h1 is for the outline only (sr-only), no visible 'Marketing Studio' heading repeats the header; the gallery's shell is titled 'Start a design' under its 'Design Studio' eyebrow", () => {
     const cl = code(CLIENT), ed = code(EDITOR)
@@ -345,7 +354,7 @@ async function main() {
     await t("E3 POSITIVE · the Modal runs the walk while open and undoes it before focus returns to the opener; a press on the backdrop keeps focus in the dialog (stripped source)", () => {
       const ed = code(EDITOR)
       const modal = /function Modal\([\s\S]*?\n}\n/.exec(ed)?.[0] ?? ""
-      const r = { walk: /inertOutside\(overlayRef\.current/.test(modal), undo: /return \(\) => \{ release\(\); if \(opener\?\.isConnected\) opener\.focus\(\) \}/.test(modal), backdrop: /onMouseDown=\{\(e\) => \{ if \(e\.target === e\.currentTarget\) \{ e\.preventDefault\(\); ref\.current\?\.focus\(\) \} \}\}/.test(modal), overlay: /<div ref=\{overlayRef\}/.test(modal) }
+      const r = { walk: /inertOutside\(overlayRef\.current/.test(modal), undo: /return \(\) => \{[^{}]*\brelease\(\);?\s*if \(opener\?\.isConnected\) opener\.focus\(\)\s*\}/.test(modal) /* (round QZ pass 2, lane FQ2: the cleanup also removes the dialog's Tab listener first; the undo still runs before focus returns) */, backdrop: /onMouseDown=\{\(e\) => \{ if \(e\.target === e\.currentTarget\) \{ e\.preventDefault\(\); ref\.current\?\.focus\(\) \} \}\}/.test(modal), overlay: /<div ref=\{overlayRef\}/.test(modal) }
       return [Object.values(r).every(Boolean), r]
     })
   }

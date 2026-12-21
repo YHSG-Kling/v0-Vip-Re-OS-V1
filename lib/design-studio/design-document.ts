@@ -1321,6 +1321,25 @@ function qrSlotSvg(l: Pick<QrLayer, "x" | "y" | "w" | "h">): string {
   const words = placeLines(layoutText(QR_SLOT_WORDS, fs, side - 2 * inset), { x: l.x + inset, y: l.y + side / 2 - fs * 0.6, w: side - 2 * inset }, fs, "center")
   return `<g data-qr-slot="unplaced"><rect x="${num(l.x)}" y="${num(l.y)}" width="${num(side)}" height="${num(side)}" fill="#ffffff" stroke="#9aa3b2" stroke-dasharray="4 3"/>${mark(l.x + inset, l.y + inset)}${mark(l.x + side - inset - f, l.y + inset)}${mark(l.x + inset, l.y + side - inset - f)}${textSvg(words, ink)}</g>`
 }
+/** The words inside an empty photo slot in the gallery's preview. */
+const PHOTO_SLOT_WORDS = "Your photo"
+/** PURE — AN EMPTY PHOTO SLOT AS THE GALLERY PREVIEWS IT (wave 159 round QZ pass 2, lane FQ2): the slot's own outline (its mask, when
+ *  it has one), a photograph glyph — a frame, a hill and a sun — and "Your photo" under it. Never on an export (the store refuses an
+ *  empty slot first) and never in the editor (which says "Choose a photo"). */
+function photoSlotSvg(l: Pick<ImageLayer, "x" | "y" | "w" | "h" | "mask" | "maskRadius" | "role">): string {
+  const ink = "#5b6474"
+  const framed = l.mask && l.mask !== "rect" && (IMAGE_MASKS as readonly string[]).includes(l.mask)
+  const outline = framed
+    ? `<path d="${maskOutline(l as ImageLayer)}" fill="#eef1f5" stroke="#9aa3b2" stroke-dasharray="6 4"/>`
+    : `<rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="#eef1f5" stroke="#9aa3b2" stroke-dasharray="6 4"/>`
+  const s = Math.max(12, Math.min(l.w, l.h) * 0.24), fs = Math.max(8, Math.min(28, s * 0.4))
+  const gx = l.x + l.w / 2 - s / 2, gy = l.y + l.h / 2 - (s * 0.75 + fs * 1.3) / 2, gh = s * 0.75, sw = Math.max(1, s / 18)
+  const glyph = `<rect x="${num(gx)}" y="${num(gy)}" width="${num(s)}" height="${num(gh)}" rx="${num(s / 10)}" fill="none" stroke="${ink}" stroke-width="${num(sw)}"/>`
+    + `<path d="M${num(gx + s * 0.12)} ${num(gy + gh * 0.82)}L${num(gx + s * 0.4)} ${num(gy + gh * 0.45)}L${num(gx + s * 0.6)} ${num(gy + gh * 0.66)}L${num(gx + s * 0.72)} ${num(gy + gh * 0.55)}L${num(gx + s * 0.88)} ${num(gy + gh * 0.82)}Z" fill="${ink}"/>`
+    + `<circle cx="${num(gx + s * 0.72)}" cy="${num(gy + gh * 0.28)}" r="${num(s * 0.08)}" fill="${ink}"/>`
+  const words = placeLines(layoutText(PHOTO_SLOT_WORDS, fs, Math.max(8, l.w - 8)), { x: l.x + 4, y: gy + gh + fs * 0.35, w: Math.max(8, l.w - 8) }, fs, "center")
+  return `<g data-photo-slot="empty">${outline}${glyph}${textSvg(words, ink)}</g>`
+}
 function layerBodySvg(l: DesignLayer, ctx: SvgContext): string {
   const col = (c: DesignColor | null | undefined) => resolveColor(c ?? null, ctx.brand)
   const alpha = layerAlpha(l)
@@ -1367,12 +1386,17 @@ function layerBodySvg(l: DesignLayer, ctx: SvgContext): string {
       const img = ctx.images?.[l.id]
       const href = l.role === "logo" ? img?.href ?? null : img?.href ?? l.src
       if (!href || !SAFE_HREF.test(href)) {
-        if (ctx.mode !== "editor") return ""
+        if (ctx.mode === "export") return ""
         // round QZ pass 2 (lane FQ2): an empty LOGO slot printed "No logo in your brand kit" on the brochure itself (reviewer S2,
-        // studio-editor). The words are the editor's hint, shown beside the canvas (design-studio-editor.tsx logoHint); on the page
-        // the slot is a quiet guide frame only. (A design made for a kit with no logo starts with the slot hidden —
-        // designWithoutMissingLogo; this frame is for a slot someone showed again.)
-        if (l.role === "logo") return `<rect data-logo-slot="empty" x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="none" stroke="#9aa3b2" stroke-dasharray="6 4"/>`
+        // studio-editor). The words now belong to the print check (printQaFindings "logo_missing": add a logo in Brand, or hide the
+        // layer — the same refusal the export makes); on the page the slot is a quiet guide frame only, and the gallery's preview
+        // draws nothing there. (A design made for a kit with no logo starts with the slot hidden — designWithoutMissingLogo; this
+        // frame is for a design made before that, or a slot someone showed again.)
+        if (l.role === "logo") return ctx.mode === "editor" ? `<rect data-logo-slot="empty" x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="none" stroke="#9aa3b2" stroke-dasharray="6 4"/>` : ""
+        // round QZ pass 2 (lane FQ2): the gallery's preview drew NOTHING in a photo slot it had no sample for, so the cover read as a
+        // bare white-to-brand gradient — a broken render (reviewer S2, studio-gallery). It now draws the slot itself: a framed
+        // photograph glyph and the words "Your photo", the cue that a picture goes here.
+        if (ctx.mode === "preview") return photoSlotSvg(l)
         const label = "Choose a photo"
         const framed = l.role === "photo" && l.mask && l.mask !== "rect" && (IMAGE_MASKS as readonly string[]).includes(l.mask)
         return `<g>${framed ? `<path d="${maskOutline(l)}" fill="#e7eaf0" stroke="#9aa3b2" stroke-dasharray="6 4"/>` : `<rect x="${num(l.x)}" y="${num(l.y)}" width="${num(l.w)}" height="${num(l.h)}" fill="#e7eaf0" stroke="#9aa3b2" stroke-dasharray="6 4"/>`}${textSvg(placeLines(layoutText(label, Math.max(10, Math.min(28, l.h / 6)), l.w - 8), { x: l.x + 4, y: l.y + l.h / 2 - Math.min(28, l.h / 6) / 2, w: l.w - 8 }, Math.max(10, Math.min(28, l.h / 6)), "center"), "#5b6474")}</g>`
@@ -1683,7 +1707,7 @@ const SCREEN_TEXT_MIN_PX = MIN_IMPRINT_PX
 
 export type PrintQaCode =
   | "fold_cross" | "trim_cross" | "canvas_clip" | "mark_fold" | "face_fold" | "qr_quiet" | "fine_print"
-  | "qr_unplaced" | "qr_small" | "photo_missing" | "field_empty" | "license_missing" | "low_ppi"
+  | "qr_unplaced" | "qr_small" | "photo_missing" | "logo_missing" | "field_empty" | "license_missing" | "low_ppi"
   | "fold_near" | "trim_near" | "text_overflow" | "word_broken" | "art_sliver" | "contrast" | "focus_fold" | "panel_empty" | "imprint_panel"
   | "text_covered" | "text_collide" | "photo_text"
 export interface PrintQaFinding { level: "blocker" | "warning"; area: "layout" | "content"; code: PrintQaCode; page: number; layerId: string | null; layer: string | null; message: string }
@@ -1867,6 +1891,10 @@ function printQaFindings(doc: DesignDocument, brand: DesignBrand | null, opts: Q
       if (opts.blockersOnly) return
       // ── content the export will refuse ──
       if (l.kind === "image" && l.role === "photo" && (!l.assetRef || !l.src)) add("blocker", "content", "photo_missing", pi, l, `${name}: choose a photo from your media library (or remove the layer) — an empty slot prints as a hole.`)
+      // round QZ pass 2 (lane FQ2): a SHOWN logo slot when the brand kit has no logo. The export refuses it (design-store.ts
+      // prepareExport: "your brand kit has no logo"), but the check did not name it — so "N to fix" was one short of what the export
+      // refuses, and the canvas printed the reason on the piece instead (reviewer S2, studio-editor). The check says it now.
+      if (mark && brand && !(typeof brand.logoUrl === "string" && brand.logoUrl.trim())) add("blocker", "content", "logo_missing", pi, l, `${name}: your brand kit has no logo — add one in Brand, or hide this layer. An empty logo slot prints nothing.`)
       if (l.kind === "image" && l.role === "photo" && size.print) {
         const s = opts.imageSizes?.[l.id] ?? (l.naturalWidth && l.naturalHeight ? { width: l.naturalWidth, height: l.naturalHeight } : undefined)
         if (s && s.width > 0 && s.height > 0) {
@@ -2072,28 +2100,34 @@ export function printQaPanelHtml(doc: DesignDocument, brand: DesignBrand, opts: 
   const r = printQa(doc, brand, { listing: opts.listing ?? null, facts: opts.facts ?? null })
   const fm = foldMap(doc)
   const tone = (t: string) => `hsl(var(--${t}))`
+  // Round QZ pass 2 (lane FQ2): the quiet lines (the heading, the fold measurements, the captions, "Checked …") were the THEME's
+  // muted gray, and the editor's panel is navy in either theme — gray on navy (reviewer S2, studio-editor). They now take the
+  // panel's own text color, softened, so they read on whatever surface mounts the panel.
+  const quiet = "opacity:.8"
   const pill = r.blockers.length ? [tone("destructive"), `${r.blockers.length} to fix before export`] : r.warnings.length ? [tone("warning"), `Ready — ${r.warnings.length} to look at`] : [tone("success"), "Ready to print"]
   const row = (f: PrintQaFinding) => `<li style="margin:0"><button type="button" data-qa-page="${f.page}" data-qa-layer="${esc(f.layerId ?? "")}" data-qa-code="${f.code}" data-qa-level="${f.level}" data-qa-area="${f.area}" style="display:flex;gap:6px;width:100%;text-align:left;padding:4px 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer"><span aria-hidden="true" style="flex:none;margin-top:5px;width:7px;height:7px;border-radius:9999px;background:${f.level === "blocker" ? tone("destructive") : tone("warning")}"></span><span><span style="font-weight:600">${f.level === "blocker" ? "Fix" : "Check"}:</span> ${esc(f.message)}</span></button></li>`
   const list = [...r.blockers, ...r.warnings]
   const shown = list.slice(0, 14)
-  const folded = fm.length >= 2 ? `<p style="margin:6px 0 0;color:${tone("muted-foreground")}">${fm.slice(0, 2).map((s) => `${s.side === "outside" ? "Outside" : "Inside"}: ${s.panels.map((pn) => `${esc(pn.label)} ${pn.widthIn.toFixed(4).replace(/0+$/, "")} in`).join(" · ")}`).join("<br/>")}<br/>Folds: outside at ${fm[0].folds.map((f) => `${(f / 72).toFixed(4).replace(/0+$/, "")} in`).join(" and ")}; inside at ${fm[1].folds.map((f) => `${(f / 72).toFixed(4).replace(/0+$/, "")} in`).join(" and ")} — mirrored, so the narrower flap tucks in.</p>` : ""
+  const folded = fm.length >= 2 ? `<p style="margin:6px 0 0;${quiet}">${fm.slice(0, 2).map((s) => `${s.side === "outside" ? "Outside" : "Inside"}: ${s.panels.map((pn) => `${esc(pn.label)} ${pn.widthIn.toFixed(4).replace(/0+$/, "")} in`).join(" · ")}`).join("<br/>")}<br/>Folds: outside at ${fm[0].folds.map((f) => `${(f / 72).toFixed(4).replace(/0+$/, "")} in`).join(" and ")}; inside at ${fm[1].folds.map((f) => `${(f / 72).toFixed(4).replace(/0+$/, "")} in`).join(" and ")} — mirrored, so the narrower flap tucks in.</p>` : ""
   let previews = ""
   if (fm.length >= 2) {
     const ctx: SvgContext = { brand, listing: opts.listing ?? null, facts: opts.facts ?? null, images: editorImages(doc, brand), mode: "editor" }
-    previews = `<div style="display:flex;gap:8px;margin-top:8px;overflow-x:auto" aria-label="Folded previews">${TRIFOLD_LETTER_SHEET.foldedViews.map((v, i) => `<figure style="margin:0;flex:none"><div style="border-radius:4px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.25)">${trifoldPreviewSvg(doc, i, ctx, { pixelHeight: 120 }) ?? ""}</div><figcaption style="margin-top:3px;font-size:11px;color:${tone("muted-foreground")}">${esc(v.label)}</figcaption></figure>`).join("")}</div>`
+    // (round QZ pass 2, lane FQ2: the four folded views WRAP to the column — the row scrolled sideways with no cue, and "Cover
+    // opened" sat cut off at the card's right edge; reviewer S2)
+    previews = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px" aria-label="Folded previews">${TRIFOLD_LETTER_SHEET.foldedViews.map((v, i) => `<figure style="margin:0;flex:none"><div style="border-radius:4px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.25)">${trifoldPreviewSvg(doc, i, ctx, { pixelHeight: 120 }) ?? ""}</div><figcaption style="margin-top:3px;font-size:11px;${quiet}">${esc(v.label)}</figcaption></figure>`).join("")}</div>`
     // the page being edited, UNFOLDED as the printer sees it: bleed, trim, each panel's safe zone and this side's own creases
     const pi = Math.max(0, Math.min(doc.pages.length - 1, Math.trunc(Number(opts.pageIndex ?? 0)) || 0))
     const sideName = fm.find((s) => s.page === pi)?.side === "inside" ? "Inside" : "Outside"
     // Wave 159 round QZ (lane FD): the spread is drawn at 300 px but the panel's column is narrower (261 px at 1440 — reviewer B saw
     // its right 39 px, the cover panel, cut off). The SVG carries a viewBox, so it SCALES to its column: width 100%, height auto.
-    previews += `<figure style="margin:8px 0 0" aria-label="Unfolded preview"><div style="border-radius:4px;overflow:hidden">${printSpreadSvg(doc, pi, ctx, { pixelWidth: 300 }).replace(/^<svg /, '<svg style="display:block;width:100%;max-width:100%;height:auto" ')}</div><figcaption style="margin-top:3px;font-size:11px;color:${tone("muted-foreground")}">Unfolded — ${sideName}, with the bleed, the trim, each panel's safe zone and its creases</figcaption></figure>`
+    previews += `<figure style="margin:8px 0 0" aria-label="Unfolded preview"><div style="border-radius:4px;overflow:hidden">${printSpreadSvg(doc, pi, ctx, { pixelWidth: 300 }).replace(/^<svg /, '<svg style="display:block;width:100%;max-width:100%;height:auto" ')}</div><figcaption style="margin-top:3px;font-size:11px;${quiet}">Unfolded — ${sideName}, with the bleed, the trim, each panel's safe zone and its creases</figcaption></figure>`
   }
   return `<section aria-label="Print check" style="border:1px solid ${tone("border")};border-radius:12px;padding:12px;font-size:12px;line-height:1.4">`
-    + `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h4 style="margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:${tone("muted-foreground")}">Print check</h4><span style="border-radius:9999px;padding:1px 8px;font-weight:600;color:${pill[0]};border:1px solid ${pill[0]}">${esc(pill[1])}</span></div>`
+    + `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h4 style="margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;${quiet}">Print check</h4><span style="border-radius:9999px;padding:1px 8px;font-weight:600;color:${pill[0]};border:1px solid ${pill[0]}">${esc(pill[1])}</span></div>`
     + folded + previews
     + (shown.length ? `<ul style="list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px">${shown.map(row).join("")}</ul>` : `<p style="margin:8px 0 0">Nothing crosses a fold or the trim, every code has its quiet zone and the fine print is legible.</p>`)
-    + (list.length > shown.length ? `<p style="margin:4px 0 0;color:${tone("muted-foreground")}">and ${list.length - shown.length} more</p>` : "")
-    + `<p style="margin:8px 0 0;color:${tone("muted-foreground")}">Checked ${r.checked.layers} layers on ${r.checked.pages} page${r.checked.pages === 1 ? "" : "s"}${r.checked.folds ? ` and ${r.checked.folds} folds` : ""}. Not checked here: ${esc(r.notChecked.join("; "))}.</p>`
+    + (list.length > shown.length ? `<p style="margin:4px 0 0;${quiet}">and ${list.length - shown.length} more</p>` : "")
+    + `<p style="margin:8px 0 0;${quiet}">Checked ${r.checked.layers} layers on ${r.checked.pages} page${r.checked.pages === 1 ? "" : "s"}${r.checked.folds ? ` and ${r.checked.folds} folds` : ""}. Not checked here: ${esc(r.notChecked.join("; "))}.</p>`
     + `</section>`
 }
 
@@ -4341,7 +4375,7 @@ export const DESIGN_GALLERY_SAMPLE = {
   market: { zip: "00000", asOf: "this preview", source: "Sample figures for the preview, not a market reading",
     figures: { median_asking_price: "$462,500", active_listings: "128", new_listings_30d: "41", avg_days_on_market: "27" } } satisfies DesignMarketFacts,
 } as const
-/** PURE — a design as the studio CREATES it for this brand kit (round QZ pass 2, lane FQ2; reviewer S2 on studio-editor: a dashed grey
+/** PURE — a design as the studio CREATES it for this brand kit (round QZ pass 2, lane FQ2; reviewer S2 on studio-editor: a dashed gray
  *  box reading "No logo in your brand kit" sat on the brochure itself). A kit with no logo cannot print one, and the export never
  *  draws a stand-in (it refuses a shown logo layer — design-store.ts prepareExport), so a design started for such a kit starts with
  *  every logo slot HIDDEN, and the white "Logo plate" behind each with it. Hidden, not removed: the layers stay in Layers, and once the

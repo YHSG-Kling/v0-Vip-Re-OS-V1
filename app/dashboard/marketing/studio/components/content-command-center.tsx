@@ -10,7 +10,7 @@
 // delivered); a video PLAYS here or says plainly it is not rendered; a printable PDF OPENS through the document door; the artifact
 // and its channels are labelled apart (R9). The Registry tab's "link to a campaign" lives here now (registerCampaignSource).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   getContentCommandCenter, getMarketingDelegations, grantMarketingDelegation, revokeMarketingDelegation,
   listLinkableCampaigns, registerCampaignSource, getPlatformMarketingSummary, type ContentSourceTable,
@@ -115,13 +115,13 @@ function mediaCaption(r: Pick<CatalogRow, "media">): string | null {
   if (m.kind === "audio") return m.state === "playable" ? "Audio · plays" : "Audio · not ready"
   return null
 }
-/** The artifact's PICTURE in the gallery — its poster or thumbnail — and nothing when it has none. Round QZ pass 2 (lane FQ2): a
- *  card with no picture showed a pale 112 px box holding only a type word (reviewers S1 and S2: placeholder art where a preview
- *  belongs); a card without a picture is now a compact text card — title, what it says, where it stands, when it was made. */
 /** the poster the reader already routed through the document door (describeCatalogMedia) — never the raw stored thumbnail */
 function pictureOf(r: Pick<CatalogRow, "media">): string | null {
   return r.media.state === "secured" ? null : r.media.poster ?? null
 }
+/** The artifact's PICTURE in the gallery — its poster or thumbnail — and nothing when it has none. Round QZ pass 2 (lane FQ2): a
+ *  card with no picture showed a pale 112 px box holding only a type word (reviewers S1 and S2: placeholder art where a preview
+ *  belongs); a card without a picture is now a compact text card — title, what it says, where it stands, when it was made. */
 function MediaTile({ r }: { r: CatalogRow }) {
   const m = r.media
   const picture = pictureOf(r)
@@ -173,8 +173,11 @@ function handedOffStep(rows: ReadonlyArray<Pick<CatalogRow, "lifecycle">>): { co
 /** @proofSeam test:wave159-fd and test:wave159-fq2 drive these on fixture rows; their production caller is ContentCommandCenter below. */
 export const contentCommandCenterProofSeam = { decisionsEmptyLine, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile }
 
-export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange }: {
+export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange, createPanel = null }: {
   initialGallery?: { purpose: string | null; listingId: string | null } | null
+  /** round QZ pass 2 (lane FQ2): the studio's Create → Book / Presentation panel, drawn right under the Catalog's heading (it sat
+   *  below the whole catalog, so its copy choice was ~2,950 px down the page — reviewer S2) */
+  createPanel?: ReactNode
   /** round QZ (lane FD): the studio's "New campaign" dialog — the empty state's secondary action (else a link to the Campaigns tab) */
   onNewCampaign?: () => void
   /** round QZ (lane FD): told whether the Command Center is empty, so the page shows ONE empty state */
@@ -354,6 +357,7 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
           viewport and the dashboard showed through underneath (measured on the running app, wave 159 lane ZP: box
           (0,0)–(1440,876) of 1440×900, computed margin "0px 0px 24px"). A display:contents wrapper has no box, so the
           margin lands nowhere and the dialog is no longer a child of the column. */}
+      {createPanel}
       {designOpen ? <div className="contents"><DesignStudioEditor initialDesignId={designOpen.id} initialGallery={designOpen.gallery ?? null} onClose={() => { setDesignOpen(null); void load() }} /></div> : null}
 
       {platform && platform.visible ? (
