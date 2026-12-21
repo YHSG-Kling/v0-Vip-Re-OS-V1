@@ -294,7 +294,7 @@ export const CAPABILITY_CATALOGUE: readonly CapabilityDefinition[] = [
     costRank: 0,
     signalType: "referral_received (KernelEvent — the SAME event createReferral emits)",
     requiresIdentity: true,
-    survivor: "lib/referrals/referral-record.ts::insertReferralRecord (extracted from app/actions/referrals/referral-actions.ts::createReferral) + lib/contact-pipeline/contact-capture.ts::captureContact",
+    survivor: "lib/referrals/referral-record.ts::insertReferralRecord (extracted from app/actions/referrals/referral-actions.ts::createReferral) + lib/referrals/referred-person.ts::landReferredPerson",
   },
   // ── Lane 79B — property lookup WITHOUT BatchData (owner, wave 79) ──────
   {
@@ -738,13 +738,13 @@ function buildRequestVendorReferralTool(ctx: CustomerCapabilityContext) {
 // ─── Lane 76A capability #7 — capture_referral ─────────────────────────────
 // The past-client conversation every referral program is built around
 // ("anyone you know thinking of buying or selling?"). Survivors:
-// captureContact (Track B — the SAME capture the staff createReferral dialog
-// runs, source 'referral', no TCPA consent implied — the referred person
-// never consented to anything) and insertReferralRecord (the ONE referrals
-// insert, extracted from createReferral so both write the same row). The
-// referrer is LOCKED to ctx: contacts.id → referrer_contact_id; a lead-only
-// referrer lands in the free-text referred_by column (never in a contacts
-// slot — a leads.id is not a contacts.id).
+// landReferredPerson (lib/referrals/referred-person.ts — the SAME landing the
+// staff createReferral dialog runs: the referred person is a brokerage LEAD,
+// source 'referral', until they contact the agent directly) and
+// insertReferralRecord (the ONE referrals insert, extracted from createReferral
+// so both write the same row). The referrer is LOCKED to ctx and must be a
+// CONTACT — a current customer (owner, 2026-12-21); the referral is credited to
+// that customer's agent.
 // Module-private (lane 77C, orphan census round 22): reached only through
 // NEW_CAPABILITY_BUILDERS below — no importer and no proof names it (the two
 // mentions in app/actions/referrals/referral-actions.ts and
@@ -761,7 +761,10 @@ function buildCaptureReferralTool(ctx: CustomerCapabilityContext) {
       permission_given: z.boolean().describe("Did the referrer explicitly OK passing the name along?"),
     }),
     execute: async (args: { referred_first_name: string; referred_last_name: string | null; referred_phone: string | null; referred_email: string | null; what_they_need: string; permission_given: boolean }) => {
-      if (!ctx.contactId && !ctx.leadId) return { success: false, error: "No contact or lead is linked to this conversation yet" }
+      // Owner, 2026-12-21: "they are only referrals if the current customer gives the business their name" and "if they
+      // are customers of an agent then they can refer them to the agent." The person talking must be a CONTACT of this
+      // tenant — a lead (not yet qualified, never done business) is not a current customer.
+      if (!ctx.contactId) return { success: false, error: "Only a current customer can refer someone. Thank them, and let the agent follow up." }
       if (!args.permission_given) return { success: false, error: "Ask the referrer if it's OK to pass the name along before capturing it" }
       if (!args.referred_phone && !args.referred_email) return { success: false, error: "Need a phone or email for the referred person" }
       const svc = createServiceClient()
@@ -771,36 +774,35 @@ function buildCaptureReferralTool(ctx: CustomerCapabilityContext) {
       if (ctx.contactId) {
         const { data: c } = await svc.from("contacts").select("first_name, last_name").eq("id", ctx.contactId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
         referrerName = [(c as { first_name?: string | null } | null)?.first_name, (c as { last_name?: string | null } | null)?.last_name].filter(Boolean).join(" ") || referrerName
-      } else if (ctx.leadId) {
-        const { data: l } = await svc.from("leads").select("first_name, last_name").eq("id", ctx.leadId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-        referrerName = [(l as { first_name?: string | null } | null)?.first_name, (l as { last_name?: string | null } | null)?.last_name].filter(Boolean).join(" ") || referrerName
       }
 
-      const { captureContact } = await import("@/lib/contact-pipeline/contact-capture")
-      let referredContactId: string | null = null
-      try {
-        const captured = await captureContact({
-          brokerageId: ctx.brokerageId,
-          first_name: args.referred_first_name,
-          last_name: args.referred_last_name ?? null,
-          email: args.referred_email ?? null,
-          phone: args.referred_phone ?? null,
-          source: "referral",
-          tcpa_consent: false,
-          notes: `Referred by ${referrerName} via AI conversation: ${args.what_they_need}`.slice(0, 500),
-        })
-        referredContactId = captured.contactId
-      } catch (e) {
-        return { success: false, error: `Could not capture the referred person: ${(e as Error).message}` }
-      }
+      // The referred person is a brokerage LEAD until they contact the agent directly (owner, 2026-12-21). TOMBSTONE: a
+      // captureContact(tcpa_consent:false) call stood here and made them a contact at the moment of being named;
+      // lib/referrals/referred-person.ts owns both moments now.
+      const { landReferredPerson, referrerCustomerAgentId } = await import("@/lib/referrals/referred-person")
+      const landed = await landReferredPerson(svc, {
+        brokerageId: ctx.brokerageId,
+        firstName: args.referred_first_name,
+        lastName: args.referred_last_name ?? null,
+        email: args.referred_email ?? null,
+        phone: args.referred_phone ?? null,
+        channel: "ai_conversation",
+        note: `Referred by ${referrerName} via AI conversation: ${args.what_they_need}`.slice(0, 500),
+      })
+      if (landed.how === "not_landed") return { success: false, error: `Could not record the referred person: ${landed.warnings.join("; ")}` }
+      const referredContactId = landed.contactId
+      const referredLeadId = landed.leadId
+      // A customer refers people to THEIR agent (owner, 2026-12-21) — the referral is that agent's.
+      const customerAgent = await referrerCustomerAgentId(svc, { brokerageId: ctx.brokerageId, contactId: ctx.contactId })
 
       const { insertReferralRecord } = await import("@/lib/referrals/referral-record")
       const inserted = await insertReferralRecord(svc, {
         brokerageId: ctx.brokerageId,
-        agentId: ctx.agentId ?? null,
+        agentId: customerAgent ?? ctx.agentId ?? null,
         referredContactId,
-        referrerContactId: ctx.contactId ?? null,
-        referredBy: ctx.contactId ? null : referrerName,
+        referredLeadId,
+        referrerContactId: ctx.contactId,
+        referredBy: null,
         sourceContactName: referrerName,
         referralName: [args.referred_first_name, args.referred_last_name].filter(Boolean).join(" "),
         referralSource: "ai_conversation",
@@ -814,12 +816,12 @@ function buildCaptureReferralTool(ctx: CustomerCapabilityContext) {
         const { emitKernelEvent } = await import("@/lib/kernel/emit")
         const { KernelEvent } = await import("@/lib/kernel/events")
         await emitKernelEvent({
-          entityType: "contact",
-          entityId: referredContactId,
+          entityType: referredContactId ? "contact" : "lead",
+          entityId: referredContactId ?? referredLeadId ?? inserted.id,
           brokerageId: ctx.brokerageId,
           event: KernelEvent.REFERRAL_RECEIVED,
-          contactId: referredContactId,
-          metadata: { referral_id: inserted.id, source: "ai_conversation", referrer_contact_id: ctx.contactId ?? null, referrer_lead_id: ctx.contactId ? null : ctx.leadId ?? null },
+          contactId: referredContactId ?? undefined,
+          metadata: { referral_id: inserted.id, source: "ai_conversation", referrer_contact_id: ctx.contactId },
         })
       } catch (e) {
         console.error("[capability-catalogue] referral_received emit failed (referral row already written):", e)
@@ -829,10 +831,10 @@ function buildCaptureReferralTool(ctx: CustomerCapabilityContext) {
         type: "referral_captured",
         title: `${referrerName} referred ${args.referred_first_name}`,
         body: args.what_they_need.slice(0, 300),
-        entityType: "contact",
-        entityId: referredContactId,
+        entityType: referredContactId ? "contact" : "lead",
+        entityId: (referredContactId ?? referredLeadId ?? inserted.id) as string,
       })
-      return { success: true, referralId: inserted.id, referredContactId, note: "Thank them — the agent will reach out to the person they referred." }
+      return { success: true, referralId: inserted.id, referredContactId, referredLeadId, note: "Thank them — the agent will reach out to the person they referred." }
     },
   })
 }

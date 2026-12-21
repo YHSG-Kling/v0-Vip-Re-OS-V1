@@ -395,7 +395,9 @@ async function main() {
   check("a sequence whose video step has no later channel step is refused before anything is written",
     /s\.type === "video" && !omnichannelSteps\.slice\(i \+ 1\)\.some\(/.test(studio) && /if \(undelivered >= 0\)[\s\S]{0,300}return\s*\n?\s*\}/.test(studio) && studio.indexOf("if (undelivered >= 0)") < studio.indexOf("await createCampaignSequence("))
   const flowText = (comp.match(/step: "Content version", what: "([^"]+)"/) ?? [])[1] ?? ""
-  const sendText = (comp.match(/step: "Send receipts", what: "([^"]+)"/) ?? [])[1] ?? ""
+  // round QZ pass 2 (lane FQ2): step 06 was renamed "Send receipts" → "Handed off" (it counted a production record as "a receipt"
+  // beside the strip's "Delivered 0"); the pin reads step 06 by its number — same assertion on the same sentence
+  const sendText = (comp.match(/n: "06", step: "[^"]+", what: "([^"]+)"/) ?? [])[1] ?? ""
   check("the Command Center's flow names the artifacts the owner lists (flyer, slide deck, booklet, blog, newsletter, avatar video, mail piece, email, QR, social post)",
     ["flyer", "slide deck", "booklet", "blog", "newsletter", "avatar video", "mail piece", "email", "QR", "social post"].every((w) => flowText.includes(w)), flowText)
   check("…and names the channels apart (email, text, social, portal, mail, website) — with no video among them", ["email", "text", "social", "portal", "mail", "website"].every((w) => sendText.includes(w)) && !/video/i.test(sendText), sendText)

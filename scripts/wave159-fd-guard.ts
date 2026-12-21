@@ -240,16 +240,25 @@ async function main() {
   })
   await t("B3 POSITIVE · the page wires the Command Center's empty state: it passes onNewCampaign and onEmptyChange, and the hero's 'New Campaign' trigger steps aside while the Command tab is empty (the dialog stays mounted)", () => {
     const cl = code(CLIENT)
-    return [/<ContentCommandCenter initialGallery=\{initialGallery\} onNewCampaign=\{openNewCampaign\} onEmptyChange=\{setCommandEmpty\} \/>/.test(cl) && /\{activeTab === "command" && commandEmpty \? null : \(\s*<DialogTrigger asChild>/.test(cl) && /<Dialog open=\{isCreateCampaignOpen\}/.test(cl), "wiring"]
+    // (round QZ pass 2, lane FQ2: the mount also hands the Create panel in — createPanel={<ArtifactPdfStudio />} — so it sits under
+    // the Catalog heading; the pin allows that one trailing prop and holds the same empty-state wiring)
+    return [/<ContentCommandCenter initialGallery=\{initialGallery\} onNewCampaign=\{openNewCampaign\} onEmptyChange=\{setCommandEmpty\}(?: createPanel=\{<ArtifactPdfStudio \/>\})? \/>/.test(cl) && /\{activeTab === "command" && commandEmpty \? null : \(\s*<DialogTrigger asChild>/.test(cl) && /<Dialog open=\{isCreateCampaignOpen\}/.test(cl), "wiring"]
   })
 
   // ═══ C. LAYOUT ═══════════════════════════════════════════════════════════════════════════════════════════════════════
   section("C · layout at 390, the title said once, the date input's visible label (stripped source)")
-  await t("C1 NEGATIVE · the tab strip is three columns below sm (four overflowed 'Command Center' onto its neighbour at 390), labels wrap in their cell, and no tab wears violet", () => {
+  // Round QZ pass 2 (lane FQ2): the pin moved with the layout. Below md the strip is ONE row that scrolls sideways (five rows of three
+  // took ~350 px of a 390 phone's first screen — reviewer S2), so the rule this check holds — no label runs onto its neighbor (four to
+  // a row overflowed "Command Center" at 390), each label wraps inside its own cell, no tab wears violet — is read on that row: every
+  // cell has a FIXED width that does not shrink (w-[…] shrink-0 min-w-0), its label span wraps (whitespace-normal), and the list
+  // never lays four cells to a row on a phone (no bare grid-cols-4).
+  await t("C1 NEGATIVE · no tab label runs onto its neighbor at 390 (four to a row overflowed 'Command Center'): below md one scrolling row of FIXED-width cells whose labels wrap in their cell, a grid from md, and no tab wears violet", () => {
     const cl = code(CLIENT)
     const list = /<TabsList className="([^"]*)"/.exec(cl)?.[1] ?? ""
     const triggers = [...cl.matchAll(/<TabsTrigger\b[\s\S]*?className="([^"]*)"/g)].map((m) => m[1])
-    return [/\bgrid-cols-3\b/.test(list) && /\bsm:grid-cols-4\b/.test(list) && !/(^|\s)grid-cols-4\b/.test(list) && triggers.length >= 7 && triggers.every((c) => /min-w-0/.test(c) && !/violet/.test(c)), { list, violet: triggers.filter((c) => /violet/.test(c)).length }]
+    const labels = (cl.match(/<span className="text-xs whitespace-normal leading-tight text-center">/g) ?? []).length
+    return [/\bflex\b/.test(list) && /\boverflow-x-auto\b/.test(list) && /\bmd:grid\b/.test(list) && !/(^|\s)grid-cols-4\b/.test(list) && triggers.length >= 7 && labels >= triggers.length
+      && triggers.every((c) => /min-w-0/.test(c) && /\bw-\[[^\]]+\]/.test(c) && /\bshrink-0\b/.test(c) && !/violet/.test(c)), { list, labels, triggers: triggers.length, violet: triggers.filter((c) => /violet/.test(c)).length }]
   })
   await t("C2 NEGATIVE · the title is said once: the hero's h1 is for the outline only (sr-only), no visible 'Marketing Studio' heading repeats the header; the gallery's shell is titled 'Start a design' under its 'Design Studio' eyebrow", () => {
     const cl = code(CLIENT), ed = code(EDITOR)
@@ -304,9 +313,13 @@ async function main() {
     })
     await t("D6 NEGATIVE · in the review view the width rule comes FIRST (it was the last line, below the fold) and is said once; the blocker list renders under the Review heading", () => {
       const ed = code(EDITOR)
-      const rule = "Editing needs a screen at least 1024 px wide. Here you can read the design, check it, export it and send it for approval."
-      const at = ed.indexOf(rule), review = ed.indexOf('aria-labelledby="ds-read-review"')
-      return [at > 0 && review > 0 && at < review && ed.split(rule).length === 2 && ed.indexOf("printBlockerList.map(", review) > review, { at, review }]
+      // Round QZ pass 2 (lane FQ2): the banner's second sentence now depends on the export state (it said "export it" while
+      // export was refused — reviewer S2), so the width rule is ONE constant rendered once, FIRST in the banner, and what the
+      // review can do follows it (reviewCanDo, driven in test:wave159-fq2). Same rule: first, said once, list under Review.
+      const rule = "Editing needs a screen at least 1024 px wide."
+      const banner = "<span>{REVIEW_WIDTH_RULE} {reviewCanDo(exportBlockers)}</span>"
+      const at = ed.indexOf(banner), review = ed.indexOf('aria-labelledby="ds-read-review"')
+      return [ed.includes(`const REVIEW_WIDTH_RULE = "${rule}"`) && ed.split(rule).length === 2 && ed.split("{REVIEW_WIDTH_RULE}").length === 2 && at > 0 && review > 0 && at < review && ed.indexOf("printBlockerList.map(", review) > review, { at, review }]
     })
   }
 
@@ -341,7 +354,7 @@ async function main() {
     await t("E3 POSITIVE · the Modal runs the walk while open and undoes it before focus returns to the opener; a press on the backdrop keeps focus in the dialog (stripped source)", () => {
       const ed = code(EDITOR)
       const modal = /function Modal\([\s\S]*?\n}\n/.exec(ed)?.[0] ?? ""
-      const r = { walk: /inertOutside\(overlayRef\.current/.test(modal), undo: /return \(\) => \{ release\(\); if \(opener\?\.isConnected\) opener\.focus\(\) \}/.test(modal), backdrop: /onMouseDown=\{\(e\) => \{ if \(e\.target === e\.currentTarget\) \{ e\.preventDefault\(\); ref\.current\?\.focus\(\) \} \}\}/.test(modal), overlay: /<div ref=\{overlayRef\}/.test(modal) }
+      const r = { walk: /inertOutside\(overlayRef\.current/.test(modal), undo: /return \(\) => \{[^{}]*\brelease\(\);?\s*if \(opener\?\.isConnected\) opener\.focus\(\)\s*\}/.test(modal) /* (round QZ pass 2, lane FQ2: the cleanup also removes the dialog's Tab listener first; the undo still runs before focus returns) */, backdrop: /onMouseDown=\{\(e\) => \{ if \(e\.target === e\.currentTarget\) \{ e\.preventDefault\(\); ref\.current\?\.focus\(\) \} \}\}/.test(modal), overlay: /<div ref=\{overlayRef\}/.test(modal) }
       return [Object.values(r).every(Boolean), r]
     })
   }
@@ -423,7 +436,7 @@ async function main() {
       httpPlain = view("http://localhost:3000", { listing, listings: [listing, { ...listing, id: L_OTHER_ACTIVE_NEWER, address: "3 Harbor Lane" }], onListing: () => {} })
       const txt = visible(httpPlain)
       const select = /<label[^>]*>Which listing\?\s*<select[^>]*>([\s\S]*?)<\/select>/.exec(httpPlain)?.[1] ?? ""
-      return [!/with sample photos/.test(txt) && /photo spaces stay empty until you choose your photos/.test(txt) && !/>Sample photos</.test(httpPlain) && /No listing — preview a sample listing/.test(select) && /12 Pier Road, Seaview · \$615,000/.test(visible(select)) && /3 Harbor Lane/.test(select) && /<option value="[^"]*" selected="">12 Pier Road/.test(select), { select: visible(select).slice(0, 200) }]
+      return [!/with sample photos/.test(txt) && /photo spaces stay empty until you choose your photos/.test(txt) && !/>Sample[^<]*\bphotos</.test(httpPlain) && /No listing — preview a sample listing/.test(select) && /12 Pier Road, Seaview · \$615,000/.test(visible(select)) && /3 Harbor Lane/.test(select) && /<option value="[^"]*" selected="">12 Pier Road/.test(select), { select: visible(select).slice(0, 200) }]
     })
     await t("G5 POSITIVE · with the browser's sample photos the gallery claims them and draws them; [control] with no chooser handed in there is no 'Which listing?'", () => {
       if (typeof GV !== "function") throw new Error("GalleryView absent")

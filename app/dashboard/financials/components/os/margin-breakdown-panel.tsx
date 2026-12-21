@@ -29,6 +29,10 @@ interface MarginBreakdownPanelProps {
     revenue: number
     margin: number
   }[]
+  /** The last line's label. Optional by design: "Net Profit" for a caller whose deductions include operating
+   *  expenses; the brokerage books page passes its own words because its deductions are the ledger's payouts and
+   *  costs only, and its P&L card states net profit separately (wave 159 QZ, lane FQ5). */
+  netLabel?: string
 }
 
 export function MarginBreakdownPanel({
@@ -37,6 +41,7 @@ export function MarginBreakdownPanel({
   netMargin,
   netMarginTrend,
   bySource,
+  netLabel = "Net Profit",
 }: MarginBreakdownPanelProps) {
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat("en-US", {
@@ -128,8 +133,9 @@ export function MarginBreakdownPanel({
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">{item.label}</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm text-red-600">
-                      -{formatCurrency(item.value)}
+                    {/* A zero deduction is "$0", never "-$0" (wave 159 QZ, lane FQ5). */}
+                    <span className={`text-sm ${item.value > 0 ? "text-red-600" : "text-muted-foreground"}`}>
+                      {item.value > 0 ? `-${formatCurrency(item.value)}` : formatCurrency(item.value)}
                     </span>
                     {item.trend !== undefined && (
                       <Badge variant="outline" className="text-xs">
@@ -157,7 +163,7 @@ export function MarginBreakdownPanel({
           <div className="flex items-center justify-between p-3 rounded-lg bg-violet-50 border border-violet-200">
             <div className="flex items-center gap-2">
               <Percent className="h-4 w-4 text-violet-600" />
-              <span className="font-medium text-violet-800">Net Profit</span>
+              <span className="font-medium text-violet-800">{netLabel}</span>
             </div>
             <span className={`text-lg font-bold ${runningTotal >= 0 ? "text-violet-600" : "text-red-600"}`}>
               {formatCurrency(runningTotal)}

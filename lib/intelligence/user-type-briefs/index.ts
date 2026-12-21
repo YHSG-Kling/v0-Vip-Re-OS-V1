@@ -54,6 +54,10 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
       // the day's cached briefing) and appended LAST, so the day's top action is unchanged. A queue that could not be read
       // says so — it never reads as "nothing waiting".
       const approvals = brokerageId ? await agentApprovalsPriority({ userId, brokerageId }) : null
+      // WAVE 159 round QZ (fix lane FQ1): "Deals at risk" is COUNTED from the deals' health scores by the one band
+      // (lib/transactions/deal-health-band.ts) Deal Intelligence draws — it was the length of the AI briefing's own list, so the
+      // focus card said 0 above a deal the ring labelled "At Risk (67)". A read that fails says "Not checked", never 0.
+      const atRisk = brokerageId ? await agentDealsAtRisk({ userId, brokerageId }) : null
       return {
         userId: agent.user_id ?? agent.agent_id ?? userId,
         userType: "agent",
@@ -74,8 +78,9 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
         ],
         metrics: [
           { label: "Hot contacts", value: agent.hot_leads?.length ?? 0, href: "/crm?filter=hot" }, // QZ09: these are the agent's CONTACTS (an agent sees no lead KPI)
-          { label: "Deals at risk", value: agent.deals_at_risk?.length ?? 0, href: "/dashboard/transactions?risk=high" },
-          { label: "Tasks overdue", value: agent.tasks_overdue ?? 0, href: "/dashboard/overdue" },
+          // Both answer "Where it is stuck" (lens), so that question can never say "nothing stuck or overdue" beside them.
+          { lens: "stuck", label: "Deals at risk", value: atRisk === null ? "Not checked" : atRisk, href: "/dashboard/transactions?risk=high" },
+          { lens: "stuck", label: "Tasks overdue", value: agent.tasks_overdue ?? 0, href: "/dashboard/overdue" },
           // AI ISA manager: qualified handoffs from overnight awaiting first touch.
           ...(agent.isa_overnight && agent.isa_overnight.handoffs_total > 0
             ? [{ label: "ISA handoffs", value: agent.isa_overnight.handoffs_unclaimed, href: "/dashboard/agent" }] // QZ09: the handoff panel there, not the lead desk (it refuses an agent)
@@ -132,6 +137,27 @@ function emptyBrief(userId: string, userType: string, brokerageId: string | null
     priorities: [],
     metrics: [],
     generatedAt: new Date().toISOString(),
+  }
+}
+
+/** The agent's in-escrow deals that need attention by the one health band — null when the agent or the deals could not be
+ *  read (the caller says "Not checked"). Tenant and person come from the caller's session-derived seat. */
+async function agentDealsAtRisk(seat: { userId: string; brokerageId: string }): Promise<number | null> {
+  try {
+    const [{ createServiceClient }, { TRANSACTION_STATUSES_IN_ESCROW }, { dealNeedsAttention }] = await Promise.all([
+      import("@/lib/supabase/service"),
+      import("@/lib/transactions/transaction-status"),
+      import("@/lib/transactions/deal-health-band"),
+    ])
+    const svc = createServiceClient()
+    const { data: agents, error: agentError } = await svc.from("agents").select("id").eq("user_id", seat.userId).eq("brokerage_id", seat.brokerageId).limit(1)
+    if (agentError || !agents?.[0]?.id) return null
+    const { data: deals, error } = await svc.from("transactions").select("health_score")
+      .eq("brokerage_id", seat.brokerageId).eq("agent_id", agents[0].id).in("status", [...TRANSACTION_STATUSES_IN_ESCROW])
+    if (error || !deals) return null
+    return (deals as Array<{ health_score: number | null }>).filter((d) => dealNeedsAttention(d.health_score)).length
+  } catch {
+    return null // the brief still renders; the count reads "Not checked"
   }
 }
 

@@ -980,7 +980,10 @@ async function sectionE() {
   check("NO PUBLIC BUCKET · the artifact producer names no public-media bucket and stores only to GENERATED_DOCUMENT_BUCKET", prodSrc.length > 0 && publicNamed.length === 0 && /ARTIFACT_STORAGE_BUCKET = GENERATED_DOCUMENT_BUCKET/.test(prodSrc), publicNamed)
   check("POSITIVE CONTROL · the bucket scan sees a public bucket literal in a specimen", Object.keys(buckets.PUBLIC_MEDIA_BUCKETS).filter((b) => `host(svc, "video-assets", p)`.includes(`"${b}"`)).length === 1)
   const studio = stripComments(raw("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
-  check("ONE CREATE PATH · the Create → Book / Presentation panel is mounted on the Command tab of the existing Marketing Studio, beside the Content and Channel Command Center", /import\("\.\/components\/artifact-pdf-studio"\)/.test(studio) && /activeTab === "command" && <ArtifactPdfStudio \/>/.test(studio))
+  // round QZ pass 2 (lane FQ2): the panel is handed to the Command tab's catalog (createPanel), which draws it under its heading
+  // instead of under the whole catalog — the same rule (ONE mount, on the Command tab of the existing studio), the pin moved to
+  // the shape it has now, and it still refuses a second mount
+  check("ONE CREATE PATH · the Create → Book / Presentation panel is mounted on the Command tab of the existing Marketing Studio, beside the Content and Channel Command Center", /import\("\.\/components\/artifact-pdf-studio"\)/.test(studio) && /activeTab === "command" && <ContentCommandCenter [^>]*createPanel=\{<ArtifactPdfStudio \/>\}/.test(studio) && (studio.match(/<ArtifactPdfStudio \/>/g) ?? []).length === 1)
   const panel = stripComments(raw("app/dashboard/marketing/studio/components/artifact-pdf-studio.tsx"))
   check("the panel offers purpose, principal agent, audience and page size for both products, preview, download and approve", ["Purpose", "Principal agent", "Audience", "Page size", "Slide size", "Preview every page", "Download print-ready PDF", "Approve this file"].every((w) => panel.includes(w)))
 }

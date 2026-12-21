@@ -1,5 +1,6 @@
 "use client"
 
+import { plainAiOffLine } from "@/lib/ai/ai-error"
 import { useEffect, useState, useTransition } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -115,7 +116,7 @@ export function WeeklyPlanWidget({ agentId }: Props) {
           <div role="status" className="text-sm text-muted-foreground text-center py-4 space-y-2">
             <p>This week&apos;s plan could not be written right now. Nothing was changed.</p>
             {unavailableReason && unavailableReason !== "This week's plan could not be written right now." && (
-              <p className="text-xs">{unavailableReason}</p>
+              <p className="text-xs" data-ai-off={plainAiOffLine(unavailableReason) ? "" : undefined}>{plainAiOffLine(unavailableReason) ?? unavailableReason}</p>
             )}
             <Button size="sm" variant="outline" onClick={() => load()}>
               Try again

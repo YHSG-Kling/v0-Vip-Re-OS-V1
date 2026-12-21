@@ -48,15 +48,18 @@ export function NetworkBenchmarksCard() {
         </span>
       </div>
       <Card className="p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span>{view?.optedIn ? "You contribute anonymized aggregates (no records, no names)." : "You are not contributing. You still see the network benchmarks."}</span>
-          <Button size="sm" variant="outline" disabled={pending || !view} onClick={toggle}>{view?.optedIn ? "Stop contributing" : "Contribute anonymized aggregates"}</Button>
+        {/* Wraps at 360 / 390 (the round-QZ review measured the button's right edge at 404px on a 390 screen). */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="min-w-0">{view?.optedIn ? "You contribute anonymized aggregates (no records, no names)." : "You are not contributing. You still see the network benchmarks."}</span>
+          <Button size="sm" variant="outline" className="h-auto min-h-touch max-w-full whitespace-normal text-left" disabled={pending || !view} onClick={toggle}>{view?.optedIn ? "Stop contributing" : "Contribute anonymized aggregates"}</Button>
         </div>
         {error && <div className="text-xs text-red-700">{error}</div>}
         {view && view.rows.length === 0 ? <div className="text-xs text-muted-foreground">No measurable activity yet.</div> : view?.rows.slice(0, 24).map((r) => (
-          <div key={`${r.metric}|${r.segment}`} className="flex justify-between gap-2 text-xs">
-            <span className="truncate">{plainLabel(METRIC_LABEL, r.metric)} · {segmentWords(r.segment)}</span>
-            <span className="tabular-nums">you {pct(r.own?.rate)}{r.own ? ` (n=${r.own.sample})` : ""} · network {r.network ? `${pct(r.network.rate)} (${r.network.tenantCount} brokerages)` : "suppressed"}</span>
+          // The metric's name wraps on a phone rather than ending in "…" (the round-QZ review read "Contacts who go on to
+          // transact · FL" cut off at 360 / 390): the figures drop under it there and sit beside it from 640px.
+          <div key={`${r.metric}|${r.segment}`} className="flex flex-col gap-0.5 text-xs sm:flex-row sm:justify-between sm:gap-2">
+            <span className="min-w-0">{plainLabel(METRIC_LABEL, r.metric)} · {segmentWords(r.segment)}</span>
+            <span className="tabular-nums sm:shrink-0">you {pct(r.own?.rate)}{r.own ? ` (n=${r.own.sample})` : ""} · network {r.network ? `${pct(r.network.rate)} (${r.network.tenantCount} brokerages)` : "suppressed"}</span>
           </div>
         ))}
       </Card>

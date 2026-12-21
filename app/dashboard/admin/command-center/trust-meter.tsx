@@ -29,7 +29,7 @@ export function TrustMeter({
     return (
       <Card className="p-4 mb-4">
         <h2 className="text-sm font-semibold">Manager trust — your decisions, counted</h2>
-        <p className="mt-1 text-xs text-muted-foreground">No approvals or rejections counted yet — every decision you make on the queue below builds each manager&apos;s record.</p>
+        <p className="mt-1 text-xs text-muted-foreground">No approvals or rejections counted yet — every decision you make in the approval queue builds each manager&apos;s record.</p>
       </Card>
     )
   }

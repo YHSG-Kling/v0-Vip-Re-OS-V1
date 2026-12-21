@@ -152,12 +152,20 @@ console.log("\n── trackReferral's four capabilities live on the wired path �
   check("[2/4] referred_lead_id has a caller-facing parameter",
     /referredLeadId\?:\s*string/.test(ACTIONS))
   check("…and the insert writes it (action passes it, survivor writes it)",
-    /referredLeadId:\s*params\.referredLeadId \?\? null/.test(ACTIONS) && /referred_lead_id:\s*input\.referredLeadId \?\? null/.test(RECORD))
+    // RULE, not spelling (§2): the caller's referredLeadId is read and reaches the insert — directly, or through the
+    // local createReferral keeps (since 2026-12-21 a referred person landed as a lead can fill it too).
+    (/referredLeadId:\s*params\.referredLeadId \?\? null/.test(ACTIONS) ||
+      (/referredLeadId[^=\n]*=\s*params\.referredLeadId \?\? null/.test(ACTIONS) && /insertReferralRecord\(db, \{[\s\S]{0,400}?\breferredLeadId\b/.test(ACTIONS))) &&
+    /referred_lead_id:\s*input\.referredLeadId \?\? null/.test(RECORD))
 
   check("[3/4] a partner-less referral is expressible",
-    /partnerId\?:\s*string/.test(ACTIONS) && /partner_id:\s*params\.partnerId \?\? null/.test(ACTIONS))
+    // A missing partner is written as null. Since 2026-12-21 a referral still needs a referrer — a current customer
+    // (referrerContactId) when there is no partner — but the partner itself stays optional.
+    /partnerId\?:\s*string/.test(ACTIONS) &&
+    (/partner_id:\s*params\.partnerId \?\? null/.test(ACTIONS) ||
+      (/const partnerIdIn = \(params\.partnerId \?\? ""\)\.trim\(\) \|\| null/.test(ACTIONS) && /partnerId:\s*partnerIdIn/.test(ACTIONS))))
   check("…and the partner counter is skipped when there is no partner",
-    /if \(params\.partnerId\) \{[\s\S]{0,600}?increment_referral_received/.test(ACTIONS))
+    /if \((?:params\.partnerId|partnerIdIn)\) \{[\s\S]{0,600}?increment_referral_received/.test(ACTIONS))
 
   // ASSERT THE RULE, NOT THE SPELLING (CLAUDE.md §2). This used to match the
   // literal `closed_at: status === "closed" ? … : null`, so it was pinned to one
@@ -169,8 +177,13 @@ console.log("\n── trackReferral's four capabilities live on the wired path �
   // The rule is: creating a referral in the WON terminal stamps the completion
   // columns, and creating it anywhere else leaves them null.
   {
-    const create = ACTIONS.slice(ACTIONS.indexOf("export async function createReferral"))
-    const insert = create.slice(0, create.indexOf(".select(\"id\")"))
+    // BLIND SPOT FIXED (2026-12-21): this used to slice createReferral up to its first `.select("id")`. createReferral
+    // had none, so the slice ran on into updateReferralStatus and the check read THAT function's terminal branch —
+    // never the insert. The closed-on-arrival rule lives in the survivor the action calls (lib/referrals/
+    // referral-record.ts::insertReferralRecord, the tombstone in createReferral says so), so the check reads it there
+    // and also requires createReferral to route through it.
+    const recordFn = RECORD.slice(RECORD.indexOf("export async function insertReferralRecord"))
+    const insert = /insertReferralRecord\s*\(/.test(ACTIONS.slice(ACTIONS.indexOf("export async function createReferral"))) ? recordFn : ""
     const terminalBranch = /status === (?:REFERRAL_TERMINAL_WON|"closed")/.test(insert)
     check("[4/4] a referral created already closed is stamped closed_at",
       terminalBranch && /closed_at/.test(insert) && /null/.test(insert))

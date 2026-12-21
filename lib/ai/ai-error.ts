@@ -56,6 +56,18 @@ export function friendlyAiError(err: unknown, fallback = "AI generation failed. 
   return msg || fallback
 }
 
+/** The ONE plain line an agent's home shows when AI is off for an infrastructure reason (a missing key or an unfunded gateway)
+ *  — wave 159 round QZ, fix lane FQ1: the Weekly Plan and the Gameplan each printed "AI is not configured — the AI gateway API key
+ *  is missing or invalid", a platform detail the reader can do nothing about, twice on one page. The actions still return
+ *  friendlyAiError's words (their callers and receipts read them); a screen turns them into this line, once. */
+export const AI_PLANNING_OFF = "AI planning is off for your brokerage right now — your admin can ask support to turn it on."
+
+/** PURE — AI_PLANNING_OFF when a stated reason is a config or billing failure, else null (a content error is shown as given). */
+export function plainAiOffLine(reason: string | null | undefined): string | null {
+  if (!reason) return null
+  return isAiConfigError(reason) || isAiBillingError(reason) ? AI_PLANNING_OFF : null
+}
+
 function errMessage(err: unknown): string {
   if (!err) return ""
   if (typeof err === "string") return err

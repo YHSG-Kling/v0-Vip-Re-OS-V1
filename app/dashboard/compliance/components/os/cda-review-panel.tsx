@@ -217,7 +217,8 @@ export function CdaReviewPanel() {
         <div className="flex items-center justify-between">
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheck className="h-5 w-5 text-muted-foreground" />
-            CDA Approval Queue
+            {/* Spelled out once (lane FQ5: "CDA" was never explained on the page). */}
+            Commission disbursement authorizations (CDA)
           </CardTitle>
           <div className="flex items-center gap-2">
             {submitted.length > 0 && <Badge className="bg-orange-700 text-white">{submitted.length} Pending</Badge>}
@@ -238,7 +239,7 @@ export function CdaReviewPanel() {
             <div className="rounded-full bg-green-500/10 p-3 mb-3">
               <ShieldCheck className="h-6 w-6 text-green-600" />
             </div>
-            <p className="text-sm text-muted-foreground">No CDAs awaiting review, signature or delivery</p>
+            <p className="text-sm text-muted-foreground">No commission disbursement authorization is waiting for review, signature or delivery.</p>
           </div>
         ) : (
           <>

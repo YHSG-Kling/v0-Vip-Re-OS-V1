@@ -198,7 +198,7 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               rows={3}
-              placeholder='e.g. "Can we lower the price? Showings have slowed down."'
+              placeholder='e.g. "Could we review the price together?"'
             />
             <Input
               value={newPrice}

@@ -47,17 +47,28 @@ export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[]
     })
   }
 
+  // Nothing granted collapses to ONE line (wave 159 round QZ, fix lane FQ1 — "if there is nothing new, then dont show those
+  // sections"; at 390 the empty card's icon shrank to a dot beside its description).
+  if (grants.length === 0) {
+    return (
+      <p className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm text-muted-foreground" data-earned-autonomy-empty="">
+        <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        <span><span className="font-medium text-foreground">Earned autonomy:</span> nothing granted yet. When the team earns a move (10 straight deal-file approvals, 20 straight marketing approvals — zero declines), it proposes the grant on the feed.</span>
+      </p>
+    )
+  }
+
   return (
     <Card className="border-l-4 border-l-emerald-500">
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <CardTitle className="text-lg">Earned autonomy</CardTitle>
             <CardDescription>
               Standing moves you granted from your own approval history — every act stays on the policy ledger; revoke any time
             </CardDescription>
           </div>
-          <ShieldCheck className="h-5 w-5 text-emerald-600" />
+          <ShieldCheck aria-hidden="true" className="h-5 w-5 shrink-0 text-emerald-600" />
         </div>
       </CardHeader>
       <CardContent>

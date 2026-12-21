@@ -329,8 +329,11 @@ async function main() {
     check("QZ01 NEGATIVE POSITIVE CONTROL: a single withheld area keeps its own sentence (\"… is not shown in this view\")", new RegExp(`${EXC.EXCEPTION_CATEGORIES[keys[1]].label} is not shown in this view`).test(one))
   } else for (const n of ["one sentence", "control"]) check(`QZ01 POSITIVE withheld areas — ${n}`, false, absent("ExceptionsFirstPanel"))
   const panel = code("app/dashboard/admin/command-center/exceptions-first-panel.tsx")
-  check("QZ01 POSITIVE the decision rail stays in view beside the work column (sticky on wide screens), and the trust card sits in the page gutter",
-    /className="order-3 min-w-0 xl:sticky xl:top-4 xl:order-none"/.test(panel) && /<div className="mx-6 mt-4"><TrustMeter /.test(ccPageCode))
+  // Pin moved with the layout (wave 159 round QZ, fix lane FQ1): the sticky rail sat in its own grid column, which left a blank
+  // column at >=1280 once the rail ended. The rail now floats right beside the work column at xl and the column runs full width
+  // below it — same assertion: the rail sits BESIDE the work column on wide screens (and in reading order on a phone).
+  check("QZ01 POSITIVE the decision rail sits beside the work column on wide screens (floated right at xl), and the trust card sits in the page gutter",
+    /className="min-w-0 xl:float-right xl:ml-6 xl:w-\[25rem\] 2xl:w-\[27rem\]"/.test(panel) && /<div className="mx-6 mt-4"><TrustMeter /.test(ccPageCode))
   const shell = code("app/components/layout/app-shell.tsx")
   // The footer and the clearance must follow the PAGE, not main's first screen: inside the h-full wrapper, after {children}.
   // (stripComments leaves a JSX comment's braces — `{}` — so empty brace pairs between the elements are allowed.)

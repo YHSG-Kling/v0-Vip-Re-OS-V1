@@ -34,9 +34,15 @@ interface PolicyReportingPanelProps {
   totalViolations: number
   criticalViolations: number
   totalCommunications: number
+  /**
+   * false = nothing was reviewed in the window (lib/compliance/review-coverage.ts): no Export of an unmeasured report, and one
+   * sentence instead of four zero tiles (lane FQ5). Omitted ⇒ measured (the old behaviour).
+   */
+  measured?: boolean
 }
 
 export function PolicyReportingPanel({
+  measured = true,
   complianceRate,
   totalViolations,
   criticalViolations,
@@ -126,7 +132,13 @@ export function PolicyReportingPanel({
             <FileText className="h-5 w-5 text-muted-foreground" />
             Policy & Reporting
           </CardTitle>
-          <Button variant="outline" size="sm" onClick={handleGenerateReport} disabled={isGenerating}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleGenerateReport}
+            disabled={isGenerating || !measured}
+            aria-describedby={measured ? undefined : "policy-export-none"}
+          >
             {isGenerating ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
@@ -139,7 +151,13 @@ export function PolicyReportingPanel({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {!measured && (
+          <p id="policy-export-none" className="text-sm text-muted-foreground" data-testid="policy-nothing-to-report">
+            Nothing to export yet — no communication was reviewed and no violation was logged in the last 30 days.
+          </p>
+        )}
         {/* Quick Stats */}
+        {measured && (
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-lg bg-muted/50 p-3">
             <div className="flex items-center justify-between">
@@ -175,6 +193,7 @@ export function PolicyReportingPanel({
             </div>
           </div>
         </div>
+        )}
 
         {/* Load Extended Stats */}
         {!stats ? (

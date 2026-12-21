@@ -604,7 +604,9 @@ function staticLayer(): void {
     check("SURVIVOR-REFERRAL-WRITER", "the referral writers are still present and still validate",
       /export\s+async\s+function\s+createReferral\s*\(/.test(S.referralWriter) &&
       /export\s+async\s+function\s+updateReferralStatus\s*\(/.test(S.referralWriter) &&
-      /captureContact\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
+      // owner 2026-12-21: the referred person lands as a LEAD (landReferredPerson), never captured as a contact on the spot
+      /landReferredPerson\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
+      !/captureContact\s*\(/.test(functionBody(S.referralWriter, "createReferral")) &&
       /isReferralStatus\s*\(/.test(functionBody(S.referralWriter, "updateReferralStatus")))
 
     // ── NOTHING THE DUPLICATES CARRIED WAS LOST ────────────────────────────

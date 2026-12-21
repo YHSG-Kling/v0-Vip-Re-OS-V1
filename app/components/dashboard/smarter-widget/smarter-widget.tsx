@@ -23,6 +23,7 @@ export function SmarterWidget() {
 
   if (loading) return null
   if (!digest || digest.metrics.length === 0) return null
+  const shown = digest.metrics.slice(0, 3)
 
   return (
     <Card className="border-purple-200 bg-gradient-to-br from-purple-50/40 to-blue-50/30">
@@ -47,8 +48,10 @@ export function SmarterWidget() {
         </div>
       </CardHeader>
       <CardContent>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {digest.metrics.slice(0, 3).map((m) => (
+        {/* The row is as wide as the tiles it HAS (wave 159 round QZ, lane R1 — the agent home's band held one tile at the left
+            of a wide blank strip): one tile spans it, two split it, three share it. */}
+        <div className={`grid gap-2 ${shown.length >= 3 ? "grid-cols-2 sm:grid-cols-3" : shown.length === 2 ? "grid-cols-2" : ""}`.trim()} data-smarter-tiles={shown.length}>
+          {shown.map((m) => (
             <MetricTile key={m.key} metric={m} />
           ))}
         </div>

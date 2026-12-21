@@ -559,7 +559,10 @@ async function z06Gallery() {
       const raw0 = t.build()
       const v = D.validateDesignStructure(raw0, BRANDS[b])
       if (!v.ok) bad.push(`${t.id}@${b.slice(0, 1)} SAVE ${v.errors[0]}`)
-      const q = panelOf(filledLocally(raw0, LISTING_FACTS[b].id), BRANDS[b], { listing: LISTING_FACTS[b], facts: { market: MARKET } })
+      // (round QZ pass 2, lane FQ2: a template is filled from the design the store CREATES for that kit — createDesign hides the logo
+      // slots of a kit with no logo (designWithoutMissingLogo), and the print check now names a SHOWN empty logo slot, which the export
+      // always refused. The assertion — zero findings — is unchanged.)
+      const q = panelOf(filledLocally(typeof D.designWithoutMissingLogo === "function" ? D.designWithoutMissingLogo(raw0, BRANDS[b]) : raw0, LISTING_FACTS[b].id), BRANDS[b], { listing: LISTING_FACTS[b], facts: { market: MARKET } })
       reports++
       for (const f of q.findings) bad.push(`${t.id}@${b.slice(0, 1)} p${f.page} ${f.level} ${f.code}`)
       if (q.more) bad.push(`${t.id}@${b.slice(0, 1)} …${q.more} more`)

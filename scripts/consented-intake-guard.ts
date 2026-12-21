@@ -88,7 +88,7 @@ function seed(): MemClient {
     users: [],
     qr_codes: [{ id: QR_A, brokerage_id: A, agent_id: AGENT_A, slug: "spring" }, { id: QR_B, brokerage_id: B, agent_id: AGENT_B, slug: "beta" }],
     contacts: [],
-    leads: [{ id: LEAD_A, brokerage_id: A, first_name: "Jane", last_name: "Doe", email: "jane.doe@example.com", phone: "+15125550100", phone_digits: "5125550100", contact_id: null, is_active: true, lifecycle_state: "raw" }],
+    leads: [{ id: LEAD_A, brokerage_id: A, first_name: "Jane", last_name: "Doe", email: "jane.doe@example.com", phone: "+15125550100", phone_digits: "15125550100", contact_id: null, is_active: true, lifecycle_state: "raw" }],
     contact_consent_events: [], lead_enrichment_queue: [], manager_signals: [], agent_action_ledger: [], lifecycle_events: [], manager_completions: [],
     person_identities: [], person_identity_evidence: [], lead_score_history: [], assignment_rules: [], transactions: [],
     activities: [], notifications: [], protected_research_attributes: [],
@@ -347,6 +347,44 @@ async function main() {
     const engaged3: any[] = []
     const h3 = await ms.answerConsentedIntake(asSignal(null, "c-z", "k"), { brokerageId: A, supabase: shut as never }, { engage: async (p: any) => { engaged3.push(p); return { success: true, channel: "email" } } })
     check("FAIL CLOSED: an unreadable consent record engages NOTHING and says so (nobody checked never reads as allowed)", engaged3.length === 0 && /could not be read/.test(h3 ?? ""), h3 ?? "")
+  }
+
+  // ── owner 2026-12-21: "when a lead fills out one of the forms, they should be classified as a contact not a lead" ──
+  // THE REAL MATCHER findOpenLeadsForPerson on rows shaped like the LIVE table (leads.phone_digits is GENERATED as
+  // regexp_replace(phone, '\D', '', 'g'), so "+1 (555) 010-2233" stores 15550102233 — the fixture above used to hold the
+  // 10-digit form, which hid a lead the old `phone_digits.eq.<10 digits>` match could never close). The same predicates
+  // were run live on hrvaqgvukzxfskkcrwbt in a rolled-back block on 2026-12-21: old phone match 0, new 1; escaped email 1,
+  // unescaped 2; secondary phone 1; the other tenant's identical person 0.
+  console.log("\n[owner 2026-12-21 — a lead who fills out a form is closed onto the contact: every email, both phones, either side]")
+  {
+    const L1 = "11111111-1111-4111-8111-111111111111", L2 = "22222222-2222-4222-8222-222222222222"
+    const L3 = "33333333-3333-4333-8333-333333333333", L4 = "44444444-4444-4444-8444-444444444444"
+    const liveDigits = (p: string | null) => String(p ?? "").replace(/\D/g, "")
+    const lead = (id: string, b: string, email: string, phone: string, phone_secondary: string | null, contact_id: string | null) =>
+      ({ id, brokerage_id: b, email, phone, phone_secondary, phone_digits: liveDigits(phone), contact_id })
+    const m = memSupabase({ leads: [
+      lead(L1, A, "Jane_Doe@Example.com", "+1 (555) 010-2233", null, null),
+      lead(L2, A, "JaneXDoe@example.com", "555.010.9999", "(555) 010-4455", null),
+      lead(L3, B, "jane_doe@example.com", "5550102233", null, null),
+      lead(L4, A, "jane_doe@example.com", "5550102233", null, "already-a-contact"),
+    ] })
+    const find = (emails: Array<string | null>, phones: Array<string | null>) => cap.findOpenLeadsForPerson(m as never, { brokerageId: A, emails, phones })
+    check("FIXTURE IS LIVE-TRUE: phone_digits keeps the leading 1, exactly as the live generated column does",
+      (m.tables.leads as any[]).find((l) => l.id === L1)?.phone_digits === "15550102233")
+    const byEmail = await find(["jane_doe@example.com"], [])
+    check("email: case-insensitive, the underscore escaped (JaneXDoe is NOT matched), the other tenant and a converted lead excluded",
+      JSON.stringify(byEmail.ids) === JSON.stringify([L1]), JSON.stringify(byEmail.ids))
+    const byPhone = await find([], ["555-010-2233"])
+    check("phone: a lead stored as +1 (555) 010-2233 (11 digits) IS closed by a 10-digit form phone", JSON.stringify(byPhone.ids) === JSON.stringify([L1]), JSON.stringify(byPhone.ids))
+    const bySecondary = await find([], ["5550104455"])
+    check("phone: the LEAD's second phone matches (both phones count when both are listed)", JSON.stringify(bySecondary.ids) === JSON.stringify([L2]), JSON.stringify(bySecondary.ids))
+    const bothSides = await find([null], ["(555) 010-9999", "1-555-010-2233"])
+    check("phone: every phone on the CONTACT is tried (its primary and its secondary)", [...bothSides.ids].sort().join() === [L1, L2].sort().join(), JSON.stringify(bothSides.ids))
+    const nothing = await find(["not-an-email", null], ["12345", ""])
+    check("CONTROL: no usable email or phone matches nothing and reads nothing as a match", nothing.ids.length === 0 && nothing.warnings.length === 0)
+    const refused = memSupabase({ leads: [] }, { refuse: { leads: "permission denied" } } as never)
+    const r = await cap.findOpenLeadsForPerson(refused as never, { brokerageId: A, emails: ["jane_doe@example.com"], phones: ["5550102233"] })
+    check("FAIL CLOSED: a refused read closes nothing and SAYS so (never a silent empty)", r.ids.length === 0 && r.warnings.length >= 2, JSON.stringify(r.warnings))
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail ? ` — ${fails.join(" | ")}` : ""}`)

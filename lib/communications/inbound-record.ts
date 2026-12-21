@@ -212,6 +212,16 @@ export async function recordInboundCommunication(
       canonical = p.type === "contact" ? { kind: "contact", id: p.id } : { kind: "lead", id: p.id }
     }
 
+    // A REFERRED lead reaching out to the agent directly is the one moment a referral becomes a contact — with no consent
+    // (owner, 2026-12-21: "they are only a contact with no consent if the referral contacts the agent directly"). Any other
+    // lead, or a capture that refuses, is recorded on the lead exactly as before.
+    if (canonical?.kind === "lead") {
+      const { promoteReferralLeadOnDirectContact } = await import("@/lib/referrals/referred-person")
+      const promoted = await promoteReferralLeadOnDirectContact(svc, { brokerageId: brokerageId!, leadId: canonical.id, agentIdHint: input.agentId ?? null })
+      warnings.push(...promoted.warnings)
+      if (promoted.contactId) canonical = { kind: "contact", id: promoted.contactId }
+    }
+
     if (canonical?.kind === "lead") {
       return await recordOnLeadHistory(svc, { ...input, provider, body, receivedAt }, brokerageId!, canonical.id, ref, derived)
     }

@@ -24,11 +24,14 @@ import {
   type ListingMetrics,
 } from "@/lib/portal/seller-context-presentation"
 import { usdOrNAOnNullish as formatPrice } from "@/lib/format/money"
-import { listingMarketLine } from "@/app/components/features/portal/portal-facts"
+import { listingMarketLine, sellerListingActivity, type ActivityCount, type SellerListingActivity } from "@/app/components/features/portal/portal-facts"
 
 interface ListingStatsCardProps {
   listing: ListingData | null
   metrics: ListingMetrics | null
+  /** The seller's three counts as the page already judged them (seller-home.tsx: the live showings read, a refused rollup
+   *  read) — so the card and the sentence beside it can never disagree. Absent: judged here from `metrics` alone. */
+  activity?: SellerListingActivity
   contactId: string
   /** optional by design: the skeleton branch below is for a future
    *  client-driven refresh — the only caller, seller-home.tsx, is a Server
@@ -40,6 +43,7 @@ interface ListingStatsCardProps {
 export function ListingStatsCard({
   listing,
   metrics,
+  activity,
   contactId,
   isLoading = false,
 }: ListingStatsCardProps) {
@@ -80,6 +84,10 @@ export function ListingStatsCard({
   // (portal-facts.ts listingMarketLine over lib/listings/compute-dom.ts): the MLS live date and the days since it, the
   // planned date said as planned, and NO count at all when no live date is known.
   const market = listingMarketLine(listing)
+  // WAVE 159 round QZ (lane FQ3): a count nobody took printed as 0 — "0 views · 0 showings · 0 inquiries" six weeks in, from a
+  // listing_metrics rollup no one had written, beside "buyers are seeing it". Each count now says what it is: the number when
+  // it was measured, "Not measured" when there is no rollup, "Unavailable" when the read was refused (portal-facts.ts).
+  const counts = activity ?? sellerListingActivity({ metrics, daysOnMarket: market.days })
 
   // Determine banner color based on status
   const isUnderContract = listing.listing_status === "under_contract" || listing.listing_status === "pending"
@@ -125,21 +133,9 @@ export function ListingStatsCard({
 
           {/* Metrics */}
           <div className="flex flex-wrap items-center gap-6">
-            <MetricBadge
-              icon={Eye}
-              label="Views"
-              value={metrics?.total_views ?? 0}
-            />
-            <MetricBadge
-              icon={Users}
-              label="Showings"
-              value={metrics?.showing_count ?? 0}
-            />
-            <MetricBadge
-              icon={TrendingUp}
-              label="Inquiries"
-              value={metrics?.inquiry_count ?? 0}
-            />
+            <MetricBadge icon={Eye} label="Views" count={counts.views} />
+            <MetricBadge icon={Users} label="Showings" count={counts.showings} />
+            <MetricBadge icon={TrendingUp} label="Inquiries" count={counts.inquiries} />
             <Button variant="outline" asChild>
               <Link href={`/portal/${contactId}/listing`}>
                 View Details
@@ -156,17 +152,21 @@ export function ListingStatsCard({
 function MetricBadge({
   icon: Icon,
   label,
-  value,
+  count,
 }: {
   icon: any
   label: string
-  value: number
+  count: ActivityCount
 }) {
   return (
-    <div className="text-center">
+    <div className="text-center" data-activity-count={count.state}>
       <div className="flex items-center justify-center gap-1.5">
         <Icon className="h-4 w-4 text-muted-foreground" />
-        <span className="text-xl font-semibold">{value.toLocaleString()}</span>
+        {count.state === "measured" ? (
+          <span className="text-xl font-semibold">{count.value.toLocaleString("en-US")}</span>
+        ) : (
+          <span className="text-sm font-medium text-muted-foreground">{count.state === "unavailable" ? "Unavailable" : "Not measured"}</span>
+        )}
       </div>
       <p className="text-xs text-muted-foreground">{label}</p>
     </div>

@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { uploadBusinessCard, getRecentScans, confirmBusinessCardScan } from "@/app/actions/business-card/business-card-actions"
-import { createPartner, createReferral } from "@/app/actions/referrals/referral-actions"
+import { createPartner } from "@/app/actions/referrals/referral-actions"
 import { enrollContactInSequence, listCampaignSequences } from "@/app/actions/campaign-sequences"
 import { createClient } from "@/lib/supabase/client"
 import { useToast } from "@/hooks/use-toast"
@@ -443,28 +443,22 @@ export default function BusinessCardsPage() {
     setReferralSubmitting(true)
     try {
       // Step 1: create the partner record, get back its id
-      const partnerResult = await createPartner({
+      await createPartner({
         partnerName: postScanContact.name,
         partnerType: referralPartnerType,
         agreementType: "informal",
         notes: referralNotes.trim() || undefined,
       })
 
-      // Step 2: log the referral, linking the scanned contact as the referred person
-      // createPartner returns { id } — that id is the referral_partners row UUID
-      const [firstName, ...rest] = postScanContact.name.trim().split(" ")
-      await createReferral({
-        partnerId: partnerResult.id,
-        referralSource: "business_card_scan",
-        referredPerson: {
-          firstName: firstName ?? undefined,
-          lastName: rest.join(" ") || undefined,
-          email: postScanContact.email || undefined,
-        },
-      })
+      // TOMBSTONE (owner, 2026-12-21): a createReferral() call stood here and logged the scanned card holder as the
+      // person REFERRED by the partner record made from that same card — one person as both ends of a referral, and a
+      // bump to the partner's referrals-received counter for a referral nobody made. "They are only referrals if the
+      // current customer gives the business their name … or some other agent provides us the referrals info." The card
+      // holder is the PARTNER (the row above); their referrals are recorded when they send one, through the referral
+      // pipeline's "Referred by" picker (app/dashboard/referrals/components/os/referral-pipeline-panel.tsx).
 
       setReferralDone(true)
-      toast({ title: "Referral partner added! Check your referral pipeline." })
+      toast({ title: "Referral partner added. Their referrals can be logged from the referral pipeline." })
       setTimeout(dismissSheet, 1200)
     } catch {
       toast({ title: "Failed to create referral partner. Please try again.", variant: "destructive" })

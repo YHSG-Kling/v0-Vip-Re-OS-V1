@@ -358,7 +358,7 @@ function captureIdentityKeys(p: { email?: string | null; phone?: string | null }
  * the submission into whichever contact scored best). FAIL CLOSED: a refused read THROWS — "nobody checked" must never become
  * "no match" and a second contact for a person already in the book (the defect lib/kernel/open-house.ts guarded against).
  */
-async function findCaptureCandidates(supabase: CaptureClient, brokerageId: string, p: { email?: string | null; phone?: string | null }): Promise<Array<Record<string, any>>> {
+export async function findCaptureCandidates(supabase: CaptureClient, brokerageId: string, p: { email?: string | null; phone?: string | null }): Promise<Array<Record<string, any>>> {
   const keys = captureIdentityKeys(p)
   const byId = new Map<string, Record<string, any>>()
   const reads: Array<{ what: string; q: any }> = []
@@ -1198,6 +1198,80 @@ async function withRequestClientEvidence(params: ConsentedIntakeParams): Promise
   }
 }
 
+/** PURE — the 10-digit NANP form of a phone (a leading 1 dropped), or null when it is not one. */
+function tenDigitPhone(p: string | null | undefined): string | null {
+  const d = String(p ?? '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '')
+  return d.length === 10 ? d : null
+}
+
+
+/**
+ * THE one lead-closure loop: each open lead is carried and linked onto the contact (carryLeadHistoryToContact), marked
+ * inactive (deactivateLead — owner: "old lead needs to be marked as unactive"), and a referral that named it as
+ * referred_lead_id now names the contact too, so the referral pipeline follows the person. Two callers: the consented
+ * capture's step (b) below (a lead who fills out a form), and lib/referrals/referred-person.ts (a referred lead who
+ * contacts the agent directly). A refusal is a warning; it never throws and never undoes the contact.
+ */
+export async function closeLeadsOntoContact(
+  svc: IntakeClient,
+  input: { brokerageId: string; contactId: string; leadIds: string[] },
+): Promise<{ closed: string[]; warnings: string[] }> {
+  const out = { closed: [] as string[], warnings: [] as string[] }
+  const ids = [...new Set(input.leadIds.filter(Boolean))]
+  if (ids.length === 0) return out
+  const { carryLeadHistoryToContact } = await import('@/lib/contact-promotion/history-carry')
+  const { deactivateLead } = await import('@/lib/contact-promotion/lead-deactivator')
+  for (const leadId of ids) {
+    const carried = await carryLeadHistoryToContact(svc, { leadId, contactId: input.contactId, brokerageId: input.brokerageId })
+    if (!carried.linked) { out.warnings.push(`lead ${leadId} NOT closed onto the contact: ${carried.warnings.join('; ')}`); continue }
+    const off = await deactivateLead(svc, leadId)
+    if (!off.success) out.warnings.push(`lead ${leadId} linked but not deactivated: ${off.error ?? 'unknown'}`)
+    out.closed.push(leadId)
+    const { error } = await svc.from('referrals').update({ referred_contact_id: input.contactId })
+      .eq('brokerage_id', input.brokerageId).eq('referred_lead_id', leadId).is('referred_contact_id', null)
+    if (error) out.warnings.push(`referral for lead ${leadId} not re-pointed at the contact: ${error.message}`)
+  }
+  return out
+}
+
+/**
+ * THE C2 MATCH — the OPEN leads (contact_id NULL) in this brokerage that are THIS person, so a lead who fills out a form is
+ * closed onto the contact (owner, 2026-12-21: "when a lead fills out one of the forms, they should be classified as a
+ * contact not a lead"; 2026-12: "phones should be included if they both are listed").
+ *   - email: case-insensitive (the contact dedupe's own escape), confirmed exactly here;
+ *   - phone: leads.phone_digits is a GENERATED all-digits column, so "+1 555…" is stored as 11 digits — both forms match;
+ *   - the lead's phone_secondary has no digits column: an in-order digit pattern narrows it and the digits are confirmed here.
+ * Never throws: a refused read is a warning and closes nothing (the contact is unaffected).
+ */
+export async function findOpenLeadsForPerson(
+  svc: IntakeClient,
+  input: { brokerageId: string; emails: ReadonlyArray<string | null | undefined>; phones: ReadonlyArray<string | null | undefined> },
+): Promise<{ ids: string[]; warnings: string[] }> {
+  const ids = new Set<string>()
+  const warnings: string[] = []
+  const emails = [...new Set(input.emails.map((e) => String(e ?? '').trim().toLowerCase()).filter((e) => e.includes('@')))]
+  const phones = [...new Set(input.phones.map(tenDigitPhone).filter((d): d is string => d !== null))]
+  for (const e of emails) {
+    const { data, error } = await svc.from('leads').select('id, email').eq('brokerage_id', input.brokerageId).is('contact_id', null)
+      .ilike('email', e.replace(/[\\%_]/g, (c) => `\\${c}`)).limit(5)
+    if (error) { warnings.push(`open-lead email read refused (no lead closed by email): ${error.message}`); continue }
+    for (const r of (data ?? []) as Array<{ id: string; email: string | null }>) if ((r.email ?? '').trim().toLowerCase() === e) ids.add(r.id)
+  }
+  if (phones.length) {
+    const { data, error } = await svc.from('leads').select('id').eq('brokerage_id', input.brokerageId).is('contact_id', null)
+      .in('phone_digits', [...phones, ...phones.map((d) => `1${d}`)]).limit(10)
+    if (error) warnings.push(`open-lead phone read refused (no lead closed by phone): ${error.message}`)
+    for (const r of (data ?? []) as Array<{ id: string }>) ids.add(r.id)
+    for (const d of phones) {
+      const { data: sec, error: secErr } = await svc.from('leads').select('id, phone_secondary').eq('brokerage_id', input.brokerageId)
+        .is('contact_id', null).ilike('phone_secondary', `%${d.split('').join('%')}`).limit(5)
+      if (secErr) { warnings.push(`open-lead secondary-phone read refused: ${secErr.message}`); continue }
+      for (const r of (sec ?? []) as Array<{ id: string; phone_secondary: string | null }>) if (tenDigitPhone(r.phone_secondary) === d) ids.add(r.id)
+    }
+  }
+  return { ids: [...ids], warnings }
+}
+
 /**
  * THE C8 ENTRY. Every consented public door calls this (the door census is in the lane-147A notes). Never throws on a refusal —
  * it answers with `refused`; a capture failure (no eligible agent, a refused insert) is `capture_failed` with the reason.
@@ -1531,24 +1605,23 @@ async function completeConsentedIntake(
   // (b) THE C2 BOUNDARY — a same-person LEAD still open in THIS tenant (a scrape found them first) is closed onto the contact:
   //     leads.contact_id + converted_at through THE one link writer (history-carry), then deactivateLead. From here the lead
   //     table is provenance only; every lead-keyed sender already refuses a row with contact_id (conversion-finality).
+  //     Owner ruling 2026-12-21: "when a lead fills out one of the forms, they should be classified as a contact not a lead".
+  //     The person is matched by EVERY email and phone the captured contact now holds (the merged row, not only this form's
+  //     fields) against both phones of the lead — findOpenLeadsForPerson below.
   try {
-    const email = (input.email ?? '').trim().toLowerCase()
-    const digits = (input.phone ?? '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '')
-    const ors = [email ? `email.eq.${email}` : null, digits.length === 10 ? `phone_digits.eq.${digits}` : null].filter(Boolean).join(',')
-    if (ors) {
-      const { data: open, error: openErr } = await svc.from('leads').select('id')
-        .eq('brokerage_id', input.brokerageId).is('contact_id', null).or(ors).limit(5)
-      if (openErr) out.warnings.push(`open-lead read refused (no lead closed): ${openErr.message}`)
-      for (const l of (open ?? []) as Array<{ id: string }>) {
-        const { carryLeadHistoryToContact } = await import('@/lib/contact-promotion/history-carry')
-        const carried = await carryLeadHistoryToContact(svc, { leadId: l.id, contactId: input.contactId, brokerageId: input.brokerageId })
-        if (!carried.linked) { out.warnings.push(`lead ${l.id} NOT closed onto the contact: ${carried.warnings.join('; ')}`); continue }
-        const { deactivateLead } = await import('@/lib/contact-promotion/lead-deactivator')
-        const off = await deactivateLead(svc, l.id)
-        if (!off.success) out.warnings.push(`lead ${l.id} linked but not deactivated: ${off.error ?? 'unknown'}`)
-        out.leadsClosed.push(l.id)
-      }
-    }
+    const { data: held, error: heldErr } = await svc.from('contacts').select('email, phone, phone_secondary')
+      .eq('id', input.contactId).eq('brokerage_id', input.brokerageId).maybeSingle()
+    if (heldErr) out.warnings.push(`contact identifiers read refused (matching on this form's fields only): ${heldErr.message}`)
+    const h = (held ?? {}) as { email?: string | null; phone?: string | null; phone_secondary?: string | null }
+    const match = await findOpenLeadsForPerson(svc, {
+      brokerageId: input.brokerageId,
+      emails: [input.email, h.email],
+      phones: [input.phone, h.phone, h.phone_secondary],
+    })
+    out.warnings.push(...match.warnings)
+    const closed = await closeLeadsOntoContact(svc, { brokerageId: input.brokerageId, contactId: input.contactId, leadIds: match.ids })
+    out.warnings.push(...closed.warnings)
+    out.leadsClosed.push(...closed.closed)
   } catch (e) {
     out.warnings.push(`lead closure threw (contact unaffected): ${e instanceof Error ? e.message : String(e)}`)
   }

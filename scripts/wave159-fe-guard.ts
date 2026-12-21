@@ -269,8 +269,8 @@ async function main() {
     const specimen = selectArgs('x.from("listings").select("id, address, showing_instructions"); y.from("showings").select("*"); z.from("offers").select("id, seller_net_estimate")')
     check("B8 POSITIVE CONTROL — the read finder flags instructions, a bare *, and a seller_ column in specimens (and leaves seller_contact_id alone)",
       specimen.length === 3 && specimen.every((r) => r.cols.trim() === "*" || SELLER_PRIVATE_COLUMN.test(r.cols)) && !SELLER_PRIVATE_COLUMN.test("id, seller_contact_id"))
-    check("B9 the Properties page has its own heading (h1 \"Properties\"), and the dashboard's title is an h2 beneath it",
-      /<h1 className="text-3xl font-bold">Properties<\/h1>/.test(page) && /<h2 class="text-2xl font-bold">Property Search<\/h2>/.test(dash) && !/<h1[^>]*>Property Search/.test(dash))
+    check("B9 the Properties page has its own heading (h1 \"Properties\"), and the dashboard's title is an h2 beneath it (wave 159 lane FQ3: the h2 reads \"Your home search\" — the page carried two titles, \"Properties\" and \"Property Search\")",
+      /<h1 className="text-3xl font-bold">Properties<\/h1>/.test(page) && /<h2 class="text-xl font-semibold">Your home search<\/h2>/.test(dash) && !/<h1[^>]*>(?:Property Search|Your home search)/.test(dash))
     check("B10 layout: the portal reserves the launcher's height below the page (nothing sits under \"Call me back\")",
       /data-launcher-clearance=""\s+className=\{agentHasDIDAvatar \? "h-40" : "h-28"\}/.test(code("app/portal/[contactId]/layout.tsx")))
   }
