@@ -447,6 +447,8 @@ const PERSONA_TYPE_SPELLINGS: Readonly<Record<string, { persona: Persona; side: 
 /** Legacy relationship-class spellings → a TAG (the person keeps their record; the type is not set). */
 const RELATIONSHIP_TAG_SPELLINGS: Readonly<Record<string, string>> = Object.freeze({
   sphere: "sphere", sphere_of_influence: "sphere", soi: "sphere", friend: "sphere", family: "sphere", personal: "sphere",
+  // Owner, 2026-12-21: "sphere of influence like a friend, agent not lifetime" — an agent you know is sphere of influence.
+  agent: "sphere", realtor: "sphere", real_estate_agent: "sphere", broker: "sphere",
   referral_partner: "referral_partner", referral: "referral_partner", referral_source: "referral_partner", partner: "referral_partner",
   property_owner: "property_owner", homeowner: "property_owner", owner: "property_owner",
   other: "other",

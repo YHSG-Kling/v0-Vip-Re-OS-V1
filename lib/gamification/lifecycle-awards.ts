@@ -96,6 +96,12 @@ async function resolveMilestoneAgents(
         ? await one("referrals", "agent_id", meta.referral_id)
         : await one("contacts", "agent_id", p.entityId)
       break
+    case "lead":
+      // Owner, 2026-12-21: a referred person is a LEAD until they contact the agent directly, so REFERRAL_RECEIVED is
+      // emitted on the lead — the earning agent is still the referral's agent_id. A lead with no referral earns nothing
+      // here (leads belong to the brokerage, §5).
+      acting = isUuid(meta.referral_id) ? await one("referrals", "agent_id", meta.referral_id) : null
+      break
     default: break
   }
   // 3. The acting user's seat, when the emitter attributed one.

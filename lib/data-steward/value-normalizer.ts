@@ -138,8 +138,11 @@ export const ENUM_VOCABULARIES: Record<string, EnumVocabulary> = {
       // import — those are agents-table rows, not contacts. If one is
       // mislabelled in an import it lands as a harmless referral_partner
       // TAG, which beats a silent unresolved.
-      'agent': 'referral_partner', 'realtor': 'referral_partner',
-      'broker': 'referral_partner', 'real estate agent': 'referral_partner',
+      // CHANGED 2026-12-21 (owner): "sphere of influence like a friend, agent not lifetime" — an agent in a contact
+      // book is SPHERE OF INFLUENCE. A referral PARTNER is the one who sends a referral for a cut of the commission
+      // (a referral_partners row, chosen in the referral pipeline's "Referred by" picker), not every agent you know.
+      'agent': 'sphere', 'realtor': 'sphere',
+      'broker': 'sphere', 'real estate agent': 'sphere',
       'vendor': 'vendor', 'contractor': 'vendor', 'service provider': 'vendor',
     },
   },

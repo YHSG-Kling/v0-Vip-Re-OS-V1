@@ -185,16 +185,18 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
       // Wave 103 (103D): `.ilike(col, pattern)` — PostgREST's case-insensitive LIKE (`%` / `_`
       // wildcards, `\` escapes). The consented email capture and the vendor-seat contact link match
       // an address case-insensitively; a pattern with no wildcard is case-insensitive equality.
+      // 2026-12-21: ONE backslash escapes `%` / `_`, as Postgres ILIKE reads it (proved live: `jane\_doe@…` matches the
+      // underscore literally and not `janeXdoe@…`). This used to want TWO, so an escaped address could never match here.
       ilike(col: string, pattern: string) {
         filterCols.push(col)
-        const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`, "i")
+        const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`, "i")
         filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
         return b
       },
       // Wave 159 (OI-Y11-2): `.like(col, pattern)` — the case-SENSITIVE sibling of `.ilike()`, same grammar.
       like(col: string, pattern: string) {
         filterCols.push(col)
-        const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
+        const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
         filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
         return b
       },
@@ -209,7 +211,7 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
         // (lib/outcomes/reconciliation-ledger.ts). Same grammar as `.like()`; SQL's NOT LIKE on a NULL is not true, so a
         // null / absent column never matches.
         else if (operator === "like") {
-          const re = new RegExp(`^${String(v).replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
+          const re = new RegExp(`^${String(v).replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
           filters.push((r) => typeof val(r, col) === "string" && !re.test(val(r, col)))
         }
         else throw new Error(`memSupabase: unsupported not(${operator})`)

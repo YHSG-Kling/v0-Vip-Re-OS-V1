@@ -4,7 +4,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { captureContact } from "@/lib/contact-pipeline/contact-capture"
+import { landReferredPerson, referrerCustomerAgentId } from "@/lib/referrals/referred-person"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { insertReferralRecord } from "@/lib/referrals/referral-record"
@@ -93,6 +93,11 @@ export type CreateReferralParams = {
    *  multi-persona.ts:trackReferral could record a partner-less referral, and
    *  nothing called it. */
   partnerId?: string
+  /** contacts.id of the CURRENT CUSTOMER who gave the business the name. Owner, 2026-12-21: "they are only referrals if
+   *  the current customer gives the business their name … or some other agent provides us the referrals info so that
+   *  they can get a cut of the commission" — so a referral names a referrer: this contact, or partnerId (the referral
+   *  partner — an outside agent on a split is one). createReferral refuses a referral with neither. */
+  referrerContactId?: string
   referralSource?: string
   commissionAmount?: number
   /** referrals.value_estimate — what the referral is thought to be WORTH, which
@@ -177,21 +182,50 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
   if (!brokerageId) throw new Error("Referrals are recorded by brokerage staff. Sign in with a staff account.") // wave 159 (159F6): staff seat before the service client
   const db = createServiceClient()
 
-  // Step 1: If referred person has email/phone → call captureContact() (Track B)
+  // Step 0: a referral comes FROM someone (owner, 2026-12-21): a current customer of this tenant, or a referral partner
+  // (an outside agent who sends the name for a cut of the commission is one). Both are read in THIS tenant — never trusted
+  // from the body (§4).
+  const referrerContactId = (params.referrerContactId ?? "").trim() || null
+  const partnerIdIn = (params.partnerId ?? "").trim() || null
+  if (!referrerContactId && !partnerIdIn) {
+    throw new Error("A referral comes from a current customer or a referral partner. Choose who gave you the name.")
+  }
+  if (referrerContactId) {
+    const { data: rc, error: rcErr } = await db.from("contacts").select("id").eq("id", referrerContactId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (rcErr) throw new Error(`Could not check the referring customer: ${rcErr.message}`)
+    if (!rc) throw new Error("The referring customer is not a contact in your brokerage.")
+  }
+  // "If they are customers of an agent then they can refer them to the agent" (owner, 2026-12-21): a customer's referral
+  // is credited to THEIR agent, not to whichever seat typed it in.
+  const referralAgentId = (referrerContactId ? await referrerCustomerAgentId(db, { brokerageId, contactId: referrerContactId }) : null) ?? agentId
+  if (partnerIdIn) {
+    const { data: rp, error: rpErr } = await db.from("referral_partners").select("id").eq("id", partnerIdIn).eq("brokerage_id", brokerageId).maybeSingle()
+    if (rpErr) throw new Error(`Could not check the referral partner: ${rpErr.message}`)
+    if (!rp) throw new Error("The referral partner is not in your brokerage.")
+  }
+
+  // Step 1: the referred person is a brokerage LEAD until they contact the agent directly (owner, 2026-12-21: "a referral
+  // would be a lead because they havent been qualified yet … they are only a contact with no consent if the referral
+  // contacts the agent directly"). TOMBSTONE: a captureContact() call stood here and made every referred person a
+  // contact on the spot; lib/referrals/referred-person.ts owns both moments now (landReferredPerson here,
+  // promoteReferralLeadOnDirectContact on their first inbound).
   let referredContactId: string | null = null
+  let referredLeadId: string | null = params.referredLeadId ?? null
   if (params.referredPerson) {
     const { firstName, lastName, email, phone } = params.referredPerson
     if (email || phone) {
-      const result = await captureContact({
-        brokerageId: brokerageId ?? "",
-        first_name: firstName ?? null,
-        last_name: lastName ?? null,
+      const landed = await landReferredPerson(db, {
+        brokerageId,
+        firstName: firstName?.trim() || null,
+        lastName: lastName?.trim() || null,
         email: email ?? null,
         phone: phone ?? null,
-        source: "referral",
-        tcpa_consent: false,
+        channel: "staff_referral",
+        note: params.notes ?? null,
       })
-      referredContactId = result.contactId
+      if (landed.how === "not_landed") throw new Error(`Could not record the referred person: ${landed.warnings.join("; ")}`)
+      referredContactId = landed.contactId
+      referredLeadId = landed.leadId ?? referredLeadId
     }
   }
 
@@ -212,11 +246,12 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
       .join(" ")
       .trim() || null
   const inserted = await insertReferralRecord(db, {
-    brokerageId: brokerageId ?? "",
-    agentId,
-    partnerId: params.partnerId ?? null,
+    brokerageId,
+    agentId: referralAgentId,
+    partnerId: partnerIdIn,
+    referrerContactId,
     referredContactId,
-    referredLeadId: params.referredLeadId ?? null,
+    referredLeadId,
     status: params.status ?? DEFAULT_REFERRAL_STATUS,
     referralName,
     referralSource: params.referralSource ?? null,
@@ -235,8 +270,8 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
 
   // Step 3: UPDATE referral_partners SET total_referrals_received += 1
   // Skipped entirely when the referral has no partner — there is no counter to bump.
-  if (params.partnerId) {
-    const partnerId = params.partnerId
+  if (partnerIdIn) {
+    const partnerId = partnerIdIn
     const { error: updateError } = await db.rpc("increment_referral_received", {
       p_partner_id: partnerId,
     })
@@ -256,16 +291,19 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
 
   // Step 4: kernel event — audit row + reactor (sequences keyed on referral_received
   // now enroll; the bare insert reached nothing).
+  // The subject is the referred CONTACT when they are already one; otherwise the LEAD (a lead gets no welcome message —
+  // the sphere handler needs a contact — and lib/gamification/lifecycle-awards.ts credits the referral's agent either way).
   await emitKernelEvent({
-    entityType:  "contact",
-    entityId:    referredContactId ?? referral.id,
+    entityType:  referredContactId ? "contact" : "lead",
+    entityId:    referredContactId ?? referredLeadId ?? referral.id,
     brokerageId,
     event:       KernelEvent.REFERRAL_RECEIVED,
     contactId:   referredContactId ?? undefined,
     actorUserId: userId, // lifecycle_events.actor_user_id FKs users(id) — agentId is agents(id)
     metadata: {
       referral_id: referral.id,
-      partner_id:  params.partnerId ?? null,
+      partner_id:  partnerIdIn,
+      referred_lead_id: referredLeadId,
       source:      params.referralSource ?? null,
       status,
     },
@@ -696,4 +734,34 @@ export async function listPartnersWithReferrals(): Promise<{
     partners: (partners ?? []) as ReferralPartnerRow[],
     referrals: (referrals ?? []) as ReferralRow[],
   }
+}
+
+/**
+ * Who can be named as the referrer (owner, 2026-12-21): the tenant's CURRENT CUSTOMERS (contacts) and its referral
+ * partners (an outside agent on a commission split is one). Read through the seat's own RLS client, so an agent lists
+ * the contacts it can see and nothing more. Feeds the "Referred by" picker in referral-pipeline-panel.tsx.
+ */
+export async function listReferrerChoices(): Promise<{
+  customers: Array<{ id: string; name: string }>
+  partners: Array<{ id: string; name: string }>
+}> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) throw new Error("Unauthorized")
+  const { brokerageId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Referrals are recorded by brokerage staff. Sign in with a staff account.")
+  const [c, p] = await Promise.all([
+    supabase.from("contacts").select("id, first_name, last_name, deleted_at").eq("brokerage_id", brokerageId)
+      .order("last_name", { ascending: true }).limit(500),
+    supabase.from("referral_partners").select("id, partner_name").eq("brokerage_id", brokerageId)
+      .order("partner_name", { ascending: true }).limit(200),
+  ])
+  if (c.error) throw new Error(`Could not load customers: ${c.error.message}`)
+  if (p.error) throw new Error(`Could not load referral partners: ${p.error.message}`)
+  const customers = ((c.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; deleted_at?: string | null }>)
+    .filter((r) => !r.deleted_at)
+    .map((r) => ({ id: r.id, name: [r.first_name, r.last_name].filter(Boolean).join(" ").trim() || "Unnamed customer" }))
+  const partners = ((p.data ?? []) as Array<{ id: string; partner_name: string | null }>)
+    .map((r) => ({ id: r.id, name: (r.partner_name ?? "").trim() || "Unnamed partner" }))
+  return { customers, partners }
 }
