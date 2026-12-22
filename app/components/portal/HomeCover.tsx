@@ -3,7 +3,7 @@
 // app/components/portal/HomeCover.tsx — WAVE 159 round QZ (lane FQ3).
 //
 // THE cover of a home card on the client portal: the listing photo when there is one; otherwise a TITLED cover — the
-// home's address over the tenant's brand color, with the tenant's logo or initials (lib/branding/tenant-mark.ts). The
+// home's address over the tenant's brand color, with the tenant's logo or initials (lib/platform/product-brand.ts tenantMarkFrom). The
 // reviewer found all six home cards on the buyer's Properties page drawing an empty grey box with a house glyph (or the
 // "/placeholder.svg" crosshair) where the photo belongs — the owner's "incomplete placeholder art". A photo that fails to
 // load falls back to the same titled cover, never to a broken image.
@@ -12,7 +12,7 @@
 // the bottom-right corner, where the cards put their buttons.
 
 import { useState, type ReactNode } from "react"
-import { readableTextOn, safeBrandColor, tenantInitials, type TenantMark } from "@/lib/branding/tenant-mark"
+import { readableTextOn, safeBrandColor, tenantInitials, type TenantMark } from "@/lib/platform/product-brand"
 
 export type { TenantMark }
 
@@ -34,7 +34,7 @@ export function TenantMarkBadge({ brand, size = "sm" }: { brand: TenantMark; siz
   const box = size === "md" ? "h-9 min-w-9 text-sm" : "h-7 min-w-7 text-[11px]"
   if (brand.logoUrl) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element -- a tenant-supplied logo (https / same-origin only, tenant-mark.ts)
+      // eslint-disable-next-line @next/next/no-img-element -- a tenant-supplied logo (https / same-origin only, product-brand.ts tenantMarkFrom)
       <img src={brand.logoUrl} alt={`${brand.name} logo`} className={`${size === "md" ? "h-9" : "h-7"} w-auto max-w-[120px] rounded bg-white object-contain p-0.5`} />
     )
   }

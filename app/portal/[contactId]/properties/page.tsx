@@ -11,7 +11,7 @@ import { buildPortalShowingFeed } from "@/lib/portal/portal-showing-feed"
 import { buyerCriteria } from "@/app/components/features/portal/portal-facts"
 import { resolveContactOwnerAgent } from "@/lib/identity/resolve-contact-owner"
 import { resolveBrandContext } from "@/lib/branding/resolve-brand-context"
-import { tenantMarkFrom } from "@/lib/branding/tenant-mark"
+import { tenantMarkFrom } from "@/lib/platform/product-brand"
 
 export default async function PropertiesPage({ params }: { params: Promise<{ contactId: string }> }) {
   const { contactId } = await params

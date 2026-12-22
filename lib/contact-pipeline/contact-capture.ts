@@ -1209,7 +1209,7 @@ function tenDigitPhone(p: string | null | undefined): string | null {
  * THE one lead-closure loop: each open lead is carried and linked onto the contact (carryLeadHistoryToContact), marked
  * inactive (deactivateLead — owner: "old lead needs to be marked as unactive"), and a referral that named it as
  * referred_lead_id now names the contact too, so the referral pipeline follows the person. Two callers: the consented
- * capture's step (b) below (a lead who fills out a form), and lib/referrals/referred-person.ts (a referred lead who
+ * capture's step (b) below (a lead who fills out a form), and lib/referrals/referral-record.ts promoteReferralLeadOnDirectContact (a referred lead who
  * contacts the agent directly). A refusal is a warning; it never throws and never undoes the contact.
  */
 export async function closeLeadsOntoContact(

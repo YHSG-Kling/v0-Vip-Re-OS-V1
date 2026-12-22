@@ -29,6 +29,7 @@
     "app/dashboard/help/help-client.tsx": 2,
     "app/dashboard/isa/components/speed-to-lead-panel.tsx": 1,
     "app/dashboard/listings/[id]/showings/showings-client.tsx": 1,
+    "app/dashboard/voice/VoiceCommandCenterClient.tsx": 1,
     "app/leads/lead-desk-view.tsx": 1,
     "app/lender/components/os/lender-pipeline-panel.tsx": 2,
     "app/newsletters/newsletters-client.tsx": 1,
@@ -671,7 +672,7 @@
     "remotion/components/CinemaFinish.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 1
   },
-  "census": 14770,
+  "census": 14768,
   "fileCensus": {
     "app/(external-portal)/components/os/external-active-files-panel.tsx": 1,
     "app/(external-portal)/components/os/external-batch-actions-panel.tsx": 1,
@@ -1835,7 +1836,6 @@
     "app/components/dashboard/smarter-widget/smarter-widget.tsx": 1,
     "app/components/dashboard/steer-my-day-card.tsx": 1,
     "app/components/dashboard/voice/AiOutboundCallPanel.tsx": 1,
-    "app/components/dashboard/voice/KernelPlanCard.tsx": 1,
     "app/components/dashboard/voice/PreCallBriefCard.tsx": 1,
     "app/components/dashboard/voice/QuickCommandGrid.tsx": 1,
     "app/components/dashboard/voice/RecentCommandsFeed.tsx": 1,
@@ -2839,7 +2839,7 @@
     "app/dashboard/videos/create/teammate-explainer-card.tsx": 1,
     "app/dashboard/videos/templates/template-form-client.tsx": 1,
     "app/dashboard/videos/voice/voice-client.tsx": 1,
-    "app/dashboard/voice/VoiceCommandCenterClient.tsx": 1,
+    "app/dashboard/voice/VoiceCommandCenterClient.tsx": 2,
     "app/dashboard/voice/isa/book-appointment-dialog.tsx": 1,
     "app/dashboard/voice/isa/coaching-insights-panel.tsx": 1,
     "app/dashboard/voice/isa/contact-history-sheet.tsx": 1,
@@ -2871,7 +2871,6 @@
     "app/lender/components/os/lender-pipeline-panel.tsx": 3,
     "app/lender/documents/issuer-correction-button.tsx": 2,
     "app/lender/underwriting/[transactionId]/lender-closing-file-forms.tsx": 1,
-    "app/lib/listing-utils.ts": 1,
     "app/lifetime-customers/components/campaigns-gifting-panel.tsx": 1,
     "app/lifetime-customers/components/gift-vendor-rolodex.tsx": 1,
     "app/listing/[slug]/page.tsx": 1,
@@ -3332,7 +3331,6 @@
     "lib/branding/formality.ts": 1,
     "lib/branding/platform-rights-notice.ts": 2,
     "lib/branding/resolve-brand-context.ts": 1,
-    "lib/branding/tenant-mark.ts": 4,
     "lib/brokerage/compliance-identity.ts": 6,
     "lib/brokerage/get-brokerage-settings.ts": 22,
     "lib/brokerage/get-default-commission-structure.ts": 1,
@@ -3495,7 +3493,7 @@
     "lib/compliance/checklist-dimensions.ts": 11,
     "lib/compliance/client-text-guard.ts": 4,
     "lib/compliance/coming-soon-policy.ts": 4,
-    "lib/compliance/compliance-flag-policy.ts": 2,
+    "lib/compliance/compliance-flag-policy.ts": 3,
     "lib/compliance/compliance-flag-reaper.ts": 1,
     "lib/compliance/contact-channel-gate.ts": 2,
     "lib/compliance/content-safety-checks.ts": 1,
@@ -3514,7 +3512,6 @@
     "lib/compliance/raise-offer-flag.ts": 4,
     "lib/compliance/required-doc-presets.ts": 3,
     "lib/compliance/required-documents.ts": 9,
-    "lib/compliance/review-coverage.ts": 1,
     "lib/compliance/signature-completeness.ts": 1,
     "lib/compliance/team-checklist-carry.ts": 2,
     "lib/compliance/trid-disclosure-clock-evidence.ts": 6,
@@ -4699,7 +4696,7 @@
     "lib/platform/platform-sentinel.ts": 6,
     "lib/platform/platform-social.ts": 14,
     "lib/platform/platform-staff-roster.ts": 14,
-    "lib/platform/product-brand.ts": 7,
+    "lib/platform/product-brand.ts": 11,
     "lib/platform/product-content-autopilot.ts": 3,
     "lib/platform/product-content.ts": 6,
     "lib/platform/product-demo.ts": 5,
@@ -4875,9 +4872,8 @@
     "lib/referrals/partner-vocabulary.ts": 4,
     "lib/referrals/referral-reciprocity-runner.ts": 1,
     "lib/referrals/referral-reciprocity.ts": 3,
-    "lib/referrals/referral-record.ts": 1,
+    "lib/referrals/referral-record.ts": 4,
     "lib/referrals/referral-status.ts": 4,
-    "lib/referrals/referred-person.ts": 3,
     "lib/relocation/pcs-planner.ts": 1,
     "lib/relocation/pcs-portal-door.ts": 2,
     "lib/remotion/bundle-cache.ts": 1,
@@ -4988,7 +4984,7 @@
     "lib/strategy-learning/close-strategy-loop.ts": 2,
     "lib/strategy-learning/strategy-insights.ts": 2,
     "lib/stripe.ts": 1,
-    "lib/supabase/client.ts": 1,
+    "lib/supabase/client.ts": 3,
     "lib/supabase/server.ts": 1,
     "lib/supabase/service.ts": 1,
     "lib/support/support-sla.ts": 6,
@@ -5032,7 +5028,6 @@
     "lib/transactions/contract-terms.ts": 4,
     "lib/transactions/coordination-status.ts": 3,
     "lib/transactions/deadline-monitor.ts": 2,
-    "lib/transactions/deal-health-band.ts": 2,
     "lib/transactions/deal-type-resolver.ts": 2,
     "lib/transactions/deal-vendor-notify.ts": 3,
     "lib/transactions/deal-vendor-targets.ts": 1,
@@ -5062,7 +5057,7 @@
     "lib/transactions/tax-proration.ts": 4,
     "lib/transactions/tc-pool.ts": 14,
     "lib/transactions/transaction-creation-gate.ts": 6,
-    "lib/transactions/transaction-status.ts": 5,
+    "lib/transactions/transaction-status.ts": 7,
     "lib/transactions/vendor-quote-workflow.ts": 3,
     "lib/transactions/walkthrough-outcome.ts": 2,
     "lib/usage/check-cap.ts": 1,
@@ -5321,7 +5316,6 @@
     "remotion/components/SceneFade.tsx": 1,
     "remotion/components/SegmentBackdrop.tsx": 2,
     "services/goHighLevelService.ts": 3,
-    "services/supabase.ts": 3,
     "workflows/completion-watch-workflow.ts": 1,
     "workflows/market-insight-workflow.ts": 1
   },
@@ -11345,9 +11339,6 @@
     "app/components/dashboard/voice/AiOutboundCallPanel.tsx": [
       "AiOutboundCallPanel"
     ],
-    "app/components/dashboard/voice/KernelPlanCard.tsx": [
-      "KernelPlanCard"
-    ],
     "app/components/dashboard/voice/PreCallBriefCard.tsx": [
       "PreCallBriefCard"
     ],
@@ -14533,7 +14524,8 @@
       "VoiceCloneClient"
     ],
     "app/dashboard/voice/VoiceCommandCenterClient.tsx": [
-      "VoiceCommandCenterClient"
+      "VoiceCommandCenterClient",
+      "KernelPlanCard"
     ],
     "app/dashboard/voice/isa/book-appointment-dialog.tsx": [
       "BookAppointmentDialog"
@@ -14639,9 +14631,6 @@
     ],
     "app/lender/underwriting/[transactionId]/lender-closing-file-forms.tsx": [
       "LenderClosingFileForms"
-    ],
-    "app/lib/listing-utils.ts": [
-      "calculateDaysOnMarket"
     ],
     "app/lifetime-customers/components/campaigns-gifting-panel.tsx": [
       "CampaignsGiftingPanel"
@@ -16972,12 +16961,6 @@
     "lib/branding/resolve-brand-context.ts": [
       "resolveBrandContext"
     ],
-    "lib/branding/tenant-mark.ts": [
-      "tenantInitials",
-      "safeBrandColor",
-      "readableTextOn",
-      "tenantMarkFrom"
-    ],
     "lib/brokerage/compliance-identity.ts": [
       "resolveBrokerageComplianceIdentity",
       "resolveResponsibleOfficeBrokerage",
@@ -17964,7 +17947,8 @@
     ],
     "lib/compliance/compliance-flag-policy.ts": [
       "slaHoursForSeverity",
-      "classifyStuckComplianceFlag"
+      "classifyStuckComplianceFlag",
+      "complianceWindowReviewed"
     ],
     "lib/compliance/compliance-flag-reaper.ts": [
       "reapStuckComplianceFlags"
@@ -18050,9 +18034,6 @@
       "auditTransactionDocuments",
       "loadChecklistRules",
       "checklistRulesForDeal"
-    ],
-    "lib/compliance/review-coverage.ts": [
-      "complianceWindowReviewed"
     ],
     "lib/compliance/signature-completeness.ts": [
       "evaluateExecution"
@@ -25844,7 +25825,11 @@
       "loadProductBrand",
       "validateTopic",
       "topicToAngle",
-      "brandTileInitials"
+      "brandTileInitials",
+      "tenantInitials",
+      "safeBrandColor",
+      "readableTextOn",
+      "tenantMarkFrom"
     ],
     "lib/platform/product-content-autopilot.ts": [
       "writeWeeklyProductCalendar",
@@ -26889,18 +26874,16 @@
       "normalizeName"
     ],
     "lib/referrals/referral-record.ts": [
-      "insertReferralRecord"
+      "insertReferralRecord",
+      "landReferredPerson",
+      "referrerCustomerAgentId",
+      "promoteReferralLeadOnDirectContact"
     ],
     "lib/referrals/referral-status.ts": [
       "isReferralStatus",
       "referralStatusLabel",
       "referralStatusBadgeClass",
       "canAdvanceReferral"
-    ],
-    "lib/referrals/referred-person.ts": [
-      "landReferredPerson",
-      "referrerCustomerAgentId",
-      "promoteReferralLeadOnDirectContact"
     ],
     "lib/relocation/pcs-planner.ts": [
       "planRelocation"
@@ -27515,7 +27498,9 @@
       "getPlatformStripe"
     ],
     "lib/supabase/client.ts": [
-      "createClient"
+      "getSupabase",
+      "createClient",
+      "isSupabaseConfigured"
     ],
     "lib/supabase/server.ts": [
       "createClient"
@@ -27778,10 +27763,6 @@
       "checkTransactionDeadlines",
       "raiseMilestoneOverdue"
     ],
-    "lib/transactions/deal-health-band.ts": [
-      "dealHealthBand",
-      "dealNeedsAttention"
-    ],
     "lib/transactions/deal-type-resolver.ts": [
       "buyerStageShowsRepresentation",
       "resolveDealType"
@@ -27933,7 +27914,9 @@
       "inPipelineColumn",
       "isInEscrow",
       "isOpenDeal",
-      "closeConfidence"
+      "closeConfidence",
+      "dealHealthBand",
+      "dealNeedsAttention"
     ],
     "lib/transactions/vendor-quote-workflow.ts": [
       "requestQuoteApproval",
@@ -29386,11 +29369,6 @@
       "syncContactToGHL",
       "logGHLCall",
       "addGHLContactNote"
-    ],
-    "services/supabase.ts": [
-      "getSupabase",
-      "createBrowserClient",
-      "isSupabaseConfigured"
     ],
     "workflows/completion-watch-workflow.ts": [
       "completionWatchWorkflow"

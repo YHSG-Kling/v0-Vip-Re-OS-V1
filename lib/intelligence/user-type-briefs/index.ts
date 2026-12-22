@@ -55,7 +55,7 @@ export async function generateUserTypeBrief(input: GenerateBriefInput): Promise<
       // says so — it never reads as "nothing waiting".
       const approvals = brokerageId ? await agentApprovalsPriority({ userId, brokerageId }) : null
       // WAVE 159 round QZ (fix lane FQ1): "Deals at risk" is COUNTED from the deals' health scores by the one band
-      // (lib/transactions/deal-health-band.ts) Deal Intelligence draws — it was the length of the AI briefing's own list, so the
+      // (lib/transactions/transaction-status.ts dealHealthBand) Deal Intelligence draws — it was the length of the AI briefing's own list, so the
       // focus card said 0 above a deal the ring labelled "At Risk (67)". A read that fails says "Not checked", never 0.
       const atRisk = brokerageId ? await agentDealsAtRisk({ userId, brokerageId }) : null
       return {
@@ -147,7 +147,7 @@ async function agentDealsAtRisk(seat: { userId: string; brokerageId: string }): 
     const [{ createServiceClient }, { TRANSACTION_STATUSES_IN_ESCROW }, { dealNeedsAttention }] = await Promise.all([
       import("@/lib/supabase/service"),
       import("@/lib/transactions/transaction-status"),
-      import("@/lib/transactions/deal-health-band"),
+      import("@/lib/transactions/transaction-status"),
     ])
     const svc = createServiceClient()
     const { data: agents, error: agentError } = await svc.from("agents").select("id").eq("user_id", seat.userId).eq("brokerage_id", seat.brokerageId).limit(1)

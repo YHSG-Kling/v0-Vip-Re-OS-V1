@@ -294,7 +294,7 @@ export const CAPABILITY_CATALOGUE: readonly CapabilityDefinition[] = [
     costRank: 0,
     signalType: "referral_received (KernelEvent — the SAME event createReferral emits)",
     requiresIdentity: true,
-    survivor: "lib/referrals/referral-record.ts::insertReferralRecord (extracted from app/actions/referrals/referral-actions.ts::createReferral) + lib/referrals/referred-person.ts::landReferredPerson",
+    survivor: "lib/referrals/referral-record.ts::insertReferralRecord (extracted from app/actions/referrals/referral-actions.ts::createReferral) + lib/referrals/referral-record.ts::landReferredPerson",
   },
   // ── Lane 79B — property lookup WITHOUT BatchData (owner, wave 79) ──────
   {
@@ -738,7 +738,7 @@ function buildRequestVendorReferralTool(ctx: CustomerCapabilityContext) {
 // ─── Lane 76A capability #7 — capture_referral ─────────────────────────────
 // The past-client conversation every referral program is built around
 // ("anyone you know thinking of buying or selling?"). Survivors:
-// landReferredPerson (lib/referrals/referred-person.ts — the SAME landing the
+// landReferredPerson (lib/referrals/referral-record.ts — the SAME landing the
 // staff createReferral dialog runs: the referred person is a brokerage LEAD,
 // source 'referral', until they contact the agent directly) and
 // insertReferralRecord (the ONE referrals insert, extracted from createReferral
@@ -778,8 +778,8 @@ function buildCaptureReferralTool(ctx: CustomerCapabilityContext) {
 
       // The referred person is a brokerage LEAD until they contact the agent directly (owner, 2026-12-21). TOMBSTONE: a
       // captureContact(tcpa_consent:false) call stood here and made them a contact at the moment of being named;
-      // lib/referrals/referred-person.ts owns both moments now.
-      const { landReferredPerson, referrerCustomerAgentId } = await import("@/lib/referrals/referred-person")
+      // lib/referrals/referral-record.ts owns both moments now.
+      const { landReferredPerson, referrerCustomerAgentId } = await import("@/lib/referrals/referral-record")
       const landed = await landReferredPerson(svc, {
         brokerageId: ctx.brokerageId,
         firstName: args.referred_first_name,

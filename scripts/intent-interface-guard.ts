@@ -355,14 +355,14 @@ async function main() {
   const REQUIRED_MOUNTS: Array<[string, string]> = [
     ["app/dashboard/campaigns/ads/page.tsx", "ads"], ["app/dashboard/marketing/blog/page.tsx", "blog"], ["app/crm/page.tsx", "contacts"],
     ["app/dashboard/open-houses/page.tsx", "open_houses"], ["app/mobile/assistant/page.tsx", "mobile"],
-    ["app/components/shared/internal-ai-assistant.tsx", "assistant"], ["app/components/dashboard/voice/KernelPlanCard.tsx", "voice_center"],
+    ["app/components/shared/internal-ai-assistant.tsx", "assistant"], ["app/dashboard/voice/VoiceCommandCenterClient.tsx", "voice_center"],
   ]
   check("6c mounted on the owner's screens: ads · blog · contacts · open houses · mobile · the shell assistant (every staff screen) · voice center",
     REQUIRED_MOUNTS.every(([f, s]) => mounts.some((m) => m.file === f && m.screen === s)), REQUIRED_MOUNTS.filter(([f, s]) => !mounts.some((m) => m.file === f && m.screen === s)).map(([f]) => f).join(","))
   check("6d the shell assistant is mounted app-wide by the AppShell (desktop + the mobile layout)", /<PageContextAssistant/.test(code("app/components/layout/app-shell.tsx")))
   const doorCallers = appFiles.filter((f) => /["'`]\/api\/agentic-os\/voice["'`]/.test(stripComments(raw(f))))
   check("6e ONE caller of the C17 door — the affordance itself", doorCallers.length === 1 && doorCallers[0] === "app/components/shared/intent-affordance.tsx", doorCallers.join(","))
-  check("6f KernelPlanCard is a binding of the one affordance, not a second implementation", /<IntentAffordance screen="voice_center"/.test(code("app/components/dashboard/voice/KernelPlanCard.tsx")) && !/fetch\(/.test(code("app/components/dashboard/voice/KernelPlanCard.tsx")))
+  check("6f KernelPlanCard is a binding of the one affordance, not a second implementation", ((card: string) => /<IntentAffordance screen="voice_center"/.test(card) && !/fetch\(/.test(card))(((s: string) => { const i = s.search(/\bfunction KernelPlanCard\(/); return i < 0 ? "" : s.slice(i, s.indexOf("\n}\n", i) + 2) })(code("app/dashboard/voice/VoiceCommandCenterClient.tsx")))) // KernelPlanCard was folded into its one caller (wave 159 round QZ): the check reads that function's own body there
   /** Every OTHER browser speech-recognition surface, and where its words go. A new one fails until named. */
   const STT_EXEMPT: Record<string, string> = {
     "app/components/shared/internal-ai-assistant.tsx": "the shell assistant — its spoken commands go to the team brain, whose intent is C17's; a plan another desk owns renders <IntentAffordance screen=\"assistant\">",

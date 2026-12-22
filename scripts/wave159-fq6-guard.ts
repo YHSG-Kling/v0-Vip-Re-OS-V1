@@ -85,7 +85,7 @@ const BY_SPEC: Record<string, string> = {
 const FULL: Record<string, string> = {
   "lib/supabase/server.ts": `export const createClient = async () => ${S}.db; export const createServerClient = createClient`,
   "lib/supabase/service.ts": `export const createServiceClient = () => ${S}.db`,
-  "lib/supabase/client.ts": `export const createClient = () => ${S}.db; export const supabase = new Proxy({}, { get: (_t, p) => ${S}.db?.[p] }); export default supabase`,
+  "lib/supabase/client.ts": `export const createClient = () => ${S}.db; export const supabase = new Proxy({}, { get: (_t, p) => ${S}.db?.[p] }); export default supabase; export const isSupabaseConfigured = () => !!(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) /* the real body (folded from services/supabase.ts, wave 159 round QZ); useAuth imports it */`,
 }
 /** One door overridden; every other export is the real module's. */
 const PARTIAL: Record<string, string> = {

@@ -70,7 +70,7 @@ const BY_SPEC: Record<string, string> = {
   // The kernel's reads go through the service client; the guard hands it an in-memory one (fakeSvc below).
   "@/lib/supabase/service": `export function createServiceClient() { return ${S}.svc }`,
   "@/lib/supabase/server": `export async function createClient() { return ${S}.svc }; export { createClient as createServerClient }`,
-  "@/lib/supabase/client": `export function createClient() { return ${S}.svc }; export const supabase = new Proxy({}, { get: (_t, k) => ${S}.svc?.[k] }); export default supabase`,
+  "@/lib/supabase/client": `export function createClient() { return ${S}.svc }; export const supabase = new Proxy({}, { get: (_t, k) => ${S}.svc?.[k] }); export default supabase; export const isSupabaseConfigured = () => !!(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) /* the real body (folded from services/supabase.ts, wave 159 round QZ); useAuth imports it */`,
 }
 function actionStub(file: string | URL): string {
   const names = new Set<string>()

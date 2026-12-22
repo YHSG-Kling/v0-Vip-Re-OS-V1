@@ -370,7 +370,7 @@ async function main() {
       /1 Tasks overdue/.test(badStuck) && !/Nothing in today's brief is reported as stuck or overdue/.test(badStuck), { stuck: badStuck, metrics: bad?.metrics })
     check("R10 NEGATIVE a deal in escrow at health 67 is counted: \"Deals at risk\" is 1 (the ring's \"At Risk\" band) — never 0 from the AI briefing's own list",
       metric(bad, "Deals at risk") === 1 && /1 Deals at risk/.test(badStuck) && metric(good, "Deals at risk") === 0, { bad: metric(bad, "Deals at risk"), good: metric(good, "Deals at risk") })
-    const BAND = await load("lib/transactions/deal-health-band.ts")
+    const BAND = await load("lib/transactions/transaction-status.ts") // the band was folded here from lib/transactions/deal-health-band.ts (wave 159 round QZ)
     check("R10 POSITIVE the one band: 67 at risk, 45 critical, 85 healthy, no score unknown (never counted)",
       fn(BAND, "dealHealthBand") ? BAND.dealHealthBand(67) === "at_risk" && BAND.dealHealthBand(45) === "critical" && BAND.dealHealthBand(85) === "healthy" && BAND.dealHealthBand(null) === "unknown" && BAND.dealNeedsAttention(null) === false : false, absent("dealHealthBand"))
 
@@ -435,7 +435,7 @@ async function main() {
     check("R12 NEGATIVE the comparison never crowns the $758,000 home \"Best fit for you\" — it says \"Over your budget by $118k\" and shows no fit score",
       !!cardOf(bad, "41 Ridge Road") && !/Best fit for you/.test(cardOf(bad, "41 Ridge Road")) && /Over your budget by \$118k/.test(cardOf(bad, "41 Ridge Road")) && !/77\/100/.test(cardOf(bad, "41 Ridge Road")),
       cardOf(bad, "41 Ridge Road").slice(0, 300) || plainText(bad).slice(0, 300))
-    const TMK = await load("lib/branding/tenant-mark.ts")
+    const TMK = await load("lib/platform/product-brand.ts") // the tenant mark was folded here from lib/branding/tenant-mark.ts (wave 159 round QZ)
     check("R12 POSITIVE the tenant's initials are the one brand-tile rule (product-brand.ts brandTileInitials): \"Larkhaven Realty\" → LR, no name → no letter",
       fn(TMK, "tenantInitials") ? TMK.tenantInitials("Larkhaven Realty") === "LR" && TMK.tenantInitials("") === "" && TMK.tenantInitials("  ") === "" : false, absent("tenantInitials"))
   }

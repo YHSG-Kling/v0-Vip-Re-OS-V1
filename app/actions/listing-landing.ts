@@ -1079,5 +1079,5 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
 
 
 // ============================================================================
-// Helpers are in app/lib/listing-utils.ts
+// Helpers: days on market is lib/listings/compute-dom.ts computeDaysOnMarket (app/lib/listing-utils.ts was folded there)
 // ============================================================================

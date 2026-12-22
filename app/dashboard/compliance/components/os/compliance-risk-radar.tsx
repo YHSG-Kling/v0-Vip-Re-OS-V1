@@ -14,7 +14,7 @@ interface ComplianceRiskRadarProps {
   /** null = nothing reviewed in the window: shown as not measured, never as a full bar. */
   complianceRate: number | null
   /**
-   * false = nothing was reviewed in the window and no transaction compliance check exists (lib/compliance/review-coverage.ts):
+   * false = nothing was reviewed in the window and no transaction compliance check exists (lib/compliance/compliance-flag-policy.ts complianceWindowReviewed):
    * the radar says "Not measured", never a green "Stable" over zero inputs (lane FQ5). Omitted ⇒ measured (the old behaviour).
    */
   measured?: boolean

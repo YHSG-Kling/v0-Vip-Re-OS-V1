@@ -31,7 +31,7 @@ import { AuditFeedPanel } from "@/app/dashboard/compliance/components/os/audit-f
 import { AIComplianceReviewPanel } from "@/app/dashboard/compliance/components/os/ai-compliance-review-panel"
 import { PolicyReportingPanel } from "@/app/dashboard/compliance/components/os/policy-reporting-panel"
 import { CdaReviewPanel } from "@/app/dashboard/compliance/components/os/cda-review-panel"
-import { complianceWindowReviewed, NOTHING_REVIEWED_SENTENCE } from "@/lib/compliance/review-coverage"
+import { complianceWindowReviewed, NOTHING_REVIEWED_SENTENCE } from "@/lib/compliance/compliance-flag-policy"
 // No enum token on screen (lane R3): a stored key (`broker_admin`, `fair_housing`, `high`) is read through the one
 // formatter for it — userTypeLabel for a role, formatFieldName for any other key — never printed raw.
 import { userTypeLabel } from "@/lib/kernel/tier-role-matrix"
@@ -164,7 +164,7 @@ export default async function ComplianceDashboardPage() {
       ? Math.round((monthlyReport.compliantCommunications / monthlyReport.totalCommunications) * 100)
       : null
 
-  // ONE RULE for "was anything reviewed in the window" (lib/compliance/review-coverage.ts), so the banner, the score card, the
+  // ONE RULE for "was anything reviewed in the window" (lib/compliance/compliance-flag-policy.ts complianceWindowReviewed), so the banner, the score card, the
   // radar and the report agree (lane FQ5: the banner said "Not measured" while the score said a green 100/100 "Low Risk", the
   // radar "Stable" and the report offered an Export — all from zero inputs).
   const windowReviewed = complianceWindowReviewed({

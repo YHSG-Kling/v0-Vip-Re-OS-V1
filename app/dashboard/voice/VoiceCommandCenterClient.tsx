@@ -7,7 +7,7 @@ import { WakeWordCard } from "@/app/components/dashboard/voice/WakeWordCard"
 import { QuickCommandGrid } from "@/app/components/dashboard/voice/QuickCommandGrid"
 // The KERNEL lane's door (POST /api/agentic-os/voice → planVoiceCommand). The direct
 // lane below it (handleVoiceCommand → COMMAND_EXECUTORS, one verb) is untouched.
-import { KernelPlanCard } from "@/app/components/dashboard/voice/KernelPlanCard"
+import { IntentAffordance } from "@/app/components/shared/intent-affordance" // for KernelPlanCard, folded to the end of this file
 import { RecentCommandsFeed, type VoiceCommandRow } from "@/app/components/dashboard/voice/RecentCommandsFeed"
 import { AiOutboundCallPanel } from "@/app/components/dashboard/voice/AiOutboundCallPanel"
 import { VoiceAnalytics } from "@/app/components/dashboard/voice/VoiceAnalytics"
@@ -130,4 +130,24 @@ export function VoiceCommandCenterClient({
       </div>
     </div>
   )
+}
+
+// ─── folded from app/components/dashboard/voice/KernelPlanCard.tsx, wave 159 round QZ: one module per domain / import cap ─────────
+// TOMBSTONE: app/components/dashboard/voice/KernelPlanCard.tsx is gone. Its header said it only "keeps the page's import stable
+// and binds the one component to the voice_center screen" — a file whose whole job was to be imported by this one. The binding
+// moved here unchanged (same name, still exported, same props to the one affordance); this file was its only importer.
+// scripts/intent-interface-guard.ts 6c/6f read it here.
+/**
+ * <KernelPlanCard> — the Voice Command Center's binding of THE ONE AFFORDANCE (wave 148, lane 148D).
+ *
+ * MERGED (CLAUDE.md §1.1): this card was the kernel lane's human door — utterance → plan → confirm,
+ * with the planner's `error` and the failed dispatches rendered rather than swallowed. Everything it did
+ * now lives in app/components/shared/intent-affordance.tsx:IntentAffordance (the plan in words, the
+ * confirmation turn, every refusal shown, nothing mutating without a yes) — which also speaks, asks for
+ * missing information and reaches the whole OS through /api/agentic-os/voice (C17). The implementation
+ * that was here is gone; this file keeps the page's import stable and binds the one component to the
+ * voice_center screen. No second affordance exists.
+ */
+export function KernelPlanCard() {
+  return <IntentAffordance screen="voice_center" title="Say what you want the team to do" />
 }

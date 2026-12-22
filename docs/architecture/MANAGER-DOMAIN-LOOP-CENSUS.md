@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 755 · `read-surface` 436 · `partial` 229 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 210 · `registry-only` 0 · `proof-unregistered` 0 — of 1631 rows, over 5532 source files.
+Classes: `loop-complete` 755 · `read-surface` 435 · `partial` 230 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 210 · `registry-only` 0 · `proof-unregistered` 0 — of 1631 rows, over 5526 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 119 domains
 
@@ -330,11 +330,11 @@ Classes: `loop-complete` 755 · `read-surface` 436 · `partial` 229 · `writes-u
 | `lifetime_ledger` | read-surface | action `actions/lifetime-npv.ts` (+1) | — | `current.ts` | — | — | — | — | — | `test:lifetime-ledger` |
 | `referral_os_reachability` | read-surface | page `referrals` | A | `page.tsx` +1 | — | — | — | — | — | `test:referral-os-reachability` |
 | `referral_status_vocabulary` | read-surface | action `actions/referrals/referral-actions.ts` (+1) | — | `referral-status.ts` | — | — | — | — | — | `test:referral-consolidation` |
-| `referred_person_lead_until_direct_contact` | read-surface | action `actions/referrals/referral-actions.ts` (+1) | — | `referred-person.ts` | — | — | — | — | — | `test:referred-person` |
 | `relationship_health` | read-surface | cron `api/cron/proactive-intelligence` (+3) | — | `relationship-health.ts` | — | — | — | — | — | `test:relationship-health` |
 | `vendor_review_moderation` | read-surface | action `actions/vendor-marketplace.ts` (+1) | — | `vendor-review-moderation.ts` | — | — | — | — | — | `test:vendor-review` |
 | `referral_appreciation` | partial (no closure) | cron `api/cron/proactive-intelligence` (+1) | — | `referral-appreciation.ts` | agent_client_messages | 104 reader(s) | — | — | — | `test:referral-appreciation` |
 | `referral_closing_loop` | partial (no closure) | action `actions/referrals/agent-referral-actions.ts` (+1) | — | `referral-closer.ts` | referral_partners, referrals | 38 reader(s) | — | — | — | `test:referral-closer` |
+| `referred_person_lead_until_direct_contact` | partial (no closure) | action `actions/referrals/referral-actions.ts` (+1) | — | `referral-record.ts` | referrals | 29 reader(s) | — | — | — | `test:referred-person` |
 | `scheduled_touchpoint_visibility` | partial (no closure) | cron `api/cron/sphere-resonance` (+1) | — | `run-resonance-scan.ts` | predictive_listing_actions | 5 reader(s) | — | — | — | `test:touchpoint-visibility` |
 
 ## Campaign Orchestrator (`campaign_orchestrator`) — 159 domains
@@ -976,7 +976,7 @@ Classes: `loop-complete` 755 · `read-surface` 436 · `partial` 229 · `writes-u
 | `admin_vocabulary_one_roster` | read-surface | cron `api/cron/compliance-monitoring` (+1) | A | `user-type-tool-policy.ts` +3 | — | — | — | — | — | `test:admin-vocabulary` |
 | `agent_id_repoint` | read-surface | cron `api/cron/newsletter-video-render` (+1) | — | `agent-identity.ts` | — | — | — | — | — | `test:agent-id-repoint` |
 | `agentic_capability_contract` | read-surface | action `actions/connections/connection-center.ts` (+1) | — | `app-capability-registry.ts` +1 | — | — | — | — | — | `test:capability-contract` |
-| `agentic_os_door_verdicts` | read-surface | action `actions/command-center.ts` (+1) | R | `KernelPlanCard.tsx` +5 | — | — | — | — | — | `test:opposite-missing` |
+| `agentic_os_door_verdicts` | read-surface | action `actions/command-center.ts` (+1) | R | `intent-affordance.tsx` +5 | — | — | — | — | — | `test:opposite-missing` |
 | `ai_error_guard` | read-surface | action `actions/ai-calendar-management.ts` (+1) | — | `ai-error.ts` | — | — | — | — | — | `test:ai-error-guard` |
 | `ai_intent_ingest` | read-surface | cron `api/cron/lead-scraping` (+2) | — | `ai-intent-classifier.ts` | — | — | — | — | — | `test:ai-intent-ingest` |
 | `alert_cadence_snooze` | read-surface | cron `lib/kernel/cron-dispatch.ts` | — | `cron-dispatch.ts` +2 | — | — | — | — | — | `test:alert-cadence-snooze` |
@@ -1406,7 +1406,7 @@ Classes: `loop-complete` 755 · `read-surface` 436 · `partial` 229 · `writes-u
 | `business_registration_loop` | loop-complete | cron `lib/kernel/cron-dispatch.ts` | — | `business-registration.ts` +3 | notifications, phone_number_events, platform_credentials | 140 reader(s) | ✓ | — | — | `test:business-registration-loop` |
 | `closing_compliance` | loop-complete | action `actions/ai-listing-intake.ts` (+1) | C | `checklist-dimensions.ts` +10 | brokerage_form_library, platform_form_packets, transaction_compliance_log +1 | 44 reader(s) | ✓ | — | — | `test:closing-compliance` |
 | `closing_readiness` | loop-complete | action `actions/buyer-offer/submit-to-compliance.ts` (+1) | C | `closing-verification.ts` +7 | transaction_compliance_log, transaction_documents, transaction_tasks | 63 reader(s) | ✓ | — | — | `test:closing-readiness` |
-| `compliance_flag_reaper` | loop-complete | cron `api/cron/manager-signals` (+2) | — | `compliance-flag-policy.ts` +1 | notifications | 86 reader(s) | ✓ | ✓ | — | `test:compliance-flag-reaper` |
+| `compliance_flag_reaper` | loop-complete | page `dashboard/compliance` (+1) | — | `compliance-flag-policy.ts` +1 | notifications | 86 reader(s) | ✓ | ✓ | — | `test:compliance-flag-reaper` |
 | `compliance_scope_boundary` | loop-complete | action `actions/campaign-presets.ts` | — | `campaign-presets.ts` +9 | ad_campaigns, audience_sync_runs, blog_posts +5 | 149 reader(s) | ✓ | — | — | `test:compliance-scope` |
 | `consent_recovery_chain` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | EG | `consent-recovery.ts` +1 | ad_manager_actions, ai_isa_activities, ai_video_projects +12 | 961 reader(s) | ✓ | — | — | `test:consent-recovery` |
 | `consistency_guardian` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +75 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1043 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
