@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Gauge, Loader2, AlertTriangle } from "lucide-react"
 import { evaluateAndLogLeadReadiness } from "@/app/actions/lead-readiness/evaluate-readiness"
+import { readinessLabel } from "@/lib/lead-readiness/readiness-labels"
 
 const STATE_STYLE: Record<string, string> = {
   ai_qualifying: "bg-blue-100 text-blue-700 border-blue-200",
@@ -72,7 +73,7 @@ export function LeadReadinessPanel({ leadId }: { leadId: string }) {
           {evaluation && (
             <>
               <Badge className={STATE_STYLE[evaluation.state] ?? "bg-gray-100 text-gray-600 border-gray-200"}>
-                {evaluation.state.replace(/_/g, " ")}
+                {readinessLabel(evaluation.state)}
               </Badge>
               <p className="text-muted-foreground">{evaluation.explanation}</p>
               <p><span className="font-medium">Recommended:</span> {evaluation.recommendedAction}</p>

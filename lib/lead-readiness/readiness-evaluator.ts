@@ -17,7 +17,8 @@ export type ReadinessEvaluation = {
   warnings: string[]
 }
 
-const STALE_THRESHOLD_DAYS = 7
+// MOVED to ./readiness-labels.ts (wave 159 round QZ, lane FR-C) so the Lead Desk's words and this rule read ONE number.
+import { STALE_THRESHOLD_DAYS } from "./readiness-labels"
 
 /**
  * Evaluates a lead's readiness state by analyzing existing fields.

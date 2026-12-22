@@ -113,11 +113,13 @@ export function OutsideOfferThreads({ initialThreads }: { initialThreads: Outsid
       // same "Start an offer" picker as the page header (one flow: the buyer's new-offer page, where the address is entered).
       <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground" data-outside-offers-empty>
         <p>No offers on outside listings yet.</p>
-        <p className="mt-1 text-xs">
+        <p className="mx-auto mt-1 max-w-[640px]">
           Next step: start an offer for a buyer, then enter the address of the property listed elsewhere on their offer page. It appears here once it is saved.
         </p>
+        {/* The page header's "Start an offer" is the ONE start action; this button names how it differs (wave 159 round QZ,
+            lane FR-C) — two unexplained "start" buttons on one screen left a person guessing which to press. */}
         <div className="mt-3 flex justify-center">
-          <StartOfferButton variant="outline" label="Start an offer on an outside listing" />
+          <StartOfferButton variant="outline" label="Start an offer on a home listed by another brokerage" />
         </div>
       </div>
     )

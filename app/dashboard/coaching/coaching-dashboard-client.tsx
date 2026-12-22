@@ -356,7 +356,7 @@ export function CoachingDashboardClient({
   interventions,
   suggestions,
   callCoachingTips,
-  moments, buyerCoachingUnread = 0, buyerListUnread = false, teamMoments = null,
+  moments, buyerCoachingUnread = 0, buyerListUnread = false, teamMoments = null, sellerCoachingUnread = 0, aiOff = null,
 }: CoachingDashboardClientProps & BuyerReadState) {
   const router = useRouter()
   const [localMoments, setLocalMoments] = useState<MomentCard[]>(moments)
@@ -494,6 +494,14 @@ export function CoachingDashboardClient({
         <p className="text-muted-foreground">
           What to work on next from your own recent work, the courses and templates that teach it, and a playbook for each client by stage
         </p>
+        {/* AI off is said ONCE, in one plain line that names who can turn it on (wave 159 round QZ, lane FR-C). */}
+        {aiOff && (
+          <p role="status" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground" data-ai-off>
+            <Brain className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{aiOff.line}</span>
+            {aiOff.supportHref && <Link href={aiOff.supportHref} className="font-medium text-foreground underline underline-offset-2">Ask support</Link>}
+          </p>
+        )}
       </div>
 
       {/* The seven ./components/os panels that used to sit here were mounted with every
@@ -707,7 +715,7 @@ export function CoachingDashboardClient({
             <CardHeader>
               <CardTitle>Stage Playbooks</CardTitle>
               <CardDescription>
-                AI coaching tailored to each client's journey stage
+                {aiOff ? "A standard playbook for each client's journey stage" : "AI coaching tailored to each client's journey stage"}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -773,8 +781,14 @@ export function CoachingDashboardClient({
                 </TabsContent>
 
                 <TabsContent value="sellers">
+                  {sellerCoachingUnread > 0 && (
+                    <p role="status" className="mb-3 flex items-start gap-2 rounded-lg border border-vip-caution/40 bg-vip-caution/10 px-3 py-2 text-sm text-foreground">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-vip-caution" aria-hidden="true" />
+                      <span>{`${sellerCoachingUnread} seller playbook${sellerCoachingUnread === 1 ? "" : "s"} could not be written — ${sellerCoachingUnread === 1 ? "it is" : "they are"} not shown.`}</span>
+                    </p>
+                  )}
                   {sellerCoaching.length === 0 ? (
-                    <div className="py-12 text-center">
+                    sellerCoachingUnread > 0 ? null : <div className="py-12 text-center">
                       <Home className="mx-auto mb-4 h-12 w-12 text-muted-foreground/50" />
                       <p className="text-muted-foreground">No active sellers in pipeline</p>
                     </div>
@@ -1133,4 +1147,9 @@ export function CoachingDashboardClient({
  *  the props above keep their lines: `buyerCoachingUnread` is how many buyer cards the coaching door refused, a COUNT only (no name,
  *  no id), so the tab says some buyers could not be read instead of leaving them off silently or calling the pipeline empty;
  *  `buyerListUnread` is true when the buyer list itself was refused, and the tab then says so — never "No active buyers". */
-type BuyerReadState = { buyerCoachingUnread?: number; buyerListUnread?: boolean }
+type BuyerReadState = { buyerCoachingUnread?: number; buyerListUnread?: boolean } & CoachingPageState
+
+/** Wave 159 round QZ (lane FR-C): `sellerCoachingUnread` counts the seller cards the page could not write (a failed model call —
+ *  a COUNT, no address), the seller twin of `buyerCoachingUnread`; `aiOff` is the one plain AI-off line (lib/ai/ai-error.ts
+ *  aiOffNotice — it names who can turn AI on) and, for a tenant admin only, where to ask support. Null when AI is configured. */
+type CoachingPageState = { sellerCoachingUnread?: number; aiOff?: { line: string; supportHref: string | null } | null }
