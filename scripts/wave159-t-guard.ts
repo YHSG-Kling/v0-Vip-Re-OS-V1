@@ -808,6 +808,30 @@ async function main() {
     const m4 = await open(seat(U_ISA, "isa", BA), 2)
     const r4 = await run(seat(U_ISA, "isa", BA), (m4 as any)?.importId, [row("desk.one@example.test", "yes", "Dee", "One"), row("desk.two@example.test", "no", "Dan", "Two")])
     check("R2B-06 POSITIVE — the lead desk (isa) imports a list: both rows created, neither consented", (r4 as any)?.created === 2 && rows("contacts").filter((c) => /desk\./.test(String(c.email))).every((c) => c.tcpa_consent !== true), r4)
+
+    // ── P2-4 (lane FX-B — owner: "that would be a contact type lifetime customer"): an IMPORTED sphere row is a contact only on an
+    // explicit with-us flag AND a usable closing date; a public-record purchase date or a closings count is kept and named, never
+    // business; a referral-PARTNER row is never a contact on its row's claims. DRIVEN through runImport.
+    seed()
+    const m5 = await open(agent1, 4)
+    const sph = (email: string, extra: Record<string, unknown>, type = "Sphere") => ({ ...row(email, "", "Sid", email.split("@")[0]), Type: type, ...extra })
+    const r5 = await run(agent1, (m5 as any)?.importId, [
+      sph("farm.list@example.test", { "Purchase Date": "2019-06-01" }),
+      sph("top.producer@example.test", { Closings: "12", "Homes Sold": "40" }),
+      sph("past.client@example.test", { "Past Client": "Yes", "Close Date": "2024-05-01" }),
+      sph("partner.row@example.test", { "Past Client": "Yes", "Close Date": "2024-05-01", Closings: "9" }, "Referral Partner"),
+    ])
+    const contactOf = (e: string) => rows("contacts").find((c) => c.email === e)
+    const partnerOf = (e: string) => rows("referral_partners").find((p) => p.email === e)
+    check("P2-4 NEGATIVE — a sphere row whose only 'evidence' is a PUBLIC-RECORD purchase date is NOT a contact: filed as a sphere partner, the date named in its note as not business with you",
+      !contactOf("farm.list@example.test") && String(partnerOf("farm.list@example.test")?.partner_type ?? "") === "sphere" && /Purchase Date=2019-06-01 \(a sale on public record/.test(String(partnerOf("farm.list@example.test")?.notes ?? "")), { r5, partner: partnerOf("farm.list@example.test") ?? null })
+    check("P2-4 NEGATIVE — a sphere row carrying someone's own PRODUCTION (closings, homes sold) is NOT a contact: a sphere partner, the counts named",
+      !contactOf("top.producer@example.test") && String(partnerOf("top.producer@example.test")?.partner_type ?? "") === "sphere" && /Closings=12 \(someone's own production/.test(String(partnerOf("top.producer@example.test")?.notes ?? "")), partnerOf("top.producer@example.test") ?? null)
+    check("P2-4 NEGATIVE — a REFERRAL-PARTNER row is never a contact on its row's claims (a with-us flag + close date + closings): a partner, no contact",
+      !contactOf("partner.row@example.test") && !!partnerOf("partner.row@example.test"), { contact: contactOf("partner.row@example.test") ?? null, partner: partnerOf("partner.row@example.test") ?? null })
+    const pc = contactOf("past.client@example.test")
+    check("P2-4 POSITIVE CONTROL — the row that PROVES it (Past Client = Yes AND Close Date 2024-05-01) is kept as a contact with the sphere relationship, no type, the claim in its note",
+      !!pc && (pc.contact_type ?? null) === null && (pc.tags ?? []).includes("sphere") && /Past Client=Yes; Close Date=2024-05-01/.test(String(pc.notes ?? "")) && !partnerOf("past.client@example.test"), { r5, pc: pc ?? null })
   }
 
   // ── R2B-07 (P0) · a SEAT's capture: no merge outside its write reach, and its "they consented" is an attestation ────────────

@@ -12,6 +12,8 @@ import { JOB_CATALOG } from "@/lib/kernel/jobs"
 import { JobsClient } from "./jobs-client"
 import { createServiceClient } from "@/lib/supabase/service"
 import { listSpherePartners, rankSphereActions } from "@/lib/sphere/next-best-actions"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
+import { resolveTenantAdmin } from "@/lib/auth/resolve-user-role"
 
 export const dynamic = "force-dynamic"
 
@@ -29,15 +31,31 @@ export default async function JobsPage() {
     .order("updated_at", { ascending: false })
     .limit(50)
 
+  // WHO MAY SEE THE SPHERE CARDS (lane FX-B, review P3-4). Both reads below run on the SERVICE client, so the tenant and the
+  // agent come from the session's STAFF seat (getStaffAgentContext — §4), decided BEFORE either read. TOMBSTONE: the page read
+  // users.brokerage_id and an agents row itself and passed agentId null when there was no agents row — a TENANT-WIDE read for any
+  // signed-in user of the tenant. Now: a staff seat with an agent sees that agent's sphere; a seat with no agent sees the tenant's
+  // only as a tenant admin (resolveTenantAdmin — user_type or a grant pinned to this tenant); anyone else sees none. A grant read
+  // the database refused is said on the card, never rendered as "no partners".
+  const staff = await getStaffAgentContext()
+  let sphereScope: { brokerageId: string; agentId: string | null } | null = null
+  let sphereScopeError: string | null = null
+  if (staff.isAuthenticated && staff.brokerageId) {
+    if (staff.agentId) sphereScope = { brokerageId: staff.brokerageId, agentId: staff.agentId }
+    else {
+      const admin = await resolveTenantAdmin(createServiceClient(), staff.userId, { user_type: staff.userType, brokerage_id: staff.brokerageId })
+      if (!admin.ok) sphereScopeError = `Your access to the brokerage's sphere could not be checked (${admin.error}) — not shown.`
+      else if (admin.isTenantAdmin) sphereScope = { brokerageId: staff.brokerageId, agentId: null }
+    }
+  }
+
   // THE RANKED SPHERE LIST (program item #4) — who to work today and WHY,
   // from real signals (life events, value checks, anniversaries, quiet
-  // clients). Scoped to the agent when they have an agents row.
-  const { data: profile } = await supabase.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
-  const { data: agentRow } = await supabase.from("agents").select("id").eq("user_id", user.id).maybeSingle()
-  const sphereActions = profile?.brokerage_id
+  // clients). Scoped to the agent the staff seat carries (above).
+  const sphereActions = sphereScope
     ? await rankSphereActions(createServiceClient(), {
-        brokerageId: profile.brokerage_id,
-        agentId: (agentRow as { id: string } | null)?.id ?? null,
+        brokerageId: sphereScope.brokerageId,
+        agentId: sphereScope.agentId,
         limit: 6,
       }).catch(() => [])
     : []
@@ -45,10 +63,10 @@ export default async function JobsPage() {
   // the contact list above cannot hold them. Read explicitly, kept apart (partnerId, never contactId), counted nowhere as a
   // contact. A refused read is SAID on the card, never rendered as "no partners".
   let spherePartners: Awaited<ReturnType<typeof listSpherePartners>> = []
-  let spherePartnersError: string | null = null
-  if (profile?.brokerage_id) {
+  let spherePartnersError: string | null = sphereScopeError
+  if (sphereScope) {
     try {
-      spherePartners = await listSpherePartners(createServiceClient(), { brokerageId: profile.brokerage_id, agentId: (agentRow as { id: string } | null)?.id ?? null, limit: 6 })
+      spherePartners = await listSpherePartners(createServiceClient(), { brokerageId: sphereScope.brokerageId, agentId: sphereScope.agentId, limit: 6 })
     } catch (e) {
       spherePartnersError = e instanceof Error ? e.message : String(e)
     }

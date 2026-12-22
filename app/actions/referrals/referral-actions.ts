@@ -738,6 +738,8 @@ export type PartnerActionResult = {
   /** promotePartnerToVendor: several vendor categories fit this partner type — staff choose one (nothing was created). */
   chooseCategory?: Array<{ value: string; label: string }>
   recruitId?: string | null
+  /** addPartnerToRecruiting (lane FX-B, P3-3): same-named recruits a NAME alone cannot link — for staff to confirm; nothing was added. */
+  recruitCandidates?: string[]
   contactId?: string | null
 }
 
@@ -867,6 +869,28 @@ export async function addPartnerToRecruiting(input: { partnerId: string }): Prom
   if (partner.partner_type !== "real_estate_agent") return { success: false, error: `Only a real estate agent partner can be recruited — this partner is a ${referralPartnerTypeLabel(partner.partner_type)}. Nothing was added.` }
   if (partner.user_id) return { success: false, error: "This partner is already a user of the platform — nothing was added to recruiting." }
   const parts = String(partner.partner_name ?? "").trim().split(/\s+/).filter(Boolean)
+  // A NAME ALONE NEVER LINKS TWO PEOPLE (lane FX-B, review P3-3 — §6). With no email, the intake's dedupe (readRecruitIntake)
+  // matches on first + last name only and would link this partner to whichever same-named recruit it found — a declined one
+  // included — and report success. So, before anything is written: a same-named recruit links only when its PHONE matches too
+  // (exactly one such row); otherwise the candidates are offered for staff to confirm and nothing is added.
+  if (!String(partner.email ?? "").trim() && parts.length >= 2) {
+    const exact = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`)
+    const { data: named, error: namedErr } = await db.from("recruits").select("id, phone").eq("brokerage_id", seat.brokerageId)
+      .ilike("first_name", exact(parts[0])).ilike("last_name", exact(parts.slice(1).join(" "))).limit(20)
+    if (namedErr) return { success: false, error: `The recruiting pipeline could not be checked for this person (${namedErr.message}) — nothing was added.` }
+    const sameName = (named ?? []) as Array<{ id: string; phone: string | null }>
+    if (sameName.length > 0) {
+      const digits = (v: string | null | undefined) => String(v ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "")
+      const mine = digits(partner.phone)
+      const byPhone = mine ? sameName.filter((r) => digits(r.phone) === mine) : []
+      if (!(sameName.length === 1 && byPhone.length === 1)) {
+        return {
+          success: false, recruitCandidates: sameName.map((r) => r.id),
+          error: `${sameName.length === 1 ? "A recruit" : `${sameName.length} recruits`} named ${parts.join(" ")} ${sameName.length === 1 ? "is" : "are"} already in recruiting, and this partner has no email${mine ? " and no matching phone" : " or phone"} — a name alone never links two people. Confirm in Recruiting whether it is the same person; nothing was added.`,
+        }
+      }
+    }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const act = async (): Promise<PartnerActionResult> => {
     const { processRawRecruit } = await import("@/lib/recruit-pipeline/recruit-processor")

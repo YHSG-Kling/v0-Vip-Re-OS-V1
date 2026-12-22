@@ -478,7 +478,11 @@ async function routeClassifiedCard(args: {
     const { fileRelationshipPartner } = await import("@/lib/referrals/referral-record")
     const { partnerTypeForCardProfession } = await import("@/lib/referrals/partner-vocabulary")
     const { SPHERE_PARTNER_TYPE, SPHERE_PARTNER_WRITTEN_AGREEMENT } = await import("@/lib/contact-types")
-    const sphereCard = cardSubjectType === "sphere"
+    // Lane FX-B (review P3-1): a CONSUMER-class card — sphere, contact, potential contact, or unknown — is a PERSON, not a business:
+    // it files the sphere KIND under the scanning agent (per-agent dedupe, carried onto the contact at a close, never a fee). Before
+    // this, contact / potential contact / unknown filed partner_type 'other' with no agreement — the brokerage's professional bench
+    // (tenant-wide dedupe, refused by the stated-intent path, never retired at a close).
+    const sphereCard = cardSubjectType === "sphere" || cardSubjectType === "contact" || cardSubjectType === "potential_contact" || cardSubjectType === "unknown"
     const fullName = [confident.first_name, confident.last_name].filter(Boolean).join(" ").trim()
     const partner = await fileRelationshipPartner(supabase, {
       brokerageId, agentId,
@@ -490,7 +494,9 @@ async function routeClassifiedCard(args: {
       // contact at a close, never a fee); a professional card files the profession it names (partnerTypeForCardProfession never
       // returns 'sphere'). A sphere partner has no standing arrangement ('informal'); every other card states none, so none is
       // recorded. Never a fee, never an agreement date.
-      partnerType: sphereCard ? SPHERE_PARTNER_TYPE : partnerTypeForCardProfession({ vendorCategory: detected.category, realEstateAgent: cardSubjectType === "agent" || detected.subjectType === "agent" }),
+      // Lane FX-B (review P3-2): the HUMAN pick wins — cardSubjectType already IS the pick when there is one (and the reader's
+      // class when there is not), so the reader's own "agent" no longer overrides a person who picked vendor.
+      partnerType: sphereCard ? SPHERE_PARTNER_TYPE : partnerTypeForCardProfession({ vendorCategory: detected.category, realEstateAgent: cardSubjectType === "agent" }),
       agreementType: sphereCard ? SPHERE_PARTNER_WRITTEN_AGREEMENT : null,
       notes: [
         `Scanned from a business card (${cardSubjectType.replace(/_/g, " ")}).`,

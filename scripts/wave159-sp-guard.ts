@@ -203,12 +203,35 @@ async function main() {
   check("relationshipPartnerType: an 'agent' / 'realtor' / 'broker' spelling files as real_estate_agent; a friend / family / sphere as other",
     ["agent", "Realtor", "broker", "real estate agent"].every((s) => ct.relationshipPartnerType(s) === "real_estate_agent")
     && ["friend", "family", "sphere", "SOI", null].every((s) => ct.relationshipPartnerType(s) === "other"))
-  const ev = (r: Record<string, unknown> | null) => ct.importRowCloseEvidence(r) // lane SP2: `| null` — ev(null) below did not type-check
-  check("importRowCloseEvidence POSITIVE: a close / sale date, a closings count above zero, an explicit past-client flag",
-    ev({ "Close Date": "2024-05-01" }) === "Close Date=2024-05-01" && ev({ Closings: "2" }) === "Closings=2" && ev({ "Past Client": "Yes" }) === "Past Client=Yes" && !!ev({ sold_date: "3/1/2021" }))
-  check("importRowCloseEvidence NEGATIVE: no column, an empty / 'No' / 'N/A' cell, a zero count, an unrelated date — no evidence",
-    ev({}) === null && ev({ "Close Date": "" }) === null && ev({ "Close Date": "N/A" }) === null && ev({ Closings: "0" }) === null
-    && ev({ "Past Client": "No" }) === null && ev({ Birthday: "1990-01-01", "Move-in Date": "2024-05-01" }) === null && ev(null) === null)
+  // PIN MOVED (lane FX-B, review P2-4 — owner: "that would be a contact type lifetime customer", past clients the agent CLOSED
+  // WITH, imported with a closing date). OLD RULE: any ONE of a close / sale / PURCHASE date, a closings / homes-sold COUNT, or a
+  // past-client flag was "bought or sold with us". NEW RULE (stricter): an explicit WITH-US flag AND a parseable, not-future
+  // CLOSING date, both; public-record dates and production counts alone are kept and named (importRowCloseUnproven), never
+  // evidence. The clock is pinned so "future" is deterministic.
+  const NOW = new Date("2026-12-22T12:00:00Z")
+  const ev = (r: Record<string, unknown> | null) => ct.importRowCloseEvidence(r, NOW) // lane SP2: `| null` — ev(null) below did not type-check
+  check("importRowCloseEvidence POSITIVE: an explicit with-us flag AND a parseable past closing date (ISO, M/D/YYYY, M/D/YY)",
+    ev({ "Past Client": "Yes", "Close Date": "2024-05-01" }) === "Past Client=Yes; Close Date=2024-05-01" && !!ev({ "Sold With Us": "x", "Closing Date": "3/1/2021" })
+    && !!ev({ bought_with_us: "TRUE", date_closed: "12/22/26" }))
+  check("importRowCloseEvidence NEGATIVE (THE P2-4 DEFECT): a PURCHASE / LAST-SALE date (public record) and a CLOSINGS / HOMES-SOLD count (someone's own production) are NOT evidence — even beside a with-us flag",
+    ev({ "Purchase Date": "2019-06-01" }) === null && ev({ "Last Sale Date": "2020-02-02" }) === null && ev({ sold_date: "3/1/2021" }) === null
+    && ev({ Closings: "12" }) === null && ev({ "Homes Sold": "40" }) === null && ev({ "Past Client": "Yes", "Purchase Date": "2020-01-01", Closings: "3" }) === null)
+  check("importRowCloseEvidence NEGATIVE: one signal alone (a closing date with no flag; a flag with no date), a FUTURE date, an unparseable or impossible date, a 'No' flag",
+    ev({ "Close Date": "2024-05-01" }) === null && ev({ "Past Client": "Yes" }) === null && ev({ "Past Client": "Yes", "Close Date": "2027-01-15" }) === null
+    && ev({ "Past Client": "Yes", "Close Date": "13/45/2020" }) === null && ev({ "Past Client": "Yes", "Close Date": "2023-02-30" }) === null && ev({ "Past Client": "Yes", "Close Date": "spring 2020" }) === null
+    && ev({ "Past Client": "No", "Close Date": "2024-05-01" }) === null)
+  check("importRowCloseEvidence NEGATIVE (kept from the old pin): no column, an empty / 'N/A' cell, an unrelated date — no evidence",
+    ev({}) === null && ev({ "Close Date": "" }) === null && ev({ "Close Date": "N/A" }) === null && ev({ Birthday: "1990-01-01", "Move-in Date": "2024-05-01" }) === null && ev(null) === null)
+  const un = (r: Record<string, unknown>) => ct.importRowCloseUnproven(r, NOW)
+  check("PRESERVE AND FLAG: what the row said but did not prove is NAMED for the note — the public-record date, the production count, the lone flag, the future date; nothing when the row proves it or says nothing",
+    /Purchase Date=2019-06-01 \(a sale on public record/.test(String(un({ "Purchase Date": "2019-06-01" }))) && /Closings=12 \(someone's own production/.test(String(un({ Closings: "12" })))
+    && /no usable closing date/.test(String(un({ "Past Client": "Yes" }))) && /not a usable date, or in the future/.test(String(un({ "Past Client": "Yes", "Close Date": "2027-01-15" })))
+    && /no Past Client/.test(String(un({ "Close Date": "2024-05-01" }))) && un({ "Past Client": "Yes", "Close Date": "2024-05-01" }) === null && un({ Birthday: "1990-01-01" }) === null)
+  check("REGRESSION CONTROL — each row the OLD rule accepted (a lone close date, a closings count, a lone past-client flag, a sale date) is now refused, and the new rule still accepts the row that proves it",
+    [{ "Close Date": "2024-05-01" }, { Closings: "2" }, { "Past Client": "Yes" }, { sold_date: "3/1/2021" }].every((r) => ev(r) === null) && ev({ "Past Client": "Yes", "Close Date": "2024-05-01" }) !== null)
+  const vPartnerRow = ct.sphereTagWriteVerdict({ tags: ["referral_partner"], rowStatesClose: "Past Client=Yes; Close Date=2024-05-01" })
+  check("NEVER FOR A PARTNER ROW: a referral-partner ask carrying a row claim stays a PARTNER — not a contact, no lifetime review",
+    vPartnerRow.contact === false && vPartnerRow.partner?.kind === "referral_partner" && vPartnerRow.lifetimeReview === false, vPartnerRow)
   const rv = CHECK_VOCABULARIES.referral_partners ?? {} as Record<string, string[]>
   // Lane FX-B — PIN MOVED: the sphere is the KIND partner_type 'sphere' (m1591, applied live), written with agreement 'informal'.
   check("the vocabulary the route files under is the LIVE CHECK's (generated cache): the KIND 'sphere' (m1591) and the agreement it is written with ('informal'), types 'other' and 'real_estate_agent'",
@@ -444,9 +467,11 @@ async function main() {
 
     const C1 = "00000000-0000-4000-8000-0000000dc001"
     const scan = (id: string, pick: string) => ({ id, brokerage_id: A, agent_id: AGENT_A, contact_id: null, review_status: "pending", extracted_data: {}, subject_notes: null, card_subject_type: pick, classified_by: "picker", routed_entity_type: null })
-    const S = { vendor: "00000000-0000-4000-8000-0000000dcf01", vendor2: "00000000-0000-4000-8000-0000000dcf02", agent: "00000000-0000-4000-8000-0000000dcf03", sphere: "00000000-0000-4000-8000-0000000dcf04", match: "00000000-0000-4000-8000-0000000dcf05", fresh: "00000000-0000-4000-8000-0000000dcf06", refused: "00000000-0000-4000-8000-0000000dcf07" }
+    const S = { vendor: "00000000-0000-4000-8000-0000000dcf01", vendor2: "00000000-0000-4000-8000-0000000dcf02", agent: "00000000-0000-4000-8000-0000000dcf03", sphere: "00000000-0000-4000-8000-0000000dcf04", match: "00000000-0000-4000-8000-0000000dcf05", fresh: "00000000-0000-4000-8000-0000000dcf06", refused: "00000000-0000-4000-8000-0000000dcf07",
+      pc: "00000000-0000-4000-8000-0000000dcf08", unk: "00000000-0000-4000-8000-0000000dcf09", vRealtor: "00000000-0000-4000-8000-0000000dcf0a", aLender: "00000000-0000-4000-8000-0000000dcf0b" }
     const cardWorld = (opts: Record<string, unknown> = {}) => world({
-      business_card_scans: [scan(S.vendor, "vendor"), scan(S.vendor2, "vendor"), scan(S.agent, "agent"), scan(S.sphere, "sphere"), scan(S.match, "vendor"), scan(S.fresh, "contact"), scan(S.refused, "vendor")],
+      business_card_scans: [scan(S.vendor, "vendor"), scan(S.vendor2, "vendor"), scan(S.agent, "agent"), scan(S.sphere, "sphere"), scan(S.match, "vendor"), scan(S.fresh, "contact"), scan(S.refused, "vendor"),
+        scan(S.pc, "potential_contact"), scan(S.unk, "unknown"), scan(S.vRealtor, "vendor"), scan(S.aLender, "agent")],
       users: [{ id: "u-a1", first_name: "Ann", last_name: "Agent" }, { id: "u-b1", first_name: "Bea", last_name: "Broker" }, { id: "u-col", brokerage_id: A, email: "cole@alpha.test", user_type: "agent", first_name: "Cole", last_name: "League" }],
       contacts: [{ id: C1, contact_id: "00000000-0000-4000-8000-0000000dc0c1", brokerage_id: A, first_name: "Pat", last_name: "Past", email: "pat.past@example.test", contact_type: "buyer", tags: [], is_deleted: false }],
       vendors: [], recruits: [],
@@ -490,6 +515,22 @@ async function main() {
     const fr = await confirm(S.fresh, "contact", { first_name: "Nia", last_name: "New", email: "nia.new@example.test" })
     check("DRIVEN: a card picked 'contact' for a person who is NOT on the book files a PARTNER — a scan never makes a contact (owner: a partner becomes a contact only through business)",
       fr.ok && partners().some((p) => p.email === "nia.new@example.test") && rows(svc, "contacts").length === 1 && (fr.v as any)?.result?.entity?.kind === "partner", fr.e?.message ?? fr.v)
+    // ── P3-1 (lane FX-B): a CONSUMER-class card (contact / potential contact / unknown) is a person, not a business — it files
+    // the sphere KIND under the scanning agent (per-agent, carried at a close), never the brokerage's professional bench.
+    const pc = await confirm(S.pc, "potential_contact", { first_name: "Pia", last_name: "Prospect", email: "pia.p@example.test" })
+    const unk = await confirm(S.unk, "unknown", { first_name: "Uma", last_name: "Unknown", phone: "5125550199" })
+    const nia = partners().find((p) => p.email === "nia.new@example.test"), pia = partners().find((p) => p.email === "pia.p@example.test"), uma = partners().find((p) => p.partner_name === "Uma Unknown")
+    check("P3-1 DRIVEN: a card picked contact / potential contact / unknown files THE sphere KIND under the scanning agent (no agreement but 'informal', no fee) — never 'other' on the bench",
+      pc.ok && unk.ok && [nia, pia, uma].every((p) => !!p && ct.isSpherePartner(p) && p.agent_id === AGENT_A && p.agreement_type === "informal" && (p.referral_fee_flat ?? null) === null), { nia, pia, uma, e: [pc.e?.message, unk.e?.message] })
+    // ── P3-2 (lane FX-B): the HUMAN pick wins over the reader — a 'Realtor' title picked vendor is not filed as an agent, and a
+    // lender's title picked agent IS an agent.
+    const vr2 = await confirm(S.vRealtor, "vendor", { first_name: "Ray", last_name: "Realty", email: "ray@realty.test", title: "Realtor" })
+    const ray = partners().find((p) => p.email === "ray@realty.test")
+    check("P3-2 DRIVEN: a card the READER calls an agent ('Realtor') but a person PICKED vendor is NOT filed real_estate_agent — the human pick wins",
+      vr2.ok && !!ray && ray.partner_type !== "real_estate_agent" && !ct.isSpherePartner(ray), { ray, e: vr2.e?.message })
+    const al = await confirm(S.aLender, "agent", { first_name: "Lou", last_name: "Lender", email: "lou@bank.test", title: "Mortgage Loan Officer" })
+    const lou = partners().find((p) => p.email === "lou@bank.test")
+    check("P3-2 POSITIVE CONTROL: a card picked AGENT is a real_estate_agent partner whatever the reader saw on it (a loan officer's title)", al.ok && lou?.partner_type === "real_estate_agent", { lou, e: al.e?.message })
 
     const before = partners().length
     const m = await confirm(S.match, "vendor", { first_name: "Pat", last_name: "Past", email: "pat.past@example.test", title: "Home Inspector", company: "Past Inspections" })
@@ -664,6 +705,35 @@ async function main() {
     check("DRIVEN NEGATIVE: a partner who already is a platform user, a non-agent partner, and ANOTHER TENANT's partner are each refused — no intake row, no recruit",
       !r4.success && /already a user of the platform/.test(String(r4.error)) && !r5.success && /Only a real estate agent/.test(String(r5.error)) && !r6.success && /not in your brokerage/.test(String(r6.error))
       && rows(svc, "raw_recruit_prospects").filter((r) => r.source === "referral_partner").length === 2 && rows(svc, "recruits").length === 1, { r4, r5, r6 })
+    // ── P3-3 (lane FX-B, §6: a name alone never links two people) — a partner with NO email reached the intake's name-only dedupe
+    // and was linked to a same-named recruit (even a DECLINED one) and reported success.
+    {
+      const N = { nameOnly: "00000000-0000-4000-8000-0000000df011", phoneMatch: "00000000-0000-4000-8000-0000000df012", fresh: "00000000-0000-4000-8000-0000000df013" }
+      const svc3 = sp2World({
+        users: [{ id: "u-a1", first_name: "Ann", last_name: "Agent" }],
+        recruits: [
+          { id: "rec-declined", brokerage_id: A, first_name: "Dee", last_name: "Clined", email: "dee.other@else.test", phone: "5125550999", status: "declined" },
+          { id: "rec-phone", brokerage_id: A, first_name: "Phil", last_name: "Phone", email: null, phone: "(512) 555-0123", status: "prospect" },
+        ],
+        referral_partners: [
+          { id: N.nameOnly, brokerage_id: A, agent_id: AGENT_A, partner_name: "Dee Clined", company_name: "Some Realty", partner_type: "real_estate_agent", email: null, phone: "5125550111", active: true, user_id: null },
+          { id: N.phoneMatch, brokerage_id: A, agent_id: AGENT_A, partner_name: "Phil Phone", company_name: "Phone Realty", partner_type: "real_estate_agent", email: null, phone: "512-555-0123", active: true, user_id: null },
+          { id: N.fresh, brokerage_id: A, agent_id: AGENT_A, partner_name: "Nell Newname", company_name: "New Realty", partner_type: "real_estate_agent", email: null, phone: null, active: true, user_id: null },
+        ],
+      })
+      G.__SP.svc = svc3; G.__SP.staff = STAFF_A
+      const recBefore = JSON.stringify(rows(svc3, "recruits"))
+      const n1 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: N.nameOnly }))
+      check("P3-3 NEGATIVE: a partner with no email whose NAME alone matches a recruit (a DECLINED one) is NOT linked and NOT reported success — offered as a candidate for staff to confirm; no intake row, recruits untouched",
+        !n1.success && /name alone/.test(String(n1.error)) && (n1.recruitCandidates ?? []).includes("rec-declined") && rows(svc3, "raw_recruit_prospects").length === 0 && JSON.stringify(rows(svc3, "recruits")) === recBefore, n1)
+      const n2 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: N.phoneMatch }))
+      check("P3-3 POSITIVE: a partner with no email whose PHONE matches the same-named recruit IS linked (an email or a phone match is evidence)",
+        n2.success && n2.recruitId === "rec-phone" && rows(svc3, "recruits").length === 2, n2)
+      const n3 = await quiet(() => actions.addPartnerToRecruiting({ partnerId: N.fresh }))
+      check("P3-3 POSITIVE CONTROL: a partner with no email and NO same-named recruit is filed as a new recruit through the door (company as its anchor)",
+        n3.success && !!n3.recruitId && rows(svc3, "recruits").some((r) => r.id === n3.recruitId && r.first_name === "Nell"), n3)
+      G.__SP.svc = svc
+    }
     const RECRUIT_INSERT = /\.from\(\s*["']recruits["']\s*\)\s*\.(insert|upsert)\(/
     check("CENSUS: the partner action never writes recruits itself (no raw insert) — it calls processRawRecruit", !RECRUIT_INSERT.test(code("app/actions/referrals/referral-actions.ts")) && /processRawRecruit\(rawId, seat\.brokerageId\)/.test(code("app/actions/referrals/referral-actions.ts")))
     check("POSITIVE CONTROL: the recruits-insert finder sees the door's own insert", RECRUIT_INSERT.test(code("lib/recruit-pipeline/recruit-processor.ts")))
@@ -824,8 +894,18 @@ async function main() {
 
     const lou = await say("rp-lou", "buyer")
     check("AMBIGUOUS: when THE verdict cannot choose, nothing is merged on a guess — the result carries the identity_ambiguous exception for a person to resolve, and neither existing row is changed or transferred",
-      lou.exceptions.includes("identity_ambiguous") && contacts().filter((c) => c.email === "lou@example.test" && c.agent_id === AGENT_A).length >= 2
+      // Lane FX-B (review P3-5): EXACT — `>= 2` passed whether or not a THIRD Lou was created. Measured: the workflow lands the
+      // person as ONE new contact beside the two it could not choose between (lane RF's policy; the reviewer dropped it as
+      // unconfirmed, "do not act"), flagged identity_ambiguous. So: exactly three Lou rows — the two originals by id plus exactly
+      // the contact the result names — and a re-run replays, never a fourth.
+      lou.exceptions.includes("identity_ambiguous") && !!lou.contactId && contacts().filter((c) => c.email === "lou@example.test").length === 3
+      && contacts().filter((c) => c.email === "lou@example.test").map((c) => String(c.id)).sort().join() === ["00000000-0000-4000-8000-0000000d8003", "00000000-0000-4000-8000-0000000d8004", String(lou.contactId)].sort().join()
       && contacts().filter((c) => ["00000000-0000-4000-8000-0000000d8003", "00000000-0000-4000-8000-0000000d8004"].includes(String(c.id))).every((c) => (c.contact_type ?? null) === null && c.agent_id === AGENT_A), { lou, rows: contacts().filter((c) => c.email === "lou@example.test") })
+    const louAgain = await say("rp-lou", "buyer")
+    check("AMBIGUOUS, EXACT (P3-5): the same partner said again REPLAYS the first landing — still exactly three Lou rows, the same contact",
+      louAgain.ok && louAgain.contactId === lou.contactId && contacts().filter((c) => c.email === "lou@example.test").length === 3, { louAgain })
+    check("POSITIVE CONTROL (P3-5): the exact count catches a planted fourth Lou that `>= 2` would have waved through",
+      [...contacts(), { email: "lou@example.test" }].filter((c) => c.email === "lou@example.test").length !== 3 && [...contacts(), { email: "lou@example.test" }].filter((c) => c.email === "lou@example.test").length >= 2)
     const pro = await say("rp-pro", "buyer")
     check("A PROFESSIONAL partner (reciprocal mortgage broker) is NOT promoted by this path — refused, no contact, still active",
       !pro.ok && pro.refused === "not_sphere" && !contacts().some((c) => c.email === "pat@lend.test") && partnerRow("rp-pro").active === true, pro)
@@ -1047,6 +1127,23 @@ async function main() {
       check("P2-3 POSITIVE CONTROL: the KEEPING agent records their own sphere partner's intent", i6.success && !!i6.contactId, i6)
       G.__SP.staff = STAFF_A
     }
+  }
+
+  console.log("\n[O · P3-4 (lane FX-B) — the Jobs page reads sphere partners / actions on the service client only behind a staff seat]")
+  {
+    // The page is a server component (redirect, JSX) — held by its stripped source: the SESSION's staff seat (getStaffAgentContext)
+    // decides the tenant and the agent BEFORE either service-client read, an agent-less seat is admitted only as a tenant admin
+    // (resolveTenantAdmin), and no tenant or agent is read from a users / agents row the page fetched itself.
+    const jobsRule = (src: string): boolean => {
+      const gate = src.indexOf("await getStaffAgentContext()")
+      const reads = [src.indexOf("rankSphereActions(createServiceClient()"), src.indexOf("listSpherePartners(createServiceClient()")]
+      return gate >= 0 && reads.every((i) => i > gate) && /resolveTenantAdmin\(/.test(src)
+        && /brokerageId: sphereScope\.brokerageId/.test(src) && !/profile\?\.brokerage_id/.test(src) && !/from\("agents"\)\.select\("id"\)\.eq\("user_id", user\.id\)/.test(src)
+    }
+    const jobs = code("app/dashboard/jobs/page.tsx")
+    check("P3-4: the Jobs page's two sphere reads run behind the session's staff seat (getStaffAgentContext), an agent-less seat only as a tenant admin — never on a tenant / agent the page read for itself", jobsRule(jobs))
+    check("P3-4 POSITIVE CONTROL: the rule rejects the old page (tenant from users.brokerage_id, agent from an agents read, no seat gate)",
+      !jobsRule('const { data: profile } = await supabase.from("users").select("brokerage_id")\nconst { data: agentRow } = await supabase.from("agents").select("id").eq("user_id", user.id).maybeSingle()\nawait rankSphereActions(createServiceClient(), { brokerageId: profile?.brokerage_id })\nawait listSpherePartners(createServiceClient(), {})'))
   }
 
   console.log("\n[E · CENSUS over comment-stripped lib/ + app/ — one partner insert, no partner-tag writer, one carry, every door routed]")
