@@ -32,6 +32,7 @@
  * MIRRORS the two live CHECK constraints. Adding a member here without the
  * matching migration produces a value the database rejects.
  */
+import { VENDOR_CATEGORIES, type VendorCategory } from "@/lib/kernel/vendor-categories" // pure — the promotion's inverse map (lane SP2)
 
 export type ReferralPartnerType =
   | "real_estate_agent"
@@ -127,4 +128,18 @@ const CARD_TRADE_PARTNER_TYPE: Readonly<Record<string, ReferralPartnerType>> = O
 export function partnerTypeForCardProfession(input: { vendorCategory?: string | null; realEstateAgent?: boolean }): ReferralPartnerType {
   if (input.realEstateAgent) return "real_estate_agent"
   return CARD_TRADE_PARTNER_TYPE[String(input.vendorCategory ?? "").trim().toLowerCase()] ?? "other"
+}
+
+/**
+ * PURE — the vendors.category values a PARTNER may be promoted onto (wave 159 Dec 22, lane SP2 — owner: "a partner can become a
+ * vendor and part of the vendor marketplace"). DERIVED, never restated: the inverse of CARD_TRADE_PARTNER_TYPE above over the live
+ * vendors.category vocabulary (lib/kernel/vendor-categories.ts VENDOR_CATEGORIES), so the two directions cannot disagree. One
+ * candidate → the promotion uses it; several (a mortgage broker → lender / refinance lender; a contractor → the eight trades;
+ * 'other' → every trade with no partner type of its own) → staff choose one; NONE → the promotion is refused in words. A real
+ * estate agent has none: an agent joins through recruiting, never the vendor bench.
+ */
+export function vendorCategoriesForPartnerType(partnerType: string | null | undefined): VendorCategory[] {
+  const t = String(partnerType ?? "").trim()
+  if (!isReferralPartnerType(t) || t === "real_estate_agent") return []
+  return VENDOR_CATEGORIES.filter((c) => partnerTypeForCardProfession({ vendorCategory: c }) === t)
 }

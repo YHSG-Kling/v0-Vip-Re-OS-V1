@@ -404,20 +404,42 @@ export async function loadVendorWorkspace(
 
 export async function createVendorRecord(
   input: CreateVendorRecordInput
-): Promise<KernelVendorResult<{ vendorId: string }>> {
+): Promise<KernelVendorResult<{ vendorId: string; alreadyLinked?: boolean }>> {
   const { brokerageId, agentUserId, name, category, phone, email, website, notes } = input
   if (!name.trim()) return { success: false, error: "Vendor name is required." }
 
   const supabase = createServiceClient()
 
-  // Rule: case-insensitive name dedup per brokerage
-  const { data: existing } = await supabase
+  // PROMOTED FROM A PARTNER — checked BEFORE anything is written (wave 159 Dec 22, lane SP2). The partner is read in THIS tenant:
+  // another tenant's (or a missing) partner is refused and NO vendor is created; a partner already linked to a vendor returns that
+  // vendor (alreadyLinked) and no second vendor is created. A refused read refuses (fail closed). TOMBSTONE: the door used to
+  // create the vendor first and only WARN when the link then matched nothing — a promotion of another tenant's partner, or a
+  // second promotion, still left a new vendors row behind.
+  if (input.fromPartnerId) {
+    const { data: partner, error: partnerErr } = await supabase
+      .from("referral_partners")
+      .select("id, vendor_id")
+      .eq("id", input.fromPartnerId)
+      .eq("brokerage_id", brokerageId)
+      .maybeSingle()
+    if (partnerErr) return { success: false, error: `The partner could not be read (${partnerErr.message}) — no vendor was created.` }
+    if (!partner) return { success: false, error: "That partner is not in your brokerage — no vendor was created." }
+    const linkedVendorId = (partner as { vendor_id?: string | null }).vendor_id ?? null
+    if (linkedVendorId) return { success: false, data: { vendorId: linkedVendorId, alreadyLinked: true }, error: "This partner is already a vendor — no second vendor was created." }
+  }
+
+  // Rule: case-insensitive name dedup per brokerage. FAIL CLOSED (lane SP2): a refused read — or two rows already sharing the
+  // name (maybeSingle's PGRST116) — refuses; "nobody checked" never reads as "no duplicate".
+  const { data: existing, error: existingErr } = await supabase
     .from("vendors")
     .select("id, name")
     .eq("brokerage_id", brokerageId)
     .ilike("name", name.trim())
     .maybeSingle()
 
+  if (existingErr) {
+    return { success: false, error: `The vendor directory could not be checked for "${name.trim()}" (${existingErr.message}) — nothing was created.` }
+  }
   if (existing) {
     return {
       success: false,
