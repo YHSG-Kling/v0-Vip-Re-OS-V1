@@ -251,13 +251,25 @@ export function isLifetimeCustomerType(contactType: string | null | undefined): 
  * list is lifetime_customer alone. The sphere did not leave the roster — it moved
  * columns: a sphere contact is contact_type NULL + contacts.tags ∋ 'sphere' (what
  * captureContact writes and what m1361 backfilled). The ROSTER is therefore TWO
- * halves, LIFETIME_ROSTER below (this list + LIFETIME_RELATIONSHIP_TAGS), and a
+ * halves (lane CT put this list + the 'sphere' tag on LIFETIME_ROSTER), and a
  * reader that means the relationship book selects THE ROSTER
- * (`.or(contactRosterOrFilter(LIFETIME_ROSTER))`, `isOnContactRoster`), never this
- * list alone. A reader that means PAST CLIENTS ONLY (people we closed with — the
+ * (`.or(contactRosterOrFilter(…))`, `isOnContactRoster`), never this list alone.
+ * Lane CV (below) moved that tag to SPHERE_MANAGER_ROSTER: LIFETIME_ROSTER is this list alone. A reader that means PAST CLIENTS ONLY (people we closed with — the
  * ads "Your past clients" audience, lib/ads/audience-source-rules.ts) keeps this
- * list alone. The row predicate `isLifetimeRelationshipType` reads the ROSTER
- * (type, or the 'sphere' tag) — it kept its pre-m1361 meaning.
+ * list alone.
+ *
+ * ── 2026-12-22 (wave 159, lane CV — owner §3): THE SPHERE IS NOT LIFETIME HISTORY ──
+ * OWNER, verbatim: "Never classify an ordinary friend, family member, sphere member or known professional as a Lifetime
+ * Customer solely from their relationship." / "Sphere is not lifetime history." / "A sphere-only record must not be treated
+ * as a proven lifetime customer merely because it previously received sphere/lifetime nurture."
+ * Lane CT's m1361 work kept the pre-m1361 population of the lifetime roster by putting the 'sphere' TAG beside the type, so
+ * every lifetime reader — the referral radar's "your past client", the returning-customer "a past client is active again",
+ * the lifetime NPV forecast, the twin's lifetime count, the lifetime campaign sequence, the anniversary/memory video — read
+ * a sphere friend as a past client. That pin is MOVED: LIFETIME_ROSTER is now this TYPE list alone (proven completed
+ * business — the type is conferred only by the verified-close writers, lib/kernel/lifetime-conversion.ts and
+ * lib/application/listing-lifecycle.ts). The Sphere Manager still LOOKS AFTER every sphere member: a reader that means
+ * "who the Sphere Manager owns" (routing, the work-my-sphere list) selects SPHERE_MANAGER_ROSTER below, which names the
+ * same people the old lifetime roster did and claims no history about any of them.
  */
 export const LIFETIME_CONTACT_TYPES = [
   "lifetime_customer",
@@ -275,13 +287,17 @@ export const SPHERE_CONTACT_TYPES = [
   "lifetime_customer",
 ] as const satisfies readonly ContactType[]
 
+// TOMBSTONE (wave 159, lane CV — owner §3, 2026-12-22): `LIFETIME_RELATIONSHIP_TAGS = ["sphere"]` stood here — the tag
+// half that put every sphere member on the LIFETIME roster. A relationship never confers lifetime history, so the lifetime
+// roster has no tag half any more. SURVIVOR for the population it carried (who the Sphere Manager looks after):
+// SPHERE_MANAGER_TAGS / SPHERE_MANAGER_ROSTER below — same spelling, honest name, no history claimed.
+
 /**
- * m1361 — the contacts.tags spellings that put a contact on the LIFETIME roster beside
- * lifetime_customer: the 'sphere' that was this roster's second TYPE until m1361. The
- * spelling is the one classifyContactType reads the legacy type as (RELATIONSHIP_TAG_SPELLINGS)
- * and captureContact writes — the vocabulary guard holds the two together.
+ * The contacts.tags spelling of a sphere-of-influence member (friend, family, a known agent / realtor / broker — owner
+ * 2026-12-21: "sphere of influence like a friend, agent not lifetime"). The spelling is the one classifyContactType reads a
+ * legacy type as (RELATIONSHIP_TAG_SPELLINGS) and captureContact writes — the vocabulary guard holds the two together.
  */
-export const LIFETIME_RELATIONSHIP_TAGS = ["sphere"] as const
+export const SPHERE_MANAGER_TAGS = ["sphere"] as const
 
 /** m1361 — the contacts.tags spellings on the SPHERE roster: the sphere and the referral partners beside it. */
 export const SPHERE_RELATIONSHIP_TAGS = ["sphere", "referral_partner"] as const
@@ -292,10 +308,23 @@ export interface ContactRoster {
   readonly tags: readonly string[]
 }
 
-/** THE LIFETIME ROSTER — lifetime_customer by type, or tagged 'sphere'. (Before m1361: contact_type ∈ {lifetime_customer, sphere}.) */
-export const LIFETIME_ROSTER: ContactRoster = Object.freeze({ types: LIFETIME_CONTACT_TYPES, tags: LIFETIME_RELATIONSHIP_TAGS })
+/**
+ * THE LIFETIME ROSTER — PROVEN past clients: lifetime_customer by TYPE, and nothing else (owner §3, 2026-12-22). No tag puts
+ * a contact on it. (m1361 → 2026-12-22 it also carried the 'sphere' tag; that is the pin lane CV moved — see the tombstone
+ * above.) Readers that SAY or RELY ON completed business read this: the referral radar's past-client pull, the lifetime
+ * NPV forecast, the twin's lifetime count, the returning-customer loop.
+ */
+export const LIFETIME_ROSTER: ContactRoster = Object.freeze({ types: LIFETIME_CONTACT_TYPES, tags: [] as readonly string[] })
 
-/** THE SPHERE ROSTER — lifetime_customer by type, or tagged 'sphere' / 'referral_partner'. (Before m1361: contact_type ∈ {lifetime_customer, sphere, referral_partner}.) */
+/**
+ * THE SPHERE MANAGER'S BOOK — who the Sphere Manager LOOKS AFTER: every lifetime customer (by type) and every sphere member
+ * (the 'sphere' tag). It is an OWNERSHIP roster, never a history claim: a sphere member on it is still NOT a lifetime
+ * customer, and a reader that says "past client" must read LIFETIME_ROSTER instead. Referral partners are not on it — a
+ * referral partner is the referral pipeline's (SPHERE_ROSTER, the wider relationship book, carries them).
+ */
+export const SPHERE_MANAGER_ROSTER: ContactRoster = Object.freeze({ types: LIFETIME_CONTACT_TYPES, tags: SPHERE_MANAGER_TAGS })
+
+/** THE SPHERE ROSTER — the whole relationship book: lifetime_customer by type, or tagged 'sphere' / 'referral_partner'. (Before m1361: contact_type ∈ {lifetime_customer, sphere, referral_partner}.) */
 export const SPHERE_ROSTER: ContactRoster = Object.freeze({ types: SPHERE_CONTACT_TYPES, tags: SPHERE_RELATIONSHIP_TAGS })
 
 /**
@@ -335,15 +364,92 @@ export function isOnContactRoster(
 }
 
 /**
- * PURE — is this contact an established relationship — on the LIFETIME ROSTER? Tolerant of retired spellings. Before m1361
- * this asked `contact_type ∈ {lifetime_customer, sphere}`; since m1361 the sphere is a TAG, so it reads the roster's two
- * halves (isOnContactRoster): lifetime_customer by TYPE, or the 'sphere' TAG — from `tags` when the caller holds the row's
- * tags, and from the tag a legacy 'sphere' TYPE spelling reads as (classifyContactType: an import, a fixture, a pre-m1361
- * export). No legacy spelling is mapped onto a TYPE here: 'sphere' stays a tag, and canonicalContactType('sphere') stays null.
- * A caller that passes no `tags` sees a stored tag-only sphere contact as NOT lifetime — pass the row's tags to see it.
+ * PURE — is this contact a PROVEN lifetime customer — on the LIFETIME ROSTER? Tolerant of the retired lifetime spellings.
+ *
+ * MOVED PIN (wave 159, lane CV — owner §3, 2026-12-22). Lane CT (m1361) made this read the 'sphere' TAG too, so a sphere
+ * friend answered TRUE and every caller (the follow-up arbiter, Customer 360, movement signals, the experience planner, the
+ * campaign audience, the returning-customer loop) treated them as a past client. A relationship never confers lifetime
+ * history: `tags` is still accepted — so a caller holding the row hands it over and the guard can prove a 'sphere' /
+ * 'referral_partner' tag changes NOTHING here — but only the TYPE decides. A caller that means "the Sphere Manager looks
+ * after this person" asks isSphereManaged instead.
  */
 export function isLifetimeRelationshipType(contactType: string | null | undefined, tags?: readonly string[] | null): boolean {
   return isOnContactRoster(LIFETIME_ROSTER, { contact_type: contactType, tags })
+}
+
+/**
+ * PURE — does the Sphere Manager look after this contact (SPHERE_MANAGER_ROSTER: a lifetime customer by type, or a sphere
+ * member by tag — from `tags`, or the tag a legacy 'sphere' TYPE spelling reads as)? OWNERSHIP, never history: a sphere
+ * member answers TRUE here and FALSE to isLifetimeRelationshipType.
+ */
+export function isSphereManaged(contactType: string | null | undefined, tags?: readonly string[] | null): boolean {
+  return isOnContactRoster(SPHERE_MANAGER_ROSTER, { contact_type: contactType, tags })
+}
+
+/**
+ * PURE — a RELATIONSHIP-ONLY record: on the relationship book by a TAG (sphere / referral_partner, or the tag a legacy
+ * spelling reads as) and NOT a lifetime customer and NOT a buyer / seller / both. The record the owner's §3 rule is about:
+ * it may never be typed lifetime_customer, counted as one, or put in a lifetime audience by its relationship alone.
+ */
+export function isRelationshipOnly(contactType: string | null | undefined, tags?: readonly string[] | null): boolean {
+  if (canonicalContactType(contactType) !== null) return false
+  return isOnContactRoster(SPHERE_ROSTER, { contact_type: contactType, tags })
+}
+
+// ── LIFETIME IS CONFERRED BY A VERIFIED CLOSE, NEVER BY A DOOR (wave 159, lane CV — owner §3, 2026-12-22) ──────────────
+// "lifetime_customer means a past client with completed business evidence." The evidence is the verified closing: the ONE
+// lifetime writer (lib/kernel/lifetime-conversion.ts promoteDealContactsToLifetime, called by the transaction close and the
+// payout release) and the listing-sold writer (lib/application/listing-lifecycle.ts) stamp BOTH contact_type and
+// lifecycle_state = 'lifetime_customer' — and they are the only writers of that lifecycle_state (scripts/wave159-cv-guard.ts
+// holds the census). Every OTHER writer — a capture door, an import row through captureContact, the CRM edit form — passes
+// a requested lifetime type through `lifetimeTypeWriteVerdict`, which admits it only on that stamp.
+
+/** The contacts.lifecycle_state the verified-close writers stamp beside contact_type (one fact, two columns — m539). */
+export const LIFETIME_LIFECYCLE_STATE = LIFETIME_CUSTOMER_TYPE
+
+/**
+ * The contacts.tags flag a door leaves when it was ASKED for Lifetime Customer and holds no completed-business evidence:
+ * the row is kept, the type is left unset, and a person resolves it (owner §4: "If evidence is insufficient, preserve the
+ * row and flag classification for resolution"). Same shape as m1361's 'vendor_review'.
+ */
+export const LIFETIME_REVIEW_TAG = "lifetime_review" as const
+
+export interface LifetimeTypeWriteVerdict {
+  /** The type to store: the requested type, or null when a lifetime request had no evidence. */
+  type: ContactTypeChoice | null
+  /** Set when a lifetime request was declined — the tag to leave on the row (a door) or the reason to refuse (a form). */
+  declined: { tag: typeof LIFETIME_REVIEW_TAG; reason: string } | null
+}
+
+/**
+ * PURE — may a writer OTHER than the verified-close writers store this contact type? Anything but lifetime_customer passes
+ * unchanged. lifetime_customer passes only when the row already carries the verified-close stamp (lifecycle_state =
+ * 'lifetime_customer' — the writers above set it with the type), or is already stored as lifetime_customer (an edit that
+ * keeps the type is not a new claim) — so a sphere friend, a relationship tag, a form field, an
+ * imported label or an agent's click never makes a lifetime customer on its own. Declined requests come back type null.
+ */
+export function lifetimeTypeWriteVerdict(input: {
+  requested: ContactTypeChoice | null
+  /** The stored row, when there is one (a merge or an edit). A NEW contact has none — and therefore no evidence. */
+  current?: { contact_type?: string | null; lifecycle_state?: string | null } | null
+  tags?: readonly string[] | null
+}): LifetimeTypeWriteVerdict {
+  if (input.requested !== LIFETIME_CUSTOMER_TYPE) return { type: input.requested, declined: null }
+  if ((input.current?.lifecycle_state ?? "") === LIFETIME_LIFECYCLE_STATE) return { type: LIFETIME_CUSTOMER_TYPE, declined: null }
+  // KEEPING is not CONFERRING: a row already stored as lifetime_customer re-saved by the edit form keeps its type (refusing
+  // would block every unrelated edit of that person). Such a row without the stamp is a DATA question, reported by the lane
+  // CV live census (scripts/wave159-cv-guard.ts header), never silently re-typed by a form.
+  if (canonicalContactType(input.current?.contact_type) === LIFETIME_CUSTOMER_TYPE) return { type: LIFETIME_CUSTOMER_TYPE, declined: null }
+  const relationship = isOnContactRoster(SPHERE_ROSTER, { contact_type: null, tags: input.tags ?? null })
+  return {
+    type: null,
+    declined: {
+      tag: LIFETIME_REVIEW_TAG,
+      reason: relationship
+        ? "A sphere or referral relationship is not a Lifetime Customer. Lifetime Customer is set when a closed transaction is recorded for this person."
+        : "Lifetime Customer is set when a closed transaction is recorded for this person — there is none on file yet.",
+    },
+  }
 }
 
 /**

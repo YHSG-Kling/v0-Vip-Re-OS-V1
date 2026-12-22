@@ -59,6 +59,7 @@ import {
   LIFETIME_CONTACT_TYPES,
   SPHERE_CONTACT_TYPES,
   LIFETIME_ROSTER,
+  SPHERE_MANAGER_ROSTER,
   SPHERE_ROSTER,
   contactRosterOrTerms,
   isOnContactRoster,
@@ -168,12 +169,16 @@ const tagWrittenByClassifier = (tag: string) => {
   const r = classifyContactType(tag)
   return r.type === null && r.tags.includes(tag)
 }
-for (const [name, roster] of [["LIFETIME_ROSTER", LIFETIME_ROSTER], ["SPHERE_ROSTER", SPHERE_ROSTER]] as const) {
+// WAVE 159 (lane CV — owner §3, 2026-12-22: "Sphere is not lifetime history"): the LIFETIME roster is the TYPE half alone —
+// a tag never confers lifetime — so its tag half must be EMPTY; the Sphere Manager's ownership roster carries the 'sphere' tag.
+for (const [name, roster, tagHalf] of [["LIFETIME_ROSTER", LIFETIME_ROSTER, "empty"], ["SPHERE_MANAGER_ROSTER", SPHERE_MANAGER_ROSTER, "tags"], ["SPHERE_ROSTER", SPHERE_ROSTER, "tags"]] as const) {
   check(`${name}: every TYPE is storable (${roster.types.join(",")})`,
     roster.types.length > 0 && roster.types.every(isStorableContactType),
     roster.types.filter((t) => !isStorableContactType(t)).join(",") || "—")
-  check(`${name}: every TAG is the spelling classifyContactType files a legacy type as (${roster.tags.join(",")})`,
-    roster.tags.length > 0 && roster.tags.every(tagWrittenByClassifier),
+  check(tagHalf === "empty"
+      ? `${name}: its TAG half is EMPTY — no relationship tag confers lifetime (lane CV)`
+      : `${name}: every TAG is the spelling classifyContactType files a legacy type as (${roster.tags.join(",")})`,
+    tagHalf === "empty" ? roster.tags.length === 0 : roster.tags.length > 0 && roster.tags.every(tagWrittenByClassifier),
     roster.tags.filter((t) => !tagWrittenByClassifier(t)).join(",") || "—")
   const terms = contactRosterOrTerms(roster)
   const typeTerms = terms.filter((t) => t.startsWith("contact_type."))
@@ -184,12 +189,19 @@ for (const [name, roster] of [["LIFETIME_ROSTER", LIFETIME_ROSTER], ["SPHERE_ROS
     && terms.length === typeTerms.length + roster.tags.length,
     terms.join(" | "))
 }
-check("SPHERE_ROSTER is a superset of LIFETIME_ROSTER on both halves",
-  LIFETIME_ROSTER.types.every((t) => SPHERE_ROSTER.types.includes(t)) && LIFETIME_ROSTER.tags.every((t) => SPHERE_ROSTER.tags.includes(t)))
-check("isOnContactRoster: a lifetime_customer by TYPE, a 'sphere' TAG with type NULL, and a legacy 'sphere' TYPE are all on the lifetime roster",
+const nests = (a: typeof LIFETIME_ROSTER, b: typeof LIFETIME_ROSTER) => a.types.every((t) => b.types.includes(t)) && a.tags.every((t) => b.tags.includes(t))
+check("LIFETIME_ROSTER ⊆ SPHERE_MANAGER_ROSTER ⊆ SPHERE_ROSTER on both halves",
+  nests(LIFETIME_ROSTER, SPHERE_MANAGER_ROSTER) && nests(SPHERE_MANAGER_ROSTER, SPHERE_ROSTER))
+// MOVED PIN (lane CT m1361 → lane CV, owner §3 2026-12-22). OLD RULE: a 'sphere' TAG with type NULL and a legacy 'sphere'
+// TYPE were ON the lifetime roster. NEW RULE: they are on the Sphere Manager's roster and NOT on the lifetime roster.
+check("isOnContactRoster: a lifetime_customer by TYPE is on the lifetime roster; a 'sphere' TAG (type NULL) and a legacy 'sphere' TYPE are on the SPHERE MANAGER's roster",
   isOnContactRoster(LIFETIME_ROSTER, { contact_type: LIFETIME_CUSTOMER_TYPE, tags: [] })
-  && isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: ["sphere"] })
-  && isOnContactRoster(LIFETIME_ROSTER, { contact_type: "sphere", tags: null }))
+  && isOnContactRoster(SPHERE_MANAGER_ROSTER, { contact_type: null, tags: ["sphere"] })
+  && isOnContactRoster(SPHERE_MANAGER_ROSTER, { contact_type: "sphere", tags: null }))
+check("REGRESSION CONTROL (lane CT's old rule now FAILS) — a sphere TAG / legacy 'sphere' TYPE is NOT on the lifetime roster",
+  !isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: ["sphere"] })
+  && !isOnContactRoster(LIFETIME_ROSTER, { contact_type: "sphere", tags: null })
+  && !isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: ["vip", "sphere"] }))
 check("POSITIVE CONTROL — isOnContactRoster refuses a buyer, an untagged NULL, and a referral partner on the LIFETIME roster",
   !isOnContactRoster(LIFETIME_ROSTER, { contact_type: "buyer", tags: ["vip"] })
   && !isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: null })
@@ -224,11 +236,16 @@ check("isLifetimeRelationshipType covers the whole roster, and no more",
 // m1361 (lane CT): the sphere left contact_type for contacts.tags, so the row predicate reads the ROSTER's two halves —
 // lifetime_customer by TYPE, or the 'sphere' TAG (from the row's tags, or the tag a legacy 'sphere' TYPE spelling reads as).
 // The legacy spelling keeps its pre-m1361 answer WITHOUT being mapped onto a type (canonicalContactType stays null).
-check("m1361: a legacy 'sphere' TYPE spelling still reads lifetime — through the TAG half, never as a type",
-  isLifetimeRelationshipType("sphere") && canonicalContactType("sphere") === null
-  && classifyContactType("sphere").type === null && classifyContactType("sphere").tags.includes("sphere"))
-check("m1361: a stored tag-only sphere contact (contact_type NULL, tags ∋ sphere) is lifetime when its tags are passed",
-  isLifetimeRelationshipType(null, ["sphere"]) && isLifetimeRelationshipType(undefined, ["vip", "sphere"]))
+// MOVED PIN (lane CV — owner §3, 2026-12-22: "A sphere member is never a lifetime customer by relationship alone"). OLD
+// RULE (m1361, lane CT): a legacy 'sphere' TYPE and a tag-only sphere contact read lifetime. NEW RULE: both read as a sphere
+// RELATIONSHIP (the tag half of the Sphere Manager's roster), never lifetime — and the spelling is still never mapped onto a type.
+check("lane CV: a legacy 'sphere' TYPE spelling reads as a sphere TAG, never as a type, and NOT as lifetime",
+  !isLifetimeRelationshipType("sphere") && canonicalContactType("sphere") === null
+  && classifyContactType("sphere").type === null && classifyContactType("sphere").tags.includes("sphere")
+  && isOnContactRoster(SPHERE_MANAGER_ROSTER, { contact_type: "sphere" }))
+check("REGRESSION CONTROL (lane CT's m1361 pin now FAILS): a tag-only sphere contact is NOT lifetime when its tags are passed",
+  !isLifetimeRelationshipType(null, ["sphere"]) && !isLifetimeRelationshipType(undefined, ["vip", "sphere"])
+  && isOnContactRoster(SPHERE_MANAGER_ROSTER, { contact_type: null, tags: ["vip", "sphere"] }))
 check("m1361 CONTROL: the predicate is not 'any tag' — referral_partner / other tags / no tags are not lifetime",
   !isLifetimeRelationshipType(null, ["referral_partner"]) && !isLifetimeRelationshipType("referral_partner")
   && !isLifetimeRelationshipType(null, ["vip"]) && !isLifetimeRelationshipType(null, null)

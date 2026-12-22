@@ -2547,7 +2547,9 @@ export type LifeChangeAction =
 
 export interface LifeChangeResponse {
   action: LifeChangeAction
-  subjectClass: "raw_lead" | "lead" | "contact" | "lifetime" | null
+  /** 'lifetime' = a PROVEN past client (the type); 'sphere' = a sphere member the Sphere Manager looks after with no completed
+   *  business on file (wave 159, lane CV — owner §3: "Sphere is not lifetime history"). Both take the Sphere's gated path. */
+  subjectClass: "raw_lead" | "lead" | "contact" | "lifetime" | "sphere" | null
   kind: LifeChangeKind
   reason: string
   signalId?: string | null
@@ -2617,9 +2619,13 @@ export async function respondToLifeChangeSignal(
       if (error) return refused(`contact read refused: ${error.message}`)
       if (!data) return refused("contact not in this brokerage")
       contactType = (data as { contact_type?: string | null }).contact_type ?? null
-      const { isLifetimeRelationshipType } = await import("@/lib/contact-types")
+      const { isLifetimeRelationshipType, isSphereManaged } = await import("@/lib/contact-types")
       // Since m1361 the sphere is a TAG: the row's tags go with its type, or a tag-only sphere contact read as an ordinary one.
-      subjectClass = isLifetimeRelationshipType(contactType, (data as { tags?: string[] | null }).tags ?? null) ? "lifetime" : "contact"
+      // Wave 159 (lane CV — owner §3, 2026-12-22): a sphere member is NOT a lifetime customer. They still take the Sphere's
+      // approval-gated path (never the ISA's immediate engagement), but their class says 'sphere', and the loop downstream
+      // answers them with a plain check-in, never a past-client draft (lib/kernel/returning-customer.ts isSphereMemberOnly).
+      const rowTags = (data as { tags?: string[] | null }).tags ?? null
+      subjectClass = isLifetimeRelationshipType(contactType, rowTags) ? "lifetime" : isSphereManaged(contactType, rowTags) ? "sphere" : "contact"
     }
 
     const day = now.toISOString().slice(0, 10)
@@ -2630,7 +2636,7 @@ export async function respondToLifeChangeSignal(
         // WAVE 146 (lane 146B): was "life_change.respond" — two segments, which lib/kernel/action-ledger.ts ACTION_NAME_PATTERN
         // (domain.entity.action) REFUSES: the claim came back "unledgered", nothing was recorded, and the promised once-per-day
         // replay never happened (a retried signal engaged the contact again). The proof injected its own ledger and could not see it.
-        brokerageId: input.brokerageId, action: "life_change.signal.respond", actor: { type: "manager", managerKey: subjectClass === "lifetime" ? "sphere_of_influence" : "ai_isa" },
+        brokerageId: input.brokerageId, action: "life_change.signal.respond", actor: { type: "manager", managerKey: subjectClass === "lifetime" || subjectClass === "sphere" ? "sphere_of_influence" : "ai_isa" },
         subject: { type: subject.type, id: subject.id }, reasonCode: lifeChangeReasonCode(kind),
         reasonDetail: `${input.signalType} (${kind}) detected by ${input.source}`.slice(0, 500), cycle: `life_change:${input.signalType}:${day}`,
         systemSource: "life_change_signal", policyKey: "followup_policy",
@@ -2649,6 +2655,9 @@ export async function respondToLifeChangeSignal(
         }
         if (subjectClass === "lifetime") {
           return (out = { action: "sphere_signal_recorded", subjectClass, kind, signalId: rec.id, reason: rec.id ? "recorded for the Sphere's returning-customer loop — a gated, memory-aware re-engagement the agent approves" : "the signal row was refused — nothing recorded" })
+        }
+        if (subjectClass === "sphere") {
+          return (out = { action: "sphere_signal_recorded", subjectClass, kind, signalId: rec.id, reason: rec.id ? "recorded for the Sphere Manager — a sphere member, not a past client: a gated, plain check-in the agent approves (no deal recalled)" : "the signal row was refused — nothing recorded" })
         }
         const r = await engage({ contactId: subject.id, brokerageId: input.brokerageId, reason: "brokerage_rule" })
         return (out = { action: "isa_engagement", subjectClass, kind, signalId: rec.id, engagement: { success: r.success, channel: r.channel, reason: r.reason }, reason: r.success ? `the ISA engaged on ${r.channel ?? "its chosen channel"}` : `the ISA's governed path held the touch (${r.reason ?? "no reason given"})` })
@@ -2671,7 +2680,7 @@ export async function respondToLifeChangeSignal(
       try {
         const { trackManagerDecision } = await import("@/lib/kernel/completion-tracking")
         const t = await trackManagerDecision(svc, {
-          brokerageId: input.brokerageId, ownerManager: subjectClass === "lifetime" ? "sphere_of_influence" : "ai_isa",
+          brokerageId: input.brokerageId, ownerManager: subjectClass === "lifetime" || subjectClass === "sphere" ? "sphere_of_influence" : "ai_isa",
           subject: { type: subject.type, id: subject.id }, sourceRef: `life_change:${subject.type}:${subject.id}:${input.signalType}:${day}`,
           what: `Answer a ${kind.replace(/_/g, " ")} signal (${input.signalType})`.slice(0, 200),
           decision: { outcome: `${out.action}: ${out.reason}`, source: "agent_action_ledger:life_change.signal.respond", ledgerRef: `life_change:${input.signalType}:${day}` },

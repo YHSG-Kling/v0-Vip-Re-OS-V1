@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Loader2, ArrowLeft, User } from "lucide-react"
 import Link from "next/link"
 import { createContact } from "@/app/actions/contacts"
+import { toast } from "sonner"
 import { CONTACT_TYPES as CANONICAL_CONTACT_TYPES, CONTACT_TYPE_CHOICES, CONTACT_TYPE_LABELS } from "@/lib/contact-types"
 import { LEAD_SOURCES, LEAD_SOURCE_LABELS } from "@/lib/constants"
 
@@ -101,6 +102,9 @@ export default function NewContactPage() {
       })
 
       if (result.success && result.contact) {
+        // Lane CV: a Lifetime Customer ask with no closed transaction is saved without a type — said before the record opens.
+        const typeNote = "typeNote" in result ? result.typeNote : undefined
+        if (typeNote) toast.info(typeNote)
         router.push(`/crm/contacts/${result.contact.id}`)
       } else {
         setError(result.error || "Failed to create contact")

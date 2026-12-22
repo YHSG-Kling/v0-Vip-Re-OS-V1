@@ -107,16 +107,17 @@ const DAY_MS = 24 * 60 * 60 * 1000
  */
 export function sequenceAdmitsAudience(
   seq: { contact_type?: string | null; persona?: string | null },
-  contactType: CampaignContactType,
+  // NULL (wave 159, lane CV): a relationship-only contact has no audience type — only a sequence that names none admits it.
+  contactType: CampaignContactType | null,
   persona: CampaignPersona | null,
 ): boolean {
-  return (seq.contact_type == null || seq.contact_type === contactType)
+  return (seq.contact_type == null || (contactType !== null && seq.contact_type === contactType))
     && (seq.persona == null || seq.persona === persona)
 }
 
 export function pickSequence<T extends { id: string; contact_type?: string | null; persona?: string | null }>(
   candidates: T[],
-  contactType: CampaignContactType,
+  contactType: CampaignContactType | null,
   persona: CampaignPersona | null,
 ): T | null {
   if (!candidates.length) return null
@@ -165,7 +166,7 @@ export async function autoEnrollContact(
     if (!sequence) {
       return {
         enrolled: false,
-        reason: `no active sequence for source '${sourceKey}' contact_type '${contactType}' persona '${persona ?? "any"}'`,
+        reason: `no active sequence for source '${sourceKey}' contact_type '${contactType ?? "none (relationship only)"}' persona '${persona ?? "any"}'`,
       }
     }
 

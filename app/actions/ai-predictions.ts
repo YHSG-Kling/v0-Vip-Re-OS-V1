@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/server"
 // below). SURVIVOR for that call: the affected-row count on the update itself.
 import { generateAIJSON } from "@/lib/ai"
 import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure" // the MODULE, not the barrel (proxy-graph budget, wave 150)
-import { LIFETIME_ROSTER, contactRosterOrFilter } from "@/lib/contact-types"
+import { SPHERE_MANAGER_ROSTER, contactRosterOrFilter, isLifetimeRelationshipType } from "@/lib/contact-types"
 import { resolveLeadVisibilityForSession } from "@/lib/auth/lead-visibility"
 import { authorizeForAgent } from "@/lib/auth/require-caller"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
@@ -3952,7 +3952,7 @@ export async function mineSphereOfInfluence(agentId: string) {
   const { data: pastClients, error: pastClientsError } = await supabase
     .from("contacts")
     .select(
-      "id, first_name, last_name, email, phone, contact_type, status, " +
+      "id, first_name, last_name, email, phone, contact_type, tags, status, " +
       "address, city, state, zip_code, home_value_estimate, equity_estimate, " +
       "life_events, last_contacted_at, created_at",
     )
@@ -3962,17 +3962,24 @@ export async function mineSphereOfInfluence(agentId: string) {
     // `lifetime` — two values m539 retired, so two of its five members matched nothing.
     // Survivor: lib/contact-types.ts:LIFETIME_CONTACT_TYPES.
     // WAVE 159 (lane CT — m1361): the SPHERE miner means the relationship book, not only past clients, and since m1361
-    // the sphere is a TAG (contacts.tags ∋ 'sphere'), not a contact_type — so it reads THE LIFETIME ROSTER: lifetime_customer
-    // by type, or tagged 'sphere' (lib/contact-types.ts LIFETIME_ROSTER). The type list alone would have dropped every sphere contact.
-    .or(contactRosterOrFilter(LIFETIME_ROSTER))
+    // the sphere is a TAG (contacts.tags ∋ 'sphere'), not a contact_type — so it reads THE SPHERE MANAGER'S BOOK: lifetime_customer
+    // by type, or tagged 'sphere' (lib/contact-types.ts SPHERE_MANAGER_ROSTER). The type list alone would have dropped every sphere contact.
+    // Wave 159 (lane CV — owner §3: "Sphere is not lifetime history"): the prompt below counts the two halves SEPARATELY, so the
+    // model is never told a sphere friend is a lifetime customer.
+    .or(contactRosterOrFilter(SPHERE_MANAGER_ROSTER))
 
   if (pastClientsError) {
     console.error("[ai-predictions] mineSphereOfInfluence: past-client sweep refused:", pastClientsError.message)
   }
 
+  // Two halves, counted apart (wave 159, lane CV — owner §3): a lifetime customer closed business with us; a sphere member did not.
+  const lifetimeCount = ((pastClients ?? []) as unknown as Array<{ contact_type?: string | null; tags?: string[] | null }>)
+    .filter((c) => isLifetimeRelationshipType(c.contact_type ?? null, c.tags ?? null)).length
+  const sphereOnlyCount = (pastClients?.length || 0) - lifetimeCount
   const prompt = `You are an AI sphere of influence miner. Find referral opportunities:
 
-Lifetime Customers: ${pastClients?.length || 0}
+Lifetime Customers (closed business with us): ${lifetimeCount}
+Sphere members (friends, family, known professionals — NO completed business with us; never call them past clients or reference a past deal): ${sphereOnlyCount}
 
 Analyze for:
 1. Neighbors (same street referrals)

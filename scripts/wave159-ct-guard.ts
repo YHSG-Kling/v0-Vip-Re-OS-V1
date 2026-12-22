@@ -24,6 +24,14 @@
  *      sphere contact the wave-108 lifetime video routed via sphere_of_influence; its loader and the sphere follow-up
  *      conductor select `tags` so a stored row carries it. CONTROLS: a referral-partner tag and an untagged NULL do not.
  *
+ * MOVED PINS (wave 159, lane CV — owner §3, 2026-12-22: "Sphere is not lifetime history … A sphere member is never a lifetime
+ * customer by relationship alone"). Lane CT kept the 'sphere' TAG on THE LIFETIME ROSTER; lane CV takes it off. The checks
+ * below that pinned "the tag row is lifetime" now pin "the tag row is in the SPHERE MANAGER's book (SPHERE_MANAGER_ROSTER) and
+ * NOT lifetime", each beside a REGRESSION CONTROL that fails on CT's old rule: the radar's past-client pull is the typed row
+ * alone (scanned 3 → 1), the planner gives the tag row the agent's personal touch instead of the lifetime video, and the
+ * campaign audience of a relationship-only person is none (null) instead of lifetime_customer. The FINDING half of CT's
+ * proof stands unchanged: the Sphere Manager's readers still find the tag row (B), in their own tenant only.
+ *
  * BLIND SPOTS (published beside the number): memSupabase enforces no CHECK, FK or RLS, so the tag row is seeded as the
  * live database holds it after m1361, not written through the CHECK; PostgREST's real `cs` operator is modelled by the
  * fake (array contains every element); the census reads the eight files lane CT changed, not every contacts reader in the
@@ -37,6 +45,7 @@ import { memSupabase, type Row } from "./in-memory-supabase"
 import { blankStrings, stripComments } from "./strip-comments"
 import {
   LIFETIME_ROSTER,
+  SPHERE_MANAGER_ROSTER,
   SPHERE_ROSTER,
   LIFETIME_CONTACT_TYPES,
   contactRosterOrFilter,
@@ -91,23 +100,34 @@ async function main() {
 
   // ─── A. the roster's pure halves ─────────────────────────────────────────────
   console.log("\n[A · the roster — a TYPE half and a TAG half]")
-  check("LIFETIME_ROSTER's filter: lifetime_customer by type OR tagged 'sphere'",
-    contactRosterOrFilter(LIFETIME_ROSTER) === "contact_type.in.(lifetime_customer),tags.cs.{sphere}", contactRosterOrFilter(LIFETIME_ROSTER))
+  // MOVED PIN (lane CV): LIFETIME_ROSTER was "type OR tagged 'sphere'"; it is the TYPE alone — the tag half moved to the Sphere
+  // Manager's ownership roster. REGRESSION CONTROL: CT's filter string is no longer what the lifetime roster emits.
+  check("LIFETIME_ROSTER's filter: lifetime_customer by TYPE alone (lane CV)",
+    contactRosterOrFilter(LIFETIME_ROSTER) === "contact_type.in.(lifetime_customer)", contactRosterOrFilter(LIFETIME_ROSTER))
+  check("SPHERE_MANAGER_ROSTER's filter: lifetime_customer by type OR tagged 'sphere' (the Sphere Manager's book — CT's old lifetime filter)",
+    contactRosterOrFilter(SPHERE_MANAGER_ROSTER) === "contact_type.in.(lifetime_customer),tags.cs.{sphere}"
+    && contactRosterOrFilter(LIFETIME_ROSTER) !== "contact_type.in.(lifetime_customer),tags.cs.{sphere}", contactRosterOrFilter(SPHERE_MANAGER_ROSTER))
   check("SPHERE_ROSTER's filter: lifetime_customer by type OR tagged 'sphere' OR tagged 'referral_partner'",
     contactRosterOrFilter(SPHERE_ROSTER) === "contact_type.in.(lifetime_customer),tags.cs.{sphere},tags.cs.{referral_partner}", contactRosterOrFilter(SPHERE_ROSTER))
-  check("isOnContactRoster: the tag row and the typed row are on the lifetime roster; a legacy 'sphere' TYPE still reads onto it",
-    isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: ["sphere"] })
+  check("isOnContactRoster: the tag row and a legacy 'sphere' TYPE are on the SPHERE MANAGER's roster; the typed row is on both",
+    isOnContactRoster(SPHERE_MANAGER_ROSTER, { contact_type: null, tags: ["sphere"] })
+    && isOnContactRoster(SPHERE_MANAGER_ROSTER, { contact_type: "sphere" })
     && isOnContactRoster(LIFETIME_ROSTER, { contact_type: "lifetime_customer", tags: null })
-    && isOnContactRoster(LIFETIME_ROSTER, { contact_type: "sphere" }))
+    && isOnContactRoster(SPHERE_MANAGER_ROSTER, { contact_type: "lifetime_customer", tags: null }))
+  check("REGRESSION CONTROL (lane CT's pin now fails) — the tag row and a legacy 'sphere' TYPE are NOT on the lifetime roster",
+    !isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: ["sphere"] }) && !isOnContactRoster(LIFETIME_ROSTER, { contact_type: "sphere" }))
   check("POSITIVE CONTROL — isOnContactRoster refuses a buyer, an untagged NULL, and (lifetime roster) a referral partner",
     !isOnContactRoster(LIFETIME_ROSTER, { contact_type: "buyer", tags: ["vip"] })
     && !isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: null })
     && !isOnContactRoster(LIFETIME_ROSTER, { contact_type: null, tags: ["referral_partner"] })
     && isOnContactRoster(SPHERE_ROSTER, { contact_type: null, tags: ["referral_partner"] }))
-  check("isPastClient (the radar's row gate) reads the same roster: the tag row is a past client, the buyer is not",
-    isPastClient({ contact_type: null, tags: ["sphere"], nurture_status: null })
+  check("isPastClient (the radar's row gate) reads the lifetime roster: the typed row is a past client; the tag row and the buyer are not (lane CV)",
+    !isPastClient({ contact_type: null, tags: ["sphere"], nurture_status: null })
     && isPastClient({ contact_type: "lifetime_customer", tags: null, nurture_status: null })
     && !isPastClient({ contact_type: "buyer", tags: ["vip"], nurture_status: null }))
+  check("…a sphere member who was in a 'lifetime' NURTURE is still not a past client (nurture received ≠ business completed); 'closed' nurture still is",
+    !isPastClient({ contact_type: null, tags: ["sphere"], nurture_status: "lifetime" })
+    && isPastClient({ contact_type: "buyer", tags: null, nurture_status: "closed" }))
 
   // ─── B. rankSphereActions — the real reader on the in-memory database ─────────
   console.log("\n[B · lib/sphere/next-best-actions.ts rankSphereActions — GONE QUIET, driven]")
@@ -152,10 +172,11 @@ async function main() {
       res = await runReferralRadar(A, { now: new Date(), copyGenerator: async () => null }, svc)
     } catch (e) { err = e instanceof Error ? e.message : String(e) } finally { console.error = origError }
     check("the radar pass ran on the in-memory database without throwing", err === null && res !== null, err ?? undefined)
-    // Tenant A's pull: a-tag, a-life, a2-tag (the radar is brokerage-wide). B's rows, the buyer, the untyped and the
-    // referral partner are not pulled.
-    check("the past-client pull finds tenant A's tag row and typed row and nothing of tenant B (scanned = 3)",
-      res?.scanned === 3, res)
+    // MOVED PIN (lane CV): tenant A's pull is the TYPED past client alone (a-life). Lane CT pulled the two sphere tag rows too
+    // (scanned 3); a sphere friend is not a past client, so the radar no longer reads them as one. B's rows, the buyer, the
+    // untyped and the referral partner are not pulled either.
+    check("the past-client pull finds tenant A's typed past client and nothing else — no sphere tag row, nothing of tenant B (scanned = 1; lane CT's 3 now fails)",
+      res?.scanned === 1, res)
     check("POSITIVE CONTROL — nothing was proposed (no life-event signal), so `scanned` measured the pull alone",
       res !== null && res.detected === 0 && res.nudges === 0 && res.touchpoints === 0, res)
     check("no refused read was logged by the pull", logged.length === 0, logged.map((l) => l.map(String).join(" ")))
@@ -212,9 +233,10 @@ async function main() {
   // ─── E. the row predicate and the experience planner ─────────────────────────────
   console.log("\n[E · isLifetimeRelationshipType + planNextBestExperience — the tag row gets the lifetime video]")
   {
-    check("isLifetimeRelationshipType: the tag row (tags passed) and the typed row are lifetime; a legacy 'sphere' spelling reads lifetime through the TAG half, never as a type",
-      isLifetimeRelationshipType(null, ["sphere"]) && isLifetimeRelationshipType("lifetime_customer")
-      && isLifetimeRelationshipType("sphere") && canonicalContactType("sphere") === null)
+    // MOVED PIN (lane CV): the tag row and a legacy 'sphere' spelling were lifetime; they are not. The typed row is.
+    check("isLifetimeRelationshipType: the typed row is lifetime; the tag row (tags passed) and a legacy 'sphere' spelling are NOT (lane CV), and 'sphere' is never mapped onto a type",
+      !isLifetimeRelationshipType(null, ["sphere"]) && isLifetimeRelationshipType("lifetime_customer")
+      && !isLifetimeRelationshipType("sphere") && canonicalContactType("sphere") === null)
     check("POSITIVE CONTROL — isLifetimeRelationshipType refuses a referral-partner tag, an untagged NULL, a buyer, and a tag row whose tags were not passed",
       !isLifetimeRelationshipType(null, ["referral_partner"]) && !isLifetimeRelationshipType(null, null)
       && !isLifetimeRelationshipType("buyer", ["vip"]) && !isLifetimeRelationshipType(null))
@@ -226,8 +248,9 @@ async function main() {
       policy: { complianceHardFlag: false, allowedChannels: ["email", "sms"], autoSendAllowed: true, videoAllowed: true },
     } as NextBestExperienceInput)
     const tagRow = plan({ contactType: null, persona: null, hasAssignedAgent: true, tags: ["sphere"] })
-    check("planNextBestExperience: a contact_type NULL + tags ['sphere'] contact → the lifetime video, routed via sphere_of_influence",
-      tagRow.chosen.kind === "video" && tagRow.chosen.via === "sphere_of_influence", tagRow.chosen)
+    // MOVED PIN (lane CV): the tag row got the lifetime memory video; it now gets the agent's own personal touch.
+    check("planNextBestExperience: a contact_type NULL + tags ['sphere'] contact → the agent's personal touch (agent_intervention), NOT the lifetime video (lane CT's pin now fails)",
+      tagRow.chosen.kind === "agent_intervention" && !tagRow.ranked.some((r) => r.kind === "video" && r.via === "sphere_of_influence"), tagRow.chosen)
     const typed = plan({ contactType: "lifetime_customer", persona: null, hasAssignedAgent: true, tags: null })
     check("POSITIVE CONTROL — a lifetime_customer by TYPE gets the same video, same route", typed.chosen.kind === "video" && typed.chosen.via === "sphere_of_influence", typed.chosen)
     const refRow = plan({ contactType: null, persona: null, hasAssignedAgent: true, tags: ["referral_partner"] })
@@ -254,11 +277,14 @@ async function main() {
   {
     const ct = await import("../lib/contact-types")
     const cs = await import("../lib/campaigns/contact-sources")
-    check("isLifetimeRelationshipType(NULL type, ['sphere']) is lifetime; with no tags it is not (the gap a one-argument caller falls into)",
-      ct.isLifetimeRelationshipType(null, ["sphere"]) === true && ct.isLifetimeRelationshipType(null) === false)
-    check("contactTypeForContact(NULL, ['sphere']) enrols the lifetime sequence; POSITIVE CONTROL — untagged NULL is still a buyer",
-      cs.contactTypeForContact(null, ["sphere"]) === "lifetime_customer" && cs.contactTypeForContact(null) === "buyer"
-      && cs.contactTypeForSource(cs.CONTACT_SOURCE_LEAD_MAGNET, null, ["sphere"]) === "lifetime_customer" && cs.contactTypeForSource(cs.CONTACT_SOURCE_LEAD_MAGNET, null) === "buyer")
+    // MOVED PIN (lane CV): the tags still decide — but they decide "a sphere relationship", never "lifetime". A one-argument
+    // caller would now misread a sphere member as an ordinary BUYER (the default), so the census below still requires the tags.
+    check("isSphereManaged(NULL type, ['sphere']) is the Sphere Manager's; with no tags it is not (the gap a one-argument caller falls into); neither is lifetime",
+      ct.isSphereManaged(null, ["sphere"]) === true && ct.isSphereManaged(null) === false
+      && ct.isLifetimeRelationshipType(null, ["sphere"]) === false && ct.isLifetimeRelationshipType(null) === false)
+    check("contactTypeForContact(NULL, ['sphere']) is NO campaign audience (null — relationship only; CT's lifetime_customer now fails); POSITIVE CONTROL — untagged NULL is still a buyer",
+      cs.contactTypeForContact(null, ["sphere"]) === null && cs.contactTypeForContact(null) === "buyer"
+      && cs.contactTypeForSource(cs.CONTACT_SOURCE_LEAD_MAGNET, null, ["sphere"]) === null && cs.contactTypeForSource(cs.CONTACT_SOURCE_LEAD_MAGNET, null) === "buyer")
     const { execSync } = await import("node:child_process")
     const files = execSync("git ls-files lib app", { cwd: ROOT, encoding: "utf8" }).split("\n").filter((f) => /\.(ts|tsx)$/.test(f) && !/\.test\./.test(f))
     const argCount = (code: string, open: number): number => {
@@ -274,7 +300,7 @@ async function main() {
     }
     const oneArgCalls = (code: string): number => {
       let k = 0
-      for (const m of code.matchAll(/\b(isLifetimeRelationshipType|contactTypeForContact|contactTypeForSource)\(/g)) {
+      for (const m of code.matchAll(/\b(isLifetimeRelationshipType|isSphereManaged|isRelationshipOnly|contactTypeForContact|contactTypeForSource)\(/g)) {
         if (/function\s+$/.test(code.slice(Math.max(0, m.index! - 12), m.index!))) continue
         const need = m[1] === "contactTypeForSource" ? 3 : 2 // the tags argument is the last one
         const got = argCount(code, m.index! + m[0].length - 1)
@@ -289,14 +315,14 @@ async function main() {
     const offenders: string[] = []
     for (const rel of files) {
       const code = blankStrings(stripComments(readFileSync(join(ROOT, rel), "utf8")))
-      calls += (code.match(/\b(isLifetimeRelationshipType|contactTypeForContact|contactTypeForSource)\(/g) ?? []).length
+      calls += (code.match(/\b(isLifetimeRelationshipType|isSphereManaged|isRelationshipOnly|contactTypeForContact|contactTypeForSource)\(/g) ?? []).length
       const k = oneArgCalls(code)
       if (k > (ONE_ARG_ALLOWED[rel] ?? 0)) offenders.push(`${rel}: ${k} call(s) without tags`)
     }
     console.log(`    census: ${calls} call sites (definitions included) across ${files.length} lib/app files; no exemption`)
     check("no stored-contact reader classifies lifetime from contact_type alone (every call hands over the row's tags)", offenders.length === 0 && calls >= 10, offenders)
     check("POSITIVE CONTROL — the census sees a one-argument call and passes a two-argument one and a definition",
-      oneArgCalls(`const a = isLifetimeRelationshipType(c.contact_type)\nconst b = contactTypeForContact(t, c.tags)\nexport function isLifetimeRelationshipType(x) {}\nconst s = contactTypeForSource(k, t)\nconst u = contactTypeForSource(k, t, c.tags)`) === 2)
+      oneArgCalls(`const z = isSphereManaged(c.contact_type)\nconst a = isLifetimeRelationshipType(c.contact_type)\nconst b = contactTypeForContact(t, c.tags)\nexport function isLifetimeRelationshipType(x) {}\nconst s = contactTypeForSource(k, t)\nconst u = contactTypeForSource(k, t, c.tags)`) === 3)
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE159_CT_PASS" : " ❌ WAVE159_CT_FAIL"}`)
